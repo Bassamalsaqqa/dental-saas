@@ -104,7 +104,54 @@ abstract class PhaseBFixture extends CIUnitTestCase
     public function call(string $method, string $path, ?array $params = null)
     {
         $this->resetRenderer();
+        if ($method === 'POST' && is_array($params)) {
+            $params = StudioFormInputs::fill($path, $params);
+        }
         return $this->featureCall($method, $path, $params);
+    }
+
+    /** Send exactly these controls, including deliberately missing values, without synthetic defaults. */
+    protected function postRenderedFields(string $path, array $fields)
+    {
+        $this->resetRenderer();
+        return $this->featureCall('POST', $path, $fields);
+    }
+
+    /** Use the revision from the real confirmation the operator saw. */
+    protected function reviewedRevision(string $path, string $command): string
+    {
+        $page = $this->withSession(session()->get())->withHeaders([])->get($path);
+        $page->assertStatus(200);
+        $pattern = '/id="'.preg_quote($command, '/').'-form"[^>]*data-revision="([a-f0-9]{64})"/';
+        self::assertSame(1, preg_match($pattern, (string) $page->response()->getBody(), $match), $command);
+        return $match[1];
+    }
+
+    /** Read one live editor or action form. Keep the returned value for stale and retry tests. */
+    protected function reviewedForm(string $path, string $action = 'update'): array
+    {
+        $path = trim($path, '/');
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get($path.($action === 'update' ? '/edit' : ''));
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xpath = new \DOMXPath($doc);
+        $input = $xpath->query("//form[contains(@action,'/$path/$action')]//input[@name='record_revision']");
+        self::assertSame(1, $input->length, "$path/$action");
+        $value = $input->item(0)->getAttribute('value');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $value);
+        return ['record_revision' => $value];
+    }
+
+    protected function deleteReviewed(string $path, string $revision)
+    {
+        $hash = csrf_hash();
+        return $this->withSession(session()->get())->withHeaders([
+            'Cookie' => config('Security')->cookieName.'='.$hash,
+            'X-CSRF-TOKEN' => $hash, 'X-Requested-With' => 'XMLHttpRequest',
+            'X-Record-Revision' => $revision,
+        ])->delete($path);
     }
 
     protected function resetRenderer(): void

@@ -33,7 +33,9 @@ $anyHealthToggleChecked = $healthToggleChecked('health_update_medical_changes')
 ?>
 <div class="contextual-fields context-exam-fields">
 <?php if ($contextual && !empty($selectedPatient['id'])): ?>
-<?= view('patient/partials/context_patient_badge', ['context_patient'=>$selectedPatient]) ?>
+<?php if (empty($inPatientDrawer)): ?>
+    <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
+<?php endif ?>
 <input type="hidden" name="patient_id" value="<?= (int)$selectedPatient['id'] ?>">
 <?php else: ?><div class="context-field"><label for="<?= esc($fieldId('patientSelect')) ?>"><?= esc($tr('patient_required')) ?></label><select name="patient_id" id="<?= esc($fieldId('patientSelect')) ?>" class="<?= esc($inputClass) ?>" data-searchable-select data-minimum-input-length="0" data-limit="5" data-search-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc($tr('search_patients_placeholder')) ?>" required><option value=""><?= esc($tr('select_patient')) ?></option><?php if(!empty($selectedPatient)): ?><option value="<?= (int)$selectedPatient['id'] ?>" data-gender="<?= esc($selectedPatient['gender']??'') ?>" selected><?= esc($selectedPatient['first_name'].' '.$selectedPatient['last_name']) ?> (<?= esc($selectedPatient['phone']??$selectedPatient['patient_id']??$tr('na')) ?>)</option><?php endif; ?></select><?php if($validation&&$validation->hasError('patient_id')): ?><p class="context-field-error"><?= $validation->getError('patient_id') ?></p><?php endif; ?></div><?php endif; ?>
 <div class="context-core-grid">

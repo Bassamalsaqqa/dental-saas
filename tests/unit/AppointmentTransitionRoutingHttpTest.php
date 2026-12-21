@@ -83,6 +83,155 @@ final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
         return (int) $this->db->insertID();
     }
 
+    public function testStaleAppointmentRemovalRequiresFreshConfirmation(): void
+    {
+        $this->login('ar');
+        $id = $this->createAppointment();
+        $path = "/appointment/$id";
+        $revision = $this->reviewedRevision($path, 'visit-delete');
+        $scope = ['clinic_id'=>$this->clinic, 'id'=>$id];
+        $probe = \Config\Database::connect('tests', false);
+        $read = fn() => $probe->table('appointments')->where($scope)->get()->getRowArray();
+        $probe->table('appointments')->where($scope)->update(['appointment_time'=>'11:30:00']);
+        $rescheduled = $read();
+        foreach (['', $revision] as $submitted) {
+            $response = $this->deleteReviewed($path, $submitted);
+            $response->assertStatus(409);
+            $response->assertJSONFragment(['requires_review'=>true, 'success'=>false]);
+            self::assertSame($rescheduled, $read());
+        }
+        $fresh = $this->reviewedRevision($path, 'visit-delete');
+        $audits = fn() => $probe->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'appointment', 'entity_id'=>$id, 'action'=>'delete'])->countAllResults();
+        $fail = static function ($query) {
+            if (preg_match('/^INSERT INTO activity_logs /i', str_replace(chr(96), '', (string) $query))) {
+                throw new \RuntimeException('Synthetic audit failure');
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $fail);
+        try {
+            $this->deleteReviewed($path, $fresh)->assertStatus(422);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
+        }
+        self::assertSame($rescheduled, $read(), 'An audit failure must roll back removal');
+        self::assertSame(0, $audits());
+        $this->deleteReviewed($path, $fresh)->assertJSONFragment(['success'=>true]);
+        self::assertNull($read());
+        self::assertSame(1, $audits());
+        $gone = $this->deleteReviewed($path, $fresh);
+        $gone->assertStatus(404);
+        $gone->assertJSONFragment(['requires_review'=>true, 'unavailable'=>true]);
+        self::assertSame(1, $audits());
+    }
+
+    public function testAppointmentRemovalLostAcknowledgementRequiresReview(): void
+    {
+        $this->login();
+        $id = $this->createAppointment();
+        $revision = $this->reviewedRevision("/appointment/$id", 'visit-delete');
+        $db = $this->db;
+        $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $proxy->connID = $db->connID;
+        $proxy->method('__get')->willReturnCallback(fn($name) => $db->$name);
+        foreach (['transBegin','transStatus','transRollback','query','table','affectedRows','tableExists',
+            'getDatabase','prefixTable','escapeIdentifiers'] as $method) {
+            $proxy->method($method)->willReturnCallback(fn(...$args) => $db->$method(...$args));
+        }
+        $proxy->expects(self::once())->method('transCommit')->willReturnCallback(static function () use ($db) {
+            self::assertTrue($db->transCommit());
+            return false;
+        });
+        $controller = new Appointment();
+        $request = service('request');
+        $request->setHeader('X-Record-Revision', $revision);
+        $request->setHeader('X-Requested-With', 'XMLHttpRequest');
+        $controller->initController($request, service('response', null, false), service('logger'));
+        $model = (new \ReflectionProperty($controller,'appointmentModel'))->getValue($controller);
+        (new \ReflectionProperty($model,'db'))->setValue($model,$proxy);
+        try {
+            $reply = $controller->delete($id);
+        } finally {
+            $request->removeHeader('X-Record-Revision')->removeHeader('X-Requested-With');
+        }
+        self::assertSame(503, $reply->getStatusCode());
+        $data = json_decode($reply->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertTrue($data['requires_review'] && $data['unconfirmed']);
+        $probe = \Config\Database::connect('tests', false);
+        self::assertNull($probe->table('appointments')->where(['id'=>$id, 'clinic_id'=>$this->clinic])->get()->getRowArray());
+        self::assertSame(1, $probe->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'appointment', 'entity_id'=>$id, 'action'=>'delete'])->countAllResults());
+    }
+
+    private function stageRevision(int $id, ?\DOMXPath $dom = null): string
+    {
+        $dom ??= $this->receptionPage("appointment/$id");
+        $action = base_url("appointment/$id/transition");
+        $forms = $dom->query("//form[@action='$action']");
+        self::assertGreaterThan(0, $forms->length);
+        $revision = null;
+        foreach ($forms as $form) {
+            $inputs = $dom->query("./input[@type='hidden' and @name='record_revision']", $form);
+            self::assertCount(1, $inputs);
+            $value = $inputs->item(0)->getAttribute('value');
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $value);
+            $revision ??= $value;
+            self::assertSame($revision, $value);
+        }
+        return $revision;
+    }
+
+    #[TestWith(['missing'])]
+    #[TestWith(['time'])]
+    #[TestWith(['doctor'])]
+    #[TestWith(['patient'])]
+    public function testStageRequiresTheReviewedBookingEvenWhenStatusIsUnchanged(string $change): void
+    {
+        $id = $this->createAppointment();
+        $input = ['status' => 'confirmed', 'expected_status' => 'scheduled'];
+        $revision = $this->stageRevision($id);
+        $scope = ['clinic_id' => $this->clinic, 'id' => $id];
+        $other = \Config\Database::connect('tests', false);
+        $read = fn() => $other->table('appointments')->where($scope)->get()->getRowArray();
+        if ($change !== 'missing') {
+            $input['record_revision'] = $revision;
+            if ($change === 'patient') {
+                $other->table('patients')->insert(['clinic_id' => $this->clinic, 'patient_id' => 'P-' . bin2hex(random_bytes(6)),
+                    'first_name' => 'Synthetic', 'last_name' => 'Patient', 'gender' => 'other',
+                    'status' => 'active', 'created_by' => $this->actor]);
+                $patient = (int) $other->insertID();
+            }
+            // Keep status, labels and timestamp unchanged, including for a same-name reassignment.
+            $other->table('appointments')->where($scope)->update(match ($change) {
+                'time' => ['appointment_time' => '11:30:00'],
+                'doctor' => ['provider_user_id' => $this->providers[1]],
+                'patient' => ['patient_id' => $patient],
+            });
+        }
+        $before = $read();
+        self::assertSame('scheduled', $before['status']);
+        $denied = $this->postTransition($id, $input);
+        $denied->assertStatus(409);
+        $body = json_decode($denied->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertFalse($body['success']);
+        self::assertSame('APPOINTMENT_REVIEW_CHANGED', $body['error']);
+        self::assertSame('scheduled', $body['current_status']);
+        self::assertTrue($body['requires_review']);
+        self::assertSame([], $body['allowed_statuses']);
+        self::assertArrayNotHasKey('record_revision', $body);
+        self::assertSame($before, $read());
+        self::assertSame([], $this->statusAudits($id));
+
+        $fresh = $this->stageRevision($id);
+        if ($change !== 'missing') self::assertNotSame($revision, $fresh);
+        $saved = $this->postTransition($id, ['record_revision' => $fresh] + $input);
+        $saved->assertStatus(200);
+        self::assertSame('confirmed', $read()['status']);
+        $next = json_decode($saved->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision'];
+        self::assertSame($this->stageRevision($id), $next);
+        self::assertCount(1, $this->statusAudits($id));
+    }
+
     private function postTransition(int $appointmentId, array $data, ?array $sessionData = null)
     {
         $security = service('security');
@@ -206,6 +355,7 @@ final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
     {
         $appointmentId = $this->createAppointment('scheduled');
 
+        $revision = $this->stageRevision($appointmentId);
         $repoRoot = dirname(__DIR__, 2);
         $workerDir = sys_get_temp_dir() . '/dental_concurrency_' . bin2hex(random_bytes(8));
         if (!mkdir($workerDir, 0700, true)) {
@@ -265,6 +415,7 @@ session()->set($sessionData);
 $_POST = [
     'status' => 'arrived',
     'expected_status' => 'scheduled',
+    'record_revision' => $payload['record_revision'],
     'return_to' => 'dashboard',
 ];
 
@@ -327,6 +478,7 @@ PHP;
         $sessionData = session()->get();
         file_put_contents($payloadFile1, json_encode([
             'appointment_id' => $appointmentId,
+            'record_revision' => $revision,
             'session' => $sessionData,
             'ready_file' => $readyFile1,
             'barrier_file' => $barrierFile,
@@ -336,6 +488,7 @@ PHP;
 
         file_put_contents($payloadFile2, json_encode([
             'appointment_id' => $appointmentId,
+            'record_revision' => $revision,
             'session' => $sessionData,
             'ready_file' => $readyFile2,
             'barrier_file' => $barrierFile,
@@ -505,6 +658,7 @@ PHP;
     public function testNonAjaxTransitionRedirectsToDashboard(): void
     {
         $appointmentId = $this->createAppointment('scheduled');
+        $revision = $this->stageRevision($appointmentId);
 
         $security = service('security');
         $config = config('Security');
@@ -517,6 +671,7 @@ PHP;
             ])
             ->post('appointment/' . $appointmentId . '/transition', [
                 'status' => 'arrived',
+                'record_revision' => $revision,
                 'expected_status' => 'scheduled',
                 'return_to' => 'dashboard',
                 $config->tokenName => $hash,
@@ -544,15 +699,19 @@ PHP;
     public function testIndependentSessionReplayReturns409(): void
     {
         $appointmentId = $this->createAppointment('scheduled');
+        $revision = $this->stageRevision($appointmentId);
 
         // First transition -> 200
         $res1 = $this->postTransition($appointmentId, [
             'status' => 'arrived',
+            'record_revision' => $revision,
             'expected_status' => 'scheduled',
             'return_to' => 'dashboard',
         ]);
         $res1->assertStatus(200);
         $res1->assertJSONFragment(['success' => true, 'status' => 'arrived']);
+        $next = json_decode($res1->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision'];
+        self::assertNotSame($revision, $next);
 
         // Replay request from an independent session with stale expected_status -> 409
         $independentSession = [
@@ -565,11 +724,13 @@ PHP;
         ];
         $res2 = $this->postTransition($appointmentId, [
             'status' => 'arrived',
+            'record_revision' => $revision,
             'expected_status' => 'scheduled',
             'return_to' => 'dashboard',
         ], $independentSession);
 
         $res2->assertStatus(409);
+        self::assertSame($next, json_decode($res2->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision']);
         $res2->assertJSONFragment([
             'success' => false,
             'error' => 'CONFLICT',
@@ -590,9 +751,11 @@ PHP;
     public function testInvalidTransitionReturns422(): void
     {
         $appointmentId = $this->createAppointment('scheduled');
+        $revision = $this->stageRevision($appointmentId);
 
         $res = $this->postTransition($appointmentId, [
             'status' => 'ready',
+            'record_revision' => $revision,
             'expected_status' => 'scheduled',
             'return_to' => 'dashboard',
         ]);
@@ -710,9 +873,11 @@ PHP;
     public function testValidLegacyCallerWithoutExpectedStatus(): void
     {
         $appointmentId = $this->createAppointment('scheduled');
+        $revision = $this->stageRevision($appointmentId);
 
         $res = $this->postTransition($appointmentId, [
             'status' => 'arrived',
+            'record_revision' => $revision,
             'return_to' => 'dashboard',
         ]);
 
@@ -783,6 +948,21 @@ PHP;
         } else {
             $form = $forms . "[.//input[@name='status' and @value='$next']]";
             self::assertCount(1, $dom->query($form));
+            // Even a test that chooses a missed-visit outcome should see Arrival as the direct next step.
+            $exception = in_array($next, ['cancelled', 'no_show'], true);
+            $routine = $exception ? 'arrived' : $next;
+            $primary = $forms . "[input[@name='status' and @value='$routine'] and not(ancestor::details)]";
+            self::assertCount(1, $dom->query("{$primary}/button[contains(@class, 'primary')]"));
+            if ($exception) {
+                self::assertCount(1, $dom->query("{$form}[ancestor::details]/button[contains(@class, 'destructive')]"));
+            }
+            $alternate = ['arrived' => 'in_chair', 'in_chair' => 'completed'][$stage] ?? null;
+            if ($alternate !== null) {
+                $direct = $forms . "[input[@name='status' and @value='$alternate'] and not(ancestor::details)]";
+                self::assertCount(1, $dom->query("$direct/button[contains(@class,'secondary')]"));
+                self::assertSame($stage, $dom->evaluate("string($direct/input[@name='expected_status']/@value)"));
+            }
+            self::assertCount(0, $dom->query("{$forms}[ancestor::details]//*[@required]"));
             self::assertSame($stage, $dom->evaluate("string($form//input[@name='expected_status']/@value)"));
             self::assertSame("appointment/$id", $dom->evaluate("string($form//input[@name='return_to']/@value)"));
             self::assertCount($review ? 1 : 0, $dom->query("$form//input[@name='checkout_override' and @required]"));
@@ -896,7 +1076,7 @@ PHP;
         $visit = $this->reopenVisit($id, $locale, 'scheduled', $stage);
         $form = "//form[.//input[@name='status' and @value='$stage']]";
         $change = [];
-        foreach (['status', 'expected_status', 'return_to'] as $key) {
+        foreach (['status', 'expected_status', 'record_revision', 'return_to'] as $key) {
             $change[$key] = $visit->evaluate("string($form//input[@name='$key']/@value)");
         }
         $saved = $this->postTransition($id, $change);
@@ -973,7 +1153,7 @@ PHP;
             $context = $dom->evaluate('string(//dl[@class="record-visit-context"])');
             self::assertStringContainsString('#' . $this->providers[0] . ' - Duplicate Doctor', $context);
             self::assertStringContainsString("#$room - Room A", $context);
-            $input = ['expected_status' => $from, 'status' => $to, 'return_to' => "appointment/$id"];
+            $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => $from, 'status' => $to, 'return_to' => "appointment/$id"];
             $response = $this->postTransition($id, $input);
             $response->assertOK();
             $response->assertJSONFragment(['success' => true, 'current_status' => $to]);
@@ -1038,8 +1218,8 @@ PHP;
         self::assertSame($paid ? 0.0 : (float) $amount, $review['summary']['balance_due']);
         $status = fn () => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])
             ->get()->getRow('status');
-        $this->reopenVisit($id, $locale, 'checkout', 'completed', !$paid);
-        $input = ['expected_status' => 'checkout', 'status' => 'completed', 'return_to' => "appointment/$id"];
+        $dom = $this->reopenVisit($id, $locale, 'checkout', 'completed', !$paid);
+        $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => 'checkout', 'status' => 'completed', 'return_to' => "appointment/$id"];
         if (!$paid) {
             $reason = ['checkout_override_reason' => 'Follow-up agreed with reception.'];
             $acknowledgement = ['checkout_override' => '1'];
@@ -1083,6 +1263,7 @@ PHP;
     public function testCompletionGuardRequiresCheckoutOverride(): void
     {
         $appointmentId = $this->createAppointment('checkout');
+        $revision = $this->stageRevision($appointmentId);
 
         // Insert pending examination and active treatment for this patient/appointment to generate an issue
         $this->db->table('examinations')->insert([
@@ -1116,6 +1297,7 @@ PHP;
 
         $res = $this->postTransition($appointmentId, [
             'status' => 'completed',
+            'record_revision' => $revision,
             'expected_status' => 'checkout',
             'return_to' => 'dashboard',
         ]);
@@ -1143,6 +1325,7 @@ PHP;
     public function testCompletionWithLongOverrideMetadataPreservation(): void
     {
         $appointmentId = $this->createAppointment('checkout');
+        $revision = $this->stageRevision($appointmentId);
 
         // Insert pending examination and active treatment to require override
         $this->db->table('examinations')->insert([
@@ -1180,6 +1363,7 @@ PHP;
 
         $res = $this->postTransition($appointmentId, [
             'status' => 'completed',
+            'record_revision' => $revision,
             'expected_status' => 'checkout',
             'checkout_override' => '1',
             'checkout_override_reason' => $longReason,
@@ -1218,6 +1402,7 @@ PHP;
     public function testActualAuditFailureRollsBackAppointmentUpdate(): void
     {
         $appointmentId = $this->createAppointment('scheduled');
+        $revision = $this->stageRevision($appointmentId);
 
         $triggerName = 'trg_test_audit_failure_' . bin2hex(random_bytes(4));
         $this->db->query("CREATE TRIGGER {$triggerName} BEFORE INSERT ON activity_logs FOR EACH ROW BEGIN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SYNTHETIC_AUDIT_LOG_FAILURE'; END;");
@@ -1225,6 +1410,7 @@ PHP;
         try {
             $res = $this->postTransition($appointmentId, [
                 'status' => 'arrived',
+                'record_revision' => $revision,
                 'expected_status' => 'scheduled',
                 'return_to' => 'dashboard',
             ]);

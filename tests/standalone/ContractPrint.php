@@ -5,11 +5,18 @@ declare(strict_types=1);
 namespace CodeIgniter {
     class Controller {}
     class Model {
+        public object $db;
         private array $criteria = [];
         public function where($field, $value): self {
             $this->criteria[$field] = $value;
             return $this;
         }
+        public function select($fields): self { return $this; }
+        public function join($table, $condition, $kind): self {
+            check($table === 'users' && $condition === 'users.id = treatment_contracts.created_by' && $kind === 'left', 'author');
+            return $this;
+        }
+        public function orderBy($field): self { check($field === 'id', 'fixed item order'); return $this; }
         public function find($id) { return $this->where('id', $id)->first(); }
         public function first() { return $this->findAll()[0] ?? null; }
         public function findAll(): array {
@@ -59,7 +66,7 @@ namespace {
     define('FCPATH', __DIR__ . '/../../public/');
     function helper($name) { require_once APPPATH . 'Helpers/' . $name . '_helper.php'; }
     foreach (['Controllers/BaseController','Controllers/TreatmentContracts','Filters/PermissionFilter',
-        'Services/PlanGuard','Services/OdontogramSvgSnapshotService','Models/TenantAwareModel',
+        'Services/PlanGuard','Services/ContractPresentation','Services/ChartEvidence','Services/OdontogramSvgSnapshotService','Models/TenantAwareModel',
         'Models/PatientModel','Models/TreatmentContractModel','Models/TreatmentContractItemModel',
         'Models/TreatmentContractOdontogramSnapshotModel','Models/TreatmentContractSignatureModel'] as $file) {
         require APPPATH . $file . '.php';
@@ -89,6 +96,7 @@ namespace {
         public bool $allowed = true, $enabled = true, $json = false;
         public ?int $clinic = 31;
         public array $reads = [], $rows = [], $labels = [], $audit = [], $data = [];
+        public function getLocale() { return $GLOBALS['locale']; }
         public function getUri() { return $this; }
         public function getPath() { return '/contracts/317/print'; }
         public function hasHeader($key) { return $this->json && $key === 'Accept'; }
@@ -107,6 +115,22 @@ namespace {
             return ['name'=>'Fixture clinic'];
         }
         public function insert($row) { $this->audit[] = $row; }
+        public function table($table): object {
+            check($table === 'file_attachments', 'only check archived copies');
+            return new class {
+                private array $filters;
+                public function where(array $filters): self {
+                    check($filters === ['clinic_id'=>31, 'entity_type'=>'contract', 'entity_id'=>317,
+                        'purpose'=>'contract_pdf'], 'archived copy scope');
+                    $this->filters = $filters;
+                    return $this;
+                }
+                public function countAllResults(): int {
+                    return count(array_filter(session()->rows['file_attachments'] ?? [],
+                        fn(array $row): bool => !array_diff_assoc($this->filters, $row)));
+                }
+            };
+        }
     }
     final class Guard extends App\Services\PlanGuard {
         public function __construct() {
@@ -122,6 +146,7 @@ namespace {
     final class PrintController extends App\Controllers\TreatmentContracts {
         public function __construct() {
             $this->contractModel = new App\Models\TreatmentContractModel();
+            $this->contractModel->db = session();
             $this->patientModel = new App\Models\PatientModel();
             $this->itemModel = new App\Models\TreatmentContractItemModel();
             $this->signatureModel = new App\Models\TreatmentContractSignatureModel();
@@ -181,20 +206,40 @@ namespace {
     foreach (['en','ar'] as $locale) {
         $copy = (require APPPATH . "Language/$locale/Kiosk.php")['copy'];
         $fixture->labels = ['Kiosk.copy'=>$copy];
+        foreach (['Studio','UI'] as $group) {
+            foreach ((require APPPATH . "Language/$locale/$group.php") as $key=>$label) $fixture->labels[$group.'.'.$key] = $label;
+        }
+        $direction = $locale === 'ar' ? 'rtl' : 'ltr';
         $html = dispatch();
         foreach ([$copy,'Example مثال','Terms &amp; شروط','Step &lt;1&gt;','ILS 21.45','Synthetic','2026-01-02',
-            '<title>Chart</title>','/assets/css/tailwind.css'] as $needle) check(str_contains($html, $needle), $needle);
+            'data:image/svg+xml;base64,'.base64_encode('<svg><title>Chart</title></svg>'),
+            'lang="'.$locale.'" dir="'.$direction.'"', lang('Studio.crItems'), '/assets/css/tailwind.css'] as $needle) check(str_contains($html, $needle), $needle);
         check(count($fixture->data['items']) === 1 && !str_contains($html, 'https://')
             && !str_contains($html, '<script') && $before === $fixture->rows, 'scoped offline copy');
         $original = $fixture->data;
         unset($original['regenerated'], $original['interactivePrint']);
-        check(!str_contains(render($original), $copy), 'signing renderer has no copy label');
+        $archive = render($original);
+        check(!str_contains($archive, $copy) && !str_contains($archive, 'https://') && !str_contains($archive, '<script'), 'archive has no copy label or remote dependencies');
+        $original['contract']['cost_details'] = '0';
+        $original['snapshot'] = ['data_snapshot_json'=>'[{"tooth_number":9,"condition_type":"cavity","condition_description":"0","treatment_notes":"Internal"}]'];
+        $clinical = render($original);
+        check(str_contains($clinical, lang('Studio.crCostDetails')) && str_contains($clinical, lang('UI.patientConditionCavity'))
+            && str_contains($clinical, '>0</bdi>') && !str_contains($clinical, 'Internal'), 'localized findings and zero preserved');
+        foreach (['[]'=>'cbEmptyChart','bad'=>'crChartUnavailable',''=>'crNoSnapshot'] as $raw=>$key) {
+            $original['snapshot'] = ['data_snapshot_json'=>$raw];
+            check(str_contains(render($original), lang('Studio.'.$key)), 'chart state '.$key);
+        }
         if (($argv[1] ?? '') === $locale) echo $html;
     }
     $fixture->rows['treatment_contracts'][1]['status'] = 'draft';
     unset($fixture->rows['treatment_contracts'][1]['signed_attachment_id']);
     $fixture->rows['treatment_contract_signatures'] = [];
+    $archive = ['clinic_id'=>31, 'entity_type'=>'contract', 'entity_id'=>317, 'purpose'=>'contract_pdf'];
+    $fixture->rows['file_attachments'] = [['clinic_id'=>32] + $archive, ['entity_id'=>318] + $archive];
     $draft = dispatch();
-    check(!str_contains($draft, $copy) && str_contains($draft, 'Not signed.'), 'draft');
+    check(!str_contains($draft, lang('Studio.cbIncompleteRecord')), 'other archives ignored');
+    $fixture->rows['file_attachments'][] = $archive;
+    check(str_contains(dispatch(), lang('Studio.cbIncompleteRecord')), 'draft with signed evidence requires review');
+    check(!str_contains($draft, $copy) && str_contains($draft, lang('Studio.crUnsigned')), 'draft');
     if ($argc === 1) echo "Contract print passed\n";
 }

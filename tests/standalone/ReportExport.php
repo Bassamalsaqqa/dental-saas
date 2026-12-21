@@ -34,7 +34,7 @@ namespace CodeIgniter\Database {
 }
 namespace {
     if (PHP_SAPI !== 'cli') exit(1);
-    foreach (['Controllers/BaseController','Controllers/Reports','Filters/PermissionFilter','Services/StorageService'] as $file) {
+    foreach (['Controllers/BaseController','Controllers/Reports','Libraries/ReportOptions','Filters/PermissionFilter','Services/StorageService'] as $file) {
         require __DIR__ . '/../../app/' . $file . '.php';
     }
     function check(bool $ok, string $case): void {
@@ -61,6 +61,7 @@ namespace {
         public function getPath() { return '/reports/export'; }
         public function hasHeader($key) { return $this->json && $key === 'Accept'; }
         public function getHeaderLine() { return 'application/json'; }
+        public function getLocale() { return 'en'; }
         public function getMethod() { return $this->method; }
         public function getPost($key) { return $this->post[$key] ?? null; }
         public function get($key) { return $key === 'active_clinic_id' ? $this->clinic : null; }

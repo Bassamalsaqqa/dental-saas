@@ -77,6 +77,7 @@ const assert = require('node:assert/strict');
         });
         await page.goto('http://127.0.0.1:57591/inventory');
         const {labels, locale} = await page.evaluate(() => {
+            window.StudioHeaders = {'X-Studio-Context':'fixture'};
             window.StudioLoading = {begin: () => () => {}};
             const el = document.querySelector('#stock-config');
             const config = JSON.parse(el.textContent);

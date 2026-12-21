@@ -1,64 +1,24 @@
-# App API Route Inventory
-
-## Boundaries
-
-The [App API contract](../APP_API_CONTRACT.md#app-api-vs-public-api) governs session, CSRF, tenant, plan, RBAC and JSON behavior. Keep public Bearer routes, page-specific AJAX and the reserved `/controlplane-app-api/v1/*` namespace separate.
+# Session App API routes
 
 ## Implemented
 
-[Routes.php](../../app/Config/Routes.php) registers 12 routes under `app-api/v1`. The history loop registers one GET per section.
+[Routes.php](../../app/Config/Routes.php) registers 12 method/path pairs under `/app-api/v1/`. Apply [HTTPS, session, CSRF and JSON rules](../APP_API_CONTRACT.md#app-api-vs-public-api). All writes require CSRF. Patient routes require active tenant membership, subscription and the listed permissions. Preserve JSON 404 for missing or foreign patients.
 
-| Method | Route | Purpose |
-|---|---|---|
-| GET | `/app-api/v1/csrf` | Unauthenticated-safe CSRF refresh |
-| POST | `/app-api/v1/auth/login` | JSON session login |
-| POST | `/app-api/v1/auth/logout` | Session logout |
-| GET | `/app-api/v1/bootstrap` | Auth/app/clinic/permission/feature state |
-| POST | `/app-api/v1/clinic/switch` | Validated membership switch and session regeneration |
-| GET | `/app-api/v1/patients` | Tenant-scoped directory |
-| GET | `/app-api/v1/patients/{id}` | Tenant-scoped detail with cross-tenant concealment |
-| POST | `/app-api/v1/patients` | Create with server-owned clinic and protected fields |
-| PATCH | `/app-api/v1/patients/{id}` | Scoped update |
-| GET | `/app-api/v1/patients/{id}/history/appointments` | Appointment history |
-| GET | `/app-api/v1/patients/{id}/history/examinations` | Examination history |
-| GET | `/app-api/v1/patients/{id}/history/treatments` | Treatment history |
+| Method | Relative path | Access or behavior |
+| --- | --- | --- |
+| GET | `csrf` | Token refresh before or after login |
+| GET | `bootstrap` | Session, clinic, permissions and features |
+| POST | `auth/login` | Session login |
+| POST | `auth/logout` | Authenticated logout |
+| POST | `clinic/switch` | Validate membership and regenerate session |
+| GET | `patients` | `patients:view` |
+| GET | `patients/{id}` | `patients:view`, strong ETag |
+| POST | `patients` | `patients:create`, server-owned clinic |
+| PATCH | `patients/{id}` | `patients:edit`, [optional If-Match](../APP_API_CONTRACT.md#optional-conditional-edits) |
+| GET | `patients/{id}/history/appointments` | `patients:view` and `appointments:view` |
+| GET | `patients/{id}/history/examinations` | `patients:view` and `examinations:view` |
+| GET | `patients/{id}/history/treatments` | `patients:view` and `treatments:view` |
 
-## Development additions in consolidated PR #20
+## Not implemented
 
-PR #20 added the three [keyset histories](../APP_API_CONTRACT.md#2026-10-22---bounded-patient-module-histories-development). Each requires patient and module view permissions. See [verification](../APP_API_CONTRACT.md#implemented-status).
-
-## Not Implemented
-
-- Patient deletion, summary, workspace aggregate, timeline, attachments, finance, clinical actions, odontogram or WhatsApp sections.
-- Dashboard, appointments, clinical, finance, inventory, providers, users/roles, settings, files, notifications, or reports App API modules.
-- Any control-plane App API.
-
-## Recommended Sequence
-
-The original integration proposal requires separate approval.
-
-1. Wire React bootstrap/auth/clinic state to the implemented foundation.
-2. Define and implement `GET /app-api/v1/patients/{id}/workspace` as a reviewed read model.
-3. Integrate Patients basics against existing endpoints.
-4. Add one module contract at a time. Keep clinical, finance, files, RBAC, and control plane late/high-risk.
-5. Retain server-rendered print/export and complex specialist workflows until parity is proven.
-
-## Module Risk
-
-| Risk | Modules |
-|---|---|
-| Low/medium | dashboard summaries, patient basics, appointment reads, inventory tables |
-| Medium/high | appointment writes, treatments, prescriptions, providers |
-| High | odontogram, contracts/signatures, finance, files, settings, users/roles, WhatsApp |
-| Critical | control plane |
-
-## Refresh Checks
-
-```powershell
-php spark routes | findstr /I "app-api api/v1"
-rg -n "setJSON|respond\(|isAJAX|calendar-events|chart-data" app\Controllers
-rg -n "active_clinic_id|global_mode|PermissionService|PlanGuard" app
-rg -n "StorageService|file/download|file/inline" app
-```
-
-Git history retains the pre-consolidation inventory.
+Beyond the three [read-only histories](../APP_API_CONTRACT.md#2026-10-22---bounded-patient-module-histories-development), there are no patient sections, deletion, workspace aggregate, timeline, attachments or standalone modules. `/controlplane-app-api/v1/*` remains reserved. Keep public Bearer routes, web search and page AJAX separate. [React integration](LOVABLE_STRATEGY_CODEX.md) requires approval.

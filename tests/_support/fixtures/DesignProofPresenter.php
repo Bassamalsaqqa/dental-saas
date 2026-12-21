@@ -6,6 +6,7 @@
 if (PHP_SAPI !== 'cli') exit(2);
 
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require_once APPPATH.'Libraries/StudioContext.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $direction = $argv[2] ?? 'direction-3'; // direction-1 (Baseline), direction-2 (Card Surfaces), direction-3 (Operator Clarity)
 $state = $argv[3] ?? 'default'; // default, validation-error, intake-dialog

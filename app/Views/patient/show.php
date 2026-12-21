@@ -5,22 +5,6 @@ $canViewFinance = $v4Can('finance', 'view');
 if (!$canViewFinance) {
     $finances = $finance_settlements = $money_trail = [];
 }
-// Function to convert Universal numbering to FDI numbering
-$getFDINumber = static function ($universalNumber) {
-    $fdiMap = [
-        // Upper Right (1-8) -> FDI 11-18
-        1 => '11', 2 => '12', 3 => '13', 4 => '14', 5 => '15', 6 => '16', 7 => '17', 8 => '18',
-        // Upper Left (9-16) -> FDI 21-28  
-        9 => '21', 10 => '22', 11 => '23', 12 => '24', 13 => '25', 14 => '26', 15 => '27', 16 => '28',
-        // Lower Left (17-24) -> FDI 31-38
-        17 => '31', 18 => '32', 19 => '33', 20 => '34', 21 => '35', 22 => '36', 23 => '37', 24 => '38',
-        // Lower Right (25-32) -> FDI 41-48
-        25 => '41', 26 => '42', 27 => '43', 28 => '44', 29 => '45', 30 => '46', 31 => '47', 32 => '48'
-    ];
-    
-    return $fdiMap[$universalNumber] ?? $universalNumber;
-};
-
 $isRtl = !empty($is_rtl);
 $workspaceSummary = $workspace_history['summary'];
 $historyCounts = $workspaceSummary['counts'] ?? [];
@@ -39,35 +23,20 @@ $patientStatusKeyMap = [
 ];
 $patientStatusValue = strtolower((string) ($patient['status'] ?? 'pending'));
 $patientStatusLabel = lang('UI.' . ($patientStatusKeyMap[$patientStatusValue] ?? 'patientStatusPending'));
-$patientStatusToneMap = [
-    'active' => 'patient-hero-status patient-hero-status-active',
-    'inactive' => 'patient-hero-status patient-hero-status-inactive',
-    'pending' => 'patient-hero-status patient-hero-status-pending',
-];
-$patientStatusTone = $patientStatusToneMap[$patientStatusValue] ?? $patientStatusToneMap['pending'];
 
 $creatorName = trim(($patient['creator_first_name'] ?? '') . ' ' . ($patient['creator_last_name'] ?? ''));
 $memberSince = !empty($patient['created_at']) ? formatDate($patient['created_at']) : lang('UI.patientNotProvided');
 $patientPhone = !empty($patient['phone']) ? $patient['phone'] : lang('UI.patientNoPhone');
 $patientEmail = !empty($patient['email']) ? $patient['email'] : lang('UI.patientNoEmail');
 $patientCity = !empty($patient['city']) ? $patient['city'] : lang('UI.patientNotProvided');
-$patientWhatsApp = $patient_whatsapp ?? null;
-$patientWhatsAppOptout = !empty($patient_whatsapp_optout);
-$patientWhatsAppNumber = !empty($patientWhatsApp['wa_number']) ? (string) $patientWhatsApp['wa_number'] : '';
-$patientGenderInitialMap = [
-    'male' => 'M',
-    'female' => 'F',
-    'other' => lang('UI.patientOther'),
-];
-
 $patientAgeLabel = lang('UI.patientNotProvided');
-if (!empty($patient['date_of_birth'])) {
-    try {
-        $dob = new DateTime($patient['date_of_birth']);
-        $patientAgeLabel = $dob->diff(new DateTime())->y . ' ' . lang('UI.patientYears');
-    } catch (Throwable $e) {
-        $patientAgeLabel = lang('UI.patientNotProvided');
-    }
+$birthDate = (string) ($patient['date_of_birth'] ?? '');
+$clinicDate = (string) ($workspaceSummary['clinic_today'] ?? '');
+$dob = DateTimeImmutable::createFromFormat('!Y-m-d', $birthDate);
+$today = DateTimeImmutable::createFromFormat('!Y-m-d', $clinicDate);
+if ($dob && $today && $dob->format('Y-m-d') === $birthDate && $today->format('Y-m-d') === $clinicDate
+    && $birthDate > '0000-00-00' && $dob <= $today) {
+    $patientAgeLabel = $dob->diff($today)->y . ' ' . lang('UI.patientYears');
 }
 
 require_once APPPATH . 'Services/PatientMedicalAlerts.php';
@@ -78,35 +47,16 @@ $medicalAlertCount = count($activeMedicalAlerts);
 $completedDate = $workspaceSummary['last_completed_appointment'] ?? null;
 $lastVisitLabel = $completedDate ? formatDate($completedDate) : lang('UI.patientNoVisitsYet');
 
-$nextAppointmentLabel = lang('UI.patientNoUpcomingAppointment');
-$nextAppointmentSubLabel = lang('UI.patientAppointmentScheduleState');
-$nextAppointmentTimestamp = null;
-$todayCutoff = strtotime(($workspaceSummary['clinic_today'] ?? date('Y-m-d')) . ' ' . ($workspaceSummary['clinic_now_time'] ?? '00:00:00'));
-foreach (array_filter([$workspaceSummary['next_appointment']]) as $appointmentItem) {
-    $status = strtolower((string) ($appointmentItem['status'] ?? ''));
-    if (in_array($status, ['cancelled', 'completed', 'no_show'], true)) {
-        continue;
-    }
-    $dateValue = $appointmentItem['appointment_date'] ?? null;
-    if (!$dateValue) {
-        continue;
-    }
-    $timestamp = strtotime($dateValue . ' ' . ($appointmentItem['appointment_time'] ?? '00:00:00'));
-    if ($timestamp === false || $timestamp < $todayCutoff) {
-        continue;
-    }
-    if ($nextAppointmentTimestamp === null || $timestamp < $nextAppointmentTimestamp) {
-        $nextAppointmentTimestamp = $timestamp;
-        $nextAppointmentLabel = formatDate(date('Y-m-d', $timestamp));
-        $timeValue = !empty($appointmentItem['appointment_time']) ? formatTime($appointmentItem['appointment_time']) : null;
-        $typeValue = $appointmentItem['appointment_type'] ?? lang('UI.patientAppointments');
-        $nextAppointmentSubLabel = trim($typeValue . ($timeValue ? ' - ' . $timeValue : ''));
-    }
-}
-
-$nextAppointmentChipValue = $nextAppointmentTimestamp !== null ? $nextAppointmentLabel : lang('UI.patientNoneShort');
-
-$activeTreatmentsCount = (int) $workspaceSummary['active_treatments'];
+// The workspace has already resolved the next active visit in clinic time.
+$nextAppointment = $workspaceSummary['next_appointment'] ?? [];
+$nextStage = (string) ($nextAppointment['status'] ?? '');
+$nextVisitHeading = in_array($nextStage, ['arrived', 'ready', 'in_chair', 'checkout'], true)
+    ? lang(\App\Libraries\AppointmentLabels::stageKey($nextStage))
+    : lang('UI.patientNextAppointment');
+$nextAppointmentLabel = empty($nextAppointment['appointment_date'])
+    ? lang('UI.patientNoUpcomingAppointment')
+    : trim(formatDate($nextAppointment['appointment_date']) . ' '
+        . (!empty($nextAppointment['appointment_time']) ? formatTime($nextAppointment['appointment_time']) : ''));
 
 $financeTypeLabel = static function (?string $type): string {
     $type = trim((string) $type);
@@ -232,11 +182,8 @@ $openClinicalChargeTotal = $workspaceSummary['clinical_billing']['open_display']
 $paidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['paid_count'];
 $unpaidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['unpaid_count'];
 
-$totalCharges = 0.0;
-$totalCollected = 0.0;
-$totalRefunded = 0.0;
-$outstandingBalance = 0.0;
-$openInvoicesCount = 0;
+$openInvoicesCount = $patient_account['open'] ?? null;
+$eligibleInvoices = $patient_account['eligible'] ?? [];
 $financialLedgerRows = [];
 $financeLookup = [];
 $moneyTrailForPatient = $money_trail ?? [];
@@ -350,9 +297,9 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
         'share_amount' => $providerShare,
         'paid_amount' => $providerPaid,
         'balance_amount' => $providerBalance,
-        'share_text' => formatCurrency($providerShare),
-        'paid_text' => formatCurrency($providerPaid),
-        'balance_text' => formatCurrency($providerBalance),
+        'share_text' => \App\Services\ProviderCurrencySummary::native($providerShare, $payoutRow['currency'] ?? null),
+        'paid_text' => \App\Services\ProviderCurrencySummary::native($providerPaid, $payoutRow['currency'] ?? null),
+        'balance_text' => \App\Services\ProviderCurrencySummary::native($providerBalance, $payoutRow['currency'] ?? null),
         'url' => workflow_context_url('finance/' . $sourceFinanceId, $patientContextReturnTo),
     ];
 }
@@ -362,7 +309,7 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
 $deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
-$openInvoiceId = null;
+$openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 foreach ($finances as $financeItem) {
     $financeId = (int) ($financeItem['id'] ?? 0);
@@ -371,22 +318,8 @@ foreach ($finances as $financeItem) {
     }
 
     $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
-    $paymentStatus = strtolower((string) ($financeItem['payment_status'] ?? ''));
+    $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
     $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
-    $balanceDue = isset($financeItem['balance_due']) ? max(0, (float) $financeItem['balance_due']) : 0.0;
-    if ($transactionType === 'invoice' && $paymentStatus !== 'cancelled') {
-        $totalCharges += $totalAmount;
-        $outstandingBalance += $balanceDue;
-        if ($balanceDue > 0.009) {
-            $openInvoicesCount++;
-            $openInvoiceId = $financeId;
-        }
-    } elseif (in_array($transactionType, ['payment', 'adjustment'], true)) {
-        $totalCollected += $totalAmount;
-    } elseif ($transactionType === 'refund') {
-        $totalRefunded += $totalAmount;
-    }
-
     if ($deferLedger) {
         continue;
     }
@@ -419,10 +352,11 @@ foreach ($finances as $financeItem) {
         'record_note' => implode(' - ', array_filter($descriptionParts, static fn(string $value): bool => $value !== '')),
         'reference' => (string) ($financeItem['transaction_id'] ?? ('#' . $financeId)),
         'amount' => $signedAmount,
+        'booked_unit' => $financeItem['booked_currency'] ?? null,
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
-        'status_label' => $financeStatusLabel($financeItem['payment_status'] ?? null),
+        'status_label' => $financeStatusLabel($paymentStatus),
         'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
-        'can_pay' => $financeId > 0 && $transactionType === 'invoice' && $paymentStatus !== 'cancelled' && $balanceDue > 0.009 && $canEditFinance,
+        'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -436,12 +370,7 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
     $reference = (string) ($parentFinance['transaction_id'] ?? ('#' . $financeId));
     $signedAmount = in_array($settlementType, ['refund', 'void'], true) ? -$amount : $amount;
 
-    if (in_array($settlementType, ['payment', 'adjustment'], true)) {
-        $totalCollected += $amount;
-    } elseif (in_array($settlementType, ['refund', 'void'], true)) {
-        $totalRefunded += $amount;
-    }
-
+    [, $settlementLabel] = \App\Services\FinanceDocumentSummary::receipt($settlementType, false);
     $timestamp = !empty($settlement['payment_date']) ? strtotime((string) $settlement['payment_date']) : false;
     $recordedBy = trim(((string) ($settlement['creator_first_name'] ?? '')) . ' ' . ((string) ($settlement['creator_last_name'] ?? '')));
     $settlementNotes = trim((string) ($settlement['notes'] ?? ''));
@@ -457,12 +386,13 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
         'document_date' => $settlement['payment_date'] ?? null,
         'document_date_iso' => !empty($settlement['payment_date']) ? substr((string) $settlement['payment_date'], 0, 10) : '',
         'timestamp' => $timestamp ?: 0,
-        'record_label' => $financeTypeLabel($settlementType),
+        'record_label' => lang('Finance.' . $settlementLabel),
         'record_note' => $recordNote,
         'reference' => $reference,
         'amount' => $signedAmount,
-        'method_label' => $financeMethodLabel($settlement['payment_method'] ?? null),
-        'status_label' => $financeTypeLabel($settlementType),
+        'booked_unit' => $settlement['booked_unit'] ?? null,
+        'method_label' => $settlementType === 'adjustment' ? '—' : $financeMethodLabel($settlement['payment_method'] ?? null),
+        'status_label' => lang('Finance.' . $settlementLabel),
         'status_key' => 'recorded',
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
@@ -474,7 +404,7 @@ $patientPaymentUrl = null;
 if ($canEditFinance && $openInvoiceId > 0) {
     $patientPaymentUrl = $openInvoicesCount === 1
         ? workflow_context_url('finance/' . $openInvoiceId, $patientContextReturnTo) . '#record-payment'
-        : site_url('finance/statements?kind=patient&account=' . (int) $patient['id']);
+        : site_url('finance/statements?kind=patient&account=' . (int) $patient['id'] . '&task=receive');
 }
 
 usort($financialLedgerRows, static function (array $a, array $b): int {
@@ -486,151 +416,15 @@ usort($financialLedgerRows, static function (array $a, array $b): int {
     return strcmp((string) ($b['row_id'] ?? ''), (string) ($a['row_id'] ?? ''));
 });
 
-$outstandingBalanceLabel = $outstandingBalance > 0.009
-    ? formatCurrency($outstandingBalance)
-    : lang('UI.patientNoBalanceDue');
-$outstandingBalanceSubLabel = $outstandingBalance > 0.009
-    ? lang('UI.patientProfileInvoicesOpen', ['count' => $openInvoicesCount])
-    : lang('UI.patientFinanceClearState');
-$outstandingBalanceChipValue = $outstandingBalance > 0.009 ? formatCurrency($outstandingBalance) : lang('UI.patientNoneShort');
-$clinicalSnapshotToneClass = $medicalAlertCount > 0 ? 'patient-rail-card-clinical-alert' : 'patient-rail-card-clinical-calm';
-$financialSnapshotToneClass = $outstandingBalance > 0.009 ? 'patient-rail-card-financial-due' : 'patient-rail-card-financial-clear';
-$clinicalSnapshotState = $medicalAlertCount > 0 ? lang('UI.patientMedicalAlertsSummary') . ': ' . $medicalAlertCount : lang('UI.patientStatusActive');
-$financialSnapshotState = $outstandingBalance > 0.009 ? lang('UI.patientOutstandingBalanceShort') : lang('UI.patientFinanceClearState');
-$patientGenderShort = $patientGenderInitialMap[strtolower((string) ($patient['gender'] ?? 'other'))] ?? lang('UI.patientOther');
-$patientAgeShort = preg_match('/^\d+/', $patientAgeLabel) ? preg_replace('/\s+' . preg_quote(lang('UI.patientYears'), '/') . '$/u', 'y', $patientAgeLabel) : lang('UI.patientNoneShort');
-$patientGenderChipValue = $patientGenderShort . ' - ' . $patientAgeShort;
-$patientCityChipValue = $patientCity === lang('UI.patientNotProvided') ? lang('UI.patientNoneShort') : $patientCity;
-$patientPhoneChipValue = in_array($patientPhone, [lang('UI.patientNoPhone'), lang('UI.patientNotProvided')], true) ? lang('UI.patientNoneShort') : preg_replace('/\s+/', '', $patientPhone);
-
-$patientGenderValue = strtolower((string) ($patient['gender'] ?? 'other'));
-$patientHeroThemeClass = 'patient-hero-card-neutral';
-$patientAvatarToneClass = 'patient-avatar-badge-neutral';
-$patientAvatarIconClass = 'fas fa-user';
-
-if ($patientGenderValue === 'female') {
-    $patientHeroThemeClass = 'patient-hero-card-female';
-    $patientAvatarToneClass = 'patient-avatar-badge-female';
-    $patientAvatarIconClass = 'fas fa-person-dress';
-} elseif ($patientGenderValue === 'male') {
-    $patientHeroThemeClass = 'patient-hero-card-male';
-    $patientAvatarToneClass = 'patient-avatar-badge-male';
-    $patientAvatarIconClass = 'fas fa-person';
-}
-
-$heroInfoCapsules = [
-    ['label' => lang('UI.patientPatientIdShort'), 'display_label' => '', 'value' => $patient['patient_id'], 'icon' => 'fas fa-id-card', 'class' => 'patient-hero-chip-ltr'],
-    ['label' => lang('UI.patientPhone'), 'display_label' => '', 'value' => $patientPhoneChipValue, 'icon' => 'fas fa-phone-alt', 'class' => 'patient-hero-chip-ltr'],
-    ['label' => lang('UI.patientGender'), 'display_label' => '', 'value' => $patientGenderChipValue, 'icon' => 'fas fa-user-tag', 'class' => ''],
-    ['label' => lang('UI.patientCity'), 'display_label' => '', 'value' => $patientCityChipValue, 'icon' => 'fas fa-location-dot', 'class' => ''],
-];
-
-if ($patientWhatsAppOptout) {
-    $heroInfoCapsules[] = ['label' => lang('UI.patientWhatsAppOptedOut'), 'value' => 'STOP'];
-}
-
-$patientHeaderSnapshotCards = [
-    [
-        'label' => lang('UI.patientMedicalAlertsSummary'),
-        'value' => $medicalAlertCount > 0 ? (string) $medicalAlertCount : lang('Studio.medicalAssessmentUnconfirmed'),
-        'detail' => $medicalAlertCount > 0 ? lang('UI.patientProfileAlertSummary', ['count' => $medicalAlertCount]) : lang('Studio.medicalAssessmentNotice'),
-        'icon' => 'fas fa-triangle-exclamation',
-        'class' => $medicalAlertCount > 0 ? 'patient-header-snapshot-card-alert' : 'patient-header-snapshot-card-calm',
-    ],
-    [
-        'label' => lang('UI.patientNextAppointment'),
-        'value' => $nextAppointmentChipValue,
-        'detail' => $nextAppointmentSubLabel,
-        'icon' => 'fas fa-calendar-check',
-        'class' => 'patient-header-snapshot-card-blue',
-    ],
-    ...($canViewFinance ? [[
-        'label' => lang('UI.patientOutstandingBalanceShort'),
-        'value' => $outstandingBalanceChipValue,
-        'detail' => $outstandingBalanceSubLabel,
-        'icon' => 'fas fa-wallet',
-        'class' => $outstandingBalance > 0.009 ? 'patient-header-snapshot-card-due' : 'patient-header-snapshot-card-calm',
-        'target_tab' => 'finances',
-    ]] : []),
-];
-
-$patientOverviewFacts = [
-    [
-        'label' => lang('UI.patientPatientId'),
-        'value' => (string) ($patient['patient_id'] ?? lang('UI.patientNotProvided')),
-        'accent' => 'patient-fact-accent-blue',
-    ],
-    [
-        'label' => lang('UI.patientFullName'),
-        'value' => $fullName !== '' ? $fullName : lang('UI.patientNotProvided'),
-        'accent' => 'patient-fact-accent-slate',
-    ],
-    [
-        'label' => lang('UI.patientStatus'),
-        'value' => $patientStatusLabel,
-        'accent' => 'patient-fact-accent-emerald',
-    ],
-    [
-        'label' => lang('UI.patientGender'),
-        'value' => $patientGenderLabel,
-        'accent' => 'patient-fact-accent-violet',
-    ],
-    [
-        'label' => lang('UI.patientAge'),
-        'value' => $patientAgeLabel,
-        'accent' => 'patient-fact-accent-amber',
-    ],
-    [
-        'label' => lang('UI.patientDateOfBirth'),
-        'value' => !empty($patient['date_of_birth']) ? formatDate($patient['date_of_birth']) : lang('UI.patientNotProvided'),
-        'accent' => 'patient-fact-accent-slate',
-    ],
-];
-
-$patientContactFacts = [
-    [
-        'label' => lang('UI.patientPhone'),
-        'value' => $patientPhone,
-        'accent' => 'patient-fact-accent-blue',
-    ],
-    [
-        'label' => lang('UI.patientEmail'),
-        'value' => $patientEmail,
-        'accent' => 'patient-fact-accent-slate',
-    ],
-    [
-        'label' => lang('UI.patientCity'),
-        'value' => $patientCity,
-        'accent' => 'patient-fact-accent-violet',
-        'wide' => true,
-    ],
-];
-
-$patientChartFacts = [
-    [
-        'label' => lang('UI.patientCreatedBy'),
-        'value' => $creatorName !== '' ? $creatorName : lang('UI.patientUnknownDoctor'),
-        'accent' => 'patient-fact-accent-slate',
-    ],
-    [
-        'label' => lang('UI.patientMemberSince'),
-        'value' => $memberSince,
-        'accent' => 'patient-fact-accent-blue',
-    ],
-    [
-        'label' => lang('UI.patientLastVisit'),
-        'value' => $lastVisitLabel,
-        'accent' => 'patient-fact-accent-emerald',
-    ],
-    [
-        'label' => lang('UI.patientNextAppointment'),
-        'value' => $nextAppointmentLabel,
-        'accent' => 'patient-fact-accent-amber',
-    ],
+$patientFileFacts = [
+    [lang('UI.patientDateOfBirth'), !empty($patient['date_of_birth']) ? formatDate($patient['date_of_birth']) : lang('UI.patientNotProvided')],
+    [lang('UI.patientEmail'), $patientEmail],
+    [lang('UI.patientCreatedBy'), $creatorName !== '' ? $creatorName : lang('UI.patientUnknownDoctor')],
+    [lang('UI.patientMemberSince'), $memberSince],
+    [lang('UI.patientLastVisit'), $lastVisitLabel],
 ];
 
 $miniOdontogramInlineSvg = !empty($odontogram) ? \App\Services\ChartEvidence::template() : '';
-$latestSnapshot = !empty($odontogram_snapshots) ? $odontogram_snapshots[0] : null;
 $snapshotSourceLabelMap = [
     'examination' => lang('UI.patientSnapshotSourceExamination'),
     'contract' => lang('UI.patientSnapshotSourceContract'),
@@ -650,12 +444,6 @@ foreach (($odontogram_snapshots ?? []) as $snapshotRow) {
 
 $latestImagingAttachment = $latest_imaging_attachment ?? null;
 $latestImagingPreviewSrc = $latest_imaging_preview_src ?? null;
-$latestImagingIsPreviewable = in_array(strtolower(trim((string) ($latestImagingAttachment['mime_type'] ?? ''))), ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'], true);
-$latestImagingViewUrl = !empty($latestImagingAttachment['id']) ? base_url('file/inline/' . $latestImagingAttachment['id']) : null;
-$latestImagingOpenUrl = !empty($latestImagingAttachment['id']) ? base_url('file/download/' . $latestImagingAttachment['id']) : null;
-?>
-
-<?php
 include APPPATH.'Views/patient/partials/history_pages.php';
 ?>
 
@@ -667,11 +455,10 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 
-<div class="patient-workspace patient-view" data-patient-return-base="<?= esc('patient/'.(int)$patient['id'],'attr') ?>">
-    <div >
-        <header class="patient-identity"><div class="patient-identity-name"><span class="patient-identity-avatar"><?= esc(ui_initials($patient['first_name']??'',$patient['last_name']??'','P')) ?></span><div><h1><?= esc($fullName) ?></h1><p><?= esc($patient['patient_id']??'') ?> <span><?= esc($patientStatusLabel) ?></span></p></div></div><div class="patient-identity-actions"><?php if($v4Can('patients','edit')): ?><button type="button" class="button secondary" data-app-drawer-open="patientProfileEditDrawer"><?= esc(lang('UI.patientEditPatient')) ?></button><?php endif; ?><a class="button secondary" href="<?= esc(workflow_back('patients',$return_to??null)) ?>"><?= esc(lang('UI.back')) ?></a></div></header>
-<p class="medical-assessment-note" role="note"><?= esc(lang('Studio.medicalAssessmentNotice')) ?></p>
-<dl class="patient-identity-facts"><?php foreach($heroInfoCapsules as $capsule):$capsuleValue=(string)($capsule['value']??lang('UI.patientNotProvided'));$capsuleLabel=(string)($capsule['label']??''); ?><div><dt><?= esc($capsuleLabel) ?></dt><dd><?php if(!empty($capsule['is_button'])): ?><button type="button" onclick="openPatientWhatsAppIdentityModal('<?= esc($patientWhatsAppNumber,'js') ?>')"><?= esc($capsuleValue) ?></button><?php else: ?><?= esc($capsuleValue) ?><?php endif; ?></dd></div><?php endforeach; ?><?php foreach($patientHeaderSnapshotCards as $snapshotCard): ?><div><dt<?= !empty($snapshotCard['target_tab']) ? ' id="snapshot-card-label-'.esc($snapshotCard['target_tab'],'attr').'"' : '' ?>><?= esc($snapshotCard['label']) ?></dt><dd title="<?= esc($snapshotCard['detail'],'attr') ?>"><?php if(!empty($snapshotCard['target_tab'])): ?><button type="button" data-patient-tab="<?= esc($snapshotCard['target_tab']) ?>" class="patient-header-nav-action" id="snapshot-card-val-<?= esc($snapshotCard['target_tab'],'attr') ?>" title="<?= esc($snapshotCard['detail'],'attr') ?>" aria-labelledby="snapshot-card-label-<?= esc($snapshotCard['target_tab'],'attr') ?> snapshot-card-val-<?= esc($snapshotCard['target_tab'],'attr') ?>" aria-controls="<?= esc($snapshotCard['target_tab'] . '-content','attr') ?>"><?= esc($snapshotCard['value']) ?></button><?php else: ?><?= esc($snapshotCard['value']) ?><?php endif; ?></dd></div><?php endforeach; ?></dl>
+<div class="patient-workspace patient-view" data-patient-return-base="<?= esc('patient/'.(int)$patient['id'],'attr') ?>"
+     <?php if (!empty($removal_revision)): ?>data-removal-revision="<?= esc($removal_revision, 'attr') ?>"<?php endif ?>>
+    <div class="patient-record">
+        <?php include APPPATH.'Views/patient/partials/workspace_identity.php'; ?>
 <?php if ($v4Can('patients', 'edit')): ?>
             <?php
             $patientEditDrawerId = 'patientProfileEditDrawer';
@@ -680,35 +467,36 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             ?>
             <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" class="patient-form-stack">
                 <?= csrf_field() ?>
+                <input type="hidden" name="record_revision" value="<?= esc(\App\Libraries\PatientProfileReview::revision($patient), 'attr') ?>">
                 <input type="hidden" name="return_to" data-patient-return value="<?= esc('patient/' . (int) $patient['id']) ?>">
                 <section class="patient-edit-fields">
 <div class="patient-fields">
                         <div>
                             <label for="profile_edit_first_name" ><?= esc(lang('UI.patientFirstName')) ?> *</label>
-                            <input id="profile_edit_first_name" name="first_name" type="text" required value="<?= esc(old('first_name', $patient['first_name'] ?? '')) ?>" >
+                            <input id="profile_edit_first_name" name="first_name" type="text" required value="<?= esc($patient['first_name'] ?? '') ?>" >
                         </div>
                         <div>
                             <label for="profile_edit_last_name" ><?= esc(lang('UI.patientLastName')) ?> *</label>
-                            <input id="profile_edit_last_name" name="last_name" type="text" required value="<?= esc(old('last_name', $patient['last_name'] ?? '')) ?>" >
+                            <input id="profile_edit_last_name" name="last_name" type="text" required value="<?= esc($patient['last_name'] ?? '') ?>" >
                         </div>
                         <div>
                             <label for="profile_edit_phone" ><?= esc(lang('UI.patientPhoneNumber')) ?> *</label>
-                            <input id="profile_edit_phone" name="phone" type="tel" required minlength="9" maxlength="15" inputmode="numeric" pattern="\d{9,15}" value="<?= esc(old('phone', $patient['phone'] ?? '')) ?>"  dir="ltr">
+                            <input id="profile_edit_phone" name="phone" type="tel" required minlength="9" maxlength="15" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" value="<?= esc($patient['phone'] ?? '') ?>" dir="ltr">
                         </div>
                         <div>
                             <label for="profile_edit_email" ><?= esc(lang('UI.patientEmail')) ?></label>
-                            <input id="profile_edit_email" name="email" type="email" value="<?= esc(old('email', $patient['email'] ?? '')) ?>" >
+                            <input id="profile_edit_email" name="email" type="email" value="<?= esc($patient['email'] ?? '') ?>" >
                         </div>
                         <div>
                             <label for="profile_edit_date_of_birth" ><?= esc(lang('UI.patientDateOfBirth')) ?> *</label>
-                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= esc(old('date_of_birth', $patient['date_of_birth'] ?? '')) ?>" >
+                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= esc($patient['date_of_birth'] ?? '') ?>" >
                         </div>
                         <div data-select2-dropdown-parent>
                             <label for="profile_edit_gender" ><?= esc(lang('UI.patientGender')) ?> *</label>
                             <select id="profile_edit_gender" name="gender" data-force-select2 required >
                                 <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
                                 <?php foreach (['male' => lang('UI.patientMale'), 'female' => lang('UI.patientFemale'), 'other' => lang('UI.patientOther')] as $genderValue => $genderLabel): ?>
-                                    <option value="<?= esc($genderValue) ?>" <?= old('gender', $patient['gender'] ?? '') === $genderValue ? 'selected' : '' ?>><?= esc($genderLabel) ?></option>
+                                    <option value="<?= esc($genderValue) ?>" <?= ($patient['gender'] ?? '') === $genderValue ? 'selected' : '' ?>><?= esc($genderLabel) ?></option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
@@ -719,11 +507,12 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                     <div class="patient-fields">
                         <div>
                             <label for="profile_edit_city" ><?= esc(lang('UI.patientCity')) ?></label>
-                            <input id="profile_edit_city" name="city" type="text" value="<?= esc(old('city', $patient['city'] ?? '')) ?>" >
+                            <input id="profile_edit_city" name="city" type="text" value="<?= esc($patient['city'] ?? '') ?>" >
                         </div>
                         <div >
                             <label for="profile_edit_notes" ><?= esc(lang('UI.patientNotes')) ?></label>
-                            <textarea id="profile_edit_notes" name="notes" rows="3" ><?= esc(old('notes', $patient['notes'] ?? '')) ?></textarea>
+                            <?php // HTML consumes the first newline inside a textarea. ?>
+                            <textarea id="profile_edit_notes" name="notes" rows="3"><?= "\n" . esc($patient['notes'] ?? '') ?></textarea>
                         </div>
                     </div>
                 </section>
@@ -748,9 +537,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <?= view('components/app_drawer', [
                 'id' => $patientEditDrawerId,
                 'title' => lang('UI.patientEditPatient'),
-                'description' => $fullName,
-                'icon' => 'fas fa-user-pen',
-                'tone' => 'bg-sky-700',
+                'recordPatient' => $patient,
                 'size' => 'form',
                 'body' => $patientEditDrawerBody,
                 'footer' => $patientEditDrawerFooter,
@@ -759,6 +546,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 
         <?= view('patient/partials/context_quick_drawers', [
             'patientPaymentUrl' => $patientPaymentUrl,
+            'financeRetry' => $financeRetry ?? null,
             'patient' => $patient,
             'is_rtl' => $isRtl,
             'attachments_enabled' => $attachments_enabled ?? false,
@@ -777,320 +565,173 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'attachments_max_file_mb' => $attachments_max_file_mb ?? null,
         ]) ?>
 
-        <?= view('patient/partials/whatsapp_identity', [
-            'patient' => $patient,
-            'patient_whatsapp' => $patient_whatsapp ?? null,
-            'patient_whatsapp_optout' => $patient_whatsapp_optout ?? null,
-            'embed_only' => true,
-        ]) ?>
+        <?php if ($v4Can('patients', 'edit')): ?>
+            <?= view('patient/partials/whatsapp_identity', [
+                'patient' => $patient,
+                'patient_whatsapp' => $patient_whatsapp ?? null,
+                'patient_wa_revision' => \App\Services\PatientWhatsAppContact::revision($patient, $patient_whatsapp ?? null),
+                'patient_whatsapp_optout' => $patient_whatsapp_optout ?? null,
+            ]) ?>
+        <?php endif ?>
 
-        <?php if ($medicalAlertCount > 0): ?>
-            <section class="patient-alert-banner">
-                <div >
-                    <div >
-                        <div >
-
-                        </div>
-                        <div >
-                            <div>
-                                <h2 ><?= esc(lang('UI.patientMedicalAlertsQuickCheck')) ?></h2>
-                                <p ><?= esc(lang('UI.patientProfileAlertSummary', ['count' => $medicalAlertCount])) ?></p>
-                            </div>
-                            <div >
-                                <?php foreach (array_slice($activeMedicalAlerts, 0, 4) as $medicalAlertRow): ?>
-                                    <span >
-
-                                        <span><?= esc($medicalAlertRow['label']) ?></span>
-                                    </span>
-                                <?php endforeach; ?>
-                                <?php if ($medicalAlertCount > 4): ?>
-                                    <span >+<?= $medicalAlertCount - 4 ?></span>
-                                <?php endif; ?>
-                            </div>
-                        </div>
-                    </div>
-                    <button type="button" data-patient-tab="details" >
-
-                        <span><?= esc(lang('UI.patientReviewMedicalDetails')) ?></span>
-                    </button>
-                </div>
-            </section>
-        <?php endif; ?>
-
-        <!-- Main Content Layout -->
-        <div >
-            <?php
-            $patientTabCount = 7 + (!empty($contracts_enabled) ? 1 : 0);
-            ?>
-            <!-- Patient History Tabs -->
-            <div >
-                <div class="patient-shell" data-hero-theme="<?= esc($patientHeroThemeClass) ?>">
-                    <noscript>
-                        <nav aria-label="<?= esc(lang('UI.patientHistory')) ?>">
-                            <?php foreach ($historyTabs as $section => $label): ?>
-                                <a href="<?= esc($historyNavigation[$section]['latest']) ?>#<?= esc($section) ?>-content"><?= esc(lang($label)) ?></a>
-                            <?php endforeach; ?>
-                        </nav>
-                    </noscript>
-                    <!-- Tab Navigation -->
-                    <div class="patient-shell-nav">
-                        <div >
-                            <nav  aria-label="<?= esc(lang('UI.patientProfileWorkspace')) ?>" role="tablist">
-                                <button type="button" data-patient-tab="details"
-                                        id="details-tab" 
-                                        role="tab"
-                                        aria-selected="true"
-                                        aria-controls="details-content"
-                                        tabindex="0"
-                                        class="tab-button active">
-                                    <span ><?= esc(lang('UI.patientTabDetails')) ?></span>
-                                </button>
-                                <button type="button" data-patient-tab="timeline"
-                                        id="timeline-tab"
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="timeline-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabTimeline')) ?></span>
-                                </button>
-                                <button type="button" data-patient-tab="examinations"
-                                        id="examinations-tab" 
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="examinations-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabExams')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['examinations'] ?? count($examinations)) ?></span>
-                                </button>
-                                <button type="button" data-patient-tab="appointments"
-                                        id="appointments-tab" 
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="appointments-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabAppts')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['appointments'] ?? count($appointments)) ?></span>
-                                </button>
-                                <button type="button" data-patient-tab="treatments"
-                                        id="treatments-tab" 
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="treatments-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTreatments')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['treatments'] ?? count($treatments)) ?></span>
-                                </button>
-                                <button type="button" data-patient-tab="prescriptions"
-                                        id="prescriptions-tab" 
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="prescriptions-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabRx')) ?></span> <span class="tab-count"><?= count($prescriptions) ?></span>
-                                </button>
-                                <?php if (!empty($attachments_enabled)): ?>
-                                    <button type="button" data-patient-tab="attachments"
-                                            id="attachments-tab" 
-                                            role="tab"
-                                            aria-selected="false"
-                                            aria-controls="attachments-content"
-                                            tabindex="-1"
-                                            class="tab-button">
-                                        <span ><?= esc(lang('UI.patientTabAttachments')) ?></span> <span class="tab-count"><?= count($attachments ?? []) ?></span>
-                                    </button>
-                                <?php endif; ?>
-                                <?php if (!empty($contracts_enabled)): ?>
-                                    <button type="button" data-patient-tab="contracts"
-                                            id="contracts-tab" 
-                                            role="tab"
-                                            aria-selected="false"
-                                            aria-controls="contracts-content"
-                                            tabindex="-1"
-                                            class="tab-button">
-                                        <span ><?= esc(lang('UI.patientTabContracts')) ?></span> <span class="tab-count"><?= count($contracts ?? []) ?></span>
-                                    </button>
-                                <?php endif; ?>
-                                <?php if ($canViewFinance): ?>
-                                <button type="button" data-patient-tab="finances"
-                                        id="finances-tab"<?= $deferLedger ? ' data-deferred-ledger' : '' ?>
-                                        role="tab"
-                                        aria-selected="false"
-                                        aria-controls="finances-content"
-                                        tabindex="-1"
-                                        class="tab-button">
-                                    <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= $ledgerCount ?></span>
-                                </button>
-                                <?php endif; ?>
-                            </nav>
-
-                            <!-- Search and Filter Controls -->
-                            <div id="historyControls" class="patient-filter-strip hidden">
-                                <div >
-                                    <input type="text" 
-                                           id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '') ?>"
-                                           placeholder="<?= esc(lang('UI.patientSearchHistory')) ?>" 
-                                           >
-
-                                </div>
-                                <div >
-                                    <input type="text" data-clinic-date="1"
-                                           id="startDate" aria-label="<?= esc(lang('Studio.dateFrom'),'attr') ?>" value="<?= esc($workspace_history['query']['start'] ?? '') ?>"
-                                           >
-                                    <input type="text" data-clinic-date="1"
-                                           id="endDate" aria-label="<?= esc(lang('Studio.dateTo'),'attr') ?>" value="<?= esc($workspace_history['query']['end'] ?? '') ?>"
-                                           >
-                                    <button id="historySearchAll" type="button" data-patient-history-apply ><?= esc(lang('PatientHistory.search')) ?></button>
-                                    <button type="button" data-patient-history-clear
-                                            >
-                                        <span><?= esc(lang('UI.patientClear')) ?></span>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Tab Content -->
-                    <div >
-                        <!-- Patient Details Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_details.php'; ?>
-
-                        <!-- Timeline Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_timeline.php'; ?>
-
+        <div class="patient-shell">
+            <noscript>
+                <nav aria-label="<?= esc(lang('UI.patientHistory')) ?>">
+                    <?php foreach ($historyTabs as $section => $label): ?>
+                        <a href="<?= esc($historyNavigation[$section]['latest']) ?>#<?= esc($section) ?>-content"><?= esc(lang($label)) ?></a>
+                    <?php endforeach; ?>
+                </nav>
+            </noscript>
+            <!-- Tab Navigation -->
+            <div class="patient-shell-nav">
+                <div>
+                    <nav aria-label="<?= esc(lang('UI.patientProfileWorkspace')) ?>" role="tablist">
+                        <button type="button" data-patient-tab="details"
+                                id="details-tab"
+                                role="tab"
+                                aria-selected="true"
+                                aria-controls="details-content"
+                                tabindex="0"
+                                class="tab-button active">
+                            <span ><?= esc(lang('UI.patientTabDetails')) ?></span>
+                        </button>
+                        <button type="button" data-patient-tab="timeline"
+                                id="timeline-tab"
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="timeline-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTabTimeline')) ?></span>
+                        </button>
+                        <button type="button" data-patient-tab="examinations"
+                                id="examinations-tab"
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="examinations-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTabExams')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['examinations'] ?? count($examinations)) ?></span>
+                        </button>
+                        <button type="button" data-patient-tab="appointments"
+                                id="appointments-tab"
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="appointments-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTabAppts')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['appointments'] ?? count($appointments)) ?></span>
+                        </button>
+                        <button type="button" data-patient-tab="treatments"
+                                id="treatments-tab"
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="treatments-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTreatments')) ?></span> <span class="tab-count"><?= (int) ($historyCounts['treatments'] ?? count($treatments)) ?></span>
+                        </button>
+                        <button type="button" data-patient-tab="prescriptions"
+                                id="prescriptions-tab"
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="prescriptions-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTabRx')) ?></span> <span class="tab-count"><?= count($prescriptions) ?></span>
+                        </button>
                         <?php if (!empty($attachments_enabled)): ?>
-                            <!-- Attachments Tab -->
-                            <?php include APPPATH.'Views/patient/partials/workspace_attachments.php'; ?></section>
-                            </div>
+                            <button type="button" data-patient-tab="attachments"
+                                    id="attachments-tab"
+                                    role="tab"
+                                    aria-selected="false"
+                                    aria-controls="attachments-content"
+                                    tabindex="-1"
+                                    class="tab-button">
+                                <span ><?= esc(lang('UI.patientTabAttachments')) ?></span> <span class="tab-count"><?= count($attachments ?? []) ?></span>
+                            </button>
                         <?php endif; ?>
-
                         <?php if (!empty($contracts_enabled)): ?>
-                            <!-- Contracts Tab -->
-                            <?php include APPPATH.'Views/patient/partials/workspace_contracts.php'; ?>
+                            <button type="button" data-patient-tab="contracts"
+                                    id="contracts-tab"
+                                    role="tab"
+                                    aria-selected="false"
+                                    aria-controls="contracts-content"
+                                    tabindex="-1"
+                                    class="tab-button">
+                                <span ><?= esc(lang('UI.patientTabContracts')) ?></span> <span class="tab-count"><?= count($contracts ?? []) ?></span>
+                            </button>
                         <?php endif; ?>
+                        <?php if ($canViewFinance): ?>
+                        <button type="button" data-patient-tab="finances"
+                                id="finances-tab"<?= $deferLedger ? ' data-deferred-ledger' : '' ?>
+                                role="tab"
+                                aria-selected="false"
+                                aria-controls="finances-content"
+                                tabindex="-1"
+                                class="tab-button">
+                            <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= $ledgerCount ?></span>
+                        </button>
+                        <?php endif; ?>
+                    </nav>
 
-                        <?php foreach (['examinations', 'appointments', 'treatments'] as $section): ?>
-                            <?php if (isset($workspaceHistoryPages[$section])): ?>
-                                <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
-                            <?php else: ?>
-                                <div id="<?= esc($section) ?>-content" class="tab-content hidden" data-deferred-history>
-                                    <a href="<?= esc($historyNavigation[$section]['latest']) ?>"><?= esc(lang($historyTabs[$section])) ?></a>
-                                </div>
-                            <?php endif; ?>
-                        <?php endforeach; ?>
-                        <!-- Prescriptions Tab -->
-                        <?php include APPPATH.'Views/patient/partials/workspace_prescriptions.php'; ?>
-                        <!-- Financials Tab -->
-                        <?php if ($canViewFinance && !$deferLedger) include APPPATH.'Views/patient/partials/workspace_finances.php'; ?>
+                    <!-- Search and Filter Controls -->
+                    <div id="historyControls" class="patient-filter-strip hidden">
+                        <div>
+                            <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
+                            <input type="search" dir="auto" id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '', 'attr') ?>">
+                        </div>
+                        <div>
+                            <label><?= esc(lang('Studio.dateFrom')) ?>
+                                <input type="text" data-clinic-date="1"
+                                       id="startDate" value="<?= esc($workspace_history['query']['start'] ?? '', 'attr') ?>">
+                            </label>
+                            <label><?= esc(lang('Studio.dateTo')) ?>
+                                <input type="text" data-clinic-date="1"
+                                       id="endDate" value="<?= esc($workspace_history['query']['end'] ?? '', 'attr') ?>">
+                            </label>
+                            <button id="historySearchAll" class="button secondary" type="button" data-patient-history-apply><?= esc(lang('PatientHistory.search')) ?></button>
+                            <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
 
-                        <!-- Tooth Modal -->
-                        <div id="toothModal" class="hidden">
-                            <div >
-                                <div  id="modalContent">
-                                    <!-- Enhanced Modal Header -->
-                                    <div >
-                                        <div ></div>
-                                        <div >
-                                            <div >
-                                                <div >
-                                                    <div >
+            <!-- Tab Content -->
+            <div class="patient-panels">
+                <!-- Patient Details Tab -->
+                <?php include APPPATH.'Views/patient/partials/workspace_details.php'; ?>
 
-                                                    </div>
-                                                    <div>
-                                                        <h3 >
-                                                            <?= esc(lang('UI.patientToothConditionHeadingPrefix')) ?>
-                                                            <span id="modalToothNumber" ></span>
-                                                            <?= esc(lang('UI.patientToothConditionHeadingSuffix')) ?>
-                                                        </h3>
-                                                        <p ><?= esc(lang('UI.patientToothConditionSubtitle')) ?></p>
-                                                    </div>
-                                                </div>
-                                                <button onclick="closeToothModal()" >
+                <!-- Timeline Tab -->
+                <?php include APPPATH.'Views/patient/partials/workspace_timeline.php'; ?>
 
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
+                <?php if (!empty($attachments_enabled)): ?>
+                    <!-- Attachments Tab -->
+                    <?php include APPPATH.'Views/patient/partials/workspace_attachments.php'; ?>
+                <?php endif; ?>
 
-                                    <!-- Modal Body -->
-                                    <div >
-                                        <form id="toothForm" onsubmit="updateTooth(event)">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" id="toothNumber" name="tooth_number">
-                                            <input type="hidden" name="patient_id" value="<?= $patient['id'] ?>">
+                <?php if (!empty($contracts_enabled)): ?>
+                    <!-- Contracts Tab -->
+                    <?php include APPPATH.'Views/patient/partials/workspace_contracts.php'; ?>
+                <?php endif; ?>
 
-                                            <div >
-                                                <!-- Condition Type -->
-                                                <div>
-                                                    <label for="condition_type" ><?= esc(lang('UI.patientConditionType')) ?></label>
-                                                    <select id="condition_type" name="condition_type" required>
-                                                        <option value=""><?= esc(lang('Studio.chartSelectCondition')) ?></option>
-                                                        <option value="healthy"><?= esc(lang('UI.patientConditionHealthy')) ?></option>
-                                                        <option value="cavity"><?= esc(lang('UI.patientConditionCavity')) ?></option>
-                                                        <option value="filling"><?= esc(lang('UI.patientConditionFilling')) ?></option>
-                                                        <option value="crown"><?= esc(lang('UI.patientConditionCrown')) ?></option>
-                                                        <option value="root_canal"><?= esc(lang('UI.patientConditionRootCanal')) ?></option>
-                                                        <option value="extracted"><?= esc(lang('UI.patientConditionExtracted')) ?></option>
-                                                        <option value="implant"><?= esc(lang('UI.patientConditionImplant')) ?></option>
-                                                        <option value="bridge"><?= esc(lang('UI.patientConditionBridge')) ?></option>
-                                                        <option value="partial_denture"><?= esc(lang('UI.patientConditionPartialDenture')) ?></option>
-                                                        <option value="full_denture"><?= esc(lang('UI.patientConditionFullDenture')) ?></option>
-                                                        <option value="other"><?= esc(lang('UI.patientConditionOther')) ?></option>
-                                                    </select>
-                                                </div>
-
-                                                <!-- Condition Description -->
-                                                <div>
-                                                    <label for="condition_description" ><?= esc(lang('UI.patientConditionDescription')) ?></label>
-                                                    <textarea id="condition_description" name="condition_description" rows="3"  placeholder="<?= esc(lang('UI.patientConditionDescriptionPlaceholder')) ?>"></textarea>
-                                                </div>
-
-                                                <!-- Treatment Notes -->
-                                                <div>
-                                                    <label for="treatment_notes" ><?= esc(lang('UI.patientTreatmentNotes')) ?></label>
-                                                    <textarea id="treatment_notes" name="treatment_notes" rows="3"  placeholder="<?= esc(lang('UI.patientTreatmentNotesPlaceholder')) ?>"></textarea>
-                                                </div>
-
-                                                <!-- Treatment Status -->
-                                                <div>
-                                                    <label for="treatment_status" ><?= esc(lang('UI.patientTreatmentStatus')) ?></label>
-                                                    <select id="treatment_status" name="treatment_status">
-                                                        <option value=""><?= esc(lang('Studio.chartUnknown')) ?></option>
-                                                        <option value="pending"><?= esc(lang('UI.patientTreatmentStatusPending')) ?></option>
-                                                        <option value="in_progress"><?= esc(lang('UI.patientTreatmentStatusInProgress')) ?></option>
-                                                        <option value="completed"><?= esc(lang('UI.patientTreatmentStatusCompleted')) ?></option>
-                                                        <option value="needs_attention"><?= esc(lang('UI.patientTreatmentStatusNeedsAttention')) ?></option>
-                                                    </select>
-                                                </div>
-                                            </div>
-
-                                            <!-- Modal Footer -->
-                                            <div >
-                                                <button type="button" onclick="resetTooth()" >
-                                                    <?= esc(lang('Studio.chartRemoveStatus')) ?>
-                                                </button>
-                                                <div >
-                                                    <button type="button" onclick="closeToothModal()" >
-                                                        <?= esc(lang('UI.cancel')) ?>
-                                                    </button>
-                                                    <button type="submit" >
-                                                        <?= esc(lang('UI.settingsSaveChanges')) ?>
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </form>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>                    </div>
-                </div> 
-           </div>
-
-
+                <?php foreach (['examinations', 'appointments', 'treatments'] as $section): ?>
+                    <?php if (isset($workspaceHistoryPages[$section])): ?>
+                        <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
+                    <?php else: ?>
+                        <div id="<?= esc($section) ?>-content" class="tab-content hidden" data-deferred-history>
+                            <a href="<?= esc($historyNavigation[$section]['latest']) ?>"><?= esc(lang($historyTabs[$section])) ?></a>
+                        </div>
+                    <?php endif; ?>
+                <?php endforeach; ?>
+                <!-- Prescriptions Tab -->
+                <?php include APPPATH.'Views/patient/partials/workspace_prescriptions.php'; ?>
+                <!-- Financials Tab -->
+                <?php if ($canViewFinance && !$deferLedger) include APPPATH.'Views/patient/partials/workspace_finances.php'; ?>
+            </div>
+        </div>
     </div>
 </div>
-
 
 <style>
     .patient-odontogram-mini-svg {
@@ -1130,6 +771,9 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
 <?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
+<?php if ($v4Can('patients', 'edit')): ?>
+<?= view('patient/partials/create_form_script') ?>
+<?php endif ?>
 <?php if ($v4Can('treatments', 'create')): ?>
 <script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>
 <script src="<?= base_url('assets/js/studio-treatment-form.js') ?>?v=<?= esc(asset_version('assets/js/studio-treatment-form.js')) ?>"></script>
@@ -1138,7 +782,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <script src="<?= base_url('assets/js/app-drawer.js') ?>?v=<?= esc(asset_version('assets/js/app-drawer.js')) ?>"></script>
 <?php include APPPATH.'Views/patient/partials/history_runtime.php'; ?>
 
-<?php include APPPATH.'Views/patient/partials/clinical_presentation_runtime.php'; ?>
+<?php if ($canViewFinance && $v4Can('finance', 'create')) include APPPATH.'Views/patient/partials/clinical_presentation_runtime.php'; ?>
 
 <script src="<?= base_url('assets/js/studio-patient-workspace.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-workspace.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-patient-sections.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-sections.js')) ?>" defer></script>

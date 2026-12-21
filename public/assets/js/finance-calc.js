@@ -19,6 +19,87 @@
   };
   window.financeReceiptPreview = (amount, rate) => convert(amount, rate, true);
 
+  // Preview only. Use the refreshed invoice due and the converted booked amount, in cents.
+  window.financeRemainderPreview = (due, booked) => {
+    const balance = scaled(due, 2);
+    const received = scaled(booked, 2);
+    if (!balance || !received || received > balance) return '';
+    const left = balance - received;
+    return String(left / 100n) + '.' + String(left % 100n).padStart(2, '0');
+  };
+
+  // Finance::normalizeProviderSplitPayloads rounds each share before adding it.
+  const providerShareCents = (gross, mode, value) => {
+    const raw = parseFloat(value);
+    if (!Number.isFinite(raw) || raw <= 0) return 0n;
+    if (mode === 'fixed') {
+      if (raw >= Number(gross) / 100) return gross;
+      // Keep the previous preview for off-step input without rewriting the field.
+      return scaled(value, 2) ?? scaled(raw.toFixed(2), 2);
+    }
+    if (raw >= 100) return gross;
+    // Retain the percentage's precision until the share is rounded.
+    const [coefficient, exponent = '0'] = String(raw).split('e');
+    const places = coefficient.split('.')[1]?.length || 0;
+    const divisor = 100n * 10n ** BigInt(places - Number(exponent));
+    return (gross * scaled(coefficient, places) + divisor / 2n) / divisor;
+  };
+
+  window.bindFinanceProviderRows = (section, grossInput, allocationsList, addBtn, updateRowState) => {
+    const grossPreview = section.querySelector('[id$="splitGrossPreview"]');
+    const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
+    const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
+    const grossCents = () => scaled(grossInput?.value, 2) ?? 0n;
+    const share = (gross, row) => providerShareCents(gross,
+      row.querySelector('.provider-split-mode').value, row.querySelector('.provider-split-value').value);
+
+    const updateSummary = () => {
+      const gross = grossCents();
+      let total = 0n;
+      const rows = allocationsList.querySelectorAll('.provider-allocation-row');
+      rows.forEach((row, index) => {
+        const cents = share(gross, row);
+        total += cents;
+        row.querySelector('.provider-row-share-value').textContent = money(cents);
+        updateRowState(row);
+        // Disabled guest/staff controls leave holes in individual columns.
+        row.querySelectorAll('[name^="provider_"]').forEach(field => {
+          field.name = field.name.replace(/\[\d*\]$/, '[' + index + ']');
+        });
+        const remove = row.querySelector('.provider-remove-row');
+        remove.disabled = rows.length <= 1;
+        remove.classList.toggle('opacity-50', remove.disabled);
+      });
+      if (total > gross) total = gross;
+      if (grossPreview) grossPreview.textContent = money(gross);
+      if (providerPreview) providerPreview.textContent = money(total);
+      if (clinicPreview) clinicPreview.textContent = money(gross - total);
+    };
+
+    const bindAllocation = (row, amountSubmitted) => {
+      row.querySelector('.provider-split-mode').addEventListener('change', updateSummary);
+      row.querySelector('.provider-split-value').addEventListener('input', updateSummary);
+      const pay = row.querySelector('.provider-paid-toggle');
+      const amount = row.querySelector('.provider-paid-amount');
+      let untouched = !amountSubmitted && !pay.checked && !amount.value;
+      amount.addEventListener('input', () => { untouched = false; });
+      pay.addEventListener('change', () => {
+        if (pay.checked && untouched && !amount.value) amount.value = money(share(grossCents(), row));
+        untouched = false;
+        updateRowState(row);
+      });
+      row.querySelector('.provider-remove-row').addEventListener('click', () => {
+        if (allocationsList.children.length <= 1) return;
+        const adjacent = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        updateSummary();
+        const input = adjacent?.querySelector('.provider-split-value:enabled');
+        (input || addBtn)?.focus();
+      });
+    };
+    return {updateSummary, bindAllocation};
+  };
+
   const bindPatientLink = (form) => {
     const patient = form.querySelector('[data-studio-patient-picker]');
     if (!patient) return;

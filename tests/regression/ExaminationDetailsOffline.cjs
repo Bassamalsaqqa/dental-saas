@@ -79,6 +79,55 @@ const assert = require('node:assert/strict');
             await page.fill('textarea', text);
             await choose('Second');
             assert.deepEqual(await fields(), {pregnancy:'1', details:text});
+            // Switching to a different file must account for every unsaved answer.
+            await page.goto('http://127.0.0.1:57526/');
+            await page.locator('select').evaluate(field => {
+                Object.assign(field.dataset, {reviewPatient:'new', reviewMessage:'Discard notes?',
+                    reviewCancel:'Keep',reviewConfirm:'Change'});
+                for (const key of ['chief_complaint','clinical_findings','diagnosis']) {
+                    const input = document.createElement('textarea');
+                    input.id = input.name = key;
+                    input.className = 'narrative';
+                    const wrap = document.createElement('div');
+                    wrap.className = 'clinical-narrative-grid';
+                    wrap.append(input);
+                    field.form.append(wrap);
+                }
+            });
+            const {execFileSync} = require('node:child_process');
+            const dialog = execFileSync('php',['-r',[
+                'function esc($v){return $v;} function lang($v){return $v;}',
+                '$studioIcon = fn($name)=>""; require "app/Views/components/studio_action_dialog.php";',
+            ].join(' ')],{encoding:'utf8'});
+            await page.setContent((await page.content()).replace('</body>', dialog + '</body>'));
+            for (const name of ['studio-patient-picker','studio-clinical-form','studio-dialogs']) {
+                await page.addScriptTag({path:'public/assets/js/'+name+'.js'});
+            }
+            await choose('First');
+            for (const input of await page.locator('.narrative').all()) await input.fill(text);
+            await page.check('[type=checkbox]');
+            await page.fill('#health_update_details', text);
+            await choose('Second');
+            await page.locator('[data-action-dialog-cancel]:focus').waitFor();
+            assert.equal(await page.inputValue('select'),'1');
+            assert.match(await page.locator('#action-dialog-context').textContent(), /First\s+Second/);
+            await page.keyboard.press('Escape');
+            await page.locator('#patientSelect-search:focus').waitFor();
+            assert.equal(await page.inputValue('select'),'1');
+            assert.equal(await page.inputValue('#health_update_details'), text);
+            for (const input of await page.locator('.narrative').all()) assert.equal(await input.inputValue(), text);
+            await choose('Second');
+            await page.click('[data-action-dialog-confirm]');
+            await page.waitForFunction(() => document.querySelector('select').value === '2');
+            for (const input of await page.locator('.narrative').all()) assert.equal(await input.inputValue(), '');
+            assert.equal(await page.inputValue('#health_update_details'), '');
+            assert.equal(await page.isChecked('[type=checkbox]'), false);
+            await page.fill('#diagnosis',text);
+            await page.click('.patient-picker-clear');
+            await page.click('[data-action-dialog-cancel]');
+            assert.equal(await page.inputValue('select'),'2');
+            assert.equal(await page.inputValue('#diagnosis'), text);
+
             // Recorded health evidence fixes patient identity on edit. Hidden
             // questions remain omitted even without an editable patient picker.
             await page.setContent(`<html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">

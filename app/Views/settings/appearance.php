@@ -30,6 +30,7 @@ $nonce=config('App')->CSPEnabled?service('response')->getCSP()->getStyleNonce():
 <div class="appearance-layout">
 <form id="appearance-form" class="studio-form" method="post" action="<?= esc($saveUrl,'attr') ?>">
 <?= csrf_field() ?>
+<?php if (!$platformEditor && $canPublish): ?><?= view('components/studio_context') ?><?php endif ?>
 <input type="hidden" name="version" value="<?= esc($draft('version')??$themeState['version'],'attr') ?>"><input type="hidden" name="platform_version" value="<?= esc($draft('platform_version')??$themeState['platform_version'],'attr') ?>">
 <?php if($invalidOverride): ?>
 <p class="form-notice form-notice--error" role="alert"><?= $st('invalidOverrideHelp') ?></p>

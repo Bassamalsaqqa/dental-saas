@@ -16,6 +16,17 @@ return [
         'extraction' => 'خلع',
     ],
     'procedures' => [
+        // Historical types are displayed only for existing records.
+        'cleaning' => 'تنظيف الأسنان للكبار (سابق)',
+        'extraction' => 'خلع بسيط (سابق)',
+        'filling' => 'حشوة تجميلية (سابق)',
+        'root_canal' => 'علاج عصب (سابق)',
+        'orthodontic' => 'تقويم الأسنان (سابق)',
+        'implant' => 'زراعة أسنان (سابق)',
+        'veneers' => 'قشرة تجميلية (سابق)',
+        'whitening' => 'تبييض الأسنان (سابق)',
+        'gum_treatment' => 'علاج اللثة (سابق)',
+        'oral_surgery' => 'جراحة الفم (سابق)',
         'comprehensive_oral_evaluation' => 'فحص شامل للفم والأسنان',
         'periodic_oral_evaluation' => 'فحص دوري للفم والأسنان',
         'emergency_oral_evaluation' => 'فحص طارئ للفم والأسنان',

@@ -1,1 +1,8 @@
-<section class="form-section"><header><h2><?= esc(lang('TenantMisc.backupRestore')) ?></h2></header><div class="settings-information"><h3><?= esc(lang('TenantMisc.backupManagedPlatformTitle')) ?></h3><p><?= esc(lang('TenantMisc.backupManagedPlatformDesc')) ?></p></div></section><section class="form-section"><header><h2><?= esc(lang('Studio.exportRetention')) ?></h2></header><?php if(!session('global_mode')): ?><p><?= esc(lang('Studio.retentionManaged')) ?></p><?php else: ?><form method="post" action="<?= base_url('settings/updateRetention') ?>" data-settings-form><?= csrf_field() ?><fieldset class="settings-choice-list"><legend><?= esc(lang('Studio.exportRetention')) ?></legend><?php foreach(['latest'=>'Studio.retentionLatest','keep_last_n'=>'Studio.retentionCount','keep_x_days'=>'Studio.retentionDays'] as $value=>$label): ?><label><input type="radio" name="retention_mode" value="<?= $value ?>" <?= ($settings['retention_mode']??'latest')===$value?'checked':'' ?>><span><?= esc(lang($label)) ?></span></label><?php endforeach; ?></fieldset><footer class="settings-save"><button type="submit" class="button primary" <?= $settingsEdit?'':'disabled' ?>><?= esc(lang('UI.settingsSaveChanges')) ?></button></footer></form><?php endif; ?></section>
+<section class="form-section">
+    <header><h2><?= esc(lang('TenantMisc.backupManagedPlatformTitle')) ?></h2></header>
+    <p><?= esc(lang('TenantMisc.backupManagedPlatformDesc')) ?></p>
+</section>
+<section class="form-section">
+    <header><h2><?= esc(lang('Studio.exportRetention')) ?></h2></header>
+    <p><?= esc(lang('Studio.retentionManaged')) ?></p>
+</section>

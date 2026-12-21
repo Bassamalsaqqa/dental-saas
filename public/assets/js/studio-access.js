@@ -30,15 +30,21 @@ function enhance(root){[...(root.matches?.('input[type=password]')?[root]:[]),..
  function state(){const shown=field.type==='text',text=shown?config.dataset.hide:config.dataset.show;caption.textContent=shown?config.dataset.hideShort:config.dataset.showShort;button.disabled=field.disabled;button.title=text;button.setAttribute('aria-label',text+(label?' — '+label:''));slash.style.display=shown?'':'none';}
  field.before(wrap);wrap.append(field,button);state();
  button.addEventListener('click',()=>{const start=field.selectionStart,end=field.selectionEnd;field.type=field.type==='password'?'text':'password';state();field.focus({preventScroll:true});if(start!==null)field.setSelectionRange(start,end);});
- field.form?.addEventListener('submit',()=>{field.type='password';state();},true);
+ const conceal = () => { field.type = 'password'; state(); };
+ field.form?.addEventListener('submit', conceal, true);
+ field.form?.addEventListener('studio:account-state', () => field.disabled ? conceal() : state());
+ const details = field.closest('details');
+ details?.addEventListener('toggle', () => { if (!details.open) conceal(); });
+ field.closest('dialog')?.addEventListener('close', conceal);
+ window.addEventListener('pagehide', conceal);
  });}
 
 // Native navigation forms: pending feedback after validation/other handlers; never disable successful form fields.
 const submissions=new Map();
-// Patient registration opts into studio-forms.js; never attach two pending owners to that form.
+// Native forms managed by studio-forms.js already lock repeated submissions.
 document.addEventListener('submit',event=>{const form=event.target;
 if(form.matches('form[data-clinical-print][target="_blank"]'))return;
-if(form.method.toLowerCase()!=='post'||form.closest('dialog')||form.matches('[data-patient-create-form][data-pending-text]'))return;if(submissions.has(form)){event.preventDefault();event.stopImmediatePropagation();return;}setTimeout(()=>{if(event.defaultPrevented||submissions.has(form))return;const button=event.submitter;if(!button||button.querySelector('input'))return;submissions.set(form,{button,nodes:[...button.childNodes],label:button.getAttribute('aria-label')});form.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');button.textContent=config.dataset.pending;},0);},true);
+if(form.method.toLowerCase()!=='post'||form.closest('dialog')||form.matches('[data-patient-create-form][data-pending-text],[data-unsaved-form][data-prevent-repeat][data-pending-text]'))return;if(submissions.has(form)){event.preventDefault();event.stopImmediatePropagation();return;}setTimeout(()=>{if(event.defaultPrevented||submissions.has(form))return;const button=event.submitter;if(!button||button.querySelector('input'))return;submissions.set(form,{button,nodes:[...button.childNodes],label:button.getAttribute('aria-label')});form.setAttribute('aria-busy','true');button.setAttribute('aria-disabled','true');button.textContent=config.dataset.pending;},0);},true);
 window.addEventListener('pageshow',()=>{submissions.forEach(({button,nodes,label},form)=>{button.replaceChildren(...nodes);button.removeAttribute('aria-disabled');if(label!==null)button.setAttribute('aria-label',label);form.removeAttribute('aria-busy');});submissions.clear();});
  enhance(document);new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1&&!node.closest('.studio-password'))enhance(node);}).observe(document.body,{childList:true,subtree:true});
 })();

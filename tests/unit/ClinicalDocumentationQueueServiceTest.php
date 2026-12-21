@@ -31,6 +31,13 @@ final class ClinicalDocumentationQueueServiceTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    private function signReviewed(int $clinicId, int $signedId): void
+    {
+        $row = $this->db->table('examinations')->where(['clinic_id'=>$clinicId, 'id'=>$signedId])->get()->getRowArray();
+        $notes = new ExaminationNoteGovernanceService($this->db);
+        $notes->sign($clinicId, $signedId, 901, 'Queue Dentist', $notes::revision($row));
+    }
+
     public function testQueueClassifiesUnsignedCompletedAndOverdueDrafts(): void
     {
         [$clinicId, $patientId] = $this->clinicAndPatient('primary');
@@ -38,7 +45,7 @@ final class ClinicalDocumentationQueueServiceTest extends CIUnitTestCase
         $signedId = $this->examination($clinicId, $patientId, 'completed', date('Y-m-d'));
         $overdueId = $this->examination($clinicId, $patientId, 'in_progress', date('Y-m-d', strtotime('-2 days')));
         $this->examination($clinicId, $patientId, 'pending', date('Y-m-d'));
-        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $signedId, 901, 'Queue Dentist');
+        $this->signReviewed($clinicId, $signedId);
 
         $summary = (new ClinicalDocumentationQueueService($this->db))->summary($clinicId, 10);
 
@@ -67,7 +74,7 @@ final class ClinicalDocumentationQueueServiceTest extends CIUnitTestCase
         $readyId = $this->examination($clinicId, $patientId, 'completed', date('Y-m-d'));
         $signedId = $this->examination($clinicId, $patientId, 'completed', date('Y-m-d'));
         $overdueId = $this->examination($clinicId, $patientId, 'pending', date('Y-m-d', strtotime('-1 day')));
-        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $signedId, 901, 'Queue Dentist');
+        $this->signReviewed($clinicId, $signedId);
         session()->set('active_clinic_id', $clinicId);
         $model = new ExaminationModel();
 

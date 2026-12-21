@@ -65,28 +65,31 @@ class SupplierModel extends TenantAwareModel
 
     public function getDirectoryDataByClinic(int $clinicId, string $search = '', bool $includeFinance = false): array
     {
-        $inventorySummary = $this->db->table('inventory')
+        // Include historical items. A preferred supplier may also be the direct supplier.
+        // UNION deduplicates each supplier/item pair, keeping other suppliers for the same item.
+        $direct = $this->db->table('inventory')
+            ->select('supplier_id, id AS inventory_id')
+            ->where('clinic_id', $clinicId)
+            ->where('supplier_id IS NOT NULL', null, false);
+        $linked = $this->db->table('inventory_supplier_links l')
+            ->select('l.supplier_id, l.inventory_id')
+            ->join('inventory i', 'i.clinic_id = l.clinic_id AND i.id = l.inventory_id', 'inner')
+            ->where('l.clinic_id', $clinicId);
+        $inventorySummary = $this->db->newQuery()
+            ->fromSubquery($direct->union($linked), 'supplier_items')
             ->select('supplier_id, COUNT(*) AS item_count', false)
-            ->where('clinic_id', $clinicId)
-            ->where('supplier_id IS NOT NULL', null, false)
-            ->groupBy('supplier_id')
-            ->getCompiledSelect();
-
-        $linkSummary = $this->db->table('inventory_supplier_links')
-            ->select('supplier_id, COUNT(DISTINCT inventory_id) AS linked_item_count', false)
-            ->where('clinic_id', $clinicId)
             ->groupBy('supplier_id')
             ->getCompiledSelect();
 
         $builder = $this->db->table('suppliers s')
             ->select('
                 s.id, s.name, s.whatsapp, s.phone, s.email, s.is_active, s.created_at,
-                COALESCE(inv.item_count, 0) + COALESCE(links.linked_item_count, 0) AS item_count
+                COALESCE(inv.item_count, 0) AS item_count
             ', false)
             ->join("({$inventorySummary}) inv", 'inv.supplier_id = s.id', 'left', false)
-            ->join("({$linkSummary}) links", 'links.supplier_id = s.id', 'left', false)
             ->where('s.clinic_id', $clinicId)
-            ->orderBy('s.name', 'ASC');
+            ->orderBy('s.name', 'ASC')
+            ->orderBy('s.id', 'ASC');
 
         if ($includeFinance) {
             $bills = (new \App\Services\FinanceObligationReadService($this->db))->currentSupplierBills($clinicId);

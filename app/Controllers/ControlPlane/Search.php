@@ -64,32 +64,7 @@ class Search extends BaseController
             ];
         }
 
-        $navLinks = [
-            ['title' => 'Dashboard', 'url' => 'controlplane/dashboard', 'keywords' => ['overview', 'metrics']],
-            ['title' => 'Clinics', 'url' => 'controlplane/clinics', 'keywords' => ['tenants', 'customers', 'care']],
-            ['title' => 'Plans', 'url' => 'controlplane/plans', 'keywords' => ['catalog', 'pricing', 'offers']],
-            ['title' => 'Plan Requests', 'url' => 'controlplane/plan-requests', 'keywords' => ['queue', 'approve', 'change']],
-            ['title' => 'Operations', 'url' => 'controlplane/operations', 'keywords' => ['audit', 'activity', 'logs']],
-            ['title' => 'Settings', 'url' => 'controlplane/settings', 'keywords' => ['configuration', 'policy']],
-        ];
-
-        $needleLower = mb_strtolower($query);
-        foreach ($navLinks as $link) {
-            $haystack = array_merge([$link['title']], $link['keywords'] ?? []);
-            foreach ($haystack as $term) {
-                if (mb_stripos(mb_strtolower((string) $term), $needleLower) !== false) {
-                    $results['links'][] = [
-                        'title' => $link['title'],
-                        'url' => $link['url'],
-                    ];
-                    break;
-                }
-            }
-            if (count($results['links']) >= 5) {
-                break;
-            }
-        }
-
+        $results['links'] = \App\Libraries\PlatformNavigation::search($query);
         return $this->response->setJSON(['results' => $results]);
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Libraries\RecordChanged;
 use App\Models\ExaminationModel;
 use App\Services\ExaminationNoteGovernanceService;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -33,12 +34,59 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    private function review(int $clinic, int $id): string
+    {
+        $row = $this->db->table('examinations')->where(['clinic_id'=>$clinic, 'id'=>$id])->get()->getRowArray();
+        return ExaminationNoteGovernanceService::revision($row);
+    }
+
+    public function testUnreviewedChangesCannotReachWriterOrSignatureEvenWithinOneSecond(): void
+    {
+        [$clinic, $id] = $this->fixture('completed');
+        $service = new ExaminationNoteGovernanceService($this->db);
+        $scope = ['clinic_id'=>$clinic, 'id'=>$id];
+        $read = fn() => $this->db->table('examinations')->where($scope)->get()->getRowArray();
+        $before = $read();
+        $reviewed = $service::revision($before + ['patient_number'=>'Joined', 'creator_first_name'=>'Display']);
+        self::assertSame($this->review($clinic, $id), $reviewed);
+        self::assertTrue($this->db->table('examinations')->where($scope)->update([
+            'diagnosis'=>'Revised after review', 'updated_at'=>$before['updated_at'],
+        ]));
+        $latest = $read();
+        self::assertSame($before['updated_at'], $latest['updated_at']);
+        $current = $service::revision($latest);
+        self::assertNotSame($reviewed, $current);
+
+        foreach ([$reviewed, null, '', [$current]] as $revision) {
+            try {
+                $service->updateUnsignedWithLock($clinic, $id, (int) $before['patient_id'], $revision,
+                    static fn() => self::fail('Unreviewed edit reached the clinical writer.'));
+                self::fail('Unreviewed edit was accepted.');
+            } catch (RecordChanged) {
+                self::assertSame(0, $this->db->transDepth);
+            }
+            try {
+                $service->sign($clinic, $id, 901, 'Signer', $revision);
+                self::fail('Unreviewed signature was accepted.');
+            } catch (RecordChanged) {
+                self::assertSame(0, $this->db->transDepth);
+            }
+            self::assertFalse($service->isSigned($clinic, $id));
+            self::assertSame($latest, $read());
+        }
+
+        $signed = $service->sign($clinic, $id, 901, 'Signer', $current);
+        [$snapshot, $signature] = $service->printableNote($clinic, $latest);
+        self::assertSame('Revised after review', $snapshot['diagnosis']);
+        self::assertSame($signed['signature'], $signature);
+    }
+
     public function testCompletedExaminationCanBeSignedOnceWithImmutableSnapshot(): void
     {
         [$clinicId, $examinationId] = $this->fixture('completed');
         $service = new ExaminationNoteGovernanceService($this->db);
 
-        $state = $service->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        $state = $service->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
         $this->assertTrue($state['signed']);
         $this->assertSame('Test Dentist', $state['signature']['signed_by_name']);
         $this->assertSame(64, strlen($state['signature']['content_hash']));
@@ -51,7 +99,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
 
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('already signed');
-        $service->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        $service->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
     }
 
     public function testPendingExaminationCannotBeSigned(): void
@@ -59,7 +107,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         [$clinicId, $examinationId] = $this->fixture('pending');
         $this->expectException(DomainException::class);
         $this->expectExceptionMessage('Complete the examination');
-        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
     }
 
     public function testSignatureLookupIsTenantScoped(): void
@@ -67,7 +115,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
         [$clinicId, $examinationId] = $this->fixture('completed');
         [$otherClinicId] = $this->fixture('completed');
         $service = new ExaminationNoteGovernanceService($this->db);
-        $service->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        $service->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
 
         $this->assertFalse($service->isSigned($otherClinicId, $examinationId));
         $this->assertFalse($service->state($otherClinicId, $examinationId)['signed']);
@@ -77,7 +125,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
     {
         [$clinicId, $examinationId] = $this->fixture('completed');
         $service = new ExaminationNoteGovernanceService($this->db);
-        $signed = $service->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        $signed = $service->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
         $first = $service->addAddendum($clinicId, $examinationId, 902, 'Reviewing Dentist', 'Correction', 'Corrected the tooth reference to tooth 16.');
         $second = $service->addAddendum($clinicId, $examinationId, 902, 'Reviewing Dentist', 'Clarification', 'No change to the diagnosis or treatment plan.');
 
@@ -90,7 +138,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
     public function testSignedExaminationCannotBeMutatedThroughModel(): void
     {
         [$clinicId, $examinationId] = $this->fixture('completed');
-        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $examinationId, 901, 'Test Dentist');
+        (new ExaminationNoteGovernanceService($this->db))->sign($clinicId, $examinationId, 901, 'Test Dentist', $this->review($clinicId, $examinationId));
         session()->set('active_clinic_id', $clinicId);
 
         $this->expectException(DomainException::class);
@@ -105,7 +153,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
             public string $time;
             protected function appendTimestamp(): string { return $this->time; }
         };
-        $initial = $service->sign($clinic, $id, 901, 'Signer');
+        $initial = $service->sign($clinic, $id, 901, 'Signer', $this->review($clinic, $id));
         $service->time = '2000-01-01 00:00:00';
         try {
             $service->addAddendum($clinic, $id, 902, 'First', 'Review', 'Early');
@@ -136,7 +184,7 @@ final class ExaminationNoteGovernanceServiceTest extends CIUnitTestCase
     {
         [$clinic, $exam] = $this->fixture('completed');
         $service = new ExaminationNoteGovernanceService($this->db);
-        $signature = $service->sign($clinic, $exam, 901, 'Signer')['signature'];
+        $signature = $service->sign($clinic, $exam, 901, 'Signer', $this->review($clinic, $exam))['signature'];
         if ($existing) {
             $service->addAddendum($clinic, $exam, 901, 'Signer', 'Review', 'Original body');
         }

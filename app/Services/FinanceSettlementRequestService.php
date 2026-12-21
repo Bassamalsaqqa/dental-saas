@@ -70,6 +70,59 @@ class FinanceSettlementRequestService  {
     private function prefix(int $clinic,int $actor,string $operation,array $ids):string {
         return 'v1.'.$clinic.'.'.$actor.'.'.$operation.'.'.substr($this->targetHash($ids),0,16).'.';
     }
+    /**
+     * Read existing single-document acknowledgements without issuing a new key or locking a writer.
+     * Use the indexed request prefixes for the actors on this invoice, never a clinic-wide JSON scan.
+     */
+    public function completedReceipts(int $clinic, int $invoice, array $payments): array
+    {
+        if (!$payments || !$this->db->tableExists('finance_settlement_requests')) {
+            return [];
+        }
+        $prefixes = [];
+        foreach ($payments as $row) {
+            $actor = (int) ($row['created_by'] ?? 0);
+            $operation = $row['type'] === 'adjustment' ? 'close_balance' : $row['type'];
+            if (!$actor || !in_array($operation, ['payment', 'refund', 'void', 'close_balance'], true)) {
+                return [];
+            }
+            $prefixes[$this->prefix($clinic, $actor, $operation, [$invoice])] = true;
+        }
+
+        $receipts = [];
+        foreach (array_chunk(array_keys($prefixes), 100) as $chunk) {
+            $query = $this->db->table('finance_settlement_requests')
+                ->select('actor_id, operation, result_json, terms_hash')
+                ->where('clinic_id', $clinic)->where('target_hash', $this->targetHash([$invoice]))
+                ->where('completed_at IS NOT NULL')->groupStart();
+            foreach ($chunk as $prefix) {
+                $query->orLike('request_key', $prefix, 'after');
+            }
+            foreach ($query->groupEnd()->get()->getResultArray() as $record) {
+                $json = $record['result_json'];
+                if (!is_string($json) || !hash_equals((string) $record['terms_hash'], hash('sha256', $json))) {
+                    throw new \DomainException('Unverified payment acknowledgement.');
+                }
+                $result = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+                if (($result['operation'] ?? null) !== $record['operation'] || ($result['targets'] ?? null) !== [$invoice]
+                    || !is_array($result['receipts']['finance'] ?? null)) {
+                    throw new \DomainException('Unverified payment context.');
+                }
+                foreach ($result['receipts']['finance'] as $receipt) {
+                    $id = (int) ($receipt['id'] ?? 0);
+                    $operation = ($receipt['type'] ?? '') === 'adjustment' ? 'close_balance' : ($receipt['type'] ?? '');
+                    if ($id <= 0 || isset($receipts[$id]) || $operation !== $record['operation']
+                        || (int) ($receipt['finance_id'] ?? 0) !== $invoice || (int) ($receipt['clinic_id'] ?? 0) !== $clinic
+                        || (int) ($receipt['created_by'] ?? 0) !== (int) $record['actor_id']) {
+                        throw new \DomainException('Unverified payment record.');
+                    }
+                    $receipts[$id] = $receipt;
+                }
+            }
+        }
+        return $receipts;
+    }
+
     /** Locks every parent in ascending order before current ledger reads. */
     private function snapshot(int $clinic,string $operation,array $targets):array  {
         $this->owned();
@@ -120,23 +173,97 @@ class FinanceSettlementRequestService  {
         }
         return ['revision'=>hash('sha256',$this->json(['state'=>$state,'base_currency'=>(string)settings()->get('currency','ILS')])),'parents'=>$parents,'state'=>$state,'receipt_ids'=>$receiptIds];
     }
+    /**
+     * Compare the allocation the operator saw with the locked row before opening a payment.
+     * The existing settlement revision remains the write precondition.
+     */
+    public static function allocationReference(array $row): string
+    {
+        $values = [];
+        foreach (['clinic_id','id','finance_id','patient_id','provider_type','provider_user_id',
+                  'provider_name_snapshot','status','provider_share_amount','provider_paid_amount','provider_balance_due'] as $key) {
+            $values[] = isset($row[$key]) ? (string) $row[$key] : null;
+        }
+        $values[] = ProviderCurrencySummary::currency($row['currency'] ?? null);
+        return hash('sha256', serialize($values));
+    }
+
     /** Bind a native edit form to the exact persisted parent it displayed. */
     public static function parentVersion(array $parent): string
     {
         $values=[];
-        foreach(['id','clinic_id','patient_id','examination_id','transaction_type','amount','amount_original','currency','exchange_rate','discount_amount','tax_amount','tax_percentage','total_amount','amount_paid','balance_due','payment_status','paid_date','due_date','payment_method','liquidity_account','counterparty_name','supplier_id','description','service_type','service_details','transaction_date','notes','updated_at'] as $field){
+        foreach(['id','clinic_id','patient_id','examination_id','transaction_type','amount','amount_original','currency','exchange_rate','discount_amount','tax_amount','tax_percentage','total_amount','amount_paid','balance_due','payment_status','paid_date','due_date','payment_method','liquidity_account','counterparty_name','supplier_id','expense_category','description','service_type','service_details','transaction_date','notes','updated_at'] as $field){
             $values[$field]=isset($parent[$field])?(string)$parent[$field]:null;
         }
         return hash('sha256',json_encode($values,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
     }
-    public function issue(int $clinic,int $actor,string $operation,array $targets):array  {
+    /**
+     * Look up the exact attempt, even when an unrelated payment has since posted.
+     * A missing claim is not a rejected payment. The original key must be reused
+     * while that revision can still be posted.
+     */
+    public function recordedEntry(int $clinic, int $actor, string $operation, int $id, array $attempt): ?int
+    {
+        $this->requireSchema();
+        $key = $attempt['request_key'] ?? '';
+        $prefix = $this->prefix($clinic, $actor, $operation, [$id]);
+        if (!in_array($operation, ['payment', 'refund'], true) || !str_starts_with($key, $prefix)
+            || !preg_match('/^[0-9a-f]{32}$/D', substr($key, strlen($prefix)))) {
+            throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
+        }
+        $row = $this->db->table('finance_settlement_requests')
+            ->where('clinic_id', $clinic)->where('request_key', $key)->get()->getRowArray();
+        if (!$row) {
+            return null;
+        }
+        $json = $row['result_json'] ?? null;
+        if (empty($row['completed_at']) || !is_string($json) || (int) $row['actor_id'] !== $actor
+            || $row['operation'] !== $operation || $row['target_hash'] !== $this->targetHash([$id])
+            || $row['expected_revision'] !== $attempt['settlement_revision']
+            || !hash_equals((string) $row['terms_hash'], hash('sha256', $json))) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        $result = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        $rows = $result['receipts']['finance'] ?? null;
+        if (($result['targets'] ?? null) !== [$id] || ($result['operation'] ?? null) !== $operation || !is_array($rows)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        if ($operation === 'payment' && !$rows && ($result['outcome']['already_paid'] ?? null) === true) {
+            return 0;
+        }
+        $receipt = $rows[0] ?? [];
+        if (count($rows) !== 1 || (int) ($receipt['id'] ?? 0) <= 0 || (int) ($receipt['finance_id'] ?? 0) !== $id
+            || (int) ($receipt['clinic_id'] ?? 0) !== $clinic || (int) ($receipt['created_by'] ?? 0) !== $actor
+            || ($receipt['type'] ?? null) !== $operation) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        return (int) $receipt['id'];
+    }
+
+    public function issue(int $clinic,int $actor,string $operation,array $targets, ?array $previous = null):array  {
         $this->requireSchema();
         $targets=$this->ids($targets);
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
         if((int)$this->db->transDepth!==0||!$this->db->transBegin())throw new \RuntimeException('Unable to read settlement context.');
         try {
             $snapshot=$this->snapshot($clinic,$operation,$targets);
-            $result=['request_key'=>$this->prefix($clinic,$actor,$operation,$targets).bin2hex(random_bytes(16)),'settlement_revision'=>$snapshot['revision']];
+            $key = null;
+            if ($previous !== null) {
+                // The parent lock orders this check against any delayed or in-flight writer.
+                $entry = $this->recordedEntry($clinic, $actor, $operation, $targets[0], $previous);
+                if ($entry !== null) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+                }
+                if (hash_equals($previous['settlement_revision'], $snapshot['revision'])) {
+                    $key = $previous['request_key'];
+                } elseif (empty($previous['reviewed'])) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_STALE');
+                }
+            }
+            $result = [
+                'request_key' => $key ?? $this->prefix($clinic, $actor, $operation, $targets) . bin2hex(random_bytes(16)),
+                'settlement_revision' => $snapshot['revision'],
+            ];
             // Expose the current existing canonical state, never a second calculator.
             if(count($targets)===1) {
                 $parent=array_values($snapshot['parents'])[0];
@@ -145,9 +272,21 @@ class FinanceSettlementRequestService  {
                 $result['finance_id']=(int)$parent['id'];
                 $result['transaction_id']=$parent['transaction_id'];
                 if(str_starts_with($operation,'provider_')) {
-                    foreach($snapshot['state'][0]['payouts'] as $p)if((int)$p['id']===$targets[0]){
-                        $result['facts']=['paid'=>(string)$p['provider_paid_amount'],'due'=>(string)$p['provider_balance_due'],'total'=>(string)$p['provider_share_amount']];
-                        $result['currency']=ProviderCurrencySummary::currency($p['currency']??null);
+                    $state = $snapshot['state'][0];
+                    foreach ($state['payouts'] as $payout) {
+                        if ((int) $payout['id'] !== $targets[0]) continue;
+                        $receipts = array_filter($state['provider_payments'],
+                            static fn(array $row): bool => (int) $row['provider_payout_id'] === $targets[0]);
+                        try {
+                            $position = FinanceMutationService::providerPosition($payout, $receipts);
+                        } catch (\DomainException) {
+                            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+                        }
+                        $result['facts'] = array_map(static fn(float $value): string =>
+                            number_format($value, 2, '.', ''), $position);
+                        $result['currency'] = ProviderCurrencySummary::currency($payout['currency'] ?? null);
+                        $result['allocation_reference'] = self::allocationReference($payout);
+                        break;
                     }
                 }
                 elseif ($operation === 'update' && $parent['transaction_type'] === 'expense'

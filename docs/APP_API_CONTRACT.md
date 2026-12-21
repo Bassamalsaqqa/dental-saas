@@ -36,6 +36,18 @@ The first-party contract reserves `/app-api/v1/*` for the same-origin React clie
 
 [Filters](../app/Config/Filters.php) exempt both namespaces from global web CSRF. The [App routes](../app/Config/Routes.php) apply `apphttps` to the group and `appcsrf` to mutations. Keep them outside `/api/*`.
 
+## Optional conditional edits
+
+The following detail GETs return a quoted strong `ETag`. Send its exact value in `If-Match` on a write to the same URL to reject stale changes. Omitting the header preserves existing behavior. The JSON bodies and authentication requirements stay the same.
+
+| Detail URL | Conditional writes |
+| --- | --- |
+| `/app-api/v1/patients/{id}` | PATCH with session and CSRF |
+| `/api/v1/appointments/{id}` | PUT with Bearer and clinic headers |
+| `/api/v1/finances/{id}` | PUT and DELETE with Bearer and clinic headers |
+
+The server checks the scoped record under lock. A list matches if any strong tag matches. `*` only checks existence. A stale or weak-only condition returns HTTP 412 without applying the write. The app API uses `error.code` of `precondition_failed`. These Bearer controllers use `status` of 412, `error` of `PRECONDITION_FAILED` and `messages.error`. Fetch the detail again and review the changes before resubmitting. Existing permissions, concealment, amendment and history rules still apply.
+
 ## Auth and Cookies
 
 Use same-origin credentialed requests with the CI4/IonAuth session. The cookie requires `HttpOnly`, explicit `SameSite` (likely `Lax` for same-origin `/app`) and production `Secure`. Never store auth tokens in `localStorage` or persist long-lived Bearer tokens. Authentication failures return JSON without HTML or redirects. Retain existing `/auth/*` routes during migration.

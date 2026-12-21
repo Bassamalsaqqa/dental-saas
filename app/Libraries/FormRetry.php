@@ -9,20 +9,30 @@ class FormRetry
 {
     protected const SCOPE = 'form_retry';
 
-    private static function prefix(object $session): string
+    protected static function prefix(object $session): string
     {
         $clinic = (int) $session->get('active_clinic_id');
         $actor = (int) $session->get('user_id');
         if ($clinic <= 0 || $actor <= 0 || $session->get('global_mode')) {
             throw new PageNotFoundException();
         }
-        $mode = $session->get('is_impersonating') ? 'acting' : 'own';
-        return static::SCOPE . "_{$clinic}_{$actor}_{$mode}_";
+        return static::SCOPE . '_' . StudioContext::marker($session) . '_';
+    }
+
+    /** Capture only the visible, non-secret fields named by the caller. */
+    public static function fields(object $request, array $names): array
+    {
+        $draft = [];
+        foreach ($names as $name) {
+            $value = $request->getPost($name);
+            if (is_string($value) || is_int($value)) $draft[$name] = $value;
+        }
+        return $draft;
     }
 
     public static function issue(object $session, string $path, array $data): string
     {
-        $prefix = self::prefix($session);
+        $prefix = static::prefix($session);
         $keys = array_filter($session->getTempKeys(), static fn($key) => str_starts_with($key, $prefix));
         foreach (array_slice($keys, 0, -15) as $key) {
             $session->removeTempdata($key);
@@ -34,7 +44,7 @@ class FormRetry
 
     public static function discard(object $session, string $path): void
     {
-        $prefix = self::prefix($session);
+        $prefix = static::prefix($session);
         foreach ($session->getTempKeys() as $key) {
             if (str_starts_with($key, $prefix) && ($session->getTempdata($key)['path'] ?? null) === $path) {
                 $session->removeTempdata($key);
@@ -50,7 +60,7 @@ class FormRetry
         if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D', $token)) {
             throw new PageNotFoundException();
         }
-        $prefix = self::prefix($session);
+        $prefix = static::prefix($session);
         $data = $session->getTempdata($prefix . $token);
         if (($data['path'] ?? null) !== $path || ($ttl = $data['until'] - time()) <= 0) {
             throw new PageNotFoundException();

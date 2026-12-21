@@ -1,52 +1,11 @@
 <?php
-$analysisRows=[];
-foreach($ledger_rows??[] as $row){
-$sourceLabel = match ((string) ($row['event_source'] ?? '')) {
-                                    'direct_transaction' => lang('Finance.directTransaction'),
-                                    'invoice_settlement' => lang('Finance.invoiceSettlement'),
-                                    'expense_settlement' => lang('Finance.expenseSettlement'),
-                                    'provider_payout_payment' => lang('Finance.providerPayout'),
-                                    'liquidity_transfer' => lang('Finance.liquidityTransfer'),
-                                    default => ucfirst(str_replace('_', ' ', (string) ($row['event_source'] ?? ''))),
-                                };
-                                $typeLabel = match ((string) ($row['event_type'] ?? '')) {
-                                    'payment' => lang('Finance.payment'),
-                                    'refund' => lang('Finance.refund'),
-                                    'void' => lang('Finance.void'),
-                                    'expense' => lang('Finance.expenseTransaction'),
-                                    'provider_payout_payment' => lang('Finance.providerPayout'),
-                                    'transfer_in' => lang('Finance.transferIn'),
-                                    'transfer_out' => lang('Finance.transferOut'),
-                                    'vendor_refund', 'supplier_refund' => lang('Finance.vendorRefund'),
-                                    'adjustment' => lang('Finance.adjustment'),
-                                    default => ucfirst(str_replace('_', ' ', (string) ($row['event_type'] ?? ''))),
-                                };
-                                $paymentMethodKey = (string) ($row['payment_method'] ?? '');
-                                $paymentMethodLabel = '-';
-                                if ($paymentMethodKey !== '') {
-                                    $candidate = lang('Finance.' . $paymentMethodKey);
-                                    $paymentMethodLabel = $candidate !== 'Finance.' . $paymentMethodKey ? $candidate : ucfirst(str_replace('_', ' ', $paymentMethodKey));
-                                }
-                                $liquidityAccountLabel = '-';
-                                if (!empty($row['liquidity_account'])) {
-                                    $candidate = $liquidityLabels[$row['liquidity_account']] ?? lang('Finance.liquidityAccount.' . $row['liquidity_account']);
-                                    $liquidityAccountLabel = is_string($candidate) ? $candidate : (string) $row['liquidity_account'];
-                                }
-                                $signed = $row['signed_amount_base'] ?? null;
-                                $rowHref = match (true) {
-                                    !empty($row['provider_payout_id']) => workflow_context_url('finance/payouts'),
-                                    (string) ($row['event_source'] ?? '') === 'liquidity_transfer' => workflow_context_url('finance/transfers'),
-                                    !empty($row['finance_id']) => workflow_context_url('finance/' . (int) $row['finance_id']),
-                                    default => null,
-                                };
+use App\Services\FinanceDocumentSummary;
+use App\Services\ProviderCurrencySummary;
 
-$analysisRows[]=['href'=>$rowHref,'values'=>[(string)($row['report_date']??'—'),$sourceLabel,$typeLabel,(string)($row['reference']??'—'),trim(($row['patient_label']??'').' '.($row['patient_number']??''))?:'—',(string)($row['counterparty']??'—'),$paymentMethodLabel,$liquidityAccountLabel,!empty($row['created_at'])?formatDateTime($row['created_at']):'—',isset($row['amount_original'])?$row['currency'].' '.number_format((float)$row['amount_original'],2):'—',($row['event_source']??'')==='provider_payout_payment'?'-'.\App\Services\ProviderCurrencySummary::native($row['amount_original'],$row['currency']):($signed === null ? lang('Finance.historicalBalanceUnavailable') : ($signed>=0?'+':'-').formatCurrency(abs($signed)))]];
-}
-?>
-<?php
+$ledger_rows ??= [];
 $eventQuery = $event_query ?? '';
 $eventDirection = $event_direction ?? '';
-$eventCount = $event_count ?? count($analysisRows);
+$eventCount = $event_count ?? count($ledger_rows);
 $eventPage = $event_page ?? 1;
 $eventSize = $event_size ?? 100;
 $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_build_query([
@@ -79,32 +38,79 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
         </label>
         <button type="submit" class="button primary"><?= esc(lang('Finance.filter')) ?></button>
     </form>
-    <table class="studio-grid analysis-event-table" data-grid-widths="10,12,10,12,16,16,10,12,14,12,14">
+    <table class="studio-grid analysis-event-table" data-stack-records data-grid-widths="17,18,16,16,16,17">
         <thead><tr>
-            <?php foreach (['reportDate','source','type','reference','patient','counterparty','method','liquidityAccount','recordedAt','original'] as $key): ?>
+            <?php foreach (['reference','eventParty','method','eventBooked','originalAmount','reportDate'] as $key): ?>
                 <th scope="col"><?= esc(lang('Finance.' . $key)) ?></th>
-            <?php endforeach; ?>
-            <th scope="col"><?= esc(lang('Studio.analysisMovementAmount')) ?></th>
+            <?php endforeach ?>
         </tr></thead>
         <tbody>
-            <?php foreach ($analysisRows as $record): ?>
-                <tr <?= $record['href'] ? 'data-href="' . esc($record['href'], 'attr') . '"' : '' ?>>
-                    <?php foreach ($record['values'] as $index => $value): ?>
-                        <td><?php if ($index === 3 && $record['href']): ?>
-                            <a href="<?= esc($record['href'], 'attr') ?>"><?= esc($value) ?></a>
-                        <?php else: ?>
-                            <span><?= esc($value) ?></span>
-                        <?php endif; ?></td>
-                    <?php endforeach; ?>
+            <?php foreach ($ledger_rows as $row): ?>
+                <?php
+                $source = (string) ($row['event_source'] ?? '');
+                $sourceLabel = match ($source) {
+                    'direct_transaction' => lang('Finance.directTransaction'),
+                    'invoice_settlement' => lang('Finance.invoiceSettlement'),
+                    'expense_settlement' => lang('Finance.expenseSettlement'),
+                    'provider_payout_payment' => lang('Finance.providerPayout'),
+                    'liquidity_transfer' => lang('Finance.liquidityTransfer'),
+                    default => ucfirst(str_replace('_', ' ', $source)),
+                };
+                $typeLabel = lang('Finance.' . match ($row['event_type']) {
+                    'expense' => 'expenseTransaction',
+                    'provider_payout_payment' => 'providerPayout',
+                    'transfer_in' => 'transferIn',
+                    'transfer_out' => 'transferOut',
+                    'vendor_refund', 'supplier_refund' => 'vendorRefund',
+                    default => $row['event_type'],
+                });
+                $href = match (true) {
+                    empty($canViewFinance) => null,
+                    !empty($row['provider_payout_id']) => workflow_context_url('finance/payouts'),
+                    $source === 'liquidity_transfer' => workflow_context_url('finance/transfers'),
+                    !empty($row['finance_id']) => workflow_context_url('finance/' . (int) $row['finance_id']),
+                    default => null,
+                };
+                $account = $row['liquidity_account'] ?? null;
+                $patientLabel = trim(($row['patient_label'] ?? '') . ' ' . ($row['patient_number'] ?? ''));
+                $signed = $row['signed_amount_base'] ?? null;
+                $original = isset($row['amount_original'])
+                    ? ProviderCurrencySummary::native($row['amount_original'], $row['currency'] ?? null) : '—';
+                $movement = $source === 'provider_payout_payment' && isset($row['amount_original']) ? '-' . $original
+                    : ($signed === null ? lang('Finance.historicalBalanceUnavailable')
+                        : ($signed >= 0 ? '+' : '-') . ProviderCurrencySummary::native(abs($signed), $row['base_currency'] ?? null));
+                ?>
+                <tr<?= $href ? ' data-href="' . esc($href, 'attr') . '"' : '' ?>>
+                    <td>
+                        <?php if ($href): ?><a dir="auto" href="<?= esc($href, 'attr') ?>"><?= esc($row['reference']) ?></a>
+                        <?php else: ?><bdi><?= esc($row['reference']) ?></bdi><?php endif ?>
+                        <small><?= esc($sourceLabel) ?><?= $typeLabel !== $sourceLabel ? ' · ' . esc($typeLabel) : '' ?></small>
+                    </td>
+                    <td>
+                        <bdi><?= esc($patientLabel ?: (($row['counterparty'] ?? '') ?: '—')) ?></bdi>
+                        <?php if ($patientLabel && !empty($row['counterparty'])): ?><small><bdi><?= esc($row['counterparty']) ?></bdi></small><?php endif ?>
+                    </td>
+                    <td>
+                        <span><?= esc(FinanceDocumentSummary::method($row['payment_method'] ?? null)) ?></span>
+                        <?php if ($account): ?><small><?= esc($liquidityLabels[$account] ?? lang('Finance.liquidityAccount.' . $account)) ?></small><?php endif ?>
+                    </td>
+                    <td><strong><bdi dir="ltr"><?= esc($movement) ?></bdi></strong></td>
+                    <td><bdi dir="ltr"><?= esc($original) ?></bdi></td>
+                    <td>
+                        <bdi dir="ltr"><?= esc($row['report_date'] ?? '—') ?></bdi>
+                        <?php if (!empty($row['created_at'])): ?>
+                            <small><?= esc(lang('Finance.recordedAt')) ?> <bdi><?= esc(formatDateTime($row['created_at'])) ?></bdi></small>
+                        <?php endif ?>
+                    </td>
                 </tr>
-            <?php endforeach; ?>
-            <?php if (!$analysisRows): ?>
-                <tr><td colspan="11"><?= esc(lang('Finance.noFinancialEventsForPeriod')) ?></td></tr>
-            <?php endif; ?>
+            <?php endforeach ?>
+            <?php if (!$ledger_rows): ?>
+                <tr><td colspan="6"><?= esc(lang('Finance.noFinancialEventsForPeriod')) ?></td></tr>
+            <?php endif ?>
         </tbody>
     </table>
     <footer class="money-pagination">
-        <p><?= esc(lang('Finance.cashPageRange', ['shown' => count($analysisRows), 'total' => $eventCount])) ?></p>
+        <p><?= esc(lang('Finance.cashPageRange', ['shown' => count($ledger_rows), 'total' => $eventCount])) ?></p>
         <div>
             <?php if ($eventPage > 1): ?>
                 <a class="button secondary" href="<?= esc($eventUrl($eventPage - 1), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a>

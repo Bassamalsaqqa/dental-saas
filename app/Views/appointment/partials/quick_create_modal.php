@@ -4,12 +4,8 @@ $modalSelectedPatient = $selected_patient ?? null;
 $modalSelectedExaminationId = $examination_id ?? null;
 $modalClinicalProcedureId = $clinical_procedure_id ?? null;
 $modalContextual = !empty($contextual);
-$modalShouldOpen = old('source_modal') === 'appointment_quick_create';
-$modalErrors = is_array(session('errors')) ? session('errors') : [];
-$modalValidation = session('validation');
-if ($modalValidation instanceof \CodeIgniter\Validation\ValidationInterface) {
-    $modalErrors = array_merge($modalErrors, $modalValidation->getErrors());
-}
+// The legacy layout passes session-wide old input as date and type. Trigger
+// defaults are applied on open. Native rejections use the full booking form.
 $modalFullPageQuery = ['return_to' => $modalReturnTo];
 if (!empty($modalSelectedPatient['id'])) {
     $modalFullPageQuery['patient_id'] = (int) $modalSelectedPatient['id'];
@@ -19,9 +15,6 @@ if (!empty($modalSelectedExaminationId)) {
 }
 if (!empty($modalClinicalProcedureId)) {
     $modalFullPageQuery['clinical_procedure_id'] = (int) $modalClinicalProcedureId;
-}
-if (!empty($appointment_type_prefill)) {
-    $modalFullPageQuery['appointment_type'] = (string) $appointment_type_prefill;
 }
 if (!empty($provider_id_prefill)) {
     $modalFullPageQuery['provider_user_id'] = (int) $provider_id_prefill;
@@ -93,6 +86,7 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
         <div class="appointment-create-modal__shell relative z-10 flex h-full items-center justify-center p-4" data-appointment-create-modal-close>
             <form id="newAppointmentQuickCreateForm" action="<?= base_url('appointment/store') ?>" method="POST" class="appointment-create-modal__panel flex w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" data-select2-dropdown-parent onclick="event.stopPropagation()">
                 <?= csrf_field() ?>
+                <?= view('components/studio_context') ?>
                 <input type="hidden" name="return_to" value="<?= esc($modalReturnTo) ?>">
                 <input type="hidden" name="source_modal" value="appointment_quick_create">
                 <?php if (!empty($modalClinicalProcedureId)): ?>
@@ -120,21 +114,6 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
                 </div>
 
                 <div class="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/70 p-5">
-                    <?php if ($modalShouldOpen && (session('error') || $modalErrors)): ?>
-                        <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">
-                            <?php if (session('error')): ?>
-                                <p class="font-semibold"><?= esc(session('error')) ?></p>
-                            <?php endif; ?>
-                            <?php if ($modalErrors): ?>
-                                <ul class="mt-1 list-disc space-y-1 ps-5">
-                                    <?php foreach ($modalErrors as $message): ?>
-                                        <li><?= esc($message) ?></li>
-                                    <?php endforeach; ?>
-                                </ul>
-                            <?php endif; ?>
-                        </div>
-                    <?php endif; ?>
-
                     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                         <?= view('appointment/partials/form_fields', [
                             'contextual' => $modalContextual,
@@ -142,9 +121,9 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
                             'chair_options' => $chair_options ?? [],
                             'booking_context' => $booking_context ?? null,
                             'provider_id_prefill' => $provider_id_prefill ?? null,
-                            'requested_date' => old('appointment_date', $requested_date ?? date('Y-m-d')),
-                            'appointment_type_prefill' => old('appointment_type', $appointment_type_prefill ?? ''),
-                            'errors' => $modalShouldOpen ? $modalErrors : [],
+                            'requested_date' => $clinic_today ?? null,
+                            'appointment_type_prefill' => '',
+                            'errors' => [],
                             'field_id_prefix' => 'quick_modal_',
                         ]) ?>
                     </div>
@@ -419,12 +398,6 @@ $modalFullPageHref = base_url('appointment/create?' . http_build_query($modalFul
             if (modal && !modal.classList.contains('hidden')) {
                 event.preventDefault();
                 closeAppointmentModal();
-            }
-        });
-
-        document.addEventListener('DOMContentLoaded', function () {
-            if (<?= $modalShouldOpen ? 'true' : 'false' ?>) {
-                openAppointmentModal(document.getElementById('newAppointmentModalTrigger'));
             }
         });
     })();

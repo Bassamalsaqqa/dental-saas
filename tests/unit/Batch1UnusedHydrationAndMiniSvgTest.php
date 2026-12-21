@@ -283,7 +283,13 @@ PHP;
         }
     }
 
-    public function testFinanceIndexSkipsStatsQueryWhileStatsEndpointMethodRemains(): void
+    public static function salaryFeatureStates(): array
+    {
+        return [[true], [false]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('salaryFeatureStates')]
+    public function testFinanceIndexSkipsStatsQueryWhileStatsEndpointMethodRemains(bool $payeesEnabled): void
     {
         $this->injectSettingsStub();
         session()->set('active_clinic_id', 7);
@@ -314,10 +320,10 @@ PHP;
             $this->makeGetRequest('finance')
         );
 
-        // This index test runs against the deployed, disabled feature state.
+        // The dialog hands salary entry to the full page. No employee data is needed here.
         $operations = config('ClinicOperations');
         $employeePayees = $operations->employeeSalaryPayees;
-        $operations->employeeSalaryPayees = false;
+        $operations->employeeSalaryPayees = $payeesEnabled;
         try {
             $result = $controller->index();
         } finally {
@@ -327,6 +333,8 @@ PHP;
         $this->assertSame('finance/index', $controller->capturedView['view']);
         $this->assertArrayNotHasKey('stats', $controller->capturedView['data']);
         $this->assertArrayHasKey('expense_category_options', $controller->capturedView['data']);
+        $this->assertArrayNotHasKey('employee_options', $controller->capturedView['data']);
+        $this->assertArrayNotHasKey('employee_request_key', $controller->capturedView['data']);
         $this->assertArrayHasKey('clinic_providers', $controller->capturedView['data']);
 
         // Confirm independent stats/monthly-revenue endpoints remain intact and fail closed without clinic context
@@ -537,7 +545,7 @@ $examModel = new class($spy) extends \App\Models\ExaminationModel {
 };
 $aptModel = new class($spy) extends \App\Models\AppointmentModel {
     public function __construct(private SpyCounter $spy) {}
-    public function getAppointmentStatsByClinic($clinicId) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getAppointmentStatsByClinic'; return []; }
+    public function getAppointmentStatsByClinic($clinicId, ?string $clinicToday = null) { $this->spy->forbiddenCalls++; $this->spy->called[] = 'getAppointmentStatsByClinic'; return []; }
     public function countFutureAppointmentsByClinic($clinicId): int { $this->spy->forbiddenCalls++; $this->spy->called[] = 'countFutureAppointmentsByClinic'; return 0; }
 };
 $financeModel = new class($spy) extends \App\Models\FinanceModel {

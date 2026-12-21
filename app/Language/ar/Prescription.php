@@ -21,7 +21,7 @@ return [
     'view_details' => 'عرض التفاصيل',
 
     'patient_required' => 'المريض *',
-    'search_patients_placeholder' => 'ابحث عن المرضى بالاسم أو الهاتف أو الرقم التعريفي...',
+    'search_patients_placeholder' => 'الاسم أو الهاتف أو رقم الملف',
     'select_patient' => 'اختر مريضًا',
     'medicines' => 'الأدوية',
     'add_medicine' => 'إضافة دواء',

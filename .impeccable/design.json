@@ -1,27 +1,15 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-10-25T17:34:11.910Z",
-  "title": "Denta+ clinic overview proof — awaiting Owner",
+  "generatedAt": "2026-12-21T17:21:27Z",
+  "title": "DENTA+ Studio",
   "extensions": {
-    "shadows": [
-      {
-        "name": "surface",
-        "value": "0 4px 18px #233f3010",
-        "purpose": "Main appointment surface"
-      },
-      {
-        "name": "popover",
-        "value": "0 16px 55px #112b3029",
-        "purpose": "Transient header controls"
-      }
+    "breakpoints": [
+      { "name": "mobile-nav-max", "value": "800px" },
+      { "name": "compact-toolbar-max", "value": "1140px" },
+      { "name": "visit-sheet-max", "value": "62rem" }
     ],
-    "breakpoints": {
-      "mobile": "800px",
-      "attentionRow": "1150px",
-      "compactDesktop": "1390px"
-    },
-    "narrative": {
-      "scope": "One-page proof only; rejected prior V4 is preserved in Git. Do not propagate before Owner acceptance."
-    }
+    "motion": [
+      { "name": "motion-short", "value": "120ms", "purpose": "Button background transitions" }
+    ]
   }
 }

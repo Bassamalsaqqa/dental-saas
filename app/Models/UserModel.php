@@ -2,10 +2,25 @@
 
 namespace App\Models;
 
+use App\Libraries\RecordRevision;
 use CodeIgniter\Model;
 
 class UserModel extends Model
 {
+    /** Personal and doctor forms both display this identity. Never include credentials or login activity. */
+    public static function contactRevision(int $clinic, array|object $user): string
+    {
+        $row = (array) $user;
+        return RecordRevision::of('user_contact', [
+            'clinic_id' => $clinic,
+            'id' => (int) $row['id'],
+            'first_name' => $row['first_name'] ?? null,
+            'last_name' => $row['last_name'] ?? null,
+            'phone' => $row['phone'] ?? null,
+            'email' => $row['email'] ?? null,
+        ]);
+    }
+
     protected $table = 'users';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -156,7 +171,7 @@ class UserModel extends Model
         $pages = max(1, (int) ceil($filtered / $size));
         $page = max(1, min($pages, $page));
         $users = $members->select('u.id, u.first_name, u.last_name, u.email, u.phone, u.active,
-                m.status AS membership_status, r.id AS role_id, r.slug, r.name AS role_name, r.is_doctor')
+                m.id AS membership_id, m.updated_at AS membership_updated, m.role_id AS assigned_role_id, m.status AS membership_status, r.id AS role_id, r.slug, r.name AS role_name, r.is_doctor')
             ->orderBy('u.first_name')->orderBy('u.id')
             ->get($size, ($page - 1) * $size)->getResult();
         $totals['inactive_users'] = $totals['total_users'] - $totals['active_users'];

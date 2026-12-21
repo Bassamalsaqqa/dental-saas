@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 namespace App\Services;
+use App\Libraries\ClinicSettingsReview;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use CodeIgniter\Database\BaseConnection;
 
 /** Checked clinic-first settings writes serialize with bookings and provider profiles. */
@@ -11,7 +14,9 @@ class ClinicSchedulingConfigurationService
     protected ?ScheduleImpactService $impactService;
     public function __construct(?BaseConnection $db = null, ?ScheduleImpactService $impactService = null) { $this->db = $db ?? \Config\Database::connect(); $this->impactService=$impactService; }
 
-    public function configureHours(int $clinicId, array $input, int $actorId, ?array $impactProof = null): array
+    // Direct service callers can configure hours without a browser form. Settings
+    // always supplies the original review, including on proof refresh and apply.
+    public function configureHours(int $clinicId, array $input, int $actorId, ?array $impactProof = null, ?string $revision = null): array
     {
         $db = $this->db;
         $fail = static fn(string $key): array => ['success' => false, 'message' => lang('DoctorScheduleSettings.' . $key)];
@@ -30,6 +35,10 @@ class ClinicSchedulingConfigurationService
             $settings = $db->table('settings')->where('clinic_id', $clinicId)->get()->getResultArray();
             $values = [];
             foreach ($settings as $row) $values[$row['setting_key']] = $row;
+            $beforeConfig = self::hoursFromRows($values);
+            if ($revision !== null) {
+                RecordRevision::check($revision, ClinicSettingsReview::revision('hours', $clinicId, $beforeConfig));
+            }
             unset($input[config('Security')->tokenName]);
             $data = $impactService->validateProposedHoursDto($input, $clinicId);
             // Schedule Impact Verification Hook under the clinic lock (forUpdate=false to avoid redundant lockState call)
@@ -70,13 +79,6 @@ class ClinicSchedulingConfigurationService
                 if (!$saved) throw new \RuntimeException('Settings write failed');
             }
 
-            $beforeConfig = [
-                'working_hours_start' => $values['working_hours_start']['setting_value'] ?? '09:00',
-                'working_hours_end' => $values['working_hours_end']['setting_value'] ?? '17:00',
-                'appointment_duration' => $values['appointment_duration']['setting_value'] ?? '30',
-                'working_days' => isset($values['working_days']) ? json_decode((string) $values['working_days']['setting_value'], true) : ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-            ];
-
             $impactService->recordAuditEvidence(
                 $db,
                 $clinicId,
@@ -98,10 +100,23 @@ class ClinicSchedulingConfigurationService
             return ['success' => true, 'message' => lang('DoctorScheduleSettings.saved')];
         } catch (\Throwable $e) {
             if ($db->transDepth > 0) $db->transRollback();
+            if ($e instanceof RecordChanged) return ['success' => false, 'message' => lang('Settings.changed'), 'changed' => true];
             if ($e instanceof \DomainException) return $fail($e->getMessage());
             log_message('error', 'Scheduling settings transaction failed.');
             return $fail('saveFailed');
         }
+    }
+
+    private static function hoursFromRows(array $rows): array
+    {
+        $hours = ClinicSettingsReview::HOURS;
+        foreach (array_keys($hours) as $key) {
+            $value = $rows[$key]['setting_value'] ?? null;
+            if ($value !== null) {
+                $hours[$key] = $key === 'working_days' ? json_decode($value, true, 512, JSON_THROW_ON_ERROR) : $value;
+            }
+        }
+        return $hours;
     }
 
     protected function auditHours(int $clinicId, int $actorId, bool $enabled): void
@@ -125,7 +140,7 @@ class ClinicSchedulingConfigurationService
         return $db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE",[(int)$membership['role_id']])->getRowArray() !== null;
     }
 
-    public function configureSystem(int $clinicId, array $data, int $actorId): array
+    public function configureSystem(int $clinicId, array $data, int $actorId, ?string $revision = null): array
     {
         $db = $this->db;
         $fail = static fn(string $key): array => ['success' => false, 'message' => lang('DoctorScheduleSettings.' . $key)];
@@ -137,7 +152,14 @@ class ClinicSchedulingConfigurationService
             if (!$clinic || $clinic['status'] !== 'active' || !$this->canEditScheduling($db, $clinicId, $actorId)) throw new \DomainException('forbidden');
             $timezone=$data['timezone']??null;
             if (!is_string($timezone) || !in_array($timezone,\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC),true)) throw new \DomainException('invalidInput');
-            $oldTimezone=(new ClinicSchedulingSettings($db))->get($clinicId,'timezone','Asia/Jerusalem');
+            $rows = $db->query('SELECT id, setting_key, setting_value FROM settings WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinicId])->getResultArray();
+            $existingByKey = array_column($rows, null, 'setting_key');
+            $current = array_column($rows, 'setting_value', 'setting_key');
+            if ($revision !== null) {
+                RecordRevision::check($revision, ClinicSettingsReview::revision('system', $clinicId, $current));
+                if (array_diff_key($data, ClinicSettingsReview::SYSTEM)) throw new \DomainException('invalidInput');
+            }
+            $oldTimezone = $current['timezone'] ?? ClinicSettingsReview::SYSTEM['timezone'];
             if ($timezone!==$oldTimezone && $db->table('appointments')->where('clinic_id',$clinicId)->countAllResults()>0) throw new \DomainException('timezoneHasVisits');
             $allowed=['timezone','date_format','time_format','ui_language','currency','currency_position','finance_auto_post_inventory_cogs'];
             if (array_diff(array_keys($data),$allowed)) throw new \DomainException('invalidInput');
@@ -145,11 +167,9 @@ class ClinicSchedulingConfigurationService
                 'currency'=>['ILS','USD','JOD','EUR','GBP'],'currency_position'=>['before','after'],'finance_auto_post_inventory_cogs'=>['0','1',0,1]] as $key=>$options) {
                 if(array_key_exists($key,$data) && !in_array($data[$key],$options,true)) throw new \DomainException('invalidInput');
             }
-            // Lock settings in numeric order before mutation
-            $db->query('SELECT id FROM settings WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinicId]);
             foreach ($data as $key=>$value) {
                 if (!is_scalar($value)) throw new \DomainException('invalidInput');
-                $existing=$db->table('settings')->where(['clinic_id'=>$clinicId,'setting_key'=>$key])->get()->getRowArray();
+                $existing = $existingByKey[$key] ?? null;
                 if ($key === 'currency' && $existing && $existing['setting_value'] === $value) {
                     continue;
                 }
@@ -164,6 +184,7 @@ class ClinicSchedulingConfigurationService
             return ['success'=>true,'message'=>lang('DoctorScheduleSettings.saved')];
         } catch(\Throwable $e) {
             if($db->transDepth>0)$db->transRollback();
+            if ($e instanceof RecordChanged) return ['success' => false, 'message' => lang('Settings.changed'), 'changed' => true];
             if($e instanceof \DomainException)return $fail($e->getMessage());
             log_message('error','Clinic system settings transaction failed.');
             return $fail('saveFailed');

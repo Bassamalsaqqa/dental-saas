@@ -76,9 +76,19 @@ async function settingsReflow(browser, locale, workspace) {
     assert.equal(await menu.getAttribute('aria-expanded'), 'false');
     assert.ok(await links.first().isHidden());
     assert.ok(await page.locator('#wa-status').evaluate(el => el.getBoundingClientRect().bottom < innerHeight));
+    const next = page.locator('[data-wa-copy]');
+    assert.ok(await next.isVisible());
+    assert.ok(await next.evaluate(button => {
+        const {bottom} = button.getBoundingClientRect();
+        return bottom <= innerHeight && bottom <= document.querySelector('[data-wa-attempt]').getBoundingClientRect().top;
+    }), 'Inactive clinic can act before reading delivery history');
     const staff = page.locator('section[aria-labelledby="wa-staff"]');
     assert.match(await staff.innerText(), locale === 'ar' ? /غير متاح حالياً/ : /assistant is unavailable/);
     assert.equal(await staff.locator('input, button, a').count(), 0);
+    const example = staff.locator('summary');
+    await example.press('Enter');
+    assert.match(await staff.innerText(), /2026-06-01[\s\S]*100\.00 ILS[\s\S]*300\.00 ILS/);
+    await example.press('Enter');
     if (workspace) {
         assert.ok(await page.locator('body.studio main.canvas .settings-content').isVisible());
         assert.equal(await page.locator('.settings-content [role=switch]').count(), 0);
@@ -96,7 +106,7 @@ async function settingsReflow(browser, locale, workspace) {
         assert.ok(await links.first().isVisible());
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.equal(overflow, 0, `${locale} ${width}px at 200% text overflowed by ${overflow}px`);
-        const labels = page.locator('.record-heading :is(h1,p,dt,dd), .settings-navigation a span');
+        const labels = page.locator('.settings-heading :is(h1,p), .settings-navigation a span');
         const clipped = await labels.evaluateAll(nodes => nodes.filter(el => {
             const rect = el.getBoundingClientRect();
             const parent = el.parentElement.getBoundingClientRect();
@@ -134,18 +144,57 @@ async function settingsReflow(browser, locale, workspace) {
     console.log(locale, 'Settings labels and keyboard at 200% text passed');
 }
 
+async function channelReflow(browser, locale) {
+    const {page, errors} = await openClinic(browser, locale, 390, 'editor', 'empty', 'channels');
+    const rows = page.locator('a.settings-channel');
+    assert.deepEqual(await rows.evaluateAll(links => links.map(link => new URL(link.href).searchParams.get('subtab'))),
+        ['whatsapp', 'email', 'sms']);
+    for (const width of [390, 320]) {
+        await page.setViewportSize({width, height:800});
+        for (const scale of [100, 200]) {
+            await page.evaluate(size => { document.documentElement.style.fontSize = size + '%'; }, scale);
+            const failures = await rows.evaluateAll((links, open) => links.filter(link => {
+                const label = link.querySelector('.settings-channel-open');
+                const target = link.getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(label);
+                return label.innerText !== open || text.getClientRects().length !== 1
+                    || label.scrollWidth > label.clientWidth + 1 || link.scrollWidth > link.clientWidth + 1
+                    || target.width < 44 || target.height < 44 || target.left < 0 || target.right > innerWidth;
+            }).map(link => link.innerText), locale === 'ar' ? 'فتح' : 'Open');
+            assert.deepEqual(failures, [], `${locale} ${width}px channels at ${scale}% text`);
+        }
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+}
+
 async function unavailable(browser, locale, width, scenario, contact = '', role = 'editor') {
     const {page, errors} = await openClinic(browser, locale, width, role, 'delivered', scenario, contact);
     const pane = page.locator('.settings-content');
     const status = await pane.locator('#wa-status').innerText();
-    const warning = await pane.locator('.settings-warning').innerText();
-    const blocked = ['setup', 'paused', 'validation'].includes(scenario);
+    const warning = pane.locator('.settings-warning:visible');
+    const blocked = ['setup', 'incomplete', 'inactivePlan', 'paused', 'validation'].includes(scenario);
     assert.match(status, scenario === 'paused' ? /paused|متوقّف/ :
         blocked ? /not enabled|غير مفعّل/ : /needs attention|بحاجة لمراجعة/);
-    assert.equal(/unavailable right now|ما في إرسال تلقائي/.test(warning), blocked);
-    if (scenario === 'webhook') assert.match(warning, /can’t confirm|ما بنقدر نأكّد/);
+    assert.equal(/unavailable right now|ما في إرسال تلقائي/.test(await warning.innerText()), blocked);
+    const reasons = {
+        setup: /No sender number|ما تحدّد رقم المرسِل/,
+        incomplete: /Sending setup is incomplete|إعداد الإرسال مش مكتمل/,
+        webhook: /can’t confirm|ما بنقدر نأكّد/,
+        plan: /whether your plan includes|اشتراك العيادة/,
+        limits: /sending limits|حدود الإرسال/,
+        validation: /checked by support|يتأكّد من رقم المرسِل/,
+        restricted: /No message types|ما في أنواع رسائل/,
+    };
+    const lines = await warning.locator('p:visible').allInnerTexts();
+    assert.equal(lines.length, Number(blocked) + Number(scenario !== 'paused'), scenario);
+    if (scenario !== 'paused') assert.match(lines.at(-1), reasons[scenario === 'inactivePlan' ? 'plan' : scenario]);
+    if (blocked) assert.doesNotMatch(await warning.innerText(), /can’t confirm|ما بنقدر نأكّد/);
     assert.equal(await pane.locator('[role=switch],:checked,.settings-success,[data-wa-pause]').count(), 0);
-    assert.ok(await pane.locator('[data-wa-attempt]').isHidden());
+    assert.ok(await pane.locator('[data-wa-attempt]').isVisible());
+    assert.ok(await pane.locator('[data-wa-test]').isVisible());
+    assert.ok(await pane.locator('[data-settings-test]').isHidden());
     const disclosure = pane.locator('[data-wa-preferences] summary');
     assert.ok(await disclosure.isVisible());
     assert.ok(await pane.locator('button[type=submit]').isHidden());
@@ -209,6 +258,7 @@ async function unavailable(browser, locale, width, scenario, contact = '', role 
         assert.deepEqual(changes, {'trigger_toggles[appointment_reminder]':'0'});
     }
     await pane.locator('[data-wa-history] summary').press('Enter');
+    assert.ok(await pane.locator('[data-wa-history] dl').isVisible());
     assert.ok(await pane.locator('[data-wa-attempt]').isVisible());
     assert.equal(await pane.evaluate(el => el.scrollWidth <= el.clientWidth), true);
     assert.deepEqual(errors, []);
@@ -218,6 +268,7 @@ async function unavailable(browser, locale, width, scenario, contact = '', role 
 
 async function pause(browser, locale, width) {
     const {page, errors} = await openClinic(browser, locale, width, 'editor', 'pending', 'checked');
+    assert.equal(await page.locator('.settings-message-status .settings-warning:visible').count(), 0);
     const switches = page.getByRole('switch');
     assert.equal(await switches.count(), 2);
     assert.equal(await page.locator('[role=switch]:checked').count(), 2);
@@ -246,8 +297,69 @@ async function pause(browser, locale, width) {
     console.log(locale, width, 'pause and review passed');
 }
 
+async function staleCheck(browser, locale, scenario) {
+    const {page, errors} = await openClinic(browser, locale, 390, 'editor', 'pending', scenario);
+    const conflict = JSON.parse(execFileSync('php', ['tests/standalone/WhatsAppClinicSettings.php', locale, 'stale-response']));
+    assert.match(conflict.message, locale === 'ar' ? /حدّث الصفحة/ : /Reload and review/);
+    const check = page.locator('[data-settings-test]');
+    const revision = await check.getAttribute('data-setup-revision');
+    assert.match(revision, /^[a-f0-9]{64}$/);
+    const form = page.locator('[data-wa-form]');
+    const workflow = form.locator('[name=workflow_revision]');
+    const original = await workflow.inputValue();
+    const input = form.locator('input[type=checkbox]').first();
+    if (scenario === 'setup') {
+        await page.locator('[data-wa-preferences] summary').click();
+        await page.locator('[data-wa-history] summary').click();
+    }
+    await input.press('Space');
+    assert.ok(await input.isChecked());
+    await page.evaluate(conflict => {
+        window.checks = [];
+        window.fetch = async (url, options) => {
+            window.checks.push(Object.fromEntries(options.body));
+            if (window.checks.length === 1 && document.querySelector('[role=switch]')) {
+                return {ok:true, json:async () => ({success:true, message:'previous result'})};
+            }
+            return {ok:false, status:409, json:async () => conflict};
+        };
+    }, conflict);
+    if (scenario === 'off') {
+        await check.press('Enter');
+        await page.locator('#settings-confirm-proceed').press('Enter');
+        await page.waitForSelector('[data-settings-test]:focus');
+        assert.equal(await page.locator('[data-test-feedback]').textContent(), 'previous result');
+        assert.ok(await input.isChecked());
+    }
+    await check.press('Enter');
+    await page.locator('#settings-confirm-proceed').press('Enter');
+    const reload = page.locator('[data-wa-reload]');
+    await page.waitForSelector('[data-wa-reload]:focus');
+    assert.equal(await page.locator('#wa-review-message').innerText(), conflict.message);
+    assert.equal(await page.locator('[data-test-feedback]').textContent(), '');
+    assert.equal(await page.locator('[data-wa-current]:visible').count(), 0);
+    assert.equal(await reload.getAttribute('href'), 'https://fixture.invalid/settings?tab=communications&subtab=whatsapp');
+    assert.equal(await workflow.inputValue(), original);
+    assert.ok(await input.isChecked() && await input.isDisabled());
+    assert.ok(await form.locator('[type=submit]').isDisabled());
+    const requests = await page.evaluate(() => window.checks);
+    assert.equal(requests.length, scenario === 'off' ? 2 : 1);
+    for (const request of requests) {
+        assert.deepEqual(request, {csrf:'synthetic', rendered_clinic_id:'7', setup_revision:revision});
+    }
+    await reload.press('Enter');
+    await page.locator('#settings-discard[open]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('[data-wa-reload]:focus');
+    assert.ok(await input.isChecked());
+    assert.equal(await page.evaluate(() => window.submission), undefined);
+    assert.deepEqual(errors, []);
+    await page.close();
+}
+
 async function exercise(browser, locale, width, role, evidence = 'pending') {
     const {page, errors} = await openClinic(browser, locale, width, role, evidence, 'off');
+    assert.equal(await page.locator('.settings-message-status .settings-warning:visible').count(), 0);
     const expected = {
         recorded: {ar:'سُجّل الإرسال ولم يتأكد وصول الرسالة بعد.', en:'Send recorded. Delivery is unconfirmed.'},
         blocked: {ar:'تم إيقاف الاختبار قبل إرسال الرسالة.', en:'Test blocked before sending.'},
@@ -258,6 +370,7 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
     };
     const attempt = role === 'editor' ? 'recorded' : ['recorded','delivered'].includes(evidence) ? evidence : 'empty';
     assert.equal(await page.locator('[data-wa-attempt]').innerText(), expected[attempt][locale]);
+    assert.equal(await page.locator('[data-wa-attempt] + .settings-help').count(), attempt === 'empty' ? 0 : 1);
     const testStatus = await page.locator('[data-wa-test]').innerText();
     if (evidence === 'empty') assert.equal(testStatus, locale === 'ar' ? 'لا توجد رسالة اختبار مسجّلة' : 'No test message recorded');
     else assert.equal(testStatus, expected[evidence][locale]);
@@ -279,9 +392,9 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
                 window.checkRequest = [url, options.method, options.headers['X-CSRF'], options.body.get('csrf'), options.body.get('rendered_clinic_id')];
                 if (first) {
                     first = false;
-                    return {ok:true, json:async () => ({success:false, message:'retry', csrf_token:'rotated'})};
+                    return Response.json({success:false, message:'retry', csrf_token:'rotated'});
                 }
-                return {ok:true, json:async () => ({success:true, message:'offline', csrf_token:'fresh'})};
+                return Response.json({success:true, message:'offline', csrf_token:'fresh'});
             };
         });
         await check.focus();
@@ -341,8 +454,12 @@ async function exercise(browser, locale, width, role, evidence = 'pending') {
             return;
         }
         for (const locale of ['en','ar']) {
+            for (const scenario of ['off','setup']) await staleCheck(browser, locale, scenario);
             await settingsReflow(browser, locale);
+            await channelReflow(browser, locale);
             for (const width of [320,390,820,1280]) await unavailable(browser, locale, width, 'setup');
+            await unavailable(browser, locale, 390, 'incomplete', 'chat');
+            await unavailable(browser, locale, 390, 'inactivePlan', 'email');
             await unavailable(browser, locale, 320, 'setup', 'chat', 'viewer');
             await unavailable(browser, locale, 390, 'paused', 'chat');
             await unavailable(browser, locale, 390, 'webhook', 'chat');

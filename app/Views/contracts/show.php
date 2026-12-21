@@ -8,19 +8,12 @@
 <?php $return_to = $return_to ?? null; ?>
 <?php
 include APPPATH . 'Views/layouts/partials/view_permissions.php';
-$canEditDraft = ($contract['status'] ?? null) === 'draft' && empty($signature)
+$canEditDraft = empty($reviewRequired) && ($contract['status'] ?? null) === 'draft' && empty($signature)
     && empty($contract['signed_attachment_id']) && empty($contract['signed_at'])
     && empty($contract['signature_hash']) && empty($contract['signature_meta_json'])
     && $v4Can('patients', 'edit');
-$snapshotRows = [];
-if (!empty($snapshot['data_snapshot_json'])) {
-    $decodedSnapshotRows = json_decode($snapshot['data_snapshot_json'], true);
-    if (is_array($decodedSnapshotRows)) {
-        $snapshotRows = array_values(array_filter($decodedSnapshotRows, static function ($row) {
-            return !empty($row['condition_type']) && ($row['condition_type'] !== 'healthy');
-        }));
-    }
-}
+$removing = $canEditDraft && !empty($reviewRemoval);
+$agreementTotal = \App\Services\ContractPresentation::total($contract);
 ?>
 
 <header class="page-title-row">
@@ -36,168 +29,36 @@ if (!empty($snapshot['data_snapshot_json'])) {
 </a>
 </div>
 </header>
-<?php foreach(['success','error'] as $kind):if(session($kind)): ?>
-<p class="form-notice <?= $kind==='error'?'form-notice--error':'' ?>" role="status">
-<?= esc(session($kind)) ?>
-</p>
-<?php endif;endforeach; ?>
+<?php if (session('error')): ?>
+<p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p>
+<?php endif ?>
 <div class="contract-context">
-<a href="<?= esc(workflow_context_url('patient/'.$patient['id'],$return_to??null)) ?>">
-<strong>
-<?= esc($patient['first_name'].' '.$patient['last_name']) ?>
-</strong>
-</a>
-<span>
-<?= esc(($contract['status']??'draft')==='signed'?lang('Studio.crSigned'):(($contract['status']??'draft')==='draft'?lang('Studio.crDraft'):$contract['status'])) ?>
-</span>
-<span>
-<?= esc($contract['currency']??'USD') ?> <?= number_format((float)($contract['total_cost']??0),2) ?>
-</span>
+    <a href="<?= esc(workflow_context_url('patient/'.$patient['id'], $return_to)) ?>">
+        <strong><bdi><?= esc(trim($patient['first_name'].' '.$patient['last_name'])) ?></bdi></strong>
+        <bdi dir="ltr"><?= esc($patient['patient_id'] ?? $patient['id']) ?></bdi>
+    </a>
+    <span><?= esc(\App\Services\ContractPresentation::status($contract)) ?></span>
+    <span><bdi dir="ltr"><?= esc($agreementTotal) ?></bdi></span>
 </div>
-<div class="contract-review-layout">
-<div class="contract-review-main">
-<section class="form-section">
-<header>
-<h2>
-<?= $ct('Chart') ?>
-</h2>
-</header>
-<div class="contract-native-snapshot">
-<?php if(!empty($snapshot['svg_snapshot'])): ?>
-<?= $snapshot['svg_snapshot'] ?>
-<?php elseif(!empty($snapshotRows)): ?>
-<p>
-<?= $ct('RecordedConditions') ?>
-</p>
-<table class="studio-grid" data-grid-widths="16,30,54" aria-label="<?= $ct('RecordedConditions') ?>">
-<thead>
-<tr>
-<?php foreach(['Tooth','Condition','Notes'] as $key): ?>
-<th scope="col">
-<?= $ct($key) ?>
-</th>
-<?php endforeach; ?>
-</tr>
-</thead>
-<tbody>
-<?php foreach($snapshotRows as $row): ?>
-<tr>
-<td>
-<?= esc((string)($row['tooth_number']??'—')) ?>
-</td>
-<td>
-<?= esc(ucwords(str_replace('_',' ',(string)($row['condition_type']??'')))) ?>
-</td>
-<td>
-<?= esc((string)(($row['condition_description']??'')?:($row['treatment_notes']??'—'))) ?>
-</td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
+<?php if (!empty($reviewRequired)): ?><p class="form-notice form-notice--error" role="alert"><?= esc(lang('Studio.cbIncompleteRecord')) ?></p><?php endif ?>
+<?php if ($removing): ?>
+    <section class="form-section contract-remove" aria-labelledby="contract-removal-title">
+        <h2 id="contract-removal-title"><?= esc(lang('Studio.reviewRemoval')) ?></h2>
+        <p><?= esc(lang('UI.agreementRemoveDraft', [
+            (int) $contract['id'],
+            trim($patient['first_name'].' '.$patient['last_name'].' '.($patient['patient_id'] ?? '')),
+        ])) ?></p>
+        <form method="post" action="<?= base_url('contracts/'.(int) $contract['id'].'/delete') ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+            <input type="hidden" name="record_revision" value="<?= esc($revision, 'attr') ?>">
+            <a class="button secondary" autofocus href="<?= esc(workflow_back('patient/'.$patient['id'].'?tab=contracts', $return_to), 'attr') ?>">
+                <?= esc(lang('Studio.cancel')) ?>
+            </a>
+            <button class="button destructive" type="submit"><?= esc(lang('Studio.removeDraft')) ?></button>
+        </form>
+    </section>
 <?php else: ?>
-<p>
-<?= $ct('NoSnapshot') ?>
-</p>
-<?php endif; ?>
-</div>
-</section>
-<section class="form-section">
-<header>
-<h2>
-<?= $ct('Items') ?>
-</h2>
-</header>
-<table class="studio-grid" data-grid-widths="17,10,48,10,15" aria-label="<?= $ct('Items') ?>">
-<thead>
-<tr>
-<?php foreach(['Code','Tooth','Description','Quantity','Price'] as $key): ?>
-<th scope="col">
-<?= $ct($key) ?>
-</th>
-<?php endforeach; ?>
-</tr>
-</thead>
-<tbody>
-<?php if(!empty($items)):foreach($items as $item): ?>
-<tr>
-<td>
-<?= esc($item['procedure_code']??'-') ?>
-</td>
-<td>
-<?= esc($item['tooth_no']??'-') ?>
-</td>
-<td>
-<?= esc($item['description']??'-') ?>
-</td>
-<td>
-<?= esc($item['qty']??1) ?>
-</td>
-<td>
-<?= number_format((float)($item['price']??0),2) ?>
-</td>
-</tr>
-<?php endforeach;else: ?>
-<tr>
-<td colspan="5">
-<?= $ct('NoItems') ?>
-</td>
-</tr>
-<?php endif; ?>
-</tbody>
-</table>
-<?php if(!empty($contract['cost_details'])): ?>
-<div class="contract-terms">
-<h3>
-<?= $ct('CostDetails') ?>
-</h3>
-<p>
-<?= nl2br(esc($contract['cost_details'])) ?>
-</p>
-</div>
-<?php endif; ?>
-<div class="contract-total">
-<strong>
-<?= $ct('Total') ?>
-</strong>
-<span>
-<?= esc($contract['currency']??'USD') ?> <?= number_format((float)($contract['total_cost']??0),2) ?>
-</span>
-</div>
-</section>
-<section class="form-section">
-<header>
-<h2>
-<?= $ct('Terms') ?>
-</h2>
-</header>
-<?php foreach(['terms_conditions'=>'TermsConditions','payment_terms'=>'PaymentTerms','duration_plan'=>'Duration','notes'=>'Notes'] as $field=>$key):if(!empty($contract[$field])): ?>
-<div class="contract-terms">
-<h3>
-<?= $ct($key) ?>
-</h3>
-<p>
-<?= nl2br(esc($contract[$field])) ?>
-</p>
-</div>
-<?php endif;endforeach; ?>
-<?php $creatorName=trim(($contract['creator_first_name']??'').' '.($contract['creator_last_name']??'')); ?>
-<dl class="contract-origin">
-<dt>
-<?= $ct('CreatedBy') ?>
-</dt>
-<dd>
-<?= $creatorName!==''?'Dr. '.esc($creatorName):$ct('Unknown') ?>
-</dd>
-</dl>
-<?php if(empty($contract['terms_conditions'])&&empty($contract['payment_terms'])&&empty($contract['duration_plan'])&&empty($contract['notes'])): ?>
-<p>
-<?= $ct('NoTerms') ?>
-</p>
-<?php endif; ?>
-</section>
-</div>
-<aside class="contract-review-side">
 <section class="form-section contract-actions">
 <h2>
 <?= $ct('Actions') ?>
@@ -216,6 +77,13 @@ if (!empty($snapshot['data_snapshot_json'])) {
 </a>
 <?php endif; ?>
 </section>
+<?php endif ?>
+<div class="contract-review-layout<?= $removing ? ' contract-remove-layout' : '' ?>">
+    <div class="contract-review-main">
+        <?php include APPPATH . 'Views/contracts/document_sections.php'; ?>
+    </div>
+    <?php if (!$removing): ?>
+    <aside class="contract-review-side">
 <section class="form-section" id="signatureSection">
 <h2>
 <?= $ct('Signature') ?>
@@ -226,7 +94,7 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <?= $ct('SignedBy') ?>
 </dt>
 <dd>
-<?= esc($signature['signer_name']??'Patient') ?>
+<?= esc($signature['signer_name']??lang('Studio.crUnknown')) ?>
 </dd>
 <dt>
 <?= $ct('SignedAt') ?>
@@ -284,8 +152,14 @@ if (!empty($snapshot['data_snapshot_json'])) {
 <?php endif; ?>
 </section>
 </aside>
+    <?php endif ?>
 </div>
 <script>
+    document.querySelector('.contract-remove form')?.addEventListener('submit', event => {
+        const button = event.currentTarget.querySelector('[type=submit]');
+        if (button.disabled) event.preventDefault();
+        else button.disabled = true;
+    });
     const canvas = document.getElementById('signatureCanvas');
     if (canvas) {
         const ctx = canvas.getContext('2d');

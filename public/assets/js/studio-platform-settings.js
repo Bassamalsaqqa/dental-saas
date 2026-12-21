@@ -1,17 +1,197 @@
-(()=>{'use strict';
-const ui=JSON.parse(document.getElementById('settings-ui').textContent),dialog=document.getElementById('settings-confirm'),feedback=document.getElementById('settings-feedback');let pending=null,returnTo=null;
-const all=(s,r=document)=>Array.from(r.querySelectorAll(s));
-function pane(name){const valid=['platform','system-preferences','working-hours','governance','email-templates','whatsapp-templates'];if(!valid.includes(name))name='platform';all('.settings-content').forEach(e=>e.hidden=e.id!=='tab-'+name);all('[data-settings-tab]').forEach(e=>{if(e.dataset.settingsTab===name)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current');});}
-function current(){const q=new URLSearchParams(location.search),tab=q.get('tab');pane(tab==='communications'?(q.get('subtab')||'email-templates'):tab==='clinic-defaults'?'system-preferences':tab||'platform');}
-all('[data-settings-tab]').forEach(b=>b.addEventListener('click',()=>{pane(b.dataset.settingsTab);const u=new URL(location.href);u.searchParams.set('tab',b.dataset.settingsTab);u.searchParams.delete('subtab');history.pushState(null,'',u);}));window.addEventListener('popstate',current);current();
-function waPane(name){all('.wa-settings-pane').forEach(e=>e.hidden=e.id!=='wa-settings-pane-'+name);all('[data-wa-tab-button]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.waTabButton===name)));}
-all('[data-wa-tab-button]').forEach(b=>b.addEventListener('click',()=>{waPane(b.dataset.waTabButton);const u=new URL(location.href);u.searchParams.set('wa_tab',b.dataset.waTabButton);history.replaceState(null,'',u);}));const wp=new URLSearchParams(location.search).get('wa_tab');waPane(['overview','templates','rollout','credentials'].includes(wp)?wp:'templates');
-function editor(key){all('.wa-template-editor-pane').forEach(e=>e.hidden=e.id!=='wa-template-editor-'+key);all('[data-wa-template-button]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.waTemplateButton===key)));}
-all('[data-wa-template-button]').forEach(b=>b.addEventListener('click',()=>editor(b.dataset.waTemplateButton)));editor('fallback');
-all('[name=retention_mode]').forEach(r=>r.addEventListener('change',()=>{document.getElementById('retention-last-n').hidden=r.value!=='keep_last_n';document.getElementById('retention-days').hidden=r.value!=='keep_x_days';}));
-all('[data-secret-show]').forEach(c=>c.addEventListener('change',()=>{c.closest('form').querySelector('[name=new_value]').type=c.checked?'text':'password';}));
-function review(title,message,rows,action,trigger){returnTo=trigger||document.activeElement;pending=action;document.getElementById('settings-confirm-title').textContent=title;dialog.querySelector('[data-settings-message]').textContent=message;const dl=dialog.querySelector('[data-settings-review]');dl.replaceChildren();rows.forEach(([key,value])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=key;dd.textContent=value;dl.append(dt,dd);});dl.hidden=!rows.length;dialog.showModal();}
-dialog.querySelector('[data-settings-cancel]').addEventListener('click',()=>dialog.close());dialog.addEventListener('close',()=>{pending=null;returnTo?.focus();});dialog.querySelector('[data-settings-proceed]').addEventListener('click',()=>{const action=pending;dialog.close();action?.();});
-all('form[data-settings-form]').forEach(form=>{form.addEventListener('submit',event=>{if(form.dataset.reviewAccepted==='true'){delete form.dataset.reviewAccepted;const button=event.submitter;if(button){button.textContent=ui.saving;button.disabled=true;}return;}if(!form.checkValidity()){event.preventDefault();form.reportValidity();return;}if(!form.hasAttribute('data-sensitive-settings'))return;event.preventDefault();const rows=[];all('input,select,textarea',form).filter(e=>e.name&&e.type!=='hidden'&&!(e.type==='checkbox'&&!e.checked&&!e.dataset.reviewOff)).forEach(e=>{const label=e.id?all('label',form).find(l=>l.htmlFor===e.id):null;let key=label?.textContent.trim()||e.closest('label')?.textContent.trim()||e.name;if(e.dataset.reviewOff){rows.push([e.closest('label').querySelector('strong').textContent.trim(),e.checked?e.dataset.reviewOn:e.dataset.reviewOff]);return;}rows.push([key,e.name==='new_value'?ui.secret:e.type==='checkbox'?e.closest('label').textContent.trim():e.value]);});review(ui.review,'',rows,()=>{form.dataset.reviewAccepted='true';form.requestSubmit(event.submitter);},event.submitter);});});
-all('[data-settings-prune]').forEach(button=>button.addEventListener('click',()=>{const exports=button.dataset.settingsPrune==='exports';review(button.textContent,exports?ui.pruneExports:ui.pruneAudits,[],async()=>{button.disabled=true;feedback.hidden=true;try{const header=document.querySelector('meta[name=csrf-header]').content,token=document.querySelector('meta[name=csrf-token]').content;const response=await fetch(exports?ui.exportsUrl:ui.auditsUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest',[header]:token},body:JSON.stringify({})});const data=await response.json();if(!response.ok||!data.success)throw Error(data.message||ui.failed);feedback.textContent=data.message;feedback.hidden=false;}catch(error){feedback.textContent=error.message||ui.failed;feedback.hidden=false;}finally{button.disabled=false;}},button);}));
+/* Platform forms submit only their own section, after any required review. */
+(() => {
+    'use strict';
+    const ui = JSON.parse(document.getElementById('settings-ui').textContent);
+    const dialog = document.getElementById('settings-confirm');
+    const proceed = dialog.querySelector('[data-settings-proceed]');
+    const feedback = document.getElementById('settings-feedback');
+    const forms = [...document.querySelectorAll('form[data-settings-form]')];
+    let pending = null, leaving = false, accepted = null;
+
+    function showEditor() {
+        const editor = document.getElementById(location.hash.slice(1));
+        if (!editor?.matches('details.platform-disclosure')) return;
+        editor.open = true;
+        editor.querySelector('summary').focus();
+        editor.scrollIntoView({block:'start'});
+    }
+    window.addEventListener('hashchange', showEditor);
+    const error = document.querySelector('[data-settings-error]');
+    if (error) {
+        error.querySelectorAll('a[href^="#setting-"], a[href^="#email-"]').forEach(link => {
+            document.getElementById(link.hash.slice(1))?.setAttribute('aria-invalid', 'true');
+        });
+        error.focus();
+    } else window.addEventListener('pageshow', event => { if (!event.persisted) showEditor(); });
+
+    const policies = [...document.querySelectorAll('[name=retention_mode]')];
+    function setRetention() {
+        const selected = policies.find(radio => radio.checked)?.value;
+        if (!selected) return;
+        for (const [id, value] of [['retention-last-n', 'keep_last_n'], ['retention-days', 'keep_x_days']]) {
+            const container = document.getElementById(id);
+            container.hidden = selected !== value && !container.querySelector('[aria-invalid="true"]');
+            container.querySelector('input').required = !container.hidden;
+        }
+    }
+    policies.forEach(radio => radio.addEventListener('change', setRetention));
+    setRetention();
+
+    function review(title, message, rows, label, action) {
+        if (dialog.open) return;
+        pending = action;
+        dialog.querySelector('h2').textContent = title;
+        dialog.querySelector('[data-settings-message]').textContent = message;
+        const list = dialog.querySelector('dl');
+        list.replaceChildren();
+        for (const [key, value] of rows) {
+            const term = document.createElement('dt');
+            const entry = document.createElement('dd');
+            term.textContent = key;
+            entry.textContent = value;
+            list.append(term, entry);
+        }
+        list.hidden = !rows.length;
+        proceed.textContent = label;
+        dialog.showModal();
+    }
+    dialog.querySelector('[data-settings-cancel]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => { if (!dialog.open) pending = null; });
+    proceed.addEventListener('click', () => {
+        if (!dialog.open) return;
+        const action = pending;
+        pending = null;
+        dialog.close();
+        action?.();
+    });
+
+    // Use native defaults for comparison. Never put credentials in a snapshot or a confirmation.
+    const modified = field => {
+        if (!field.name || ['hidden', 'submit', 'button'].includes(field.type)) return false;
+        if (['checkbox', 'radio'].includes(field.type)) return field.checked !== field.defaultChecked;
+        if (field.options) {
+            const selected = [...field.options].findLastIndex(option => option.defaultSelected);
+            return field.selectedIndex !== Math.max(0, selected);
+        }
+        if (field.validity?.badInput) return true;
+        // A rejected number or time can render empty even with a nonempty value attribute.
+        if (['number', 'time', 'email', 'url'].includes(field.type) && field.value !== field.defaultValue) {
+            const initial = document.createElement('input');
+            initial.type = field.type;
+            initial.value = field.defaultValue;
+            return field.value !== initial.value;
+        }
+        return field.value !== field.defaultValue;
+    };
+    const edited = form => [...form.elements].some(modified);
+    const dirty = except => forms.some(form => form !== except
+        && (form.hasAttribute('data-recovered') || edited(form)));
+
+    // Only the server's rotated language link carries the rejected section. It
+    // cannot carry newer edits, a second section or a replacement credential.
+    const recovered = forms.find(form => form.hasAttribute('data-recovered'));
+    const language = document.querySelector('a.language-switch[data-retry-language]');
+    const retryHref = language && new URL(language.href).searchParams.get('result') ? language.href : null;
+    const canContinue = () => recovered && language && language.href === retryHref
+        && !edited(recovered) && !dirty(recovered);
+    let continuation = null;
+    document.querySelectorAll('.settings-navigation a, .platform-settings-content a, .page-title-row a, a.language-switch').forEach(link => {
+        if (link.closest('[data-settings-error]') && link.getAttribute('href')?.startsWith('#')) return;
+        link.addEventListener('click', event => {
+            if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+                || event.button !== 0 || (link.target && link.target !== '_self') || !dirty()) return;
+            if (link === language && canContinue()) {
+                continuation = event;
+                return;
+            }
+            event.preventDefault();
+            link.focus();
+            review(ui.discard, '', [], ui.leave, () => {
+                leaving = true;
+                location.assign(link.href);
+            });
+        });
+    });
+    window.addEventListener('beforeunload', event => {
+        const click = continuation;
+        continuation = null;
+        if (click && !click.defaultPrevented && canContinue()) return;
+        if (!leaving && dirty()) {
+            event.preventDefault();
+            event.returnValue = '';
+        }
+    });
+    window.addEventListener('pageshow', () => { leaving = false; continuation = null; });
+    for (const form of forms) {
+        if (form.hasAttribute('data-recovered')) {
+            form.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && !event.isComposing && event.target.matches('input')) event.preventDefault();
+            });
+        }
+        form.addEventListener('submit', event => {
+            if (event.defaultPrevented) return;
+            if (leaving) {
+                event.preventDefault();
+                return;
+            }
+            const button = event.submitter;
+            const other = dirty(form);
+            const sensitive = form.hasAttribute('data-sensitive-settings');
+            if (accepted !== form && (sensitive || other)) {
+                event.preventDefault();
+                const rows = [];
+                if (form.dataset.credential) {
+                    rows.push([form.dataset.credential, ui.secret]);
+                }
+                for (const input of form.querySelectorAll('[data-review-on]')) {
+                    const label = input.closest('label').querySelector('strong').textContent.trim();
+                    rows.push([label, input.checked ? input.dataset.reviewOn : input.dataset.reviewOff]);
+                }
+                const title = form.dataset.credential ? ui.replace : (sensitive ? ui.review : ui.discard);
+                review(title, other ? ui.other : '', rows, other ? ui.otherSave : ui.confirm, () => {
+                    accepted = form;
+                    try { form.requestSubmit(button || undefined); }
+                    finally { accepted = null; }
+                });
+                return;
+            }
+            queueMicrotask(() => {
+                if (event.defaultPrevented) return;
+                leaving = true;
+            });
+        });
+    }
+
+    function notice(message) {
+        feedback.hidden = false;
+        feedback.textContent = message;
+        feedback.focus();
+    }
+    async function prune(button, url) {
+        button.disabled = true;
+        feedback.hidden = true;
+        try {
+            const header = document.querySelector('meta[name=csrf-header]').content;
+            const token = document.querySelector('meta[name=csrf-token]').content;
+            const response = await fetch(url, {
+                method:'POST', credentials:'same-origin', redirect:'error',
+                headers:{'Content-Type':'application/json', 'X-Requested-With':'XMLHttpRequest', [header]:token},
+                body:JSON.stringify({})
+            });
+            const data = await response.json();
+            notice(response.ok && data.success ? data.message : ui.failed);
+        } catch {
+            notice(ui.failed);
+        } finally {
+            button.disabled = false;
+        }
+    }
+    for (const button of document.querySelectorAll('[data-settings-prune]')) {
+        button.addEventListener('click', () => {
+            if (dirty()) return notice(ui.saveFirst);
+            const exports = button.dataset.settingsPrune === 'exports';
+            review(button.textContent, exports ? ui.pruneExports : ui.pruneAudits, [], ui.confirm,
+                () => prune(button, exports ? ui.exportsUrl : ui.auditsUrl));
+        });
+    }
 })();

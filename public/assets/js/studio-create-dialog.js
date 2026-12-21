@@ -12,19 +12,68 @@
  const recovery=feedback.querySelector('[data-create-reconcile]'),fallback=form.querySelector('footer>a');
  const isValidIsoDate=value=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const[y,m,d]=value.split('-').map(Number);const dt=new Date(Date.UTC(y,m-1,d));return dt.getUTCFullYear()===y&&dt.getUTCMonth()===m-1&&dt.getUTCDate()===d;};
  const defaultReconcileHref=(!patient&&recovery)?(recovery.getAttribute('href')||recovery.href||''):'';
- const syncReconcileDate=submittedDate=>{if(patient||!recovery)return;const base=recovery.dataset?.reconcileBase||defaultReconcileHref||recovery.getAttribute('href')||recovery.href||'';if(!base)return;try{const url=new URL(base,location.origin);if(isValidIsoDate(submittedDate)){url.searchParams.set('date',submittedDate);recovery.href=url.href;recovery.setAttribute('href',url.href);}else if(defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}}catch(_){}};
+ const syncReconcileDate=submittedDate=>{if(patient||!recovery||recovery.dataset?.noDirectory!==undefined)return;const base=recovery.dataset?.reconcileBase||defaultReconcileHref||recovery.getAttribute('href')||recovery.href||'';if(!base)return;try{const url=new URL(base,location.origin);if(isValidIsoDate(submittedDate)){url.searchParams.set('date',submittedDate);recovery.href=url.href;recovery.setAttribute('href',url.href);}else if(defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}}catch(_){}};
  function unresolved(){if(fallback)fallback.hidden=true;feedback.hidden=false;feedback.querySelector('p').textContent=denied?dialog.dataset.denied:dialog.dataset.uncertain;recovery.hidden=false;recovery.focus();}
  function lockFields(){fallback?.setAttribute('aria-disabled','true');disabled=Array.from(form.querySelectorAll('input:not([type=hidden]),select,textarea,button')).map(field=>[field,field.disabled]);for(const[field]of disabled)field.disabled=true;}
  function unlockFields(){fallback?.removeAttribute('aria-disabled');for(const[field,wasDisabled]of disabled)field.disabled=wasDisabled;}
  // A full-page fallback must not quietly abandon an in-flight or unconfirmed create.
  fallback?.addEventListener('click',event=>{if(busy||uncertain||denied){event.preventDefault();if(!busy)unresolved();}});
+ const refreshSlots = feedback.querySelector('[data-refresh-booking]');
+ refreshSlots?.addEventListener('click', () => {
+    if (busy || uncertain || denied) return;
+    clearFeedback();
+    form.dispatchEvent(new Event('studio:refresh-slots'));
+ });
  const fieldErrors=[];
- function clearFeedback(){if(fallback)fallback.hidden=!!bookingButton && opener===bookingButton;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
+ function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!bookingButton && opener===bookingButton;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
  function reset(){form.reset();form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','false');window.initPatientCreateForms?.(form);form.__syncPatientCreateForm?.();clearFeedback();if(!patient&&recovery&&defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}uncertain=false;denied=false;controls().forEach(b=>b.disabled=false);form.hidden=false;success.hidden=true;discard.hidden=true;dialog.classList.remove('is-confirming');original=snapshot();}
  // Restore focus now. A queued close event can steal the next keystroke.
- function closeDialog(){dialog.close();opener?.focus();opener=null;}
- function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){closeDialog();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
+ function closeDialog(target=opener){dialog.close();target?.focus();opener=null;}
+ function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){afterDiscard=null;discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){closeDialog();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
  const bookingButton = patient && document.querySelector('[data-booking-patient]');
+ const picker = bookingButton && bookingButton.form.elements.namedItem('patient_id');
+ function prefillBookingPhone() {
+    const query = picker.studioBookingQuery?.();
+    if (!query) return;
+    const phone = form.elements.namedItem('phone');
+    phone.value = window.StudioDigits?.(query) ?? query;
+    if (!phone.validity.valid) {
+        phone.value = '';
+        return;
+    }
+    // Run the normal intake lookup. The untouched number still belongs to
+    // the booking search, so cancelling it alone needs no discard prompt.
+    phone.dispatchEvent(new Event('input', {bubbles:true}));
+    original = snapshot();
+    return form.querySelector('[required]:enabled:invalid');
+ }
+ const saveBook = patient && form.querySelector('[value="save_and_book"]');
+ const saveOnly = patient && form.querySelector('[value="save_only"]');
+ const saveOnlyLabel = saveOnly?.textContent;
+ let afterDiscard = null;
+ // A match can be used immediately when only the lookup number is typed.
+ // Any other answers must go through the same discard confirmation as closing.
+ function proceedWithExisting(action) {
+    if (busy || uncertain || denied || !dialog.open || !discard.hidden || form.hidden) return;
+    if (!fields().some(field => field.name !== 'phone' &&
+        (['checkbox','radio'].includes(field.type) ? field.checked : field.value !== ''))) {
+        action();
+        return;
+    }
+    afterDiscard = action;
+    askClose();
+ }
+ if (patient) {
+    form.addEventListener('click', event => {
+        const file = event.target.closest('[data-phone-search] a');
+        if (!file || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        proceedWithExisting(() => {
+            closeDialog();
+            location.assign(file.href);
+        });
+    });
+ }
  document.addEventListener('click', event => {
     const link = event.target.closest(patient ? '[data-patient-create-open]' : '[data-booking-create-open]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
@@ -33,6 +82,10 @@
     event.preventDefault();
     if (dialog.open) return;
     opener = link;
+    afterDiscard = null;
+    if (patient) {
+        form.toggleAttribute('data-select-for-booking', fromBooking);
+    }
     const parent = link.closest('dialog');
     if (parent?.open && !fromBooking) parent.close();
     if (bookingButton) {
@@ -40,13 +93,24 @@
         dialog.querySelector('[data-booking-context]').hidden = !fromBooking;
     }
     if (uncertain || denied) { dialog.showModal(); unresolved(); return; }
+    if (bookingButton && saveOnly && saveBook) {
+        // A hidden submit still receives Enter. Nested intake must only
+        // save the patient and return to the appointment already open.
+        if (fromBooking) saveBook.remove();
+        else saveOnly.before(saveBook);
+        saveOnly.textContent = fromBooking ? saveOnly.dataset.patientLabel : saveOnlyLabel;
+        saveOnly.classList.toggle('primary', fromBooking);
+        saveOnly.classList.toggle('secondary', !fromBooking);
+    }
     reset();
+    const nextField = fromBooking && prefillBookingPhone();
     dialog.showModal();
-    focusFirst();
+    if (nextField) nextField.focus();
+    else focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
  });
  if (bookingButton) {
-    const picker = bookingButton.form.elements.namedItem('patient_id');
+    bookingButton.hidden = false;
     const confirmation = bookingButton.form.querySelector('[data-booking-confirmation]');
     const clearConfirmation = () => {
         confirmation.hidden = true;
@@ -54,23 +118,49 @@
     };
     picker.addEventListener('change', clearConfirmation);
     bookingButton.form.addEventListener('reset', clearConfirmation);
-    document.addEventListener('studio:patient-created', event => {
-        if (opener !== bookingButton || !dialog.open || success.hidden) return;
-        const id = event.detail?.id;
-        if (!Number.isSafeInteger(id) || id <= 0) return;
-        const label = success.querySelector('[data-intake-saved-name]').textContent;
-        picker.add(new Option(label, String(id), false, true));
+    const savedNotice = confirmation.textContent;
+    function selectPatient(id, label, existing) {
+        if (opener !== bookingButton || !dialog.open || !Number.isSafeInteger(id) || id <= 0 || !label) return;
+        const prior = Array.from(picker.options).find(option => option.value === String(id));
+        if (prior) {
+            prior.textContent = label;
+            prior.selected = true;
+        } else {
+            picker.add(new Option(label, String(id), false, true));
+        }
         picker.dispatchEvent(new Event('change', {bubbles:true}));
+        confirmation.textContent = existing ? confirmation.dataset.existing : savedNotice;
         confirmation.hidden = false;
         bookingButton.setAttribute('aria-describedby', confirmation.id);
-        closeDialog();
+        // Native close can briefly restore focus to the picker before the next
+        // booking field. That focus isn't a request to browse patient files.
+        bookingButton.form.dataset.studioAutofocus = '1';
+        try {
+            closeDialog(picker.studioNextBookingField?.() || bookingButton);
+        } finally {
+            delete bookingButton.form.dataset.studioAutofocus;
+        }
+    }
+    form.addEventListener('studio:existing-patient', event => {
+        if (opener !== bookingButton) return;
+        const {id, label} = event.detail;
+        proceedWithExisting(() => selectPatient(id, label, true));
+    });
+    document.addEventListener('studio:patient-created', event => {
+        if (success.hidden) return;
+        selectPatient(event.detail?.id, success.querySelector('[data-intake-saved-name]').textContent, false);
     });
  }
  dialog.addEventListener('cancel',event=>{event.preventDefault();askClose();});
  dialog.addEventListener('studio:request-close',event=>{event.preventDefault();askClose();});
  dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.addEventListener('click',askClose));
- dialog.querySelector('[data-intake-keep]').addEventListener('click',()=>{discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();});
- dialog.querySelector('[data-intake-discard]').addEventListener('click',()=>{reset();closeDialog();});
+ dialog.querySelector('[data-intake-keep]').addEventListener('click', askClose);
+ dialog.querySelector('[data-intake-discard]').addEventListener('click', () => {
+    const finish = afterDiscard || closeDialog;
+    afterDiscard = null;
+    reset();
+    finish();
+ });
  dialog.querySelector('[data-intake-another]').addEventListener('click',()=>{reset();focusFirst();dialog.dispatchEvent(new Event('studio:create-open'));});
 
  window.addEventListener('beforeunload',event=>{if(busy||uncertain||(dialog.open&&!form.hidden&&snapshot()!==original)){event.preventDefault();event.returnValue='';}});
@@ -80,9 +170,10 @@
   const data=new FormData(form);if(event.submitter?.name)data.set(event.submitter.name,event.submitter.value);
   const name=document.querySelector('meta[name=csrf-name]')?.content,token=document.querySelector('meta[name=csrf-token]')?.content;if(name&&token)data.set(name,token);
   busy=true;clearFeedback();if(!patient)syncReconcileDate(String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
+  if (patient) form.dispatchEvent(new Event('studio:patient-saving'));
   const savedName=patient?[data.get('first_name'),data.get('last_name')].filter(Boolean).join(' '):[data.get('appointment_date'),data.get('appointment_time')].filter(Boolean).join(' ');
   try{
-   const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},signal:AbortSignal.timeout(20000)});
+   const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},signal:AbortSignal.timeout(20000)});
    if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('unconfirmed');
    const payload=await response.json();if(!response.ok&&payload.success===true)throw new Error('unconfirmed');
    if(typeof payload.csrf_token==='string'&&name){document.querySelectorAll('input[type=hidden]').forEach(input=>{if(input.name===name)input.value=payload.csrf_token;});const meta=document.querySelector('meta[name=csrf-token]');if(meta)meta.content=payload.csrf_token;}
@@ -123,16 +214,59 @@
      }
      feedback.hidden=false;feedback.focus();return;
     }
-    if(response.status===422&&payload.code!=='EXECUTION_ERROR'&&typeof payload.message==='string'){feedback.querySelector('p').textContent=payload.message;feedback.hidden=false;feedback.focus();return;}
+    if (response.status === 422 && payload.code !== 'EXECUTION_ERROR' && typeof payload.message === 'string') {
+        feedback.querySelector('p').textContent = payload.message;
+        if (!patient && payload.code === 'SLOT_UNAVAILABLE' && refreshSlots) refreshSlots.hidden = false;
+        feedback.hidden = false;
+        feedback.focus();
+        return;
+    }
     throw new Error('unconfirmed');
    }
    const id=Number(patient?payload.patient_id:payload.id);if(!Number.isSafeInteger(id)||id<=0)throw new Error('unconfirmed');
-   dialog.querySelector('[data-intake-saved-name]').textContent=savedName+' \u00b7 #'+id;
-   const record=new URL(dialog.dataset.recordBase.replace(/\/$/,'')+'/'+id,location.origin);record.searchParams.set('return_to',dialog.dataset.returnContext||'patients');dialog.querySelector('[data-intake-record]').href=record.href;
-   const book=dialog.querySelector('[data-intake-book]');if(book){const url=new URL(dialog.dataset.bookBase,location.origin);url.searchParams.set('patient_id',String(id));url.searchParams.set('return_to','patient/'+id);book.href=url.href;}
-   form.hidden=true;success.hidden=false;success.focus();original=snapshot();document.dispatchEvent(new CustomEvent(patient?'studio:patient-created':'studio:appointment-created',{detail:{id}}));
+   const confirmation = dialog.querySelector('[data-intake-saved-name]');
+   const review = !patient && form.querySelector('[data-booking-review]');
+   if (review && !review.hidden && review.childElementCount) {
+       const reference = document.createElement('bdi');
+       reference.dir = 'ltr';
+       reference.textContent = '#' + id;
+       confirmation.replaceChildren(...Array.from(review.childNodes, node => node.cloneNode(true)),
+           review.dataset.appointmentIdLabel + ' ', reference);
+   } else {
+       confirmation.textContent = savedName + ' · #' + id;
+   }
+   const recordLink = dialog.querySelector('[data-intake-record]');
+   if (recordLink) {
+       const record = new URL(dialog.dataset.recordBase.replace(/\/$/, '') + '/' + id, location.origin);
+       record.searchParams.set('return_to', dialog.dataset.returnContext || 'patients');
+       recordLink.href = record.href;
+   }
+   const schedule = dialog.querySelector('[data-intake-schedule]');
+   if (schedule && recovery) schedule.href = recovery.href;
+   const book = dialog.querySelector('[data-intake-book]');
+   if (book) {
+       const url = new URL(dialog.dataset.bookBase, location.origin);
+       url.searchParams.set('patient_id', String(id));
+       url.searchParams.set('return_to', recordLink ? 'patient/' + id : 'dashboard');
+       book.href = url.href;
+   }
+   const continueToBooking = patient && book && event.submitter === saveBook && opener !== bookingButton;
+   form.hidden = true;
+   success.hidden = false;
+   success.focus();
+   original = snapshot();
+   document.dispatchEvent(new CustomEvent(patient ? 'studio:patient-created' : 'studio:appointment-created', {detail:{id}}));
+   if (continueToBooking) location.assign(book.href);
   }catch(_){uncertain=true;unresolved();}
-  finally{busy=false;dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.removeAttribute('aria-disabled'));dialog.removeAttribute('aria-busy');if(!uncertain&&!denied)unlockFields();}
+  finally {
+    busy=false;
+    dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.removeAttribute('aria-disabled'));
+    dialog.removeAttribute('aria-busy');
+    if (!uncertain && !denied) {
+        unlockFields();
+        if (patient && !form.hidden) form.dispatchEvent(new Event('studio:patient-rejected'));
+    }
+  }
  });
 });
 })();

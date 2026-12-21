@@ -2,6 +2,8 @@
 
 namespace App\Controllers;
 
+use App\Libraries\ReportOptions;
+use App\Services\FinanceDocumentSummary;
 use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use App\Models\AppointmentModel;
@@ -17,22 +19,8 @@ class Reports extends BaseController
     private const ALLOWED_EXPORT_FORMATS = ['pdf', 'excel', 'csv'];
     private const ALLOWED_DATE_MODES = ['relative', 'custom'];
     private const ALLOWED_COMPARE_MODES = ['none', 'previous_period'];
-    private const ALLOWED_FINANCE_TRANSACTION_TYPES = ['payment', 'refund', 'expense', 'void', 'provider_payout'];
-    private const ALLOWED_FINANCE_PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'check', 'insurance', 'other'];
-    private const ALLOWED_FINANCE_PAYMENT_STATUSES = ['paid', 'pending', 'partial', 'overdue', 'cancelled'];
-    private const ALLOWED_APPOINTMENT_STATUSES = [
-        'scheduled',
-        'confirmed',
-        'arrived',
-        'ready',
-        'in_chair',
-        'checkout',
-        'completed',
-        'cancelled',
-        'no_show',
-        'pending',
-    ];
-    private const ALLOWED_TREATMENT_STATUSES = ['planned', 'active', 'in_progress', 'completed', 'on_hold', 'cancelled'];
+    private const PATIENT_FIELDS = 'id, patient_id AS patient_number, first_name, last_name';
+    private ?array $selectedPatient = null;
 
     protected $patientModel;
     protected $examinationModel;
@@ -41,6 +29,12 @@ class Reports extends BaseController
     protected $storageService;
     protected $db;
     protected PlanGuard $planGuard;
+    private ?FinanceCashReadService $reportCash = null;
+
+    private function reportCash(int $clinic): FinanceCashReadService
+    {
+        return $this->reportCash ??= new FinanceCashReadService($this->db, $clinic);
+    }
 
     public function __construct()
     {
@@ -65,51 +59,6 @@ class Reports extends BaseController
         return !empty($clinicId) ? (int) $clinicId : null;
     }
 
-    private function sanitizeReportType(?string $value): string
-    {
-        $value = (string) ($value ?? 'overview');
-        return in_array($value, self::ALLOWED_REPORT_TYPES, true) ? $value : 'overview';
-    }
-
-    private function sanitizeDateRange(?string $value): string
-    {
-        $value = (string) ($value ?? '30');
-        return in_array($value, self::ALLOWED_DATE_RANGES, true) ? $value : '30';
-    }
-
-    private function sanitizeExportFormat(?string $value): string
-    {
-        $value = strtolower((string) ($value ?? 'csv'));
-        return in_array($value, self::ALLOWED_EXPORT_FORMATS, true) ? $value : 'csv';
-    }
-
-    private function sanitizeDateMode(?string $value): string
-    {
-        $value = strtolower((string) ($value ?? 'relative'));
-        return in_array($value, self::ALLOWED_DATE_MODES, true) ? $value : 'relative';
-    }
-
-    private function sanitizeCompareMode(?string $value): string
-    {
-        $value = strtolower((string) ($value ?? 'none'));
-        return in_array($value, self::ALLOWED_COMPARE_MODES, true) ? $value : 'none';
-    }
-
-    private function sanitizeTokenFilter(?string $value, array $allowed = []): string
-    {
-        $value = strtolower(trim((string) ($value ?? '')));
-        if ($value === '') {
-            return '';
-        }
-        if (preg_match('/^[a-z0-9_\- ]+$/', $value) !== 1) {
-            return '';
-        }
-        if (!empty($allowed) && !in_array($value, $allowed, true)) {
-            return '';
-        }
-        return $value;
-    }
-
     private function getReportWindow(string $dateRange): array
     {
         $end = new \DateTimeImmutable('today');
@@ -129,45 +78,63 @@ class Reports extends BaseController
 
     private function parseReportFilters(string $source = 'get', bool $legacyFinance = false): array
     {
-        $input = strtolower($source) === 'post' ? 'getPost' : 'getGet';
-        $clinicId = $this->requireTenantClinicId();
-        $reportType = $this->sanitizeReportType($this->request->{$input}('report_type') ?? $this->request->{$input}('type'));
-        $requestedRange = $this->request->{$input}('date_range');
-        $requestedMode = $this->request->{$input}('date_mode');
-        $dateRange = $this->sanitizeDateRange($requestedRange);
-        $dateMode = $this->sanitizeDateMode($requestedMode);
-        $compareMode = $this->sanitizeCompareMode($this->request->{$input}('compare_mode'));
-        $customFrom = $this->request->{$input}('custom_from');
-        $customTo = $this->request->{$input}('custom_to');
-        // A blank preset is the custom option. Direct date links may omit the mode.
-        if (($requestedRange === '' || ($requestedRange === null && $requestedMode === null))
-            && ($customFrom !== null || $customTo !== null)) {
+        $input = $source === 'post' ? 'getPost' : 'getGet';
+        $read = fn(string $name) => $this->request->{$input}($name);
+        $invalid = false;
+        $choice = static function ($raw, array $choices, string $default) use (&$invalid): string {
+            if ($raw === null) return $default;
+            if (is_string($raw)) {
+                $value = strtolower(trim($raw));
+                if (in_array($value, $choices, true)) return $value;
+            }
+            $invalid = true;
+            return $default;
+        };
+        $type = $read('report_type') ?? $read('type');
+        if ($read('type') !== null && $read('type') !== $type) $invalid = true;
+        $reportType = $legacyFinance ? 'overview' : $choice($type, self::ALLOWED_REPORT_TYPES, 'overview');
+        $requestedRange = $read('date_range');
+        $requestedMode = $read('date_mode');
+        $dateMode = $choice($requestedMode, self::ALLOWED_DATE_MODES, 'relative');
+        $compareMode = $choice($read('compare_mode'), self::ALLOWED_COMPARE_MODES, 'none');
+        if (($reportType !== 'overview' || $legacyFinance) && $compareMode !== 'none') $invalid = true;
+
+        $customFrom = $read('custom_from');
+        $customTo = $read('custom_to');
+        if ($read('start_date') !== null || $read('end_date') !== null) {
+            if (!$legacyFinance || $customFrom !== null || $customTo !== null) $invalid = true;
+            $customFrom = $read('start_date');
+            $customTo = $read('end_date');
             $dateMode = 'custom';
         }
-        if ($legacyFinance && ($dateMode !== 'custom' || ($customFrom === null && $customTo === null))
-            && ($this->request->getGet('start_date') !== null || $this->request->getGet('end_date') !== null)) {
+        // Blank preset is the custom option. Direct date links may omit the mode.
+        if ($requestedRange === '' || ($requestedRange === null && $requestedMode === null
+            && ($customFrom !== null || $customTo !== null))) {
             $dateMode = 'custom';
-            $customFrom = $this->request->getGet('start_date');
-            $customTo = $this->request->getGet('end_date');
         }
+        $dateRange = $choice($requestedRange === '' ? null : $requestedRange, self::ALLOWED_DATE_RANGES, '30');
         $customFrom = $this->strictDateOnly($customFrom);
         $customTo = $this->strictDateOnly($customTo);
-        $patientIdRaw = $this->request->{$input}('patient_id');
-        $transactionType = $this->sanitizeTokenFilter($this->request->{$input}('transaction_type'), self::ALLOWED_FINANCE_TRANSACTION_TYPES);
-        $paymentMethod = $this->sanitizeTokenFilter($this->request->{$input}('payment_method'), self::ALLOWED_FINANCE_PAYMENT_METHODS);
-        $paymentStatus = $this->sanitizeTokenFilter($this->request->{$input}('payment_status'), self::ALLOWED_FINANCE_PAYMENT_STATUSES);
-        $examinationType = $this->sanitizeTokenFilter($this->request->{$input}('examination_type'));
-        $appointmentStatus = $this->sanitizeTokenFilter($this->request->{$input}('appointment_status'), self::ALLOWED_APPOINTMENT_STATUSES);
-        $appointmentType = $this->sanitizeTokenFilter($this->request->{$input}('appointment_type'));
-        $treatmentStatus = $this->sanitizeTokenFilter($this->request->{$input}('treatment_status'), self::ALLOWED_TREATMENT_STATUSES);
-        $treatmentType = $this->sanitizeTokenFilter($this->request->{$input}('treatment_type'));
-        $patientId = null;
 
-        // Only an omitted or explicitly blank selection can mean all patients.
+        $fields = ReportOptions::fields($reportType);
+        $specific = [];
+        $invalidFields = [];
+        foreach (['transaction_type', 'payment_method', 'payment_status', 'examination_type',
+            'appointment_status', 'appointment_type', 'treatment_status', 'treatment_type'] as $field) {
+            $raw = $read($field);
+            $specific[$field] = $raw === '' ? '' : $choice($raw, $fields[$field][1] ?? [], '');
+            if ($raw !== null && $raw !== '' && $specific[$field] === '' && isset($fields[$field])) {
+                $invalidFields[] = $field;
+            }
+        }
+        $patientId = null;
+        $this->selectedPatient = null;
+        $patientIdRaw = $read('patient_id');
         if ($patientIdRaw !== null && $patientIdRaw !== '') {
-            $id = filter_var($patientIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            $patientId = $id && $clinicId && $this->patientModel->select('id')
-                ->where('clinic_id', (int) $clinicId)->where('id', $id)->first() ? $id : -1;
+            $id = (is_string($patientIdRaw) || is_int($patientIdRaw)) && preg_match('/^[1-9][0-9]*$/D', (string) $patientIdRaw)
+                ? filter_var($patientIdRaw, FILTER_VALIDATE_INT) : false;
+            $patientId = $id ?: -1;
+            if ($reportType === 'overview') $invalid = true;
         }
 
         if ($dateMode === 'custom') {
@@ -177,9 +144,17 @@ class Reports extends BaseController
             [$startDate, $endDate] = [$customFrom, $customTo];
         } else {
             [$startDate, $endDate] = $this->getReportWindow($dateRange);
+            foreach (['custom_from'=>$startDate, 'custom_to'=>$endDate] as $key=>$expected) {
+                if (($read($key) ?? '') !== '' && $this->strictDateOnly($read($key)) !== $expected) $invalid = true;
+            }
         }
 
         $validPeriod = $startDate && $endDate;
+        if ($validPeriod && !$invalid && $patientId > 0) {
+            $this->selectedPatient = $this->patientModel->select(self::PATIENT_FIELDS)
+                ->where('clinic_id', $this->requireTenantClinicId())->where('id', $patientId)->first();
+            if (!$this->selectedPatient) $patientId = -1;
+        }
         [$compareStartDate, $compareEndDate] = [null, null];
         if ($validPeriod && $compareMode === 'previous_period') {
             [$compareStartDate, $compareEndDate] = $this->getPreviousPeriodWindow($startDate, $endDate);
@@ -197,16 +172,11 @@ class Reports extends BaseController
             'compare_start_date' => $compareStartDate,
             'compare_end_date' => $compareEndDate,
             'patient_id' => $patientId,
-            'transaction_type' => $transactionType,
-            'payment_method' => $paymentMethod,
-            'payment_status' => $paymentStatus,
-            'examination_type' => $examinationType,
-            'appointment_status' => $appointmentStatus,
-            'appointment_type' => $appointmentType,
-            'treatment_status' => $treatmentStatus,
-            'treatment_type' => $treatmentType,
+            ...$specific,
             'valid_period' => $validPeriod,
-            'filter_error' => !$validPeriod ? 'reportDatesRequired' : ($patientId === -1 ? 'reportPatientRequired' : null),
+            'invalid_fields' => $invalidFields,
+            'filter_error' => !$validPeriod ? 'TenantMisc.reportDatesRequired'
+                : ($invalid ? 'Reports.invalid' : ($patientId === -1 ? 'TenantMisc.reportPatientRequired' : null)),
             'period_label' => !$validPeriod ? '' : ($dateMode === 'custom'
                 ? lang('TenantMisc.customPeriodLabel', ['from' => $startDate, 'to' => $endDate])
                 : lang('TenantMisc.relativePeriodLabel', ['days' => $dateRange, 'from' => $startDate, 'to' => $endDate])),
@@ -392,8 +362,8 @@ class Reports extends BaseController
             $filters = [];
         }
         if ($type === 'finance_transactions') {
-            return (new FinanceCashReadService($this->db))->receiptKeys($clinic, $start, $end)
-                ->select("receipts.*, DATE_FORMAT(report_date,'%b %Y') AS month_label", false);
+            return $this->reportCash($clinic)->receiptKeys($clinic, $start, $end)
+                ->select("receipts.*, DATE_FORMAT(report_date,'%Y-%m') AS month_key", false);
         }
         if ($type === 'appointments') {
             return $this->appointmentReportQuery($start, $end, $filters);
@@ -441,12 +411,13 @@ class Reports extends BaseController
         foreach ($columns as $column) {
             $fields[$column] = 'r.' . $column;
         }
+        if ($cash) $fields['month_label'] = 'r.month_key';
         if ($type !== 'patients') {
             $query->join('patients p', 'p.id=r.patient_id AND p.clinic_id=' . $clinic, 'left');
             $fields['patient_id'] = "COALESCE(NULLIF(TRIM(CONCAT_WS(' ',p.first_name,p.last_name)),''),r.patient_id)";
         }
         $drillColumn = match ($table['id']) {
-            'overview_finance_transactions' => 'r.month_label',
+            'overview_finance_transactions' => 'r.month_key',
             'overview_examinations' => 'r.examination_type',
             'overview_appointments' => 'r.status',
             default => null,
@@ -492,15 +463,19 @@ class Reports extends BaseController
         }
         $rows = $query->limit($perPage, $offset)->get()->getResultArray();
         if ($cash && $rows) {
-            $service = new FinanceCashReadService($this->db);
+            $service = $this->reportCash($clinic);
             $ledger = $service->ledger($clinic, $filters['start_date'], $filters['end_date'], null, $rows);
             $events = [];
+            $monthLabels = [];
             foreach ($service::filterEvents($ledger['rows'], '', 'in') as $event) {
                 $rank = $event['event_source'] === 'direct_transaction' ? 0 : 1;
                 $events[$rank][$event['id']] = $event;
             }
             foreach ($rows as &$row) {
                 $event = $events[$row['source_rank']][$row['id']] ?? throw new \RuntimeException('Receipt changed');
+                $row['month_key'] = $row['month_label'];
+                $row['month_label'] = $monthLabels[$row['month_key']] ??=
+                    FinanceDocumentSummary::monthLabel($row['month_key'], $this->request->getLocale());
                 $row['total_amount'] = $event['signed_amount_base'];
                 foreach (['currency', 'base_currency', 'amount_original', 'exchange_rate', 'event_source'] as $key) {
                     $row[$key] = $event[$key];
@@ -572,10 +547,10 @@ class Reports extends BaseController
                 return redirect()->to('/clinic/select')->with('error', lang('TenantMisc.selectClinicToViewReports'));
             }
 
-            $requestedReportType = strtolower((string) ($this->request->getGet('report_type') ?? $this->request->getGet('type') ?? 'overview'));
+            $requestedReportType = $this->request->getGet('report_type') ?? $this->request->getGet('type');
             $grants = $this->planGuard->reportGrants($clinicId);
             $canAccessFinance = $grants['finance'] && $this->hasPermission('finance', 'reports');
-            $legacyFinance = $requestedReportType === 'finance';
+            $legacyFinance = is_string($requestedReportType) && strtolower(trim($requestedReportType)) === 'finance';
             if ($legacyFinance && !$canAccessFinance) {
                 throw PageNotFoundException::forPageNotFound();
             }
@@ -592,27 +567,24 @@ class Reports extends BaseController
             $data = [
                 'title' => lang('TenantMisc.reportsAnalyticsTitle'),
                 'filters' => $filters,
-                'report_statuses' => match ($reportType) {
-                    'appointments' => self::ALLOWED_APPOINTMENT_STATUSES,
-                    'treatments' => self::ALLOWED_TREATMENT_STATUSES,
-                    default => [],
-                },
+                'report_patient' => $this->selectedPatient,
+                'can_search_patients' => $reportType !== 'overview' && $this->hasPermission('patients', 'view'),
                 'can_access_finance_reports' => $canAccessFinance,
                 'can_export_reports' => !$filters['filter_error'] && $grants['export'] && $this->hasPermission('reports', 'export'),
                 'legacy_finance' => $legacyFinance,
-                // The overview is clinic-wide, including its drill-down tables.
-                'report_patients' => $reportType === 'overview' ? [] : $this->patientModel
-                    ->select('id, patient_id AS patient_number, first_name, last_name, phone')
-                    ->where('clinic_id', $clinicId)
-                    ->orderBy('first_name', 'ASC')
-                    ->orderBy('last_name', 'ASC')
-                    ->findAll(300),
+                'report_patients' => [],
             ];
 
             if ($filters['filter_error']) {
                 $this->response->setStatusCode(422);
                 $data['reports'] = $data['detail_tables'] = [];
             } else {
+                if ($reportType !== 'overview') {
+                    // Preserve the local report choices for roles without directory search.
+                    $data['report_patients'] = $this->patientModel->select(self::PATIENT_FIELDS . ', phone')
+                        ->where('clinic_id', $clinicId)->orderBy('first_name')->orderBy('last_name')
+                        ->orderBy('id')->findAll(300);
+                }
                 $data['reports'] = $this->buildReportDataByType($filters, $canAccessFinance);
                 $data['detail_tables'] = $this->firstPages($filters, $canAccessFinance);
             }
@@ -638,7 +610,7 @@ class Reports extends BaseController
 
             $filters = $this->parseReportFilters('get');
             if ($filters['filter_error']) {
-                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang($filters['filter_error'])]);
             }
             $canAccessFinance = $this->canAccessFinanceReports($clinicId);
             $data = $this->buildReportDataByType($filters, $canAccessFinance);
@@ -665,11 +637,19 @@ class Reports extends BaseController
 
             $filters = $this->parseReportFilters('get');
             if ($filters['filter_error']) {
-                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang($filters['filter_error'])]);
+            }
+            foreach (['table_id','q','sort_by','sort_dir','drill_table','drill_query','page','per_page'] as $field) {
+                if (!is_string($this->request->getGet($field) ?? '')) {
+                    return $this->response->setStatusCode(422)->setJSON(['error'=>lang('Reports.invalid')]);
+                }
             }
             $tableId = trim((string) $this->request->getGet('table_id'));
-            $page = max(1, (int) ($this->request->getGet('page') ?? 1));
-            $perPage = (int) ($this->request->getGet('per_page') ?? 100);
+            $page = filter_var($this->request->getGet('page') ?? 1, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+            $perPage = filter_var($this->request->getGet('per_page') ?? 100, FILTER_VALIDATE_INT, ['options'=>['min_range'=>10, 'max_range'=>200]]);
+            if (!$page || !$perPage) {
+                return $this->response->setStatusCode(422)->setJSON(['error'=>lang('Reports.invalid')]);
+            }
             $search = (string) ($this->request->getGet('q') ?? '');
             $sortBy = trim((string) ($this->request->getGet('sort_by') ?? ''));
             $sortDir = strtolower((string) ($this->request->getGet('sort_dir') ?? 'asc'));
@@ -690,8 +670,17 @@ class Reports extends BaseController
                 return $this->response->setStatusCode(404)->setJSON(['error' => 'DETAIL_TABLE_NOT_FOUND']);
             }
 
-            $appliedDrillQuery = ($drillTable !== '' && $drillTable === $tableId) ? $drillQuery : '';
-            $paged = $this->detailPage($table, $filters, $page, $perPage, $search, $appliedDrillQuery, $sortBy, $sortDir);
+            $validDrill = ($drillQuery === '' && $drillTable === '') || ($drillTable === $tableId && match ($tableId) {
+                'overview_finance_transactions' => preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D', $drillQuery) === 1,
+                'overview_examinations' => in_array($drillQuery, ReportOptions::EXAM_TYPES, true),
+                'overview_appointments' => in_array($drillQuery, \App\Services\AppointmentVisitStageService::STAGES, true),
+                default => false,
+            });
+            if (!$validDrill || ($sortBy !== '' && !in_array($sortBy, array_column($table['columns'], 'key'), true))
+                || !in_array($sortDir, ['asc','desc'], true)) {
+                return $this->response->setStatusCode(422)->setJSON(['error'=>lang('Reports.invalid')]);
+            }
+            $paged = $this->detailPage($table, $filters, $page, $perPage, $search, $drillQuery, $sortBy, $sortDir);
 
             return $this->response->setJSON([
                 'table' => [
@@ -706,7 +695,7 @@ class Reports extends BaseController
                 'sorting' => $paged['sorting'],
                 'drill' => [
                     'table' => $drillTable,
-                    'query' => $appliedDrillQuery,
+                    'query' => $drillQuery,
                 ],
             ]);
         } catch (\Throwable $e) {
@@ -729,11 +718,15 @@ class Reports extends BaseController
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
+            $format = $this->request->getPost('format') ?? 'csv';
+            if (!is_string($format) || !in_array(strtolower($format), self::ALLOWED_EXPORT_FORMATS, true)) {
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang('Reports.invalid')]);
+            }
+            $format = strtolower($format);
             $filters = $this->parseReportFilters('post');
             if ($filters['filter_error']) {
-                return $this->response->setStatusCode(422)->setJSON(['error' => lang('TenantMisc.' . $filters['filter_error'])]);
+                return $this->response->setStatusCode(422)->setJSON(['error' => lang($filters['filter_error'])]);
             }
-            $format = $this->sanitizeExportFormat($this->request->getPost('format'));
             $reportType = $filters['report_type'];
             $dateRange = $filters['date_range'];
             $startDate = $filters['start_date'];
@@ -791,23 +784,33 @@ class Reports extends BaseController
         }
 
         $result = $this->getActivityOverview($startDate, $endDate, $compareWindow);
-        $cash = new \App\Services\FinanceCashReadService($this->db);
-        $receipts = $cash->receiptKeys((int) $clinicId, null, $endDate);
-        $closing = (clone $receipts)->selectSum('total_amount')->get()->getRow('total_amount');
-        $monthlyRevenueData = $receipts->where('report_date >=', $startDate)
+        $cash = $this->reportCash((int) $clinicId);
+        $scope = $cash->receiptOverview((int) $clinicId, $startDate, $endDate);
+        $monthlyRevenueData = $cash->receiptKeys((int) $clinicId, null, $endDate)->where('report_date >=', $startDate)
             ->select("DATE_FORMAT(report_date,'%Y-%m-01') AS period, SUM(total_amount) AS total_amount", false)
             ->groupBy('period')->orderBy('period')->get()->getResultArray();
         foreach ($monthlyRevenueData as &$month) {
-            $month['month'] = date('M Y', strtotime($month['period']));
+            $month['month_key'] = substr($month['period'], 0, 7);
+            $month['month'] = FinanceDocumentSummary::monthLabel($month['period'], $this->request->getLocale());
             $month['total_amount'] = (float) $month['total_amount'];
             unset($month['period']);
         }
         unset($month);
-        $result['summary']['total_revenue'] = round((float) $closing, 2);
-        $result['summary']['revenue_this_period'] = round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2);
+        $unit = $scope['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $scope['currency'];
+        $result['receipt_scope'] = $scope + [
+            'label' => $scope['excluded'] > 0
+                ? lang('Finance.receiptSubtotal', ['currency' => $unit])
+                : lang('Finance.moneyReceived') . ' · ' . $unit,
+            'notice' => $scope['excluded'] > 0 ? lang('Finance.receiptExclusions', [
+                'count' => $scope['excluded_period'], 'total' => $scope['excluded'],
+            ]) : '',
+        ];
+        $result['summary']['total_revenue'] = $scope['amount'];
+        $result['summary']['revenue_this_period'] = $scope['currency'] === 'UNKNOWN'
+            ? null : round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2);
         $result['charts']['monthly_revenue'] = $monthlyRevenueData;
         if (isset($result['comparison'])) {
-            $result['comparison']['summary']['revenue_this_period'] = $cash->comparisonInflow(
+            $result['comparison']['summary']['revenue_this_period'] = $scope['currency'] === 'UNKNOWN' ? null : $cash->comparisonInflow(
                 (int) $clinicId, $compareWindow['start_date'], $compareWindow['end_date']
             );
         }
@@ -881,10 +884,12 @@ class Reports extends BaseController
             $endDate,
             isset($filters['patient_id']) ? (int) $filters['patient_id'] : null
         );
-        foreach ($snapshot['top'] as &$row) {
-            $row['row_href'] = base_url('patient/' . (int) $row['patient_id']);
+        if ($this->hasPermission('patients', 'view')) {
+            foreach ($snapshot['top'] as &$row) {
+                $row['row_href'] = base_url('patient/' . (int) $row['patient_id']);
+            }
+            unset($row);
         }
-        unset($row);
 
         return $result + [
             'financial_snapshot' => $snapshot['summary'],
@@ -935,7 +940,7 @@ class Reports extends BaseController
 
     private function buildFinanceCashLedger(int $clinicId, string $startDate, string $endDate, array $filters = []): array
     {
-        $ledger = (new \App\Services\FinanceCashReadService($this->db))->ledger($clinicId, $startDate, $endDate);
+        $ledger = $this->reportCash((int) $clinicId)->ledger($clinicId, $startDate, $endDate);
         $patient = (int) ($filters['patient_id'] ?? 0);
         $type = (string) ($filters['transaction_type'] ?? '');
         $method = (string) ($filters['payment_method'] ?? '');
@@ -1066,13 +1071,12 @@ class Reports extends BaseController
             $endDate = date('Y-m-d');
         }
 
-        $cursor = date('Y-m-01', strtotime($startDate));
-        $endCursor = date('Y-m-01', strtotime($endDate));
+        $cursor = new \DateTimeImmutable(substr($startDate, 0, 7) . '-01');
+        $endCursor = new \DateTimeImmutable(substr($endDate, 0, 7) . '-01');
         $months = [];
-
-        while (strtotime($cursor) <= strtotime($endCursor)) {
-            $months[] = $cursor;
-            $cursor = date('Y-m-01', strtotime($cursor . ' +1 month'));
+        while ($cursor <= $endCursor) {
+            $months[] = $cursor->format('Y-m-d');
+            $cursor = $cursor->modify('+1 month');
         }
 
         return $months;
@@ -1093,7 +1097,12 @@ class Reports extends BaseController
         foreach ($predicates as $column => $value) { $query->where($column, $value); }
         $counts = [];
         foreach ($query->groupBy($monthKey, false)->get()->getResultArray() as $row) { $counts[$row['month_key']] = (int) $row['count']; }
-        return array_map(static fn(string $month): array => ['month' => date('M Y', strtotime($month)), 'count' => $counts[substr($month, 0, 7)] ?? 0], $months);
+        $locale = $this->request->getLocale();
+        return array_map(static fn(string $month): array => [
+            'month_key' => substr($month, 0, 7),
+            'month' => FinanceDocumentSummary::monthLabel($month, $locale),
+            'count' => $counts[substr($month, 0, 7)] ?? 0,
+        ], $months);
     }
 
     private function getMonthlyPatientsData(?string $startDate = null, ?string $endDate = null)
@@ -1312,6 +1321,8 @@ class Reports extends BaseController
     private function reportChunks(array $data, array $filters, bool $includesFinance, string $extension): \Generator
     {
         $type = $filters['report_type'];
+        $data['labels'] = ReportOptions::labels($type);
+        $data['scope'] = ReportOptions::scope($filters, $this->selectedPatient, $data['labels']);
         $data['reports'] = $type === 'overview'
             ? $this->buildReportDataByType($filters, $includesFinance)
             : [$type => $this->exportRows($filters)];
@@ -1324,10 +1335,18 @@ class Reports extends BaseController
         $size = 200;
         do {
             $query = $this->detailQuery($filters['report_type'], $filters);
-            if ($before !== null) {
-                $query->where('id <', $before);
+            $id = 'id';
+            if ($filters['report_type'] !== 'patients') {
+                $clinic = (int) $this->requireTenantClinicId();
+                $query = $this->db->newQuery()->fromSubquery($query, 'r')
+                    ->join('patients p', 'p.id=r.patient_id AND p.clinic_id=' . $clinic, 'left')
+                    ->select("r.*, TRIM(CONCAT_WS(' ',p.first_name,p.last_name)) AS patient_name, p.patient_id AS patient_number", false);
+                $id = 'r.id';
             }
-            $rows = $query->orderBy('id', 'DESC')->get($size)->getResultArray();
+            if ($before !== null) {
+                $query->where($id . ' <', $before);
+            }
+            $rows = $query->orderBy($id, 'DESC')->get($size)->getResultArray();
             foreach ($rows as $row) {
                 $before = $row['id'];
                 yield $row;
@@ -1335,20 +1354,91 @@ class Reports extends BaseController
         } while (count($rows) === $size);
     }
 
+    /** Both downloads describe the same verified subset and date boundaries as the screen. */
+    private function exportSummary(array $data): \Generator
+    {
+        $scope = $data['reports']['receipt_scope'] ?? null;
+        foreach ($data['reports']['summary'] as $key => $value) {
+            if (in_array($key, ['total_revenue', 'revenue_this_period'], true)) {
+                if (!$scope) continue;
+                $period = $key === 'total_revenue'
+                    ? lang('Finance.balanceAsOf', ['date' => (string) $data['end_date']])
+                    : lang('Finance.selectedPeriod');
+                yield [$scope['label'] . ' · ' . $period, $scope['currency'] === 'UNKNOWN' ? null : $value];
+            } else {
+                yield [match ($key) {
+                    'total_patients' => lang('TenantMisc.totalPatients'),
+                    'new_patients' => lang('TenantMisc.newPatients'),
+                    default => lang('Reports.' . $key),
+                }, $value];
+            }
+        }
+        if (!empty($scope['notice'])) yield [lang('Finance.currency'), $scope['notice']];
+    }
+
+    /** Stream the same fields and translated values into both formats. */
+    private function exportTable(string $type, iterable $rows, array $labels, bool $html): \Generator
+    {
+        $columns = ['id'=>'TenantMisc.id'];
+        if ($type === 'patients') {
+            $columns += $html ? ['full_name'=>'TenantMisc.name']
+                : ['first_name'=>'TenantMisc.firstName', 'last_name'=>'TenantMisc.lastName'];
+            $columns += ['phone'=>'TenantMisc.phone', 'email'=>'TenantMisc.email',
+                'created_at'=>'TenantMisc.created', 'patient_id'=>'Reports.patientCode'];
+        } else {
+            $columns += ['patient_id'=>'Reports.recordId'];
+            $identity = ['patient_name'=>'TenantMisc.patient', 'patient_number'=>'Reports.patientCode'];
+            if ($html) $columns += $identity;
+            $columns += match ($type) {
+                'appointments' => ['appointment_date'=>'TenantMisc.date', 'appointment_time'=>'Studio.time',
+                    'schedule_revision'=>'Reports.revision', 'appointment_type'=>'TenantMisc.appointmentType',
+                    'status'=>'TenantMisc.status', 'notes'=>'TenantMisc.notes'],
+                'examinations' => ['examination_type'=>'TenantMisc.examinationType',
+                    'examination_date'=>'TenantMisc.date', 'notes'=>'TenantMisc.notes'],
+                'treatments' => ['treatment_type'=>'TenantMisc.treatmentType', 'start_date'=>'TenantMisc.start',
+                    'status'=>'TenantMisc.status'],
+            };
+            // Keep existing CSV positions when adding readable patient identity.
+            if (!$html) $columns += $identity;
+        }
+        yield array_map(static fn($key) => lang($key), array_values($columns));
+        foreach ($rows as $row) {
+            $values = [];
+            foreach ($columns as $field => $_) {
+                $raw = $row[$field] ?? ($field === 'schedule_revision' ? 0 : '');
+                if ($field === 'full_name') $raw = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+                $values[] = $labels[$field][$raw] ?? $raw;
+            }
+            yield $values;
+        }
+    }
+
+    private function exportHeader(array $data): array
+    {
+        $lines = [
+            [lang('Reports.generated'), date('Y-m-d H:i:s')],
+            [lang('TenantMisc.reportType'), lang('TenantMisc.report' . ucfirst($data['report_type']))],
+            [lang('Reports.period'), $data['start_date'], $data['end_date']],
+        ];
+        foreach ($data['scope'] as $label => $value) $lines[] = [$label, $value];
+        return $lines;
+    }
+
     private function generateReportHTML(array $data): \Generator
     {
+        $arabic = $this->request->getLocale() === 'ar';
         yield '<!DOCTYPE html>
-<html>
+<html lang="' . ($arabic ? 'ar' : 'en') . '" dir="' . ($arabic ? 'rtl' : 'ltr') . '">
 <head>
     <meta charset="UTF-8">
-    <title>Dental Practice Report - ' . $this->html(date('Y-m-d')) . '</title>
+    <title>' . $this->html(lang('TenantMisc.reportsAnalyticsTitle')) . ' · ' . $this->html(date('Y-m-d')) . '</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 20px; }
         .header { text-align: center; margin-bottom: 30px; border-bottom: 2px solid #333; padding-bottom: 20px; }
         .section { margin-bottom: 30px; }
         .section h2 { color: #333; border-bottom: 1px solid #ccc; padding-bottom: 10px; }
         table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+        th, td { border: 1px solid #ddd; padding: 8px; text-align: start; overflow-wrap: anywhere; }
         th { background-color: #f2f2f2; font-weight: bold; }
         .summary { display: flex; flex-wrap: wrap; gap: 20px; margin-bottom: 20px; }
         .summary-item { background: #f9f9f9; padding: 15px; border-radius: 5px; min-width: 200px; }
@@ -1358,19 +1448,18 @@ class Reports extends BaseController
 </head>
 <body>
     <div class="header">
-        <h1>Dental Practice Report</h1>
-        <p>Generated on: ' . $this->html(date('Y-m-d H:i:s')) . '</p>
-        <p>Report Type: ' . $this->html(ucfirst((string) ($data['report_type'] ?? 'overview'))) . '</p>
-        <p>Date Range: ' . $this->html((string) ($data['start_date'] ?? '')) . ' to ' . $this->html((string) ($data['end_date'] ?? '')) . '</p>
-    </div>';
+        <h1>' . $this->html(lang('TenantMisc.reportsAnalyticsTitle')) . '</h1>';
+        foreach ($this->exportHeader($data) as $line) {
+            yield '<p>' . implode(' · ', array_map(fn($cell) => '<bdi>' . $this->html($cell) . '</bdi>', $line)) . '</p>';
+        }
+        yield '</div>';
 
         if (isset($data['reports']['summary'])) {
             yield '<div class="section">
-                <h2>Summary</h2>
+                <h2>' . $this->html(lang('TenantMisc.summaryStatistics')) . '</h2>
                 <div class="summary">';
             
-            foreach ($data['reports']['summary'] as $key => $value) {
-                $label = ucwords(str_replace('_', ' ', (string) $key));
+            foreach ($this->exportSummary($data) as [$label, $value]) {
                 $displayValue = $value === null ? lang('Finance.providerCurrencyUnavailable') : (is_iterable($value) ? json_encode($value, JSON_UNESCAPED_UNICODE) : (is_numeric($value) ? number_format((float) $value, 2) : (string) $value));
                 yield '<div class="summary-item">
                     <h3>' . $this->html($label) . '</h3>
@@ -1381,95 +1470,18 @@ class Reports extends BaseController
             yield '</div></div>';
         }
 
-        // Add detailed data tables
-        if (isset($data['reports']['patients']) && is_iterable($data['reports']['patients'])) {
-            yield '<div class="section">
-                <h2>Patients</h2>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Name</th>
-                            <th>Phone</th>
-                            <th>Email</th>
-                            <th>Created Date</th>
-                        </tr>
-                    </thead>
-                    <tbody>';
-            
-            foreach ($data['reports']['patients'] as $patient) {
-                yield '<tr>
-                    <td>' . $this->html((string) ($patient['id'] ?? '')) . '</td>
-                    <td>' . $this->html(trim((string) (($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')))) . '</td>
-                    <td>' . $this->html((string) ($patient['phone'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($patient['email'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($patient['created_at'] ?? '')) . '</td>
-                </tr>';
+        foreach (['patients','examinations','appointments','treatments'] as $type) {
+            if (!isset($data['reports'][$type])) continue;
+            yield '<table>';
+            foreach ($this->exportTable($type, $data['reports'][$type], $data['labels'], true) as $index => $line) {
+                $tag = $index === 0 ? 'th' : 'td';
+                yield $index === 0 ? '<thead><tr>' : '<tr>';
+                foreach ($line as $cell) {
+                    yield '<' . $tag . '><bdi>' . $this->html((string) $cell) . '</bdi></' . $tag . '>';
+                }
+                yield $index === 0 ? '</tr></thead><tbody>' : '</tr>';
             }
-            
-            yield '</tbody></table></div>';
-        }
-
-        if (isset($data['reports']['examinations']) && is_iterable($data['reports']['examinations'])) {
-            yield '<div class="section">
-                <h2>Examinations</h2>
-                <table>
-                    <thead> 
-                        <tr>
-                            <th>ID</th>
-                            <th>Patient ID</th>
-                            <th>Examination Type</th>
-                            <th>Examination Date</th>
-                            <th>Notes</th>
-                        </tr>
-                    </thead>
-                    <tbody>';
-            
-            foreach ($data['reports']['examinations'] as $exam) {
-                yield '<tr>
-                    <td>' . $this->html((string) ($exam['id'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($exam['patient_id'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($exam['examination_type'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($exam['examination_date'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($exam['notes'] ?? '')) . '</td>
-                </tr>';
-            }
-            
-            yield '</tbody></table></div>';
-        }
-
-        if (isset($data['reports']['appointments']) && is_iterable($data['reports']['appointments'])) {
-            yield '<div class="section">
-                <h2>Appointments</h2>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Patient ID</th>
-                            <th>Appointment Date</th>
-                            <th>Time</th>
-                            <th>Schedule Revision</th>
-                            <th>Appointment Type</th>
-                            <th>Status</th>
-                            <th>Notes</th>
-                        </tr>
-                    </thead>
-                    <tbody>';
-            
-            foreach ($data['reports']['appointments'] as $appointment) {
-                yield '<tr>
-                    <td>' . $this->html((string) ($appointment['id'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($appointment['patient_id'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($appointment['appointment_date'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($appointment['appointment_time'] ?? '')) . '</td>
-                    <td>' . (int) ($appointment['schedule_revision'] ?? 0) . '</td>
-                    <td>' . $this->html((string) ($appointment['appointment_type'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($appointment['status'] ?? '')) . '</td>
-                    <td>' . $this->html((string) ($appointment['notes'] ?? '')) . '</td>
-                </tr>';
-            }
-            
-            yield '</tbody></table></div>';
+            yield '</tbody></table>';
         }
 
         if (isset($data['reports']['transactions']) && is_iterable($data['reports']['transactions'])) {
@@ -1510,87 +1522,32 @@ class Reports extends BaseController
             yield '</tbody></table></div>';
         }
 
-        if (isset($data['reports']['treatments'])) {
-            yield '<h2>Treatments</h2><table><thead><tr><th>ID</th><th>Patient ID</th><th>Type</th><th>Start</th><th>Status</th></tr></thead><tbody>';
-            foreach ($data['reports']['treatments'] as $row) {
-                yield '<tr>';
-                foreach (['id', 'patient_id', 'treatment_type', 'start_date', 'status'] as $key) {
-                    yield '<td>' . $this->html((string) ($row[$key] ?? '')) . '</td>';
-                }
-                yield '</tr>';
-            }
-            yield '</tbody></table>';
-        }
         yield '</body></html>';
         
     }
 
     private function generateReportCSV(array $data): \Generator
     {
-        yield $this->csvLine(['Dental Practice Report']);
-        yield $this->csvLine(['Generated on', date('Y-m-d H:i:s')]);
-        yield $this->csvLine(['Report Type', ucfirst((string) ($data['report_type'] ?? 'overview'))]);
-        yield $this->csvLine(['Date Range', (string) ($data['start_date'] ?? ''), (string) ($data['end_date'] ?? '')]);
+        yield $this->csvLine([lang('TenantMisc.reportsAnalyticsTitle')]);
+        foreach ($this->exportHeader($data) as $line) yield $this->csvLine($line);
         yield "\n";
 
         if (isset($data['reports']['summary'])) {
-            yield $this->csvLine(['SUMMARY']);
-            yield $this->csvLine(['Metric', 'Value']);
+            yield $this->csvLine([lang('TenantMisc.summaryStatistics')]);
+            yield $this->csvLine([lang('Reports.metric'), lang('Reports.value')]);
             
-            foreach ($data['reports']['summary'] as $key => $value) {
-                $label = ucwords(str_replace('_', ' ', $key));
+            foreach ($this->exportSummary($data) as [$label, $value]) {
+                $value ??= lang('Finance.providerCurrencyUnavailable');
                 yield $this->csvLine([$label, is_numeric($value) ? number_format((float) $value, 2, '.', '') : (string) $value]);
             }
             yield "\n";
         }
 
-        // Add detailed data based on report type
-        if (isset($data['reports']['patients']) && is_iterable($data['reports']['patients'])) {
-            yield $this->csvLine(['PATIENTS']);
-            yield $this->csvLine(['ID', 'First Name', 'Last Name', 'Phone', 'Email', 'Created Date']);
-            
-            foreach ($data['reports']['patients'] as $patient) {
-                yield $this->csvLine([
-                    $patient['id'] ?? '',
-                    $patient['first_name'] ?? '',
-                    $patient['last_name'] ?? '',
-                    $patient['phone'] ?? '',
-                    $patient['email'] ?? '',
-                    $patient['created_at'] ?? '',
-                ]);
-            }
-        }
-
-        if (isset($data['reports']['examinations']) && is_iterable($data['reports']['examinations'])) {
-            yield "\n" . $this->csvLine(['EXAMINATIONS']);
-            yield $this->csvLine(['ID', 'Patient ID', 'Examination Type', 'Examination Date', 'Notes']);
-            
-            foreach ($data['reports']['examinations'] as $exam) {
-                yield $this->csvLine([
-                    $exam['id'] ?? '',
-                    $exam['patient_id'] ?? '',
-                    $exam['examination_type'] ?? '',
-                    $exam['examination_date'] ?? '',
-                    $exam['notes'] ?? '',
-                ]);
-            }
-        }
-
-        if (isset($data['reports']['appointments']) && is_iterable($data['reports']['appointments'])) {
-            yield "\n" . $this->csvLine(['APPOINTMENTS']);
-            yield $this->csvLine(['ID', 'Patient ID', 'Appointment Date', 'Time', 'Schedule Revision', 'Appointment Type', 'Status', 'Notes']);
-            
-            foreach ($data['reports']['appointments'] as $appointment) {
-                yield $this->csvLine([
-                    $appointment['id'] ?? '',
-                    $appointment['patient_id'] ?? '',
-                    $appointment['appointment_date'] ?? '',
-                    $appointment['appointment_time'] ?? '',
-                    (int) ($appointment['schedule_revision'] ?? 0),
-                    $appointment['appointment_type'] ?? '',
-                    $appointment['status'] ?? '',
-                    $appointment['notes'] ?? '',
-                ]);
+        foreach (['patients','examinations','appointments','treatments'] as $type) {
+            if (!isset($data['reports'][$type])) continue;
+            yield $this->csvLine([lang('TenantMisc.report' . ucfirst($type))]);
+            foreach ($this->exportTable($type, $data['reports'][$type], $data['labels'], false) as $line) {
+                yield $this->csvLine($line);
             }
         }
 
@@ -1695,14 +1652,6 @@ class Reports extends BaseController
                     $row['provider_balance_due'] ?? null,
                     $row['currency'] ?? 'UNKNOWN',
                 ]);
-            }
-        }
-
-        if (isset($data['reports']['treatments'])) {
-            yield "\n" . $this->csvLine(['TREATMENTS']);
-            yield $this->csvLine(['ID', 'Patient ID', 'Type', 'Start', 'Status']);
-            foreach ($data['reports']['treatments'] as $row) {
-                yield $this->csvLine([$row['id'], $row['patient_id'], $row['treatment_type'], $row['start_date'], $row['status']]);
             }
         }
     }

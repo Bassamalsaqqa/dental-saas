@@ -60,7 +60,7 @@ namespace App\Services {
             ];
             $events = [['reference'=>'PAY-A', 'report_date'=>'2026-01-04', 'event_type'=>'provider_payout_payment',
                 'signed_amount_base'=>-18, 'base_currency'=>$base, 'amount_original'=>5, 'currency'=>'USD',
-                'finance_id'=>1, 'provider_payout_id'=>1]];
+                'finance_id'=>1, 'provider_payout_id'=>1, 'payment_method'=>'cash']];
             $statement = ['totals'=>['USD'=>['opening'=>15, 'movement'=>-2.75, 'closing'=>12.25]],
                 'rows_count'=>2, 'events_count'=>1, 'undated_expense_cash'=>false];
             if ($emit) {
@@ -79,7 +79,7 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(1);
     const APPPATH = __DIR__ . '/../../app/';
     foreach (['Controllers/BaseController','Controllers/ClinicalPrint','Controllers/Finance',
-        'Filters/PermissionFilter','Services/FinanceStatementPrint'] as $file) require APPPATH . $file . '.php';
+        'Filters/PermissionFilter','Services/FinanceDocumentSummary','Services/FinanceStatementPrint'] as $file) require APPPATH . $file . '.php';
     function check(bool $ok, string $case): void { if (!$ok) throw new RuntimeException($case); }
     function session() { return $GLOBALS['fixture']; }
     function service($name) { return session(); }
@@ -255,8 +255,8 @@ namespace {
         ['DOC-B','2026-01-02','USD','0.00','2.25','2.25'],
         [null],
         [lang('Finance.transactionId'),lang('Finance.date'),lang('Finance.type'),lang('Finance.statementBaseMovement'),
-            lang('Finance.bookedCurrency'),lang('Finance.statementOriginalAmount'),lang('Finance.currency')],
-        ['PAY-A','2026-01-04',lang('Finance.providerPayout'),'-18.00','ILS','5.00','USD'],
+            lang('Finance.bookedCurrency'),lang('Finance.statementOriginalAmount'),lang('Finance.currency'),lang('Finance.method')],
+        ['PAY-A','2026-01-04',lang('Finance.providerPayout'),'-18.00','ILS','5.00','USD',lang('Finance.cash')],
     ], 'localized statement CSV');
     echo match ($argv[2] ?? '') {
         'screen'=>$authorized, 'csv'=>$csv, 'print'=>$print, default=>"Statement print and CSV passed ($locale)\n",

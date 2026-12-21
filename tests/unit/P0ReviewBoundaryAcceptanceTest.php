@@ -106,18 +106,31 @@ final class P0ReviewBoundaryAcceptanceTest extends CIUnitTestCase
         $before=$this->db->table('users')->where('id',$this->target)->get()->getRowArray();
         $this->db->table('clinic_users')->where('clinic_id',$this->clinicA)->where('user_id',$this->target)->delete();
         $this->platformSession();session()->set('cp_ui_locale',$locale);
-        $response=$this->platformPost(['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->staffRole]);
+        $absent = $this->reviewForClinic();
+        $response=$this->platformPost(['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->staffRole,'record_revision'=>$absent,'role_reviews'=>$this->offeredRoles]);
         $response->assertStatus(302);
         $this->assertStringContainsString('/controlplane/users/'.$this->target,$response->response()->getHeaderLine('Location'));
         $membership=$this->membership($this->clinicA,$this->target);
         $this->assertSame($this->staffRole,(int)$membership['role_id']);
         $this->assertSame('active',$membership['status']);
-        $this->assertSame(lang('UserRole.membershipSaved', [], $locale),session()->getFlashdata('success'));
-        $this->platformPost(['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->actorRole])->assertStatus(302);
+        $this->assertMembershipResult($response, 'membershipSaved', true);
+        $response = $this->platformPost(['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->actorRole]);
         $this->assertSame($this->staffRole,(int)$this->membership($this->clinicA,$this->target)['role_id']);
-        $this->assertNotEmpty(session()->getFlashdata('error'));
+        $this->assertMembershipResult($response, 'membershipOperationDenied');
         $this->db->table('clinic_users')->where('id',$membership['id'])->update(['status'=>'inactive']);
-        $this->platformPost(['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->actorRole])->assertStatus(302);
+        $inactive = $this->reviewForClinic();
+        $this->assertNotSame($absent, $inactive);
+        $payload = ['clinic_id'=>(string)$this->clinicA, 'role_id'=>(string)$this->actorRole, 'role_reviews'=>$this->offeredRoles];
+        foreach (['', $absent, 'invalid'] as $stale) {
+            $response = $this->platformPost($payload + ['record_revision'=>$stale]);
+            $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
+            $this->assertMembershipResult($response, 'membershipChanged');
+        }
+        $this->db->table('clinic_users')->where('id',$membership['id'])->update(['role_id'=>$this->actorRole]);
+        $response = $this->platformPost($payload + ['record_revision'=>$inactive]);
+        $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
+        $this->assertMembershipResult($response, 'membershipChanged');
+        $this->platformPost($payload + ['record_revision'=>$this->reviewForClinic()])->assertStatus(302);
         $reactivated=$this->membership($this->clinicA,$this->target);
         $this->assertSame($membership['id'],$reactivated['id']);
         $this->assertSame('active',$reactivated['status']);
@@ -126,6 +139,52 @@ final class P0ReviewBoundaryAcceptanceTest extends CIUnitTestCase
         $this->assertSame($before,$this->db->table('users')->where('id',$this->target)->get()->getRowArray());
         $this->assertSame($this->staffRole,(int)$this->membership($this->clinicB,$this->target)['role_id']);
     }
+    #[DataProvider('locales')]
+    public function testPlatformMembershipReviewsProtectAddChangeAndRemove(string $locale): void
+    {
+        $this->platformSession();
+        session()->set('cp_ui_locale', $locale);
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        $row = $this->membership($clinic, $user);
+        $id = $row['id'];
+        $this->db->table('clinics')->where('id', $this->clinicB)->update(['status'=>'suspended']);
+        $other = $this->membership($this->clinicB, $user);
+        $profile = function () use ($user): \DOMXPath {
+            $page = $this->withSession()->withHeaders([])->get('/controlplane/users/'.$user);
+            $page->assertOK();
+            $document = new \DOMDocument();
+            $document->loadHTML('<?xml encoding="UTF-8">'.$page->response()->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            return new \DOMXPath($document);
+        };
+        $page = $profile();
+        $suspended = '//li[a[@href="'.base_url('controlplane/clinics/'.$this->clinicB).'"]]';
+        self::assertStringContainsString(lang('Studio.platformStatus_suspended', [], $locale), $page->evaluate("string($suspended)"));
+        self::assertSame(0, $page->query('//dialog[@id="membership-'.$other['id'].'"]')->length);
+        self::assertSame(0, $page->query('//select[@id="addMembershipClinic"]/option[@value="'.$this->clinicB.'"]')->length);
+        $fields = function (\DOMXPath $page) use ($id): array {
+            $form = '//dialog[@id="membership-'.$id.'"]//form[.//select[@name="role_id"]]';
+            $read = fn($name) => $page->evaluate('string('.$form.'//input[@name="'.$name.'"]/@value)');
+            return ['role_id'=>(string) $this->actorRole, 'record_revision'=>$read('record_revision'), 'role_reviews'=>$read('role_reviews')];
+        };
+        $old = $fields($page);
+        $change = fn(int $grant) => $this->db->table('role_permissions')->where('role_id', $this->actorRole)->update(['granted'=>$grant]);
+        $change(0);
+        $this->assertMembershipResult($this->platformPost($old, "$id/update-role"), 'membershipChanged');
+        self::assertSame($row, $this->membership($clinic, $user));
+        $new = $fields($profile());
+        $this->assertMembershipResult($this->platformPost($new, "$id/update-role"), 'membershipSaved', true);
+        self::assertSame($this->actorRole, (int) $this->membership($clinic, $user)['role_id']);
+        $this->assertMembershipResult($this->platformPost($old, "$id/remove"), 'membershipChanged');
+        $fresh = $fields($profile());
+        $this->assertMembershipResult($this->platformPost(['record_revision'=>$fresh['record_revision']], "$id/remove"), 'membershipSaved', true);
+        $add = ['clinic_id'=>$clinic, 'role_id'=>$this->actorRole, 'record_revision'=>$this->reviewForClinic(), 'role_reviews'=>$this->offeredRoles];
+        $change(1);
+        $this->assertMembershipResult($this->platformPost($add), 'membershipChanged');
+        self::assertSame('inactive', $this->membership($clinic, $user)['status']);
+        self::assertSame($other, $this->membership($this->clinicB, $user));
+    }
+
     public static function locales():array {return [['en'],['ar']];}
 
     #[DataProvider('badIds')]
@@ -134,8 +193,7 @@ final class P0ReviewBoundaryAcceptanceTest extends CIUnitTestCase
         $this->platformSession();
         $before=$this->membership($this->clinicA,$this->target);$audit=$this->auditCount();
         $data=['clinic_id'=>(string)$this->clinicA,'role_id'=>(string)$this->staffRole];$data[$field]=$value;
-        $this->platformPost($data)->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('error'));
+        $this->assertMembershipResult($this->platformPost($data), 'membershipClinicRoleRequired');
         $this->assertSame($before,$this->membership($this->clinicA,$this->target));
         $this->assertSame($audit,$this->auditCount());
     }
@@ -212,10 +270,44 @@ final class P0ReviewBoundaryAcceptanceTest extends CIUnitTestCase
         session()->remove(['active_clinic_id','active_clinic_role_id','active_clinic_membership_id']);
         session()->set('global_mode',true);
     }
-    private function platformPost(array $data)
+    private function assertMembershipResult($response, string $label, bool $success = false): void
+    {
+        $path = 'controlplane/users/'.$this->target;
+        $response->assertStatus(302);
+        self::assertSame('/'.$path, parse_url($response->getRedirectUrl(), PHP_URL_PATH));
+        $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        $token = substr($query, 7);
+        $other = \App\Services\PlatformAccountResult::take('controlplane/users/'.$this->actor, $token);
+        self::assertSame(lang('PlatformAccount.resultUnavailable'), $other['error']);
+        $outcome = \App\Services\PlatformAccountResult::take($path, $token);
+        self::assertStringEndsWith(lang('UserRole.'.$label), $outcome[$success ? 'success' : 'error']);
+        if ($label === 'membershipChanged') self::assertSame($this->clinicA, $outcome['reviewClinic']);
+        self::assertSame(lang('PlatformAccount.resultUnavailable'), \App\Services\PlatformAccountResult::take($path, $token)['error']);
+        self::assertNull(session()->getFlashdata('error'));
+        self::assertNull(session()->getFlashdata('success'));
+    }
+
+    private string $offeredRoles;
+
+    private function reviewForClinic(): string
+    {
+        $page = $this->withSession()->withHeaders([])->get('/controlplane/users/'.$this->target);
+        $page->assertOK();
+        $document = new \DOMDocument();
+        $document->loadHTML($page->response()->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xpath = new \DOMXPath($document);
+        $this->offeredRoles = $xpath->evaluate('string(//dialog[@id="platform-membership-add"]//input[@name="role_reviews"]/@value)');
+        $revision = $xpath->evaluate('string(//select[@id="addMembershipClinic"]/option[@value="'.$this->clinicA.'"]/@data-revision)');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+        $this->assertSame(0, $xpath->query('//select[@id="addMembershipClinic"]/option[@value="'.$this->clinicB.'"]')->length);
+        return $revision;
+    }
+
+    private function platformPost(array $data, string $action = 'add')
     {
         $hash=service('security')->getHash();$config=config('Security');
-        return $this->withSession(session()->get())->withHeaders(['Referer'=>base_url('controlplane/users/'.$this->target),'Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])->post('/controlplane/users/'.$this->target.'/memberships/add',array_merge($data,[$config->tokenName=>$hash]));
+        return $this->withSession(session()->get())->withHeaders(['Referer'=>base_url('controlplane/users/'.$this->target),'Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])->post('/controlplane/users/'.$this->target.'/memberships/'.$action,array_merge($data,[$config->tokenName=>$hash]));
     }
 
     private function login(): void

@@ -2,14 +2,21 @@
 
 namespace Tests\Unit;
 
+use App\Libraries\PlatformFormResult;
 use App\Models\ClinicNotificationChannelModel;
+use App\Models\ClinicSubscriptionModel;
 use App\Models\PatientModel;
 use App\Models\PlatformSecretModel;
 use App\Models\SettingsModel;
 use App\Models\WhatsAppTenantPolicyModel;
+use App\Services\PatientWhatsAppContact;
+use App\Services\PermissionService;
+use App\Services\PlanGuard;
+use App\Services\WhatsAppPolicyEditor;
 use App\Services\WhatsAppTemplateRegistryService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
+use CodeIgniter\Test\TestResponse;
 
 final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 {
@@ -20,7 +27,7 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         $response = $this->postWithCsrf(
             '/settings/testWhatsAppChannel',
             [],
-            ['active_clinic_id' => 1]
+            $this->tenantSession('settings')
         );
 
         $response->assertStatus(400);
@@ -32,10 +39,11 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 
     public function testSettingsTestWhatsAppChannelReturnsNotConfiguredWhenChannelMissing(): void
     {
+        $tenant = $this->tenantSession('settings', missingChannel: true);
         $response = $this->postWithCsrf(
             '/settings/testWhatsAppChannel',
-            ['rendered_clinic_id' => '99999999'],
-            ['active_clinic_id' => 99999999],
+            ['rendered_clinic_id' => (string) $tenant['active_clinic_id']],
+            $tenant,
             ['X-Requested-With' => 'XMLHttpRequest']
         );
 
@@ -46,32 +54,40 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         ]);
     }
 
+    public function testSettingsTestWhatsAppChannelRejectsMissingClinic(): void
+    {
+        $tenant = $this->tenantSession('settings');
+        $missing = (int) $this->db->table('clinics')->selectMax('id')->get()->getRow('id') + 1;
+        $tenant['active_clinic_id'] = $missing;
+        $response = $this->postWithCsrf(
+            '/settings/testWhatsAppChannel',
+            ['rendered_clinic_id' => (string) $missing],
+            $tenant,
+            ['X-Requested-With' => 'XMLHttpRequest']
+        );
+
+        $response->assertStatus(403);
+        $response->assertJSONFragment(['error' => ['code' => 'tenant_context_forbidden']]);
+        $response->assertSessionMissing('active_clinic_id');
+    }
+
     public function testSettingsGetChannelConfigReturnsOnlyClinicWhatsAppStatus(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for getChannelConfig test.');
-        }
-
-        $session = session();
-        $originalClinicId = $session->get('active_clinic_id');
-        $session->set('active_clinic_id', $clinicId);
-
+        $tenant = $this->tenantSession('settings');
+        $clinicId = $tenant['active_clinic_id'];
+        $operator = $this->operatorSession();
         $channelModel = new ClinicNotificationChannelModel();
         $secretModel = new PlatformSecretModel();
         $settingsModel = new SettingsModel();
-        $originalConfig = $channelModel->getConfig((int) $clinicId, 'whatsapp');
-        $originalPhoneNumberId = $secretModel->getSecret('wa_phone_number_id');
-        $originalTriggers = $settingsModel->getGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TEMPLATES, null);
-        $originalFallback = $settingsModel->getGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_FALLBACK_TEMPLATE, null);
-        $originalGlobalToggles = $settingsModel->getGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TOGGLES, null);
 
+        // Roll back the entire fixture, including previously absent rows and validation flags.
+        $this->assertTrue($this->db->transBegin());
         try {
-            $channelModel->setConfig((int) $clinicId, 'whatsapp', [
+            $this->assertNotFalse($channelModel->setConfig($clinicId, 'whatsapp', [
                 'api_version' => 'v22.0',
-            ]);
-            $secretModel->setSecret('wa_phone_number_id', '1234567890', 1, 'phpunit');
-            $settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TEMPLATES, [
+            ], true));
+            $this->assertNotFalse($secretModel->setSecret('wa_phone_number_id', '1234567890', $operator['user_id'], 'phpunit'));
+            $this->assertTrue($settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TEMPLATES, [
                 'appointment_reminder' => [
                     'name' => 'appointment_reminder_ar_v1',
                     'language' => 'ar',
@@ -81,28 +97,24 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                     'button_index' => '0',
                     'button_param_key' => '',
                 ],
-            ], 'json', 'phpunit');
-            $settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_FALLBACK_TEMPLATE, [
+            ], 'json', 'phpunit'));
+            $this->assertTrue($settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_FALLBACK_TEMPLATE, [
                 'name' => 'general_reengagement_ar',
                 'language' => 'ar',
                 'components' => [],
-            ], 'json', 'phpunit');
-            $settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TOGGLES, [
+            ], 'json', 'phpunit'));
+            $this->assertTrue($settingsModel->setGlobalSetting(WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TOGGLES, [
                 'appointment_reminder' => 1,
                 'appointment_confirmation' => 0,
                 'follow_up' => 1,
                 'no_show_follow_up' => 1,
                 'payment_reminder' => 1,
-            ], 'json', 'phpunit');
-        } finally {
-            $session->set('active_clinic_id', $originalClinicId);
-        }
+            ], 'json', 'phpunit'));
 
-        try {
             $response = $this->postWithCsrf(
                 '/settings/getChannelConfig',
                 ['channel_type' => 'whatsapp'],
-                ['active_clinic_id' => $clinicId],
+                $tenant,
                 ['X-Requested-With' => 'XMLHttpRequest']
             );
 
@@ -111,67 +123,31 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 
             $json = json_decode((string) $response->getJSON(), true);
             $this->assertIsArray($json);
-            $this->assertSame(['sender', 'configured', 'validated', 'state', 'workflows'], array_keys($json['config']));
+            $this->assertSame(['sender', 'configured', 'validated', 'state', 'workflows', 'inactive'], array_keys($json['config']));
             $this->assertSame('platform', $json['config']['sender']);
+            $this->assertFalse($json['config']['validated']);
+            $this->assertTrue($json['config']['inactive']);
             $this->assertFalse($json['config']['workflows']['appointment_confirmation']['available']);
             foreach (['1234567890', 'appointment_reminder_ar_v1', 'general_reengagement_ar', 'v22.0'] as $private) {
                 $this->assertStringNotContainsString($private, $response->getJSON());
             }
         } finally {
-            $session->set('active_clinic_id', $clinicId);
-            try {
-                if (is_array($originalConfig)) {
-                    $channelModel->setConfig((int) $clinicId, 'whatsapp', $originalConfig);
-                } else {
-                    $this->db->table('clinic_notification_channels')
-                        ->where('clinic_id', $clinicId)
-                        ->where('channel_type', 'whatsapp')
-                        ->delete();
-                }
-
-                if (is_string($originalPhoneNumberId) && $originalPhoneNumberId !== '') {
-                    $secretModel->setSecret('wa_phone_number_id', $originalPhoneNumberId, 1, 'phpunit-restore');
-                }
-
-                $settingsModel->setGlobalSetting(
-                    WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TEMPLATES,
-                    is_array($originalTriggers) ? $originalTriggers : [],
-                    'json',
-                    'phpunit-restore'
-                );
-                $settingsModel->setGlobalSetting(
-                    WhatsAppTemplateRegistryService::SETTINGS_KEY_FALLBACK_TEMPLATE,
-                    is_array($originalFallback) ? $originalFallback : [],
-                    'json',
-                    'phpunit-restore'
-                );
-                $settingsModel->setGlobalSetting(
-                    WhatsAppTemplateRegistryService::SETTINGS_KEY_TRIGGER_TOGGLES,
-                    is_array($originalGlobalToggles) ? $originalGlobalToggles : [],
-                    'json',
-                    'phpunit-restore'
-                );
-            } finally {
-                $session->set('active_clinic_id', $originalClinicId);
-            }
+            $this->assertTrue($this->db->transRollback());
         }
     }
 
     public function testSettingsUpdateChannelConfigRejectsWhatsAppTenantTemplateMutation(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for updateChannelConfig test.');
-        }
-
+        $tenant = $this->tenantSession('settings');
         $response = $this->postWithCsrf(
             '/settings/updateChannelConfig',
             [
                 'channel_type' => 'whatsapp',
                 'action' => 'save_config',
+                'rendered_clinic_id' => (string) $tenant['active_clinic_id'],
                 'config_json' => json_encode(['template_name' => 'tenant_owned'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             ],
-            ['active_clinic_id' => $clinicId],
+            $tenant,
             ['X-Requested-With' => 'XMLHttpRequest']
         );
 
@@ -184,17 +160,14 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 
     public function testPatientWhatsAppIdentityRequiresAjax(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for patient WhatsApp identity test.');
-        }
-
-        $patientId = $this->createTemporaryPatient((int) $clinicId);
+        $tenant = $this->tenantSession('patients');
+        $clinicId = $tenant['active_clinic_id'];
+        $patientId = $this->createTemporaryPatient($clinicId);
         try {
             $response = $this->postWithCsrf(
                 '/patient/' . $patientId . '/whatsapp-identity',
-                ['wa_number' => '+970599123456'],
-                ['active_clinic_id' => $clinicId]
+                ['wa_number' => '+970599123456', 'record_revision' => $this->patientRevision($clinicId, $patientId)],
+                $tenant
             );
 
             $response->assertStatus(400);
@@ -203,7 +176,7 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                 'message' => 'Invalid request.',
             ]);
         } finally {
-            $this->deleteTemporaryPatient((int) $patientId);
+            $this->deleteTemporaryPatient($clinicId, $patientId);
         }
     }
 
@@ -215,8 +188,7 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         }
 
         $policyModel = new WhatsAppTenantPolicyModel();
-        $original = $policyModel->getByClinicForControlPlane((int) $clinicId);
-
+        $this->assertTrue($this->db->transBegin());
         try {
             $saved = $policyModel->upsertForControlPlane((int) $clinicId, [
                 'trigger_toggles_json' => json_encode([
@@ -243,27 +215,20 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
             $this->assertSame(1, (int) ($toggles['no_show_follow_up'] ?? 0));
             $this->assertSame(1, (int) ($toggles['payment_reminder'] ?? 0));
         } finally {
-            if (is_array($original)) {
-                $policyModel->upsertForControlPlane((int) $clinicId, $original);
-            } else {
-                $this->db->table('whatsapp_tenant_policies')->where('clinic_id', $clinicId)->delete();
-            }
+            $this->assertTrue($this->db->transRollback());
         }
     }
 
     public function testPatientWhatsAppIdentityRejectsInvalidNumber(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for patient WhatsApp identity invalid-number test.');
-        }
-
-        $patientId = $this->createTemporaryPatient((int) $clinicId);
+        $tenant = $this->tenantSession('patients');
+        $clinicId = $tenant['active_clinic_id'];
+        $patientId = $this->createTemporaryPatient($clinicId);
         try {
             $response = $this->postWithCsrf(
                 '/patient/' . $patientId . '/whatsapp-identity',
-                ['wa_number' => '123'],
-                ['active_clinic_id' => $clinicId],
+                ['wa_number' => '123', 'record_revision' => $this->patientRevision($clinicId, $patientId)],
+                $tenant,
                 ['X-Requested-With' => 'XMLHttpRequest']
             );
 
@@ -272,26 +237,28 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                 'success' => false,
             ]);
             $response->assertJSONFragment([
-                'message' => 'Enter a valid WhatsApp number in international format (example: +970599999999).',
+                'message' => lang('UI.patientWaInvalid'),
             ]);
+            $this->assertSame(0, $this->db->table('patient_whatsapp')
+                ->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->countAllResults());
         } finally {
-            $this->deleteTemporaryPatient((int) $patientId);
+            $this->deleteTemporaryPatient($clinicId, $patientId);
         }
     }
 
     public function testPatientWhatsAppIdentityNormalizesAndSavesValidNumber(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for patient WhatsApp identity save test.');
-        }
-
-        $patientId = $this->createTemporaryPatient((int) $clinicId);
+        $tenant = $this->tenantSession('patients');
+        $clinicId = $tenant['active_clinic_id'];
+        $patientId = $this->createTemporaryPatient($clinicId);
         try {
             $response = $this->postWithCsrf(
                 '/patient/' . $patientId . '/whatsapp-identity',
-                ['wa_number' => '(970) 599-350-450'],
-                ['active_clinic_id' => $clinicId],
+                [
+                    'wa_number' => '(970) 599-350-450',
+                    'record_revision' => $this->patientRevision($clinicId, $patientId),
+                ],
+                $tenant,
                 ['X-Requested-With' => 'XMLHttpRequest']
             );
 
@@ -300,12 +267,34 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                 'success' => true,
                 'wa_number' => '+970599350450',
             ]);
+            $saved = $this->db->table('patient_whatsapp')
+                ->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->get()->getRowArray();
+            $this->assertSame('+970599350450', $saved['wa_number']);
+            $this->assertSame('pending', $saved['resolution_status']);
+            $response->assertJSONFragment(['record_revision' => $this->patientRevision($clinicId, $patientId)]);
         } finally {
-            $this->deleteTemporaryPatient((int) $patientId);
-            $this->db->table('patient_whatsapp')
-                ->where('clinic_id', $clinicId)
-                ->where('patient_id', $patientId)
-                ->delete();
+            $this->deleteTemporaryPatient($clinicId, $patientId);
+        }
+    }
+
+    public function testPatientWhatsAppIdentityRejectsMissingRevision(): void
+    {
+        $tenant = $this->tenantSession('patients');
+        $clinicId = $tenant['active_clinic_id'];
+        $patientId = $this->createTemporaryPatient($clinicId);
+        try {
+            $response = $this->postWithCsrf(
+                '/patient/' . $patientId . '/whatsapp-identity',
+                ['wa_number' => '+970599350450'],
+                $tenant,
+                ['X-Requested-With' => 'XMLHttpRequest']
+            );
+            $response->assertStatus(409);
+            $response->assertJSONFragment(['success' => false, 'requires_review' => true]);
+            $this->assertSame(0, $this->db->table('patient_whatsapp')
+                ->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->countAllResults());
+        } finally {
+            $this->deleteTemporaryPatient($clinicId, $patientId);
         }
     }
 
@@ -318,19 +307,21 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                 'new_value' => 'x',
                 'rotation_note' => 'phpunit',
             ],
-            ['user_id' => 1]
+            $this->operatorSession()
         );
 
-        $response->assertStatus(302);
+        $result = $this->credentialResult($response);
+        $this->assertSame('Studio.psCredentialInvalid', $result['error']);
+        $this->assertNull($result['credential']);
     }
 
     public function testControlPlaneRotateSecretAllowsAllowlistedKey(): void
     {
         $secretModel = new PlatformSecretModel();
         $key = 'wa_verify_token';
-        $original = $secretModel->getSecret($key);
         $newValue = 'phpunit-verify-token-' . substr(bin2hex(random_bytes(4)), 0, 8);
 
+        $this->assertTrue($this->db->transBegin());
         try {
             $response = $this->postWithCsrf(
                 '/controlplane/whatsapp/rotate-secret',
@@ -339,15 +330,14 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                     'new_value' => $newValue,
                     'rotation_note' => 'phpunit',
                 ],
-                ['user_id' => 1]
+                $this->operatorSession()
             );
 
-            $response->assertStatus(302);
+            $result = $this->credentialResult($response);
+            $this->assertSame('Studio.psCredentialUpdated', $result['saved']);
             $this->assertSame($newValue, $secretModel->getSecret($key));
         } finally {
-            if (is_string($original) && $original !== '') {
-                $secretModel->setSecret($key, $original, 1, 'phpunit-restore');
-            }
+            $this->assertTrue($this->db->transRollback());
         }
     }
 
@@ -361,6 +351,19 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         $policyModel = new WhatsAppTenantPolicyModel();
         $original = $policyModel->getByClinicForControlPlane((int) $clinicId);
 
+        $operator = $this->operatorSession();
+        $editor = WhatsAppPolicyEditor::forClinic(
+            $clinicId, $original ?? [], (new WhatsAppTemplateRegistryService())->getGlobalTriggerToggles()
+        );
+        $expected = [];
+        $checked = [];
+        foreach ($editor['choices'] as $key => $choice) {
+            if ($choice['editable']) {
+                $checked[$key] = in_array($key, ['follow_up', 'no_show_follow_up'], true) ? '0' : '1';
+            }
+            $expected[$key] = (int) ($checked[$key] ?? $choice['selected']);
+        }
+        $this->assertTrue($this->db->transBegin());
         try {
             $updateResponse = $this->postWithCsrf(
                 '/controlplane/whatsapp/policy',
@@ -371,129 +374,225 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
                     'per_patient_daily_limit' => 4,
                     'per_hour_limit' => 22,
                     'reminder_lead_time_minutes' => 60,
-                    'suspended' => 0,
-                    'trigger_toggles' => [
-                        'appointment_reminder' => '1',
-                        'appointment_confirmation' => '1',
-                        'follow_up' => '0',
-                        'payment_reminder' => '1',
-                    ],
+                    'policy_revision' => $editor['revision'],
+                    'trigger_toggles' => $checked,
                 ],
-                ['user_id' => 1]
+                $operator
             );
 
-            $updateResponse->assertStatus(302);
+            $this->assertPolicyResult($updateResponse, $clinicId, 'Studio.psPolicySaved');
 
             $afterUpdate = $policyModel->getByClinicForControlPlane((int) $clinicId);
             $this->assertIsArray($afterUpdate);
             $this->assertSame(55, (int) $afterUpdate['daily_limit']);
             $this->assertSame(1111, (int) $afterUpdate['monthly_limit']);
-            $toggles = $afterUpdate['trigger_toggles_json'] ?? [];
-            if (is_string($toggles)) {
-                $toggles = json_decode($toggles, true);
+            $this->assertSame((int) ($original['suspended'] ?? 0), (int) $afterUpdate['suspended']);
+            $this->assertSame($original['suspended_reason'] ?? null, $afterUpdate['suspended_reason']);
+            $updated = WhatsAppPolicyEditor::forClinic(
+                $clinicId, $afterUpdate, (new WhatsAppTemplateRegistryService())->getGlobalTriggerToggles()
+            );
+            $this->assertTrue($updated['readable']);
+            $expectedStored = array_replace($editor['stored'], array_map('intval', $checked));
+            $actualStored = $updated['stored'];
+            ksort($expectedStored);
+            ksort($actualStored);
+            $this->assertSame($expectedStored, $actualStored);
+            foreach ($updated['choices'] as $key => $choice) {
+                $this->assertSame($expected[$key], (int) $choice['selected']);
             }
-            $this->assertIsArray($toggles);
-            $this->assertSame(1, (int) ($toggles['appointment_reminder'] ?? 0));
-            $this->assertSame(1, (int) ($toggles['appointment_confirmation'] ?? 0));
-            $this->assertSame(0, (int) ($toggles['follow_up'] ?? 1));
-            $this->assertSame(0, (int) ($toggles['no_show_follow_up'] ?? 1));
 
             $pauseResponse = $this->postWithCsrf(
                 '/controlplane/whatsapp/emergency-pause',
                 [
                     'clinic_id' => $clinicId,
+                    'policy_revision' => $updated['revision'],
                     'suspend' => 1,
                     'suspended_reason' => 'phpunit pause',
                 ],
-                ['user_id' => 1]
+                $operator
             );
 
-            $pauseResponse->assertStatus(302);
+            $this->assertPolicyResult($pauseResponse, $clinicId, 'Studio.psPauseOn');
 
             $afterPause = $policyModel->getByClinicForControlPlane((int) $clinicId);
             $this->assertIsArray($afterPause);
             $this->assertSame(1, (int) $afterPause['suspended']);
             $this->assertSame('phpunit pause', (string) $afterPause['suspended_reason']);
         } finally {
-            if (is_array($original) && !empty($original)) {
-                $policyModel->upsertForControlPlane((int) $clinicId, [
-                    'daily_limit' => (int) ($original['daily_limit'] ?? 50),
-                    'monthly_limit' => (int) ($original['monthly_limit'] ?? 1000),
-                    'per_patient_daily_limit' => (int) ($original['per_patient_daily_limit'] ?? 3),
-                    'per_hour_limit' => (int) ($original['per_hour_limit'] ?? 20),
-                    'reminder_lead_time_minutes' => (int) ($original['reminder_lead_time_minutes'] ?? 1440),
-                    'suspended' => (int) ($original['suspended'] ?? 0),
-                    'suspended_reason' => $original['suspended_reason'] ?? null,
-                ]);
-            } else {
-                $this->db->table('whatsapp_tenant_policies')->where('clinic_id', $clinicId)->delete();
-            }
+            $this->assertTrue($this->db->transRollback());
         }
+    }
+
+    public function testControlPlaneReviewRequiresGlobalMode(): void
+    {
+        $operator = $this->operatorSession();
+        $operator['global_mode'] = false;
+        $response = $this->postWithCsrf('/controlplane/whatsapp/review-test', [], $operator);
+        $response->assertStatus(302);
+        $response->assertRedirectTo('/controlplane');
+        $this->assertEmpty(session('platform_whatsapp_reviews'));
     }
 
     public function testControlPlaneSendTestRejectsInvalidClinicId(): void
     {
-        $beforeCount = $this->db->table('notifications')
-            ->where('channel_type', 'whatsapp')
-            ->countAllResults();
-
-        $response = $this->postWithCsrf(
-            '/controlplane/whatsapp/send-test',
-            [
-                'clinic_id' => 0,
-                'target_number' => '+970599350450',
-                'send_mode' => 'text',
-                'message' => 'phpunit text',
-            ],
-            ['user_id' => 1]
-        );
-
-        $response->assertStatus(302);
-
-        $afterCount = $this->db->table('notifications')
-            ->where('channel_type', 'whatsapp')
-            ->countAllResults();
-
-        $this->assertSame($beforeCount, $afterCount);
+        $input = [
+            'clinic_id' => 0,
+            'target_number' => '00000111',
+            'send_mode' => 'text',
+            'message' => 'phpunit text',
+        ];
+        $this->assertEditorRejection('review-test', $input, 'CheckField', 'clinic_id');
+        $this->assertEditorRejection('send-test', $input, 'Changed', null);
     }
 
     public function testControlPlaneSendTestRejectsInvalidTemplateComponentsJsonBeforeEnqueue(): void
     {
-        $clinicId = $this->findAnyClinicId();
-        if ($clinicId <= 0) {
-            $this->markTestSkipped('No clinic row found for control-plane send-test validation.');
+        $this->assertEditorRejection('send-test', $this->invalidTemplate($this->findAnyClinicId()), 'Changed', null);
+    }
+
+    public function testControlPlaneReviewRejectsInvalidTemplateComponentsJsonBeforeEnqueue(): void
+    {
+        // The editor checks channel readiness and plan entitlement before parsing components.
+        // Never provision or enable a channel to reach this branch.
+        $channels = $this->db->table('clinic_notification_channels')
+            ->select('clinic_id')
+            ->where([
+                'channel_type' => 'whatsapp',
+                'enabled_by_superadmin' => 1,
+                'configured_by_clinic' => 1,
+                'validated' => 1,
+            ])->orderBy('clinic_id')->get()->getResultArray();
+        $plans = new PlanGuard();
+        foreach ($channels as $channel) {
+            $clinicId = (int) $channel['clinic_id'];
+            if ($plans->isFeatureEnabled($clinicId, 'notifications.whatsapp.enabled', false)) {
+                $this->assertEditorRejection('review-test', $this->invalidTemplate($clinicId), 'JsonInvalid', 'template_components_json');
+                return;
+            }
         }
+        $this->markTestSkipped('Requires an existing eligible synthetic WhatsApp channel and plan.');
+    }
 
-        $beforeCount = $this->db->table('notifications')
-            ->where('channel_type', 'whatsapp')
-            ->countAllResults();
+    private function invalidTemplate(int $clinicId): array
+    {
+        $this->assertGreaterThan(0, $clinicId);
+        return [
+            'clinic_id' => $clinicId,
+            'target_number' => '00000111',
+            'send_mode' => 'template',
+            'template_source' => 'explicit',
+            'template_name' => 'approved_template',
+            'template_language' => 'en_US',
+            'template_components_json' => '{"bad-json"',
+        ];
+    }
 
-        $response = $this->postWithCsrf(
-            '/controlplane/whatsapp/send-test',
-            [
-                'clinic_id' => $clinicId,
-                'target_number' => '+970599350450',
-                'send_mode' => 'template',
-                'template_name' => 'approved_template',
-                'template_language' => 'en_US',
-                'template_components_json' => '{"bad-json"',
-            ],
-            ['user_id' => 1]
+    private function assertEditorRejection(string $action, array $input, string $error, ?string $field): void
+    {
+        $count = fn () => $this->db->table('notifications')->where('channel_type', 'whatsapp')->countAllResults();
+        $before = $count();
+        // Fresh session, no review token. Neither a rejected review nor a direct POST may enqueue.
+        $response = $this->postWithCsrf('/controlplane/whatsapp/' . $action, $input, $this->operatorSession());
+        $this->assertSame($before, $count());
+        $path = 'controlplane/whatsapp?tab=send' . ($input['clinic_id'] ? '&clinic_id=' . $input['clinic_id'] : '');
+        $result = $this->platformResult($response, $path . '&result=%s', $path);
+        $this->assertSame($error, $result['error']);
+        $this->assertSame($field, $result['field']);
+        $this->assertSame($input['clinic_id'], $result['input']['clinic_id']);
+        if ($field !== null) {
+            $this->assertSame($input[$field], $result['input'][$field]);
+        }
+        $this->assertEmpty(session('platform_whatsapp_reviews'));
+    }
+
+    private function credentialResult(TestResponse $response): array
+    {
+        return $this->platformResult(
+            $response,
+            'controlplane/settings?tab=whatsapp-templates&wa_tab=credentials&result=%s',
+            'settings/whatsapp/credentials'
         );
+    }
 
+    private function assertPolicyResult(TestResponse $response, int $clinicId, string $label): void
+    {
+        $result = $this->platformResult(
+            $response,
+            "controlplane/clinics/$clinicId?section=whatsapp&result=%s#clinic-whatsapp",
+            "controlplane/clinics/$clinicId#clinic-whatsapp"
+        );
+        $this->assertTrue($result['success']);
+        $this->assertSame($label, $result['label']);
+    }
+
+    private function platformResult(TestResponse $response, string $destination, string $scope): array
+    {
         $response->assertStatus(302);
-
-        $afterCount = $this->db->table('notifications')
-            ->where('channel_type', 'whatsapp')
-            ->countAllResults();
-
-        $this->assertSame($beforeCount, $afterCount);
+        $location = $response->getRedirectUrl();
+        $this->assertIsString($location);
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+        $token = $query['result'] ?? null;
+        $this->assertIsString($token);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $token);
+        $this->assertSame(base_url(sprintf($destination, $token)), $location);
+        $result = PlatformFormResult::take(session(), $scope, $token, false);
+        $this->assertIsArray($result);
+        return $result;
     }
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->assertSame('testing', ENVIRONMENT);
         $this->db = \Config\Database::connect('tests');
+        $this->assertTrue($this->db === db_connect(), 'Endpoint and fixture must share the tests connection.');
+    }
+
+    private function operatorSession(): array
+    {
+        $actor = $this->db->table('users u')->select('u.id, u.email')
+            ->join('user_roles ur', 'ur.user_id = u.id')
+            ->join('roles r', 'r.id = ur.role_id')
+            ->where(['u.active' => 1, 'ur.is_active' => 1, 'r.is_active' => 1, 'r.slug' => 'super_admin', 'r.clinic_id' => null])
+            ->where('(ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)', null, false)
+            ->orderBy('u.id')->get(1)->getRowArray();
+        $this->assertNotEmpty($actor, 'An active platform operator is required.');
+        return [
+            'user_id' => (int) $actor['id'], 'identity' => $actor['email'], 'email' => $actor['email'],
+            'last_check' => time(), 'logged_in' => true, 'global_mode' => true,
+            'active_clinic_id' => null, 'is_impersonating' => false,
+        ];
+    }
+
+    private function tenantSession(string $module, bool $missingChannel = false): array
+    {
+        $members = $this->db->table('clinic_users cu')
+            ->select('cu.id, cu.clinic_id, cu.role_id, cu.user_id, u.email')
+            ->join('users u', 'u.id = cu.user_id')
+            ->join('clinics c', 'c.id = cu.clinic_id')
+            ->where(['cu.status' => 'active', 'c.status' => 'active', 'u.active' => 1]);
+        if ($missingChannel) {
+            $members->join('clinic_notification_channels ch', "ch.clinic_id = c.id AND ch.channel_type = 'whatsapp'", 'left')
+                ->where('ch.id', null);
+        }
+        $permissions = new PermissionService($this->db);
+        $subscriptions = (new ClinicSubscriptionModel($this->db))->withoutTenantScope();
+        foreach ($members->orderBy('cu.id')->get()->getResultArray() as $member) {
+            $clinic = (int) $member['clinic_id'];
+            $tenant = [
+                'user_id' => (int) $member['user_id'], 'identity' => $member['email'], 'email' => $member['email'],
+                'last_check' => time(), 'logged_in' => true, 'global_mode' => false, 'is_impersonating' => false,
+                'active_clinic_id' => $clinic, 'active_clinic_role_id' => (int) $member['role_id'],
+                'active_clinic_membership_id' => (int) $member['id'],
+            ];
+            session()->set($tenant);
+            if ($permissions->hasPermission($tenant['user_id'], $module, 'edit')
+                && ClinicSubscriptionModel::evaluateStanding($subscriptions->getCurrentSubscription($clinic))['is_valid']) {
+                return $tenant;
+            }
+        }
+        $this->fail("Requires an active subscribed clinic with $module edit permission"
+            . ($missingChannel ? ' and no WhatsApp channel.' : '.'));
     }
 
     private function findAnyClinicId(): int
@@ -504,54 +603,39 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
 
     private function createTemporaryPatient(int $clinicId): int
     {
-        $patientModel = new PatientModel();
-        $session = session();
-        $originalClinicId = $session->get('active_clinic_id');
-        $session->set('active_clinic_id', $clinicId);
-
-        try {
-            $ok = $patientModel->insert([
-                'first_name' => 'PHPUnit',
-                'last_name' => 'WhatsApp',
-                'email' => null,
-                'phone' => '0599123456',
-                'date_of_birth' => '1990-01-01',
-                'gender' => 'male',
-                'city' => null,
-                'status' => 'active',
-            ]);
-            if ($ok === false) {
-                $errors = $patientModel->errors();
-                $this->fail('Failed to create temporary patient: ' . json_encode($errors));
-            }
-            return (int) $patientModel->getInsertID();
-        } finally {
-            $session->set('active_clinic_id', $originalClinicId);
-        }
-    }
-
-    private function deleteTemporaryPatient(int $patientId): void
-    {
-        $this->db->table('patients')->where('id', $patientId)->delete();
-    }
-
-    private function withPhase5TestRoutes(): self
-    {
-        $this->withRoutes([
-            ['POST', 'settings/getChannelConfig', 'Settings::getChannelConfig'],
-            ['POST', 'settings/updateChannelConfig', 'Settings::updateChannelConfig'],
-            ['POST', 'settings/testWhatsAppChannel', 'Settings::testWhatsAppChannel'],
-            ['POST', 'patient/(:num)/whatsapp-identity', 'Patient::saveWhatsAppIdentity/$1'],
-            ['POST', 'controlplane/whatsapp/rotate-secret', 'ControlPlane\WhatsApp::rotateSecret'],
-            ['POST', 'controlplane/whatsapp/send-test', 'ControlPlane\WhatsApp::sendTest'],
-            ['POST', 'controlplane/whatsapp/policy', 'ControlPlane\WhatsApp::updatePolicy'],
-            ['POST', 'controlplane/whatsapp/emergency-pause', 'ControlPlane\WhatsApp::setEmergencyPause'],
+        $this->assertSame($clinicId, session('active_clinic_id'));
+        $patientModel = new PatientModel($this->db);
+        $id = $patientModel->insert([
+            'first_name' => 'PHPUnit',
+            'last_name' => 'WhatsApp',
+            'email' => null,
+            'phone' => '0599123456',
+            'date_of_birth' => '1990-01-01',
+            'gender' => 'male',
+            'city' => null,
+            'status' => 'active',
         ]);
-
-        return $this;
+        $this->assertNotFalse($id, 'Failed to create temporary patient: ' . json_encode($patientModel->errors()));
+        $this->assertGreaterThan(0, (int) $id);
+        return (int) $id;
     }
 
-    private function postWithCsrf(string $path, array $data, array $session = [], array $headers = [])
+    private function patientRevision(int $clinicId, int $patientId): string
+    {
+        $patient = $this->db->table('patients')
+            ->where(['clinic_id' => $clinicId, 'id' => $patientId])->get()->getRowArray();
+        $contact = $this->db->table('patient_whatsapp')
+            ->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->get()->getRowArray();
+        return PatientWhatsAppContact::revision($patient, $contact);
+    }
+
+    private function deleteTemporaryPatient(int $clinicId, int $patientId): void
+    {
+        $this->db->table('patient_whatsapp')->where(['clinic_id' => $clinicId, 'patient_id' => $patientId])->delete();
+        $this->db->table('patients')->where(['clinic_id' => $clinicId, 'id' => $patientId])->delete();
+    }
+
+    private function postWithCsrf(string $path, array $data, array $session, array $headers = []): TestResponse
     {
         $security = service('security');
         $securityConfig = config('Security');
@@ -566,7 +650,6 @@ final class WhatsAppPhase5EndpointsTest extends CIUnitTestCase
         ]);
 
         return $this
-            ->withPhase5TestRoutes()
             ->withSession($session)
             ->withHeaders($mergedHeaders)
             ->post($path, $mergedData);

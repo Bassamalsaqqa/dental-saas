@@ -3,9 +3,17 @@
 namespace App\Controllers\Api;
 
 use CodeIgniter\RESTful\ResourceController;
+use App\Libraries\ApiEntityTag;
+use App\Libraries\RecordChanged;
+use App\Models\ClinicalChargeLineModel;
+use App\Models\FileAttachmentModel;
+use App\Models\FinanceLiquidityTransferModel;
 use App\Models\FinanceModel;
+use App\Models\FinancePaymentModel;
 use App\Models\PatientModel;
 use App\Models\ExaminationModel;
+use App\Models\ProviderPayoutModel;
+use App\Services\FinanceMutationService;
 
 class Finance extends ResourceController
 {
@@ -88,15 +96,72 @@ class Finance extends ResourceController
             return $this->failForbidden('TENANT_CONTEXT_REQUIRED');
         }
 
-        $data = $this->model->select('id, patient_id, examination_id, transaction_id, transaction_type, amount, total_amount, currency, payment_method, payment_status, amount_paid, balance_due, due_date, paid_date, expense_category, counterparty_name, description, notes, created_at')
-                            ->where('clinic_id', $clinicId)
-                            ->find($id);
-        
-        if (! $data) {
+        $row = $this->model->where('clinic_id', $clinicId)->find($id);
+        if (!$row) {
             return $this->failNotFound('Invoice not found');
         }
 
-        return $this->respond($this->correctionBalances([$data], (int) $clinicId)[0]);
+        $detail = $this->detail($row);
+        $this->response->setHeader('ETag', $this->financeTag($row, $detail));
+        return $this->respond($detail);
+    }
+
+    private function detail(array $row): array
+    {
+        $fields = ['id', 'patient_id', 'examination_id', 'transaction_id', 'transaction_type', 'amount',
+            'total_amount', 'currency', 'payment_method', 'payment_status', 'amount_paid', 'balance_due',
+            'due_date', 'paid_date', 'expense_category', 'counterparty_name', 'description', 'notes', 'created_at'];
+        $public = [];
+        foreach ($fields as $field) {
+            $public[$field] = $row[$field];
+        }
+        return $this->correctionBalances([$public], (int) $row['clinic_id'])[0];
+    }
+
+    private function financeTag(array $row, array $detail, bool $lock = false): string
+    {
+        $db = $this->model->db;
+        $clinic = (int) $row['clinic_id'];
+        $id = (int) $row['id'];
+        // Link identity matters even if the cached balance and updated_at are unchanged.
+        $links = [
+            FinancePaymentModel::class,
+            ProviderPayoutModel::class,
+            ClinicalChargeLineModel::class,
+            FinanceLiquidityTransferModel::class,
+            FileAttachmentModel::class,
+        ];
+        $history = [];
+        foreach ($links as $modelClass) {
+            $model = new $modelClass($db);
+            $table = $model->builder()->getTable();
+            if (!$db->tableExists($table)) {
+                continue;
+            }
+            if ($model instanceof ProviderPayoutModel) {
+                $history[$table] = $lock
+                    ? (new FinanceMutationService($db))->lockPayouts($clinic, $id)
+                    : $model->getRowsByFinanceId($clinic, $id);
+                continue;
+            }
+
+            $history[$table] = $this->model->linkedHistoryIds(
+                $clinic,
+                $id,
+                $model,
+                $lock
+            );
+        }
+        if ($row['transaction_type'] === 'expense') {
+            $history['payee'] = (new \App\Services\FinanceEmployeePayees($db))->bill($clinic, $id)['employee_id'] ?? null;
+        }
+        return ApiEntityTag::of('finance', $row, $detail, $history);
+    }
+
+    private function precondition(): ?\Closure
+    {
+        return ApiEntityTag::condition($this->request,
+            fn (array $row): string => $this->financeTag($row, $this->detail($row), true));
     }
 
     public function create()
@@ -216,8 +281,10 @@ class Finance extends ResourceController
 
         try {
             $service = new \App\Services\FinanceApiMutationService($this->model->db, $this->model);
-            $row = $service->updateFinance($clinicId, $id, $payload, $actorId);
+            $row = $service->updateFinance($clinicId, $id, $payload, $actorId, precondition: $this->precondition());
             return $this->respond($row);
+        } catch (RecordChanged) {
+            return $this->fail('Reload the finance entry before continuing.', 412, 'PRECONDITION_FAILED');
         } catch (\App\Services\FinanceNotFoundException $e) {
             return $this->failNotFound($e->getMessage());
         } catch (\App\Services\FinanceConflictException $e) {
@@ -256,9 +323,11 @@ class Finance extends ResourceController
         }
 
         try {
-            $service = new \App\Services\FinanceMutationService(\Config\Database::connect());
-            $service->deleteUnused((int) $clinicId, [(int) $id], $actorId);
+            $service = new FinanceMutationService(\Config\Database::connect());
+            $service->deleteUnused((int) $clinicId, [(int) $id], $actorId, $this->precondition());
             return $this->respondDeleted(['id' => (int) $id]);
+        } catch (RecordChanged) {
+            return $this->fail('Reload the finance entry before continuing.', 412, 'PRECONDITION_FAILED');
         } catch (\DomainException $e) {
             $message = $e->getMessage();
             if (str_contains($message, 'not found')) {

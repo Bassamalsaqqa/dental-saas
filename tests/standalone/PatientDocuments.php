@@ -64,11 +64,16 @@ namespace {
     ob_end_clean();
     require APPPATH.'Controllers/BaseController.php';
     require APPPATH.'Controllers/Patient.php';
+    require_once APPPATH.'Libraries/RecordRevision.php';
+    require_once APPPATH.'Libraries/PatientAttachmentReview.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Libraries/DirectoryReturn.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/NavigationService.php';
+    require_once APPPATH.'Libraries/AppointmentLabels.php';
     require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
+    require APPPATH.'Services/PrescriptionMedicines.php';
+    require_once APPPATH.'Services/ContractPresentation.php';
 
     class DocumentRows {
         public array $reads = [];
@@ -90,6 +95,10 @@ namespace {
         function orderBy($field, $direction) {
             $this->ordered = in_array($field, ['created_at','file_attachments.created_at'], true) && $direction === 'DESC';
             return $this;
+        }
+        function patientHistory(int $clinic, int $patient): array {
+            return $this->select('id, created_at, status, examination_id, currency, total_cost, notes, intact_draft')
+                ->where('clinic_id', $clinic)->where('patient_id', $patient)->orderBy('created_at', 'DESC')->findAll();
         }
         function getTotalSizeByClinic() { return 0; }
         function first() { return $this->findAll(1)[0] ?? null; }
@@ -146,8 +155,10 @@ namespace {
 
     foreach (['image','pdf','empty','disabled'] as $case) {
         $file = ['clinic_id'=>1,'entity_type'=>'patient','entity_id'=>101,'purpose'=>'attachment',
-            'category'=>'TMJ CT','notes'=>'A & B','file_size'=>2048,'mime_type'=>'image/png','file_path'=>'unused'];
-        $contract = ['patient_id'=>101,'currency'=>'ILS','total_cost'=>'123.45','examination_id'=>72,'body'=>'unused'];
+            'category'=>'TMJ CT','notes'=>'A & B','file_size'=>2048,'mime_type'=>'image/png',
+            'file_path'=>'clinic_1/private-reference','file_name'=>'private-reference','file_hash'=>str_repeat('b', 64),
+            'created_by'=>7,'updated_at'=>'2026-01-01'];
+        $contract = ['clinic_id'=>1,'patient_id'=>101,'currency'=>'ILS','total_cost'=>'123.45','examination_id'=>72,'body'=>'unused'];
         $populated = $case !== 'empty';
         $files = new DocumentRows(!$populated ? [] : [
             ['id'=>1,'created_at'=>'2026-01-01','original_name'=>'old.png'] + $file,
@@ -158,7 +169,7 @@ namespace {
         ]);
         $agreements = new DocumentRows(!$populated ? [] : [
             ['id'=>5,'created_at'=>'2026-01-01','status'=>'signed','notes'=>'Review موعد'] + $contract,
-            ['id'=>6,'created_at'=>'2026-01-02','status'=>'draft'] + $contract,
+            ['id'=>6,'created_at'=>'2026-01-02','intact_draft'=>1,'status'=>'draft'] + $contract,
             ['id'=>7,'created_at'=>'2026-01-03','patient_id'=>102] + $contract,
         ]);
         $permissionMode = 'none';
@@ -169,11 +180,7 @@ namespace {
             || array_column($data['contracts'],'id') !== ($visible ? [6,5] : [])
             || ($data['latest_imaging_attachment']['id'] ?? null) !== ($visible ? 2 : null)
             || $data['latest_imaging_preview_src'] !== ($case === 'image' ? base_url('file/inline/2') : null)) throw new Error($case);
-        $data += ['isRtl'=>$locale === 'ar','patientContextReturnTo'=>'patient/101',
-            'latestImagingAttachment'=>$data['latest_imaging_attachment'],
-            'latestImagingPreviewSrc'=>$data['latest_imaging_preview_src'],
-            'latestImagingIsPreviewable'=>$data['latest_imaging_preview_src'] !== null,
-            'latestImagingViewUrl'=>base_url('file/inline/2'),'latestImagingOpenUrl'=>base_url('file/download/2')];
+        $data += ['isRtl'=>$locale === 'ar','patientContextReturnTo'=>'patient/101'];
         if ($visible) {
             $keys = [['event_type'=>'contract','id'=>5,'source_rank'=>4,'source_order'=>0,'event_at'=>'2026-01-01 00:00:00']];
             $page = App\Services\PatientWorkspaceTimelinePresenter::page($data, $keys, null, $locale === 'ar' ? 'موعد' : 'review');
@@ -191,16 +198,30 @@ namespace {
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [
-            [$visible ? 3 : 0, 7, null, false], [$visible ? 1 : 0, 5, 1, false],
+            [$visible ? 3 : 0, 16, null, false],
         ];
-        $expectedContracts = $case === 'disabled' ? [] : [[$visible ? 2 : 0, 7, null, false]];
+        $expectedContracts = $case === 'disabled' ? [] : [[$visible ? 2 : 0, 8, null, false]];
         if ($files->reads !== $expectedFiles || $agreements->reads !== $expectedContracts) throw new Error('Read shape');
         if ($visible) {
-            foreach (['contracts/5/print','contracts/6/print','contracts/6/edit','contracts/6/delete',
-                'Signed','Draft','ILS 123.45','file/download/2','A &amp; B','2.0 KB'] as $expected) {
+            $original = ['id'=>1,'created_at'=>'2026-01-01','original_name'=>'old.png'] + $file;
+            $revision = App\Libraries\PatientAttachmentReview::revision($original);
+            if (($data['attachments'][2]['record_revision'] ?? '') !== $revision
+                || str_contains(serialize($data['attachments']), 'private-reference')
+                || str_contains($html, $file['file_hash']) || str_contains($html, 'private-reference')
+                || substr_count($html, 'name="record_revision" value="'.$revision.'"') !== 1) {
+                throw new Error('Expected one file review without storage references');
+            }
+            foreach ($original as $field => $value) {
+                $changed = [$field => $value.'-changed'] + $original;
+                if ($revision === App\Libraries\PatientAttachmentReview::revision($changed)) {
+                    throw new Error('Unreviewed attachment field '.$field);
+                }
+            }
+            foreach (['contracts/5/print','contracts/6/print','contracts/6/edit','contracts/6?review=delete',
+                lang('Studio.crSigned'), lang('Studio.crDraft'), 'ILS 123.45','file/download/2','A &amp; B','2.0 KB'] as $expected) {
                 if (!str_contains($html, $expected)) throw new Error($expected);
             }
-            if (str_contains($html,'contracts/5/edit') || str_contains($html,'contracts/5/delete')
+            if (str_contains($html,'contracts/5/edit') || str_contains($html,'contracts/5?review=delete')
                 || str_contains($html,'file/inline/2') !== ($case === 'image')) throw new Error('Document actions');
         }
         echo "$locale $case ".hash('sha256',$html).' '.json_encode([$files->reads,$agreements->reads])."\n";

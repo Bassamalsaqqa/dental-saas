@@ -5,11 +5,17 @@
 <?= $this->section('content') ?>
 <?php $back=workflow_cancel($editing?'prescription/'.(int)$prescription['id']:'prescriptions',$return_to??null);$errors=is_array(session('errors'))?session('errors'):[]; ?>
 <header class="page-title-row registration-heading"><h1><?= esc($tr($editing?'edit_prescription':'new_prescription')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
-<?php if($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $message): ?><li><?= esc($message) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php if ($editing && (!empty($reviewRequired) || session('error') === lang('Studio.recordNeedsReview'))): ?>
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
+<?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $message): ?><li><?= esc($message) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
 <?php $canSubmit = $editing || !empty($treatingDoctors); ?>
 <?php if ($canSubmit): ?>
-<form class="studio-form" id="prescription-form" method="post" action="<?= base_url($editing?'prescription/'.(int)$prescription['id'].'/update':'prescription/store') ?>" data-unsaved-form><?= csrf_field() ?>
+<form class="studio-form" id="prescription-form" method="post" action="<?= base_url($editing?'prescription/'.(int)$prescription['id'].'/update':'prescription/store') ?>" data-unsaved-form<?= !empty($languageRetry) && !empty(session('_ci_old_input')['post']) ? ' data-recovered' : '' ?>><?= csrf_field() ?>
+<?= view('components/studio_context') ?>
 <?php else: ?><div class="studio-form"><?php endif ?>
+<?php if ($editing && isset($record_revision)): ?>
+<input type="hidden" name="record_revision" value="<?= esc($record_revision, 'attr') ?>">
+<?php endif ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('prescription/partials/studio_form_fields',array_merge($this->getData(),['editing'=>$editing,'errors'=>$errors])) ?>
 <?php if ($canSubmit): ?>

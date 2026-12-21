@@ -14,13 +14,15 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             const page = await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width,height:850}});
             const errors = [], blocked = [];
             let bytes = 0;
+            const notifications = [];
             const delayed = width === 360;
             let release;
+            let holdSearch;
             const heldResponse = new Promise(resolve => { release = resolve; });
             page.on('pageerror', error => errors.push(error.message));
             page.setDefaultTimeout(4000);
             const origin = 'http://127.0.0.1:57526';
-            await page.route('**/*', route => {
+            await page.route('**/*', async route => {
                 const url = new URL(route.request().url());
                 if (url.origin !== origin) {
                     blocked.push(url.href);
@@ -38,12 +40,22 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
                     bytes += statSync('public'+url.pathname).size;
                     return route.fulfill({path:'public'+url.pathname});
                 }
+                if (url.pathname === '/api/notifications') {
+                    notifications.push(route.request().headers()['x-studio-context']);
+                    if (notifications.length === 2) return route.fulfill({status:403, json:{success:false}});
+                    return route.fulfill({json:{success:true, notifications:[{title:'Fixture', message:'Clinic A', entity_url:notifications.length === 1 ? url.origin+'/patient/75' : 'https://unrelated.invalid/', created_at:'2026-12-01 08:00:00'}]}});
+                }
                 if (url.pathname !== '/api/search/patients') {
                     errors.push(url.pathname);
                     return route.abort();
                 }
                 if (url.searchParams.get('q') === 'empty') return route.fulfill({json:{results:[]}});
                 if (url.searchParams.get('q') === 'fail') return route.fulfill({status:503});
+                if (url.searchParams.get('q') === 'more') {
+                    const next = url.searchParams.get('page') === '2';
+                    if (holdSearch) await holdSearch;
+                    return route.fulfill({json:{results:[{id:next?44:33, text:next?'Demo Two':'Demo One'}], pagination:{more:!next}}});
+                }
                 return route.fulfill({json:patients});
             });
             await page.goto(origin, {waitUntil:'commit'});
@@ -72,7 +84,13 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert.match(blocked[0], /^https:\/\/fonts\.googleapis\.com\/css2\?family=Manrope:.*Noto\+Sans\+Arabic/);
             assert(await page.locator('svg:visible').count());
             assert.deepEqual(errors,[]);
-            if (shell === 'studio' && width < 801) await page.locator('[data-nav-open]').press('Enter');
+            if (shell === 'studio') {
+                const more = page.locator('[data-nav-open]');
+                await more.press('Enter');
+                await page.locator('#more-clinic-links:popover-open').waitFor();
+                assert.equal(await page.locator('#studio-nav [aria-current=page]').count(), 1);
+                assert.equal(await page.locator('#studio-nav a.nav-link').count(), 14);
+            }
             const session = await page.context().newCDPSession(page);
             await session.send('DOM.enable');
             await session.send('CSS.enable');
@@ -113,7 +131,12 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert.equal((await reports.textContent()).trim(),ar?'التقارير':'Reports');
             assert(await page.locator('.nav-link span').evaluateAll(nodes =>
                 nodes.length && nodes.every(n => n.clientWidth && n.scrollWidth <= n.clientWidth + 1)));
-            if (width < 801) await page.keyboard.press('Escape');
+            await page.keyboard.press('Escape');
+            await page.locator('[data-nav-open]:focus').waitFor();
+            await page.keyboard.press('/');
+            await page.locator('#patient-search:focus').waitFor();
+            await page.keyboard.press('Escape');
+            await page.locator('[data-nav-open]:focus').waitFor();
             await page.keyboard.press('Control+k');
             const input = page.locator('#patient-search:focus');
             const results = page.locator('#search-results[aria-busy="false"]');
@@ -151,14 +174,134 @@ const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/Patient
             assert(await page.locator('#search-dialog').evaluate(d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth));
             await page.keyboard.press('Tab');
             assert(await page.locator('.command-result:focus').count());
+            await page.locator('#patient-search').fill('more');
+            await results.locator('a.command-result').filter({hasText:'Demo One'}).waitFor();
+            let releasePage;
+            holdSearch = new Promise(resolve => { releasePage=resolve; });
+            await page.locator('#search-dialog [data-page-next]').click();
+            await page.keyboard.press('Tab');
+            releasePage();
+            await results.locator('a.command-result').filter({hasText:'Demo Two'}).waitFor();
+            if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
+                path: process.env.DENTA_FOCUS_EVIDENCE + '/readonly-search-' + locale + '-' + width + '.png'
+            });
+            assert.equal(await page.locator('#patient-search:focus').count(),1,
+                'replacing the focused search result must not drop focus or open a different patient');
+            holdSearch = null;
             await page.locator('#patient-search').fill('empty');
             await page.locator('#search-results p').filter({hasText:ar?'لا توجد نتائج':'No matches'}).waitFor();
             assert.equal(await page.locator('.command-result').count(),0);
             await page.keyboard.press('Escape');
+            await page.locator('[data-nav-open]:focus').waitFor();
+            await page.locator('.search-trigger').press('Enter');
+            await input.waitFor();
+            await page.keyboard.press('Escape');
             await page.locator('.search-trigger:focus').waitFor();
+            // The same search opened by intake offers actions, not read-only links.
+            // A denied or failed next query must invalidate the previous choice.
+            await page.evaluate(() => {
+                const intake = document.createElement('dialog');
+                const form = document.createElement('form');
+                form.setAttribute('data-select-for-booking', '');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.dataset.dialog = 'search-dialog';
+                button.dataset.phoneSearch = '';
+                button.dataset.select = 'Choose';
+                button.textContent = 'Choose';
+                form.append(button);
+                intake.append(form);
+                document.body.append(intake);
+                form.addEventListener('studio:existing-patient', () => { window.wrongPatient = true; });
+                intake.showModal();
+                button.click();
+            });
+            assert.equal(await page.locator('#search-dialog [data-directory-link]').isVisible(), false);
+            await input.fill('more');
+            await results.locator('button.command-result').filter({hasText:'Demo One'}).waitFor();
+            await page.locator('#search-dialog [data-page-next]').click();
+            await page.locator('button.command-result:focus').filter({hasText:'Demo Two'}).waitFor();
+            await page.locator('#search-dialog [data-page-prev]').click();
+            await page.locator('button.command-result:focus').filter({hasText:'Demo One'}).waitFor();
+            let releaseSearch;
+            holdSearch = new Promise(resolve => { releaseSearch = resolve; });
+            await page.locator('#search-dialog [data-page-next]').click();
+            const close = page.locator('#search-dialog button[data-close]').first();
+            await close.focus();
+            releaseSearch();
+            await results.locator('button.command-result').filter({hasText:'Demo Two'}).waitFor();
+            if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
+                path: process.env.DENTA_FOCUS_EVIDENCE + '/paging-' + locale + '-' + width + '.png'
+            });
+            assert(await close.evaluate(el => el === document.activeElement), 'Paging must respect a new target');
+            await page.locator('#patient-search').fill('Demo');
+            const old = await results.locator('button.command-result').first().elementHandle();
+            await input.fill('fail');
+            await results.waitFor();
+            await old.evaluate(button => button.click());
+            assert.equal(await results.locator('button.command-result').count(),0);
+            assert.equal(await page.evaluate(() => !!window.wrongPatient), false);
+            await page.keyboard.press('Escape');
+            await page.keyboard.press('Escape');
+            const bell = page.locator('.notification-trigger');
+            await bell.click();
+            await page.locator('.notification-item').waitFor();
+            assert.equal(new URL(await page.locator('.notification-item a').getAttribute('href')).pathname, '/patient/75');
+            assert.equal(await page.locator('.notification-item small').textContent(), '2026-12-01 08:00:00');
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('.notification-item').count(), 0);
+            await bell.click();
+            await page.locator('.notification-retry').waitFor();
+            assert.equal(await page.locator('.notification-item').count(), 0);
+            await page.locator('.notification-retry').click();
+            await page.locator('.notification-item').waitFor();
+            const marker = await page.locator('meta[name=studio-context]').getAttribute('content');
+            assert.match(marker, /^[0-9a-f]{64}$/);
+            assert.equal(await page.locator('.notification-item a').count(), 0);
+            assert.deepEqual(notifications,[marker,marker,marker]);
+            await page.evaluate(() => dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+            assert.equal(await page.locator('.notification-item').count(), 0);
             assert.deepEqual(errors,[]);
             await page.close();
             console.log('PASS',locale,width);
+        }
+        // Browser-native menus are also the fallback for a failed script load.
+        for (const locale of ['ar','en']) for (const shell of ['platform','secondary']) {
+            const html = execFileSync('php',['tests/_support/fixtures/StudioSearchShell.php',locale,shell],{encoding:'utf8'});
+            const page = await browser.newPage({offline:true,serviceWorkers:'block',javaScriptEnabled:false});
+            page.setDefaultTimeout(4000);
+            await page.route('**/*', route => {
+                const url = new URL(route.request().url());
+                if (url.origin !== 'http://127.0.0.1:57526') return route.abort();
+                if (url.pathname === '/') return route.fulfill({
+                    body:html.replace('</head>', '<style>html { font-size:200%!important }</style></head>'), contentType:'text/html'
+                });
+                if (/^\/assets\/css\/[\w-]+\.css$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
+                return route.abort();
+            });
+            await page.goto('http://127.0.0.1:57526');
+            const more = page.locator('[data-nav-open]');
+            for (const width of [320,800,801,1151]) {
+                await page.setViewportSize({width,height:720});
+                const current = page.locator('#more-clinic-links [aria-current=page]');
+                const label = locale === 'ar' ? 'المزيد' : 'More';
+                assert.equal((await more.textContent()).trim(), label);
+                assert.equal(await more.getAttribute('aria-label'), label + ' · ' + (await current.textContent()).trim());
+                assert(await more.evaluate(button => button.classList.contains('section-active')));
+                assert(await more.isVisible());
+                assert.equal(await more.getAttribute('aria-expanded'), null);
+                await more.press('Enter');
+                await current.waitFor();
+                await page.keyboard.press('Tab');
+                await page.locator('#more-clinic-links button:focus').waitFor();
+                assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 &&
+                    [...document.querySelectorAll('.nav-link')].every(n => n.scrollWidth <= n.clientWidth + 1)));
+                await page.keyboard.press('Escape');
+                await page.locator('[data-nav-open]:focus').waitFor();
+                if (shell === 'platform') assert(await page.locator('.platform-exit button').isVisible());
+            }
+            await page.close();
+            console.log('PASS native menus at 200%',locale,shell);
         }
     } finally { await browser.close(); }
 })();

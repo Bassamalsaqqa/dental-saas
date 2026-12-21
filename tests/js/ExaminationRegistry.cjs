@@ -44,7 +44,7 @@ async function registry(kind, edit, data = page.data) {
     get(kind === 'examination' ? 'exam-print' : 'clinical-print').content = element('template');
     runInNewContext(script, {
         document: {getElementById: get, createElement: element, querySelector: get, querySelectorAll: () => []},
-        window: {StudioLoading: {begin: () => () => {}}},
+        window: {StudioHeaders: {'X-Studio-Context':'fixture'}, StudioLoading: {begin: () => () => {}}},
         URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
         fetch: async () => ({ok: true, json: async () => ({data, recordsFiltered: data.length})}),
     });
@@ -59,7 +59,14 @@ async function registry(kind, edit, data = page.data) {
         const edits = editable ? [href('/edit')] : [];
         const links = items => items.filter(item => item.tag === 'a').map(item => item.href);
         assert.equal(row.dataset.recordHref, href(''));
-        assert.deepEqual(links(actions), edits, 'row ' + id);
+        const exam = kind === 'examination';
+        assert.deepEqual(links(actions), exam ? [href(''), ...edits] : edits, 'row ' + id);
+        if (exam) {
+            const record = actions[0];
+            assert.equal(record.textContent, 'View');
+            assert.equal(record.dataset.studioIcon, 'eye');
+            assert.equal(record.dataset.studioLabel, '');
+        }
         const review = actions.find(item => item.tag === 'button');
         review.events.click();
         assert.ok(drawer.open);

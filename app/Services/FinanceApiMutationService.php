@@ -223,7 +223,7 @@ class FinanceApiMutationService
         return ['amount' => $amount, 'currency' => $currency, 'amount_original' => $original, 'exchange_rate' => $rate];
     }
 
-    public function updateFinance(int $clinicId, int $id, array $payload, ?int $actorId = null, bool $browserContext = false): array
+    public function updateFinance(int $clinicId, int $id, array $payload, ?int $actorId = null, bool $browserContext = false, ?callable $precondition = null): array
     {
         $this->internalNote = null;
         if ($clinicId <= 0) {
@@ -269,6 +269,10 @@ class FinanceApiMutationService
 
             if (!$existing) {
                 throw new FinanceNotFoundException('Invoice not found');
+            }
+
+            if ($precondition !== null && !$precondition($existing)) {
+                throw new \App\Libraries\RecordChanged();
             }
 
             (new InvoiceReminderService($this->db))->assertNoProcessingForMutation($clinicId, $id);

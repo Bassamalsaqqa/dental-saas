@@ -19,7 +19,7 @@ $explicitHealthyTeeth = [];
 $selectedAffectedRows = [];
 foreach ($historyPreviewRows ?? [] as $fact) {
     if ($fact['condition_type'] === 'healthy') {
-        $explicitHealthyTeeth[] = (int) $fact['tooth_number'];
+        $explicitHealthyTeeth[] = $fact;
     } else {
         $selectedAffectedRows[] = $fact;
     }
@@ -31,6 +31,11 @@ $sourceLabelMap = [
     'manual' => lang('UI.patientSnapshotSourceManual'),
 ];
 $conditionLabelMap = ChartEvidence::labels();
+$attentionLabel = static function (?string $stored): string {
+    $label = ChartEvidence::attention($stored);
+    // The helper uses a dash for both missing and unrecognized historical states.
+    return $label === '—' && trim((string) $stored) !== '' ? $stored : $label;
+};
 helper('asset'); ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-chart-history.css') ?>?v=<?= esc(asset_version('assets/css/studio-chart-history.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
@@ -43,10 +48,51 @@ helper('asset'); ?>
 <?php if(!empty($selected_snapshot)):$selectedSourceLabel=$sourceLabelMap[$selected_snapshot['source_type']??'']??lang('UI.patientSnapshotSourceUnknown'); ?>
 <dl class="chart-history-context"><div><dt><?= esc(lang('UI.patientSnapshotReferenceLabel')) ?></dt><dd><?= esc($selected_snapshot['label']??('#'.(int)$selected_snapshot['id'])) ?></dd></div><div><dt><?= esc(lang('UI.patientStatus')) ?></dt><dd><?= esc($selectedSourceLabel) ?></dd></div><div><dt><?= esc(lang('UI.patientChartHistoryTitle')) ?></dt><dd><?= esc($historyPreviewRows === null ? lang('Studio.historyPreviewWarning') : lang('UI.patientSnapshotTeethAffected', ['count'=>count($selectedAffectedRows)])) ?></dd></div><div><dt><?= esc(lang('UI.patientCreatedBy')) ?></dt><dd><?= esc($selected_snapshot['creator_name']??lang('UI.patientUnknownDoctor')) ?></dd></div></dl>
 <section class="chart-history-preview"><header><div><h3><?= esc(lang('Studio.historyChartTitle')) ?></h3><p><?= esc(lang('UI.patientSnapshotCapturedOn',['date'=>!empty($selected_snapshot['created_at'])?formatDateTime($selected_snapshot['created_at']):'--'])) ?></p></div><a class="button secondary" href="<?= base_url('patient/'.$patient['id'].'/odontogram-versions/'.$selected_snapshot['id']) ?>"><?= esc(lang('UI.patientChartHistoryOpenSelected')) ?></a></header><p id="patientHistoryPreviewUnavailable" class="chart-history-warning" role="status"><?= esc(lang($historyPreviewRows === [] ? 'Studio.historyNoRecordedTeeth' : 'Studio.historyPreviewWarning')) ?></p><p id="patientHistoryRecordedScope" class="chart-history-help" hidden><?= esc(lang('Studio.historyRecordedScope')) ?></p><div class="patient-history-preview-shell"><?php if(!empty($historySvg)): ?><div id="patientHistoryOdontogramPreview" hidden dir="ltr" class="patient-history-odontogram-svg"><?= $historySvg ?></div><?php else: ?><p class="chart-history-empty"><?= esc(lang('UI.patientNoOdontogramPreview')) ?></p><?php endif; ?></div></section>
-<?php if ($explicitHealthyTeeth !== []): ?><section id="patientHistoryHealthyFindings" class="chart-history-help"><h3><?= esc(lang('Studio.historyRecordedHealthyTeeth')) ?></h3><p><?php foreach ($explicitHealthyTeeth as $index => $tooth): ?><?= $index ? ' · ' : '' ?><?= esc((string) $tooth) ?> (FDI <?= esc((string) ChartEvidence::secondary($tooth)) ?>)<?php endforeach; ?></p></section><?php endif; ?>
+<?php if ($explicitHealthyTeeth !== []): ?>
+<section id="patientHistoryHealthyFindings" class="chart-history-help">
+    <h3><?= esc(lang('Studio.historyRecordedHealthyTeeth')) ?></h3>
+    <p><?php foreach ($explicitHealthyTeeth as $index => $healthy): ?>
+        <?= $index ? ' · ' : '' ?><bdi><?= esc((string) $healthy['tooth_number']) ?> (FDI <?= ChartEvidence::secondary((int) $healthy['tooth_number']) ?>)</bdi>
+        <?php if (trim($healthy['treatment_status'] ?? '') !== ''): ?>
+            <?= esc(lang('Studio.chartTreatmentStatus')) ?>: <bdi><?= esc($attentionLabel($healthy['treatment_status'])) ?></bdi>
+        <?php endif ?>
+        <?php foreach (['condition_description' => 'UI.patientConditionDescription', 'treatment_notes' => 'Studio.chartTreatmentNotes'] as $field => $label): ?>
+            <?php if (trim($healthy[$field] ?? '') !== ''): ?>
+                <?= esc(lang($label)) ?>: <bdi><?= nl2br(esc($healthy[$field])) ?></bdi>
+            <?php endif ?>
+        <?php endforeach ?>
+    <?php endforeach ?></p>
+</section>
+<?php endif ?>
 <section class="chart-history-affected"><h3><?= esc(lang('UI.patientSnapshotAffectedTeethTitle')) ?></h3><p><?= esc(lang('UI.patientSnapshotAffectedTeethHelp')) ?></p>
-<?php if(!empty($selectedAffectedRows)): ?><table class="studio-grid chart-history-table" data-grid-widths="10,12,28,50" aria-label="<?= esc(lang('UI.patientSnapshotAffectedTeethTitle'),'attr') ?>"><thead><tr><th scope="col">#</th><th scope="col">FDI</th><th scope="col"><?= esc(lang('UI.patientSnapshotConditionLabel')) ?></th><th scope="col"><?= esc(lang('UI.patientNotesTitle')) ?></th></tr></thead><tbody>
-<?php foreach($selectedAffectedRows as $affectedRow):$conditionType=(string)($affectedRow['condition_type']??'');$conditionLabel=$conditionLabelMap[$conditionType]??ucwords(str_replace('_',' ',$conditionType));$conditionDescription=trim((string)($affectedRow['condition_description']??''));$statusText=trim((string)($affectedRow['treatment_status']??''));$detailText=$conditionDescription!==''?$conditionDescription:($statusText!==''?ucwords(str_replace('_',' ',$statusText)):'—'); ?><tr><td><?= esc((string)($affectedRow['tooth_number']??'--')) ?></td><td><?= esc((string)ChartEvidence::secondary((int)($affectedRow['tooth_number']??0))) ?></td><td><?= esc($conditionLabel) ?></td><td><?= nl2br(esc($detailText)) ?><br><?= nl2br(esc($affectedRow['treatment_notes'] ?? '')) ?></td></tr><?php endforeach; ?></tbody></table><?php else: ?><p class="chart-history-empty"><?= esc(lang($historyPreviewRows === null ? 'Studio.historyPreviewWarning' : 'UI.patientSnapshotNoAffectedTeeth')) ?></p><?php endif; ?></section>
+<?php if ($selectedAffectedRows): ?>
+<table class="studio-grid chart-history-table" data-grid-widths="8,9,22,23,38" aria-label="<?= esc(lang('UI.patientSnapshotAffectedTeethTitle'), 'attr') ?>">
+    <thead><tr>
+        <th scope="col">#</th>
+        <th scope="col">FDI</th>
+        <th scope="col"><?= esc(lang('UI.patientSnapshotConditionLabel')) ?></th>
+        <th scope="col"><?= esc(lang('Studio.chartTreatmentStatus')) ?></th>
+        <th scope="col"><?= esc(lang('UI.patientNotesTitle')) ?></th>
+    </tr></thead>
+    <tbody>
+    <?php foreach ($selectedAffectedRows as $affectedRow): ?>
+        <tr>
+            <td><?= esc((string) $affectedRow['tooth_number']) ?></td>
+            <td><?= ChartEvidence::secondary((int) $affectedRow['tooth_number']) ?></td>
+            <td><?= esc($conditionLabelMap[$affectedRow['condition_type']]) ?></td>
+            <td><span dir="auto"><?= esc($attentionLabel($affectedRow['treatment_status'] ?? null)) ?></span></td>
+            <td>
+                <span dir="auto"><?= nl2br(esc($affectedRow['condition_description'] ?? '')) ?></span>
+                <span dir="auto"><?= nl2br(esc($affectedRow['treatment_notes'] ?? '')) ?></span>
+            </td>
+        </tr>
+    <?php endforeach ?>
+    </tbody>
+</table>
+<?php else: ?>
+    <p class="chart-history-empty"><?= esc(lang($historyPreviewRows === null ? 'Studio.historyPreviewWarning' : 'UI.patientSnapshotNoAffectedTeeth')) ?></p>
+<?php endif ?>
+</section>
 <?php else: ?><p class="chart-history-empty"><?= esc(lang('UI.patientChartHistoryNoSelection')) ?></p><?php endif; ?></section></div></div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

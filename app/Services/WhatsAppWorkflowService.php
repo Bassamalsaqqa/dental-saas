@@ -462,11 +462,19 @@ class WhatsAppWorkflowService
         return array_map(static fn (array $row): int => (int) $row['id'], $rows);
     }
 
+    public const MIN_REMINDER_MINUTES = 15;
+    public const MAX_REMINDER_MINUTES = 10080;
+    public const DEFAULT_REMINDER_MINUTES = 1440;
+
+    public static function reminderMinutes(int $minutes): int
+    {
+        return max(self::MIN_REMINDER_MINUTES, min($minutes, self::MAX_REMINDER_MINUTES));
+    }
+
     private function resolveReminderLeadMinutes(int $clinicId): int
     {
         $policy = $this->resolveTenantPolicy($clinicId);
-        $leadMinutes = (int) ($policy['reminder_lead_time_minutes'] ?? 1440);
-        return max(15, min($leadMinutes, 10080));
+        return self::reminderMinutes((int) ($policy['reminder_lead_time_minutes'] ?? self::DEFAULT_REMINDER_MINUTES));
     }
 
     private function isTriggerEnabled(int $clinicId, string $triggerKey): bool

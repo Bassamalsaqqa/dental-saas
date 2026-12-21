@@ -1,6 +1,6 @@
 // Browser test for expense payment method wording and dynamic settlement status guidance.
 // No database, authentication or financial writes.
-async(page)=>{
+async(page, createNoJsContext)=>{
  const results=[],errors=[];
  const p=await page.context().newPage();
  p.on('pageerror',e=>errors.push(e.message));
@@ -21,53 +21,48 @@ async(page)=>{
    const methodHelp=p.locator('#expensePaymentMethodHelp');
    const methodSelect=p.locator('#paymentMethod');
    assert(await methodSelect.getAttribute('aria-describedby')==='expensePaymentMethodHelp','Payment method missing aria-describedby');
-   assert(await methodSelect.getAttribute('required')!==null,'Unpaid record requirement was silently removed');
+   const status=p.locator('#entry-payment-status');
+   const account=p.locator('#expenseLiquidityAccountField');
+   const verify=async state=>{
+    const paying=state!=='pending';
+    assert(await status.inputValue()===state,`Unexpected status at ${locale}/${width}: ${state}`);
+    assert(await methodHelp.innerText()===labels[state+'MethodHelp'],`Incorrect ${state} wording at ${locale}/${width}`);
+    assert(await methodSelect.evaluate(field=>field.required)===paying,'Payment method requirement disagrees with status');
+    assert(await account.isVisible()===paying,'Liquidity account visibility disagrees with status');
+   };
+   await verify('pending');
    await methodSelect.selectOption('bank_transfer');
+   for(const state of ['partial','paid','pending']){
+    await status.selectOption(state);
+    await verify(state);
+    assert(await methodSelect.inputValue()==='bank_transfer','Status help overwrote the chosen payment method');
+   }
 
-   // 1. Initial default state is paid
-   assert(await methodHelp.innerText()===labels.paidMethodHelp,`Initial help text mismatch at ${locale}/${width}`);
-
-   // 2. Switch to pending (unpaid)
-   await p.locator('#entry-payment-status').selectOption('pending');
-   assert(await methodHelp.innerText()===labels.pendingMethodHelp,`Pending help text mismatch after switch at ${locale}/${width}`);
-   assert(await p.locator('#expenseLiquidityAccountField').isHidden(),'Liquidity account should be hidden for pending');
-
-   // 3. Switch to partial
-   await p.locator('#entry-payment-status').selectOption('partial');
-   assert(await methodHelp.innerText()===labels.partialMethodHelp,`Partial help text mismatch after switch at ${locale}/${width}`);
-   assert(await p.locator('#expenseLiquidityAccountField').isVisible(),'Liquidity account should be visible for partial');
-
-   // 4. Switch back to paid
-   await p.locator('#entry-payment-status').selectOption('paid');
-   assert(await methodHelp.innerText()===labels.paidMethodHelp,`Paid help text mismatch after switch back at ${locale}/${width}`);
-   assert(await p.locator('#expenseLiquidityAccountField').isVisible(),'Liquidity account should be visible for paid');
-   assert(await methodSelect.inputValue()==='bank_transfer','Status help overwrote the chosen payment method');
-
-   // 5. Validation reopen / initial pending state (server-rendered without requiring JS change event)
+   // A failed entry restores its method from the scoped retry draft.
    const rPending=await p.goto(`http://127.0.0.1:57526/expense-pending-${locale}.html`);
    assert(rPending.status()===200,`Expense pending presenter failed for ${locale}/${width}`);
    await p.locator('[data-studio-finance-entry]').waitFor();
-   const initialPendingText=await p.locator('#expensePaymentMethodHelp').innerText();
-   assert(initialPendingText===labels.pendingMethodHelp,`Initial pending server-rendered text mismatch at ${locale}/${width}`);
-   const statusVal=await p.locator('#entry-payment-status').inputValue();
-   assert(statusVal==='pending',`Expected pending status value at ${locale}/${width}`);
+   await verify('pending');
+   assert(await p.locator('[data-native-errors]').isVisible(),'Missing retry errors');
+   assert(await methodSelect.inputValue()==='bank_transfer','Retry lost the selected method');
 
    results.push({
     locale,
     width,
-    initialPaidHelp:true,
+    initialPendingHelp:true,
     dynamicPendingHelp:true,
     dynamicPartialHelp:true,
-    dynamicBackToPaidHelp:true,
-    serverRenderedPendingInitial:true,
+    dynamicPaidHelp:true,
+    retryRestoresMethod:true,
     zeroOverflow:true
    });
   }
-  const noJsContext=await page.context().browser().newContext({javaScriptEnabled:false});
+  const noJsContext=await createNoJsContext();
   try{
    const noJs=await noJsContext.newPage();
    for(const locale of ['en','ar']){
     await noJs.goto(`http://127.0.0.1:57526/expense-pending-${locale}.html`);
+    assert(await noJs.locator('#paymentMethod').inputValue()==='bank_transfer','No-JS retry method was lost');
     const labels=JSON.parse(await noJs.locator('#finance-entry-labels').textContent());
     assert(await noJs.locator('#expensePaymentMethodHelp').textContent()===labels.pendingMethodHelp,'No-JS initial unpaid wording is incorrect');
     assert(await noJs.locator('#entry-payment-status').inputValue()==='pending','No-JS pending re-entry was lost');

@@ -5,7 +5,8 @@ const {chromium} = require('playwright-core');
 
 // Measure natural (unscrolled) placement on the signed-in synthetic manager's pages.
 const primary = {
-    dashboard: '[data-booking-create-open]',
+    // This editor has one doctor but no room. Its next permitted booking step is room setup.
+    dashboard: '.desk-setup a.primary[href*="/settings?tab=hours&resume_booking="][href$="#setting-room-name-new"]',
     appointments: '[data-booking-create-open]',
     finance: '.money-task-choice[href*="kind=patient"]',
     'finance/create': '[data-entry-submit]',
@@ -34,6 +35,21 @@ async function checkTaskAction(page, action, route, lang, width) {
             .filter(node => node.matches(':enabled') && node.tabIndex >= 0 && node.getClientRects().length);
         const last = controls.at(-1);
         if (!last) return 'no editable controls';
+        // Keyboard navigation can leave a partially visible field behind a
+        // multi-row footer. Let the application reveal each field on focus.
+        if (width === 390 && getComputedStyle(footer).position === 'sticky') {
+            for (const field of controls) {
+                if (footer.contains(field) || field.closest('[inert], [hidden], .sr-only')
+                    || !field.checkVisibility({visibilityProperty:true, opacityProperty:true})) continue;
+                field.focus();
+                await frame();
+                if (document.activeElement !== field) continue;
+                const rect = field.getBoundingClientRect();
+                if (rect.bottom > footer.getBoundingClientRect().top + 1 || rect.top < -1) {
+                    return 'focused field obscured: ' + (field.id || field.name || field.type);
+                }
+            }
+        }
         last.focus();
         last.scrollIntoView({block:'nearest', behavior:'instant'});
         await frame();
@@ -100,6 +116,10 @@ async function checkTaskAction(page, action, route, lang, width) {
                     }
                     if (checkActions) {
                         assert.ok(box, 'Missing action for ' + [route,lang,width]);
+                        if (route === 'dashboard') {
+                            assert.equal(await page.locator(primary.dashboard).count(), 1, 'One room setup action');
+                            assert.equal(await page.locator('[data-booking-create-open]').count(), 0, 'Cannot book without a room');
+                        }
                         if (route === 'examination/create') {
                             const picker = page.locator('[name=treating_user_id]').locator('..');
                             const clear = picker.locator('.patient-picker-clear');

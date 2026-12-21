@@ -31,6 +31,13 @@
     const trigger = document.querySelector('[data-dialog="item-supplier-dialog"]');
     if (trigger) trigger.hidden = false;
     let revision = 0;
+    let contextChanged = false;
+    function showError(message) {
+        feedback.textContent = message;
+        feedback.classList.add('is-error');
+        feedback.hidden = false;
+        feedback.focus();
+    }
     select.addEventListener('change', () => { notice.hidden = true; });
     select.form.addEventListener('reset', () => {
         revision++;
@@ -40,7 +47,7 @@
     form.querySelector('[data-item-supplier-cancel]').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => {
         revision++;
-        feedback.hidden = true;
+        feedback.hidden = !contextChanged;
     });
 
     form.addEventListener('submit', async event => {
@@ -56,7 +63,7 @@
             if (name && token?.content) data.set(name, token.content);
             const response = await fetch(form.action, {
                 method: 'POST', credentials: 'same-origin',
-                headers: {'X-Requested-With': 'XMLHttpRequest'}, body: data,
+                headers: {...window.StudioHeaders, 'X-Requested-With': 'XMLHttpRequest'}, body: data,
             });
             const result = await response.json();
             if (typeof result?.csrf_token === 'string') {
@@ -67,13 +74,20 @@
             }
             // A late response must not change a discarded or reopened item draft.
             if (!dialog.open || submitted !== revision) return;
-            if (!response.ok || !result?.success || !result.supplier) {
-                throw Error(typeof result?.message === 'string' ? result.message : form.dataset.failed);
+            if (response.status === 403 && result?.error?.code === 'tenant_context_changed') {
+                contextChanged = true;
+                return showError(form.dataset.contextChanged);
+            }
+            if (!response.ok || result?.success !== true || !result.supplier) {
+                if (response.status >= 500 || result?.success !== false || typeof result.message !== 'string') {
+                    return showError(form.dataset.uncertain);
+                }
+                return showError(result.message || form.dataset.uncertain);
             }
             const {id: rawId, name: label} = result.supplier;
             const id = typeof rawId === 'string' && /^[1-9]\d*$/.test(rawId) ? Number(rawId) : rawId;
             if (!Number.isSafeInteger(id) || id <= 0 || typeof label !== 'string' || !label.trim()) {
-                throw Error(form.dataset.failed);
+                return showError(form.dataset.uncertain);
             }
             const value = String(id);
             if (!Array.from(select.options).some(option => option.value === value)) {
@@ -85,13 +99,11 @@
             notice.hidden = false;
             form.reset();
             dialog.close();
-        } catch (error) {
+        } catch {
             if (!dialog.open || submitted !== revision) return;
-            feedback.textContent = error.message || form.dataset.failed;
-            feedback.classList.add('is-error');
-            feedback.hidden = false;
+            showError(form.dataset.uncertain);
         } finally {
-            button.disabled = false;
+            button.disabled = contextChanged;
         }
     });
 })();

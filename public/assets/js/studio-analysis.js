@@ -14,6 +14,12 @@
     const chosen = target?.dataset.analysisTarget || 'cash';
     const panel = panels.find(item => item.dataset.analysisPanel === chosen);
     for (const item of panels) item.hidden = item !== panel;
+    const period = workspace.querySelector('.analysis-period');
+    if (period) {
+      const action = new URL(period.action);
+      action.hash = target?.hash || '';
+      period.action = action.href;
+    }
     for (const tab of tabs) {
       if (tab.dataset.analysisTarget === chosen) tab.setAttribute('aria-current', 'true');
       else tab.removeAttribute('aria-current');
@@ -21,8 +27,9 @@
 
     if (moveFocus && panel) {
       const destination = document.getElementById(location.hash.slice(1)) || panel;
-      destination.tabIndex = -1;
-      destination.focus({ preventScroll: true });
+      const heading = destination.querySelector('h2') || destination;
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
       destination.scrollIntoView();
     }
   }
@@ -42,6 +49,15 @@
     });
   }
   selectPanel();
+  // The browser can move focus back to the fragment after deferred scripts run.
+  const entry = location.hash;
+  if (entry) {
+    const focusEntry = () => requestAnimationFrame(() => {
+      if (location.hash === entry && document.activeElement === document.body) selectPanel(true);
+    });
+    if (document.readyState === 'complete') focusEntry();
+    else window.addEventListener('load', focusEntry, { once: true });
+  }
   workspace.querySelector('[data-analysis-print]')?.addEventListener('click', () => print());
   workspace.addEventListener('click', event => {
     const row = event.target.closest('tr[data-href]');

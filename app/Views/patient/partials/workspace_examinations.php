@@ -4,6 +4,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 } elseif (!is_callable($v4Can ?? null)) {
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
+$canOpenExam = $v4Can('examinations', 'view');
 ?>
 <div id="examinations-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'examinations' ? '' : ' hidden' ?>">
                             <?= view('patient/partials/history_navigation', ['history_page' => $workspaceHistoryPages['examinations'] ?? null, 'history_navigation' => $historyNavigation['examinations'] ?? null]) ?>
@@ -35,17 +36,11 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                         <?php foreach ($examinations as $examination): ?>
                                             <?php
                                             $examStatusKey = strtolower((string) ($examination['status'] ?? ''));
-                                            $examStatusLabel = match ($examStatusKey) {
-                                                'completed' => lang('UI.patientTreatmentStatusCompleted'),
-                                                'in_progress' => lang('UI.patientTreatmentStatusInProgress'),
-                                                'pending' => lang('UI.patientStatusPending'),
-                                                'active' => lang('UI.patientStatusActive'),
-                                                'cancelled' => lang('UI.patientStatusInactive'),
-                                                default => $examStatusKey !== '' ? ucfirst(str_replace('_', ' ', $examStatusKey)) : lang('UI.patientUnknown'),
-                                            };
-                                            $examStatusClass = $examStatusKey === 'completed' ? 'patient-exam-status-complete' : 'patient-exam-status-open';
-                                            $examTypeRaw = trim((string) ($examination['examination_type'] ?? ''));
-                                            $examTypeLabel = $examTypeRaw !== '' ? ucfirst(str_replace('_', ' ', $examTypeRaw)) : lang('UI.patientGeneral');
+                                            $examStatusLabel = \App\Services\PatientWorkspaceTimelinePresenter::displayStatus([
+                                                'type' => 'examination', 'status' => $examStatusKey,
+                                                'status_label' => $examStatusKey === 'active' ? lang('UI.patientStatusActive') : ($examStatusKey ?: lang('UI.patientUnknown')),
+                                            ]);
+                                            $examTypeLabel = \App\Services\PatientWorkspaceTimelinePresenter::examType((string) ($examination['examination_type'] ?? ''));
                                             $examComplaint = trim((string) ($examination['chief_complaint'] ?? ''));
                                             $examComplaintPreview = $examComplaint !== ''
                                                 ? (function_exists('mb_strimwidth') ? mb_strimwidth($examComplaint, 0, 130, '...') : (strlen($examComplaint) > 127 ? substr($examComplaint, 0, 127) . '...' : $examComplaint))
@@ -54,7 +49,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                                             $examDateIso = !empty($examination['examination_date']) ? substr((string) $examination['examination_date'], 0, 10) : '';
                                             $examUrl = workflow_context_url('examination/' . $examination['id'], $historyNavigation['examinations']['return'] ?? $patientContextReturnTo);
                                             ?>
-                                            <tr class="patient-record-row" data-href="<?= esc($examUrl) ?>" data-date="<?= esc($examDateIso,'attr') ?>"><td><?= esc(formatDate($examination['examination_date'])) ?></td><td><strong><?= esc($examTypeLabel) ?></strong><small><?= esc(lang('UI.patientExam')) ?></small></td><td><span class="patient-record-status"><?= esc($examStatusLabel) ?></span></td><td><?= esc($examComplaintPreview) ?></td><td><?= esc($examDoctorName) ?></td><td><a class="patient-table-action" href="<?= esc($examUrl) ?>"><?= esc(lang('UI.patientView')) ?></a></td></tr>
+                                            <tr class="patient-record-row" <?php if ($canOpenExam): ?>data-href="<?= esc($examUrl) ?>"<?php endif ?> data-date="<?= esc($examDateIso,'attr') ?>"><td><?= esc(formatDate($examination['examination_date'])) ?></td><td><strong><?= esc($examTypeLabel) ?></strong></td><td><span class="patient-record-status"><?= esc($examStatusLabel) ?></span></td><td><?= esc($examComplaintPreview) ?></td><td><?= esc($examDoctorName) ?></td><td><?php if ($canOpenExam): ?><a class="patient-table-action" href="<?= esc($examUrl) ?>"><?= esc(lang('UI.patientView')) ?></a><?php endif ?></td></tr>
                                         <?php endforeach; ?>
 </tbody></table>
                                     <div class="patient-filter-empty hidden">

@@ -48,6 +48,7 @@ namespace App\Models {
         private array $where = [];
         private array $likes = [];
         private bool $group = false;
+        private array $order = [];
 
         public function select($fields): self
         {
@@ -61,7 +62,7 @@ namespace App\Models {
         }
         public function orderBy($field, $direction): self
         {
-            check([$field, $direction] === ['control_plane_audits.created_at', 'DESC'], 'order');
+            $this->order[] = [$field, $direction];
             return $this;
         }
         public function where($field, $value): self { $this->where[$field] = $value; return $this; }
@@ -77,6 +78,7 @@ namespace App\Models {
         public function get(): self { return $this; }
         public function getResultArray(): array
         {
+            check($this->order === [['control_plane_audits.created_at', 'DESC'], ['control_plane_audits.id', 'DESC']], 'stable audit order');
             check(!$this->group, 'closed search');
             $base = [
                 'created_at'=>'2026-01-02 03:04:05', 'actor_user_id'=>9, 'first_name'=>'Test',
@@ -122,6 +124,9 @@ namespace {
     const APPPATH = __DIR__ . '/../../app/';
     const AGENT = "Synthetic, تجربة " . '\"note"' . "\nsecond line";
     require APPPATH . 'Controllers/ControlPlane.php';
+    require APPPATH . 'Libraries/StudioContext.php';
+    require APPPATH . 'Services/ControlPlaneSubscriptionService.php';
+    require APPPATH . 'Services/PlatformClinicPreview.php';
     require APPPATH . 'Controllers/ControlPlane/Entry.php';
     require APPPATH . 'Filters/ControlPlaneFilter.php';
     require APPPATH . 'Controllers/ControlPlane/ActivityLog.php';
@@ -136,6 +141,8 @@ namespace {
     final class Exchange implements CodeIgniter\HTTP\RequestInterface
     {
         public array $headers = [];
+        public array $post = [];
+        public function getPost($key) { return $this->post[$key] ?? null; }
         public string $body = '';
         public string $location = '';
         public array $audit = [];
@@ -188,6 +195,7 @@ namespace {
         $controller->request = $controller->response = $request;
         return $controller->export();
     }
+    require APPPATH . 'Libraries/ActivityPresentation.php';
     $labels = [];
     foreach (['ActivityLog', 'Studio', 'UI'] as $file) {
         $labels[$file] = require APPPATH . "Language/$locale/$file.php";
@@ -195,11 +203,13 @@ namespace {
     function lang($key): string
     {
         [$file, $name] = explode('.', $key);
-        return $GLOBALS['labels'][$file][$name];
+        return $GLOBALS['labels'][$file][$name] ?? $key;
     }
     function base_url($path = ''): string { return 'https://fixture.invalid/' . $path; }
     function esc($text): string { return htmlspecialchars($text); }
-    function session(): Exchange { return service('session'); }
+    function session(?string $key = null): mixed {
+        return $key === null ? service('session') : service('session')->get($key);
+    }
     function csrf_field(): string { return '<input type="hidden" name="fixture">'; }
     function view($name, $data): string {
         check($name === 'control_plane/entry', 'entry view');
@@ -223,12 +233,17 @@ namespace {
             && str_contains($page, csrf_field()) && str_contains($page, lang('Studio.platformEnter')),
             'usable entry without dashboard loop');
         check($request->mode === $mode && !$request->rotated && $request->tenant, 'GET preserves context');
-        check((new App\Controllers\ControlPlane())->enter()->location === '/controlplane/dashboard'
+        $switch = new App\Controllers\ControlPlane();
+        $switch->request = $request;
+        check(preg_match('/name="rendered_context" value="([a-f0-9]{64})"/', $page, $marker) === 1, 'entry context');
+        $request->post = ['rendered_context' => $marker[1]];
+        check($switch->enter()->location === '/controlplane/dashboard'
             && $request->mode === true && $request->rotated && !$request->tenant
             && $request->audit === ['surface_get', 'global_enter'], 'explicit entry');
         check(gate($request) === null && $entry->index()->location === '/controlplane/dashboard', 'valid global mode');
         $request->rotated = false;
-        check((new App\Controllers\ControlPlane())->exit()->location === '/clinic/select'
+        $request->post = ['rendered_context' => App\Libraries\StudioContext::marker()];
+        check($switch->exit()->location === '/clinic/select'
             && $request->mode === false && $request->rotated
             && end($request->audit) === 'global_exit', 'exit retires prior session');
     }

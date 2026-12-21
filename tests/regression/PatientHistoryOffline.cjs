@@ -59,7 +59,8 @@ function sourceChecks(locale) {
         assert(!panel(expired).includes('rare موعد'));
         if (tab === 'timeline') {
             const fallback = origin+'/examination/4';
-            assert.equal(link(render(record, locale, 'restricted'), backLink).href, fallback);
+            // A restricted user cannot use a former patient or exam link as their recovery route.
+            assert.equal(link(render(record, locale, 'restricted'), backLink).href, origin+'/profile');
             for (const value of ['patient/102?tab=timeline','//foreign.invalid/','patient/101?tab=timeline&return_to=users']) {
                 record.searchParams.set('return_to', value);
                 assert.equal(link(render(record, locale, role), backLink).href, fallback);

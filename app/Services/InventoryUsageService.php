@@ -29,7 +29,7 @@ class InventoryUsageService
             $date = $payload['usage_date'] ?? null;
             $parsed = is_string($date) ? \DateTimeImmutable::createFromFormat('!Y-m-d', $date) : false;
             if (!$parsed || $parsed->format('Y-m-d') !== $date || $date < '1000-01-01') {
-                throw new \DomainException('Usage date must be a valid accounting date.');
+                throw new \DomainException(lang('Inventory.checkUsage'));
             }
             $notes = trim((string) ($payload['notes'] ?? ''));
             $treatmentId = ($payload['treatment_id'] ?? null) !== null && ($payload['treatment_id'] ?? '') !== ''
@@ -44,18 +44,18 @@ class InventoryUsageService
                     // Clinic is locked before discovery; then lock canonical parents before treatment.
                     $treatment = $this->db->table('treatments')->where('clinic_id',$clinicId)->where('id',$treatmentId)->where('deleted_at', null)->get()->getRowArray();
                     if (!$treatment) {
-                        throw new \DomainException('Treatment not found in this clinic.');
+                        throw new \DomainException(lang('Inventory.usageTreatmentChanged'));
                     }
                     $patientId = InventoryStockService::integer($treatment['patient_id']);
                     $examId = $treatment['examination_id'] !== null ? InventoryStockService::integer($treatment['examination_id']) : null;
                     ClinicalWriteTransaction::lockParents($this->db, $clinicId, $patientId, $examId);
                     $query = $this->db->query('SELECT id, patient_id, examination_id, treatment_id FROM '.$this->db->escapeIdentifiers($this->db->prefixTable('treatments')).' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT',[$clinicId,$treatmentId]);
                     if ($query === false) {
-                        throw new \DomainException('Treatment is busy. Refresh and retry.');
+                        throw new \DomainException(lang('Inventory.usageTreatmentRetry'));
                     }
                     $locked = $query->getRowArray();
                     if (!$locked || (int)$locked['patient_id'] !== $patientId || ((int)($locked['examination_id']??0)) !== (int)($examId??0)) {
-                        throw new \DomainException('Treatment changed. Refresh and retry.');
+                        throw new \DomainException(lang('Inventory.usageTreatmentRetry'));
                     }
                     $treatmentLabel = (string) ($locked['treatment_id'] ?: '#'.$treatmentId);
                     $patient = $this->db->table('patients')->select('first_name,last_name')->where('clinic_id',$clinicId)->where('id',$patientId)->get()->getRowArray();
@@ -68,16 +68,16 @@ class InventoryUsageService
                 foreach ($items as $id=>$quantity) {
                     $row = $stock->lockRow($clinicId,$id);
                     if ((int)$row['quantity'] < $quantity) {
-                        throw new \DomainException('Insufficient stock for '. $row['item_name'].'.');
+                        throw new \DomainException(lang('Inventory.usageShortage', [$row['item_name']]));
                     }
                     $cost = $row['unit_price'] ?? null;
                     if (!is_numeric($cost) || !is_finite((float)$cost) || (float)$cost < 0 || (float)$cost > 99999999.99) {
-                        throw new \DomainException('Inventory unit cost is invalid; correct the item before recording usage.');
+                        throw new \DomainException(lang('Inventory.usagePriceInvalid'));
                     }
                     $rows[$id] = $row;
                     $lineCost = round((float)$cost*$quantity,2);
                     if (!is_finite($lineCost) || $lineCost > 99999999.99 || round($totalCost+$lineCost, 2) > 99999999.99) {
-                        throw new \DomainException('Inventory usage cost exceeds the supported accounting range.');
+                        throw new \DomainException(lang('Inventory.usageCostLimit'));
                     }
                     $usageData[] = ['item_id'=>$id,'item_name'=>(string)$row['item_name'],'quantity_used'=>$quantity,'unit_cost'=>(float)$row['unit_price'],'total_cost'=>$lineCost];
                     $totalCost += $lineCost;
@@ -118,25 +118,29 @@ class InventoryUsageService
             log_message('error', 'Inventory usage failed: event=INVENTORY_USAGE_FAILED exception={exception}', [
                 'exception' => get_class($e),
             ]);
-            return ['success' => false, 'message' => InventoryStockService::failureMessage($e)];
+            return [
+                'success' => false,
+                'unconfirmed' => $e instanceof PatientWriteUnconfirmed,
+                'message' => InventoryStockService::failureMessage($e),
+            ];
         }
     }
 
     private function normalizeItems($items): array
     {
         if (!is_array($items) || $items === []) {
-            throw new \DomainException('Please select at least one inventory item.');
+            throw new \DomainException(lang('Inventory.pleaseSelectAtLeastOneItem'));
         }
         $normalized = [];
         foreach ($items as $item) {
             if (!is_array($item)) {
-                throw new \DomainException('Invalid inventory item.');
+                throw new \DomainException(lang('Inventory.checkUsage'));
             }
             $id = InventoryStockService::integer($item['item_id']??null);
             $quantity = InventoryStockService::integer($item['quantity']??null);
             $sum = ($normalized[$id]??0)+$quantity;
             if ($sum > 2147483647) {
-                throw new \DomainException('Inventory quantity exceeds the supported range.');
+                throw new \DomainException(lang('Inventory.usageQuantityHint'));
             }
             $normalized[$id] = $sum;
         }

@@ -5,38 +5,35 @@
                 <div class="finance-inline-modal-header">
                     <div>
                         <span class="finance-inline-modal-kicker">
-
                             <span><?= esc($ui['paymentKicker']) ?></span>
                         </span>
                         <h4 id="paymentModalTitle" ><?= esc($ui['recordPayment']) ?></h4>
-                        <p id="paymentModalDescription"><?= esc(lang('Studio.financePaymentHelp')) ?></p>
+                        <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?></p>
                     </div>
                     <button type="button"  data-finance-close="paymentModal">
                         <?= esc(lang('Studio.close')) ?>
                     </button>
                 </div>
-                <form id="invoicePaymentForm" class="finance-inline-modal-form">
+                <form id="invoicePaymentForm" class="finance-inline-modal-form" data-invoice-record="<?= (int) $finance['id'] ?>" data-booking-currency="<?= esc($baseCurrency, 'attr') ?>">
                     <?= csrf_field() ?>
                     <?php if (isset($salaryGroup)): ?>
                         <input type="hidden" name="salary_group" value="<?= esc($salaryGroup, 'attr') ?>">
                     <?php endif; ?>
 <div class="finance-task-body"><?php $financeTaskKind='payment';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
-<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']),'attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
                             <label for="paymentModalField1" >
-
-                                <span><?= esc($ui['amountRequired']) ?></span>
+                                <span><?= esc($isInvoice ? lang('Finance.paymentReceivedAmount') : $ui['amountRequired']) ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField1" type="number" name="<?= $supportsPaymentExchangeFields ? 'amount_original' : 'amount' ?>" step="0.01" min="0.01"
+                                <input id="paymentModalField1" type="number" inputmode="decimal" dir="ltr" data-receipt-amount name="<?= $supportsPaymentExchangeFields ? 'amount_original' : 'amount' ?>" step="0.01" min="0.01"
                                        class="finance-show-input"
                                        placeholder="0.00" required>
                             </div>
                         </div>
                         <div class="fr-field">
                             <label for="paymentModalField2" >
-
                                 <span><?= lang('Finance.currency') ?></span>
                             </label>
                             <div >
@@ -45,26 +42,21 @@
                                         <option value="<?= esc($currencyOption) ?>" <?= $currencyOption === $baseCurrency ? 'selected' : '' ?>><?= esc($currencyOption) ?></option>
                                     <?php endforeach; ?>
                                 </select>
-                                <div >
-
-                                </div>
                             </div>
                         </div>
                     </div>
                     <div class="finance-inline-modal-grid finance-inline-modal-grid-3" data-settlement-fx>
                         <div class="fr-field">
                             <label for="paymentModalField3" >
-
                                 <span><?= lang('Finance.exchangeRate') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField3" type="number" name="exchange_rate" data-settlement-rate step="0.01" min="0.01" value="1.00"
+                                <input id="paymentModalField3" type="number" inputmode="decimal" dir="ltr" name="exchange_rate" data-settlement-rate step="0.01" min="0.01" value="1.00"
                                        class="finance-show-input">
                             </div>
                         </div>
                         <div class="fr-field">
                             <label for="paymentModalBaseAmount">
-
                                 <span><?= lang('Finance.amountBase') ?> (<?= esc($baseCurrency) ?>)</span>
                             </label>
                             <div >
@@ -77,7 +69,6 @@
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
                             <label for="paymentModalField4" >
-
                                 <span><?= esc($ui['methodRequired']) ?></span>
                             </label>
                             <div >
@@ -108,7 +99,6 @@
                         <?php if ($isExpense): ?>
                         <div class="hidden fr-field" id="settlementLiquidityAccountField">
                             <label for="settlementLiquidityAccount" >
-
                                 <span><?= lang('Finance.paidFromAccount') ?></span>
                             </label>
                             <div >
@@ -117,40 +107,41 @@
                                         <option value="<?= esc($key) ?>"><?= esc($label) ?></option>
                                     <?php endforeach; ?>
                                 </select>
-                                <div >
-
-                                </div>
                             </div>
                             <p ><?= lang('Finance.paidFromAccountHelp') ?></p>
                         </div>
                         <?php endif; ?>
                         <div class="fr-field">
                             <label for="paymentModalField6" >
-
                                 <span><?= lang('Finance.dateRequired') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= date('Y-m-d') ?>"
+                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= esc($clinic_today ?? date('Y-m-d'), 'attr') ?>"
                                        class="finance-show-input">
                             </div>
                         </div>
                     </div>
                     <div class="fr-field">
                         <label for="paymentModalField7" >
-
                             <span><?= lang('Finance.notes') ?></span>
                         </label>
                         <div >
                             <textarea id="paymentModalField7" name="notes" rows="2"
-
                                       placeholder="<?= esc($ui['optionalNote']) ?>"></textarea>
                         </div>
                     </div>
-                    </div><div class="finance-inline-modal-actions">
+                    </div>
+                    <?php if ($isInvoice): ?>
+                        <div class="receipt-preview" role="status" aria-atomic="true" hidden data-receipt-preview>
+                            <span><?= esc(lang('Finance.previewDue')) ?><small><?= esc(lang('Finance.previewNotSaved')) ?></small></span>
+                            <bdi dir="ltr"></bdi>
+                        </div>
+                    <?php endif ?>
+                    <div class="finance-inline-modal-actions">
                         <button type="button" data-finance-close="paymentModal" >
                             <span><?= esc(lang('Finance.cancel')) ?></span>
                         </button>
-                        <button type="submit" class="button secondary">
+                        <button type="submit" class="button primary">
                             <?= esc($ui['savePayment']) ?>
                         </button>
                     </div>

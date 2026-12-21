@@ -182,6 +182,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
         $this->db->table('role_permissions')->insert(['role_id' => $this->role, 'permission_id' => $grant, 'granted' => 1]);
         $email = $this->prefix . '@example.test';
         $intake = $this->postAjax('/patient/store', [
+            'rendered_context' => \App\Libraries\StudioContext::marker(),
             'first_name' => 'Synthetic', 'last_name' => 'Intake', 'email' => $email,
             'phone' => '0598123456', 'date_of_birth' => '1988-10-20', 'gender' => 'female',
         ]);
@@ -414,7 +415,7 @@ final class Issue29PostCommitAndSlotAdviceTest extends PhaseBFixture
             // 2. Web AJAX notes-only update with post-commit read fault
             Services::resetSingle('validation');
             $faultDb->failPostCommitRead = true;
-            $this->attachWebRequest($webController, 'appointment/' . $webId . '/update', [
+            $this->attachWebRequest($webController, 'appointment/' . $webId . '/update', $this->reviewedForm("appointment/$webId") + [
                 'patient_id' => (string) $this->patient,
                 'appointment_date' => '2030-01-06',
                 'appointment_time' => '09:00',

@@ -187,7 +187,7 @@ class WhatsAppDriver
         $recipientAddress = trim((string) ($notification['recipient_address'] ?? ''));
 
         if ($recipientType === 'external') {
-            $normalized = $this->normalizeWhatsAppAddress($recipientAddress);
+            $normalized = self::normalizeWhatsAppAddress($recipientAddress);
             if ($normalized === null) {
                 return [
                     'ok' => false,
@@ -208,64 +208,7 @@ class WhatsAppDriver
         }
 
         if ($recipientType === 'patient' && $recipientId > 0) {
-            $row = $this->patientWhatsAppModel
-                ->where('clinic_id', $clinicId)
-                ->where('patient_id', $recipientId)
-                ->first();
-
-            if (!$row) {
-                return [
-                    'ok' => false,
-                    'notification_status' => 'blocked',
-                    'failure_reason' => 'PATIENT_WHATSAPP_NOT_CONFIGURED',
-                    'attempt_status' => 'failed_permanent',
-                    'error_code' => 'WA_PATIENT_NOT_CONFIGURED',
-                    'error_message' => 'No patient_whatsapp record found for recipient.',
-                ];
-            }
-
-            $waNumber = trim((string) ($row['wa_number'] ?? ''));
-            $bsuid = trim((string) ($row['bsuid'] ?? ''));
-
-            if ($waNumber !== '') {
-                $normalized = $this->normalizeWhatsAppAddress($waNumber);
-                if ($normalized !== null) {
-                    return [
-                        'ok' => true,
-                        'wa_number' => $normalized['wa_number'],
-                        'bsuid' => $bsuid !== '' ? $bsuid : ($normalized['bsuid'] ?? null),
-                        'parent_bsuid' => trim((string) ($row['parent_bsuid'] ?? '')) ?: null,
-                    ];
-                }
-            }
-
-            if ($bsuid !== '') {
-                return [
-                    'ok' => true,
-                    'wa_number' => $waNumber !== '' ? $waNumber : null,
-                    'bsuid' => $bsuid,
-                    'parent_bsuid' => trim((string) ($row['parent_bsuid'] ?? '')) ?: null,
-                ];
-            }
-
-            $parentBsuid = trim((string) ($row['parent_bsuid'] ?? ''));
-            if ($parentBsuid !== '') {
-                return [
-                    'ok' => true,
-                    'wa_number' => $waNumber !== '' ? $waNumber : null,
-                    'bsuid' => null,
-                    'parent_bsuid' => $parentBsuid,
-                ];
-            }
-
-            return [
-                'ok' => false,
-                'notification_status' => 'blocked',
-                'failure_reason' => 'PATIENT_WHATSAPP_IDENTITY_MISSING',
-                'attempt_status' => 'failed_permanent',
-                'error_code' => 'WA_PATIENT_IDENTITY_MISSING',
-                'error_message' => 'patient_whatsapp exists but has no wa_number or bsuid.',
-            ];
+            return self::patientRecipient($this->patientWhatsAppModel->findByPatient($clinicId, $recipientId));
         }
 
         // User recipient support can be added once a user_whatsapp registry exists.
@@ -279,7 +222,65 @@ class WhatsAppDriver
         ];
     }
 
-    private function normalizeWhatsAppAddress(string $value): ?array
+    /** Resolve the same destination at dispatch and again under the admission lock. */
+    public static function patientRecipient(?array $row): array
+    {
+        if (!$row) {
+            return [
+                'ok' => false,
+                'notification_status' => 'blocked',
+                'failure_reason' => 'PATIENT_WHATSAPP_NOT_CONFIGURED',
+                'attempt_status' => 'failed_permanent',
+                'error_code' => 'WA_PATIENT_NOT_CONFIGURED',
+                'error_message' => 'No patient_whatsapp record found for recipient.',
+            ];
+        }
+
+        $waNumber = trim((string) ($row['wa_number'] ?? ''));
+        $bsuid = trim((string) ($row['bsuid'] ?? ''));
+
+        if ($waNumber !== '') {
+            $normalized = self::normalizeWhatsAppAddress($waNumber);
+            if ($normalized !== null) {
+                return [
+                    'ok' => true,
+                    'wa_number' => $normalized['wa_number'],
+                    'bsuid' => $bsuid !== '' ? $bsuid : ($normalized['bsuid'] ?? null),
+                    'parent_bsuid' => trim((string) ($row['parent_bsuid'] ?? '')) ?: null,
+                ];
+            }
+        }
+
+        if ($bsuid !== '') {
+            return [
+                'ok' => true,
+                'wa_number' => $waNumber !== '' ? $waNumber : null,
+                'bsuid' => $bsuid,
+                'parent_bsuid' => trim((string) ($row['parent_bsuid'] ?? '')) ?: null,
+            ];
+        }
+
+        $parentBsuid = trim((string) ($row['parent_bsuid'] ?? ''));
+        if ($parentBsuid !== '') {
+            return [
+                'ok' => true,
+                'wa_number' => $waNumber !== '' ? $waNumber : null,
+                'bsuid' => null,
+                'parent_bsuid' => $parentBsuid,
+            ];
+        }
+
+        return [
+            'ok' => false,
+            'notification_status' => 'blocked',
+            'failure_reason' => 'PATIENT_WHATSAPP_IDENTITY_MISSING',
+            'attempt_status' => 'failed_permanent',
+            'error_code' => 'WA_PATIENT_IDENTITY_MISSING',
+            'error_message' => 'patient_whatsapp exists but has no wa_number or bsuid.',
+        ];
+    }
+
+    private static function normalizeWhatsAppAddress(string $value): ?array
     {
         $value = trim($value);
         if ($value === '') {

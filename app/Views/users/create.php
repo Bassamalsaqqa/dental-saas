@@ -7,9 +7,10 @@
 <?= $this->section('content') ?>
 <script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
-<?php $userEditing=false; $doctorOnly=$doctorOnly??$fromHours;
+<?php $doctorOnly = $doctorOnly ?? $fromHours;
+$canViewUsers = has_permission('users','view');
 $back = !empty($resumeBooking) ? base_url('appointment/create?resume_booking=' . $resumeBooking)
-    : ($fromHours ? base_url('settings?tab=hours') : workflow_back('users',$return_to??null)); ?>
+    : ($fromHours ? base_url('settings?tab=hours') : ($canViewUsers ? workflow_back('users', $return_to ?? null) : base_url('profile'))); ?>
 <header class="page-title-row">
 <div>
 <h1>
@@ -17,7 +18,7 @@ $back = !empty($resumeBooking) ? base_url('appointment/create?resume_booking=' .
 </h1>
 </div>
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
-<?= esc(lang(!empty($resumeBooking) ? 'DoctorScheduleSettings.backToBooking' : ($fromHours ? 'DoctorScheduleSettings.pageTitle' : 'UserRole.backToUsers'))) ?>
+<?= esc(lang(!empty($resumeBooking) ? 'DoctorScheduleSettings.backToBooking' : ($fromHours ? 'DoctorScheduleSettings.pageTitle' : ($canViewUsers ? 'UserRole.backToUsers' : 'Studio.back')))) ?>
 </a>
 </header>
 <?php
@@ -27,7 +28,7 @@ if (!$doctorOnly && session('validation') instanceof \CodeIgniter\Validation\Val
     $managementErrors = array_merge($managementErrors, session('validation')->getErrors());
 }
 if ($managementError || $managementErrors): ?>
-<section class="form-notice form-notice--error" role="alert">
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
 <h2>
 <?= esc(lang('Studio.checkFields')) ?>
 </h2>
@@ -51,8 +52,9 @@ if ($managementError || $managementErrors): ?>
 <?php if ($doctorOnly && !$roles): ?>
 <p class="form-notice" role="status"><?= esc(lang('DoctorScheduleSettings.noDoctorRole')) ?></p>
 <?php else: ?>
-<form action="<?= base_url($userEditing?'users/'.(int)$user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $doctorOnly?'':'data-user-create-form' ?>>
+<form action="<?= base_url('users/store') ?>" method="post" class="studio-form" <?= $doctorOnly ? 'data-doctor-create' : 'data-user-create-form' ?>>
 <?= csrf_field() ?>
+<?= view('components/studio_context') ?>
 <?php if ($fromHours): ?>
 <input type="hidden" name="from" value="hours">
 <?php if (!empty($resumeBooking)): ?>
@@ -63,13 +65,14 @@ if ($managementError || $managementErrors): ?>
 <?php elseif(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'doctorRetry'=>$doctorRetry??[],'userEditing'=>$userEditing,'editedUser'=>$userEditing?$user:null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'doctorRetry'=>$doctorRetry??[],'userEditing'=>false,'editedUser'=>null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>
 </a>
 <button type="submit" class="button primary">
-<?= esc(lang($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createUser')) ?>
+<?= esc(lang(!empty($resumeBooking) ? 'DoctorScheduleSettings.doctorAndReturn'
+    : ($doctorOnly ? 'DoctorScheduleSettings.addDoctor' : 'UserRole.createUser'))) ?>
 </button>
 </footer>
 </form>

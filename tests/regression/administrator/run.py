@@ -48,7 +48,7 @@ def workspace_timings(env, render, language):
 def workspace(work, env):
     import collect
     pages = {
-        'dashboard': ('Clinic work', 'عمل العيادة'),
+        'dashboard': ('Clinic day', 'يوم العيادة'),
         'appointments': ('Your appointment desk', 'مواعيد العيادة'),
         'appointments?view=all&status=recent_missed': ('Your appointment desk', 'مواعيد العيادة'),
         'patients': ('Patient Registry', 'سجل المرضى'),
@@ -56,7 +56,7 @@ def workspace(work, env):
         'treatments': ('Treatment Management', 'إدارة العلاجات'),
         'prescriptions': ('Prescription Management', 'إدارة الوصفات'),
         'finance': ('Money &amp; billing', 'المالية والفواتير'),
-        'finance/transfers': ('Money Moves', 'حركة الأموال'),
+        'finance/transfers': ('Account transfers', 'تحويل بين الحسابات'),
         'finance/statements': ('Account statements', 'كشوف الحسابات'),
         'finance/create': ('Create Transaction', 'إنشاء المعاملة'),
         'finance/expenses/create': ('Record bill', 'تسجيل فاتورة'),
@@ -77,11 +77,11 @@ def workspace(work, env):
         'roles/create': ('Create New Role', 'إنشاء دور جديد'),
         'notifications/ledger': ('Message delivery', 'سجل تسليم الرسائل'),
         'activity-log': ('Activity Log', 'سجل النشاط'),
-        'profile': ('Profile Management', 'إدارة الملف الشخصي'),
-        'settings': ('Settings', 'الإعدادات'),
-        'settings?tab=communications&subtab=whatsapp': ('Settings', 'الإعدادات'),
-        'settings?tab=hours': ('Settings', 'الإعدادات'),
-        'settings/channels': ('Settings', 'الإعدادات'),
+        'profile': ('My profile', 'ملفي الشخصي'),
+        'settings': ('Clinic Profile', 'ملف العيادة'),
+        'settings?tab=communications&subtab=whatsapp': ('WhatsApp', 'واتساب'),
+        'settings?tab=hours': ('Clinic hours &amp; booking', 'ساعات العيادة والحجز'),
+        'settings/channels': ('Delivery status', 'حالة الإرسال'),
         'patient/create': ('Register New Patient', 'تسجيل مريض جديد'),
         'appointment/create': ('New Appointment', 'موعد جديد'),
         'appointment/calendar': ('Appointment Calendar', 'تقويم المواعيد'),
@@ -104,7 +104,7 @@ def workspace(work, env):
         assert env.get('WORKSPACE_EDITOR') == '1'
         from urllib.parse import urlencode
         for kind, extra in [('patients', {}), ('examinations', {'examination_type':'initial'}),
-                            ('appointments', {'appointment_status':'cancelled'}), ('treatments', {'treatment_status':'planned'})]:
+                            ('appointments', {'appointment_status':'cancelled'}), ('treatments', {'treatment_status':'active'})]:
             filters = dict(report_type=kind, patient_id=client.fixture['focus'], date_mode='custom',
                            custom_from='2026-12-01', custom_to='2026-12-14', **extra)
             target = 'reports?' + urlencode(filters)
@@ -168,8 +168,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -222,38 +222,241 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', here/'InventoryBenchmark.php']
+    elif sys.argv[1:] == ['--platform']:
+        cases = ('testRestoreUtcWindowWithCompetingRows', 'testDirectoryLabelUsesCanonicalPlatformAuthority',
+                 'testPlatformProjectionPreservesDurationRules', 'testPlanRenamePreservesLegacyFlagsAndStaleEditorCannotWrite',
+                 'testPlanRetriesIsolateTheDialogPageAndEditorAcrossTabsAndLanguages',
+                 'testIndependentPlanCreatesReturnOnlyTheirOwnSavedRecord',
+                 'testSubscriptionInvoiceReceipts', 'testSubscriptionInvoiceTabIsolation', 'testSubscriptionInvoiceLimitsAndEvidence',
+                 'testSubscriptionInvoiceAtomicFailures', 'testSubscriptionInvoiceNumberingAndRetries',
+                 'testSubscriptionInvoiceRaces', 'testPlanRequestRoutesInBothLocales',
+                 'testPlanRequestDecisionsContendOnSameRowInBothDirections',
+                 'testPlanRequestAuditFailureAndLostCommitAcknowledgement',
+                 'testDirectStartRequiresReviewedSubscriptionSet',
+                 'testDirectStartFromEmptyClinicRejectsStaleAndForeignReviews',
+                 'testPlanRequestLockedAuthorityAndCompetingStart',
+                 'testClinicStatusRejectsStaleReviewWithoutChangingClinicSubscriptionOrAudit',
+                 'testLockedBoundaryClinicMutationsRollbackAndUncertainty',
+                 'testLockedBoundaryHistoryAndIdentity',
+                 'testLockedBoundaryRejectsReplacementWithIdenticalTokens',
+                 'testPlatformAccountReviewAcrossTabs with data set #[01]',
+                 'testPlatformAccountWithoutLogin with data set #[01]',
+                 'testPlatformAccountProspectiveAuthority with data set #[01]',
+                 'testActualRegisteredLoginAndClinicSelectRoutesToDashboard',
+                 'testActualRegisteredControlPlaneImpersonationRouteToDashboard',
+                 'testDirectoryPagesMatchStableFullSortAndReviewTargets',
+                 'testPlatformDirectoryAccountReview', 'testPlatformStatusAuditFailure',
+                 'testCreationCommitsCompleteOnboardingWithoutTenantContext',
+                 'testRequiredModelFailuresRollBackAllWrites',
+                 'testFailedDatabaseStatementCannotCommitEarlierWrites',
+                 'testNestedCallRejectsWithoutCommittingCallerWork',
+                 'testEmailCheckUsesAuthorizedControlPlaneRoute',
+                 'testUnauthenticatedEmailCheckDoesNotDiscloseUsers',
+                 'testExistingUserIsReusedWithoutPasswordOrProfileChanges',
+                 'testDisabledUserAndSuperadminTargetsAreRejectedWithoutWrites',
+                 'testInvalidEmailIsRejectedServerSideWithoutWrites',
+                 'testAuthenticatedNonSuperadminCannotUseGlobalEmailCheck',
+                 'testAuthorizedCreatePostCommitsAndRedirects',
+                 'testEmailCheckDatabaseFailureReturnsSanitizedJson',
+                 'testLocalizedFailureAndRenderedOnboardingJavaScript',
+                 'testRetiredPlanCannotBeAssignedAfterAdministratorReview',
+                 'testPlatformRoleFormsKeepTheChosenRecordAfterAnotherTabOpens',
+                 'testSameNamePlanReviewAndRetirement', 'testQueueFailureWithNoRemainingPlan',
+                 'testEmailLookupRequiresCreateAuthorityAndReturnsNoForeignProfile',
+                 'testRoleDemotionImmediatelyRevokesOnlyThisClinicAndPreservesHistoricalGrant',
+                 'testRemovingClinicAccessRequiresDeleteWhileStatusEditingRequiresEdit',
+                 'testMembershipReactivationCannotEnableAnInvalidRole',
+                 'testRoleEditPreservesDecisionIdsAndDatesAcrossDescriptionAndGrantChanges',
+                 'testProtectedGlobalRoleRenameCannotClaimClinicIdentitiesOrBlockLegacyEdits',
+                 'testOldMembershipFormsCannotRestorePriorAccessOrActOnAnotherClinic',
+                 'testRoleOffersRejectChangedGrantsAcrossTenantFormsAndAliases',
+                 'testReactivationChecksTheStoredRoleEvenWhenOnlyItsGrantsChanged',
+                 'testPlatformMembershipReviewsProtectAddChangeAndRemove with data set #[01]',
+                 'testExistingIdentityLinkingRequiresGenuineGlobalControlPlaneAndPreservesIdentity',
+                 'testRealPlatformPostLinksPreservesAndReactivates with data set #[01]',
+                 'testAddMembershipSuccessfullyLinksUserToClinicWithValidInputs',
+                 'testAddMembershipPreventsDuplicateActiveMembershipWithoutIdentityChange',
+                 'testAddMembershipReactivatesInactiveMembership',
+                 'testAddMembershipRejectsMalformedClinicIdAndRoleId',
+                 'testAddMembershipRejectsWrongScopeAndInactiveRoles',
+                 'testClinicRoleEditRecoveryAndReopen with data set #[01]',
+                 'testClinicRoleEditOnlyRedirect with data set #[01]',
+                 'testUserManagementRendersMembershipOnlyFormsInEnglishAndArabic')
+        command[command.index('--filter') + 1] = '/::(?:' + '|'.join(cases) + ')$/'
+        command.extend(['tests/unit/ControlPlaneSuperAdminDisplayTest.php', here/'OfflinePlatformSql.php',
+                        'tests/unit/PR1ReviewCorrectionRegressionTest.php', 'tests/unit/P0ReviewBoundaryAcceptanceTest.php',
+                        here/'OfflinePlatformBillingSql.php', here/'OfflinePlatformDirectorySql.php',
+                        'tests/unit/TenantDashboardSubscriptionTimezoneTest.php',
+                        'tests/unit/ControlPlaneOnboardingBehaviorTest.php'])
+        command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--clinic-detail']:
+        # Only synthetic fixture DML and rendering. Exclude the migration and Node subprocess.
+        cases = (
+            'testGetControlPlaneClinicWithHealthyAdmin',
+            'testGetControlPlaneClinicWithUnassignedAdmin',
+            'testGetControlPlaneClinicWithDisabledAdmin',
+            'testControlPlaneFilterFailsClosedWithoutGlobalMode',
+            'testPostAssignAdminSucceeds',
+            'testPostReplaceAdminWithDemote',
+            'testPostReplaceAdminWithKeepRole',
+            'testPostRestoreAdminSucceeds',
+            'testShowRecoversGracefullyFromInvoiceQueryFailure',
+            'testShowWithEmptyInvoicesRendersNormalEmptyState',
+            'testRegistryAndDetailParityExplicitActiveDesignation',
+            'testRegistryAndDetailParityDisabledAdminRetainsIdentity',
+            'testRegistryAndDetailParityReactivatedUserWithInactiveMembership',
+            'testRegistryAndDetailParityNoDesignationFallbackDeterministic',
+            'testUserDetailContextualDesignateAdminSucceeds',
+            'testUserDetailContextualDesignateAdminReplacesExistingAdminWithDemote',
+            'testUserDetailContextualDesignateAdminRejectsCrossClinic',
+            'testUserDetailContextualDesignateAdminRejectsDisabledUser',
+            'testUserDetailContextualRestoreAdminSucceeds',
+            'testSuspensionAndReactivationNeverAltersDesignatedAdminSetting',
+            'testFallbackCandidateUserProfileShowsConfirmDesignationNotPrimaryAdmin',
+            'testPostingConfirmDesignationPersistsSettingAndAuditWithoutDuplicatingMembership',
+            'testViewingFallbackCandidatePerformsZeroMutationOnSettings',
+            'testInactiveMembershipFallbackCandidateCannotBeDesignated',
+            'testReplaceAdminFailsClosedOnOmittedEmptyZeroOrStaleExpectedAdminId',
+            'testReplaceAdminFailsClosedOnMissingOrInvalidPreviousAdminAction',
+            'testRestoreAdminFailsClosedOnOmittedOrMismatchedExpectedDesignatedAdminId',
+            'testLocalizedUIAndAccessibleDialogContractInEnglishAndArabic',
+            'testDesignateEndpointRejectsAlreadyDesignatedDegradedUserWithoutRestoring',
+            'testReplaceAdminDemoteToStaffPreservesInactiveMembershipStatusViaController',
+            'testLocalizedServiceOutcomeFlashMessagesInEnglishAndArabic',
+            'testSubscriptionFeedbackIsolatedAcrossTabsAndLanguageSwitch',
+            'testStartSubscriptionRejectsInvalidDurationWithZeroMutation',
+            'testLateRequiredWriteFailureRollsBackTransactionEntirely',
+            'testStartAndApproveSubscriptionsSucceedWithAtomicTransactions',
+            'testExtendSubscriptionDetectsStaleConcurrentSubmissionAndRecomputesFromLockedState',
+            'testUpdateSubscriptionDatesDetectsStaleConcurrentModification',
+            'testStartSubscriptionRejectsInactivePlanWithZeroMutation',
+            'testErrorResponsesNeverLeakRawExceptionTextInEnglishAndArabic',
+            'testExtendSubscriptionMandatoryConcurrencyBoundary',
+            'testCancelSubscriptionMandatoryConcurrencyBoundary',
+            'testUpdateSubscriptionDatesMandatoryConcurrencyBoundary',
+        )
+        command[command.index('--filter') + 1] = '/::(?:' + '|'.join(cases) + ')$/'
+        command[-1:] = ['tests/unit/ControlPlaneClinicDetailTest.php', 'tests/unit/TenantDashboardSubscriptionTimezoneTest.php']
+        command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--role-names']:
+        # The only mode that exercises the opted-in role name DDL. Always a fresh private copy.
+        env['DENTA_ROLE_NAMES_TRIAL'] = '1'
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', here/'OfflineRoleNamesSql.php']
     elif sys.argv[1:] == ['--booking-race']:
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/PhaseBConcurrencyTest.php']
-    elif sys.argv[1:] == ['--workflows']:
-        suites = ('ClinicalHandoffWorkflowHttp', 'PrescriptionWorkflow', 'ClinicalProcedureLifecycleService',
+    elif sys.argv[1:] in (['--workflows'], ['--stock']):
+        suites = ('ClinicalHandoffWorkflowHttp', 'PrescriptionWorkflow', 'PrescriptionIsolation', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
                   'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging',
                   'Issue29PostCommitAndSlotAdvice', 'AppointmentScheduleAmendmentSql',
                   'ClinicalAppointmentContextService', 'DoctorIdentityWorkflow', 'ScheduleImpactWorkflow')
+        if sys.argv[1:] == ['--stock']:
+            suites = ('InventoryMovementLedger',)
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
         command[1] = 'scripts/safe_test_runner.php'
+    elif sys.argv[1:] == ['--chart']:
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', 'tests/unit/ChartOutputHttpTest.php']
+    elif sys.argv[1:] == ['--preferences']:
+        classes = ('PhaseBSettings', 'ScheduleImpactWorkflow', 'ScheduleImpactIndependentReview', 'ClinicRoomLifecycle')
+        methods = {
+            'PR3IndependentTemporal': 'testEnglishArabicRecheckMarksOngoingAndNeverOffersItsReschedule',
+            'TenantDashboardSubscriptionTimezone': 'testSettingsClinicSwitchRejectsStaleForms',
+            'TenantBackupContainment': 'testOrdinarySettingsViewEnglishRendersManagedAdvisoryAndNoLegacyControls',
+            'B09DiagnosticPrivacy': 'testSettingsModelAndControllerNeverLogRawSecretsOrSettingValues',
+            'ReportAdmission': 'testMultipartLogoCannotSkipValidationOrFallThroughToRemoval',
+        }
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', '--filter',
+            '/(?:' + '|'.join(classes) + ')Test::test|::(?:' + '|'.join(methods.values()) + ')$/',
+            *(f'tests/unit/{name}Test.php' for name in (*classes, *methods))]
+    elif sys.argv[1:] == ['--review']:
+        # Actual edit forms, conflicting tabs and failed validation. Keep the routed cases explicit.
+        cases = (
+            'testRoutedEnglishArabicNotesOnlyPreserveInactiveProviderAndCalendarIncludesEntireDay',
+            'testPatientUpdateFailureDoesNotLogPatientPhiOrValidationValuesAndSuccessPreservesAudit',
+            'testExaminationStoreSuccessPreservesAuditAndDoesNotLogClinicalPayload',
+            'testExaminationStoreFailureLogsOnlySafeEventAndFieldKeysWithoutPayloadOrInputErrors',
+            'testExaminationAjaxEndpointsRedactRawExceptionsAndPreserveLocalizedJsonContract',
+            'testPatientListDebugAndStatsPathsNeverLogRecordsOrLeakExceptions',
+            'testSettingsModelAndControllerNeverLogRawSecretsOrSettingValues',
+            'testAppointmentCalendarEventsRedactsTraceAndRawExceptionWhilePreservingLocalizedContract',
+            'testInventoryAndPrescriptionEndpointsRedactTracesDebugInfoAndRawSqlErrors',
+            'testExaminationUpdateAndCompleteRedactSqlErrorsAndPreserveUserNotice',
+            'testAppointmentCalendarEventsRedactsInArabicLocale',
+            'testExaminationStoreRedactsConnectionErrorsFromFlashWhilePreservingFieldValidation',
+            'testPatientStoreGuardedDbBoundarySafeRollbackAndDbErrorsRedaction',
+            'testCalendarAndDataTablesEndpointsCatchThrowableErrorUnderDbDebugFalse',
+            'testInventoryServicesSanitizeExceptionAndModelErrorDiagnostics',
+            'testPatientStoreChecksTransactionOwnershipAuditWriteAndCommitConfirmation',
+            'testNonAjaxStoreAndUpdateFlashSerializableErrorsWithoutClosureCrash',
+            'testLockedLegacyEmptyAndNullChairUpdateAllowsNotesOnlyAndRejectsUnlockedOrForeign',
+            'testPatientUpdateAndStoreFlashSerializableErrorsAndViewsConsumeThem',
+            'testPatientRetryRefusesAnotherRecordAndDropsDraftAfterConcurrentEdit',
+            'testPatientStoreAndUpdateValidationLocalizationAndStudioRenderingEnAr',
+            'testIssue29ControllerAdviceUncertaintyAndDialogInitialDate',
+        )
+        suites = ('PR2SlotAdviceReview', 'PhaseBReviewScheduling', 'B09DiagnosticPrivacy', 'B03B04B05BookingAndValidation')
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', '--filter',
+            '/PR2SlotAdviceReviewTest::test|::(?:' + '|'.join(cases) + ')$/',
+            *(f'tests/unit/{name}Test.php' for name in suites)]
     elif sys.argv[1:] == ['--journeys']:
         # Keep this exact. Adjacent methods include legacy DDL and separate process harnesses.
         cases = (
+            'testTenantRoleFormsAreTabBoundAndSelfEditsReturnToAnAccessibleScreen',
+            'testOldRoleEditorCannotRestoreFinanceEvenAcrossValidationOrAnotherClinic',
+            'testAccessValidationKeepsOnlyIdentityAndFocusInBothLanguages',
+            'testProfileExplainsAccountScopeAndKeepsOnlyTheFourReviewedFieldsOnRetry',
+            'testProfilePasswordChangeRequiresCurrentProofAndLeavesContactReviewIndependent',
+            'testStaffRetryCannotReplacePersonalDetailsOrAnotherTab',
+            'testCreationRetryRequiresANewSelectionAfterRoleChanges with data set #[0-3]',
+            'testRoleReaderAndEditReturnRespectSeparateViewAndActionPermissions',
+            'testPatientStatisticsUseOneQueryPerClinic',
             'testPatientWorkspaceUsesCurrentClinicPlanAndRosterAndCountsEveryTreatment',
+            'testUploadRecoveryReturnsToSubmittedPatientAndTabOnly',
+            'testPatientWhatsAppChangeKeepsWithdrawalsAndRejectsStaleContact',
+            'testPrescriptionReassignmentChecksBothPatientsAndAudit',
+            'testKioskMasksCollidingNamesOnOppositePages',
+            'testExaminationCalendarIdentifiesOnlyReviewedRangeAndSignedRecords',
+            'testEditRetryCompletionAndSigningRequireTheRenderedExamination',
+            'testUnreviewedChangesCannotReachWriterOrSignatureEvenWithinOneSecond',
+            'testMovedFinalCorrectionAndUnsignedNames',
+            'testSignedArchiveAndReplay',
             'testDoctorLoginRosterQuotaAndDeparture with data set #[0-9]',
             'testStaleAdviceCannotOverrideMembershipOrRoomRetirement',
+            'testStageRequiresTheReviewedBookingEvenWhenStatusIsUnchanged with data set #[0-3]',
+            'testNonAjaxTransitionRedirectsToDashboard',
+            'testIndependentSessionReplayReturns409',
+            'testInvalidTransitionReturns422',
+            'testValidLegacyCallerWithoutExpectedStatus',
+            'testCompletionGuardRequiresCheckoutOverride',
+            'testCompletionWithLongOverrideMetadataPreservation',
             'testReceptionHandoffThroughNoChargeCheckout with data set #[01]',
             'testMissedVisitRecoveryRebooksSamePatientOnce with data set #[0-3]',
             'testSameDayBookingFromPatient with data set #[01]',
             'testFourDuplicateNamedDoctorsHaveIndependentStableCapacity',
             'testCheckoutPreservesLinkedInvoiceAndReceipt with data set #[0-3]',
+            'testContractDraftAndBaselineFailureAreAtomic',
+            'testUnsignedAgreementPreservesFrozenPlanAndRejectsStaleEdits',
+            'testStaleAppointmentRemovalRequiresFreshConfirmation',
+            'testAppointmentRemovalLostAcknowledgementRequiresReview',
             'testStaffConsentPreservesReviewedContentAndExactRetry',
             'testJournalRecoveryDistinguishesRollbackFromCommittedSignature',
             'testConcurrentSameRequestPaymentReplaysOriginalReceipt',
             'testCompetingPaymentsRejectStaleSettlement',
         )
-        suites = ('PatientWorkflowRoutingHttp', 'AppointmentTransitionRoutingHttp',
+        suites = ('PatientWorkflowRoutingHttp', 'AppointmentTransitionRoutingHttp', 'ExaminationPrintHttp',
                   'ContractConsentWorkflow', 'FinanceSettlementConcurrency', 'PhaseBUpdatePreservation',
-                  'P0MembershipMutationReview', 'PR3SameClinicSchedulingRace')
+                  'P0MembershipMutationReview', 'PR3SameClinicSchedulingRace', 'ExaminationNoteGovernanceService')
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', '--filter', '/::(?:' + '|'.join(cases) + ')$/',
@@ -263,14 +466,18 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[command.index('--filter') + 1] = (
             'testProfileAndFullEditProtectClinicalEvidence|testUnrelatedExamEditPreservesEarlierNarrative|'
             'testExamCompletionPreservesSavedNotes|testBearerPatientAndExaminationMutationBoundaries|'
-            'testVisitToSignedNoteAndCorrection')
+            'testVisitToSignedNoteAndCorrection|testRemovalAliasesProtectRetainedHistory|'
+            'testPatientDirectoryRemovalUsesOnlyTheReviewedRowAndDeletePermission|'
+            'testPatientRemovalNeedsCurrentDetailsAndPreservesLinkedDenial|'
+            'testExaminationRemovalUsesIndependentCurrentDetailsAcrossAliases')
         command[-1] = 'tests/unit/PatientWorkflowRoutingHttpTest.php'
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--registration']:
         # The audit fault case installs a trigger. Select only the DML scenarios.
         command[1] = 'scripts/safe_test_runner.php'
         command[command.index('--filter') + 1] = (
-            '/::test(?:InvalidNativeSubmissionReturnsRedirectAndInsertsZeroRows|'
+            '/::test(?:IntakeCannotFollowTheOperatorToAnotherClinic|InvalidNativeSubmissionReturnsRedirectAndInsertsZeroRows|'
+            'NativeAndQuickRegistrationRetriesStayInTheirOwnTabs|RegistrationRetryCannotBeOpenedInAnotherClinic|'
             'ValidSaveOnlyCreatesExactlyOnePatientAndRedirects|'
             'ValidSaveAndBookCreatesExactlyOnePatientAndRedirectsToAppointmentCreate|'
             'SharedPhoneNeedsReviewOnlyForAuthorizedIntake|'
@@ -291,8 +498,15 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testFinanceCsvRoutesMatchEveryAnalysisPageAndReplay)$/')
         if sys.argv[1:] == ['--finance-boundary']:
             cases = (
+                'testInvoiceNoteRetryStaysOnItsDocumentAcrossLanguageSwitch',
+                'testDirectPaymentRetrySeparatesTabsAndReturnsToPatient',
                 'testHistoricalRateFirstExpensePaymentOnEditAndReplay',
+                'testExpenseValidationRetryKeepsOriginalReviewAndRejectsStaleTabs',
+                'testExpenseEditPreservesBookingAndRequiresExplicitRepresentablePayments',
+                'testExpenseRetryAfterBaseChangeReturnsOriginalReceiptAndRejectsChangedTerms',
+                'testTreatmentEditRejectsUnseenChargeOrUsage with data set #[01]',
                 'testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint',
+                'testInvoiceEvidenceInBothLanguagesAndPrint',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
                 'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
                 'testWebPrecisionIsCheckedAfterExactPaymentReplay',
@@ -310,6 +524,13 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testStatementPagesAndBatchesRetainFullScope',
                 'testStatementsShareUnpaginatedDatedPositionsAndCurrencyEvidence',
                 'testHistoricalBalancesAgainstIndependentExpectedDocumentsAndEvents',
+                'testFinanceCreationRetriesSeparateTabsAndDialogTemplates',
+                'testFinanceTransferAndIncomeRetriesUseTheirOwnRoutes',
+                'testInvalidSalarySubmissionPreservesOldInputAndInsertsZeroPayments',
+                'testZeroPartialSalaryCannotCreateAnObligationOrReceipt',
+                'testProviderCreateRecoveryRequiresIntentionalPayment',
+                'testProviderCreateRecoveryRejectsInterruptedRows',
+                'testProviderCreateRecoveryIsScopedToPickerAndSession with data set #[0-5]',
                 'testEmployeeSelectionIsExplicitAndSurvivesDeactivation',
                 'testSalaryInitialStatesPersistWithDatedReceipts with data set "(?:unpaid|paid)"',
                 'testStatementHeadingAndEligibilityShareAccountSnapshot',
@@ -318,6 +539,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied',
                 'testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan',
                 'testPreferenceChangeDoesNotRelabelRecordedBookingCurrency',
+                'testStaleTreatmentRemovalRequiresFreshConfirmation',
+                'testCompletionOwnsTransitionsAndActivity',
                 'testStandaloneUsageAuditFailureRollsBackAllEvidence',
                 'testMovementContractsAndTransactionOwnership',
                 'testStockCostsAndUnconfirmedCommit',
@@ -327,9 +550,39 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         if sys.argv[1:] == ['--finance-boundary']:
             command.append('tests/unit/ClinicTreasuryReconciliationTest.php')
         command.insert(2, '--fail-on-empty-test-suite')
+    elif sys.argv[1:] == ['--provider-recovery']:
+        # Only synthetic HTTP submissions. Browser traffic is intercepted and served from this checkout.
+        env.update(DENTA_CHARGE_BROWSER='local-assets', NODE_PATH=os.environ['NODE_PATH'], CHROMIUM=os.environ['CHROMIUM'])
+        command[1] = 'scripts/safe_test_runner.php'
+        command[command.index('--filter') + 1] = (
+            '/::testProviderRecoveryBrowser with data set "(?:en|ar)-(?:390|820|1366)-'
+            '(?:studioMethod|drawerMethod|interrupt|date|paymentOff|splitOff)"$/'
+        )
+        command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
+        # Each case launches a browser. Stop early if the local browser or asset bridge is unavailable.
+        command[2:2] = ['--fail-on-empty-test-suite', '--stop-on-error', '--stop-on-failure']
     elif sys.argv[1:] == ['--whatsapp']:
         env['OFFLINE_WHATSAPP'] = '1'
-        command = command[:command.index('--filter')] + [here/'OfflineWhatsAppSql.php']
+        # These cases exercise local policy, contact and rejected submissions only.
+        # Never select provider configuration or a valid review for an actual send here.
+        cases = (
+            'testSettingsTestWhatsAppChannelRequiresAjax',
+            'testSettingsTestWhatsAppChannelRejectsMissingClinic',
+            'testSettingsUpdateChannelConfigRejectsWhatsAppTenantTemplateMutation',
+            'testPatientWhatsAppIdentityRequiresAjax',
+            'testPatientWhatsAppIdentityRejectsInvalidNumber',
+            'testPatientWhatsAppIdentityNormalizesAndSavesValidNumber',
+            'testPatientWhatsAppIdentityRejectsMissingRevision',
+            'testWhatsAppTenantPolicyPersistsTriggerToggles',
+            'testControlPlaneRotateSecretRejectsKeyOutsideAllowlist',
+            'testControlPlanePolicyAndEmergencyPauseUpsertTenantPolicy',
+            'testControlPlaneReviewRequiresGlobalMode',
+            'testControlPlaneSendTestRejectsInvalidClinicId',
+            'testControlPlaneSendTestRejectsInvalidTemplateComponentsJsonBeforeEnqueue',
+        )
+        command = command[:command.index('--filter')] + [
+            '--fail-on-empty-test-suite', '--filter', '/OfflineWhatsAppSql::test|::(?:' + '|'.join(cases) + ')$/',
+            here/'OfflineWhatsAppSql.php', 'tests/unit/WhatsAppPhase5EndpointsTest.php']
     elif sys.argv[1:] == ['--dispatch']:
         env['OFFLINE_DISPATCH'] = '1'
         command = command[:command.index('--filter')] + [here/'OfflineDispatchSql.php']

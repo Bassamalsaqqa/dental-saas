@@ -15,6 +15,17 @@ namespace App\Services;
  */
 final class ClinicalEncounterActionResolver
 {
+    /** Same-day records may inform checkout without belonging to this encounter. */
+    public static function belongsToVisit(int $clinicId, array $appointment, array $exam): bool
+    {
+        return $clinicId > 0 && (int) ($appointment['clinic_id'] ?? 0) === $clinicId
+            && (int) ($exam['clinic_id'] ?? 0) === $clinicId
+            && (int) ($appointment['id'] ?? 0) > 0
+            && (int) ($exam['appointment_id'] ?? 0) === (int) $appointment['id']
+            && (int) ($appointment['patient_id'] ?? 0) > 0
+            && (int) ($exam['patient_id'] ?? 0) === (int) $appointment['patient_id'];
+    }
+
     /**
      * @param int $clinicId The active clinic ID
      * @param array $appointment Appointment data array (must have 'id', 'patient_id', 'clinic_id')
@@ -73,13 +84,8 @@ final class ClinicalEncounterActionResolver
              return $fallback(null, 'unavailable');
          }
 
-         // Filter examinations strictly matching active clinic, patient, and explicit appointment association
-         $validExams = array_values(array_filter($associatedExaminations, static function (array $exam) use ($clinicId, $patientId, $appointmentId): bool {
-             return (int) ($exam['clinic_id'] ?? 0) === $clinicId
-                 && (int) ($exam['patient_id'] ?? 0) === $patientId
-                 && (int) ($exam['appointment_id'] ?? 0) === $appointmentId;
-         }));
-
+         $validExams = array_values(array_filter($associatedExaminations,
+             static fn(array $exam): bool => self::belongsToVisit($clinicId, $appointment, $exam)));
          $count = count($validExams);
 
          if ($count === 1) {

@@ -7,9 +7,8 @@ if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
 }
 $baseCurrency = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
 $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' . $baseCurrency;
-$amountOriginal = $finance['amount_original'] ?? null;
-$exchangeRate = $finance['exchange_rate'] ?? null;
-$isConverted = $amountOriginal !== null && !empty($finance['currency']) && $finance['currency'] !== $baseCurrency;
+[$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
+    = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $baseCurrency);
 $settlementRows = $finance['transaction_type'] === 'invoice'
     ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $baseCurrency)
     : [];
@@ -33,7 +32,7 @@ if (!empty($finance['due_date'])) {
     $details['Finance.dueDate'] = formatDate($finance['due_date']);
 }
 $details += [
-    'Finance.status' => $labelFor((string) $finance['payment_status']),
+    'Finance.status' => $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status'])),
     'Finance.createdByLabel' => $creatorName ?: lang('Finance.unknown'),
     ($isInvoice ? 'Finance.invoicePaymentMethod' : 'Finance.paymentMethodLabel') => $labelFor((string) $finance['payment_method']),
     'Finance.currency' => $baseCurrency,
@@ -49,8 +48,8 @@ if (trim((string) ($finance['counterparty_name'] ?? '')) !== '') {
     $details[$internal ? 'Finance.source' : 'Finance.printCounterparty'] = $finance['counterparty_name'];
 }
 if ($isConverted) {
-    $details['Finance.originalAmount'] = number_format($amountOriginal, 2) . ' ' . $finance['currency'];
-    $details['Finance.exchangeRate'] = $exchangeRate === null ? lang('Finance.unknown') : \App\Services\FinanceWebMoney::rate($exchangeRate);
+    $details['Finance.originalAmount'] = number_format($amountOriginal, 2) . ' ' . $originalCurrency;
+    $details['Finance.exchangeRate'] = \App\Services\FinanceWebMoney::historicalRate($exchangeRate);
 }
 if (!empty($scanId)) {
     $details['Finance.checkScanLabel'] = '#' . $scanId;
@@ -86,7 +85,9 @@ if ($examination) {
     $sections[] = [lang('Finance.relatedExamination'), [
         'Finance.examinationId' => $examination['examination_id'] . ' (#' . $examination['id'] . ')',
         'Finance.date' => formatDate($examination['created_at']),
-        'Finance.status' => $examination['status'],
+        'Finance.status' => \App\Services\PatientWorkspaceTimelinePresenter::displayStatus([
+            'type' => 'examination', 'status' => $examination['status'], 'status_label' => $examination['status'],
+        ]),
         'Finance.notes' => $examination['examination_notes'] ?: lang('Finance.notAvailable'),
     ]];
 }
@@ -107,7 +108,9 @@ if ($isExpense && !$noncash) {
     }
 }
 if ($settlementRows) {
-    $summary['Finance.balanceDueLabel'] = $documentMoney($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
+    $due = isset($currentInvoice) ? $currentInvoice['due']
+        : ($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
+    $summary['Finance.balanceDueLabel'] = $due === null ? lang('Finance.historicalBalanceUnavailable') : $documentMoney($due);
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 foreach ($payments ?? [] as $payment) {
@@ -119,7 +122,10 @@ foreach ($payments ?? [] as $payment) {
         'Finance.method' => $type === 'adjustment' ? '—' : lang('Finance.' . $payment['payment_method']),
         'Finance.recordedBy' => trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')) ?: lang('Finance.unknown'),
         'Finance.amount' => $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $payment['booked_unit'] ?? null),
-        'Finance.notes' => $payment['notes'],
+        ...($isInvoice ? ['Finance.dueAfterEntry' => isset($payment['id'], $receipt_balances[$payment['id']])
+            ? \App\Services\ProviderCurrencySummary::native($receipt_balances[$payment['id']], $payment['booked_unit'] ?? null)
+            : lang('Finance.historicalBalanceUnavailable')] : []),
+        'Finance.notes' => $payment['notes'] ?? null,
     ]];
 }
 if ($finance['notes']) {

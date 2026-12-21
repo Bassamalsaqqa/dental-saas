@@ -52,6 +52,21 @@ async function check(browser, locale, width) {
     }
     const trigger=await open(0);
     assert.equal(queries.length,0);
+    assert.equal(await trigger.evaluate(el=>!!el.closest('[inert]')),true,'Background controls must be inert');
+    assert.equal(await page.evaluate(()=>!!document.activeElement.closest('#patientTreatmentDrawer')),true);
+    // Escape from a nested review must leave the underlying drawer and its draft alone.
+    await page.evaluate(()=>{
+        const dialog=document.createElement('dialog');
+        const button=document.createElement('button');
+        button.textContent='Review';
+        dialog.append(button);
+        document.body.append(dialog);
+        dialog.showModal();
+    });
+    await page.keyboard.press('Escape');
+    await page.locator('dialog').last().waitFor({state:'hidden'});
+    assert(await page.isVisible('#patientTreatmentDrawer.is-open'));
+
     await page.locator('[data-usage-toggle]').press('Space');
     const item=page.locator('#usage-item-0-search');
     await item.focus();
@@ -60,7 +75,18 @@ async function check(browser, locale, width) {
     assert(await page.isVisible('#patientTreatmentDrawer.is-open'));
     await item.press('Escape');
     await page.waitForSelector('#patientTreatmentDrawer.hidden',{state:'attached'});
-    assert(await trigger.evaluate(el=>el===document.activeElement));
+    assert(await trigger.evaluate(el=>el===document.activeElement && !el.closest('[inert]')));
+    assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('app-drawer-lock')),false);
+    await page.evaluate(()=>{
+        // A canceled opening must leave no queued callbacks that steal focus.
+        const opener=document.querySelector('[data-app-drawer-open="patientTreatmentDrawer"]');
+        window.AppDrawer.open('patientTreatmentDrawer',opener);
+        window.AppDrawer.open('patientTreatmentDrawer',opener);
+        window.AppDrawer.closeTop();
+    });
+    await page.waitForSelector('#patientTreatmentDrawer.hidden',{state:'attached'});
+    assert(await trigger.evaluate(el=>el===document.activeElement && !el.closest('[inert]')));
+
     await open(1);
     await item.click();
     await page.waitForSelector('#usage-item-0-options [role=option]:nth-child(5)');

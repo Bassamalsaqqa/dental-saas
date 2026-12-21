@@ -3,15 +3,21 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
+require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Services/TodayRoutingService.php';
+require_once APPPATH.'Libraries/RecordRevision.php';
+require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';
+require_once APPPATH.'Services/AppointmentStageReview.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $canEdit = ($argv[2] ?? 'allowed') === 'allowed';
 $scenario = $argv[3] ?? 'all_stages';
 $examPerm = $argv[4] ?? 'full_exam';
 
 $translations = [];
-foreach (['ClinicRooms', 'Studio', 'UI', 'Inventory', 'Finance', 'Treatment', 'Examination'] as $group) {
+foreach (['ClinicRooms', 'DoctorScheduling', 'DoctorScheduleSettings', 'Studio', 'UI', 'Inventory', 'Finance', 'Treatment', 'Examination'] as $group) {
     $file = APPPATH . 'Language/' . $locale . '/' . $group . '.php';
     if (is_file($file)) {
         $translations[$group] = require $file;
@@ -35,6 +41,12 @@ function esc($value, $context = null) {
 }
 
 function has_permission($module, $action) {
+    if ($GLOBALS['examPerm'] === 'no_appointments' && $module === 'appointments') {
+        return false;
+    }
+    if ($GLOBALS['examPerm'] === 'no_calendar' && $module === 'appointments' && $action === 'calendar') {
+        return false;
+    }
     if ($GLOBALS['examPerm'] === 'appointments_only' && ($module !== 'appointments' || $action === 'create')) {
         return false;
     }
@@ -147,7 +159,7 @@ function asset_version($path) {
 $studioIcon = static fn($name) => '<svg data-icon="' . esc($name) . '"></svg>';
 
 $visits = [];
-if ($scenario === 'all_stages' || $scenario === 'label_reads') {
+if (in_array($scenario, ['all_stages', 'label_reads', 'mixed'], true)) {
     $visits = [
         [
             'id' => 101,
@@ -221,9 +233,9 @@ if ($scenario === 'all_stages' || $scenario === 'label_reads') {
         [
             'id' => 106,
             'patient_id' => 506,
-            'first_name' => 'Completed',
+            'first_name' => 'Checkout',
             'last_name' => 'Patient',
-            'status' => 'completed',
+            'status' => 'checkout',
             'appointment_time' => '13:00:00',
             'appointment_date' => date('Y-m-d'),
             'duration' => 30,
@@ -314,14 +326,33 @@ if (in_array($scenario, ['handoff', 'completed_only', 'future_only'], true)) {
     $visits = [];
     if ($scenario === 'handoff') {
         require_once APPPATH.'Services/ClinicalEncounterActionResolver.php';
-        $ready = ['clinic_id'=>1, 'id'=>104, 'patient_id'=>504, 'first_name'=>'<Test>', 'last_name'=>'Patient',
+        $ready = ['clinic_id'=>1, 'id'=>104, 'patient_id'=>504, 'patient_number'=>'P-0504',
+            'first_name'=>$locale === 'ar' ? 'سارة' : '<Test>', 'last_name'=>$locale === 'ar' ? 'خليل' : 'Patient',
             'status'=>'ready', 'appointment_date'=>date('Y-m-d'), 'appointment_time'=>'09:00:00', 'duration'=>30];
         $ready['encounter_action'] = (new App\Services\ClinicalEncounterActionResolver())->resolve(1, $ready,
             [['clinic_id'=>1, 'patient_id'=>504, 'appointment_id'=>104, 'id'=>801]],
             has_permission('examinations','view'), false, 'dashboard', has_permission('patients','view'));
-        $visits = [$ready, array_replace($ready, ['id'=>105, 'patient_id'=>505, 'first_name'=>'Waiting',
+        $visits = [$ready, array_replace($ready, ['id'=>105, 'patient_id'=>505, 'patient_number'=>'P-0505',
             'status'=>'arrived', 'appointment_time'=>'10:00:00', 'encounter_action'=>null])];
     }
+}
+if ($scenario === 'name_variants') {
+    $slot = ['status'=>'scheduled', 'appointment_time'=>'09:00:00', 'appointment_date'=>date('Y-m-d')];
+    $visits = [
+        ['id'=>101, 'patient_id'=>501, 'first_name'=>'Éva', 'last_name'=>'Smith'] + $slot,
+        ['id'=>102, 'patient_id'=>502, 'first_name'=>"e\u{0301}VA\u{00A0}", 'last_name'=>'smith'] + $slot,
+        ['id'=>103, 'patient_id'=>503, 'first_name'=>'سارة', 'last_name'=>'خليل'] + $slot,
+        ['id'=>104, 'patient_id'=>504, 'first_name'=>'سارة  خليل'] + $slot,
+        ['id'=>105, 'patient_id'=>505] + $slot,
+        ['id'=>106, 'patient_id'=>506, 'first_name'=>"\u{00A0}"] + $slot,
+        ['id'=>107, 'patient_id'=>507, 'first_name'=>'Alex'] + $slot,
+    ];
+    $slot['appointment_date'] = date('Y-m-d', strtotime('+1 day'));
+    $upcoming = [
+        ['id'=>201, 'patient_id'=>601, 'first_name'=>'Alex'] + $slot,
+        ['id'=>202, 'patient_id'=>602, 'first_name'=>'Sam'] + $slot,
+        ['id'=>203, 'patient_id'=>603, 'first_name'=>'Sam'] + $slot,
+    ];
 }
 
 class DashboardFixtureView {
@@ -352,16 +383,27 @@ function view($path, $data = []) {
     return (new DashboardFixtureView())->render($path, $data);
 }
 
+$clinicToday = date('Y-m-d');
+if (in_array($scenario, ['mixed', 'completed_only'], true)) {
+    $clinicToday = '2026-03-17';
+    foreach ($visits as $key => $visit) {
+        $visits[$key]['appointment_date'] = $clinicToday;
+    }
+    if ($upcoming) $upcoming[0]['appointment_date'] = '2026-03-18';
+    $stages = $scenario === 'mixed' ? ['cancelled', 'no_show', 'completed'] : array_fill(0, 3, 'completed');
+    foreach ($stages as $i => $status) {
+        $visits[] = ['id' => 107 + $i, 'patient_id' => 507 + $i, 'first_name' => ucfirst($status),
+            'status' => $status, 'appointment_date' => $clinicToday, 'appointment_time' => (14 + $i) . ':00:00'];
+    }
+}
+
 $viewData = [
+    'clinic_today' => $clinicToday,
     'locale' => $locale,
-    'today_routing' => [
-        'groups' => [
-            $visits,
-        ],
-        'completed_count' => $scenario === 'completed_only' ? 3 : 0,
-    ],
+    'clinic' => ['name' => 'Olive Clinic'],
+    'today_routing' => (new App\Services\TodayRoutingService())->build($visits),
     'upcoming_appointments' => $upcoming,
-    'can_route_appointments' => true,
+    'can_route_appointments' => has_permission('appointments', 'view'),
     'stats' => [
         'today_appointments' => count($visits),
     ],
@@ -382,12 +424,20 @@ $viewData = [
 if ($scenario === 'booking') {
     $viewData['booking_context'] = ['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]];
 }
+if (in_array($scenario, ['desk_no_doctor', 'desk_no_room', 'desk_offline'], true)) {
+    $viewData['booking_context'] = [
+        'providers' => $scenario === 'desk_no_doctor' ? [] : [['user_id' => 7, 'name' => 'Example']],
+        'rooms' => $scenario === 'desk_no_room' ? [] : [['id' => 3, 'name' => 'Example']],
+        'schema_ready' => true,
+        'unavailable' => $scenario === 'desk_offline',
+    ];
+}
 if ($scenario === 'label_reads') {
     $rows = [];
     for ($i = 0; $i < 100; $i++) {
         $rows[] = ['id' => 1000 + $i] + $visits[$i % count($visits)];
     }
-    $viewData['today_routing']['groups'] = [$rows];
+    $viewData['today_routing'] = (new App\Services\TodayRoutingService())->build($rows);
     $labelReads = [];
 }
 echo (new DashboardFixtureView())->render('dashboard/index', $viewData);

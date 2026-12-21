@@ -2,6 +2,8 @@
 // CLI-only, DB-free registration/search integration fixture. Never uses real patient records.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
+require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Helpers/navigation_helper.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $mode = $argv[2] ?? 'page';
 $canView = ($argv[3] ?? 'allowed') === 'allowed';
@@ -201,7 +203,7 @@ if ($mode === 'inventory') {
 if ($mode === 'fullshell') {
     // Renders the real full patient/create view extending layouts/studio
     echo view('patient/create', [
-        'errors' => ($argv[7] ?? '') === 'errors' ? ['email'=>'Check email', 'alert_diabetes'=>'Check switch', 'confirm_shared_phone'=>lang('Studio.phoneAlreadyUsed')] : [],
+        'intakeErrors' => ($argv[7] ?? '') === 'errors' ? ['email'=>'Check email', 'alert_diabetes'=>'Check switch', 'confirm_shared_phone'=>lang('Studio.phoneAlreadyUsed')] : [],
         'return_to' => $argv[6] ?? null,
         'locale' => $locale,
         'title' => lang('UI.patientCreateTitle'),
@@ -219,6 +221,8 @@ if ($mode === 'fullshell-edit') {
     echo view('patient/edit', [
         'locale' => $locale,
         'title' => 'Edit Patient',
+        'record_revision' => str_repeat('a', 64),
+        'alert_revision' => str_repeat('b', 64),
         'clinic' => ['name' => 'Synthetic Clinic A', 'id' => 1],
         'user' => (object) ['first_name' => 'Staff', 'last_name' => 'Operator', 'email' => 'operator@denta.local'],
         'patient' => [
@@ -237,7 +241,7 @@ if ($mode === 'fullshell-edit') {
 }
 ?>
 <!doctype html><html lang="<?= $locale ?>" dir="<?= $locale==='ar'?'rtl':'ltr' ?>"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Registration search fixture</title>
-<?php foreach(['studio','studio-theme','studio-workspace','studio-forms','studio-item-detail'] as $css): ?><link rel="stylesheet" href="/assets/css/<?= $css ?>.css"><?php endforeach; ?></head>
+<?php foreach(['studio','studio-theme','studio-workspace','studio-scale','studio-forms','studio-create-dialog','studio-controls'] as $css): ?><link rel="stylesheet" href="/assets/css/<?= $css ?>.css"><?php endforeach; ?></head>
 <body class="studio"><div class="application" id="application"><aside class="navigation" id="studio-nav"><div class="nav-groups"></div></aside><div class="workspace" id="studio-workspace"><main id="main" class="canvas">
 <?php if($mode==='inventory'): ?>
 <?= view('inventory/show',['item'=>['id'=>901,'item_name'=>'Synthetic stock item','quantity'=>4,'min_quantity'=>2,'unit_price'=>10,'unit'=>'pieces','category'=>'consumables','status'=>'active'],'supplier_links'=>[],'movements'=>[],'batches'=>[],'suppliers'=>[]]) ?>
@@ -245,6 +249,7 @@ if ($mode === 'fullshell-edit') {
 <a href="/patient/create" data-patient-create-open>Register synthetic patient</a>
 <?= view('patient/partials/studio_intake_dialog',['studioCanCreatePatient'=>$canCreate,'intakeReturn'=>'patients','studioIcon'=>$studioIcon]) ?>
 <?php else: ?>
+<div class="patient-registration">
 <form method="post" action="/patient/store" class="studio-form" data-patient-create-form data-unsaved-form>
 <?= csrf_field() ?>
 <?= view('patient/partials/studio_create_fields',['studioEditing'=>$mode==='edit']) ?>
@@ -252,6 +257,7 @@ if ($mode === 'fullshell-edit') {
 <dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title"><header><div><h2 id="discard-title"><?= esc(lang('Studio.discardTitle')) ?></h2><p><?= esc(lang('Studio.discardHelp')) ?></p></div><button class="icon-button" data-close aria-label="<?= esc(lang('Studio.close')) ?>"></button></header><div class="discard-actions"><button class="button secondary" type="button" data-discard-stay><?= esc(lang('Studio.keepEditing')) ?></button><button class="button primary" type="button" data-discard-confirm><?= esc(lang('Studio.discardChanges')) ?></button></div></dialog>
 <?= view('patient/partials/create_form_script') ?>
 <script src="<?= base_url('assets/js/studio-forms.js') ?>" defer></script>
+</div>
 <?php endif; ?>
 </main></div></div>
 <?php if($canView): ?>

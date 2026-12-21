@@ -30,6 +30,13 @@ foreach ([
 ] as $key) {
     $registry['labels'][$key] = lang('Studio.' . $key);
 }
+$registry['access'] = [
+    'session' => lang('Studio.commandSession'),
+    'disabled' => lang('Studio.commandAccountDisabled'),
+    'context' => lang('Studio.contextChanged'),
+    'forbidden' => lang('Studio.commandForbidden'),
+];
+$registry['labels']['reload'] = lang('ActivityLog.refresh');
 $statuses = $exam ? ['pending', 'in_progress', 'completed', 'cancelled'] : ['active', 'completed', 'cancelled', 'on_hold'];
 foreach ($statuses as $key) {
     $registry['statuses'][$key] = lang(($exam ? 'Examination.status_' : 'Treatment.status_values.') . $key);
@@ -92,15 +99,16 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
         <section class="registry-attention" aria-labelledby="clinical-queue-title">
             <h2 id="clinical-queue-title"><?= esc(lang('Examination.documentation_queue')) ?></h2>
             <div>
-                <a href="<?= base_url('examinations?documentation=ready_to_sign') ?>" class="registry-task">
-                    <span><?= esc(lang('Examination.documentation_ready_to_sign')) ?></span>
-                    <strong><?= (int) ($documentation_queue['ready_to_sign_count'] ?? 0) ?></strong>
-                </a>
-                <?php $overdue = (int) ($documentation_queue['overdue_draft_count'] ?? 0); ?>
-                <a href="<?= base_url('examinations?documentation=overdue_draft') ?>" class="registry-task <?= $overdue > 0 ? 'registry-task--warning' : '' ?>">
-                    <span><?= esc(lang('Examination.documentation_overdue_draft')) ?></span>
-                    <strong><?= $overdue ?></strong>
-                </a>
+                <?php foreach (['ready_to_sign', 'overdue_draft'] as $queue):
+                    $count = (int) ($documentation_queue[$queue . '_count'] ?? 0);
+                ?>
+                    <a href="<?= esc(base_url('examinations?documentation=' . $queue . '#clinical-records'), 'attr') ?>"
+                       class="registry-task<?= $queue === 'overdue_draft' && $count > 0 ? ' registry-task--warning' : '' ?>"
+                       data-documentation="<?= esc($queue, 'attr') ?>"<?= ($documentation_filter ?? '') === $queue ? ' aria-current="true"' : '' ?>>
+                        <span><?= esc($filterOptions[$queue]) ?></span>
+                        <strong><?= $count ?></strong>
+                    </a>
+                <?php endforeach ?>
             </div>
         </section>
     <?php elseif ($canViewRegistry && ($queuePage !== null || !empty($accepted_queue_unavailable) || !empty($accepted_treatment_queue['count']))):
@@ -168,9 +176,9 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
         </section>
     <?php endif ?>
 
-    <section class="record-panel registry-list" id="clinical-records" tabindex="-1">
+    <section class="record-panel registry-list" id="clinical-records" tabindex="-1" aria-labelledby="clinical-records-title">
         <header>
-            <h2><?= esc(lang($exam ? 'Examination.examinations_registry' : 'Treatment.treatment_registry')) ?></h2>
+            <h2 id="clinical-records-title"><?= esc(lang($exam ? 'Examination.examinations_registry' : 'Treatment.treatment_registry')) ?></h2>
             <div class="records-actions">
                 <button class="button secondary" type="button" data-registry-csv><?= esc(lang('Studio.exportCurrentRecords')) ?> · CSV</button>
                 <button class="button secondary" type="button" data-registry-print><?= esc(lang('Studio.printPdf')) ?></button>
@@ -236,7 +244,7 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
             : ['Studio.patientIdentity', 'Treatment.treatment_name', 'Treatment.tooth_number',
                 'Treatment.start_date', 'Treatment.status', 'Studio.actions'];
         ?>
-        <table class="studio-grid clinical-table" data-grid-widths="<?= $exam ? '14,20,12,12,11,13,18' : '24,25,8,13,12,18' ?>" id="clinical-table">
+        <table data-stack-records class="studio-grid clinical-table" data-grid-widths="<?= $exam ? '14,20,12,12,11,13,18' : '24,25,8,13,12,18' ?>" id="clinical-table">
             <thead><tr>
                 <?php foreach ($columns as $key): ?>
                     <th scope="col"><?= esc(lang($key)) ?></th>
@@ -265,6 +273,7 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
 <?php if ($canCreate && !empty($treatingDoctors)):
     $dialog = [
         'studioIcon' => $studioIcon,
+        'tenantCreate' => true,
         'createId' => $kind . '-create-dialog',
         'createFormId' => $kind . '-form',
         'createTitle' => lang($exam ? 'Examination.new_examination_title' : 'Treatment.create_new_treatment'),
@@ -290,5 +299,20 @@ $emptyRoster = ($treatingDoctors ?? null) === [];
 <?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
+<?php if ($exam): ?>
+<script>
+document.getElementById('clinical-filter').addEventListener('change', ({target}) => {
+    for (const link of document.querySelectorAll('#clinical-registry a[data-documentation]')) {
+        if (link.dataset.documentation === target.value) link.setAttribute('aria-current', 'true');
+        else link.removeAttribute('aria-current');
+    }
+    // After clearing a queue, its link must apply the filter again, not just scroll.
+    const url = new URL(location.href);
+    if (target.value) url.searchParams.set('documentation', target.value);
+    else url.searchParams.delete('documentation');
+    history.replaceState(history.state, '', url);
+});
+</script>
+<?php endif ?>
 <script src="<?= base_url('assets/js/studio-clinical-registry.js') ?>?v=<?= esc(asset_version('assets/js/studio-clinical-registry.js')) ?>" defer></script>
 <?= $this->endSection() ?>

@@ -59,6 +59,9 @@ abstract class BaseController extends Controller
      */
     protected bool $isRtl = false;
 
+    /** Read-only presentation for this GET only. Never used for permission decisions. */
+    private ?array $presentation = null;
+
     /**
      * An array of helpers to be loaded automatically upon
      * class instantiation. These helpers will be available
@@ -75,6 +78,7 @@ abstract class BaseController extends Controller
     {
         // Do Not Edit This Line
         parent::initController($request, $response, $logger);
+        $this->presentation = null;
 
         // Load IonAuth library
         $this->ionAuth = new \App\Libraries\IonAuth();
@@ -97,13 +101,12 @@ abstract class BaseController extends Controller
 
         // Global data injection for authenticated users (Switcher, Profile, etc)
         if ($this->isLoggedIn()) {
-            $user = $this->getCurrentUser();
+            $identity = $this->getUserDataForView();
+            foreach ($identity as $key => $value) {
+                $renderer->setVar($key, $value);
+            }
+            $user = $identity['user'] ?? null;
             if ($user) {
-                $clinicService = new \App\Services\ClinicService();
-                $renderer->setVar('user', $user);
-                $renderer->setVar('user_groups', $this->getUserGroups());
-                $renderer->setVar('user_memberships', $clinicService->getMemberships($user->id));
-                
                 // P5-11-UX: Control Plane Visibility
                 $this->initPermissionService();
                 $isSuperAdmin = $this->permissionService ? $this->permissionService->isSuperAdmin($user->id) : false;
@@ -219,17 +222,26 @@ abstract class BaseController extends Controller
      */
     protected function getUserDataForView(): array
     {
+        $context = null;
+        if ($this->request?->getMethod() === 'GET') {
+            $context = array_map(fn($key) => $this->session->get($key), [
+                'user_id', 'active_clinic_id', 'global_mode', 'is_impersonating', 'impersonated_clinic_id',
+            ]);
+            if ($this->presentation && $this->presentation['context'] === $context) {
+                return $this->presentation['data'];
+            }
+        }
+
         $user = $this->getCurrentUser();
-        $userGroups = $this->getUserGroups();
-        
-        $clinicService = new \App\Services\ClinicService();
-        $memberships = $user ? $clinicService->getMemberships($user->id) : [];
-        
-        return [
+        $data = [
             'user' => $user,
-            'user_groups' => $userGroups,
-            'user_memberships' => $memberships
+            'user_groups' => $user ? $this->getUserGroups() : [],
+            'user_memberships' => $user ? (new \App\Services\ClinicService())->getMemberships($user->id) : [],
         ];
+        if ($context !== null && $user && (int) $user->id === (int) $context[0]) {
+            $this->presentation = compact('context', 'data');
+        }
+        return $data;
     }
 
     /**
@@ -548,7 +560,11 @@ abstract class BaseController extends Controller
             'matches' => 'CredentialForm.matches',
         ];
 
-        return $this->validateData($this->request->getPost(), $rules, array_fill_keys(array_keys($rules), $messages));
+        $fieldMessages = array_fill_keys(array_keys($rules), $messages);
+        if (isset($fieldMessages['email'])) {
+            $fieldMessages['email']['is_unique'] = 'CredentialForm.emailTaken';
+        }
+        return $this->validateData($this->request->getPost(), $rules, $fieldMessages);
     }
 
     /**
@@ -592,6 +608,29 @@ abstract class BaseController extends Controller
             (string) $this->request->getPost('return_to'),
             $allowedPrefixes
         );
+    }
+
+    /** A missing comparison must fail under the same lock as an out-of-date comparison. */
+    protected function reviewedRecordRevision(): string
+    {
+        $header = $this->request->getHeaderLine('X-Record-Revision');
+        $value = $header !== '' ? $header : $this->request->getPost('record_revision');
+        return is_string($value) && preg_match('/^[a-f0-9]{64}$/D', $value) ? $value : '';
+    }
+
+    protected function clinicalCommandFailure(string $reviewPath, int $status = 409, string $messageKey = 'recordNeedsReview')
+    {
+        $message = lang('Studio.'.$messageKey);
+        if (!$this->request->isAJAX()) {
+            return redirect()->to(base_url($reviewPath))->with('error', $message);
+        }
+        return $this->response->setStatusCode($status)->setJSON([
+            'success' => false,
+            'requires_review' => true,
+            'unavailable' => $messageKey === 'recordUnavailable',
+            'unconfirmed' => $status === 503,
+            'message' => $message,
+        ]);
     }
 
     /** The caller has already validated the destination against the saved workflow. */
@@ -672,8 +711,11 @@ abstract class BaseController extends Controller
         $defaultLocale = strtolower((string) ($appConfig->defaultLocale ?? 'en'));
         $isControlPlane = str_starts_with($uriPath, 'controlplane') || str_starts_with($uriPath, 'rbac/');
 
+        // Administrators visiting a clinic keep their platform language without
+        // changing the language of the clinic they will return to.
+        $platformLocale = $isControlPlane || session()->get('is_impersonating') === true;
         $settingsLocale = '';
-        if (!$isControlPlane) {
+        if (!$platformLocale) {
             $activeClinicId = (int) (session()->get('active_clinic_id') ?? 0);
             if ($activeClinicId > 0) {
                 $settingsLocale = strtolower((string) settings()->get('ui_language', 'en'));
@@ -683,7 +725,7 @@ abstract class BaseController extends Controller
         $resolved = $this->localeResolver->resolve($request, [
             'supported' => $supported,
             'default' => $defaultLocale,
-            'session_key' => $isControlPlane ? 'cp_ui_locale' : 'ui_locale',
+            'session_key' => $platformLocale ? 'cp_ui_locale' : 'ui_locale',
             'settings_locale' => $settingsLocale,
         ]);
 

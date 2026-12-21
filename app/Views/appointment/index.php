@@ -8,20 +8,20 @@ $page = (int) ($pagination['current_page'] ?? 1);
 $filters = [
     'view' => $all ? 'all' : '',
     'date' => $selected_date ?? $clinic_today ?? date('Y-m-d'),
-    'search' => $search_term ?? '',
+    'search_ref' => $search_ref ?? null,
     'status' => $selected_status ?? '',
 ];
-$filtered = $filters['search'] !== '' || $filters['status'] !== '';
+$filtered = !empty($filters['search_ref']) || $filters['status'] !== '';
 $recent = $all && $filters['status'] === 'recent_missed';
 $listPath = static fn(array $changes) => 'appointments?' . http_build_query(array_merge($filters, $changes), '', '&', PHP_QUERY_RFC3986);
 $filterUrl = static fn(array $changes) => base_url($listPath($changes));
 $listReturn = $listPath($all ? ['page' => $page] : []);
 $canBook = $v4Can('appointments', 'create');
+$calendarPath = 'appointment/calendar?' . http_build_query(array_filter([
+    'date' => $filters['date'], 'search_ref' => $filters['search_ref'], 'status' => $recent ? '' : $filters['status'],
+], static fn($value) => $value !== '' && $value !== null), '', '&', PHP_QUERY_RFC3986);
 $bookingPath = $all ? 'appointment/create' : 'appointment/create?date='.rawurlencode($filters['date']);
-$stageLabels = [];
-foreach (['scheduled','confirmed','arrived','ready','in_chair','checkout','completed','cancelled','no_show'] as $status) {
-    $stageLabels[$status] = lang('UI.appointmentStage'.str_replace(' ', '', ucwords(str_replace('_', ' ', $status))));
-}
+$stageLabels = \App\Libraries\AppointmentLabels::stages();
 if ($all) {
     $stageLabels['recent_missed'] = lang($recent ? 'Studio.recoverTask' : 'Studio.recentMissed');
 }
@@ -29,7 +29,7 @@ if ($all) {
 // The recovery window spans dates. Only that status needs clearing on the way back.
 $regularStatus = $filters['status'] === 'recent_missed' ? '' : $filters['status'];
 // The recovery scope stays visible in the navigation even when its search is closed.
-$showFilters = $filtered && (!$recent || $filters['search'] !== '' || empty($appointments));
+$showFilters = $filtered && (!$recent || !empty($filters['search_ref']) || empty($appointments));
 $views = [
     [!$all, 'clock', lang('UI.appointmentDailyView'), ['view'=>'', 'status'=>$regularStatus]],
     [$all && !$recent, 'chart', lang('Studio.allVisits'), ['view'=>'all', 'status'=>$regularStatus]],
@@ -54,7 +54,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
             </a>
         <?php endif ?>
         <?php if ($v4Can('appointments', 'calendar')): ?>
-            <a class="button secondary" href="<?= esc(base_url('appointment/calendar').'?date='.rawurlencode($filters['date']), 'attr') ?>">
+            <a class="button secondary" href="<?= esc(base_url($calendarPath), 'attr') ?>">
                 <?= $studioIcon('calendar') ?><?= esc(lang('Studio.calendar')) ?>
             </a>
         <?php endif ?>
@@ -92,7 +92,9 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
             </button>
         <?php endif ?>
         <div class="visit-filter-row" id="visit-filter-row">
-            <form method="get" action="<?= base_url('appointments') ?>" class="visit-filters">
+            <form method="post" action="<?= base_url('appointments/filter') ?>" class="visit-filters">
+                <?= csrf_field() ?>
+                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                 <input type="hidden" name="view" value="<?= $filters['view'] ?>">
                 <?php if ($all): ?>
                     <input type="hidden" name="date" value="<?= esc($filters['date'], 'attr') ?>">
@@ -104,7 +106,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
                 <?php endif ?>
                 <div class="form-field visit-search">
                     <label for="visit-search"><?= esc(lang('Studio.searchDirectory')) ?></label>
-                    <input type="search" name="search" id="visit-search" dir="auto" placeholder="<?= esc(lang('Studio.patientSearchHint'), 'attr') ?>" value="<?= esc($filters['search'], 'attr') ?>">
+                    <input type="search" name="search" id="visit-search" dir="auto" maxlength="200" autocomplete="off" placeholder="<?= esc(lang('Studio.patientSearchHint'), 'attr') ?>" value="<?= esc($search_term ?? '', 'attr') ?>">
                 </div>
                 <div class="form-field visit-status">
                     <label for="visit-status"><?= esc(lang('Studio.status')) ?></label>
@@ -118,11 +120,12 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
                 <button class="button secondary" type="submit"><?= $studioIcon('search') ?><?= esc(lang('Studio.filter')) ?></button>
             </form>
             <?php if ($filtered): ?>
-                <a class="button secondary" href="<?= esc($filterUrl(['search'=>'','status'=>'']), 'attr') ?>"><?= $studioIcon('close') ?><?= esc(lang('Studio.reset')) ?></a>
+                <a class="button secondary" href="<?= esc($filterUrl(['search_ref'=>null,'status'=>'']), 'attr') ?>"><?= $studioIcon('close') ?><?= esc(lang('Studio.reset')) ?></a>
             <?php endif ?>
         </div>
     </div>
 </header>
+<?php if (!empty($search_expired)): ?><p class="form-notice" role="status"><?= esc(lang('Studio.visitSearchExpired')) ?></p><?php endif ?>
 <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif ?>
 <?php if (!$all): ?>
     <?= view('appointment/partials/visit_day', [

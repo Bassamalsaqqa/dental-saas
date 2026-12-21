@@ -40,7 +40,14 @@ class SyncController extends BaseController
 
     public function setup()
     {
-        return view('rbac/setup');
+        if (!$this->checkPlatformAccess()) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+
+        return view('rbac/setup', [
+            'title' => lang('Studio.maintenanceTitle'),
+            'comparison' => $this->comparison(),
+        ]);
     }
 
     public function sync()
@@ -69,20 +76,20 @@ class SyncController extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['error' => 'Permission denied']);
         }
 
-        try {
-            $syncService = new PermissionSyncService();
-            $status = $syncService->getSyncStatus();
+        $status = $this->comparison();
+        if ($status === null) {
+            return $this->response->setStatusCode(500)->setJSON(['error' => lang('Studio.maintenanceFailed')]);
+        }
+        return $this->response->setJSON(['success' => true, 'status' => $status]);
+    }
 
-            return $this->response->setJSON([
-                'success' => true,
-                'status' => $status
-            ]);
-            
-        } catch (\Exception $e) {
+    private function comparison(): ?array
+    {
+        try {
+            return (new PermissionSyncService())->getSyncStatus();
+        } catch (\Throwable $error) {
             log_message('error', 'PERMISSION_STATUS_FAILED');
-            return $this->response->setStatusCode(500)->setJSON([
-                'error' => lang('Studio.maintenanceFailed')
-            ]);
+            return null;
         }
     }
 

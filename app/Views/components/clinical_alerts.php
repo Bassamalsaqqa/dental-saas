@@ -13,11 +13,11 @@ $unavailable = lang('Studio.clinicalAlertsUnavailable');
 ?>
 <aside class="clinical-summary" data-clinical-alerts="<?= $alertId ?: '' ?>" aria-live="polite"
     <?php if (!$alertId): ?>hidden<?php endif ?>
-    <?php if ($alertPicker): ?>
+    <?php if ($alertPicker): ?>data-alert-picker<?php endif ?>
     data-patient-url="<?= esc(base_url('patient'), 'attr') ?>" data-yes="<?= esc($alertYes, 'attr') ?>"
-    data-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>" data-unavailable="<?= esc($unavailable, 'attr') ?>"
-    data-unconfirmed="<?= esc($uncertain, 'attr') ?>"
-    <?php endif ?>>
+    data-loading="<?= esc(lang('Studio.clinicalAlertsLoading'), 'attr') ?>" data-unavailable="<?= esc($unavailable, 'attr') ?>"
+    data-denied="<?= esc(lang('Studio.requestDenied'), 'attr') ?>" data-context="<?= esc(lang('Studio.contextChanged'), 'attr') ?>"
+    data-timeout="<?= esc(lang('Studio.clinicalAlertsTimeout'), 'attr') ?>" data-unconfirmed="<?= esc($uncertain, 'attr') ?>">
     <strong><?= esc(lang('UI.patientCurrentMedicalAlerts')) ?></strong>
     <span data-assessment><?= esc(!$profile ? $unavailable : ($profile['alerts'] ? '' : $uncertain)) ?></span>
     <ul><?php foreach ($profile['alerts'] ?? [] as $currentAlert): ?>
@@ -29,10 +29,8 @@ $unavailable = lang('Studio.clinicalAlertsUnavailable');
         </div>
     <?php endforeach ?>
     <?php if (!$alertPicker && $profile && trim((string) ($earlierExam ?? '')) !== ''): ?>
-        <div><strong><?= esc(lang('Examination.earlier_medical_history')) ?></strong> <bdi><?= esc($earlierExam) ?></bdi></div>
+        <div data-earlier-exam><strong><?= esc(lang('Examination.earlier_medical_history')) ?></strong> <bdi><?= esc($earlierExam) ?></bdi></div>
     <?php endif ?>
-    <?php if ($alertPicker): ?><button type="button" class="button secondary" data-alert-retry <?= $profile ? 'hidden' : '' ?>><?= esc(lang('Studio.retry')) ?></button><?php endif ?>
+    <button type="button" class="button secondary" data-alert-retry hidden><?= esc(lang('Studio.clinicalAlertsRefresh')) ?></button>
 </aside>
-<?php if ($alertPicker): ?>
 <script src="<?= base_url('assets/js/studio-clinical-alerts.js') ?>?v=<?= esc(asset_version('assets/js/studio-clinical-alerts.js')) ?>" defer></script>
-<?php endif ?>

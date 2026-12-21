@@ -14,7 +14,7 @@ function element() {
   };
 }
 
-async function interruptedPreview(dir, labels, outcome, action) {
+async function interruptedPreview(dir, labels, outcome, action, platform = false) {
   const ids = Object.fromEntries(['appearance-form', 'appearance-config', 'theme-preview-style',
     'theme-status', 'theme-preview', 'theme-contrast-errors', 'theme-confirm', 'theme-confirm-cancel',
     'theme-confirm-go'].map(id => [id, element()]));
@@ -32,16 +32,28 @@ async function interruptedPreview(dir, labels, outcome, action) {
   form.elements = [token, ...['density', 'scale', 'text_size', 'reason'].map(name => ({ name, value: 'draft' }))];
   form.elements.namedItem = name => form.elements.find(field => field.name === name);
   form.querySelectorAll = () => [];
+  const publish = {type:'submit'};
+  form.elements.push(publish);
+  if (platform) ids['appearance-catalog-form'] = {...element(), elements:[]};
   const document = { dir, getElementById: id => ids[id], querySelectorAll: () => [token, sibling],
-    querySelector: () => meta, createElement: element };
-  let resolve, reject;
-  const fetch = () => new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  vm.runInNewContext(script, { document, window: element(), fetch, FormData: class { set() {} } });
+    querySelector: key => key === 'meta[name=csrf-token]' ? meta : null, createElement: element };
+  let resolve, reject, request, calls = 0;
+  const fetch = (_, options) => new Promise((ok, fail) => { calls++; request = options; resolve = ok; reject = fail; });
+  const window = {...element(), StudioHeaders:platform || outcome === 'missing' ? {} : {'X-Studio-Context':'clinic'}};
+  vm.runInNewContext(script, { document, window, fetch, FormData: class { set() {} } });
   const respond = ok => resolve({ ok, headers: { get: () => 'application/json' },
     json: async () => ({ csrf: { name: 'csrf', hash: 'fresh' }, css: ':root{--color:red}',
       contrast: [{ roles: ['primary'], message: labels.invalid }] }) });
   const pending = preview.listeners.click();
   assert.equal(preview.disabled, true);
+  if (outcome === 'missing') {
+    await pending;
+    assert.equal(calls, 0);
+    assert.equal(publish.disabled, true);
+    return;
+  }
+  assert.equal(request.headers['X-Studio-Context'], platform ? undefined : 'clinic');
+  assert.equal(request.headers['X-Requested-With'], 'XMLHttpRequest');
   if (action === 'cancel') {
     form.listeners.reset({ preventDefault() {} });
   } else {
@@ -49,6 +61,24 @@ async function interruptedPreview(dir, labels, outcome, action) {
     density.value = 'compact';
     form.listeners.change({ target: { matches: selector => selector === '[name=density]' } });
     assert.equal(density.value, 'compact');
+  }
+  if (outcome === 'changed') {
+    const message = dir === 'rtl' ? 'تغيّرت العيادة' : 'Clinic changed';
+    resolve({ok:false, status:403, headers:{get:()=> 'application/json'},
+      json:async()=>({error:{code:'tenant_context_changed', message}})});
+    await pending;
+    assert.equal(status.textContent, message);
+    assert.equal(style.textContent, '#theme-sample{--color:green}');
+    assert.equal(preview.disabled, true);
+    assert.equal(publish.disabled, true);
+    await preview.listeners.click();
+    assert.equal(calls, 1);
+    let prevented = false;
+    form.listeners.submit({preventDefault(){prevented=true;}, target:form, submitter:publish});
+    assert.ok(prevented);
+    form.listeners.reset({preventDefault(){}});
+    assert.equal(status.textContent, message);
+    return;
   }
   if (outcome === 'network') reject(new Error('offline'));
   else respond(outcome === 'success');
@@ -74,7 +104,8 @@ async function interruptedPreview(dir, labels, outcome, action) {
     ['rtl', { unchanged: 'لم تُحفظ تغييرات', ready: 'تم تحديث المعاينة', invalid: 'هذا المظهر غير صالح' }]
   ]) {
     for (const action of ['cancel', 'edit']) {
-      for (const outcome of ['success', 'contrast', 'network']) await interruptedPreview(dir, labels, outcome, action);
+      for (const outcome of ['success', 'contrast', 'network', 'changed', 'missing']) await interruptedPreview(dir, labels, outcome, action);
+      await interruptedPreview(dir, labels, 'success', action, true);
     }
   }
   console.log('Appearance preview cancellation and draft changes passed in EN and AR.');

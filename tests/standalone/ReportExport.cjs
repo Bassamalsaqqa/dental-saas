@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const read = path => fs.readFileSync(__dirname + '/../../' + path, 'utf8');
 const view = read('app/Views/reports/content.php');
+const shared = read('public/assets/js/studio.js');
+const accessHelper = shared.slice(shared.indexOf('window.StudioAccessMessage ='), shared.indexOf('window.StudioCommand ='));
 assert.match(view, /'exportUrl'\s*=>\s*base_url\('reports\/export'\)/);
 const actions = [...view.matchAll(/data-report-export="(\w+)"/g)].map(match => match[1]);
 assert.deepEqual(actions, ['pdf', 'excel']);
@@ -42,7 +44,7 @@ const form = {
     }
 };
 const next = control(), search = {...control(), value:'Example'}, printButton = control();
-const pageInfo = control(), pageNumber = control(), context = control();
+const pageInfo = control(), pageNumber = control(), context = control(), retry = control(), feedback = control();
 const element = tag => ({
     tagName:tag.toUpperCase(), children:[],
     append(child) { this.children.push(child); },
@@ -60,23 +62,31 @@ const panel = {
     querySelector: selector => ({
         '[data-report-size]': {...control(), value:'100'}, '[data-report-search]':search,
         '[data-report-next]':next, '[data-report-page-info]':pageInfo, '[data-report-page]':pageNumber,
-        '[data-report-print-context]':context, tbody
+        '[data-report-print-context]':context, '[data-report-retry]':retry, '.report-feedback':feedback, tbody
     })[selector] ?? control()
 };
 panels.push(panel);
 const submissions = [];
 const accessChanges = [];
-const workspace = {...control(), replaceChildren() { accessChanges.push('cleared'); }};
+const notice = control();
+const access = {...control({session:'Sign in', disabled:'Disabled', context:'Changed', forbidden:'Forbidden'}),
+    querySelector: () => notice};
+const readerText = {};
+const reader = {close() { this.open = false; }, querySelector: () => readerText};
+const workspace = {...control(), replaceChildren(...nodes) {
+    assert.deepEqual(nodes, [access]);
+    accessChanges.push('cleared');
+}};
 const config = {exportUrl:'/reports/export', detailUrl:'/reports/detail-data',
     valueLabels:{treatment_type:{crown:'تلبيسة'}, status:{active:'نشط'}},
-    labels:{search:'بحث', drill:'المجموعة المحددة', showing:'Showing', page:'Page', of:'of', rows:'rows', descending:'Descending'}};
+    labels:{failed:'Try again', search:'بحث', drill:'المجموعة المحددة', showing:'Showing', page:'Page', of:'of', rows:'rows', descending:'Descending'}};
 const document = {
     getElementById: id => ({'reports-ui-config':config.filters && {textContent:JSON.stringify(config)},
-        'report-filters':form, 'report-period-error':periodError})[id],
+        'report-filters':form, 'report-period-error':periodError, 'report-access':access})[id],
     querySelectorAll: selector => ({'[data-report-export]':buttons, '.report-detail-panel':panels,
         '[data-report-table]':tabs, '[data-report-drill]':[drill]})[selector] ?? [],
     querySelector: selector => ({
-        '.reports-workspace':workspace, '[data-report-print]':printButton,
+        '.reports-workspace':workspace, '[data-report-print]':printButton, '.grid-reader':reader,
         '.report-drill-notice':drillNotice, '[data-report-clear]':clearDrill,
         'meta[name=csrf-name]':{content:'fixture_csrf'},
         'meta[name=csrf-token]':{content:'synthetic'}
@@ -105,13 +115,15 @@ const document = {
         };
     }
 };
-const requests = [];
+const requests = [], signals = [];
 let responseStatus = 503, responseData;
-function openReport(filters) {
+function openReport(filters, marker = true) {
     for (const target of [form, range, from, to, next, ...buttons]) {
         for (const listener of ['input','change','keydown','invalid','click','submit']) delete target[listener];
     }
     config.filters = filters;
+    access.hidden = true;
+    notice.textContent = 'Denied';
     mode.value = 'custom';
     range.value = '';
     from.value = filters?.custom_from ?? '2026-01-01';
@@ -125,8 +137,9 @@ function openReport(filters) {
             assert.equal(source, form);
         }
     }
-    vm.runInNewContext(read('public/assets/js/studio-reports.js'), {
-        document, FormData, URL, AbortController, matchMedia:() => ({matches:true}),
+    vm.runInNewContext(accessHelper + '\n' + read('public/assets/js/studio-reports.js'), {
+        window:{StudioHeaders:marker ? {'X-Studio-Context':'clinic-a'} : {}},
+        document, FormData, URL, AbortController, clearTimeout, setTimeout, matchMedia:() => ({matches:true}),
         print() {
             prints.push(panels.filter(p => !p.hidden).map(p => [
                 p.dataset.panel, p.querySelector('[data-report-print-context]').textContent,
@@ -134,8 +147,14 @@ function openReport(filters) {
             ]));
         },
         location:{origin:'https://fixture.invalid', reload() { accessChanges.push('reload'); }},
-        fetch(url) {
+        fetch(url, options) {
+            assert.equal(options.credentials, 'same-origin');
+            assert.equal(options.headers['X-Studio-Context'], 'clinic-a');
+            assert.equal(options.headers['X-Requested-With'], 'XMLHttpRequest');
+            assert.equal(options.headers.Accept, 'application/json');
+            assert.equal(options.cache, 'no-store');
             requests.push(url);
+            signals.push(options.signal);
             const data = responseData;
             return Promise.resolve({ok:responseStatus === 200, status:responseStatus, json:async () => data ?? {}});
         }
@@ -163,7 +182,7 @@ assert.equal(from.value, '2025-07-01');
 assert.deepEqual(applied, []);
 assert.equal(submissions.length, 0);
 for (const button of buttons) button.click();
-assert.deepEqual(submissions, actions.map(format => ({...filters, format, fixture_csrf:'synthetic'})));
+assert.deepEqual(submissions, actions.map(format => ({...filters, format, rendered_context:'clinic-a', fixture_csrf:'synthetic'})));
 const result = require('node:child_process').spawnSync('php', ['-n', __dirname + '/ReportExport.php'],
     {input:JSON.stringify(submissions), stdio:['pipe','inherit','inherit']});
 if (result.error) throw result.error;
@@ -215,18 +234,26 @@ for (const patient of ['', '82']) {
     next.click();
 }
 const expected = {...scoped, patient_id:'71'};
-const exportsForPatient = actions.map(format => ({...expected, format, fixture_csrf:'synthetic'}));
+const exportsForPatient = actions.map(format => ({...expected, format, rendered_context:'clinic-a', fixture_csrf:'synthetic'}));
 assert.deepEqual(submissions.slice(2), [...exportsForPatient, ...exportsForPatient]);
 assert.equal(requests.length, 2);
 for (const url of requests) {
     assert.equal(url.pathname, config.detailUrl);
     assert.deepEqual(Object.fromEntries(url.searchParams), {
-        ...expected, table_id:'appointments', page:'2', per_page:'100', q:'Example'
+        ...expected, table_id:'appointments', page:'2', per_page:'100', q:''
     });
 }
 (async () => {
     await next.click();
     assert.deepEqual(accessChanges, [], 'transient failure retains the current page');
+    assert.equal(feedback.textContent, 'Try again');
+    assert(!retry.hidden);
+    const failedUrl = requests.at(-1).href;
+    responseStatus = 200;
+    responseData = {table:{id:panel.dataset.panel, columns:[]}, rows:[], pagination:{page:1}};
+    await retry.click();
+    assert.equal(requests.at(-1).href, failedUrl);
+    assert(retry.hidden && feedback.hidden);
     const printCss = read('public/assets/css/studio-reports.css').split('@media print')[1];
     assert.match(printCss, /\.report-detail-panel\[hidden\][^{]*\{\s*display:\s*none/);
     assert.doesNotMatch(printCss, /\.report-pagination\s*(?:,[^{]*)?\{\s*display:\s*none/);
@@ -236,7 +263,7 @@ for (const url of requests) {
     openReport({report_type:'treatments', ...period});
     responseStatus = 200;
     responseData = {
-        table:{columns:[{key:'patient_id'}, {key:'treatment_type'}, {key:'status', label:'Status'}]},
+        table:{id:panel.dataset.panel, columns:[{key:'patient_id'}, {key:'treatment_type'}, {key:'status', label:'Status'}]},
         rows:[{patient_id:'crown', treatment_type:'crown', status:'active'}],
         pagination:{page:2, last_page:2, from:101, to:101, total_rows:101},
         search:'Example', sorting:{sort_by:'status', sort_dir:'desc'}
@@ -248,13 +275,15 @@ for (const url of requests) {
     const failed = next.click();
     printButton.click();
     await failed;
+    assert.equal(requests.at(-1).searchParams.get('q'), 'Example', 'paging ignores an unapplied search');
+    assert.equal(requests.at(-1).searchParams.get('sort_dir'), 'desc');
     printButton.click();
     assert.deepEqual(prints[0], prints[1], 'loading and retry keep the applied print context');
     assert.deepEqual(prints[0], [['treatments','بحث · \u2068Example\u2069 | Status · Descending','Showing 101–101 of 101 rows','Page 2 of 2']]);
 
     search.value = '';
     responseStatus = 200;
-    responseData = {table:{columns:[{key:'status'}]}, rows:[], search:''};
+    responseData = {table:{id:panel.dataset.panel, columns:[{key:'status'}]}, rows:[], pagination:{page:1}, search:''};
     await next.click();
     assert.equal(context.textContent, '', 'a successful reset clears the printed search and sort');
 
@@ -266,25 +295,69 @@ for (const url of requests) {
     openReport({report_type:'overview', ...period});
     search.value = '';
     responseStatus = 200;
-    responseData = {table:{columns:[{key:'status'}]}, rows:[], drill:{table:panel.dataset.panel, query:'confirmed'}};
+    responseData = {table:{id:panel.dataset.panel, columns:[{key:'status'}]}, rows:[], pagination:{page:1}, drill:{table:panel.dataset.panel, query:'confirmed'}};
     drill.click();
     await new Promise(setImmediate);
     assert.equal(requests.at(-1).searchParams.get('drill_query'), 'confirmed');
     printButton.click();
     assert.deepEqual(prints.at(-1), [['overview_appointments','المجموعة المحددة · مؤكد','Showing 0–0 of 0 rows','Page 1 of 1']]);
     responseStatus = 503;
+    await clearDrill.click();
+    assert(!drillNotice.hidden, 'failed clear leaves the displayed drill in place');
+    await next.click();
+    assert.equal(requests.at(-1).searchParams.get('drill_query'), 'confirmed');
     tabs[0].click();
     assert(drillNotice.hidden && panel.hidden && !other.hidden);
     assert(!requests.at(-1).searchParams.has('drill_query'));
     printButton.click();
     assert.equal(prints.at(-1).length, 1);
     assert.equal(prints.at(-1)[0][0], 'overview_examinations');
+    // Abort can arrive after the body has started. A late reply cannot restore old clinic rows.
+    let finishOldPage;
+    responseStatus = 200;
+    responseData = new Promise(resolve => { finishOldPage = resolve; });
+    const oldPage = next.click();
+    const oldSignal = signals.at(-1);
+    const previousRows = tbody.children;
+    await new Promise(setImmediate);
+    responseStatus = 403;
+    responseData = {error:{code:'tenant_context_changed'}};
+    tabs[0].click();
+    await new Promise(setImmediate);
+    assert(oldSignal.aborted && notice.textContent === 'Changed');
+    finishOldPage({table:{id:panel.dataset.panel, columns:[{key:'status'}]}, rows:[{status:'late'}],
+        pagination:{page:2}, drill:{query:'confirmed'}});
+    await oldPage;
+    assert.equal(tbody.children, previousRows);
+    assert.deepEqual(accessChanges.splice(0), ['cleared']);
     panels.pop();
     panel.hidden = false;
     panel.dataset.panel = 'overview_finance_transactions';
-    openReport({report_type:'overview', ...period});
-    responseStatus = 404;
-    await next.click();
-    assert.deepEqual(accessChanges, ['cleared', 'reload'], 'lost receipt access clears printable data before reload');
+    for (const [status, code, message] of [
+        [401, 'unauthenticated', 'Sign in'], [401, 'account_disabled', 'Disabled'],
+        [403, 'forbidden', 'Forbidden'], [403, 'tenant_context_changed', 'Changed'],
+        [422, 'tenant_context_missing', 'Changed'], [404, '', 'Denied']
+    ]) {
+        openReport({report_type:'overview', ...period});
+        reader.open = true;
+        readerText.textContent = 'Old receipt';
+        responseStatus = status;
+        responseData = {error:{code}};
+        await next.click();
+        assert.deepEqual(accessChanges.splice(0), ['cleared'], 'recovery cannot replay the old clinic URL');
+        assert(!reader.open && !readerText.textContent && !access.hidden);
+        assert.equal(focused, notice);
+        assert.equal(notice.textContent, message);
+        const counts = [prints.length, submissions.length, requests.length];
+        printButton.click();
+        buttons[0].click();
+        await next.click();
+        const stale = event();
+        form.submit(stale);
+        assert(stale.defaultPrevented);
+        assert.deepEqual([prints.length, submissions.length, requests.length], counts, 'retired controls stay inert');
+    }
+    openReport(scoped, false);
+    assert.deepEqual(accessChanges, ['cleared'], 'missing context cannot issue unbound page requests');
     console.log('Date correction, keyboard submit, draft dates, empty/replaced patient, status, export, localized detail, print context, paging and access loss passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

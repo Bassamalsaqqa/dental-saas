@@ -21,3 +21,4 @@
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>
 </script>
 <script src="<?= base_url('assets/js/studio-admin-review.js') ?>?v=<?= esc(asset_version('assets/js/studio-admin-review.js')) ?>" defer></script>
+<script src="<?= base_url('assets/js/studio-platform-confirm.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-confirm.js')) ?>" defer></script>

@@ -20,7 +20,8 @@ class LocaleResolverService
         $sessionKey = (string) ($options['session_key'] ?? 'ui_locale');
         $settingsLocale = isset($options['settings_locale']) ? $this->normalizeLocale((string) $options['settings_locale']) : '';
 
-        $queryLocale = $this->normalizeLocale((string) $request->getGet('lang'));
+        $query = $request->getGet('lang');
+        $queryLocale = is_string($query) ? $this->normalizeLocale($query) : '';
         if ($queryLocale !== '' && in_array($queryLocale, $supported, true)) {
             session()->set($sessionKey, $queryLocale);
             return $queryLocale;

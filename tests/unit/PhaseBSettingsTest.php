@@ -5,6 +5,7 @@ namespace Tests\Unit;
 
 use App\Controllers\Settings;
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\ClinicSettingsReview;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
 use Config\Database;
@@ -130,14 +131,59 @@ final class PhaseBSettingsTest extends CIUnitTestCase
 
     public function testRealHoursRouteKeepsArabicSuccessAndEnforcesPermission(): void
     {
+        $this->grantSettingsView();
         session()->set('ui_locale','ar');
-        $this->post('/settings/updateWorkingHours',$this->hours())->assertStatus(302);
-        $this->assertSame(lang('DoctorScheduleSettings.saved',[],'ar'),session()->getFlashdata('success'));
+        foreach (['save-schedule','preview-schedule-impact','updateWorkingHours','apply-schedule-impact'] as $endpoint) {
+            $path = $this->settingsRedirect($this->post('/settings/' . $endpoint,
+                ['rendered_clinic_id'=>'0', 'target_type'=>'clinic_hours'] + $this->hours()), 'hours');
+            self::assertStringContainsString(lang('UI.settingsClinicChanged', [], 'ar'), $this->settingsPage($path)->response()->getBody());
+            $this->assertNull($this->value('working_hours_start'));
+        }
+        $review = ['rendered_clinic_id' => (string) $this->clinic, 'settings_revision' => ClinicSettingsReview::revision('hours', $this->clinic, [])];
+        $path = $this->settingsRedirect($this->post('/settings/updateWorkingHours', $review + $this->hours()), 'hours');
+        self::assertStringNotContainsString(lang('DoctorScheduleSettings.saved', [], 'ar'),
+            $this->settingsPage('/settings?tab=hours')->response()->getBody());
+        self::assertStringContainsString(lang('DoctorScheduleSettings.saved', [], 'ar'), $this->settingsPage($path)->response()->getBody());
         $this->db->table('role_permissions')->where('role_id',$this->role)->delete();
         $before=$this->db->table('settings')->where('clinic_id',$this->clinic)->get()->getResultArray();
-        $result=$this->post('/settings/updateWorkingHours',array_replace($this->hours(),['working_hours_start'=>'08:00']));
+        $result=$this->post('/settings/updateWorkingHours', $review + array_replace($this->hours(),['working_hours_start'=>'08:00']));
         $result->assertStatus(302);
         $this->assertSame($before,$this->db->table('settings')->where('clinic_id',$this->clinic)->get()->getResultArray());
+    }
+
+    public function testSystemEditRejectsOldReviewAndLeavesUnrenderedPreferencesAlone(): void
+    {
+        $post = ['rendered_clinic_id' => (string) $this->clinic, 'settings_revision' => ClinicSettingsReview::revision('system', $this->clinic, []),
+            'ui_language' => 'ar', 'currency' => 'ILS', 'currency_position' => 'before', 'finance_auto_post_inventory_cogs' => '0']
+            + ClinicSettingsReview::SYSTEM;
+        $untouched = ['currency' => 'USD', 'currency_position' => 'after', 'finance_auto_post_inventory_cogs' => '1'];
+        foreach ($untouched as $key => $value) $this->setting($this->clinic, $key, $value);
+        $this->post('/settings/updateSystem', $post)->assertRedirect();
+        self::assertSame('ar', $this->value('ui_language'));
+        foreach ($untouched as $key => $value) self::assertSame($value, $this->value($key));
+        $post['ui_language'] = 'en';
+        $this->post('/settings/updateSystem', $post)->assertRedirect();
+        self::assertSame('ar', $this->value('ui_language'));
+        self::assertSame(0, $this->db->transDepth);
+    }
+
+    public function testStaleProfileCannotReplaceNameOrRemoveNewerLogo(): void
+    {
+        $this->grantSettingsView();
+        $profile = ['clinic_name' => 'Initial name', 'clinic_logo_path' => 'file/download/123'];
+        $revision = ClinicSettingsReview::revision('clinic', $this->clinic, $profile);
+        $this->setting($this->clinic, 'clinic_name', 'Initial name');
+        $this->setting($this->clinic, 'clinic_logo_path', 'file/download/456');
+        $post = ['rendered_clinic_id' => (string) $this->clinic, 'clinic_logo_remove' => '1',
+            'clinic_name' => 'Draft name', 'clinic_address' => 'Synthetic clinic address', 'clinic_phone' => '1234567890',
+            'clinic_email' => 'clinic@example.test', 'clinic_tagline' => '', 'clinic_website' => ''];
+        foreach ([$revision, null, []] as $submitted) {
+            $path = $this->settingsRedirect($this->post('/settings/updateClinic', ['settings_revision' => $submitted] + $post), 'clinic');
+            self::assertStringContainsString(lang('Settings.changed'), $this->settingsPage($path)->response()->getBody());
+            self::assertSame('Initial name', $this->value('clinic_name'));
+            self::assertSame('file/download/456', $this->value('clinic_logo_path'));
+            self::assertSame(0, $this->db->transDepth);
+        }
     }
 
     public function testTimezoneCannotReinterpretExistingVisitsButOtherSystemPreferencesStillSave(): void
@@ -154,10 +200,264 @@ final class PhaseBSettingsTest extends CIUnitTestCase
         $this->assertSame('ar',$this->value('ui_language'));
     }
 
+    private function settingsRedirect($response, string $query): string
+    {
+        $response->assertRedirect();
+        $url = $response->getRedirectUrl();
+        self::assertSame('/settings', parse_url($url, PHP_URL_PATH));
+        $actual = parse_url($url, PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^tab=' . preg_quote($query, '/') . '&retry=[a-f0-9]{32}$/D', $actual);
+        return '/settings?' . $actual;
+    }
+
+    private function settingsPage(string $path)
+    {
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertOK();
+        return $page;
+    }
+
+    public function testProfileRetriesKeepSeparateTabsAndRecheckAfterLanguageSwitch(): void
+    {
+        $this->grantSettingsView();
+        session()->set('ui_locale', 'en');
+        $profile = $this->settingsPage('/settings?tab=clinic');
+        self::assertSame(1, preg_match('/name="settings_revision" value="([a-f0-9]{64})"/', $profile->getBody(), $match));
+        $invalid = ['rendered_clinic_id'=>(string) $this->clinic, 'settings_revision'=>$match[1],
+            'clinic_email'=>'', 'clinic_phone'=>'1234567890', 'clinic_address'=>'Synthetic street',
+            'clinic_logo_remove'=>'1', 'proof_token'=>'private-proof', 'kiosk_pin'=>'private-pin'];
+        $first = $this->settingsRedirect($this->post('/settings/updateClinic', ['clinic_name'=>'FirstDraft'] + $invalid), 'clinic');
+        $other = $this->settingsRedirect($this->post('/settings/updateClinic', ['clinic_name'=>'OtherDraft'] + $invalid), 'clinic');
+        self::assertNotSame($first, $other);
+        self::assertStringNotContainsString('private-', serialize(session()->getTempdata()));
+        self::assertStringNotContainsString('clinic_logo_remove', serialize(session()->getTempdata()));
+        $this->settingsPage('/settings?tab=clinic')->assertDontSee('FirstDraft');
+        $links = [];
+        foreach ([$other=>'OtherDraft', $first=>'FirstDraft'] as $path=>$name) {
+            $doc = new \DOMDocument();
+            $doc->loadHTML($this->settingsPage($path)->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $dom = new \DOMXPath($doc);
+            self::assertSame($name, $dom->evaluate('string(//form[@data-recovered]//input[@name="clinic_name"]/@value)'));
+            self::assertSame(1, $dom->query('//*[@data-settings-errors]//a[@href="#setting-clinic_email"]')->length);
+            $links[$name] = $dom->evaluate('string(//a[@data-retry-language]/@href)');
+            self::assertStringNotContainsString(substr($path, -32), implode(' ', session()->getTempKeys()));
+        }
+        $arabic = $this->settingsPage($this->switchSettingsToArabic($links['FirstDraft']));
+        $arabic->assertSee('FirstDraft');
+        $arabic->assertDontSee('OtherDraft');
+        self::assertStringContainsString(lang('Studio.checkFields', [], 'ar'), $arabic->response()->getBody());
+        $this->setting($this->clinic, 'clinic_name', 'CurrentName');
+        $changed = $this->settingsPage($this->switchSettingsToArabic($links['OtherDraft']));
+        self::assertStringContainsString(lang('Settings.changed', [], 'ar'), $changed->response()->getBody());
+        $changed->assertDontSee('OtherDraft');
+        self::assertStringNotContainsString('OtherDraft', serialize(session()->getTempdata()));
+    }
+
+    public function testRoomRetryKeepsBookingThroughLanguageSwitchAndRejectsExpiredResume(): void
+    {
+        $this->grantSettingsView();
+        $create = $this->db->table('permissions')->where(['module'=>'appointments', 'action'=>'create'])->get()->getRowArray();
+        self::assertNotEmpty($create);
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$create['id'], 'granted'=>1]);
+        session()->set('ui_locale', 'en');
+        $this->settingsPage('/settings?tab=hours');
+        $resume = \App\Libraries\BookingDraft::issue(['step'=>'return', 'notes'=>'booking-only'], $this->actor);
+        self::assertNotNull($resume);
+        $input = ['rendered_clinic_id'=>(string) $this->clinic, 'room_action'=>'create',
+            'room_name'=>str_repeat('R', 101), 'resume_booking'=>$resume];
+        $response = $this->post('/settings/rooms', $input);
+        $path = $this->settingsRedirect($response, 'hours&resume_booking=' . $resume);
+        self::assertSame('setting-room-name-new', parse_url($response->getRedirectUrl(), PHP_URL_FRAGMENT));
+        $doc = new \DOMDocument();
+        $doc->loadHTML($this->settingsPage($path)->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $dom = new \DOMXPath($doc);
+        $switch = $dom->evaluate('string(//a[@data-retry-language]/@href)');
+        $arabic = $this->settingsPage($this->switchSettingsToArabic($switch));
+        self::assertStringContainsString('name="resume_booking" value="' . $resume . '"', $arabic->getBody());
+        self::assertStringContainsString($input['room_name'], $arabic->getBody());
+        self::assertStringNotContainsString('booking-only', $arabic->getBody());
+        self::assertStringNotContainsString('settings/save-schedule', $arabic->getBody());
+        $pending = $this->settingsRedirect($this->post('/settings/rooms', $input), 'hours&resume_booking=' . $resume);
+        session()->removeTempdata(\App\Libraries\BookingDraft::pendingKey($resume, $this->actor));
+        $expired = $this->settingsRedirect($this->withSession()->withHeaders([])->get($pending), 'hours');
+        $page = $this->settingsPage($expired);
+        self::assertStringContainsString(lang('DoctorScheduleSettings.bookingExpired', [], 'ar'), $page->response()->getBody());
+        self::assertStringNotContainsString($input['room_name'], $page->getBody());
+        self::assertStringNotContainsString($resume, $page->getBody());
+        $invalid = $this->settingsRedirect($this->post('/settings/rooms', ['resume_booking'=>['bad']] + $input), 'hours');
+        self::assertStringContainsString(lang('DoctorScheduleSettings.bookingExpired', [], 'ar'), $this->settingsPage($invalid)->response()->getBody());
+    }
+
+    public function testHoursAndRoomRetriesStaySeparateAndRejectAnotherSection(): void
+    {
+        $this->grantSettingsView();
+        $review = ['rendered_clinic_id'=>(string) $this->clinic];
+        $name = str_repeat('R', 101);
+        $room = $this->settingsRedirect($this->post('/settings/rooms', $review + [
+            'room_action'=>'create', 'room_name'=>$name,
+        ]), 'hours');
+        $hours = $this->settingsRedirect($this->post('/settings/save-schedule', $review + [
+            'settings_revision'=>ClinicSettingsReview::revision('hours', $this->clinic, []),
+            'target_type'=>'clinic_hours', 'working_hours_start'=>'22:15', 'working_hours_end'=>'08:00',
+            'proof_token'=>'private-proof', 'dispositions'=>[['reason'=>'private-reason']],
+        ] + $this->hours()), 'hours');
+        self::assertStringNotContainsString('private-', serialize(session()->getTempdata()));
+        $page = $this->settingsPage($hours);
+        $page->assertDontSee($name);
+        self::assertMatchesRegularExpression('/name="working_hours_start"[^>]+value="22(?:&#x3A;|:)15"/i', $page->getBody());
+        $page = $this->settingsPage($room);
+        $page->assertSee($name);
+        self::assertSame(1, substr_count($page->getBody(), ' data-recovered'));
+        $another = $this->settingsRedirect($this->post('/settings/rooms', $review + [
+            'room_action'=>'create', 'room_name'=>$name,
+        ]), 'hours');
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->withSession()->withHeaders([])->get(str_replace('tab=hours', 'tab=system', $another));
+    }
+
+    public function testPersonalAlertsRejectStaleTabAndRecheckEarlierSuccess(): void
+    {
+        $original = $this->openPersonalAlerts();
+        $first = ['email_notifications'=>0, 'sms_notifications'=>0, 'appointment_created'=>1, 'low_stock_alerts'=>0];
+        $latest = array_replace($first, ['appointment_created'=>0]);
+        $olderSuccess = $this->postAlerts($original, $first);
+        [$current] = $this->alertPage($first);
+        self::assertNotSame($original['settings_revision'], $current['settings_revision']);
+        $success = $this->postAlerts($current, $latest);
+        $stale = $this->postAlerts($original, $first);
+
+        $this->alertPage($latest, $stale, 'Settings.changed');
+        $this->alertPage($latest, $olderSuccess, 'Settings.changed');
+        [$review] = $this->alertPage($latest, $success, 'Studio.noticePreferencesSaved');
+        $review['rendered_membership_id'] = (string) ((int) $review['rendered_membership_id'] + 1);
+        $this->alertPage($latest, $this->postAlerts($review, $first), 'Studio.alertUnavailable');
+        $this->assertStoredAlerts($latest);
+    }
+
+    public function testPersonalAlertRetriesKeepSeparateChoicesAcrossLanguageSwitch(): void
+    {
+        $review = $this->openPersonalAlerts();
+        $one = ['email_notifications'=>0, 'sms_notifications'=>0, 'appointment_created'=>0, 'low_stock_alerts'=>1];
+        $two = ['email_notifications'=>1, 'sms_notifications'=>0, 'appointment_created'=>0, 'low_stock_alerts'=>0];
+        // The saver refuses to take ownership of a caller's transaction.
+        self::assertTrue($this->db->transBegin());
+        try {
+            $first = $this->postAlerts($review, $one);
+            $second = $this->postAlerts($review, $two);
+            self::assertSame(1, $this->db->transDepth);
+        } finally {
+            $this->db->transRollback();
+        }
+        self::assertNotSame($first, $second);
+        $this->assertStoredAlerts([]);
+        $this->alertPage(\App\Models\ClinicUserModel::ALERT_DEFAULTS);
+        [, $otherSwitch] = $this->alertPage($two, $second, 'Studio.alertRetry');
+        [, $switch] = $this->alertPage($one, $first, 'Studio.alertRetry');
+        self::assertNotSame($otherSwitch, $switch);
+        [$retry] = $this->alertPage($one, $this->switchSettingsToArabic($switch), 'Studio.alertRetry', 'ar');
+        $this->alertPage($one, $this->postAlerts($retry, $one), 'Studio.noticePreferencesSaved', 'ar');
+        $this->alertPage($one, $this->switchSettingsToArabic($otherSwitch), 'Settings.changed', 'ar');
+        $this->assertStoredAlerts($one);
+    }
+
+    private function switchSettingsToArabic(string $switch): string
+    {
+        self::assertSame('/language/switch/ar', parse_url($switch, PHP_URL_PATH));
+        $redirect = $this->withSession()->withHeaders([])->get('/language/switch/ar?' . parse_url($switch, PHP_URL_QUERY));
+        $redirect->assertRedirect();
+        self::assertSame('/settings', parse_url($redirect->getRedirectUrl(), PHP_URL_PATH));
+        return '/settings?' . parse_url($redirect->getRedirectUrl(), PHP_URL_QUERY);
+    }
+
+    private const ALERTS_PAGE = '/settings?tab=communications&subtab=alerts';
+    private const SIBLING = ['unrelated'=>['nested'=>[false, 'keep', 7]]];
+
+    private function grantSettingsView(): void
+    {
+        $view = $this->db->table('permissions')->where(['module'=>'settings', 'action'=>'view'])->get()->getRowArray();
+        self::assertNotEmpty($view);
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$view['id'], 'granted'=>1]);
+    }
+
+    private function openPersonalAlerts(): array
+    {
+        session()->set('ui_locale', 'en');
+        $this->grantSettingsView();
+        $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$this->actor])
+            ->update(['preferences'=>json_encode(self::SIBLING, JSON_THROW_ON_ERROR)]);
+        return $this->alertPage(\App\Models\ClinicUserModel::ALERT_DEFAULTS)[0];
+    }
+
+    private function assertStoredAlerts(array $values): void
+    {
+        $json = $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic, 'user_id'=>$this->actor])
+            ->get()->getRowArray()['preferences'];
+        $stored = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        $expected = self::SIBLING + $values;
+        ksort($expected);
+        ksort($stored);
+        self::assertSame($expected, $stored);
+    }
+
+    private function postAlerts(array $review, array $values): string
+    {
+        // Keep tempdata from other tabs. session()->get() omits it.
+        $config = config('Security');
+        $hash = service('security')->getHash();
+        $response = $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash])
+            ->call('POST', '/settings/notifications/update', $review + [
+                'preferences'=>array_map('strval', $values), $config->tokenName=>$hash,
+            ]);
+        $response->assertRedirect();
+        self::assertSame('/settings', parse_url($response->getRedirectUrl(), PHP_URL_PATH));
+        $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^tab=alerts&retry=[a-f0-9]{32}$/D', $query);
+        return '/settings?' . $query;
+    }
+
+    private function alertPage(array $values, string $path = self::ALERTS_PAGE, ?string $message = null, string $locale = 'en'): array
+    {
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $dom = new \DOMXPath($doc);
+        self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+        self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+        $form = '//form[@data-settings-form and @method="post" and @action="' . base_url('settings/notifications/update') . '"]';
+        self::assertSame(1, $dom->query($form)->length);
+        $review = [];
+        foreach (['rendered_clinic_id', 'rendered_membership_id', 'settings_revision'] as $name) {
+            $review[$name] = $dom->evaluate("string($form//input[@name='$name']/@value)");
+            self::assertNotEmpty($review[$name]);
+        }
+        foreach ($values as $name => $value) {
+            $input = $form . "//input[@type='checkbox' and @name='preferences[$name]' and not(@disabled)]";
+            self::assertSame(1, $dom->query($input)->length, $name);
+            self::assertSame($value, $dom->query($input . '[@checked]')->length, $name);
+        }
+        self::assertSame($message === 'Studio.alertRetry' ? 1 : 0, $dom->query($form . '[@data-settings-form and @data-recovered]')->length);
+        $notice = $form . '/preceding-sibling::p[@autofocus]';
+        self::assertSame($message === null ? 0 : 1, $dom->query($notice)->length);
+        $switch = $dom->evaluate('string(//a[@data-retry-language]/@href)');
+        if ($message !== null) {
+            self::assertSame(lang($message, [], $locale), $dom->evaluate("string($notice)"));
+            self::assertSame($message === 'Studio.noticePreferencesSaved' ? 'status' : 'alert', $dom->evaluate("string($notice/@role)"));
+            parse_str(parse_url($path, PHP_URL_QUERY), $query);
+            self::assertSame('alerts', $query['tab']);
+            self::assertStringNotContainsString($query['retry'], implode(' ', session()->getTempKeys()));
+            self::assertNotEmpty($switch);
+            self::assertStringNotContainsString($query['retry'], $switch);
+        }
+        return [$review, $switch];
+    }
+
     private function post(string $path,array $data)
     {
         $security=service('security');$config=config('Security');$hash=$security->getHash();
-        return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
+        return $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
             ->call('post',$path,array_merge($data,[$config->tokenName=>$hash]));
     }
     private function save(array $input):array {return (new \ReflectionMethod(Settings::class,'persistSchedulingSettings'))->invoke(new Settings(),$input);}

@@ -125,7 +125,7 @@
 </header>
 <div class="platform-recent-requests">
 <?php foreach(($recent_plan_requests??[]) as $row): ?>
-<a href="<?= base_url('controlplane/plan-requests') ?>">
+<a href="<?= base_url('controlplane/plan-requests?request_id=' . (int) $row['id']) ?>">
 <div>
 <h3>
 <?= esc($row['clinic_name']??'') ?>
@@ -245,65 +245,74 @@
 </div>
 </div>
 <section class="platform-overview-panel platform-overview-trends">
-<header>
-<h2>
-<?= esc(lang('Studio.platformTrends')) ?>
-</h2>
-</header>
-<div class="platform-trend-grid">
-<?php foreach(['clinic_growth'=>['platformClinicGrowth','label','value'],'activity_series'=>['platformAuditVolume','day','total'],'plan_distribution'=>['platformPlanDistribution','label','value']] as $key=>[$label,$dateKey,$amountKey]): ?>
-<section>
-<h3 class="section-heading">
-<?= esc(lang('Studio.'.$label)) ?>
-</h3>
-<table class="studio-grid" data-grid-widths="55,45" aria-label="<?= esc(lang('Studio.'.$label),'attr') ?>">
-<thead>
-<tr>
-<th scope="col">
-<?= esc(lang($key==='plan_distribution'?'Studio.planName':'Studio.platformPeriod')) ?>
-</th>
-<th scope="col">
-<?= esc(lang('Studio.platformCount')) ?>
-</th>
-</tr>
-</thead>
-<tbody>
-<?php foreach(($chart_data[$key]??[]) as $point): ?>
-<tr>
-<td>
-<?= esc($point[$dateKey]??'') ?>
-</td>
-<td dir="ltr">
-<?= number_format((float)($point[$amountKey]??0)) ?>
-</td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<?php if(empty($chart_data[$key])): ?>
-<p class="platform-overview-empty">
-<?= esc(lang('Studio.emptyList')) ?>
-</p>
-<?php endif; ?>
-</section>
-<?php endforeach; ?>
-<section>
-<h3 class="section-heading">
-<?= esc(lang('Studio.platformClinicStatus')) ?>
-</h3>
-<dl class="platform-overview-facts">
-<?php foreach(($chart_data['status_breakdown']??[]) as $status=>$count): ?>
-<div>
-<dt>
-<?= esc($cpStatus($status)) ?>
-</dt>
-<dd>
-<?= number_format((int)$count) ?>
-</dd>
-</div>
-<?php endforeach; ?>
-</dl>
-</section>
-</div>
+    <header>
+        <h2><?= esc(lang('Studio.platformTrends')) ?></h2>
+    </header>
+    <div class="platform-trend-grid">
+        <section>
+            <h3 class="section-heading"><?= esc(lang('Studio.platformClinicStatus')) ?></h3>
+            <dl class="platform-overview-facts">
+                <?php foreach (($chart_data['status_breakdown'] ?? []) as $status => $count): ?>
+                    <div>
+                        <dt><?= esc($cpStatus($status)) ?></dt>
+                        <dd><?= number_format((int) $count) ?></dd>
+                    </div>
+                <?php endforeach; ?>
+            </dl>
+        </section>
+        <?php
+        $trends = [
+            'clinic_growth' => ['platformClinicGrowth', 'label', 'value'],
+            'activity_series' => ['platformAuditVolume', 'day', 'total'],
+            'plan_distribution' => ['platformPlanDistribution', 'label', 'value'],
+        ];
+        foreach ($trends as $key => [$label, $labelKey, $amountKey]):
+            $headingId = 'platform-trend-' . $key;
+            $isPlan = $key === 'plan_distribution';
+            $points = $chart_data[$key] ?? [];
+            // Keep lists up to the length of the daily activity table in view.
+            $foldPlans = $isPlan && count($points) > 14;
+        ?>
+            <section data-trend="<?= esc($key, 'attr') ?>">
+                <?php if ($foldPlans): ?>
+                    <details class="platform-plan-breakdown">
+                        <summary class="button secondary">
+                            <h3 id="<?= esc($headingId, 'attr') ?>">
+                                <span><?= esc(lang('Studio.' . $label)) ?></span>
+                                <span><?= esc(lang('UI.cpPlans')) ?> <bdi dir="ltr"><?= number_format(count($points)) ?></bdi></span>
+                            </h3>
+                        </summary>
+                <?php else: ?>
+                    <h3 class="section-heading" id="<?= esc($headingId, 'attr') ?>">
+                        <?= esc(lang('Studio.' . $label)) ?>
+                    </h3>
+                <?php endif; ?>
+                <div class="grid-scroll" tabindex="0" role="region" aria-labelledby="<?= esc($headingId, 'attr') ?>">
+                    <table class="studio-grid" data-grid-widths="55,45" aria-labelledby="<?= esc($headingId, 'attr') ?>">
+                        <thead>
+                            <tr>
+                                <th scope="col"><?= esc(lang($isPlan ? 'Studio.planName' : 'Studio.platformPeriod')) ?></th>
+                                <th scope="col"><?= esc(lang('Studio.platformCount')) ?></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($points as $point): ?>
+                                <tr>
+                                    <td><bdi dir="<?= $isPlan ? 'auto' : 'ltr' ?>"><?= esc($point[$labelKey] ?? '') ?></bdi></td>
+                                    <td dir="ltr"><?= number_format((float) ($point[$amountKey] ?? 0)) ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php if ($foldPlans): ?>
+                    </details>
+                <?php endif; ?>
+                <?php if (empty($points)): ?>
+                    <p class="platform-overview-empty"><?= esc(lang('Studio.emptyList')) ?></p>
+                <?php endif; ?>
+            </section>
+        <?php endforeach; ?>
+    </div>
 </section>
 <?= $this->endSection() ?>

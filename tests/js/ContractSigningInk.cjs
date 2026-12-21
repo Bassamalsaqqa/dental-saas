@@ -4,20 +4,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// Run the actual inline handlers with controlled pixel readback. No browser or HTTP.
+// Run the actual staff and kiosk handlers with controlled pixel readback. No browser or HTTP.
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAJBCfX/AAHiAVDDH9pGAAAAAElFTkSuQmCC';
 const ink = [17, 24, 39, 255];
 const clear = [0, 0, 0, 0];
 function fixture(kiosk) {
-    const file = kiosk ? 'kiosk/check_in.php' : 'contracts/show.php';
-    const view = fs.readFileSync(path.join(__dirname, '../../app/Views', file), 'utf8');
-    const script = view.split('<script>')[1].split('</script>')[0];
+    const script = kiosk
+        ? fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-kiosk-access.js'), 'utf8')
+        : fs.readFileSync(path.join(__dirname, '../../app/Views/contracts/show.php'), 'utf8').split('<script>')[1].split('</script>')[0];
     const elements = new Map();
     const requests = [];
     const element = () => ({
         dataset: { required: 'required', unreadable: 'unreadable' }, style: {}, events: {},
         children: [], value: '', textContent: '', focus() {}, scrollIntoView() {},
         classList: { add() {}, remove() {} }, appendChild() {},
+        isConnected:true, showModal() { this.open = true; }, reset() {},
+        setAttribute() {}, removeAttribute() {}, querySelector() { return get('child'); }, querySelectorAll() { return []; },
         addEventListener(name, fn) { this.events[name] = fn; }
     });
     const get = id => {
@@ -39,19 +41,27 @@ function fixture(kiosk) {
         width: 2, height: 1, getContext: () => ctx, toDataURL: () => png,
         getBoundingClientRect: () => ({ left: 0, top: 0, width: 2, height: 1 })
     });
+    if (kiosk) {
+        get('kiosk-labels').textContent = JSON.stringify({ required:'required', unreadable:'unreadable' });
+        elements.set('kioskPhoneInput', null);
+    }
     const scope = vm.createContext({
-        document: { getElementById: get, querySelectorAll: () => [], createElement: element },
+        AbortSignal,
+        document: { getElementById: get, querySelector: () => null, querySelectorAll: () => [], createElement: element },
         window: { addEventListener() {} }, kioskI18n: { required: 'required', unreadable: 'unreadable' },
         FormData: class { constructor() { this.signature = data.value; } },
         fetch: async (url, options) => {
             requests.push(options.body.signature);
-            return { ok: false, json: async () => ({ message: 'retry' }) };
+            return { ok: false, status:400, json: async () => ({ success:false, message: 'retry', recovery:'correct' }) };
         }
     });
-    vm.runInContext(kiosk ? script.slice(script.indexOf('const kioskModal =')) : script, scope);
+    vm.runInContext(script, scope);
     return {
         requests, message, data, ctx, canvas, clear: () => reset.events.click(),
-        reopen: () => vm.runInContext('openContractModal({id:11, patient_id:13, total_cost:0})', scope),
+        reopen() {
+            get('kioskContractModal').open = false;
+            get('kiosk-open-review').events.click();
+        },
         draw(color = ink, touch = false) {
             mark = color;
             const point = { clientX: 1, clientY: 0 };

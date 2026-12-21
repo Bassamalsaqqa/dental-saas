@@ -74,4 +74,29 @@ $single = $save(['q'=>'0'] + $empty);
 $check($single['page_ref'] === $single['filter_ref'] && $read($single['page_ref']) === ['q'=>'0'], 'Literal zero search');
 $page = $save(['before'=>$cursor] + $empty);
 $check($page['filter_ref'] === null && $read($page['page_ref']) === ['tab'=>'examinations','before'=>$cursor], 'Cursor without filters');
+
+$directory = clone $session;
+$directory->scope = ['user_id'=>8, 'active_clinic_id'=>12];
+$term = 'نور 0012';
+$list = PatientHistoryReturn::rememberDirectory($directory, $term, 100, 100, 'asc');
+$check(is_string($list) && preg_match('/^[a-f0-9]{32}$/D', $list), 'Opaque directory ref');
+$check(PatientHistoryReturn::restoreDirectory($directory, $list) === [
+    'search'=>$term, 'start'=>100, 'length'=>100, 'sort'=>'asc',
+], 'Directory state excludes patient records');
+$check(PatientHistoryReturn::restore($directory, 101, $list) === null, 'No cross-purpose ref');
+$check(PatientHistoryReturn::rememberDirectory($directory, $term, 100, 100, 'asc') === $list, 'Same directory state reuses the ref');
+foreach ([['user_id'=>99],['active_clinic_id'=>4],['global_mode'=>true],['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $change) {
+    $directory->scope = $change + ['user_id'=>8, 'active_clinic_id'=>12];
+    $check(PatientHistoryReturn::restoreDirectory($directory, $list) === null, 'Different directory scope');
+}
+$directory->scope = ['user_id'=>8, 'active_clinic_id'=>12];
+for ($i=0; $i<18; $i++) PatientHistoryReturn::rememberDirectory($directory, 'file '.$i, 0, 50, 'desc');
+$check(PatientHistoryReturn::restoreDirectory($directory, $list) === null, 'Bounded directory state');
+$visit = PatientHistoryReturn::rememberVisitSearch($directory, 'نور');
+$check(is_string($visit) && PatientHistoryReturn::visitSearch($directory, $visit) === 'نور', 'Restore calendar term');
+$check(PatientHistoryReturn::restoreDirectory($directory, $visit) === null, 'No directory reference crossover');
+$check(PatientHistoryReturn::rememberVisitSearch($directory, 'نور') === $visit, 'Reuse the current calendar reference');
+$check(PatientHistoryReturn::rememberVisitSearch($directory, str_repeat('a', 1025)) === null, 'Bounded term');
+$directory->scope['active_clinic_id']++;
+$check(PatientHistoryReturn::visitSearch($directory, $visit) === null, 'Clinic switch rejects calendar search');
 echo "PASS patient history references, expiry, scope, reuse and capacity\n";

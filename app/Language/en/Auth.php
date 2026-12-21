@@ -22,11 +22,12 @@
 return [
 	// Errors
 	'error_security' => 'This form post did not pass our security checks.',
+	'platform_admin_required' => 'Only a platform administrator can do this.',
 
 	// Login
 	'login_heading'         => 'Sign In',
-	'login_subheading'      => 'Enter your username or email and password to access your clinic workspace.',
-	'login_identity_label'  => 'Username or Email',
+	'login_subheading'      => 'Use your clinic account to sign in.',
+	'login_identity_label'  => 'Email address',
 	'login_password_label'  => 'Password',
 	'login_remember_label'  => 'Keep me signed in',
 	'login_submit_btn'      => 'Log In',
@@ -60,15 +61,6 @@ return [
 	'index_inactive_link'     => 'Inactive',
 	'index_create_user_link'  => 'Create a new user',
 	'index_create_group_link' => 'Create a new group',
-
-	// Deactivate User
-	'deactivate_heading'                  => 'Deactivate User',
-	'deactivate_subheading'               => 'Are you sure you want to deactivate the user \'%s\'',
-	'deactivate_confirm_y_label'          => 'Yes:',
-	'deactivate_confirm_n_label'          => 'No:',
-	'deactivate_submit_btn'               => 'Submit',
-	'deactivate_validation_confirm_label' => 'confirmation',
-	'deactivate_validation_user_id_label' => 'user ID',
 
 	// Create User
 	'create_user_heading'                           => 'Create User',

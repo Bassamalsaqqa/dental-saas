@@ -1,11 +1,4 @@
 <script>
-    const patientShowI18n = {
-        saving: '<?= esc(lang('UI.patientSaving'), 'js') ?>',
-        toothUpdatedSuccess: '<?= esc(lang('UI.patientToothUpdatedSuccess'), 'js') ?>',
-        toothUpdateError: '<?= esc(lang('UI.patientToothUpdateError'), 'js') ?>',
-        toothUpdateGenericError: '<?= esc(lang('UI.patientToothUpdateGenericError'), 'js') ?>',
-        unknown: '<?= esc(lang('UI.patientUnknown'), 'js') ?>'
-    };
     const patientMiniOdontogramData = <?= json_encode(array_values($odontogram ?? []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     function initPatientMiniOdontogramPreview() {
@@ -91,133 +84,71 @@
             initialTab = requestedPatientTab;
         }
 
-        const shouldOpenAttachments = <?= json_encode((bool) session('attachments_flash')) ?>;
-        if (shouldOpenAttachments && validTabs.includes('attachments')) {
-            initialTab = 'attachments';
-        }
-
-        const dropzone = document.getElementById('attachmentDropzone');
-        const fileInput = document.getElementById('attachmentInput');
-        const fileList = document.getElementById('attachmentFileList');
-
-        if (dropzone && fileInput && fileList) {
-            const renderFiles = (files) => {
-                fileList.replaceChildren();
-                if (!files || files.length === 0) {
-                    return;
-                }
-                Array.from(files).forEach(file => {
-                    const row = document.createElement('div');
-                    row.className = 'flex items-center justify-between rounded-md bg-white px-3 py-2 border border-gray-200';
-                    const name = document.createElement('div');
-                    name.className = 'text-sm text-gray-700';
-                    name.textContent = file.name;
-                    const size = document.createElement('div');
-                    size.className = 'text-xs text-gray-500';
-                    size.textContent = `${(file.size / 1024 / 1024).toFixed(2)} MB`;
-                    row.appendChild(name);
-                    row.appendChild(size);
-                    fileList.appendChild(row);
-                });
-            };
-
-            const setHover = (active) => {
-                dropzone.classList.toggle('ring-2', active);
-                dropzone.classList.toggle('ring-blue-400', active);
-                dropzone.classList.toggle('bg-blue-50', active);
-            };
-
-            ['dragenter', 'dragover'].forEach(evt => {
-                dropzone.addEventListener(evt, (event) => {
-                    event.preventDefault();
-                    setHover(true);
-                });
-            });
-
-            ['dragleave', 'drop'].forEach(evt => {
-                dropzone.addEventListener(evt, (event) => {
-                    event.preventDefault();
-                    setHover(false);
-                });
-            });
-
-            dropzone.addEventListener('drop', (event) => {
-                const files = event.dataTransfer?.files;
-                if (!files || files.length === 0) {
-                    return;
-                }
-                const dataTransfer = new DataTransfer();
-                Array.from(files).forEach(file => dataTransfer.items.add(file));
-                fileInput.files = dataTransfer.files;
-                renderFiles(fileInput.files);
-            });
-
-            dropzone.addEventListener('click', () => {
-                fileInput.click();
-            });
-
-            dropzone.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    fileInput.click();
-                }
-            });
-
-            fileInput.addEventListener('change', () => {
-                renderFiles(fileInput.files);
+        if (window.StudioDialogs?.submitConfirm) {
+            document.querySelectorAll('[data-remove-file]').forEach(button => {
+                button.addEventListener('click', window.StudioDialogs.submitConfirm);
+                button.disabled = false;
             });
         }
 
         const shouldOpenContracts = <?= json_encode((bool) session('contracts_flash')) ?>;
-        if (shouldOpenContracts && validTabs.includes('contracts')) {
+        if (!requestedPatientTab && shouldOpenContracts && validTabs.includes('contracts')) {
             initialTab = 'contracts';
         }
 
         showTab(initialTab);
-        if (patientProfileUrl.searchParams.has('history_ref') && initialTab === requestedPatientTab) {
-            document.getElementById(initialTab + '-tab')?.focus();
-        }
         // Restore focus only for an intentional server-backed tab switch.
         try {
             const pending = JSON.parse(sessionStorage.getItem('patientHistorySwitch'));
             sessionStorage.removeItem('patientHistorySwitch');
             if (pending?.path === location.pathname && pending.tab === initialTab && initialTab === requestedPatientTab) {
-                document.getElementById(initialTab + '-tab')?.focus({preventScroll:true});
-                window.scrollTo({top:pending.top, behavior:'instant'});
+                const tab = document.getElementById(initialTab + '-tab');
+                tab?.focus({preventScroll:true});
+                if (Number.isFinite(pending.top)) {
+                    window.scrollTo({top:pending.top, behavior:'instant'});
+                }
+                tab?.scrollIntoView({block:'nearest', behavior:'instant'});
+                return;
             }
         } catch {}
-        try {
-            const top = sessionStorage.getItem('patientLedgerTop');
-            sessionStorage.removeItem('patientLedgerTop');
-            if (initialTab === 'finances' && top !== null) {
-                document.getElementById('finances-tab')?.focus({preventScroll:true});
-                window.scrollTo({top:Number(top), behavior:'instant'});
-            }
-        } catch {}
+        // A direct record link should land on its content without stealing focus from a
+        // recovered form, drawer, fragment target or browser Back restoration.
+        if (location.hash || performance.getEntriesByType('navigation')[0]?.type === 'back_forward') return;
+        const fileTarget = initialTab === 'attachments'
+            ? document.querySelector('[data-file-feedback]') || document.querySelector('[data-file-selection]')
+            : null;
+        if (fileTarget || (initialTab !== 'details' && initialTab === requestedPatientTab)) {
+            const target = fileTarget || document.getElementById(initialTab + '-tab');
+            requestAnimationFrame(() => {
+                if (document.activeElement !== document.body || !target?.getClientRects().length) return;
+                target.focus({preventScroll:true});
+                target.scrollIntoView({block:'start', behavior:'instant'});
+            });
+        }
     });
 
     function showTab(tabName, event = null) {
-        if (event && typeof event.preventDefault === 'function') {
-            event.preventDefault();
-        }
+        event?.preventDefault?.();
         const panel = document.getElementById(tabName + '-content');
-        if (event && panel?.hasAttribute('data-deferred-history')) {
-            // Use the same validated filters and return path as the no-script link.
-            const url = new URL(panel.querySelector('a').href);
+        const trigger = event?.target?.closest('[data-patient-tab]');
+        const shortcut = trigger && trigger.getAttribute('role') !== 'tab';
+        const deferredLedger = tabName === 'finances' && document.getElementById('finances-tab')?.hasAttribute('data-deferred-ledger');
+        if (deferredLedger || (event && panel?.hasAttribute('data-deferred-history'))) {
+            // Keep native history filters and the validated record return path.
+            const url = new URL(deferredLedger ? location.href : panel.querySelector('a').href);
+            if (deferredLedger) {
+                url.searchParams.delete('attachment_id');
+                url.searchParams.delete('history_before');
+                url.searchParams.set('tab', 'finances');
+                url.hash = '';
+            }
             try {
-                sessionStorage.setItem('patientHistorySwitch', JSON.stringify({path:url.pathname, tab:tabName, top:window.scrollY}));
+                sessionStorage.setItem('patientHistorySwitch', JSON.stringify({
+                    path: url.pathname, tab: tabName, top: shortcut ? null : window.scrollY,
+                }));
             } catch {
                 url.hash = tabName + '-tab';
             }
-            window.location.assign(url);
-            return false;
-        }
-        if (tabName === 'finances' && document.getElementById('finances-tab')?.hasAttribute('data-deferred-ledger')) {
-            const url = new URL(window.location.href);
-            url.searchParams.delete('history_before');
-            url.searchParams.set('tab', 'finances');
-            url.hash = '';
-            try { sessionStorage.setItem('patientLedgerTop', String(window.scrollY)); } catch {}
             window.location.assign(url);
             return false;
         }
@@ -256,6 +187,12 @@
         }
 
         const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('file_result');
+        if (tabName === 'attachments' && patientProfileUrl.searchParams.has('attachment_id')) {
+            nextUrl.searchParams.set('attachment_id', patientProfileUrl.searchParams.get('attachment_id'));
+        } else {
+            nextUrl.searchParams.delete('attachment_id');
+        }
         if (nextUrl.searchParams.get('tab') !== tabName) { nextUrl.searchParams.delete('history_before'); }
         // Reopening a resident continuation must keep the URL aligned with its rows.
         if (tabName === requestedPatientTab && patientProfileUrl.searchParams.has('history_before')) {
@@ -276,7 +213,11 @@
         if (!isBoundedHistoryTab(tabName) && tabName !== 'details') {
             filterTable(tabName);
         }
-        if (event) {
+        if (shortcut) {
+            const destination = document.getElementById(trigger.dataset.patientFocus) || selectedTab;
+            destination?.focus({preventScroll:true});
+            destination?.scrollIntoView({block:'start', behavior:'instant'});
+        } else if (event) {
             window.scrollTo({left:currentX, top:currentY, behavior:'instant'});
         }
 
@@ -341,22 +282,12 @@
                 );
             }
             
-            // Check date range (prefer ISO data-date when available)
-            if (startDate || endDate) {
-                const dateCell = cells[0];
-                const rawDate = row.dataset.date || (dateCell ? dateCell.getAttribute('data-date') : '') || (dateCell ? dateCell.textContent.trim() : '');
-                const cellDate = rawDate ? new Date(rawDate) : null;
-                
-                if (cellDate && !isNaN(cellDate.getTime())) {
-                    if (startDate && cellDate < new Date(startDate + 'T00:00:00')) {
-                        matchesDateRange = false;
-                    }
-                    if (endDate && cellDate > new Date(endDate + 'T23:59:59')) {
-                        matchesDateRange = false;
-                    }
-                }
+            // Use the clinic day in the markup. The operator's time zone must not shift it.
+            const day = row.dataset.date || cells[0]?.dataset.date || '';
+            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+                matchesDateRange = (!startDate || day >= startDate) && (!endDate || day <= endDate);
             }
-            
+
             if (matchesSearch && matchesDateRange) {
                 row.style.display = '';
                 visibleCount++;
@@ -368,10 +299,10 @@
 
         // Show/hide "no results" message
         const noResultsDiv = document.querySelector(`#${tabName}-content .patient-filter-empty`) || document.querySelector(`#${tabName}-content .text-center`);
-        if (noResultsDiv && visibleCount === 0) {
-            noResultsDiv.style.display = 'block';
-        } else if (noResultsDiv) {
-            noResultsDiv.style.display = 'none';
+        if (noResultsDiv) {
+            noResultsDiv.hidden = visibleCount !== 0;
+            noResultsDiv.classList.toggle('hidden', visibleCount !== 0);
+            noResultsDiv.style.display = visibleCount ? 'none' : 'block';
         }
     }
 
@@ -385,44 +316,6 @@
             filterTable(currentTab);
         }
     }
-
-    document.addEventListener('click', function(event) {
-        const chargeLineTrigger = event.target.closest('[data-patient-charge-line-open]');
-        if (chargeLineTrigger) {
-            const chargeLineId = chargeLineTrigger.getAttribute('data-charge-line-id');
-            const drawer = document.getElementById('patientChargeDrawer');
-            const form = document.getElementById('patientChargeDrawerForm');
-            const choices = Array.from(form?.querySelectorAll('[data-clinical-charge-line]') ?? []);
-            if (drawer && form && window.AppDrawer?.open && choices.some(box => !box.disabled && box.value === chargeLineId)) {
-                event.preventDefault();
-                event.stopPropagation();
-                form.querySelectorAll('[data-clinical-charge-line]').forEach((checkbox) => {
-                    checkbox.checked = checkbox.value === chargeLineId;
-                    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
-                });
-
-                if (typeof window.initFinanceCalculators === 'function') {
-                    window.initFinanceCalculators(form);
-                }
-                if (window.AppDrawer && typeof window.AppDrawer.open === 'function') {
-                    window.AppDrawer.open('patientChargeDrawer', chargeLineTrigger);
-                }
-            }
-
-            return;
-        }
-
-        const row = event.target.closest('.patient-record-row[data-href]');
-        if (!row) {
-            return;
-        }
-
-        if (event.target.closest('a, button, form, input, select, textarea, label')) {
-            return;
-        }
-
-        window.location.href = row.dataset.href;
-    });
 
     function getSortableCellValue(row, columnIndex) {
         if (columnIndex === 0 && row.dataset.date) {
@@ -489,94 +382,61 @@
     }
 
     function initializePatientRecordTables() {
-        const headerIconMap = {
-            attachments: ['fas fa-calendar-days', 'fas fa-file-lines', 'fas fa-folder-open', 'fas fa-note-sticky', 'fas fa-ellipsis'],
-            contracts: ['fas fa-calendar-days', 'fas fa-file-signature', 'fas fa-stethoscope', 'fas fa-sack-dollar', 'fas fa-ellipsis'],
-            examinations: ['fas fa-calendar-days', 'fas fa-stethoscope', 'fas fa-comment-medical', 'fas fa-circle-check', 'fas fa-ellipsis'],
-            appointments: ['fas fa-calendar-days', 'fas fa-notes-medical', 'fas fa-hourglass-half', 'fas fa-circle-check', 'fas fa-ellipsis'],
-            treatments: ['fas fa-briefcase-medical', 'fas fa-tooth', 'fas fa-sack-dollar', 'fas fa-circle-check', 'fas fa-ellipsis'],
-            prescriptions: ['fas fa-pills', 'fas fa-prescription-bottle-medical', 'fas fa-repeat', 'fas fa-calendar-days', 'fas fa-circle-check', 'fas fa-ellipsis'],
-            finances: ['fas fa-calendar-days', 'fas fa-receipt', 'fas fa-credit-card', 'fas fa-sack-dollar', 'fas fa-circle-check', 'fas fa-ellipsis']
+        const label = '<?= esc(lang('Studio.sortBy'), 'js') ?>';
+        const directions = {
+            asc: '<?= esc(lang('Studio.sortAscending'), 'js') ?>',
+            desc: '<?= esc(lang('Studio.sortDescending'), 'js') ?>',
         };
+        document.querySelectorAll('.patient-record-table').forEach(table => {
+            const ledger = table.dataset.recordType === 'finances' && document.getElementById('ledger-pages');
+            const headers = Array.from(table.tHead?.rows[0]?.cells || []);
+            if (table.dataset.recordType !== 'prescriptions' || headers.at(-1)?.hasAttribute('data-action-column')) headers.pop();
+            if (!headers.length || (!ledger && table.tBodies[0].rows.length < 2)) return;
 
-        document.querySelectorAll('.patient-record-table').forEach((table) => {
-            const headers = Array.from(table.querySelectorAll('thead th'));
-            if (headers.length === 0) {
-                return;
-            }
+            const chooser = document.createElement('select');
+            chooser.setAttribute('aria-label', label);
+            const initial = new Option(label, '', true, true);
+            initial.disabled = true;
+            chooser.add(initial);
+            const caption = table.createCaption();
+            caption.className = 'patient-record-sort';
+            caption.append(chooser);
 
-            const recordType = table.dataset.recordType || '';
-            const headerIcons = headerIconMap[recordType] || [];
-
-            headers.forEach((th, index) => {
-                if (index === headers.length - 1 || th.dataset.sortReady === '1') {
-                    return;
+            const update = (index, direction) => {
+                headers.forEach(header => header.removeAttribute('aria-sort'));
+                headers[index].setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
+                chooser.value = index + '-' + direction;
+            };
+            const sort = (index, direction) => {
+                update(index, direction);
+                sortPatientRecordTable(table, index, direction);
+            };
+            headers.forEach((header, index) => {
+                const name = header.textContent.trim();
+                for (const [key, direction] of Object.entries(directions)) {
+                    chooser.add(new Option(name + ' · ' + direction, index + '-' + key));
                 }
-
-                const label = th.textContent.trim();
-                th.dataset.sortReady = '1';
-                th.textContent = '';
-
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'patient-table-sort';
-                button.dataset.direction = 'none';
-                const iconClass = headerIcons[index] || 'fas fa-table-columns';
-                const labelWrap = document.createElement('span');
-                labelWrap.className = 'patient-table-sort-label';
-                const headerIcon = document.createElement('i');
-                headerIcon.className = iconClass;
-                const labelText = document.createElement('span');
-                labelText.textContent = label;
-                const sortIcon = document.createElement('i');
-                sortIcon.className = 'fas fa-sort';
-                if (recordType === 'finances' && document.getElementById('ledger-pages')) {
-                    const params = new URL(location.href).searchParams;
-                    if (index === Number(params.get('ledger_sort'))) {
-                        button.dataset.direction = params.get('ledger_dir') === 'asc' ? 'asc' : 'desc';
-                        th.setAttribute('aria-sort', button.dataset.direction === 'asc' ? 'ascending' : 'descending');
-                        sortIcon.className = button.dataset.direction === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down';
-                    }
-                }
-                labelWrap.append(headerIcon, labelText);
-                button.append(labelWrap, sortIcon);
-
+                button.textContent = name;
+                button.setAttribute('aria-label', label + ' ' + name);
                 button.addEventListener('click', () => {
-                    const currentDirection = button.dataset.direction === 'asc' ? 'asc' : (button.dataset.direction === 'desc' ? 'desc' : 'none');
-                    const nextDirection = currentDirection === 'asc' ? 'desc' : 'asc';
-
-                    headers.forEach((otherHeader) => {
-                        const otherButton = otherHeader.querySelector('.patient-table-sort');
-                        if (!otherButton) {
-                            return;
-                        }
-                        otherButton.dataset.direction = 'none';
-                        otherButton.classList.remove('is-active');
-                        const icon = otherButton.lastElementChild;
-                        if (icon) {
-                            icon.className = 'fas fa-sort';
-                        }
-                    });
-
-                    button.dataset.direction = nextDirection;
-                    button.classList.add('is-active');
-                    const icon = button.lastElementChild;
-                    if (icon) {
-                        icon.className = nextDirection === 'asc' ? 'fas fa-sort-up' : 'fas fa-sort-down';
-                    }
-
-                    sortPatientRecordTable(table, index, nextDirection);
+                    sort(index, header.getAttribute('aria-sort') === 'ascending' ? 'desc' : 'asc');
                 });
-
-                th.appendChild(button);
+                header.replaceChildren(button);
             });
+            chooser.addEventListener('change', () => {
+                const [index, direction] = chooser.value.split('-');
+                sort(Number(index), direction);
+            });
+            if (ledger) {
+                const params = new URL(ledger.dataset.ledgerReturn, location.origin).searchParams;
+                const index = Number(params.get('ledger_sort'));
+                if (headers[index]) update(index, params.get('ledger_dir') === 'asc' ? 'asc' : 'desc');
+            }
         });
     }
 
     document.addEventListener('DOMContentLoaded', initializePatientRecordTables);
-
-
-
-
-
 </script>

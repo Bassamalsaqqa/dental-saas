@@ -8,7 +8,9 @@ async(page)=>{
    const r=await p.goto(`http://127.0.0.1:57526/registration-search/${locale}/inventory.html`);
    assert(r.status()===200,'Inventory presenter failed');
    assert(await p.locator('#application').count()===1,'Inventory shell is duplicated');
-   let writes=0;await p.route('**/inventory/**',route=>{if(route.request().method()!=='GET')writes++;return route.abort();});
+   let writes=0;
+   const stock='http://127.0.0.1:57526/inventory/**';
+   await p.route(stock,route=>{if(route.request().method()!=='GET')writes++;return route.abort();});
    for(const action of ['receive','adjust','reorder','mapping','delete']){
     const trigger=p.locator(`[data-dialog="stock-${action}"]`);
     await trigger.click();const dialog=p.locator(`#stock-${action}`);await dialog.waitFor({state:'visible'});
@@ -46,7 +48,7 @@ async(page)=>{
     await p.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
     assert(await trigger.evaluate(n=>n===document.activeElement),'Stock dialog focus did not return');
    }
-   assert(writes===0,'Layout checks attempted a stock mutation');await p.unroute('**/inventory/**');
+   assert(writes===0,'Layout checks attempted a stock mutation');await p.unroute(stock);
    results.push({locale,width,dialogs:5,viewportFit:true,confinement:true,focusRestored:true,noStockWrites:true});
   }
   assert(errors.length===0,'Inventory JavaScript error: '+errors.join('; '));

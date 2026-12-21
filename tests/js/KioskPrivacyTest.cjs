@@ -4,37 +4,49 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const view = fs.readFileSync(path.join(__dirname, '../../app/Views/kiosk/check_in.php'), 'utf8');
-const script = view.split('<script>')[1].split('</script>')[0];
-new vm.Script(script.replace(/<\?=[\s\S]*?\?>/g, '{}'));
+assert.match(view, /assets\/js\/studio-kiosk-access\.js/);
+const script = fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-kiosk-access.js'), 'utf8');
+new vm.Script(script);
 const start = script.indexOf('const kioskSessionRoot =');
-const end = script.indexOf('\nconst detailsForm =', start);
+const end = script.indexOf("document.querySelector('.kiosk-note')", start);
 assert.ok(start > 0 && end > start);
 
-function fixture(remainingMs = '90000', activityKey = 'first') {
+function fixture(remainingMs = '90000', activityKey = 'first', clocks = []) {
     let now = 0;
     const events = {};
     const requests = [];
     const replacements = [];
-    const root = { dataset: { pinVerified: '1', timeoutMs: '90000', resetUrl: '/reset',
+    const fallback = {hidden:false};
+    const root = {hidden:true, dataset: { pinVerified: '1', timeoutMs: '90000', resetUrl: '/reset',
         activityUrl: '/activity', activityKey, remainingMs } };
 
     const addEventListener = (name, fn) => { events[name] = fn; };
-    vm.runInNewContext(script.slice(start, end), {
-        Date: { now: () => now }, performance: { now: () => 0 }, FormData,
+    vm.runInNewContext('(() => {' + script.slice(start, end) + '})();', {
+        Date: { now: () => clocks.length ? clocks.shift() : now }, performance: { now: () => 0 }, FormData,
         setTimeout: (fn, ms) => { events.delay = ms; events.timeout = fn; },
         clearTimeout: () => {},
         window: { addEventListener, location: { replace: url => replacements.push(url) } },
         document: {
-            addEventListener, getElementById: () => root,
-            querySelector: s => ({ content: s.includes('csrf-name') ? 'csrf' : 'synthetic' }),
+            addEventListener, getElementById: id => id === 'kioskSessionRoot' ? root : fallback,
+            querySelector: s => s.startsWith('meta') ? ({ content: s.includes('csrf-name') ? 'csrf' : 'synthetic' }) : null,
         },
         fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
     });
-    return { root, events, requests, replacements, advance: ms => { now += ms; } };
+    return { root, fallback, events, requests, replacements, advance: ms => { now += ms; } };
 }
 
 (async () => {
     const page = fixture();
+    assert.equal(page.root.hidden, false);
+    assert.equal(page.fallback.hidden, true);
+    for (const duration of ['0','-1','NaN','Infinity']) {
+        const expired = fixture(duration);
+        assert.equal(expired.root.hidden,true);
+        assert.deepEqual(expired.replacements, ['/reset']);
+    }
+    const crossing = fixture('2','first',[0,1,2]);
+    assert.equal(crossing.root.hidden,true);
+    assert.deepEqual(crossing.replacements, ['/reset']);
     page.advance(30000);
     assert.equal(page.requests.length, 0);
     page.events.keydown();

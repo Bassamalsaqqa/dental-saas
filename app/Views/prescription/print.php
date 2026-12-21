@@ -7,7 +7,7 @@ $sections = [
         'Prescription.prescribed_date' => formatDate($prescription['prescribed_date']),
         'Prescription.expiry_date' => !empty($prescription['expiry_date']) ? formatDate($prescription['expiry_date']) : '',
         'Prescription.instructions' => $prescription['instructions'],
-        'Prescription.status' => lang('Prescription.status_' . $prescription['status']),
+        'Prescription.status' => \App\Services\PrescriptionMedicines::status($prescription),
         'Studio.visit_resource' => $prescription['treating_name_snapshot'] ?? '',
         'Prescription.created_by' => trim($prescription['creator_first_name'] . ' ' . $prescription['creator_last_name']),
     ]],

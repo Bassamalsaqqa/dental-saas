@@ -6,6 +6,7 @@ use App\Models\ClinicUserModel;
 use App\Models\ClinicNotificationChannelModel;
 use App\Models\ActivityLogModel;
 use App\Models\SettingsModel;
+use App\Services\PlatformAccountResult;
 
 /**
  * Class Auth
@@ -92,7 +93,7 @@ class Auth extends BaseController
 		}
 
 		if (!$isGlobal || !$permService->isSuperAdmin($userId)) {
-			return redirect()->to('/controlplane')->with('error', 'Platform administrator access required.');
+			return redirect()->to('/controlplane')->with('error', lang('Auth.platform_admin_required'));
 		}
 
 		return null;
@@ -120,18 +121,8 @@ class Auth extends BaseController
 	 */
 	public function login()
 	{
-		$session = \Config\Services::session();
-		$loggedIn = $this->ionAuth->loggedIn();
-		
-		// If user is already logged in, redirect based on current context
-		if ($loggedIn) {
-			if ($session->get('global_mode')) {
-				return redirect()->to('/controlplane/dashboard');
-			}
-			if (!$session->get('active_clinic_id')) {
-				return redirect()->to('/clinic/select');
-			}
-			return redirect()->to('/dashboard');
+		if ($this->ionAuth->loggedIn()) {
+			return $this->signedInAccess();
 		}
 
 		$this->data['title'] = lang('Auth.login_heading');
@@ -140,8 +131,9 @@ class Auth extends BaseController
 		$appConfig = config('App');
 		$this->data['demo'] = $appConfig->demo;
 
-		// validate form input
-		$this->validation->setRule('identity', str_replace(':', '', lang('Auth.login_identity_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
+		$email = $this->configIonAuth->identity === 'email';
+		$this->data['identity_label'] = lang($email ? 'Auth.forgot_password_email_identity_label' : 'Auth.forgot_password_identity_label');
+		$this->validation->setRule('identity', $this->data['identity_label'], 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
 		$this->validation->setRule('password', str_replace(':', '', lang('Auth.login_password_label')), 'required|string', ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid']);
 
 		if ($this->request->getPost() && $this->validation->run($this->request->getPost()))
@@ -163,9 +155,6 @@ class Auth extends BaseController
 				$memberships = $clinicService->getMemberships($userId);
 
 				$count = count($memberships);
-
-				//if the login is successful
-				$this->session->setFlashdata('success', 'Welcome back! You have been logged in successfully.');
 
 				if ($count === 1) {
 					// Auto-select
@@ -192,23 +181,13 @@ class Auth extends BaseController
 		}
 		else
 		{
-			// the user is not logging in so display the login page
-			// set the flash data error message if there is one
-			$this->data['message'] = $this->validation->getErrors() ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
-
-			$identity = set_value('identity');
-			$this->data['identity'] = [
-				'name'  => 'identity',
-				'id'    => 'identity',
-				'type'  => 'text',
-				'value' => is_string($identity) ? $identity : '',
-			];
-
+			$this->accessFeedback();
+			$this->data['identity'] = $this->identityField();
 			$this->data['password'] = [
 				'name' => 'password',
 				'id'   => 'password',
 				'type' => 'password',
-				'value' => $this->data['demo'] ? 'password' : '',
+				'value' => $this->data['demo'] && !$this->data['message'] && !$this->data['accessErrors'] ? 'password' : '',
 			];
 
 			return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . 'login', $this->data);
@@ -241,14 +220,97 @@ class Auth extends BaseController
 		return $this->finishLogout();
 	}
 
-	private function finishLogout()
+	private function finishLogout(string $notice = 'IonAuth.logout_successful')
 	{
-		// log the user out
+		$locale = $this->request->getLocale();
 		$this->ionAuth->logout();
-
-		// redirect them to the login page with success message
-		$this->session->setFlashdata('success', 'You have been logged out successfully.');
+		if (in_array($locale, ['ar', 'en'], true)) {
+			$this->session->set('ui_locale', $locale);
+		}
+		$this->session->setFlashdata('success', lang($notice, [], $locale));
 		return redirect()->to('/auth/login')->withCookies();
+	}
+
+	private function keepProofPrivate(string $route): void
+	{
+		// The framework records HTML navigation after the controller returns. Account proofs stay out of that history.
+		$session = $this->session;
+		$response = $this->response;
+		$proofPath = parse_url(base_url($route.'/'), PHP_URL_PATH);
+		\CodeIgniter\Events\Events::on('post_system', static function () use ($session, $response, $proofPath): void {
+			$response->setHeader('Referrer-Policy', 'strict-origin');
+			$response->setHeader('Cache-Control', 'no-store');
+			$previousPath = parse_url((string) $session->get('_ci_previous_url'), PHP_URL_PATH);
+			if (is_string($proofPath) && is_string($previousPath) && str_starts_with($previousPath, $proofPath)) {
+				$session->remove('_ci_previous_url');
+			}
+		});
+	}
+
+	private function signedInAccess()
+	{
+		$workspace = $this->session->get('global_mode') === true
+			? 'controlplane/dashboard' : ($this->session->get('active_clinic_id') ? 'dashboard' : 'clinic/select');
+		if ($this->session->getFlashdata('account_outcome') !== true) {
+			return redirect()->to('/'.$workspace);
+		}
+		// The recovery link may belong to someone other than the signed-in operator.
+		return $this->renderPage('auth/account_result', [
+			'title' => lang('CredentialForm.linkResult'),
+			'workspace' => $workspace,
+			'canSignOut' => !$this->session->get('is_impersonating') && !$this->session->get('impersonated_clinic_id'),
+		]);
+	}
+
+	private function linkResult(bool $success, string $label, string $target = '/auth/login')
+	{
+		return redirect()->to($target)->with('account_outcome', true)->with($success ? 'success' : 'message', lang($label));
+	}
+
+	private function accessFeedback(): void
+	{
+		$this->data['accessErrors'] = $this->validation->getErrors();
+		$this->data['message'] = $this->session->getFlashdata('message');
+	}
+
+	private function identityField(): array
+	{
+		$value = $this->request->getPost('identity') ?? set_value('identity', '', false);
+		$email = $this->configIonAuth->identity === 'email';
+		return [
+			'name' => 'identity', 'id' => 'identity',
+			'type' => $email ? 'email' : 'text', 'inputmode' => $email ? 'email' : 'text',
+			'autocomplete' => 'username', 'autocapitalize' => 'off', 'spellcheck' => 'false',
+			'value' => is_string($value) ? $value : '', 'dir' => $email ? 'ltr' : 'auto',
+		];
+	}
+
+	private function passwordFormReady(bool $changing): bool
+	{
+		$messages = ['required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid',
+			'min_length' => 'CredentialForm.minLength', 'matches' => 'CredentialForm.passwordMismatch'];
+		if ($changing) {
+			$this->validation->setRule('old', lang('TenantMisc.currentPassword'), 'required|string', $messages);
+		}
+		$min = $this->configIonAuth->minPasswordLength;
+		$this->validation->setRule('new', lang('Auth.reset_password_validation_new_password_label'), 'required|string|min_length['.$min.']', $messages);
+		$this->validation->setRule('new_confirm', lang('Auth.reset_password_validation_new_password_confirm_label'), 'required|string|matches[new]', $messages);
+		return $this->request->getPost() && $this->validation->run($this->request->getPost());
+	}
+
+	private function passwordForm(string $view, int $userId): string
+	{
+		$this->accessFeedback();
+		$this->data['minPasswordLength'] = $this->configIonAuth->minPasswordLength;
+		$this->data['old_password'] = ['name' => 'old', 'id' => 'old', 'type' => 'password'];
+		foreach (['new_password' => 'new', 'new_password_confirm' => 'new_confirm'] as $key => $name) {
+			$this->data[$key] = [
+				'name' => $name, 'id' => $name, 'type' => 'password',
+				'minlength' => $this->configIonAuth->minPasswordLength,
+			];
+		}
+		$this->data['user_id'] = ['name' => 'user_id', 'id' => 'user_id', 'type' => 'hidden', 'value' => $userId];
+		return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . $view, $this->data);
 	}
 
 	/**
@@ -258,69 +320,19 @@ class Auth extends BaseController
 	 */
 	public function change_password()
 	{
-		if (! $this->ionAuth->loggedIn())
-		{
+		if (!$this->ionAuth->loggedIn()) {
 			return redirect()->to('/auth/login');
 		}
-		
-		$this->validation->setRule('old', lang('Auth.change_password_validation_old_password_label'), 'required');
-		$this->validation->setRule('new', lang('Auth.change_password_validation_new_password_label'), 'required|min_length[' . $this->configIonAuth->minPasswordLength . ']|matches[new_confirm]');
-		$this->validation->setRule('new_confirm', lang('Auth.change_password_validation_new_password_confirm_label'), 'required');
 
-		$user = $this->ionAuth->user()->row();
-
-		if (! $this->request->getPost() || $this->validation->withRequest($this->request)->run() === false)
-		{
-			// display the form
-			// set the flash data error message if there is one
-			$this->data['message'] = ($this->validation->getErrors()) ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
-
-			$this->data['minPasswordLength'] = $this->configIonAuth->minPasswordLength;
-			$this->data['old_password'] = [
-				'name' => 'old',
-				'id'   => 'old',
-				'type' => 'password',
-			];
-			$this->data['new_password'] = [
-				'name'    => 'new',
-				'id'      => 'new',
-				'type'    => 'password',
-				'pattern' => '^.{' . $this->data['minPasswordLength'] . '}.*$',
-			];
-			$this->data['new_password_confirm'] = [
-				'name'    => 'new_confirm',
-				'id'      => 'new_confirm',
-				'type'    => 'password',
-				'pattern' => '^.{' . $this->data['minPasswordLength'] . '}.*$',
-			];
-			$this->data['user_id'] = [
-				'name'  => 'user_id',
-				'id'    => 'user_id',
-				'type'  => 'hidden',
-				'value' => $user->id,
-			];
-
-			// render
-			return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . 'change_password', $this->data);
+		if (!$this->passwordFormReady(true)) {
+			$this->data['title'] = lang('UserRole.changePassword');
+			return $this->passwordForm('change_password', (int) $this->ionAuth->user()->row()->id);
 		}
-		else
-		{
-			$identity = $this->session->get('identity');
 
-			$change = $this->ionAuth->changePassword($identity, $this->request->getPost('old'), $this->request->getPost('new'));
-
-			if ($change)
-			{
-				//if the password was successfully changed
-				$this->session->setFlashdata('message', $this->ionAuth->messages());
-				return $this->finishLogout();
-			}
-			else
-			{
-				$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-				return redirect()->to('/auth/change_password');
-			}
+		if ($this->ionAuth->changePassword($this->session->get('identity'), $this->request->getPost('old'), $this->request->getPost('new'))) {
+			return $this->finishLogout('Studio.noticePasswordSaved');
 		}
+		return redirect()->to('/auth/change-password')->with('message', $this->ionAuth->errors($this->validationListTemplate));
 	}
 
 	/**
@@ -330,88 +342,46 @@ class Auth extends BaseController
 	 */
 	public function forgot_password()
 	{
-		// If user is already logged in, redirect to dashboard
 		if ($this->ionAuth->loggedIn()) {
-			return redirect()->to('/dashboard');
+			return $this->signedInAccess();
 		}
 
 		$this->data['title'] = lang('Auth.forgot_password_heading');
 
-		// setting validation rules by checking whether identity is username or email
-		if ($this->configIonAuth->identity !== 'email')
-		{
-			$this->validation->setRule('identity', lang('Auth.forgot_password_identity_label'), 'required');
-		}
-		else
-		{
-			$this->validation->setRule('identity', lang('Auth.forgot_password_validation_email_label'), 'required|valid_email');
-		}
-
-		if (! ($this->request->getPost() && $this->validation->withRequest($this->request)->run()))
-		{
-			$this->data['type'] = $this->configIonAuth->identity;
-			// setup the input
-			$this->data['identity'] = [
-				'name' => 'identity',
-				'id'   => 'identity',
-			];
-
-			if ($this->configIonAuth->identity !== 'email')
-			{
-				$this->data['identity_label'] = lang('Auth.forgot_password_identity_label');
-			}
-			else
-			{
-				$this->data['identity_label'] = lang('Auth.forgot_password_email_identity_label');
-			}
-
-			// set any errors and display the form
-			$this->data['message'] = $this->validation->getErrors() ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
-			$this->data['clinic_admin_email'] = $this->session->getFlashdata('clinic_admin_email');
+		$column = $this->configIonAuth->identity;
+		$email = $column === 'email';
+		$label = lang($email ? 'Auth.forgot_password_email_identity_label' : 'Auth.forgot_password_identity_label');
+		$this->validation->setRule('identity', $label, 'required|string'.($email ? '|valid_email' : ''), [
+			'required' => 'CredentialForm.required', 'string' => 'CredentialForm.invalid', 'valid_email' => 'CredentialForm.validEmail',
+		]);
+		if (!$this->request->getPost() || !$this->validation->run($this->request->getPost())) {
+			$this->accessFeedback();
+			$this->data['identity'] = $this->identityField();
+			$this->data['identity_label'] = $label;
 			return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . 'forgot_password', $this->data);
 		}
-		else
-		{
-			$identityColumn = $this->configIonAuth->identity;
-			$identity = $this->ionAuth->where($identityColumn, $this->request->getPost('identity'))->users()->row();
 
-			if (empty($identity))
-			{
-				if ($this->configIonAuth->identity !== 'email')
-				{
-					$this->ionAuth->setError('Auth.forgot_password_identity_not_found');
-				}
-				else
-				{
-					$this->ionAuth->setError('Auth.forgot_password_email_not_found');
-				}
-
-				$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-				return redirect()->to('/auth/forgot-password');
-			}
-
-			// generate reset code (email dispatch handled per clinic SMTP)
-			$forgotten = $this->ionAuth->forgottenPassword($identity->{$this->configIonAuth->identity});
-
-			if (! $forgotten)
-			{
-				$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-				return redirect()->to('/auth/forgot-password');
-			}
-
-			$sendResult = $this->sendForgotPasswordEmail((int) $identity->id, (string) $identity->email, $forgotten);
-			if (! $sendResult['success'])
-			{
-				if (!empty($sendResult['clinic_admin_email'])) {
-					$this->session->setFlashdata('clinic_admin_email', $sendResult['clinic_admin_email']);
-				}
-				$this->session->setFlashdata('message', $sendResult['message']);
-				return redirect()->to('/auth/forgot-password');
-			}
-
-			$this->session->setFlashdata('message', $this->ionAuth->messages());
-			return redirect()->to('/auth/login'); //we should display a confirmation page here instead of the login page
+		$account = $this->ionAuth->where($column, $this->request->getPost('identity'))->users()->row();
+		if (!$account) {
+			$this->flashFormInput(['identity']);
+			$this->ionAuth->setError($email ? 'Auth.forgot_password_email_not_found' : 'Auth.forgot_password_identity_not_found');
+			return redirect()->to('/auth/forgot-password')->with('message', $this->ionAuth->errors($this->validationListTemplate));
 		}
+		$forgotten = $this->ionAuth->forgottenPassword($account->{$column});
+		if (!$forgotten) {
+			$this->flashFormInput(['identity']);
+			return redirect()->to('/auth/forgot-password')->with('message', $this->ionAuth->errors($this->validationListTemplate));
+		}
+		// IonAuth returns true only if its own configured email service has already delivered the link.
+		if ($forgotten === true) {
+			return redirect()->to('/auth/login')->with('success', lang('CredentialForm.recoverySent'));
+		}
+		$result = $this->sendForgotPasswordEmail((int) $account->id, (string) $account->email, $forgotten);
+		if (!$result['success']) {
+			$this->flashFormInput(['identity']);
+			return redirect()->to('/auth/forgot-password')->with('message', $result['message']);
+		}
+		return redirect()->to('/auth/login')->with('success', lang('CredentialForm.recoverySent'));
 	}
 
 	/**
@@ -428,98 +398,28 @@ class Auth extends BaseController
 			throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
 		}
 
-		// The framework records HTML navigation after the controller returns. Recovery proofs stay out of that history.
-		$session = $this->session;
-		$response = $this->response;
-		$resetPath = parse_url(base_url('auth/reset-password/'), PHP_URL_PATH);
-		\CodeIgniter\Events\Events::on('post_system', static function () use ($session, $response, $resetPath): void {
-			$response->setHeader('Referrer-Policy', 'strict-origin');
-			$response->setHeader('Cache-Control', 'no-store');
-			$previousPath = parse_url((string) $session->get('_ci_previous_url'), PHP_URL_PATH);
-			if (is_string($resetPath) && is_string($previousPath) && str_starts_with($previousPath, $resetPath)) {
-				$session->remove('_ci_previous_url');
-			}
-		});
-
+		$this->keepProofPrivate('auth/reset-password');
 		$this->data['title'] = lang('Auth.reset_password_heading');
 
 		$user = $this->ionAuth->forgottenPasswordCheck($code);
 
-		if ($user)
-		{
-			// if the code is valid then display the password reset form
-
-			$this->validation->setRule('new', lang('Auth.reset_password_validation_new_password_label'), 'required|min_length[' . $this->configIonAuth->minPasswordLength . ']|matches[new_confirm]');
-			$this->validation->setRule('new_confirm', lang('Auth.reset_password_validation_new_password_confirm_label'), 'required');
-
-			if (! $this->request->getPost() || $this->validation->withRequest($this->request)->run() === false)
-			{
-				// display the form
-
-				// set the flash data error message if there is one
-				$this->data['message'] = $this->validation->getErrors() ? $this->validation->listErrors($this->validationListTemplate) : $this->session->getFlashdata('message');
-
-				$this->data['minPasswordLength'] = $this->configIonAuth->minPasswordLength;
-				$this->data['new_password'] = [
-					'name'    => 'new',
-					'id'      => 'new',
-					'type'    => 'password',
-					'pattern' => '^.{' . $this->data['minPasswordLength'] . '}.*$',
-				];
-				$this->data['new_password_confirm'] = [
-					'name'    => 'new_confirm',
-					'id'      => 'new_confirm',
-					'type'    => 'password',
-					'pattern' => '^.{' . $this->data['minPasswordLength'] . '}.*$',
-				];
-				$this->data['user_id'] = [
-					'name'  => 'user_id',
-					'id'    => 'user_id',
-					'type'  => 'hidden',
-					'value' => $user->id,
-				];
-				$this->data['code'] = $code;
-
-				// render
-				return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . 'reset_password', $this->data);
-			}
-			else
-			{
-				$identity = $user->{$this->configIonAuth->identity};
-
-				// do we have a valid request?
-				if ($user->id != $this->request->getPost('user_id'))
-				{
-					// something fishy might be up
-					$this->ionAuth->clearForgottenPasswordCode($identity);
-
-					throw new \Exception(lang('Auth.error_security'));
-				}
-				else
-				{
-					// finally change the password
-					$change = $this->ionAuth->resetPassword($identity, $this->request->getPost('new'));
-
-					if ($change)
-					{
-						// if the password was successfully changed
-						$this->session->setFlashdata('message', $this->ionAuth->messages());
-						return redirect()->to('/auth/login');
-					}
-					else
-					{
-						$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-						return redirect()->to('/auth/reset-password/' . $code);
-					}
-				}
-			}
+		if (!$user) {
+			return $this->linkResult(false, 'CredentialForm.recoveryExpired', '/auth/forgot-password');
 		}
-		else
-		{
-			// if the code is invalid then send them back to the forgot password page
-			$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-			return redirect()->to('/auth/forgot-password');
+		if (!$this->passwordFormReady(false)) {
+			$this->data['code'] = $code;
+			$this->data['localLanguageSwitch'] = true;
+			return $this->passwordForm('reset_password', (int) $user->id);
 		}
+		$identity = $user->{$this->configIonAuth->identity};
+		if ((string) $user->id !== $this->request->getPost('user_id')) {
+			$this->ionAuth->clearForgottenPasswordCode($identity);
+			throw new \Exception(lang('Auth.error_security'));
+		}
+		if ($this->ionAuth->resetPassword($identity, $this->request->getPost('new'))) {
+			return $this->linkResult(true, 'Studio.noticePasswordSaved');
+		}
+		return redirect()->to('/auth/reset-password/' . $code)->with('message', $this->ionAuth->errors($this->validationListTemplate));
 	}
 
 	/**
@@ -534,13 +434,13 @@ class Auth extends BaseController
 	{
 		$this->response->noCache();
 		if ($code === '') {
-			if ($redirect = $this->requirePlatformSuperAdmin()) {
-				return $redirect;
-			}
-		} elseif (!preg_match('/^[a-f0-9]+\.[a-f0-9]+$/D', $code)) {
-			return $this->response->setStatusCode(404);
+			return $this->reviewAccountAccess($id);
 		}
 
+		$this->keepProofPrivate('auth/activate');
+		if (!preg_match('/^[a-f0-9]+\.[a-f0-9]+$/D', $code)) {
+			return $this->activationRejected(404);
+		}
 		$key = 'activation_' . hash('sha256', $id . ':' . $code);
 		if ($this->request->is('get')) {
 			$token = $this->session->get($key) ?? bin2hex(random_bytes(24));
@@ -549,73 +449,51 @@ class Auth extends BaseController
 				'confirmation' => $token,
 				'localLanguageSwitch' => true,
 				'title' => lang('Studio.activateAccount'),
-				'accountId' => $code === '' ? $id : null,
 			]));
 		}
 		if (!$this->isSameOriginPost() || !is_string($this->session->get($key))
 			|| $this->request->getPost('confirm') !== $this->session->get($key)) {
-			return $this->response->setStatusCode(403);
+			return $this->activationRejected(403);
 		}
 		$this->session->remove($key);
 		$activation = $this->ionAuth->activate($id, $code);
 
-		if ($activation)
-		{
-			// redirect them to the auth page
-			$this->session->setFlashdata('message', $this->ionAuth->messages());
-			return redirect()->to('/auth');
-		}
-		else
-		{
-			// redirect them to the forgot password page
-			$this->session->setFlashdata('message', $this->ionAuth->errors($this->validationListTemplate));
-			return redirect()->to('/auth/forgot-password');
-		}
+		return $this->linkResult((bool) $activation,
+			$activation ? 'CredentialForm.activationSucceeded' : 'CredentialForm.activationFailed');
 	}
 
-	/**
-	 * Deactivate the user
-	 *
-	 * @param integer $id The user ID
-	 *
-	 * @throw Exception
-	 *
-	 * @return string|\CodeIgniter\HTTP\RedirectResponse
-	 */
-	public function deactivate(int $id = 0)
+	private function activationRejected(int $status): \CodeIgniter\HTTP\ResponseInterface
 	{
-		$redirect = $this->requirePlatformSuperAdmin();
-		if ($redirect) {
+		$this->response->setStatusCode($status);
+		$accept = strtolower($this->request->getHeaderLine('Accept'));
+		if ($this->request->isAJAX() || str_contains($accept, 'application/json')
+			|| ($accept !== '' && !str_contains($accept, 'text/html') && !str_contains($accept, '*/*'))) {
+			return $this->response;
+		}
+		return $this->response->setBody(view('auth/activate', [
+			'title' => lang('Studio.activateAccount'),
+			'localLanguageSwitch' => true,
+			'activationError' => lang($status === 404 ? 'CredentialForm.activationFailed' : 'CredentialForm.activationUnconfirmed'),
+		]));
+	}
+
+	public function deactivate(int $id = 0): \CodeIgniter\HTTP\RedirectResponse
+	{
+		return $this->reviewAccountAccess($id);
+	}
+
+	/** Old administrator links can open a review, but cannot submit an account change. */
+	private function reviewAccountAccess(int $id): \CodeIgniter\HTTP\RedirectResponse
+	{
+		if ($redirect = $this->requirePlatformSuperAdmin()) {
 			return $redirect;
 		}
 
-		$this->validation->setRule('confirm', lang('Auth.deactivate_validation_confirm_label'), 'required');
-		$this->validation->setRule('id', lang('Auth.deactivate_validation_user_id_label'), 'required|integer');
-
-		if (! $this->validation->withRequest($this->request)->run())
-		{
-			$this->data['user'] = $this->ionAuth->user($id)->row();
-			return $this->renderPage($this->viewsFolder . DIRECTORY_SEPARATOR . 'deactivate_user', $this->data);
+		$path = "controlplane/users/$id";
+		if ($this->request->is('post')) {
+			return PlatformAccountResult::redirect($path, false, 'PlatformAccount.review');
 		}
-		else
-		{
-			// do we really want to deactivate?
-			if ($this->request->getPost('confirm') === 'yes')
-			{
-				// do we have a valid request?
-				if ($id !== (int) $this->request->getPost('id'))
-				{
-					$this->session->setFlashdata('message', lang('Auth.error_security'));
-					return redirect()->to('/auth');
-				}
-
-				$message = $this->ionAuth->deactivate($id) ? $this->ionAuth->messages() : $this->ionAuth->errors($this->validationListTemplate);
-				$this->session->setFlashdata('message', $message);
-			}
-
-			// redirect them back to the auth page
-			return redirect()->to('/auth');
-		}
+		return redirect()->to(base_url($path) . '#account-access');
 	}
 
 	/**
@@ -714,7 +592,7 @@ class Auth extends BaseController
 		if (empty($memberships)) {
 			return [
 				'success' => false,
-				'message' => 'No active clinic found for this account. Please contact your clinic administrator.'
+				'message' => lang('CredentialForm.recoveryNoClinic')
 			];
 		}
 
@@ -724,19 +602,17 @@ class Auth extends BaseController
 			}
 			return [
 				'success' => false,
-				'message' => 'Multiple clinics found for this account. Please contact your clinic administrator to reset your password.'
+				'message' => lang('CredentialForm.recoveryMultiple')
 			];
 		}
 
 		$clinicId = (int) $memberships[0]['clinic_id'];
 		$channelModel = (new ClinicNotificationChannelModel())->withoutTenantScope();
-		$config = $channelModel->getConfig($clinicId, 'email');
 		$channel = $channelModel->where('clinic_id', $clinicId)
 			->where('channel_type', 'email')
 			->first();
 
-		$clinicAdminEmail = $this->getClinicAdminEmail($clinicId);
-		$supportEmail = $this->getPlatformSupportEmail();
+		$config = $channel ? $channelModel->decodeConfigRow($channel) : null;
 
 		$isReady = $config
 			&& ($channel['enabled_by_superadmin'] ?? 0)
@@ -747,11 +623,11 @@ class Auth extends BaseController
 			$this->logPasswordResetIssue($clinicId, $userId, 'SMTP_NOT_CONFIGURED');
 			return [
 				'success' => false,
-				'message' => 'Email delivery is not configured for this clinic. Please contact platform support at ' . $supportEmail . '.',
-				'clinic_admin_email' => $clinicAdminEmail
+				'message' => lang('CredentialForm.recoveryUnavailable', ['support' => $this->getPlatformSupportEmail()])
 			];
 		}
 
+		$forgottenData['resetLocale'] = $this->request->getLocale();
 		$message = view($this->configIonAuth->emailTemplates . $this->configIonAuth->emailForgotPassword, $forgottenData);
 		$emailService = \Config\Services::email();
 		$emailService->initialize([
@@ -766,15 +642,14 @@ class Auth extends BaseController
 			'newline'  => "\r\n"
 		]);
 
-		$fromEmail = $config['smtp_from_email'] ?? $config['smtp_user'];
+		$fromEmail = $config['smtp_from_email'] ?? $config['smtp_user'] ?? '';
 		$fromName = $config['smtp_from_name'] ?? 'Clinic Notification';
 
 		if (empty($fromEmail)) {
 			$this->logPasswordResetIssue($clinicId, $userId, 'SMTP_FROM_MISSING');
 			return [
 				'success' => false,
-				'message' => 'Email delivery is not configured for this clinic. Please contact platform support at ' . $supportEmail . '.',
-				'clinic_admin_email' => $clinicAdminEmail
+				'message' => lang('CredentialForm.recoveryUnavailable', ['support' => $this->getPlatformSupportEmail()])
 			];
 		}
 
@@ -783,31 +658,20 @@ class Auth extends BaseController
 		$emailService->setSubject($this->configIonAuth->siteTitle . ' - ' . lang('IonAuth.email_forgotten_password_subject'));
 		$emailService->setMessage($message);
 
-		if (! $emailService->send()) {
+		try {
+			$sent = $emailService->send();
+		} catch (\Throwable) {
+			$sent = false;
+		}
+		if (!$sent) {
 			$this->logPasswordResetIssue($clinicId, $userId, 'SMTP_SEND_FAILED');
 			return [
 				'success' => false,
-				'message' => 'We could not send the reset email. Please contact your clinic administrator.'
+				'message' => lang('CredentialForm.recoveryFailed')
 			];
 		}
 
 		return ['success' => true];
-	}
-
-	private function getClinicAdminEmail(int $clinicId): ?string
-	{
-		$admin = (new ClinicUserModel())->findClinicAdminEmailForClinic($clinicId);
-
-		if (!empty($admin['email'])) {
-			return $admin['email'];
-		}
-
-		$settings = (new SettingsModel())->withoutTenantScope();
-		$clinicEmail = $settings->where('clinic_id', $clinicId)
-			->where('setting_key', 'clinic_email')
-			->first();
-
-		return $clinicEmail['setting_value'] ?? null;
 	}
 
 	private function getPlatformSupportEmail(): string

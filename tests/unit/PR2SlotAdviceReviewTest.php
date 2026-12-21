@@ -164,23 +164,169 @@ final class PR2SlotAdviceReviewTest extends ScheduleImpactFixture
         $this->assertArrayHasKey('10:30',$blocked);
     }
 
+    public function testBookingFormsRejectStaleClinicBeforeDraftIssuance(): void
+    {
+        $field = static function ($page): string {
+            $page->assertStatus(200);
+            $doc = new \DOMDocument();
+            self::assertTrue($doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+            $nodes = (new \DOMXPath($doc))->query(
+                "//form[contains(@class,'booking-form')]//input[@name='rendered_context']"
+            );
+            self::assertSame(1, $nodes->length);
+            return $nodes->item(0)->getAttribute('value');
+        };
+
+        $before = $field($this->get('/appointment/create'));
+        self::assertSame(\App\Libraries\StudioContext::marker(), $before);
+        self::assertTrue($this->db->transBegin());
+        try {
+            // Same authorized operator, different membership. A permission denial would mask the bug.
+            $name = $this->prefix . '_second';
+            self::assertTrue($this->db->table('roles')->insert([
+                'name'=>$name, 'slug'=>$name, 'clinic_id'=>$this->otherClinic, 'is_active'=>1,
+                'is_system'=>0, 'created_by'=>$this->actor,
+            ]));
+            $otherRole = (int) $this->db->insertID();
+            $permissions = $this->db->table('role_permissions')->select('permission_id, granted')
+                ->where('role_id', $this->role)->get()->getResultArray();
+            foreach ($permissions as $grant) {
+                self::assertTrue($this->db->table('role_permissions')->insert(['role_id'=>$otherRole] + $grant));
+            }
+            $this->membership($this->actor, $this->otherClinic, $otherRole);
+            session()->set([
+                'active_clinic_id'=>$this->otherClinic, 'active_clinic_role_id'=>$otherRole,
+                'active_clinic_membership_id'=>(int) $this->db->insertID(),
+            ]);
+            $current = $field($this->withSession()->withHeaders([])->get('/appointments/create'));
+            self::assertNotSame($before, $current);
+            $token = config('Security');
+            foreach (['appointment', 'appointments'] as $route) {
+                foreach ([false, true] as $ajax) {
+                    $hash = csrf_hash();
+                    $headers = ['Cookie'=>$token->cookieName.'='.$hash, $token->headerName=>$hash];
+                    if ($ajax) {
+                        $headers += ['X-Requested-With'=>'XMLHttpRequest', 'X-Studio-Context'=>$current];
+                    }
+                    $reply = $this->withSession()->withHeaders($headers)->post('/'.$route.'/store', [
+                        'rendered_context'=>$before, 'notes'=>'Old clinic draft', $token->tokenName=>$hash,
+                    ]);
+                    if ($ajax) {
+                        $reply->assertStatus(403);
+                        $error = json_decode($reply->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+                        self::assertSame('tenant_context_changed', $error['error']['code'] ?? null, json_encode($error));
+                    } else {
+                        $reply->assertStatus(303);
+                        self::assertSame(base_url('clinic/select'), $reply->getRedirectUrl());
+                    }
+                    self::assertStringNotContainsString('Old clinic draft', serialize(session()->get()));
+                    self::assertSame($this->otherClinic, session('active_clinic_id'));
+                }
+            }
+            self::assertSame(0, $this->db->table('appointments')
+                ->whereIn('clinic_id', [$this->clinic, $this->otherClinic])->countAllResults());
+        } finally {
+            self::assertTrue($this->db->transRollback());
+        }
+    }
+
     public function testNonAjaxStoreAndUpdateValidationFlashSerializableErrorsWithout500(): void
     {
         $security=service('security');$hash=$security->getHash();$config=config('Security');
         $badCreate=$this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
-            ->post('/appointment/store',['patient_id'=>$this->patient,'appointment_date'=>$this->futureWorkingDate(),'duration'=>30,'notes'=>'Preserved create note',$config->tokenName=>$hash]);
+            ->post('/appointment/store', [
+                'rendered_context' => \App\Libraries\StudioContext::marker(),
+                'patient_id'=>$this->patient, 'appointment_date'=>$this->futureWorkingDate(),
+                'duration'=>30, 'notes'=>'Preserved create note', $config->tokenName=>$hash,
+            ]);
         $badCreate->assertRedirect();
-        $this->assertIsArray(session('errors'));
-        $this->assertArrayHasKey('appointment_time',session('errors'));
+        $bookingQuery = parse_url($badCreate->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $bookingQuery);
+        self::assertSame(base_url('appointment/create?'.$bookingQuery), $badCreate->getRedirectUrl());
+        self::assertNull(old('notes'));
         $this->assertFalse(session('validation') instanceof \CodeIgniter\Validation\ValidationInterface);
 
-        $id=$this->book();
-        $badUpdate=$this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
-            ->post('/appointment/'.$id.'/update',['patient_id'=>$this->patient,'appointment_date'=>$this->futureWorkingDate(),'duration'=>0,'appointment_type'=>'consultation','notes'=>'Preserved edit note',$config->tokenName=>$hash]);
+        $id = $this->book();
+        $form = $this->reviewedForm("appointment/$id");
+        $invalid = $form + $this->payload(['duration'=>0, 'notes'=>'Preserved edit note']);
+        unset($invalid['appointment_time']);
+        $badUpdate = $this->submitEdit($id, $invalid);
         $badUpdate->assertRedirect();
-        $this->assertIsArray(session('errors'));
-        $this->assertArrayHasKey('appointment_time',session('errors'));
-        $this->assertFalse(session('validation') instanceof \CodeIgniter\Validation\ValidationInterface);
+        $query = parse_url($badUpdate->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^retry=[0-9a-f]{32}$/D', $query);
+        self::assertIsString(serialize(session()->get()));
+        $page = $this->withSession()->withHeaders([])->get("/appointment/$id/edit?$query");
+        $page->assertStatus(200);
+        self::assertTrue($page->seeXPath('//section[@role="alert" and @autofocus]//a[@href="#appointmentTime"]'));
+        self::assertTrue($page->seeXPath('//select[@id="duration" and @aria-invalid="true"]'));
+        self::assertStringContainsString('Preserved edit note', $page->getBody());
+        self::assertStringNotContainsString('Preserved create note', $page->getBody());
+
+        $booking = $this->withSession()->withHeaders([])->get("/appointment/create?$bookingQuery");
+        $booking->assertStatus(200);
+        self::assertTrue($booking->seeXPath('//select[@id="appointmentTime" and @aria-invalid="true"]'));
+        self::assertStringContainsString('Preserved create note', $booking->getBody());
+        self::assertStringNotContainsString('Preserved edit note', $booking->getBody());
+    }
+
+    private function submitEdit(int $id, array $fields, bool $ajax = false)
+    {
+        $config = config('Security');
+        $hash = csrf_hash();
+        $headers = ['Cookie'=>$config->cookieName . '=' . $hash, $config->headerName=>$hash];
+        if ($ajax) $headers['X-Requested-With'] = 'XMLHttpRequest';
+        return $this->withSession()->withHeaders($headers)
+            ->post("/appointment/$id/update", $fields + [$config->tokenName=>$hash]);
+    }
+
+    public function testRoutedStaleNotesAndScheduleCannotOverwriteTheReviewedVisit(): void
+    {
+        $id = $this->book();
+        $path = "appointment/$id";
+        $first = $this->reviewedForm($path);
+        $second = $this->reviewedForm($path);
+        $draft = $second + $this->payload(['notes'=>'Unsubmitted note', 'appointment_time'=>'12:00']);
+        $invalid = $this->submitEdit($id, ['duration'=>0] + $draft);
+        $pending = parse_url($invalid->getRedirectUrl(), PHP_URL_QUERY);
+        $this->submitEdit($id, $first + $this->payload(['notes'=>'Saved first', 'appointment_time'=>'11:00']))
+            ->assertRedirectTo(base_url($path));
+        $row = fn() => $this->db->table('appointments')->where(['id'=>$id, 'clinic_id'=>$this->clinic])->get()->getRowArray();
+        $saved = $row();
+        self::assertSame('11:00:00', $saved['appointment_time']);
+        self::assertSame('Saved first', $saved['notes']);
+
+        $conflict = $this->submitEdit($id, $draft);
+        $conflict->assertRedirect();
+        $retry = parse_url($conflict->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertNotSame($pending, $retry);
+        foreach ([$pending, $retry] as $query) {
+            session()->set('_ci_old_input', ['post'=>['notes'=>'Other tab', 'appointment_time'=>'13:00']]);
+            $page = $this->withSession()->withHeaders([])->get("/$path/edit?$query");
+            $page->assertStatus(200);
+            self::assertTrue($page->seeXPath('//section[@role="alert" and @autofocus]'));
+            self::assertStringContainsString(lang('AppointmentEdit.changed'), $page->getBody());
+            self::assertStringContainsString('Saved first', $page->getBody());
+            self::assertStringContainsString('"selectedTime":"11:00"', $page->getBody());
+            self::assertStringNotContainsString('Unsubmitted note', $page->getBody());
+            self::assertStringNotContainsString('Other tab', $page->getBody());
+        }
+        $latest = $this->reviewedForm($path);
+        self::assertNotSame($first, $latest);
+        foreach ([$first, [], ['record_revision'=>['bad']]] as $proof) {
+            $failure = $this->submitEdit($id, $proof + $this->payload(['appointment_time'=>'11:00', 'notes'=>'Late edit']), true);
+            $failure->assertStatus(409);
+            $body = json_decode($failure->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame('RECORD_CHANGED', $body['code']);
+            self::assertTrue($body['requires_review']);
+        }
+        self::assertSame($saved, $row());
+        self::assertSame(1, $this->db->table('activity_logs')->where([
+            'clinic_id'=>$this->clinic, 'entity_type'=>'appointment', 'entity_id'=>$id, 'action'=>'update',
+        ])->countAllResults());
+        $this->submitEdit($id, $latest + $this->payload(['appointment_time'=>'11:00', 'notes'=>'Reviewed again', 'status'=>'completed']))
+            ->assertRedirectTo(base_url($path));
+        self::assertSame('Reviewed again', $row()['notes']);
+        self::assertSame('scheduled', $row()['status']);
     }
 
     public function testUnassignedAndLockedNotesOnlyEditsPreserveOriginalAssignments(): void
@@ -195,9 +341,10 @@ final class PR2SlotAdviceReviewTest extends ScheduleImpactFixture
         $this->assertSame('',$config['originalResource']);
         $this->assertSame('10:00',$config['originalTime']);
 
+        $form = $this->reviewedForm("appointment/$unassignedId");
         $security=service('security');$hash=$security->getHash();$configSec=config('Security');
         $update=$this->withSession(session()->get())->withHeaders(['Cookie'=>$configSec->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
-            ->post('/appointment/'.$unassignedId.'/update',[
+            ->post('/appointment/'.$unassignedId.'/update',$form + [
                 'patient_id'=>$this->patient,
                 'appointment_type'=>'consultation',
                 'provider_user_id'=>'',

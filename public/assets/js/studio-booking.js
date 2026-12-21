@@ -3,6 +3,44 @@
 const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
+const booking = time.form;
+const review = booking?.querySelector?.('[data-booking-review]');
+const patient = booking?.elements?.namedItem?.('patient_id');
+const appointmentType = booking?.elements?.namedItem?.('appointment_type');
+function reviewLine(tag, parts) {
+    const line = document.createElement(tag);
+    line.className = 'booking-review-line';
+    for (const part of parts) {
+        const value = document.createElement('bdi');
+        value.textContent = part;
+        if (line.childElementCount) line.append(' · ');
+        line.append(value);
+    }
+    return line;
+}
+function describeBooking() {
+    if (!review) return;
+    const label = field => field?.value && field.selectedOptions?.[0]?.textContent.trim();
+    const identity = label(patient);
+    const visit = [label(appointmentType), label(resource), label(room)];
+    const slot = [config.manualTime ? time.value : label(time), label(duration)];
+    review.hidden = time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
+    if (review.hidden) {
+        review.replaceChildren();
+        return;
+    }
+    const day = new Date(date.value + 'T12:00:00');
+    const dayLabel = day.toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB',
+        {year:'numeric', month:'short', day:'numeric', weekday:'short'});
+    review.replaceChildren(
+        reviewLine('strong', [identity]),
+        reviewLine('span', visit),
+        reviewLine('span', [dayLabel, ...slot])
+    );
+}
+booking?.addEventListener?.('change', describeBooking);
+patient?.addEventListener('patientselection', describeBooking);
+
 const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 const originalTime=normalizeValidTime(config.originalTime);
 let preferredTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
@@ -12,10 +50,24 @@ function refreshCsrf(data){if(!data||typeof data.csrf_token!=='string'||!data.cs
 function extractSlots(data){if(Array.isArray(data))return data;if(data&&Array.isArray(data.slots))return data.slots;if(data&&typeof data==='object')return Object.values(data).filter(row=>row&&typeof row==='object'&&'value'in row&&('display'in row||'label'in row));return [];}
 function options(rows,selected=''){const normSelected=normalizeValidTime(selected)||String(selected||'');time.replaceChildren(...rows.map(row=>new Option(row.label||row.display||'',row.value||'',false,String(row.value)===normSelected)));}
 function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
-async function load(){
+async function load(event) {
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
  syncPastDateHint();
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
+ const checkingConflict = event?.type === 'studio:refresh-slots';
+ // Availability is a view-only endpoint. Staff granted create alone can
+ // submit an explicit time to the same locked availability check on save.
+ if (config.manualTime) {
+    if (checkingConflict) { time.value = ''; time.focus(); }
+    markReady();
+    describeBooking();
+    return;
+ }
+ if (checkingConflict) {
+    time.value = '';
+    preferredTime = '';
+ }
+ if (review) review.hidden = true;
  const desiredTime=initialized?(normalizeValidTime(time.value)||preferredTime):preferredTime;
  const version=++request;abort?.abort();abort=new AbortController();feedback.hidden=true;retry.hidden=true;
  const unchangedContext=Boolean(config.editing&&config.reschedulable===true&&originalTime!==''&&date.value===config.originalDate&&Number(duration.value)===Number(config.originalDuration)&&String(resource?.value??'')===String(config.originalResource??'')&&(!room||String(room.value)===String(config.originalRoom??'')));
@@ -37,7 +89,9 @@ async function load(){
   if(config.editing)url.searchParams.set('intent','edit');
   else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
-  const response=await fetch(url,{credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'},signal:abort.signal});
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.any && AbortSignal.timeout
+    ? AbortSignal.any([abort.signal, AbortSignal.timeout(12000)]) : abort.signal;
+  const response=await fetch(url,{credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest'},signal});
   let data=null;try{data=await response.json();}catch(_){data=null;}
   if(version!==request)return;
   if(data===null||typeof data!=='object')throw new Error('Invalid availability response');
@@ -53,6 +107,11 @@ async function load(){
  }catch(error){
   if(error.name==='AbortError'||version!==request)return;
   showAvailabilityError(config.labels.failed);
+ } finally {
+    if (version === request) {
+        describeBooking();
+        if (checkingConflict && owner?.open) (time.disabled ? retry : time).focus();
+    }
  }
 }
 time.addEventListener('change',()=>{
@@ -60,6 +119,7 @@ time.addEventListener('change',()=>{
  if(config.selectedTime)preferredTime=normalizeValidTime(time.value);
  if(time.value)feedback.hidden=true;
 });
+booking?.addEventListener?.('studio:refresh-slots',load);
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
 [date,duration,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
 })();

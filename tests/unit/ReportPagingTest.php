@@ -108,7 +108,16 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
 
     private function report(string $method, mixed ...$args): mixed
     {
-        return (new \ReflectionMethod(Reports::class, $method))->invoke(new Reports(), ...$args);
+        return $this->localizedReport('en', $method, ...$args);
+    }
+
+    private function localizedReport(string $locale, string $method, mixed ...$args): mixed
+    {
+        $controller = new Reports();
+        $request = $this->createStub(\CodeIgniter\HTTP\IncomingRequest::class);
+        $request->method('getLocale')->willReturn($locale);
+        (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
+        return (new \ReflectionMethod($controller, $method))->invoke($controller, ...$args);
     }
 
     public function testCompletePagesFiltersAndParsedExports(): void
@@ -142,15 +151,18 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
             self::assertSame([end($ids)], array_column($filtered['rows'], 'id'));
         }
         $filters = $period + ['report_type'=>'appointments', 'page'=>2, 'per_page'=>10];
-        $rows = $this->report('exportRows', $filters);
         $stream = fopen('php://temp','w+');
-        foreach ($this->report('generateReportCSV', ['reports'=>['appointments'=>$rows]]) as $chunk) {
+        foreach ($this->report('reportChunks', $filters, $filters, false, 'csv') as $chunk) {
             fwrite($stream, $chunk);
         }
         rewind($stream);
         $parsed = [];
         while (($line = fgetcsv($stream, null, ',', '"', '')) !== false) {
-            if (ctype_digit((string) $line[0])) $parsed[] = (int) $line[0];
+            if (!ctype_digit((string) $line[0])) continue;
+            self::assertSame('Synthetic Patient', $line[8]);
+            self::assertSame($this->prefix, $line[9]);
+            self::assertSame(lang('Studio.type_consultation'), $line[5]);
+            $parsed[] = (int) $line[0];
         }
         fclose($stream);
         self::assertSame(array_map('intval', $ids), $parsed);
@@ -207,5 +219,17 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         self::assertSame(array_column($expected,'base_currency'), array_column($actual,'base_currency'));
         $overview = $this->report('getOverviewReports', $date, $date);
         self::assertSame(510.0, $overview['summary']['revenue_this_period']);
+        foreach (['en', 'ar'] as $locale) {
+            $series = $this->localizedReport($locale, 'getOverviewReports', $date, $date)['charts']['monthly_revenue'];
+            self::assertSame('2026-12', $series[0]['month_key']);
+            self::assertSame(\App\Services\FinanceDocumentSummary::monthLabel($date, $locale), $series[0]['month']);
+            $drilled = $this->localizedReport($locale, 'detailPage', $table, $filters, 3, 100, '', $series[0]['month_key']);
+            self::assertSame(255, $drilled['pagination']['total_rows']);
+            self::assertCount(55, $drilled['rows']);
+            self::assertSame($series[0]['month'], $drilled['rows'][0]['month_label']);
+            self::assertSame('2026-12', $drilled['rows'][0]['month_key']);
+            $prior = $this->localizedReport($locale, 'detailPage', $table, $filters, 1, 100, '', '2026-11');
+            self::assertSame(0, $prior['pagination']['total_rows']);
+        }
     }
 }

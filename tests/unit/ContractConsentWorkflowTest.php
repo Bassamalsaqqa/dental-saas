@@ -105,7 +105,7 @@ final class ContractConsentWorkflowTest extends PhaseBFixture
         foreach ([$reopened, $this->page("$url/print"), $original] as $document) {
             $this->assertReviewedContent($document);
             foreach ([self::SIGNER, $input['signature_data'], $signed['contract']['signed_at']] as $value) {
-                self::assertStringContainsString($value, $document);
+                self::assertStringContainsString($value, html_entity_decode($document, ENT_QUOTES|ENT_HTML5, 'UTF-8'));
             }
         }
 
@@ -189,6 +189,7 @@ final class ContractConsentWorkflowTest extends PhaseBFixture
         ]));
         session()->set('_ci_previous_url', base_url('patient/'.($this->patient+1)));
         $rejected = $this->submit("/contracts/create/$this->patient", [
+            'draft_complete' => '1',
             'return_to' => 'patient/'.($this->patient+1),
             'notes' => 'Never transfer this draft',
             'odontogram_svg' => '<svg>'.str_repeat(' ', 250001).'</svg>',
@@ -210,6 +211,7 @@ final class ContractConsentWorkflowTest extends PhaseBFixture
         self::assertStringNotContainsString('Never transfer this draft', $html);
         self::assertSame(0, $this->db->table('treatment_contracts')->where('clinic_id', $this->clinic)->countAllResults());
         $created = $this->submit("/contracts/create/$this->patient", [
+            'draft_complete' => '1',
             'return_to' => 'patients/'.($this->patient+1).'?tab=contracts',
             'currency' => 'ILS', 'terms_conditions' => self::TERMS, 'notes' => $this->prefix,
             'items' => [['description' => self::ITEM, 'qty' => 2, 'price' => '6.25', 'tooth' => '11']],
@@ -242,7 +244,7 @@ final class ContractConsentWorkflowTest extends PhaseBFixture
 
     private function assertReviewedContent(string $html): void
     {
-        foreach (['Synthetic Patient', $this->prefix, self::TERMS, self::ITEM, self::CHART, 'ILS 12.50'] as $value) {
+        foreach (['Synthetic Patient', $this->prefix, self::TERMS, self::ITEM, 'data:image/svg+xml;base64,' . base64_encode(self::CHART), 'ILS 12.50'] as $value) {
             self::assertStringContainsString($value, $html);
         }
     }

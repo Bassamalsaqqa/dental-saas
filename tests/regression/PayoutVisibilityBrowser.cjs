@@ -16,7 +16,7 @@ module.exports = async function checkVisibility(page, stage) {
         document.dispatchEvent(new Event('visibilitychange'));
     },hidden);
     await page.route('**/finance/settlement-context?*', route => route.fulfill({json:{success:true,context:{
-        request_key:'test',settlement_revision:'test',transaction_id:'TEST',currency:'ILS',facts:{total:10,paid:0,due:10}
+        allocation_reference:'b'.repeat(64),request_key:'test',settlement_revision:'test',transaction_id:'TEST',currency:'ILS',facts:{total:10,paid:0,due:10}
     }}}));
     await page.route('**/finance/payouts/**', async route => {
         const request = route.request();
@@ -27,7 +27,7 @@ module.exports = async function checkVisibility(page, stage) {
             if (switched) return route.fulfill({status:action==='data'?403:404,json:{success:false}});
             if (action==='review-scope') return route.fulfill({json:{success:true}});
             const paid = writes.length>0;
-            return route.fulfill({json:{recordsFiltered:1,data:[{id:1,finance_id:2,provider_name:'Synthetic',
+            return route.fulfill({json:{recordsFiltered:1,data:[{id:1,finance_id:2,provider_name:'Synthetic',allocation_reference:'b'.repeat(64),gross_amount:30,clinic_share_amount:20,
                 transaction_id:'TEST',currency:'ILS',status:paid?'paid':'unpaid',provider_share_amount:10,
                 provider_paid_amount:paid?10:0,provider_balance_due:paid?0:10}]}});
         }

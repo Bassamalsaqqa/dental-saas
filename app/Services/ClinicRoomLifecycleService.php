@@ -3,6 +3,8 @@
 declare(strict_types=1);
 namespace App\Services;
 
+use App\Libraries\ClinicSettingsReview;
+use App\Libraries\RecordRevision;
 use CodeIgniter\Database\BaseConnection;
 use DomainException;
 use RuntimeException;
@@ -29,7 +31,7 @@ class ClinicRoomLifecycleService
         return ['ready' => true, 'rooms' => $this->db->table('clinic_rooms')->where('clinic_id', $clinicId)->orderBy('id')->get()->getResultArray()];
     }
 
-    public function save(int $clinicId, int $actorId, mixed $action, mixed $roomId, mixed $name): void
+    public function save(int $clinicId, int $actorId, mixed $action, mixed $roomId, mixed $name, bool $firstRoomOnly = false, mixed $revision = null): void
     {
         if ($this->db->transDepth !== 0) throw new DomainException('saveFailed');
         if (!is_string($action) || !in_array($action, ['create', 'rename', 'reactivate'], true)) throw new DomainException('retirementUnavailable');
@@ -43,8 +45,17 @@ class ClinicRoomLifecycleService
             $this->lockState($clinicId, $actorId);
             $this->authorize($clinicId, $actorId);
             if (!$this->schemaReady()) throw new DomainException('schemaMissing');
+            // A second setup tab must not manufacture capacity after the first
+            // manager has finished. Normal room management still allows namesakes.
+            if ($firstRoomOnly && $this->db->table('clinic_rooms')
+                ->where(['clinic_id' => $clinicId, 'is_active' => 1])->get(1)->getRowArray()) {
+                throw new DomainException('roomAlreadyReady');
+            }
             $before = $id === null ? null : $this->db->table('clinic_rooms')->where(['clinic_id' => $clinicId, 'id' => $id])->get()->getRowArray();
             if ($action !== 'create' && !$before) throw new DomainException('invalidInput');
+            if ($before) {
+                RecordRevision::check($revision, ClinicSettingsReview::room($clinicId, $before));
+            }
             $now = date('Y-m-d H:i:s');
             $payload = ['updated_at' => $now];
             if ($action === 'reactivate') $payload['is_active'] = 1;

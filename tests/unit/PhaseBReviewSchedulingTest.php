@@ -124,16 +124,36 @@ final class PhaseBReviewSchedulingTest extends ScheduleImpactFixture
         $created=$service->createForClinic($this->clinic,$this->payload(),$this->actor);
         $this->assertTrue($created['success'],json_encode($created)); $id=(int)$created['id'];
         $this->db->table('users')->whereIn('id',$this->providers)->update(['active'=>0]);
+        $saveNotes = function (string $revision, string $notes) use ($id) {
+            $hash = service('security')->getHash();
+            $config = config('Security');
+            $posted = $this->payload(['notes'=>$notes, 'record_revision'=>$revision, $config->tokenName=>$hash]);
+            unset($posted['provider_user_id']);
+            return $this->withSession(session()->get())->withHeaders([
+                'X-Requested-With'=>'XMLHttpRequest', 'Cookie'=>$config->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash,
+            ])->post('/appointment/'.$id.'/update', $posted);
+        };
+        $revisions = [];
         foreach(['en','ar'] as $locale) {
             $this->login($locale);
             $edit=$this->withSession(session()->get())->withHeaders([])->get('/appointment/'.$id.'/edit'); $edit->assertStatus(200);
-            $hash=service('security')->getHash();$config=config('Security');
-            $posted=$this->payload(['notes'=>'Updated '.$locale,$config->tokenName=>$hash]); unset($posted['provider_user_id']);
-            $response=$this->withSession(session()->get())->withHeaders(['X-Requested-With'=>'XMLHttpRequest','Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])->post('/appointment/'.$id.'/update',$posted);
+            $doc = new \DOMDocument();
+            @$doc->loadHTML($edit->getBody());
+            $inputs = (new \DOMXPath($doc))->query('//form[contains(@action, "/appointment/'.$id.'/update")]//input[@type="hidden" and @name="record_revision"]');
+            $this->assertSame(1, $inputs->length);
+            $revisions[$locale] = $inputs->item(0)->getAttribute('value');
+            $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revisions[$locale]);
+            $response = $saveNotes($revisions[$locale], 'Updated '.$locale);
             $response->assertStatus(200);
             $row=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();
             $this->assertSame($this->providers[0],(int)$row['provider_user_id']); $this->assertSame('Updated '.$locale,$row['notes']);
         }
+        $this->assertNotSame($revisions['en'], $revisions['ar']);
+        $this->login('en');
+        $stale = $saveNotes($revisions['en'], 'Old tab');
+        $stale->assertStatus(409);
+        $stale->assertJSONFragment(['success'=>false, 'code'=>'RECORD_CHANGED', 'requires_review'=>true], true);
+        $this->assertSame($row, $this->db->table('appointments')->where('id', $id)->get()->getRowArray());
         for($i=0;$i<12;$i++) {
             $row=$this->payload(['notes'=>'Synthetic board row '.$i]); unset($row['provider_user_id']);
             $row+=['clinic_id'=>$this->clinic,'chair_name'=>'Unresolved '.$i,'appointment_id'=>'B'.bin2hex(random_bytes(6)).$i,'created_by'=>$this->actor];

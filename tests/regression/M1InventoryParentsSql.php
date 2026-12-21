@@ -17,13 +17,19 @@ if((int)settings()->get('finance_auto_post_inventory_cogs',1)!==1)throw new Runt
 
 // Actual controller methods and shared model path, synthetic inventory owned by this run only.
 // This is not a claim about HTTP filters: route authorization is unchanged and reviewed separately.
-function callStockController(string $action,int $id,array $data,bool $post=false):array{
- $config=config('App');$request=new CodeIgniter\HTTP\IncomingRequest($config,new CodeIgniter\HTTP\SiteURI($config,'inventory/'.$id),$post?null:json_encode($data,JSON_THROW_ON_ERROR),new CodeIgniter\HTTP\UserAgent());
- $request=$request->withMethod('POST');$request->setHeader('Accept','application/json');$request->setHeader('Content-Type',$post?'application/x-www-form-urlencoded':'application/json');
- if($post){session()->remove(['error','errors','success']);$request->setGlobal('post',$data);$request->setGlobal('request',$data);$_POST=$data;$_REQUEST=$data;service('validation')->reset();}
- Config\Services::injectMock('request',$request);$response=new CodeIgniter\HTTP\Response($config);$controller=new App\Controllers\Inventory();$controller->initController($request,$response,service('logger'));$r=$controller->$action($id);
- if($post)return ['status'=>$r->getStatusCode(),'error'=>session()->getFlashdata('error'),'errors'=>session()->getFlashdata('errors'),'success'=>session()->getFlashdata('success')];
- return json_decode($r->getBody(),true,512,JSON_THROW_ON_ERROR);
+function deleteReviewedStock(array $item): array
+{
+ $config = config('App');
+ $id = (int)$item['id'];
+ $request = new CodeIgniter\HTTP\IncomingRequest($config, new CodeIgniter\HTTP\SiteURI($config, 'inventory/'.$id),
+  null, new CodeIgniter\HTTP\UserAgent());
+ $request = $request->withMethod('DELETE');
+ $request->setHeader('Accept', 'application/json');
+ $request->setHeader('X-Record-Revision', App\Services\InventoryItemReview::deletion($item));
+ Config\Services::injectMock('request', $request);
+ $controller = new App\Controllers\Inventory();
+ $controller->initController($request, new CodeIgniter\HTTP\Response($config), service('logger'));
+ return json_decode($controller->delete($id)->getBody(), true, 512, JSON_THROW_ON_ERROR);
 }
 function stockState($db,int $id):array{$out=['item'=>$db->table('inventory')->where('id',$id)->get()->getRowArray()];foreach(['inventory_stock_movements','inventory_batches']as$t)$out[$t]=$db->table($t)->where('inventory_id',$id)->orderBy('id')->get()->getResultArray();return $out;}
 
@@ -45,8 +51,10 @@ try{
   $db->transBegin();$db->table('inventory')->insert(['clinic_id'=>1,'item_name'=>$run.' '.$case,'category'=>'consumables','quantity'=>0,'min_quantity'=>0,'unit_price'=>'1.00','unit'=>'pieces','status'=>'active','created_by'=>1]);$candidate=(int)$db->insertID();
   $json=match($case){'numeric'=>json_encode([['item_id'=>$candidate]]),'string'=>json_encode([['item_id'=>(string)$candidate]]),'nonarray'=>'{"item_id":1}','invalid-json'=>'broken','missing-id'=>'[{"quantity_used":1}]',default=>json_encode([['item_id'=>$id]])};
   $db->table('inventory_usage')->insert(['clinic_id'=>1,'treatment_id'=>null,'usage_date'=>date('Y-m-d'),'items_used'=>$json,'total_cost'=>'0.00','notes'=>$run,'recorded_by'=>1]);
-  $r=callStockController('delete',$candidate,[]);$exists=$db->table('inventory')->where('id',$candidate)->countAllResults();
-  $check($case==='valid-other'?(!empty($r['success'])&&$exists===0):(empty($r['success'])&&$exists===1),'Actual delete JSON history predicate '.$case);
+  $item = (new App\Models\InventoryModel($db))->forReview(1, $candidate);
+  $r = deleteReviewedStock($item);
+  $exists=$db->table('inventory')->where('id',$candidate)->countAllResults();
+  $check($case==='valid-other'?(!empty($r['success'])&&$exists===0):($r['success']===false && $r['message']===lang('Inventory.deletePossibleUsage') && $exists===1),'Actual delete JSON history predicate '.$case);
   $db->transRollback();
  }
  $check((int)$db->transDepth===0&&$db->transStatus(),'Supplement ends healthy without caller transaction leak');

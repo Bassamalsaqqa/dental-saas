@@ -1,8 +1,180 @@
 (function () {
-if (window.__patientCreateFormsScriptLoaded) {
-    return;
+'use strict';
+if (window.initPatientCreateForms) return;
+
+function bindPhoneDigits(phone) {
+    if (!phone) return;
+    function normalize() {
+        const number = window.StudioDigits?.(phone.value) ?? phone.value;
+        if (number === phone.value) return;
+        const {selectionStart, selectionEnd} = phone;
+        phone.value = number;
+        phone.setSelectionRange(selectionStart, selectionEnd);
+    }
+    phone.addEventListener('input', normalize);
+    normalize();
 }
-window.__patientCreateFormsScriptLoaded = true;
+
+function bindPhoneSearch(form, phone, confirmation) {
+    const panel = form.querySelector('[data-phone-search]');
+    if (!panel || !window.StudioPatients || !phone || !confirmation) return;
+    const status = panel.querySelector('[role=status]');
+    const choices = panel.querySelector('.phone-candidates');
+    const prev = panel.querySelector('[data-prev]');
+    const next = panel.querySelector('[data-next]');
+    const retry = panel.querySelector('[data-retry]');
+    const dialog = form.closest('dialog');
+    let timer, pending, interrupted, page = 1;
+
+    function stop() {
+        clearTimeout(timer);
+        timer = null;
+        pending?.abort();
+        pending = null;
+        panel.removeAttribute('aria-busy');
+    }
+    function reset() {
+        stop();
+        interrupted = null;
+        panel.hidden = true;
+        status.textContent = '';
+        choices.replaceChildren();
+        prev.hidden = next.hidden = retry.hidden = true;
+    }
+
+    function candidate(row) {
+        const nested = form.hasAttribute('data-select-for-booking');
+        const item = document.createElement(nested ? 'button' : 'a');
+        const label = window.StudioPatients.identity(row, panel.dataset.noPhone);
+        const action = document.createElement('strong');
+        if (nested) {
+            item.type = 'button';
+            action.textContent = panel.dataset.select;
+            item.addEventListener('click', () => {
+                form.dispatchEvent(new CustomEvent('studio:existing-patient', {
+                    detail:{id:Number(row.id), label:label.textContent}
+                }));
+            });
+        } else {
+            action.textContent = panel.dataset.open;
+            const url = new URL(panel.dataset.file.replace(/\/$/, '') + '/' + row.id, location.origin);
+            if (dialog?.dataset.returnContext) url.searchParams.set('return_to', dialog.dataset.returnContext);
+            item.href = url.href;
+        }
+        item.append(label, action);
+        return item;
+    }
+    // A phone lookup may finish after the operator has already reached a later
+    // field. Preserve its visual position, including inside a scrolled intake.
+    function keepPosition() {
+        const active = document.activeElement;
+        if (!form.contains(active) || active === phone || panel.contains(active)) return () => {};
+        const before = active.getBoundingClientRect();
+        if (!before.width || before.bottom <= 0 || before.top >= innerHeight) return () => {};
+
+        // Enlarged text can move scrolling from the form body to the dialog.
+        // Stop at the modal so the underlying page stays put.
+        const scrollers = [];
+        for (let node = active.parentElement; node; node = node.parentElement) {
+            if (node === document.scrollingElement) {
+                scrollers.push(node);
+                break;
+            }
+            if (['auto', 'scroll', 'overlay'].includes(getComputedStyle(node).overflowY)) {
+                const bounds = node.getBoundingClientRect();
+                // The operator may have scrolled back to browse the matches.
+                if (before.bottom <= bounds.top || before.top >= bounds.bottom) return () => {};
+                scrollers.push(node);
+            }
+            if (node === dialog) break;
+        }
+        return () => {
+            if (active !== document.activeElement || !active.isConnected) return;
+            for (const scroller of scrollers) {
+                // Measure after layout and any native scroll anchoring or clamping.
+                const shift = active.getBoundingClientRect().top - before.top;
+                if (Math.abs(shift) <= 1) break;
+                if (scroller.scrollHeight > scroller.clientHeight) scroller.scrollTop += shift;
+            }
+        };
+    }
+
+    async function search(number, requestedPage, paging = false) {
+        // Paging hides its own trigger. Park focus on the lookup while the replacement loads.
+        if (paging) phone.focus({preventScroll:true});
+        const keepLoadingPosition = keepPosition();
+        reset();
+        page = requestedPage;
+        const request = pending = new AbortController();
+        const timeout = setTimeout(() => request.abort(), 12000);
+        panel.hidden = false;
+        panel.setAttribute('aria-busy', 'true');
+        status.textContent = panel.dataset.loading;
+        keepLoadingPosition();
+        try {
+            const {rows, more} = await window.StudioPatients.find(panel.dataset.url, number, request.signal, page);
+            if (request !== pending || number !== phone.value || form.hidden) return;
+            const keepResultsPosition = keepPosition();
+            status.textContent = rows.length ? panel.dataset.matches : panel.dataset.empty;
+            choices.replaceChildren(...rows.map(candidate));
+            prev.hidden = page <= 1;
+            next.hidden = !more;
+            if (rows.length) {
+                // This control is an explicit acknowledgement. Editing the number
+                // invalidates it. The server still checks the exact submitted phone.
+                confirmation.value = number;
+                confirmation.closest('[data-shared-phone]').hidden = false;
+            }
+            keepResultsPosition();
+            if (paging && document.activeElement === phone) choices.firstElementChild?.focus();
+        } catch (error) {
+            if (request !== pending) return;
+            const keepErrorPosition = keepPosition();
+            status.textContent = error.message === 'denied' ? panel.dataset.denied : panel.dataset.failed;
+            retry.hidden = error.message === 'denied';
+            keepErrorPosition();
+        } finally {
+            clearTimeout(timeout);
+            if (request === pending) {
+                pending = null;
+                panel.removeAttribute('aria-busy');
+            }
+        }
+    }
+    function schedule() {
+        reset();
+        const number = phone.value;
+        if (/^\d{9,15}$/.test(number)) timer = setTimeout(() => search(number, 1), 230);
+    }
+    phone.addEventListener('input', schedule);
+    phone.addEventListener('keydown', event => {
+        if (event.key === 'ArrowDown' && choices.firstElementChild) {
+            event.preventDefault();
+            choices.firstElementChild.focus();
+        }
+    });
+    prev.addEventListener('click', () => search(phone.value, Math.max(1,page - 1), true));
+    next.addEventListener('click', () => search(phone.value, page + 1, true));
+    retry.addEventListener('click', () => search(phone.value, page, true));
+    form.addEventListener('reset', reset);
+    if (dialog) {
+        form.addEventListener('studio:patient-saving', () => {
+            if (!timer && !pending) return;
+            const requestedPage = timer ? 1 : page;
+            reset();
+            interrupted = {number:phone.value, page:requestedPage};
+        });
+        form.addEventListener('studio:patient-rejected', () => {
+            if (!dialog.open || form.hidden || interrupted?.number !== phone.value) return;
+            // Resume only the read. Never replay a save or check the acknowledgement.
+            search(interrupted.number, interrupted.page);
+        });
+    } else {
+        form.addEventListener('submit', stop);
+    }
+    dialog?.addEventListener('close', () => { if (!dialog.open) reset(); });
+    if (!dialog && phone.value) schedule();
+}
 
 window.initPatientCreateForms = function (root) {
     const scope = root || document;
@@ -30,25 +202,7 @@ window.initPatientCreateForms = function (root) {
     const genderSelect = patientForm.querySelector('#gender');
     const phoneInput = patientForm.querySelector('#phone');
 
-    function validatePhoneField(showError = false) {
-        if (!phoneInput) {
-            return true;
-        }
-
-        const value = (phoneInput.value || '').trim();
-        const isEmpty = value === '';
-        const isValid = /^\d{9,15}$/.test(value);
-        const shouldShowError = showError && !isValid;
-
-        phoneInput.classList.toggle('border-red-500', shouldShowError);
-        phoneInput.classList.toggle('border-gray-300', !shouldShowError);
-
-        if (isEmpty && !showError) {
-            return false;
-        }
-
-        return isValid;
-    }
+    bindPhoneDigits(phoneInput);
 
     function syncOptionalState() {
         if (!optionalToggle || !optionalSection) return;
@@ -160,18 +314,7 @@ window.initPatientCreateForms = function (root) {
         phoneInput.addEventListener('input', clearSharedPhone);
         patientForm.addEventListener('reset', clearSharedPhone);
     }
-    if (phoneInput) {
-        phoneInput.addEventListener('input', function () { validatePhoneField(false); });
-        phoneInput.addEventListener('blur', function () { validatePhoneField(false); });
-        validatePhoneField(false);
-    }
-
-    patientForm.addEventListener('submit', function (event) {
-        if (!validatePhoneField(true)) {
-            event.preventDefault();
-            phoneInput?.focus();
-        }
-    });
+    bindPhoneSearch(patientForm, phoneInput, confirmation);
 
     patientForm.querySelectorAll('.medical-alert-toggle').forEach(function (toggle) {
         toggle.addEventListener('change', function () {
@@ -196,6 +339,7 @@ window.initPatientCreateForms = function (root) {
 };
 
 document.addEventListener('DOMContentLoaded', function () {
+    bindPhoneDigits(document.getElementById('profile_edit_phone'));
     window.initPatientCreateForms(document);
 });
 })();

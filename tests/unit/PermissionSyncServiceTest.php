@@ -226,7 +226,7 @@ final class PermissionSyncServiceTest extends TestCase
         self::assertSame([9999=>0], $this->links->rows[1]);
         self::assertSame(1, $this->service->updateRolePermissions('super_admin', ['dashboard'=>['view']]));
         self::assertSame(1, $this->roles->replacements);
-        self::assertSame([$this->permissions->rows['dashboard.view']['id']=>1], $this->links->rows[1]);
+        self::assertSame([9999=>0, $this->permissions->rows['dashboard.view']['id']=>1], $this->links->rows[1]);
     }
 
     public function testExplicitEditCannotFollowSlugToAnotherRole(): void
@@ -264,10 +264,51 @@ final class PermissionSyncServiceTest extends TestCase
             $this->roles->rows[2]['slug'] = 'new_slug';
         };
         self::assertFalse($this->roles->createWithPermissions($data, [12]));
-        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected));
+        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected, RoleModel::revision($expected, [])));
         self::assertSame('new_slug', $this->roles->rows[2]['slug']);
         self::assertSame(0, $this->roles->replacements);
         self::assertCount(3, $this->roles->rows);
+    }
+
+    public function testRoleWriteRechecksGrantsAfterThePlatformLock(): void
+    {
+        $expected = $this->roles->rows[2];
+        $this->links->rows[2] = [12 => 1, 18 => 1];
+        $review = RoleModel::revision($expected, [18 => 1, 12 => '1']);
+        self::assertSame($review, RoleModel::revision($expected, [12 => 1, 18 => 1]));
+        $this->links->beforeLock = function () {
+            $this->links->rows[2][18] = 0;
+        };
+        try {
+            $this->roles->updateWithPermissions(2, ['slug'=>'practice_manager'], [12,18], $expected, $review);
+            self::fail('An old description edit restored a revoked permission.');
+        } catch (\App\Libraries\RecordChanged) {
+            self::assertSame([12=>1, 18=>0], $this->links->rows[2]);
+            self::assertSame(0, $this->roles->replacements);
+            self::assertFalse($this->links->locked);
+        }
+    }
+
+    public function testAddedDenialBlocksAnOlderEditAndSurvivesTheFreshEdit(): void
+    {
+        $role = $this->roles->rows[2];
+        $this->links->rows[2] = [12 => 1];
+        $revision = RoleModel::revision($role, [12 => 1]);
+        $this->links->beforeLock = function () {
+            $this->links->rows[2][19] = 0;
+        };
+        try {
+            $this->roles->updateWithPermissions(2, ['description'=>'old'], [12], $role, $revision);
+            self::fail('A newly recorded denial was ignored.');
+        } catch (\App\Libraries\RecordChanged) {
+            self::assertSame([12 => 1, 19 => 0], $this->links->rows[2]);
+            self::assertSame(0, $this->roles->replacements);
+        }
+
+        $fresh = RoleModel::revision($role, [12 => 1, 19 => 0]);
+        self::assertTrue($this->roles->updateWithPermissions(2, ['description'=>'new'], [12], $role, $fresh));
+        self::assertSame([12 => 1, 19 => 0], $this->links->rows[2]);
+        self::assertSame(0, $this->links->writes);
     }
 
     public function testCompetingStoreBlocksRenameAndSuccessfulEditStillWorks(): void
@@ -276,10 +317,10 @@ final class PermissionSyncServiceTest extends TestCase
         $this->links->beforeLock = function () {
             $this->roles->rows[4] = ['id'=>4, 'slug'=>'taken', 'clinic_id'=>null];
         };
-        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'taken'], [12], $expected));
+        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'taken'], [12], $expected, RoleModel::revision($expected, [])));
         self::assertSame($expected, $this->roles->rows[2]);
         self::assertSame(0, $this->roles->replacements);
-        self::assertTrue($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected));
+        self::assertTrue($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected, RoleModel::revision($expected, [])));
         self::assertSame(1, $this->roles->replacements);
         self::assertFalse($this->links->locked);
     }
@@ -353,7 +394,7 @@ final class PermissionSyncServiceTest extends TestCase
 
     public function testReleaseFailureAfterCreationDoesNotUndoOrRegrant(): void
     {
-        $data = ['slug'=>'new_global','is_system'=>1,'is_medical'=>0];
+        $data = ['name'=>'New global', 'slug'=>'new_global','is_system'=>1,'is_medical'=>0];
         $this->links->failure = 'release';
         try {
             $this->roles->syncGlobalRole($data, [11,12,13]);
@@ -496,6 +537,11 @@ final class MemoryRoles extends RoleModel
 {
     public int $replacements = 0;
 
+    public function identityErrors(array $data, ?int $clinicId, ?int $ignoreId): array
+    {
+        return [];
+    }
+
     public function assignPermissions($roleId, $permissions)
     {
         $this->replacements++;
@@ -588,6 +634,12 @@ final class MemoryAssignments
         } elseif ($sql === 'SELECT RELEASE_LOCK(?) AS released' && $this->locked && !$this->transDepth) {
             $this->locked = false;
             $rows = [['released'=>(int) ($this->failure !== 'release')]];
+        } elseif (str_starts_with($sql, 'SELECT permission_id, granted FROM role_permissions WHERE role_id = ?')
+            && str_ends_with($sql, ' FOR UPDATE') && $this->locked && $this->transDepth === 1) {
+            $rows = [];
+            foreach ($this->rows[$args[0]] ?? [] as $id => $granted) {
+                $rows[] = ['permission_id' => $id, 'granted'=>$granted];
+            }
         } elseif ($sql === 'SELECT * FROM roles WHERE clinic_id IS NULL AND slug = ? LIMIT 2 FOR UPDATE'
             && $this->locked && $this->transDepth === 1) {
             $rows = array_values(array_filter($this->roles->rows,
@@ -674,13 +726,27 @@ final class MemoryAssignments
 
     public function where($key, $value = null)
     {
-        $this->key = is_array($key) ? $key : [$key=>$value];
+        if ($key === 'granted') $this->key['granted'] = $value;
+        else $this->key = is_array($key) ? $key : [$key=>$value];
+        return $this;
+    }
+
+    public function groupStart() { return $this; }
+    public function groupEnd() { return $this; }
+    public function orWhereIn($key, $values)
+    {
+        $this->key[$key] = $values;
         return $this;
     }
 
     public function delete()
     {
-        unset($this->rows[$this->key['role_id']]);
+        $id = $this->key['role_id'];
+        foreach ($this->rows[$id] ?? [] as $permission=>$decision) {
+            if ($decision === $this->key['granted'] || in_array($permission, $this->key['permission_id'] ?? [], true)) {
+                unset($this->rows[$id][$permission]);
+            }
+        }
         return true;
     }
 

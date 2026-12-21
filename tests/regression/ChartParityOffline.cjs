@@ -61,7 +61,13 @@ async function check(page, locale, surface, round) {
         const page = await browser.newPage({offline:true,serviceWorkers:'block'});
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
-        await page.route('**/*', route => route.abort());
+        await page.route('**/*', route => {
+            const url = new URL(route.request().url());
+            if (url.origin === origin && /^\/assets\/(css|js)\/studio-chart\.(css|js)$/.test(url.pathname)) {
+                return route.fulfill({path:'public'+url.pathname});
+            }
+            return route.abort();
+        });
         for (const locale of ['en','ar']) for (const surface of ['mini','full','visit','history','print']) {
             for (const round of [0,1]) await check(page,locale,surface,round);
             assert.deepEqual(errors,[],surface);

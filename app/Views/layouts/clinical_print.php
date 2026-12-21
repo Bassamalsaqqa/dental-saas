@@ -19,15 +19,13 @@ dd{margin:0;color:#111;white-space:pre-wrap}dt{font-weight:600}
 <body>
 <header>
 <strong><?= esc($clinic['name']) ?></strong>
-<?php
-$contacts = array_filter(array_map('trim', [
-    (string) ($clinic['address'] ?? ''), (string) ($clinic['phone'] ?? ''),
-    (string) ($clinic['email'] ?? ''), (string) ($clinic['website'] ?? ''),
-]), 'strlen');
-?>
-<?php if ($contacts): ?><p><?= esc(implode(' · ', $contacts)) ?></p><?php endif ?>
+<?php include APPPATH . 'Views/components/clinic_print_contact.php'; ?>
 <h1><?= esc($heading) ?> <bdi><?= esc($reference) ?></bdi></h1>
+<?php if (!empty($printCopy)): ?>
+<button type="button" class="print-download" onclick="window.print()"><?= esc(lang('Studio.printPage')) ?></button>
+<?php endif ?>
 </header>
+<main>
 <?php foreach ($sections as [$title, $fields]): ?>
 <section>
 <h2><?= esc($title) ?></h2>
@@ -38,5 +36,6 @@ $contacts = array_filter(array_map('trim', [
 </dl>
 </section>
 <?php endforeach ?>
+</main>
 </body>
 </html>

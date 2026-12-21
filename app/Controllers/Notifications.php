@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Controllers\BaseController;
+use App\Services\PermissionService;
 use App\Models\ActivityLogModel;
 
 class Notifications extends BaseController
@@ -22,7 +22,7 @@ class Notifications extends BaseController
             return redirect()->to('/auth/login');
         }
 
-        $notifications = $this->getNotifications();
+        $notifications = $this->getNotifications() ?? [];
         $data = [
             'title' => lang('UI.notifications'),
             'notifications' => $notifications,
@@ -45,6 +45,13 @@ class Notifications extends BaseController
         }
 
         $notifications = $this->getNotifications();
+        if ($notifications === null) {
+            return $this->response->setStatusCode(503)->setJSON([
+                'success' => false,
+                'message' => lang('UI.notificationLoadFailed'),
+                'csrf_token' => csrf_hash(),
+            ]);
+        }
         $unreadCount = count(array_filter($notifications, static fn (array $notification): bool => empty($notification['is_read'])));
 
         return $this->response->setJSON([
@@ -97,24 +104,22 @@ class Notifications extends BaseController
         ])->setStatusCode(405);
     }
 
-    private function getNotifications()
+    private function getNotifications(): ?array
     {
+        $clinicId = (int) session()->get('active_clinic_id');
+        $userId = (int) session()->get('user_id');
+        if ($clinicId <= 0 || $userId <= 0) {
+            return null;
+        }
         try {
-            $clinicId = (int) session()->get('active_clinic_id');
-            $userId = (int) session()->get('user_id');
-            if ($clinicId <= 0 || $userId <= 0) {
-                return [];
-            }
-
-            $activities = $this->activityLogModel->getRecentActivities(20, null, $clinicId);
-            if (empty($activities)) {
-                return [];
-            }
-            
-            return $activities;
-        } catch (\Exception $e) {
+            $permissions = new PermissionService();
+            return $this->activityLogModel->getRecentActivities(
+                $clinicId,
+                static fn (string $module, string $action): bool => $permissions->hasPermission($userId, $module, $action)
+            );
+        } catch (\Throwable $e) {
             log_message('error', 'NOTIFICATIONS_ACTIVITY_FETCH_FAILED');
-            return [];
+            return null;
         }
     }
 

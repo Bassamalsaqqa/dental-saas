@@ -24,4 +24,11 @@ class EmailTemplateModel extends Model
         'created_at',
         'updated_at',
     ];
+
+    public function findForUpdate(int $id): ?array
+    {
+        if (!$this->db->transDepth) throw new \LogicException('Template lock requires a transaction.');
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        return $this->db->query("SELECT * FROM {$table} WHERE id = ? FOR UPDATE", [$id])->getRowArray();
+    }
 }

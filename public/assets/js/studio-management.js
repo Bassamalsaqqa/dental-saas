@@ -1,16 +1,237 @@
-document.querySelectorAll('[data-role-form]').forEach(form=>{const name=form.querySelector('#name'),slug=form.querySelector('#slug');name.addEventListener('input',()=>{slug.value=name.value.toLowerCase().replace(/[^a-z0-9\s]/g,'').replace(/\s+/g,'_').trim();});form.querySelectorAll('[data-permission-select]').forEach(button=>button.addEventListener('click',()=>{button.closest('[data-permission-module]').querySelectorAll('input[type=checkbox]:not(:disabled)').forEach(input=>{input.checked=button.dataset.permissionSelect==='1';});}));form.addEventListener('submit',event=>{const error=form.querySelector('[data-role-error]');error.hidden=true;if(form.dataset.roleMode==='create'&&!form.querySelector('[name="permissions[]"]:checked')){event.preventDefault();error.textContent=form.dataset.permissionError;error.hidden=false;error.scrollIntoView({block:'center'});form.querySelector('[name="permissions[]"]')?.focus();}});});document.querySelectorAll('[data-password-form]').forEach(form=>{const password=form.querySelector('[name=new_password]'),confirm=form.querySelector('[name=confirm_password]');if(!password||!confirm)return;const validate=()=>{confirm.setCustomValidity(password.value!==confirm.value?(document.documentElement.lang==='ar'?'كلمتا المرور غير متطابقتين.':'Passwords do not match.'):'');};password.addEventListener('input',validate);confirm.addEventListener('input',validate);});
+(() => {
+'use strict';
 
-document.querySelectorAll('[data-management-directory]').forEach(root=>{const pageSize=100;let page=0;const rows=[...root.querySelectorAll('[data-management-row]')],search=root.querySelector('[data-management-search]'),status=root.querySelector('[data-management-status]'),role=root.querySelector('[data-management-role]');function draw(){const query=(search?.value||'').trim().toLocaleLowerCase(),state=status?.value||'',filtered=rows.filter(row=>(!query||row.dataset.search.toLocaleLowerCase().includes(query))&&(!state||row.dataset.status===state)&&(!role?.value||JSON.parse(row.dataset.roles||'[]').includes(role.value)));page=Math.max(0,Math.min(page,Math.ceil(filtered.length/pageSize)-1));rows.forEach(row=>{row.hidden=true;});filtered.slice(page*pageSize,page*pageSize+pageSize).forEach(row=>{row.hidden=false;});root.querySelector('[data-management-empty]').hidden=filtered.length>0;root.querySelector('[data-management-count]').textContent=(filtered.length?page*pageSize+1:0)+'–'+Math.min(page*pageSize+pageSize,filtered.length)+' / '+filtered.length;root.querySelector('[data-management-page="-1"]').disabled=page===0;root.querySelector('[data-management-page="1"]').disabled=(page+1)*pageSize>=filtered.length;}search?.addEventListener('input',()=>{page=0;draw();});status?.addEventListener('change',()=>{page=0;draw();});role?.addEventListener('change',()=>{page=0;draw();});root.querySelectorAll('[data-management-page]').forEach(button=>button.addEventListener('click',()=>{page+=Number(button.dataset.managementPage);draw();}));draw();});
-{const dialog=document.getElementById('management-confirm');if(dialog){let trigger=null;const confirm=dialog.querySelector('[data-management-confirm]'),error=dialog.querySelector('[data-management-error]');{
-const bindDoctorControls = root => root.querySelectorAll('[data-management-action]').forEach(button=>button.addEventListener('click',async()=>{trigger=button;let financial=null;if(window.StudioSettlement?.scope(button.dataset.url)){try{financial=await window.StudioSettlement.forUrl(button.dataset.url);}catch{window.StudioDialogs?.notice(window.StudioSettlement.labels.settlementConflictHelp);return;}}dialog._settlementContext=financial;const typed=dialog.querySelector('#management-typed'),wrap=dialog.querySelector('.management-typed');wrap.hidden=!button.dataset.requireTyping;typed.value='';dialog.querySelector('[data-management-prompt]').textContent=button.dataset.confirm;error.hidden=true;confirm.disabled=!!button.dataset.requireTyping;dialog.showModal();}));
-bindDoctorControls(document);
-document.addEventListener('studio:doctor-panel', event => bindDoctorControls(event.target));
+document.querySelectorAll('[data-role-form]').forEach(form => {
+    if (form.dataset.roleMode === 'create') {
+        const name = form.querySelector('#name');
+        const slug = form.querySelector('#slug');
+        // A restored or manually entered identifier is deliberate, even if the display name changes.
+        let suggest = !slug.value;
+        slug.addEventListener('input', () => { suggest = false; });
+        form.addEventListener('reset', () => { suggest = !slug.defaultValue; });
+        name.addEventListener('input', () => {
+            if (!suggest) return;
+            slug.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 100);
+        });
+    }
+    form.addEventListener('submit', event => {
+        const error = form.querySelector('[data-role-error]');
+        error.hidden = true;
+        if (form.dataset.roleMode !== 'create' || form.querySelector('[name="permissions[]"]:checked')) return;
+        event.preventDefault();
+        error.textContent = form.dataset.permissionError;
+        error.hidden = false;
+        error.scrollIntoView({block: 'center'});
+        form.querySelector('[data-permission-module]:not([hidden]) .permission-checkbox:not(:disabled)')?.focus();
+    });
+});
+
+document.querySelectorAll('[data-password-form]').forEach(form => {
+    const password = form.querySelector('[name=new_password]');
+    const repeat = form.querySelector('[name=confirm_password]');
+    if (!password || !repeat) return;
+    const mismatch = document.documentElement.lang === 'ar' ? 'كلمتا المرور غير متطابقتين.' : 'Passwords do not match.';
+    const validate = () => repeat.setCustomValidity(password.value !== repeat.value ? mismatch : '');
+    password.addEventListener('input', validate);
+    repeat.addEventListener('input', validate);
+});
+
+function manageConfirmations(dialog) {
+    const confirm = dialog.querySelector('[data-management-confirm]');
+    const error = dialog.querySelector('[data-management-error]');
+    const review = dialog.querySelector('[data-command-review]');
+    const typed = dialog.querySelector('#management-typed');
+    const prompt = dialog.querySelector('[data-management-prompt]');
+    const status = dialog.querySelector('[data-management-pending]');
+    const subject = dialog.querySelector('#management-subject');
+    const dismiss = dialog.querySelectorAll('[data-close]');
+    const defaultTitle = confirm.textContent;
+    let action = null;
+    let preparing = null;
+    let pending = false;
+
+    function validate() {
+        const required = action?.button.dataset.requireTyping;
+        confirm.disabled = pending || !action || !!required && typed.value !== required;
+    }
+
+    function cancelPreparation() {
+        preparing?.button.removeAttribute('aria-busy');
+        preparing = null;
+    }
+
+    async function open(button) {
+        if (pending || dialog.open || button.disabled || button.getAttribute('aria-disabled') === 'true') return;
+        const url = new URL(button.dataset.url, location.href);
+        if (url.origin !== location.origin || url.username || url.password) return;
+        const opener = button.closest('.workspace-action-menu')
+            ?.querySelector('.studio-row-menu-trigger,summary,:scope>button') || button;
+        const needsSettlement = !!button.dataset.paymentMethod || !!window.StudioSettlement?.scope(url.href);
+        const current = {button, opener, url, settlement: null};
+        if (needsSettlement) {
+            preparing = current;
+            button.setAttribute('aria-busy', 'true');
+            try {
+                current.settlement = await window.StudioSettlement.forUrl(url.href, false, '', button.dataset.allocationReference);
+                if (preparing !== current) return;
+            } catch {
+                if (preparing === current) {
+                    window.StudioDialogs?.notice(window.StudioSettlement?.labels?.settlementConflictHelp || dialog.dataset.error);
+                }
+                return;
+            } finally {
+                if (preparing === current) cancelPreparation();
+            }
+            if (!button.isConnected || dialog.open || document.querySelector('dialog[open]')) return;
+        }
+        action = current;
+        const {memberName, memberIdentifier} = button.dataset;
+        subject.hidden = !memberName;
+        subject.querySelector('[data-member-name]').textContent = memberName || '';
+        subject.querySelector('[data-member-identifier]').textContent = memberIdentifier || '';
+        confirm.textContent = button.textContent.trim() || defaultTitle;
+        confirm.classList.toggle('destructive', button.classList.contains('destructive'));
+        confirm.classList.toggle('primary', !button.classList.contains('destructive'));
+        dialog.querySelector('#management-title').textContent = confirm.textContent;
+        dialog.setAttribute('aria-describedby', subject.hidden ? 'management-prompt' : 'management-subject management-prompt');
+        typed.closest('.management-typed').hidden = !button.dataset.requireTyping;
+        typed.value = '';
+        typed.disabled = false;
+        prompt.textContent = current.settlement
+            ? window.StudioSettlement.describe(current.settlement) + ' · ' + button.dataset.confirm
+            : button.dataset.confirm;
+        confirm.hidden = false;
+        review.hidden = true;
+        review.dataset.destination = button.dataset.financeUrl || '';
+        error.hidden = true;
+        validate();
+        dialog.showModal();
+        if (button.dataset.requireTyping) typed.focus();
+    }
+
+    function requestOptions({button, settlement}) {
+        const header = document.querySelector('meta[name="csrf-header"]')?.content || dialog.dataset.csrfHeader;
+        const token = document.querySelector('meta[name="csrf-token"]')?.content || dialog.dataset.csrfToken;
+        const headers = {...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest', Accept:'application/json'};
+        if (header && token) headers[header] = token;
+        if (button.dataset.recordRevision) headers['X-Record-Revision'] = button.dataset.recordRevision;
+        const options = {method: button.dataset.method, headers, credentials:'same-origin', redirect:'error', signal:AbortSignal.timeout(20000)};
+        if (button.dataset.encoding === 'form') {
+            const body = new FormData();
+            body.set(document.querySelector('meta[name="csrf-name"]')?.content || 'csrf_test_name', token || '');
+            if (button.dataset.planRevision) body.set('plan_revision', button.dataset.planRevision);
+            if (button.dataset.paymentMethod) body.set('payment_method', button.dataset.paymentMethod);
+            if (settlement) window.StudioSettlement.fields(body, settlement);
+            options.body = body;
+        } else {
+            headers['Content-Type'] = 'application/json';
+            const fields = {};
+            if (button.dataset.status !== undefined) fields.status = Number(button.dataset.status);
+            if (settlement) window.StudioSettlement.fields(fields, settlement);
+            if (Object.keys(fields).length) options.body = JSON.stringify(fields);
+        }
+        return options;
+    }
+
+    function showError(message) {
+        error.textContent = message;
+        error.hidden = false;
+        error.focus();
+    }
+
+    // Delegation also covers a doctor panel loaded after the initial page.
+    document.addEventListener('click', event => {
+        const button = event.target.closest('[data-management-action]');
+        if (button && preparing?.button === button) return;
+        cancelPreparation();
+        if (button) open(button);
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' || event.key === 'Tab') cancelPreparation();
+    });
+    window.addEventListener('pagehide', cancelPreparation);
+    typed.addEventListener('input', validate);
+    for (const type of ['cancel', 'studio:request-close']) {
+        dialog.addEventListener(type, event => { if (pending) event.preventDefault(); });
+    }
+    dialog.addEventListener('close', () => {
+        if (dialog.open) return;
+        window.StudioReturnFocus(dialog, action?.opener);
+        action = null;
+    });
+    confirm.addEventListener('click', async () => {
+        if (!action || pending || confirm.disabled) return;
+        const current = action;
+        pending = true;
+        typed.disabled = true;
+        confirm.disabled = true;
+        dismiss.forEach(button => { button.disabled = true; });
+        status.hidden = false;
+        status.focus();
+        dialog.setAttribute('aria-busy', 'true');
+        error.hidden = true;
+        try {
+            const response = await fetch(current.url, requestOptions(current));
+            const data = await response.json();
+            if (response.redirected) throw Error();
+            const denial = window.StudioAccessMessage(dialog, response.status, data);
+            if (denial) {
+                review.hidden = false;
+                confirm.hidden = true;
+                current.button.setAttribute('aria-disabled', 'true');
+                showError(denial);
+                return;
+            }
+            if (typeof data?.success !== 'boolean') throw Error();
+            if (data.csrf_token) {
+                window.refreshCsrfToken?.(data.csrf_token);
+                const meta = document.querySelector('meta[name="csrf-token"]');
+                if (meta) meta.content = data.csrf_token;
+                dialog.dataset.csrfToken = data.csrf_token;
+            }
+            if (response.ok && data.success) {
+                window.StudioCommand.review();
+                return;
+            }
+            if (current.settlement || data.requires_review) {
+                current.button.setAttribute('aria-disabled', 'true');
+                review.hidden = false;
+                confirm.hidden = true;
+            }
+            showError(data.message || dialog.dataset.error);
+        } catch {
+            // A missing reply cannot prove that the server did nothing.
+            current.button.setAttribute('aria-disabled', 'true');
+            review.hidden = false;
+            confirm.hidden = true;
+            showError(current.settlement ? dialog.dataset.unconfirmed : dialog.dataset.unknown);
+        } finally {
+            pending = false;
+            status.hidden = true;
+            dismiss.forEach(button => { button.disabled = false; });
+            dialog.removeAttribute('aria-busy');
+        }
+        // A definitive rejection can be corrected. A settlement always needs new context.
+        if (current.settlement) current.button.disabled = true;
+        else if (review.hidden && !confirm.hidden) {
+            typed.disabled = false;
+            validate();
+        }
+    });
 }
-dialog.addEventListener('close',()=>(trigger?.closest('.workspace-action-menu')?.querySelector('.studio-row-menu-trigger,summary,:scope>button')||trigger)?.focus());dialog.querySelector('#management-typed').addEventListener('input',event=>{confirm.disabled=!!trigger?.dataset.requireTyping&&event.target.value!==trigger.dataset.requireTyping;});dialog.querySelectorAll('[data-close]').forEach(button=>button.addEventListener('click',()=>dialog.close()));confirm.addEventListener('click',async()=>{if(!trigger||confirm.disabled)return;confirm.disabled=true;error.hidden=true;try{const headers={'Content-Type':'application/json','X-Requested-With':'XMLHttpRequest'};const csrfHeader=document.querySelector('meta[name="csrf-header"]')?.content||dialog.dataset.csrfHeader,token=document.querySelector('meta[name="csrf-token"]')?.content||dialog.dataset.csrfToken;if(csrfHeader&&token)headers[csrfHeader]=token;const options={method:trigger.dataset.method,headers};if(trigger.dataset.status!==undefined)options.body=JSON.stringify({status:Number(trigger.dataset.status)});if(trigger.dataset.encoding==='form'){const body=new FormData();body.append(document.querySelector('meta[name="csrf-name"]')?.content||'csrf_test_name',token||'');if(trigger.dataset.paymentMethod)body.append('payment_method',trigger.dataset.paymentMethod);if(dialog._settlementContext)window.StudioSettlement.fields(body,dialog._settlementContext);options.body=body;delete headers['Content-Type'];}if(dialog._settlementContext&&trigger.dataset.encoding!=='form')options.body=JSON.stringify(window.StudioSettlement.fields(options.body?JSON.parse(options.body):{},dialog._settlementContext));const response=await fetch(trigger.dataset.url,options);const data=await response.json();if(data.csrf_token){const meta=document.querySelector('meta[name="csrf-token"]');if(meta)meta.content=data.csrf_token;dialog.dataset.csrfToken=data.csrf_token;}if(!response.ok||!data.success)throw Error(data.message||dialog.dataset.error);location.reload();}catch(e){error.textContent=e instanceof SyntaxError||e.message==='Failed to fetch'?dialog.dataset.error:e.message;error.hidden=false;confirm.disabled=false;}});}}
 
-document.querySelectorAll('.staff-row').forEach(row=>row.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;const link=row.querySelector('.staff-primary');if(!link)return;if(event.ctrlKey||event.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));
+const managementDialog = document.getElementById('management-confirm');
+if (managementDialog) manageConfirmations(managementDialog);
 
-document.querySelectorAll('[data-platform-row]').forEach(row=>row.addEventListener('click',event=>{if(event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;const link=row.querySelector('.platform-primary');if(!link)return;if(event.ctrlKey||event.metaKey)window.open(link.href,'_blank','noopener');else location.href=link.href;}));
+document.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0
+        || event.target.closest('a,button,input,select,textarea,label,summary,[popover]') || String(getSelection()).length) return;
+    const row = event.target.closest('.staff-row,[data-platform-row]');
+    const link = row?.querySelector('a.staff-primary,a.platform-primary');
+    if (!link) return;
+    if (event.ctrlKey || event.metaKey) window.open(link.href, '_blank', 'noopener');
+    else location.assign(link.href);
+});
 
 document.querySelectorAll('[data-doctor-login]').forEach(toggle => {
     const fields = toggle.form.querySelector('[data-login-fields]');
@@ -21,3 +242,4 @@ document.querySelectorAll('[data-doctor-login]').forEach(toggle => {
     toggle.addEventListener('change', sync);
     sync();
 });
+})();

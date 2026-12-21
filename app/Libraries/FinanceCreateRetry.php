@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Libraries;
+
+use App\Services\ClinicSchedulingSettings;
+use App\Services\ClinicalChargeLineService;
+use App\Services\ProviderAllocationInput;
+
+/** Rejected creation forms only. Never use these values to post or claim a transaction. */
+final class FinanceCreateRetry
+{
+    private const DOCUMENT = [
+        'amount_original', 'currency', 'exchange_rate', 'discount_amount', 'tax_percentage',
+        'payment_method', 'liquidity_account', 'transaction_date', 'paid_date', 'due_date',
+        'description', 'service_details', 'notes',
+    ];
+
+    public static function expense(object $request, ?array $receipt): array
+    {
+        $draft = FormRetry::fields($request, [
+            ...self::DOCUMENT, 'expense_category', 'supplier_id', 'counterparty_name', 'payment_status', 'amount_paid',
+        ]);
+        $key = $request->getPost('employee_request_key');
+        $employee = $request->getPost('employee_id');
+        $dialog = !$receipt && !$employee && $request->getPost('source_modal') === 'studio_finance_expense';
+        $path = $dialog ? 'finance' : 'finance/expenses/create';
+        if ($dialog) {
+            $draft['source_modal'] = 'studio_finance_expense';
+        } elseif (!$receipt && is_string($key) && preg_match('/^[0-9a-f]{32}$/D', $key)) {
+            $draft['employee_request_key'] = $key;
+            if (($draft['expense_category'] ?? '') === 'salaries' && ClinicSchedulingSettings::positiveInt($employee, PHP_INT_MAX)) {
+                $draft['employee_id'] = (string) $employee;
+            }
+        }
+        return compact('path', 'draft') + ['receipt' => $receipt ? (string) $receipt['id'] : null];
+    }
+
+    public static function income(object $request, int $clinic, int $actor): array
+    {
+        $post = $request->getPost();
+        $draft = FormRetry::fields($request, [...self::DOCUMENT, 'service_type', 'transaction_type']);
+        $patient = ClinicSchedulingSettings::positiveInt($post['patient_id'] ?? null, PHP_INT_MAX);
+        $draft['patient_id'] = (string) $patient;
+        $exam = ClinicSchedulingSettings::positiveInt($post['examination_id'] ?? null, PHP_INT_MAX);
+        if ($patient && $exam) {
+            $draft['examination_id'] = (string) $exam;
+        }
+        $type = $draft['transaction_type'] ?? '';
+        $source = $post['source_modal'] ?? '';
+        $reselect = in_array($source, ['finance_create_reselect', 'studio_finance_transaction_reselect', 'patientChargeDrawer_reselect'], true);
+        $path = $request->getGet('origin') === 'income' ? 'finance/income/create' : 'finance/create';
+        $form = 'finance_create';
+        if (in_array($source, ['studio_finance_transaction', 'studio_finance_transaction_reselect', 'finance_income_quick_create'], true)) {
+            $form = 'studio_finance_transaction';
+            $path = 'finance';
+        } elseif ($patient && (($type === 'payment' && $source === 'patientPaymentDrawer')
+            || ($type === 'invoice' && in_array($source, ['patientChargeDrawer', 'patientChargeDrawer_reselect'], true)))) {
+            $form = $type === 'payment' ? 'patientPaymentDrawer' : 'patientChargeDrawer';
+            $path = 'patient/' . $patient . '/finance';
+        }
+        $drawer = str_starts_with($path, 'patient/');
+        if (!$drawer) {
+            // The full page and overview have no direct account selector.
+            unset($draft['liquidity_account']);
+        }
+        $draft['source_modal'] = $form . ($reselect ? '_reselect' : '');
+        if ($type === 'invoice' && ClinicalChargeLineService::selectionIds($post['clinical_charge_line_ids'] ?? null)) {
+            $draft['clinical_charge_line_ids'] = $post['clinical_charge_line_ids'];
+        }
+        $key = $post['checkout_request_key'] ?? null;
+        if (!$drawer && is_string($key) && preg_match('/^[A-Za-z0-9_-]{24,128}$/D', $key)) {
+            $draft['checkout_request_key'] = $key;
+            $draft += FormRetry::fields($request, ['initial_payment_amount', 'initial_receipt']);
+        }
+
+        // A half-mounted provider editor must recover the original rows, never the partial POST.
+        $pending = array_key_exists('provider_recovery_pending', $post);
+        $providers = $pending ? ProviderAllocationInput::pendingDraft($post, $clinic, $actor)
+            : ProviderAllocationInput::createDraft($post, $clinic, $actor);
+        if ($providers && $source === $draft['source_modal']) {
+            $draft += $providers['fields'];
+        } else {
+            $providers = [];
+        }
+        return compact('path', 'draft', 'providers');
+    }
+}

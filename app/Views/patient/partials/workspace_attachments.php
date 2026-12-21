@@ -1,179 +1,126 @@
-<div id="attachments-content" class="tab-content hidden">
-                                <?php
-                                    $usageBytes = (int) ($attachments_storage_usage_bytes ?? 0);
-                                    $limitGb = (int) ($attachments_storage_limit_gb ?? 0);
-                                    $limitBytes = $limitGb > 0 ? $limitGb * 1024 * 1024 * 1024 : 0;
-                                    $usagePercent = $limitBytes > 0 ? round(($usageBytes / $limitBytes) * 100) : 0;
-                                    $maxFileMb = $attachments_max_file_mb ?? 5;
-                                ?>
+<?php
+use App\Libraries\PatientAttachmentCatalog;
 
-                                <?php if (session('success')): ?>
-                                    <div >
-                                        <?= esc(session('success')) ?>
-                                    </div>
-                                <?php endif; ?>
-                                <?php if (session('error')): ?>
-                                    <div >
-                                        <?= esc(session('error')) ?>
-                                    </div>
-                                <?php endif; ?>
+if (!isset($v4Can)) {
+    include APPPATH.'Views/layouts/partials/view_permissions.php';
+}
+$patientKey = (int) $patient['id'];
+$canManageFiles = $v4Can('patients', 'edit');
+$limitBytes = (int) ($attachments_storage_limit_gb ?? 0) * 1024 ** 3;
+$usedPercent = $limitBytes > 0 ? round(100 * ($attachments_storage_usage_bytes ?? 0) / $limitBytes) : 0;
+$requested = !empty($attachment_requested);
+$featured = $requested ? ($selected_attachment ?? null) : ($latest_imaging_attachment ?? null);
+$preview = $requested ? ($selected_attachment_preview_src ?? null) : ($latest_imaging_preview_src ?? null);
+$timelineReturn = 'patient/'.$patientKey.'?tab=timeline';
+if (isset($return_to) && str_starts_with($return_to, $timelineReturn)
+    && \App\Libraries\PatientHistoryReturn::isDestination($patientKey, $return_to)) {
+    $timelineReturn = $return_to;
+}
+$files = $attachments ?? [];
+$orderedFiles = [];
+if ($featured) {
+    $orderedFiles[(int) $featured['id']] = $featured;
+}
+foreach ($files as $file) {
+    $orderedFiles[(int) $file['id']] = $file;
+}
+?>
+<div id="attachments-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'attachments' ? '' : ' hidden' ?>">
+    <?php if ($canManageFiles && !empty($attachment_result)): ?>
+        <div class="form-notice <?= $attachment_result['success'] ? '' : 'form-notice--error' ?>"
+             data-file-feedback role="<?= $attachment_result['success'] ? 'status' : 'alert' ?>" tabindex="-1">
+            <?= esc($attachment_result['message']) ?>
+        </div>
+    <?php endif ?>
+    <?php if ($requested && !$featured): ?>
+        <section class="patient-file-unavailable" tabindex="-1" data-file-selection>
+            <h3><?= esc(lang('UI.attachmentNotHere')) ?></h3>
+            <a class="button secondary" href="<?= esc(base_url($timelineReturn), 'attr') ?>"><?= esc(lang('UI.attachmentBackToHistory')) ?></a>
+        </section>
+    <?php endif ?>
 
-                                <?php if ($limitBytes > 0 && $usagePercent >= 80): ?>
-                                    <div >
-                                        <strong><?= esc(lang('UI.patientStorageWarning')) ?></strong> <?= esc(lang('UI.patientStorageWarningText', ['percent' => $usagePercent])) ?>
-                                    </div>
-                                <?php endif; ?>
+    <div class="patient-file-header">
+        <h3><?= esc(lang('UI.patientAttachmentsTitle')) ?></h3>
+        <?php if ($canManageFiles): ?>
+            <a class="button secondary" href="#record-attachment-files"><?= esc(lang('UI.patientUploadFiles')) ?></a>
+        <?php endif ?>
+    </div>
+    <?php if ($orderedFiles): ?>
+        <ul class="patient-files" data-patient-record-list>
+            <?php foreach ($orderedFiles as $fileId => $file):
+                $emphasize = $fileId === (int) ($featured['id'] ?? 0);
+                $filename = $file['original_name'] ?? lang('UI.patientAttachmentFallback');
+                $created = (string) ($file['created_at'] ?? '');
+                $category = PatientAttachmentCatalog::label((string) ($file['category'] ?? ''));
+            ?>
+                <li class="patient-record-row patient-file<?= $emphasize ? ' patient-file-featured' : '' ?>"
+                    id="patient-file-<?= $fileId ?>" data-date="<?= esc(substr($created, 0, 10), 'attr') ?>"
+                    <?php if ($emphasize && $requested): ?>tabindex="-1" data-file-selection<?php endif ?>>
+                    <?php if ($emphasize && $preview): ?>
+                        <img src="<?= esc($preview, 'attr') ?>" alt="<?= esc($filename, 'attr') ?>" loading="lazy" decoding="async">
+                    <?php endif ?>
+                    <div class="patient-file-details" data-filter-cell>
+                        <?php if ($emphasize): ?>
+                            <strong><?= esc(lang($requested ? 'UI.attachmentChosen' : 'UI.patientImagingWorkspaceLatestTitle')) ?></strong>
+                        <?php endif ?>
+                        <?php if ($emphasize && $requested): ?>
+                            <p><bdi><?= esc($fullName ?? trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? ''))) ?></bdi>
+                                <?php if (!empty($patient['patient_id'])): ?> · <bdi><?= esc($patient['patient_id']) ?></bdi><?php endif ?>
+                            </p>
+                        <?php endif ?>
+                        <h4><bdi><?= esc($filename) ?></bdi></h4>
+                        <p>
+                            <?php if ($category !== ''): ?><bdi><?= esc($category) ?></bdi> · <?php endif ?>
+                            <bdi><?= $created !== '' ? esc(formatDateTime($created)) : '—' ?></bdi>
+                            <?php if (isset($file['file_size'])): ?> · <bdi dir="ltr"><?= number_format($file['file_size'] / 1024, 1) ?> KB</bdi><?php endif ?>
+                        </p>
+                        <?php if (trim((string) ($file['notes'] ?? '')) !== ''): ?>
+                            <p dir="auto"><?= esc($file['notes']) ?></p>
+                        <?php endif ?>
+                    </div>
+                    <div class="patient-file-actions">
+                        <?php if (PatientAttachmentCatalog::canPreview($file)): ?>
+                            <a class="button secondary" href="<?= base_url('file/inline/'.$fileId) ?>" target="_blank" rel="noopener"
+                               aria-label="<?= esc(lang('UI.patientOpenImaging').' · '.$filename, 'attr') ?>"><?= esc(lang('UI.patientOpenImaging')) ?></a>
+                        <?php endif ?>
+                        <a class="button secondary" href="<?= base_url('file/download/'.$fileId) ?>"
+                           aria-label="<?= esc(lang('UI.patientDownload').' · '.$filename, 'attr') ?>"><?= esc(lang('UI.patientDownload')) ?></a>
+                        <?php if ($canManageFiles): ?>
+                            <form method="post" action="<?= base_url('patient/'.$patientKey.'/attachments/'.$fileId.'/delete') ?>">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="record_revision" value="<?= esc($file['record_revision'], 'attr') ?>">
+                                <button type="submit" class="button destructive" disabled data-remove-file
+                                        data-confirm-message="<?= esc(lang('UI.attachmentDeletePrompt', [$filename]), 'attr') ?>"
+                                        aria-label="<?= esc(lang('UI.patientDelete').' · '.$filename, 'attr') ?>"><?= esc(lang('UI.patientDelete')) ?></button>
+                            </form>
+                        <?php endif ?>
+                    </div>
+                    <?php if ($emphasize && $requested): ?>
+                        <a class="patient-file-return" href="<?= esc(base_url($timelineReturn), 'attr') ?>"><?= esc(lang('UI.attachmentBackToHistory')) ?></a>
+                    <?php endif ?>
+                </li>
+            <?php endforeach ?>
+        </ul>
+        <p class="patient-empty patient-filter-empty" role="status"><?= esc(lang('Studio.noMatchingRecords')) ?></p>
+    <?php else: ?>
+        <p class="patient-empty"><?= esc(lang('UI.patientNoAttachmentsYet')) ?></p>
+    <?php endif ?>
 
-                                <section ><div ><div ></div><div ></div></div><div class="patient-fields">
-                                    <section >
-                                        <div >
-                                            <h3 ><?= esc(lang('UI.patientImagingWorkspaceLatestTitle')) ?></h3>
-                                            <p ><?= esc(lang('UI.patientLatestImagingHelp')) ?></p>
-                                        </div>
-                                        <div >
-                                            <?php if (!empty($latestImagingAttachment)): ?>
-                                                <div >
-                                                    <div >
-                                                        <?php if (!empty($latestImagingAttachment) && $latestImagingIsPreviewable && !empty($latestImagingPreviewSrc)): ?>
-                                                            <img loading="lazy" decoding="async" src="<?= esc($latestImagingPreviewSrc) ?>" alt="<?= esc($latestImagingAttachment['original_name'] ?? lang('UI.patientLatestImagingTitle')) ?>" >
-                                                        <?php else: ?>
-                                                            <div class="patient-empty"><?= esc(lang('UI.patientImagingPreviewUnavailable')) ?></div>
-                                                        <?php endif; ?>
-                                                    </div>
-                                                </div>
-                                                <div >
-                                                    <div>
-                                                        <h4 ><?= esc($latestImagingAttachment['category'] ?? lang('UI.patientLatestImagingTitle')) ?></h4>
-                                                        <p ><?= esc($latestImagingAttachment['original_name'] ?? lang('UI.patientAttachmentFallback')) ?></p>
-                                                        <p ><?= esc(!empty($latestImagingAttachment['created_at']) ? formatDateTime($latestImagingAttachment['created_at']) : '--') ?></p>
-                                                    </div>
-                                                    <div >
-                                                        <?php if (!empty($latestImagingViewUrl) && $latestImagingIsPreviewable): ?>
-                                                            <a href="<?= esc($latestImagingViewUrl) ?>" target="_blank" rel="noopener" >
-
-                                                                <span><?= esc(lang('UI.patientOpenImaging')) ?></span>
-                                                            </a>
-                                                        <?php endif; ?>
-                                                        <?php if (!empty($latestImagingOpenUrl)): ?>
-                                                            <a href="<?= esc($latestImagingOpenUrl) ?>" >
-
-                                                                <span><?= esc(lang('UI.patientImagingWorkspaceOpenFile')) ?></span>
-                                                            </a>
-                                                        <?php endif; ?>
-                                                    </div>
-                                                </div>
-                                            <?php else: ?>
-                                                <div class="patient-empty">
-
-                                                    <p ><?= esc(lang('UI.patientNoImagingPreview')) ?></p>
-                                                </div>
-                                            <?php endif; ?>
-                                        </div>
-                                    </section>
-
-                                    <aside>
-                                        <section >
-                                            <div >
-                                                <h3 ><?= esc(lang('UI.patientUploadFiles')) ?></h3>
-                                                <p ><?= esc(lang('UI.patientAttachmentsSubtitle', ['max' => ($maxFileMb === null ? lang('UI.patientUnlimited') : ((int) $maxFileMb . 'MB'))])) ?></p>
-                                            </div>
-                                            <div >
-                                                <?php $selectedAttachmentCategory = old('category'); ?>
-                                                <form action="<?= base_url('patient/' . $patient['id'] . '/attachments/upload') ?>" method="post" enctype="multipart/form-data" >
-                                                    <?= csrf_field() ?>
-                                                    <div>
-                                                        <label ><?= esc(lang('UI.patientUploadFiles')) ?></label>
-                                                        <input type="file" name="attachment[]" required multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.zip" >
-                                                    </div>
-                                                    <div>
-                                                        <label ><?= esc(lang('UI.patientAttachmentCategory')) ?></label>
-                                                        <select name="category" >
-                                                            <option value=""><?= esc(lang('UI.patientAttachmentCategoryPlaceholder')) ?></option>
-                                                            <?php foreach (($attachment_category_options ?? []) as $groupLabel => $groupOptions): ?>
-                                                                <optgroup label="<?= esc($groupLabel) ?>">
-                                                                    <?php foreach ($groupOptions as $optionLabel): ?>
-                                                                        <option value="<?= esc($optionLabel) ?>" <?= $selectedAttachmentCategory === $optionLabel ? 'selected' : '' ?>><?= esc($optionLabel) ?></option>
-                                                                    <?php endforeach; ?>
-                                                                </optgroup>
-                                                            <?php endforeach; ?>
-                                                        </select>
-                                                    </div>
-                                                    <div>
-                                                        <label ><?= esc(lang('UI.patientNotes')) ?></label>
-                                                        <textarea name="notes" rows="4" placeholder="<?= esc(lang('UI.patientAttachmentNotesPlaceholder')) ?>" ></textarea>
-                                                    </div>
-                                                    <div >
-                                                        <button type="submit" >
-
-                                                            <span><?= esc(lang('UI.patientUpload')) ?></span>
-                                                        </button>
-                                                    </div>
-                                                </form>
-                                            </div>
-                                        </section>
-                                    </aside>
-                                </div>
-
-                                <div >
-                                    <div >
-                                        <h4 ><?= esc(lang('UI.patientAttachmentHistory')) ?></h4>
-                                    </div>
-                                    <div >
-                                        <table class="patient-record-table studio-grid" data-record-type="attachments" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
-                                            <thead>
-                                                <tr>
-                                                    <th ><?= esc(lang('UI.patientDate')) ?></th>
-                                                    <th ><?= esc(lang('UI.patientFile')) ?></th>
-                                                    <th ><?= esc(lang('UI.patientCategory')) ?></th>
-                                                    <th ><?= esc(lang('UI.patientNotes')) ?></th>
-                                                    <th ><?= esc(lang('UI.patientActions')) ?></th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                <?php if (!empty($attachments)): ?>
-                                                    <?php foreach ($attachments as $attachment): ?>
-                                                        <?php $attachmentIsPreviewable = strpos((string) ($attachment['mime_type'] ?? ''), 'image/') === 0; ?>
-                                                        <tr class="patient-record-row" data-date="<?= !empty($attachment['created_at']) ? esc(date('Y-m-d', strtotime($attachment['created_at']))) : '' ?>" data-href="<?= esc($attachmentIsPreviewable ? base_url('file/inline/' . $attachment['id']) : base_url('file/download/' . $attachment['id'])) ?>">
-                                                            <td >
-                                                                <?= !empty($attachment['created_at']) ? formatDateTime($attachment['created_at']) : '--' ?>
-                                                            </td>
-                                                            <td>
-                                                                <div class="patient-record-main">
-                                                                    <div class="patient-record-title"><?= esc($attachment['original_name'] ?? lang('UI.patientAttachmentFallback')) ?></div>
-                                                                    <div class="patient-record-subtitle"><?= number_format(($attachment['file_size'] ?? 0) / 1024, 1) ?> KB</div>
-                                                                </div>
-                                                            </td>
-                                                            <td >
-                                                                <?= esc($attachment['category'] ?? lang('UI.patientDash')) ?>
-                                                            </td>
-                                                            <td >
-                                                                <?= esc($attachment['notes'] ?? lang('UI.patientDash')) ?>
-                                                            </td>
-                                                            <td >
-                                                                <div class="patient-table-actions">
-                                                                <?php if ($attachmentIsPreviewable): ?>
-                                                                <a href="<?= base_url('file/inline/' . $attachment['id']) ?>" target="_blank" rel="noopener"
-                                                                   class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
-                                                                <?php endif; ?>
-                                                                <a href="<?= base_url('file/download/' . $attachment['id']) ?>" 
-                                                                   class="patient-table-action" title="<?= esc(lang('UI.patientDownload')) ?>"><?= esc(lang('UI.patientDownload')) ?></a>
-                                                                <form action="<?= base_url('patient/' . $patient['id'] . '/attachments/' . $attachment['id'] . '/delete') ?>" method="post" >
-                                                                    <?= csrf_field() ?>
-                                                                    <button type="submit" class="patient-table-action patient-table-action-danger" title="<?= esc(lang('UI.patientDelete')) ?>" data-confirm-message="<?= esc(lang('UI.patientDeleteAttachmentConfirm'),'attr') ?>" onclick="return window.StudioDialogs ? window.StudioDialogs.submitConfirm(event) : false;">
-
-                                                                    </button>
-                                                                </form>
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                    <?php endforeach; ?>
-                                                <?php else: ?>
-                                                    <tr>
-                                                        <td colspan="5" class="patient-empty"><?= esc(lang('UI.patientNoAttachmentsYet')) ?></td>
-                                                    </tr>
-                                                <?php endif; ?>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                                </div>
+    <?php if ($canManageFiles): ?>
+        <form action="<?= base_url('patient/'.$patientKey.'/attachments/upload') ?>" method="post"
+              enctype="multipart/form-data" class="patient-file-upload">
+            <?= csrf_field() ?>
+            <h3><?= esc(lang('UI.patientUploadFiles')) ?></h3>
+            <?php if ($usedPercent >= 80): ?>
+                <p class="form-notice"><?= esc(lang('UI.patientStorageWarningText', ['percent' => $usedPercent])) ?></p>
+            <?php endif ?>
+            <?= view('patient/partials/attachment_form_fields', [
+                'inline_upload' => true,
+                'upload_draft' => $attachment_result['draft'] ?? [],
+                'attachment_category_options' => $attachment_category_options ?? [],
+                'max_file_mb' => $attachments_max_file_mb ?? null,
+            ]) ?>
+            <button class="button primary" type="submit"><?= esc(lang('UI.patientUpload')) ?></button>
+        </form>
+    <?php endif ?>
+</div>

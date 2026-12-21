@@ -64,10 +64,15 @@ const origin = 'http://127.0.0.1:57591';
         }
         assert.equal(response.status(), 303);
         assert.equal(landing.status(), 200);
-        assert.equal(landing.url(), document.url());
-        assert.equal(page.url(), document.url() + '&tab=attachments');
+        const result = new URL(landing.url());
+        assert.equal(result.pathname, target);
+        assert.deepEqual([...result.searchParams.keys()], ['tab','file_result']);
+        assert.equal(result.searchParams.get('tab'), 'attachments');
+        assert.match(result.searchParams.get('file_result'), /^[a-f0-9]{32}$/);
+        await page.waitForURL(origin + target + '?tab=attachments');
         await panel.waitFor();
-        const alert = fault === 'retry' ? panel.locator(':scope > div').first() : panel.locator('div').filter({ hasText: /\b[a-f0-9]{24}\b/ }).first();
+        const alert = panel.locator('[data-file-feedback]');
+        await page.waitForFunction(() => document.activeElement?.hasAttribute('data-file-feedback'));
         const message = (await alert.innerText()).trim();
         assert(await alert.isVisible());
         assert(await alert.evaluate(el => {

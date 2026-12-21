@@ -117,9 +117,9 @@ final class InvoiceCorrectionReadService
             CASE WHEN projected THEN LEAST(GREATEST(0,cash-outgoing+incoming),GREATEST(0,cash+effective_adjustments-outgoing+incoming-gross+credits)) ELSE 0 END patient_credit,
             cash+effective_adjustments ledger_settled FROM ({$normalized}) n";
     }
-    public function datedReceivableProjection(int $clinic, string $asOf): string
+    public function datedReceivableProjection(int $clinic, string $asOf, array $ids = []): string
     {
-        return $this->sql($clinic, $asOf, aging: true);
+        return $this->sql($clinic, $asOf, ids: $ids, aging: true);
     }
 
     private function assertValid(array $row): void

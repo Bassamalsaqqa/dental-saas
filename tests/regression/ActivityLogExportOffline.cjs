@@ -23,7 +23,7 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
             const html = `<!doctype html><html lang="${locale}" dir="${dir}"><meta charset="utf-8">
                 <style>${css}</style><body class="studio"><main>${fixture(locale, 'workspace')}</main>
                 <script src="/activity.js"></script></body></html>`;
-            for (const width of [390, 768, 1280]) {
+            for (const width of [320, 390, 768, 1280]) {
                 const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width, height:900}});
                 page.setDefaultTimeout(4000);
                 const errors = [];
@@ -39,7 +39,7 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                             case '/activity.js':
                                 return route.fulfill({contentType:'text/javascript', path:'public/assets/js/studio-activity.js'});
                             case path + '/api':
-                                if (++attempts === 1) return route.fulfill({status:503});
+                                if ([1, 4].includes(++attempts)) return route.fulfill({status:503});
                                 apiQuery = url.searchParams;
                                 const activities = apiQuery.get(platform ? 'event_type' : 'action') === 'update'
                                     ? [{user_name:'Test تجربة', action:'update', entity_type:'patient', description:'Edit'}] : [];
@@ -61,11 +61,26 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                     await page.selectOption('#actionFilter', 'update');
                 }
                 await page.fill('#userFilter', 'تجربة');
+                assert.equal(await page.locator('[data-activity-export]').getAttribute('href'), null);
                 const loaded = page.waitForResponse(response => response.url().includes('/activity-log/api?'));
                 await page.locator('#userFilter').press('Enter');
                 await loaded;
                 await page.locator('#activitiesTableBody').getByText('Test تجربة').waitFor();
                 const link = page.locator('[data-activity-export]');
+                const row = page.locator('tbody tr');
+                const detail = row.locator('.activity-read');
+                await detail.press('Enter');
+                await page.locator('dialog[open]').getByText('Edit', {exact:true}).waitFor();
+                await page.keyboard.press('Escape');
+                await page.locator('dialog').waitFor({state:'hidden'});
+                assert(await detail.evaluate(el => document.activeElement === el));
+                await page.locator('header [data-activity-refresh]').press('Enter');
+                await page.locator('#activity-error').waitFor();
+                assert(await row.isVisible());
+                assert.equal(await link.getAttribute('href'), null);
+                await page.locator('#activity-error button').press('Enter');
+                await page.locator('[data-activity-export][href]').waitFor();
+                assert.equal(attempts, 5);
                 const url = new URL(await link.getAttribute('href'));
                 assert.equal(url.pathname, path + '/export');
                 const filters = platform ? {event_type:'update', user:'تجربة'} : {entity_type:'patient', action:'update', user:'تجربة'};
@@ -81,7 +96,7 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                 await page.close();
             }
         }
-        console.log(script, 'activity export passed EN/AR at 390, 768 and 1280');
+        console.log(script, 'activity export passed EN/AR at 320, 390, 768 and 1280');
     } finally {
         await browser.close();
     }

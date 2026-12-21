@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\RecordRevision;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use DomainException;
 
@@ -145,6 +146,11 @@ class PrescriptionModel extends TenantAwareModel
         return $data;
     }
 
+    public static function editRevision(array $prescription): string
+    {
+        return RecordRevision::of('prescription-edit', $prescription);
+    }
+
     public function updateForPatient(int $clinicId, int $id, array $data, array $input = [], ?callable $audit = null): bool
     {
         if ($this->db->transDepth || !$this->db->transBegin()) {
@@ -155,12 +161,15 @@ class PrescriptionModel extends TenantAwareModel
                 [$clinicId, $id])->getRowArray();
             $old = (int) ($owner['patient_id'] ?? 0);
             \App\Services\PatientWriteLock::acquire($this->db, $clinicId, $old, (int) $data['patient_id']);
-            $current = $this->db->query('SELECT patient_id, source_appointment_id, treating_user_id FROM prescriptions
-                WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinicId, $id])->getRowArray();
-            if (!$current || (int) $current['patient_id'] !== $old
-                || ($current['source_appointment_id'] !== null && (int) $current['patient_id'] !== (int) $data['patient_id'])) {
+            $current = $this->db->query('SELECT * FROM prescriptions
+                WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE', [$clinicId, $id])->getRowArray();
+            if (!$current || (int) $current['patient_id'] !== $old) {
+                throw new \App\Libraries\RecordChanged();
+            }
+            if ($current['source_appointment_id'] !== null && (int) $current['patient_id'] !== (int) $data['patient_id']) {
                 throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
             }
+            RecordRevision::check($input['record_revision'] ?? null, self::editRevision($current));
             $data += (new \App\Services\ClinicalAppointmentContextService($this->db))->correction(
                 $clinicId, 'prescription', $id, $current, $input
             );

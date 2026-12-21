@@ -2,6 +2,9 @@
 // Standalone native tenant layout. No framework, session or database.
 if (PHP_SAPI !== 'cli') exit;
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require_once APPPATH.'Helpers/navigation_helper.php';
+require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/PlatformNavigation.php';
 function helper() {}
 function view($name, $data = []) {
     if ($name === 'components/studio_action_dialog') {
@@ -25,8 +28,14 @@ function csrf_header() { return 'test'; }
 function csrf_hash() { return 'test'; }
 function csrf_token() { return 'test'; }
 function base_url($path = '') { return 'http://127.0.0.1:57526/' . $path; }
-function current_url() { return new class { function __toString() { return base_url('patients'); } }; }
-function service() { return new class { function getSegments() { return ['patients']; } }; }
+function uri_string() { return match ($GLOBALS['argv'][2] ?? '') {
+    'platform' => 'controlplane/plan-requests', 'secondary' => 'settings', default => 'patients',
+}; }
+function current_url() { return new class {
+    function __toString() { return base_url(uri_string()); }
+    function addQuery($key,$value) { return $this.'?'.$key.'='.$value; }
+}; }
+function service() { return new class { function getSegments() { return explode('/', uri_string()); } }; }
 function esc($text) { return htmlspecialchars((string)$text, ENT_QUOTES); }
 function lang($key) {
     global $labels;
@@ -54,6 +63,10 @@ foreach (['UI','Studio','Auth'] as $group) $labels[$group] = require APPPATH."La
             return;
         }
         $user = ['first_name'=>'Test', 'last_name'=>'Operator'];
-        include APPPATH.'Views/layouts/studio.php';
+        if (uri_string() === 'controlplane/plan-requests') {
+            include APPPATH.'Views/layouts/studio_control_plane.php';
+        } else {
+            include APPPATH.'Views/layouts/studio.php';
+        }
     }
 })->render($locale);

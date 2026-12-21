@@ -9,3 +9,30 @@
 .money-record-drawer[data-finance-modal-root][open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;max-height:100dvh}.money-record-drawer[data-finance-modal-root] .money-record-body{min-height:0;overflow:auto;overscroll-behavior:contain}.money-record-drawer[data-finance-modal-root] [hidden]{display:none}.money-record-drawer[data-finance-modal-root] .finance-inline-modal-actions{margin:0;flex-shrink:0}.money-record-drawer[data-finance-modal-root] .finance-task-feedback{margin-block:12px}
 
 .finance-task-context dl>div{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto;align-content:start;min-width:0;gap:3px}.money-record-drawer[data-finance-modal-root] .money-record-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.money-record-drawer[data-finance-modal-root] .money-record-facts>div{display:grid;grid-template-columns:minmax(0,1fr);padding:12px;gap:4px;min-width:0}.money-record-drawer[data-finance-modal-root] #money-record-title{overflow-wrap:anywhere;font-size:var(--studio-font-20,20px)}
+
+/* Only verified invoice facts belong beside an editable payment. */
+.finance-inline-modal-form[data-receipt-state] .finance-task-body > :not(.finance-task-context,.finance-task-feedback),
+.finance-inline-modal-form[data-receipt-state] .finance-task-context :is(dl,p),
+.finance-inline-modal-form[data-receipt-state] .finance-inline-modal-actions { display: none; }
+.finance-inline-modal-form:has(.receipt-preview:not([hidden])) { grid-template-rows: minmax(0,1fr) auto auto; }
+.receipt-preview {
+    display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; justify-content: space-between;
+    background: var(--color-surface-tonal); padding: 10px var(--ui-panel-space,20px);
+    font-weight: 700; overflow-wrap: anywhere;
+}
+.receipt-preview small { display: block; color: var(--color-ink-muted); font-weight: 500; font-size: var(--studio-font-14,14px); }
+.receipt-preview bdi { font-variant-numeric: tabular-nums; font-size: var(--studio-font-19,19px); }
+.fr-modal [data-receipt-amount] { font-size: var(--studio-font-19,19px); font-weight: 700; }
+@media (max-height: 620px), (max-width: 370px) {
+    .receipt-preview { padding: 6px 14px; }
+    .receipt-preview small { display: none; }
+}
+
+/* A compact keyboard or enlarged type needs one scroll area through to Save. */
+@media (max-height: 34rem) {
+    .finance-inline-modal-panel:has([data-invoice-record]) {
+        display: block; overflow: auto; overscroll-behavior: contain; scroll-padding: 12px;
+    }
+    .finance-inline-modal-form[data-invoice-record] { display: block; }
+    .finance-inline-modal-form[data-invoice-record] .finance-task-body { overflow: visible; }
+}

@@ -7,8 +7,21 @@ use CodeIgniter\Database\BaseConnection;
 /** Canonical treasury and external cash events for the Finance and Reports consumers. */
 final class FinanceCashReadService
 {
-    public function __construct(private BaseConnection $db)
+    private readonly ?string $reportCurrency;
+
+    /** A report spans several reads. Pin its verified unit to this request and clinic only. */
+    public function __construct(private BaseConnection $db, private readonly ?int $reportClinic = null)
     {
+        $this->reportCurrency = $reportClinic === null ? null
+            : ((new FinanceBookedCurrency($db))->reportingUnit($reportClinic) ?? 'UNKNOWN');
+    }
+
+    private function ledgerUnit(int $clinic): string
+    {
+        if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
+            throw new \LogicException('Report clinic changed.');
+        }
+        return $this->reportCurrency ?? (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
     }
 
     public static function filterEvents(array $rows, string $query, string $direction): array
@@ -321,9 +334,28 @@ final class FinanceCashReadService
             ->where('total_amount >', 0);
     }
 
+    /** Keep the verified subtotal and make exclusions visible without another ledger scan. */
+    public function receiptOverview(int $clinic, string $start, string $end): array
+    {
+        $unit = $this->ledgerUnit($clinic);
+        $known = "booked_currency <> 'UNKNOWN' AND booked_currency = " . $this->db->escape($unit);
+        $from = $this->db->escape($start);
+        $row = $this->positiveEvents($clinic, null, $end)
+            ->select("SUM(CASE WHEN {$known} THEN total_amount ELSE 0 END) amount,
+                COUNT(CASE WHEN {$known} THEN NULL ELSE 1 END) excluded,
+                COUNT(CASE WHEN {$known} THEN NULL WHEN report_date >= {$from} THEN 1 END) excluded_period", false)
+            ->get()->getRowArray();
+        return [
+            'currency' => $unit,
+            'amount' => $unit === 'UNKNOWN' ? null : round((float) $row['amount'], 2),
+            'excluded' => (int) $row['excluded'],
+            'excluded_period' => (int) $row['excluded_period'],
+        ];
+    }
+
     public function receiptKeys(int $clinic, ?string $start, string $end): \CodeIgniter\Database\BaseBuilder
     {
-        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $unit = $this->ledgerUnit($clinic);
         return $this->positiveEvents($clinic, $start, $end)
             ->where('booked_currency', $unit)
             ->where('booked_currency !=', 'UNKNOWN');
@@ -332,59 +364,109 @@ final class FinanceCashReadService
     /** Like ledger()['summary']['inflow_total'], an unresolved positive event makes the comparison unknown. */
     public function comparisonInflow(int $clinic, string $start, string $end): ?float
     {
-        $unit = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $unit = $this->ledgerUnit($clinic);
         return $this->inflowForUnit($clinic, $start, $end, $unit);
+    }
+
+    /** Empty months are zero. An unresolved payment makes just that month's collections unavailable. */
+    public static function monthlyCollections(array $rows, string $start, string $end): array
+    {
+        $first = new \DateTimeImmutable(substr($start, 0, 7) . '-01');
+        $last = new \DateTimeImmutable(substr($end, 0, 7) . '-01');
+        $months = [];
+        for ($month = $first; $month <= $last; $month = $month->modify('+1 month')) {
+            $months[$month->format('Y-m')] = 0;
+        }
+        foreach ($rows as $row) {
+            $key = substr((string) ($row['report_date'] ?? ''), 0, 7);
+            if (($row['event_type'] ?? '') !== 'payment' || !isset($months[$key])) continue;
+            $amount = $row['amount_base'] ?? null;
+            $months[$key] = is_numeric($amount) ? $months[$key] + (float) $amount : null;
+        }
+        return array_map(static fn(?float $total): ?float => $total === null ? null : round($total, 2), $months);
     }
 
     /** Gross external receipts on one clinic day. Never subtract outflows or include transfers. */
     public function dailyInflow(int $clinic, string $date, bool $cashOnly = false): ?array
     {
-        if ($clinic <= 0 || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
-            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
-            return null;
-        }
-        $unit = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+        $unit = $this->reportingDayUnit($clinic, $date);
         if ($unit === null) return null;
-        $amount = $cashOnly ? $this->cashReceiptsForUnit($clinic, $date, $unit)
+        $amount = $cashOnly
+            ? $this->dailyBreakdown($clinic, $date, $unit)['cash']
             : $this->inflowForUnit($clinic, $date, $date, $unit);
         return $amount === null ? null : ['amount' => $amount, 'currency' => $unit];
     }
 
-    private function cashReceiptsForUnit(int $clinic, string $date, string $unit): ?float
+    /** One grouped read for all methods. An unavailable split does not erase verified gross receipts. */
+    public function dailyReceipts(int $clinic, string $date): ?array
+    {
+        $unit = $this->reportingDayUnit($clinic, $date);
+        return $unit === null ? null : $this->dailyBreakdown($clinic, $date, $unit);
+    }
+
+    private function reportingDayUnit(int $clinic, string $date): ?string
+    {
+        if ($clinic <= 0 || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+        return (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+    }
+
+    private function dailyBreakdown(int $clinic, string $date, string $unit): array
     {
         $groups = $this->positiveEvents($clinic, $date, $date, true)
-            ->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate', false)
+            ->select('booked_currency, BINARY payment_method AS method, custody, received_unit, rate, COUNT(*) AS entries', false)
             ->selectSum('total_amount')->groupBy('booked_currency, method, custody, received_unit, rate')
             ->get()->getResultArray();
+        return self::receiptTotals($groups, $unit);
+    }
+
+    /** Gross booked receipts and physical cash use different evidence, even when the amounts match. */
+    public static function receiptTotals(array $groups, string $unit): array
+    {
+        $all = self::totalForUnit($groups, $unit);
         $treasury = new FinanceTreasuryService();
-        $total = 0.0;
+        $cash = $all === null ? null : 0.0;
+        $methods = $all === null ? null : [];
+        $count = 0;
         foreach ($groups as $row) {
+            $count += (int) $row['entries'];
+            if ($methods === null) continue;
             $method = strtolower(trim((string) $row['method']));
             $account = $treasury->defaultLiquidityAccount($method, 'in');
-            // Legacy receipts may lack custody. Never infer the method from
-            // custody, or silently omit an unclassified or contradictory receipt.
-            if ($row['booked_currency'] !== $unit || $account === null
-                || ($row['custody'] !== null && $row['custody'] !== '' && $row['custody'] !== $account)) {
-                return null;
-            }
-            if ($method !== 'cash') {
+            // Legacy receipts may lack custody. Never infer a method from custody.
+            if ($account === null || ($row['custody'] !== null && $row['custody'] !== '' && $row['custody'] !== $account)) {
+                $methods = $cash = null;
                 continue;
             }
-            if ($row['received_unit'] !== $unit || ($row['rate'] !== null && (float) $row['rate'] !== 1.0)) {
-                return null;
+            if ($method === 'cash') {
+                if ($row['received_unit'] !== $unit || ($row['rate'] !== null && (float) $row['rate'] !== 1.0)) {
+                    $cash = null;
+                } elseif ($cash !== null) {
+                    $cash = round($cash + (float) $row['total_amount'], 2);
+                }
+            } else {
+                $methods[$method] = round(($methods[$method] ?? 0.0) + (float) $row['total_amount'], 2);
             }
-            $total += (float) $row['total_amount'];
         }
-        return round($total, 2);
+        if ($methods !== null) ksort($methods);
+        return ['currency' => $unit, 'total' => $all, 'cash' => $cash, 'methods' => $methods, 'count' => $count];
     }
 
     private function inflowForUnit(int $clinic, string $start, string $end, string $unit): ?float
     {
         $groups = $this->positiveEvents($clinic, $start, $end)
             ->select('booked_currency')->selectSum('total_amount')->groupBy('booked_currency')->get()->getResultArray();
+        return self::totalForUnit($groups, $unit);
+    }
+
+    private static function totalForUnit(array $groups, string $unit): ?float
+    {
+        if (ProviderCurrencySummary::currency($unit) === 'UNKNOWN') return null;
         $total = 0.0;
         foreach ($groups as $row) {
-            if ($unit === 'UNKNOWN' || ProviderCurrencySummary::currency($row['booked_currency']) !== $unit) {
+            if (ProviderCurrencySummary::currency($row['booked_currency']) !== $unit) {
                 return null;
             }
             $total += (float) $row['total_amount'];
@@ -414,7 +496,7 @@ final class FinanceCashReadService
 
     public function ledger(int $clinicId, ?string $startDate, string $endDate, ?array $account = null, ?array $keys = null): array
     {
-        $baseCurrency = ProviderCurrencySummary::currency(settings()->get('currency', 'ILS'));
+        $baseCurrency = $this->ledgerUnit($clinicId);
         $transferCurrency = (new FinanceBookedCurrency($this->db))->at($clinicId, 'ft.created_at');
         $rows = [];
         $sources = $this->sources($clinicId, $startDate, $endDate, $account);
@@ -485,74 +567,7 @@ final class FinanceCashReadService
         }
 
         foreach ($invoicePaymentRows as $row) {
-            $amountBase = floatval($row['amount'] ?? 0);
-            $type = (string) ($row['type'] ?? '');
-            $financeTransactionType = (string) ($row['finance_transaction_type'] ?? 'invoice');
-            $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-
-            if ($financeTransactionType === 'expense') {
-                if ($type === 'adjustment') {
-                    $signedAmount = 0.0;
-                    $normalizedType = 'adjustment';
-                } elseif (in_array($type, ['refund', 'void'], true)) {
-                    $signedAmount = $amountBase;
-                    $normalizedType = 'vendor_refund';
-                } else {
-                    $signedAmount = -$amountBase;
-                    $normalizedType = 'expense';
-                }
-                $eventSource = 'expense_settlement';
-                $reference = (string) (($row['invoice_transaction_id'] ?? 'Expense') . ' / EXP-' . ($row['id'] ?? ''));
-                $counterparty = $row['counterparty_name'] ?? null;
-                $patientLabel = null;
-                $patientNumber = null;
-                $sourceLabel = in_array($type, ['refund', 'void'], true) ? 'Vendor refund' : 'Expense settlement';
-            } else {
-                if ($type === 'adjustment') {
-                    $signedAmount = 0.0;
-                    $normalizedType = 'adjustment';
-                } elseif (in_array($type, ['refund', 'void'], true)) {
-                    $signedAmount = -$amountBase;
-                    $normalizedType = $type === 'void' ? 'void' : 'refund';
-                } else {
-                    $signedAmount = $amountBase;
-                    $normalizedType = 'payment';
-                }
-                $eventSource = 'invoice_settlement';
-                $reference = (string) (($row['invoice_transaction_id'] ?? 'Invoice') . ' / PMT-' . ($row['id'] ?? ''));
-                $counterparty = null;
-                $patientLabel = $patientName !== '' ? $patientName : null;
-                $patientNumber = $row['patient_number'] ?? null;
-                $sourceLabel = 'Invoice settlement';
-            }
-
-            $rows[] = [
-                'finance_id' => (int) ($row['finance_id'] ?? 0),
-                'provider_payout_id' => null,
-                'id' => (int) $row['id'],
-                'patient_id' => (int) ($row['patient_id'] ?? 0),
-                'event_source' => $eventSource,
-                'source_label' => $sourceLabel,
-                'event_type' => $normalizedType,
-                'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
-                'report_date' => (string) ($row['payment_date'] ?? ''),
-                'created_at' => $row['created_at'] ?? null,
-                'reference' => $reference,
-                'patient_label' => $patientLabel,
-                'patient_number' => $patientNumber,
-                'counterparty' => $counterparty,
-                'payment_method' => $row['payment_method'] ?? null,
-                'liquidity_account' => $row['liquidity_account'] ?? null,
-                'payment_status' => null,
-                'notes' => $row['notes'] ?? null,
-                'category' => null,
-                'currency' => ProviderCurrencySummary::currency($row['settlement_currency']),
-                'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
-                'exchange_rate' => isset($row['settlement_exchange_rate']) ? (float) $row['settlement_exchange_rate'] : null,
-                'amount_original' => isset($row['settlement_amount_original']) ? floatval($row['settlement_amount_original']) : null,
-                'amount_base' => $amountBase,
-                'signed_amount_base' => $signedAmount,
-            ];
+            $rows[] = self::settlementEvent($row);
         }
 
         foreach ($payoutPaymentRows as $row) {
@@ -725,6 +740,7 @@ final class FinanceCashReadService
         return [
             'rows' => $rows,
             'treasury_rows' => $treasuryRows,
+            'reporting_currency' => $baseCurrency,
             'summary' => [
                 'count' => $operatingCount,
                 'inflow_total' => $unknownIn ? null : $inflow,
@@ -736,6 +752,80 @@ final class FinanceCashReadService
                 'provider_cash_currency_buckets' => $nativeCash['currency_buckets'],
                 'net_total' => $unknownIn || $unknownOut || $undatedAccounts ? null : $net,
             ],
+        ];
+    }
+
+    /** One persisted payment, reversal or adjustment, before report currency checks. */
+    public static function settlementEvent(array $row): array
+    {
+        $amountBase = floatval($row['amount'] ?? 0);
+        $type = (string) ($row['type'] ?? '');
+        $financeTransactionType = (string) ($row['finance_transaction_type'] ?? 'invoice');
+        $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
+
+        if ($financeTransactionType === 'expense') {
+            if ($type === 'adjustment') {
+                $signedAmount = 0.0;
+                $normalizedType = 'adjustment';
+            } elseif (in_array($type, ['refund', 'void'], true)) {
+                $signedAmount = $amountBase;
+                $normalizedType = 'vendor_refund';
+            } else {
+                $signedAmount = -$amountBase;
+                $normalizedType = 'expense';
+            }
+            $eventSource = 'expense_settlement';
+            $reference = (string) (($row['invoice_transaction_id'] ?? 'Expense') . ' / EXP-' . ($row['id'] ?? ''));
+            $counterparty = $row['counterparty_name'] ?? null;
+            $patientLabel = null;
+            $patientNumber = null;
+            $sourceLabel = in_array($type, ['refund', 'void'], true) ? 'Vendor refund' : 'Expense settlement';
+        } else {
+            if ($type === 'adjustment') {
+                $signedAmount = 0.0;
+                $normalizedType = 'adjustment';
+            } elseif (in_array($type, ['refund', 'void'], true)) {
+                $signedAmount = -$amountBase;
+                $normalizedType = $type === 'void' ? 'void' : 'refund';
+            } else {
+                $signedAmount = $amountBase;
+                $normalizedType = 'payment';
+            }
+            $eventSource = 'invoice_settlement';
+            $reference = (string) (($row['invoice_transaction_id'] ?? 'Invoice') . ' / PMT-' . ($row['id'] ?? ''));
+            $counterparty = null;
+            $patientLabel = $patientName !== '' ? $patientName : null;
+            $patientNumber = $row['patient_number'] ?? null;
+            $sourceLabel = 'Invoice settlement';
+        }
+
+        return [
+            'finance_id' => (int) ($row['finance_id'] ?? 0),
+            'provider_payout_id' => null,
+            'id' => (int) $row['id'],
+            'patient_id' => (int) ($row['patient_id'] ?? 0),
+            'event_source' => $eventSource,
+            'source_label' => $sourceLabel,
+            'event_type' => $normalizedType,
+            'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
+            'report_date' => (string) ($row['payment_date'] ?? ''),
+            'created_at' => $row['created_at'] ?? null,
+            'reference' => $reference,
+            'patient_label' => $patientLabel,
+            'patient_number' => $patientNumber,
+            'counterparty' => $counterparty,
+            // A write-off may inherit the invoice method but moves no money.
+            'payment_method' => $type === 'adjustment' ? null : ($row['payment_method'] ?? null),
+            'liquidity_account' => $type === 'adjustment' ? null : ($row['liquidity_account'] ?? null),
+            'payment_status' => null,
+            'notes' => $row['notes'] ?? null,
+            'category' => null,
+            'currency' => ProviderCurrencySummary::currency($row['settlement_currency']),
+            'base_currency' => ProviderCurrencySummary::currency($row['booked_currency']),
+            'exchange_rate' => isset($row['settlement_exchange_rate']) ? (float) $row['settlement_exchange_rate'] : null,
+            'amount_original' => isset($row['settlement_amount_original']) ? floatval($row['settlement_amount_original']) : null,
+            'amount_base' => $amountBase,
+            'signed_amount_base' => $signedAmount,
         ];
     }
 }

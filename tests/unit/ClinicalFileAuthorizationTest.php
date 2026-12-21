@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Libraries\PatientAttachmentReview;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
@@ -238,7 +239,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         return $file;
     }
 
-    private function attachmentPost(array $session, string $route, array $files = []): \CodeIgniter\Test\TestResponse
+    private function attachmentPost(array $session, string $route, array $files = [], array $fields = []): \CodeIgniter\Test\TestResponse
     {
         $this->uploads = $files;
         $hash = service('security')->getHash();
@@ -247,7 +248,7 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
             'Cookie' => $config->cookieName . '=' . $hash,
             'X-CSRF-TOKEN' => $hash,
             'X-Requested-With' => 'XMLHttpRequest',
-        ])->post($route, [$config->tokenName => $hash, 'notes' => 'Synthetic']);
+        ])->post($route, [$config->tokenName => $hash, 'notes' => 'Synthetic'] + $fields);
     }
 
     public static function uploadModes(): array
@@ -551,8 +552,42 @@ final class ClinicalFileAuthorizationTest extends CIUnitTestCase
         self::assertSame(3, $audit('attachment_upload'));
         self::assertSame($prior, $saved[0]);
         $id = $saved[2]['id'];
+        $removal = "/patients/$patient/attachments/$id/delete";
+        $reviewed = ['record_revision' => PatientAttachmentReview::revision($saved[2])];
         $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, "/patient/$second/attachments/$id/delete"));
-        $this->attachmentPost($session, "/patients/$patient/attachments/$id/delete")->assertStatus(200);
+        $this->attachmentPost($this->buildSession($reader, $clinic), $removal, [], $reviewed)->assertStatus(403);
+        $this->buildSession($user, $clinic);
+        foreach ([[], ['record_revision' => [$reviewed['record_revision']]],
+            ['record_revision' => PatientAttachmentReview::revision($saved[1])]] as $invalid) {
+            $this->attachmentPost($session, $removal, [], $invalid)->assertStatus(409);
+        }
+        self::assertSame($saved, $rows($clinic));
+        $change = fn(array $fields) => $this->db->table('file_attachments')
+            ->where(['clinic_id' => $clinic, 'id' => $id])->update($fields);
+        foreach (['entity_id' => $second, 'purpose' => 'contract_pdf', 'entity_type' => 'contract'] as $field => $value) {
+            self::assertTrue($change([$field => $value]));
+            $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, $removal, [], $reviewed));
+            self::assertTrue($change([$field => $saved[2][$field]]));
+        }
+        foreach (['file_path' => "clinic_$clinic/other.pdf", 'file_hash' => str_repeat('a', 64),
+            'notes' => 'New notes', 'original_name' => 'Corrected.pdf'] as $field => $value) {
+            self::assertTrue($change([$field => $value]));
+            $before = $rows($clinic);
+            $this->attachmentPost($session, $removal, [], $reviewed)->assertStatus(409);
+            self::assertSame($before, $rows($clinic));
+            self::assertTrue($change([$field => $saved[2][$field]]));
+        }
+        self::assertSame(0, $audit('attachment_delete'));
+        self::assertSame($saved, $rows($clinic));
+        // A signed evidence reference must win even if the attachment itself is misclassified.
+        $contract = $this->createContract($clinic, $patient, $user['id']);
+        self::assertTrue($this->db->table('treatment_contracts')->where(['clinic_id' => $clinic, 'id' => $contract])
+            ->update(['signed_attachment_id' => $prior['id']]));
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session,
+            "/patient/$patient/attachments/{$prior['id']}/delete", [], ['record_revision' => PatientAttachmentReview::revision($prior)]));
+        self::assertSame($saved, $rows($clinic));
+        $this->attachmentPost($session, $removal, [], $reviewed)->assertStatus(200);
+        $this->assertRouteFailsNotFound(fn() => $this->attachmentPost($session, $removal, [], $reviewed));
         self::assertSame(1, $audit('attachment_delete'));
         self::assertNotNull($rows($clinic)[2]['deleted_at']);
         self::assertSame($limit, $storage->getTotalSizeByClinic($clinic));

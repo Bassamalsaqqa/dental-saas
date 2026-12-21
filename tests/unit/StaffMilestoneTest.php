@@ -13,14 +13,15 @@ final class StaffMilestoneTest extends TestCase
         return $output;
     }
 
-    public function testInvalidUpdateFlashesSerializableErrorsAndRetainsInput(): void
+    public function testInvalidUpdateRetainsRoleAndSerializableErrorsInScopedRetry(): void
     {
         foreach(['en','ar'] as $locale) {
             $result=json_decode($this->render($locale,'invalid-update'),true,512,JSON_THROW_ON_ERROR);
-            self::assertTrue($result['retained']);
-            self::assertIsArray($result['flash']['errors']);
-            self::assertArrayHasKey('role',$result['flash']['errors']);
-            self::assertArrayNotHasKey('validation',$result['flash']);
+            self::assertSame(['role'=>'invalid'], $result['draft']);
+            self::assertSame(str_repeat('a', 64), $result['reviewed']);
+            self::assertIsArray($result['errors']);
+            self::assertArrayHasKey('role',$result['errors']);
+            self::assertArrayNotHasKey('validation',$result);
         }
     }
 
@@ -29,8 +30,14 @@ final class StaffMilestoneTest extends TestCase
         foreach(['en','ar'] as $locale) {
             $html=$this->render($locale,'edit');
             $dom=new \DOMDocument();@$dom->loadHTML($html);$xp=new \DOMXPath($dom);
-            self::assertSame(0,$xp->query('//input')->length);
+            self::assertSame(0,$xp->query('//input[not(@type="hidden" and @name="role_reviews")]')->length);
+            self::assertSame(1,$xp->query('//input[@type="hidden" and @name="role_reviews"]')->length);
             self::assertSame(1,$xp->query('//select[@name="role"]/option[@value="3" and @selected]')->length);
+            $platform = $locale === 'ar' ? 'المنصة' : 'Platform';
+            $clinic = $locale === 'ar' ? 'العيادة' : 'Clinic';
+            self::assertSame("$platform · Desk <A>", trim($xp->evaluate('string(//option[@value="2"])')));
+            self::assertSame("$clinic · Desk <A>", trim($xp->evaluate('string(//option[@value="3"])')));
+            self::assertSame("$platform · Desk <A>", trim($xp->evaluate('string(//p/bdi)')));
             self::assertSame(1,$xp->query('//select[@aria-invalid="true" and @aria-describedby="role-error"]')->length);
             self::assertSame(1,$xp->query('//p[@id="role-error"]')->length);
             self::assertStringContainsString('Target &lt;name&gt;',$html);

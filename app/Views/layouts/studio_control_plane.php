@@ -1,4 +1,23 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$cpLocale=strtolower((string)($locale??service('request')->getLocale()));$cpActor=(object)($user??[]);$cpName=trim(($cpActor->first_name??'').' '.($cpActor->last_name??''))?:($cpActor->email??lang('UI.cpGlobalAdmin'));$cpPath=uri_string();$cpLanguageUri=clone current_url(true);$cpLanguageUri->addQuery('lang',$cpLocale==='ar'?'en':'ar');$cpNav=[['dashboard','home','UI.menuDashboard'],['clinics','clinic','UI.cpClinics'],['users','people','UI.cpUsers'],['onboarding/clinic/create','plus','UI.cpOnboarding'],['plans','chart','UI.cpPlans'],['invoices','wallet','UI.cpInvoices'],['plan-requests','report','UI.cpRequests'],['operations','settings','UI.cpOperations'],['whatsapp','message','UI.cpWhatsAppOps'],['activity-log','clock','UI.cpSystemActivity'],['settings','settings','UI.cpSettings'],['roles','shield','UI.menuRoleManagement']]; ?>
+<?php
+helper('asset');
+include APPPATH . 'Views/layouts/partials/studio_icons.php';
+$cpLocale = strtolower((string) ($locale ?? service('request')->getLocale()));
+$cpActor = (object) ($user ?? []);
+$studioName = trim(($cpActor->first_name ?? '') . ' ' . ($cpActor->last_name ?? '')) ?: ($cpActor->email ?? lang('UI.cpGlobalAdmin'));
+$cpPath = uri_string();
+$otherLocale = $cpLocale === 'ar' ? 'en' : 'ar';
+$switchLanguage = (clone current_url(true))->addQuery('lang', $otherLocale);
+if (!empty($platformOutcome['token'])) $switchLanguage->addQuery('result', $platformOutcome['token']);
+if (isset($languageRetry)) $switchLanguage->addQuery('retry', $languageRetry);
+$languageHref = (string) $switchLanguage;
+$platformSuccess = isset($platformOutcome) ? $platformOutcome['success'] : session('success');
+$platformShell = $hasSearch = true;
+$exitClinic = ($is_super_admin ?? false) === true && session('global_mode') === true
+    ? \App\Services\PlatformClinicPreview::forSession()
+    : null;
+[$primaryLinks, $moreLinks] = \App\Libraries\PlatformNavigation::menu($cpPath);
+$useDock = in_array($cpPath, ['controlplane/dashboard', 'controlplane/clinics', 'controlplane/users', 'controlplane/plans', 'controlplane/plan-requests', 'controlplane/invoices', 'controlplane/roles', 'controlplane/operations', 'controlplane/whatsapp', 'controlplane/activity-log'], true);
+?>
 <!doctype html>
 <html lang="<?= esc($cpLocale) ?>" dir="<?= $cpLocale==='ar'?'rtl':'ltr' ?>">
 <head>
@@ -25,98 +44,14 @@
 <a href="#main" class="skip">
 <?= esc(lang('Studio.skip')) ?>
 </a>
-<div class="application" id="application">
-<aside class="navigation platform-navigation" id="studio-nav" aria-label="<?= esc(lang('UI.cpControlPlane')) ?>">
-<div class="brand-row">
-<a href="<?= base_url('controlplane/dashboard') ?>" class="brand">
-<span class="brand-symbol">
-<?= $studioIcon('shield') ?>
-</span>
-<span>denta<span class="brand-plus">+</span>
-</span>
-</a>
-<button type="button" class="icon-button mobile-only nav-close" data-nav-close aria-label="<?= esc(lang('Studio.close')) ?>">
-<?= $studioIcon('close') ?>
-</button>
-</div>
-<div class="platform-identity">
-<strong>
-<?= esc(lang('UI.cpControlPlane')) ?>
-</strong>
-<span>
-<?= esc(lang('UI.cpGlobalAdmin')) ?>
-</span>
-</div>
-<nav class="nav-groups">
-<ul class="studio-nav-list">
-<?php foreach($cpNav as [$route,$icon,$label]):$active=str_starts_with($cpPath,'controlplane/'.$route); ?>
-<li><a class="nav-link <?= $active?'active':'' ?>" href="<?= base_url('controlplane/'.$route) ?>" <?= $active?'aria-current="page"':'' ?>>
-<?= $studioIcon($icon) ?>
-<span>
-<?= esc(lang($label)) ?>
-</span>
-<?php if($active): ?>
-<span class="nav-active-dot">
-</span>
-<?php endif; ?>
-</a></li>
-<?php endforeach; ?>
-</ul>
-</nav>
-<footer class="nav-bottom">
-<div class="nav-person">
-<span class="avatar">
-<?= esc($studioInitials($cpName)) ?>
-</span>
-<span>
-<strong>
-<?= esc($cpName) ?>
-</strong>
-<small>
-<?= esc(lang('UI.cpGlobalAdmin')) ?>
-</small>
-</span>
-</div>
-</footer>
-</aside>
-<div class="nav-backdrop" data-nav-close hidden>
-</div>
+<div class="application platform-shell<?= $useDock ? ' with-dock' : '' ?>" id="application">
 <div class="workspace" id="studio-workspace">
-<header class="toolbar">
-<div class="toolbar-location">
-<button class="icon-button mobile-only" type="button" data-nav-open aria-controls="studio-nav" aria-expanded="false" aria-label="<?= esc(lang('Studio.menu')) ?>">
-<?= $studioIcon('menu') ?>
-</button>
-<strong>
-<?= esc(lang('UI.cpControlPlane')) ?>
-</strong>
-</div>
-<div class="toolbar-actions">
-<button type="button" class="search-trigger" data-dialog="platform-search-dialog" aria-label="<?= esc(lang('UI.cpSearchPlaceholder'),'attr') ?>">
-<?= $studioIcon('search') ?>
-<span>
-<?= esc(lang('UI.cpSearchPlaceholder')) ?>
-</span>
-<kbd>Ctrl K</kbd>
-</button>
-<a class="language-switch" href="<?= esc((string)$cpLanguageUri,'attr') ?>" lang="<?= $cpLocale==='ar'?'en':'ar' ?>">
-<?= $studioIcon('globe') ?>
-<span>
-<?= esc(lang('Studio.otherLanguage')) ?>
-</span>
-</a>
-<button type="button" class="avatar avatar--light" popovertarget="platform-account-menu" aria-expanded="false" aria-label="<?= esc(lang('Studio.account'),'attr') ?>"><?= esc($studioInitials($cpName)) ?></button>
-<form action="<?= base_url('controlplane/exit') ?>" method="post" class="platform-exit">
-<?= csrf_field() ?>
-<button type="submit" class="button secondary" aria-label="<?= esc(lang('UI.cpExitControlPlane'),'attr') ?>" title="<?= esc(lang('UI.cpExitControlPlane'),'attr') ?>"><span class="platform-exit-full"><?= esc(lang('UI.cpExitControlPlane')) ?></span><span class="platform-exit-short" aria-hidden="true"><?= esc(lang('Studio.exitPlatformShort')) ?></span></button>
-</form>
-</div>
-</header>
+<?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
 <main id="main" class="canvas">
-<?php if(session('success')): ?>
+<?php if ($platformSuccess): ?>
 <div class="studio-flash" role="status">
 <p>
-<?= esc(strip_tags((string)session('success'))) ?>
+<?= esc(strip_tags((string) $platformSuccess)) ?>
 </p>
 </div>
 <?php endif; ?>
@@ -124,7 +59,16 @@
 </main>
 </div>
 </div>
-<div id="platform-account-menu" popover class="popover account-popover" data-studio-menu-panel><div class="account-intro"><strong><?= esc($cpName) ?></strong><small><?= esc(lang('UI.cpGlobalAdmin')) ?></small></div><a href="<?= base_url('controlplane/users/'.(int)session('user_id')) ?>"><?= $studioIcon('user') ?><span><?= esc(lang('Studio.profile')) ?></span></a></div>
+<div id="platform-account-menu" popover class="popover account-popover" data-studio-menu-panel>
+    <div class="account-intro">
+        <div class="popover-heading">
+            <strong><?= esc($studioName) ?></strong>
+            <?php $renderMenuClose('platform-account-menu'); ?>
+        </div>
+        <small><?= esc(lang('UI.cpGlobalAdmin')) ?></small>
+    </div>
+    <a href="<?= base_url('controlplane/users/'.(int)session('user_id')) ?>"><?= $studioIcon('user') ?><span><?= esc(lang('Studio.profile')) ?></span></a>
+</div>
 <dialog id="platform-search-dialog" class="command-dialog" aria-labelledby="platform-search-title">
 <header>
 <h2 id="platform-search-title">
@@ -136,7 +80,10 @@
 </header>
 <div class="command-field">
 <?= $studioIcon('search') ?>
-<input id="platform-search" type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>" data-url="<?= base_url('controlplane/search/global') ?>" data-base="<?= base_url() ?>" data-empty="<?= esc(lang('UI.cpNoResults'),'attr') ?>" data-error="<?= esc(lang('UI.cpSearchFailed'),'attr') ?>" data-start="<?= esc(lang('UI.cpTypeToSearch'),'attr') ?>">
+<input id="platform-search" type="search" autocomplete="off" aria-label="<?= esc(lang('UI.cpSearchPlaceholder')) ?>" data-recent-label="<?= esc(lang('UI.cpRecentSection'),'attr') ?>"
+       data-clinics="<?= esc(lang('UI.cpClinicsSection'), 'attr') ?>"
+       data-users="<?= esc(lang('UI.cpUsersSection'), 'attr') ?>"
+       data-pages="<?= esc(lang('UI.cpNavigationSection'), 'attr') ?>" data-url="<?= base_url('controlplane/search/global') ?>" data-base="<?= base_url() ?>" data-empty="<?= esc(lang('UI.cpNoResults'),'attr') ?>" data-error="<?= esc(lang('UI.cpSearchFailed'),'attr') ?>" data-start="<?= esc(lang('UI.cpTypeToSearch'),'attr') ?>">
 </div>
 <p class="studio-request-status" role="status" data-search-status data-denied="<?= esc(lang('Studio.requestDenied'),'attr') ?>" data-loading="<?= esc(lang('Studio.refreshingList'),'attr') ?>" data-previous="<?= esc(lang('Studio.previousResults'),'attr') ?>" data-ready="<?= esc(lang('Studio.listReady'),'attr') ?>"></p><div class="command-results" id="platform-search-results" aria-live="polite">
 <p>
@@ -152,7 +99,9 @@
 <?= view('components/studio_action_dialog',['studioIcon'=>$studioIcon]) ?>
 <script src="<?= base_url('assets/js/studio-dialogs.js') ?>?v=<?= esc(asset_version('assets/js/studio-dialogs.js')) ?>" defer></script>
 <?= $this->renderSection('scripts') ?>
-<div id="studio-control-labels" hidden data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
+<div id="studio-control-labels" hidden data-retry="<?= esc(lang('Studio.retry'),'attr') ?>"
+     data-previous="<?= esc(lang('Studio.previous'),'attr') ?>" data-next="<?= esc(lang('Studio.next'),'attr') ?>"
+     data-clear-patient="<?= esc(lang('Studio.clearPatientSelection'),'attr') ?>" data-date="<?= esc(lang('Studio.chooseDate'),'attr') ?>"></div>
 <script src="<?= base_url('assets/js/studio-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-controls.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-grid.js') ?>?v=<?= esc(asset_version('assets/js/studio-grid.js')) ?>" defer></script>
 <?= view('components/studio_password_controls') ?>

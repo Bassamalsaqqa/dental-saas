@@ -2,10 +2,12 @@
 
 namespace Tests\Unit;
 
+use App\Libraries\RecordChanged;
 use App\Services\FinancialParentDeletionException;
 use App\Services\FinancialParentDeletionGuard;
 use App\Services\FinancialParentHasHistoryException;
 use App\Services\FinancialParentNotFoundException;
+use App\Services\ParentRemovalReview;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Database\BaseResult;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -376,6 +378,92 @@ final class FinancialParentDeletionGuardTest extends CIUnitTestCase
 
         $this->assertTrue($executed);
         $this->assertTrue($result);
+    }
+
+    public static function removalReviews(): iterable
+    {
+        foreach (['patients', 'examinations'] as $module) {
+            foreach (['fresh', 'missing', 'edited', 'other user', 'new membership', 'other record', 'deleted',
+                'other clinic', 'impersonation', 'membership removed', 'membership mismatch'] as $case) {
+                yield "$module $case" => [$module, $case];
+            }
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('removalReviews')]
+    public function testSessionRemovalChecksTheGuardLockedRow(string $module, string $case): void
+    {
+        $this->mockSession();
+        session()->set(['active_clinic_id' => 2, 'user_id' => 7]);
+        $patient = $module === 'patients';
+        $record = ['id' => 10, 'clinic_id' => 2, 'updated_at' => '2026-12-21 10:00:00', 'deleted_at' => null]
+            + ($patient ? ['first_name' => 'Synthetic', 'allergies' => null] : ['patient_id' => 12, 'diagnosis' => null]);
+        $joined = ['creator_first_name' => 'Operator', 'creator_last_name' => 'One']
+            + ($patient ? [] : ['first_name' => 'Synthetic', 'last_name' => 'Test', 'gender' => 'other', 'patient_number' => 'P12']);
+        $locked = $record;
+        if ($case === 'edited') $locked[$patient ? 'allergies' : 'diagnosis'] = 'Changed in the same second';
+        if ($case === 'deleted') $locked['deleted_at'] = '2026-12-21 10:00:01';
+        if ($case === 'other record') $record['id'] = 11;
+        $db = $this->createMockDb();
+        $db->method('query')->willReturnCallback(function ($sql, $binds) use ($module, $db, $record, $locked, $case) {
+            if (str_contains($sql, 'AS eligible')) {
+                self::assertSame(0, $db->transDepth);
+                self::assertStringNotContainsString('FOR UPDATE', $sql);
+                self::assertStringContainsString('`finances`', $sql);
+                self::assertStringContainsString($module === 'patients' ? '`activity_logs`' : 'finance_id IS NOT NULL', $sql);
+                foreach (array_chunk($binds, 2) as $pair) self::assertSame([2, $record['id']], $pair);
+                return $this->createResultMock(['eligible' => 1]);
+            }
+            if (str_contains($sql, '`clinic_users`')) {
+                self::assertSame($db->transDepth === 1, str_contains($sql, 'FOR UPDATE'));
+                self::assertSame([2, (int) session('user_id')], $binds);
+                if ($case === 'membership removed' && $db->transDepth) return $this->createResultMock(null);
+                return $this->createResultMock(['id' => $case === 'new membership' && $db->transDepth ? 19 : 18, 'role_id' => 6]);
+            }
+            self::assertSame(1, $db->transDepth);
+            if (str_contains($sql, '`clinics`')) return $this->createResultMock(['id' => 2]);
+            if (str_contains($sql, "`{$module}`")) {
+                self::assertStringContainsString('SELECT *', $sql);
+                self::assertStringContainsString('FOR UPDATE', $sql);
+                self::assertSame([10, 2], $binds);
+                return $this->createResultMock($locked);
+            }
+            return $this->createResultMock(null);
+        });
+        $review = new ParentRemovalReview($db);
+        $token = $review->details($module, $record + $joined);
+        self::assertNotNull($token);
+        if ($case === 'missing') $token = '';
+        if ($case === 'other user') session()->set('user_id', 8);
+        if ($case === 'other clinic') session()->set('active_clinic_id', 3);
+        if ($case === 'membership mismatch') session()->set('active_clinic_membership_id', 20);
+        if ($case === 'impersonation') session()->set(['is_impersonating' => true, 'impersonated_clinic_id' => 2]);
+        $fresh = $case === 'fresh';
+        $db->expects($fresh ? self::once() : self::never())->method('transCommit');
+        $db->expects($fresh ? self::never() : self::once())->method('transRollback');
+        if (!$fresh) $this->expectException(RecordChanged::class);
+        $guard = new FinancialParentDeletionGuard($db);
+        $operation = static function (array $row) use ($module, $review, $token, $fresh): bool {
+            $review->check($module, $row, $token);
+            self::assertTrue($fresh, 'Stale review reached the mutation.');
+            return true;
+        };
+        self::assertTrue($patient ? $guard->deletePatient(2, 10, $operation) : $guard->deleteExamination(2, 10, $operation));
+    }
+
+    public function testDetailsWithholdRemovalReviewOnLinkedOrUnverifiableHistory(): void
+    {
+        $db = $this->createMockDb();
+        $db->expects(self::never())->method('transBegin');
+        $db->expects(self::exactly(4))->method('query')->willReturn(
+            $this->createResultMock(null), false, $this->createResultMock(null), false
+        );
+        $review = new ParentRemovalReview($db);
+        foreach (['patients', 'examinations'] as $module) {
+            $row = ['clinic_id' => 2, 'id' => 10];
+            self::assertNull($review->details($module, $row));
+            self::assertNull($review->details($module, $row));
+        }
     }
 
     public static function retainedLinks(): iterable

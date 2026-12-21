@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\RecordRevision;
+use App\Models\InventorySupplierLinkModel;
 use Config\Database;
 
 /** Shared clinic-first transaction and stock-row contract for inventory writers. */
@@ -20,7 +22,7 @@ class InventoryStockService
         if ((!is_int($value) && !is_string($value))
             || !preg_match($allowZero ? '/^(0|[1-9][0-9]*)$/D' : '/^[1-9][0-9]*$/D', (string) $value)
             || strlen((string) $value) > 10 || (float) $value > 2147483647) {
-            throw new \DomainException('Inventory identity and quantity must be valid whole numbers.');
+            throw new \DomainException(lang('Inventory.stockWholeNumber'));
         }
         return (int) $value;
     }
@@ -86,8 +88,19 @@ class InventoryStockService
         }
         $row = $query->getRowArray();
         if (!$row) {
-            throw new \DomainException('Inventory item not found in this clinic.');
+            throw new \DomainException(lang('Inventory.stockItemMissing'));
         }
+        return $row;
+    }
+
+    /** The clinic and item locks serialize movements and supplier changes with this review. */
+    public function lockReviewedRow(int $clinicId, int $id, mixed $submitted): array
+    {
+        $row = $this->lockRow($clinicId, $id);
+        $row['latest_movement_id'] = $this->db->table('inventory_stock_movements')->selectMax('id')
+            ->where('clinic_id', $clinicId)->where('inventory_id', $id)->get()->getRow('id');
+        $links = (new InventorySupplierLinkModel($this->db))->getByInventory($clinicId, $id);
+        RecordRevision::check($submitted, InventoryItemReview::revision($row, $links));
         return $row;
     }
 
@@ -101,15 +114,16 @@ class InventoryStockService
         }
     }
 
-    public function adjust(int $clinicId, $id, $quantity, string $type, string $reason, ?int $actor): int
+    public function adjust(int $clinicId, $id, $quantity, string $type, string $reason, ?int $actor, ?string $reviewed = null): int
     {
         $id = self::integer($id);
         $quantity = self::integer($quantity);
         if (!in_array($type, ['add','subtract'], true)) {
             throw new \DomainException('Adjustment type must be add or subtract.');
         }
-        return $this->transaction($clinicId, function () use ($clinicId,$id,$quantity,$type,$reason,$actor) {
-            $row = $this->lockRow($clinicId,$id);
+        return $this->transaction($clinicId, function () use ($clinicId,$id,$quantity,$type,$reason,$actor,$reviewed) {
+            // Internal adjustments use the locked balance. Web forms always pass their reviewed revision.
+            $row = $reviewed === null ? $this->lockRow($clinicId, $id) : $this->lockReviewedRow($clinicId, $id, $reviewed);
             $before = (int) $row['quantity'];
             $delta = $type === 'add' ? $quantity : -$quantity;
             $after = $before + $delta;

@@ -25,7 +25,6 @@ return [
     'doctorListUnavailable' => 'We could not load the list of treating doctors.',
     'treatingDoctorNeeded' => 'A treating doctor is required to continue.',
     'askForDoctor' => 'Ask the clinic manager to add a doctor.',
-    'opensNewTab' => 'Opens in a new tab',
     'refreshAfterDoctor' => 'Once a doctor is added, refresh this page.',
     'keepClinicalDraft' => 'Your entries below are unsaved. Keep this page open and start again in a new tab once a doctor is added.',
     'setupRoom' => 'Add a treatment room before booking.',

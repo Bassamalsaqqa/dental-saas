@@ -14,8 +14,10 @@ namespace {
     use App\Models\{ClinicModel, SettingsModel};
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2).'/app/');
-    foreach (['Services/SettingsService','Services/PrescriptionMedicines','Services/FinanceDocumentSummary',
-        'Services/ClinicSchedulingSettings','Libraries/TreatmentCatalog','Libraries/TreatmentTimeline',
+    require_once APPPATH.'Libraries/StudioContext.php';
+    require_once APPPATH.'Helpers/navigation_helper.php';
+    foreach (['Services/ContractPresentation','Services/ChartEvidence','Services/SettingsService','Services/PrescriptionMedicines','Services/FinanceDocumentSummary',
+        'Services/FinanceWebMoney','Services/ClinicSchedulingSettings','Libraries/TreatmentCatalog','Libraries/TreatmentTimeline',
         'Services/ProviderCurrencySummary','Libraries/AppointmentRoomLabel','Libraries/ProviderDisplayLabel'] as $source) {
         require APPPATH.$source.'.php';
     }
@@ -119,7 +121,7 @@ namespace {
             $html = view('appointment/create', ['clinic'=>$clinic,'booking_context'=>$id === 1 ? [] :
                 ['providers'=>[['user_id'=>7,'name'=>'Test Doctor']], 'rooms'=>[['id'=>3,'name'=>'Test Room']]],
                 'selected_patient'=>$patient,'clinic_today'=>'2026-12-18']);
-            check(str_contains($html, $direction) && str_contains($html, '<strong>'.esc($expected).'</strong>') &&
+            check(str_contains($html, $direction) && str_contains($html, '<bdi>'.esc($expected).'</bdi>') &&
                 str_contains($html, $id === 1 ? esc(lang('DoctorScheduling.setupFirst')) : 'name="appointment_time"'), 'booking');
             foreach ($documents as $path=>$data) {
                 $contract = $path === 'contracts/print';
@@ -130,12 +132,16 @@ namespace {
                     check(str_contains($html, esc($value)) === (!$contract && in_array($value, $contacts, true)), "$path contact $value");
                 }
                 if (!$contract && $path !== 'odontogram/print') {
-                    $line = implode(' · ', array_filter($contacts));
-                    $header = '<strong>'.esc($expected).'</strong>' . ($line === '' ? '' : '<p>'.esc($line).'</p>');
+                    $header = '<strong>'.esc($expected).'</strong>';
+                    if ($contacts[0] !== '') $header .= '<p>'.esc($contacts[0]).'</p>';
+                    foreach ([1=>'phone', 2=>'email', 3=>'website'] as $index=>$field) {
+                        if ($contacts[$index] === '') continue;
+                        $header .= '<p>'.esc(lang('Finance.'.$field)).': <bdi dir="ltr">'.esc($contacts[$index]).'</bdi></p>';
+                    }
                     check(str_contains(preg_replace('/>\s+</', '><', $html), $header.'<h1>'), "$path header");
                 }
                 check(!preg_match('/<p>\s*<\/p>|[·|]\s*a@example\.invalid/u', $html), "$path empty contact");
-                if (!$contract) check(str_contains($html, $direction), "$path direction");
+                check(str_contains($html, $direction), "$path direction");
             }
         }
         echo "$locale booking and eight document views passed (1 → 2 → 3 → 1)\n";

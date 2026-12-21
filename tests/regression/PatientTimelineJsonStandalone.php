@@ -4,6 +4,8 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', __DIR__.'/../../app/');
 require APPPATH.'Services/ChartEvidence.php';
+require APPPATH.'Services/PrescriptionMedicines.php';
+$v4Can = static fn($module, $action) => true;
 require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
 function esc($value, $context = null) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function lang($key) { return $key; }

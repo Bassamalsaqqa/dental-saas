@@ -57,58 +57,182 @@ if(safe(row)&&c.can.edit)actionCell.append(action(L.edit,path(row,'/edit')));
 if(safe(row)&&(c.can.view||c.can.edit||c.can.delete)){const button=element('button','stock-manage',L.stockManage);button.type='button';button.dataset.studioIcon='more';button.setAttribute('aria-label',L.stockRowActions+': '+row[1]);button.addEventListener('click',()=>openItem(row,button));actionCell.append(button);}tbody.append(tr);
 tr.addEventListener('click',event=>navigate(event,row));tr.addEventListener('auxclick',event=>navigate(event,row));});}
 function navigate(event,row){if(!c.can.view||!safe(row)||event.defaultPrevented||event.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).trim())return;if(event.type==='click'&&event.button!==0||event.type==='auxclick'&&event.button!==1)return;if(event.type==='auxclick'||event.ctrlKey||event.metaKey||event.shiftKey){event.preventDefault();window.open(path(row),'_blank','noopener');}else location.assign(path(row));}
-function countText(){const count=filtered?{from:page*Number(size.value)+1,to:Math.min((page+1)*Number(size.value),filtered),total:filtered}:{from:0,to:0,total:0};let text=search.value.trim()?L.stockFilteredCount:L.stockListCount;Object.entries(count).forEach(([key,value])=>{text=text.replace('{'+key+'}',String(value));});$('stock-result-count').textContent=text;$('stock-page-number').textContent=(page+1)+' / '+Math.max(1,Math.ceil(filtered/Number(size.value)));$('stock-prev').disabled=page===0;$('stock-next').disabled=(page+1)*Number(size.value)>=filtered;}
+function countText(){const count=filtered?{from:page*Number(size.value)+1,to:Math.min((page+1)*Number(size.value),filtered),total:filtered}:{from:0,to:0,total:0};let text=search.value.trim()?L.stockFilteredCount:L.stockListCount;Object.entries(count).forEach(([key,value])=>{text=text.replace('{'+key+'}',String(value));});$('stock-result-count').textContent=text;$('stock-page-number').textContent=(page+1)+' / '+Math.max(1,Math.ceil(filtered/Number(size.value)));paging(false);}
 function setExport(enabled){document.querySelectorAll('[data-stock-export]').forEach(button=>button.disabled=!enabled);}
-async function load(){pending?.abort();stop();pending=new AbortController();const controller=pending,expiry=setTimeout(()=>controller.abort(),12000),current=++version;stop=window.StudioLoading.begin($('stock-loading'),{initial:!loaded,columns:3,rows:4});loading.textContent=loaded?L.refreshingList+' '+L.previousResults:L.loadingList;loading.hidden=false;empty.hidden=true;error.hidden=true;table.hidden=!loaded||!rows.length;$('stock-catalogue').setAttribute('aria-busy','true');$('stock-prev').disabled=true;$('stock-next').disabled=true;setExport(false);const token=security(),order=sort.value.split(':'),body=new URLSearchParams({presentation:'studio',draw:String(current),start:String(page*Number(size.value)),length:size.value,'search[value]':search.value.trim(),'order[0][column]':order[0],'order[0][dir]':order[1],[token.name]:token.token});
-try{const response=await fetch(c.url,{method:'POST',credentials:'same-origin',signal:pending.signal,headers:{'X-Requested-With':'XMLHttpRequest',[token.header]:token.token},body});if(([401,403].includes(response.status)||response.redirected)){loaded=false;rows=[];tbody.replaceChildren();table.hidden=true;throw Error('access');}if(!response.ok)throw Error();const data=JSON.parse((await response.text()).replace(/^\uFEFF/,''));if(current!==version)return;if(data.error||!Array.isArray(data.data))throw Error();updateToken(data);total=Number(data.recordsTotal)||0;filtered=Number(data.recordsFiltered)||0;const last=Math.max(0,Math.ceil(filtered/Number(size.value))-1);if(page>last){page=last;load();return;}returnTarget='inventory?'+new URLSearchParams({page:String(page+1),size:size.value,sort:sort.value.replace(':','_'),search:body.get('search[value]')});
-const nextRows = data.data.filter(row => Array.isArray(row) && safe(row));
-const nextAlerts = data.expiry_alerts || {};
-const dayChanged = /^\d{4}-\d{2}-\d{2}$/.test(data.clinic_today) && c.today !== data.clinic_today;
-// A changed row or a page with more warnings than the clinic count invalidates it.
-const previous = new Set(rows.map(id));
-const alertsChanged = nextRows.some(row => data.batch_dates?.[id(row)]?.stock_changed
-    || (previous.has(id(row)) && JSON.stringify(expiryAlerts[id(row)]) !== JSON.stringify(nextAlerts[id(row)])));
-const visible = Object.values(nextAlerts).map(alerts => Object.values(alerts));
-const exceeds = (stat, a, b) => visible.filter(tags => tags.includes(a) || tags.includes(b)).length
-    > Number(document.querySelector('[data-stock-stat=' + stat + ']').textContent);
-if (dayChanged || alertsChanged || exceeds('expired_items', 'expiredLabel', 'batchExpired')
-    || exceeds('batch_review_items', 'itemExpiryReview', 'batchReview')) {
-    if (dayChanged) c.today = data.clinic_today;
-    document.querySelectorAll('.stock-alert--rust [data-stock-stat]').forEach(el => el.textContent = '—');
-    document.querySelector('.stock-alert--rust').classList.remove('is-clear');
-    stats();
-} else if (!$('stock-stats-error').hidden) {
-    stats();
+let retired = false, statsAbort = null;
+const retry = $('stock-retry');
+Object.assign(error.dataset, c.access);
+function retire(message) {
+    if (retired) return;
+    retired = true;
+    clearTimeout(timer);
+    version++;
+    pending?.abort();
+    statsAbort?.abort();
+    statsAgain = false;
+    stop();
+    const workspace = document.querySelector('.stock-page');
+    const reader = document.querySelector('.grid-reader[open]');
+    const restore = workspace.contains(document.activeElement) || reader || document.activeElement === document.body;
+    opener = selected = null;
+    for (const dialog of [remove, drawer, reader, $('item-supplier-dialog')]) {
+        if (dialog?.open) dialog.close();
+    }
+    rows = [];
+    batchDates = {};
+    expiryAlerts = {};
+    total = filtered = 0;
+    tbody.replaceChildren();
+    setExport(false);
+    const notice = error.querySelector('p');
+    notice.textContent = message;
+    notice.className = 'stock-error';
+    notice.setAttribute('role','alert');
+    const recovery = retry;
+    recovery.textContent = L.reload;
+    workspace.replaceChildren(notice, recovery);
+    const draft = $('inventory-create-dialog');
+    // Native create clears its draft on close. Keep the original nodes and its
+    // unsaved-change guard until the operator explicitly leaves this page.
+    if (draft?.open) {
+        for (const child of draft.children) {
+            child.inert = true;
+            child.hidden = true;
+        }
+        for (const type of ['submit','cancel','studio:request-close']) {
+            draft.addEventListener(type, event => {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }, true);
+        }
+        draft.append(notice, recovery);
+        recovery.focus();
+    } else if (restore) recovery.focus();
 }
-batchDates=data.batch_dates||{};expiryAlerts=nextAlerts;rows=nextRows;stop();loaded=true;render();table.hidden=rows.length===0;empty.hidden=rows.length!==0;countText();setExport(rows.length>0);
-}catch(e){if(current===version){error.querySelector('p').textContent=e.message==='access'?L.requestDenied:L.stockLoadFailed+(loaded?' '+L.previousResults:'');error.hidden=false;$('stock-result-count').textContent='';$('stock-page-number').textContent='—';}}
-finally{clearTimeout(expiry);if(current===version){stop();loading.hidden=true;$('stock-catalogue').removeAttribute('aria-busy');}}}
+function denied(response, data) {
+    const reason = window.StudioAccessMessage?.(error, response.status, data);
+    return reason || ((response.redirected || [401,403].includes(response.status)) && L.requestDenied);
+}
+const prev = $('stock-prev'), next = $('stock-next');
+function paging(busy) {
+    const focused = document.activeElement;
+    const first = page === 0, last = (page+1)*Number(size.value) >= filtered;
+    // Keep the active button focusable during the request and ignore repeat activation.
+    prev.setAttribute('aria-disabled',String(busy || first));
+    next.setAttribute('aria-disabled',String(busy || last));
+    if (!busy && ((focused === prev && first) || (focused === next && last))) {
+        const destination = first && last ? search : first ? next : prev;
+        destination.disabled = false;
+        destination.focus();
+    }
+    prev.disabled = busy ? focused !== prev : first;
+    next.disabled = busy ? focused !== next : last;
+}
+function lockResults() {
+    setExport(false);
+    paging(true);
+}
+async function load() {
+    if (retired) return;
+    clearTimeout(timer);
+    pending?.abort();
+    stop();
+    const controller = pending = new AbortController();
+    const expiry = setTimeout(() => controller.abort(), 12000), current = ++version;
+    stop = window.StudioLoading.begin(loading,{initial:!loaded,columns:3,rows:4});
+    loading.textContent = loaded ? L.refreshingList+' '+L.previousResults : L.loadingList;
+    loading.hidden = false;
+    empty.hidden = error.hidden = true;
+    table.hidden = !loaded || !rows.length;
+    $('stock-catalogue').setAttribute('aria-busy','true');
+    lockResults();
+    const token = security(), order = sort.value.split(':');
+    const body = new URLSearchParams({
+        presentation:'studio', draw:String(current), start:String(page*Number(size.value)), length:size.value,
+        'search[value]':search.value.trim(), 'order[0][column]':order[0], 'order[0][dir]':order[1], [token.name]:token.token
+    });
+    try {
+        const response = await fetch(c.url, {
+            method:'POST', credentials:'same-origin', signal:controller.signal, body,
+            headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest',[token.header]:token.token}
+        });
+        if (current !== version) return;
+        const data = await response.json().catch(() => null);
+        if (current !== version) return;
+        const reason = denied(response, data);
+        if (reason) return retire(reason);
+        if (controller.signal.aborted || !response.ok || !data || data.success === false || data.error || !Array.isArray(data.data)) throw Error();
+        updateToken(data);
+        total = Number(data.recordsTotal) || 0;
+        filtered = Number(data.recordsFiltered) || 0;
+        const last = Math.max(0, Math.ceil(filtered/Number(size.value))-1);
+        if (page > last) {
+            page = last;
+            return load();
+        }
+        returnTarget = 'inventory?' + new URLSearchParams({
+            page:String(page+1), size:size.value, sort:sort.value.replace(':','_'), search:body.get('search[value]')
+        });
+        const nextRows = data.data.filter(row => Array.isArray(row) && safe(row));
+        // Keep the revision with the exact row opened, even if a new page arrives in the background.
+        for (const row of nextRows) row.deleteRevision = data.delete_revisions?.[id(row)];
+        const nextAlerts = data.expiry_alerts || {};
+        const dayChanged = /^\d{4}-\d{2}-\d{2}$/.test(data.clinic_today) && c.today !== data.clinic_today;
+        // A changed row or a page with more warnings than the clinic count invalidates it.
+        const previous = new Set(rows.map(id));
+        const alertsChanged = nextRows.some(row => data.batch_dates?.[id(row)]?.stock_changed
+            || (previous.has(id(row)) && JSON.stringify(expiryAlerts[id(row)]) !== JSON.stringify(nextAlerts[id(row)])));
+        const visible = Object.values(nextAlerts).map(alerts => Object.values(alerts));
+        const exceeds = (stat, a, b) => visible.filter(tags => tags.includes(a) || tags.includes(b)).length
+            > Number(document.querySelector('[data-stock-stat=' + stat + ']').textContent);
+        if (dayChanged || alertsChanged || exceeds('expired_items', 'expiredLabel', 'batchExpired')
+            || exceeds('batch_review_items', 'itemExpiryReview', 'batchReview')) {
+            if (dayChanged) c.today = data.clinic_today;
+            document.querySelectorAll('.stock-alert--rust [data-stock-stat]').forEach(el => el.textContent = '—');
+            document.querySelector('.stock-alert--rust').classList.remove('is-clear');
+            stats();
+        } else if (!$('stock-stats-error').hidden) {
+            stats();
+        }
+        batchDates=data.batch_dates||{};expiryAlerts=nextAlerts;rows=nextRows;stop();loaded=true;render();table.hidden=rows.length===0;empty.hidden=rows.length!==0;countText();setExport(rows.length>0);
+    } catch {
+        if (current !== version) return;
+        error.querySelector('p').textContent = L.stockLoadFailed + (loaded ? ' '+L.previousResults : '');
+        error.hidden = false;
+        if (document.activeElement === prev || document.activeElement === next) retry.focus();
+        $('stock-result-count').textContent = '';
+        $('stock-page-number').textContent = '—';
+    } finally {
+        clearTimeout(expiry);
+        if (current === version) {
+            stop();
+            loading.hidden = true;
+            $('stock-catalogue').removeAttribute('aria-busy');
+        }
+    }
+}
 async function stats() {
+    if (retired) return;
     if (statsPending) {
         statsAgain = true;
         return;
     }
     statsPending = true;
     $('stock-stats-error').hidden = true;
+    const controller = statsAbort = new AbortController();
+    const expiry = setTimeout(() => controller.abort(), 12000);
     try {
         const response = await fetch(c.statsUrl, {
-            signal: AbortSignal.timeout(12000),
-            credentials: 'same-origin',
-            headers: {'X-Requested-With':'XMLHttpRequest'}
+            signal: controller.signal, credentials: 'same-origin', cache: 'no-store',
+            headers: {...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest'}
         });
-        if ([401,403].includes(response.status) || response.redirected) {
-            statsAgain = false;
-            loaded = false;
-            rows = [];
-            tbody.replaceChildren();
-            table.hidden = true;
-            throw Error('access');
-        }
-        if (!response.ok) throw Error();
-        const data = JSON.parse((await response.text()).replace(/^\uFEFF/,''));
-        if (data.error) throw Error();
-        updateToken(data);
+        const data = await response.json().catch(() => null);
+        if (retired) return;
+        const reason = denied(response, data);
+        if (reason) return retire(reason);
         if (statsAgain) return;
+        if (controller.signal.aborted || !response.ok || !data || data.success === false || data.error) throw Error();
+        updateToken(data);
         document.querySelectorAll('[data-stock-stat]').forEach(el => {
             const value = Number(data[el.dataset.stockStat]);
             el.textContent = Number.isFinite(value) ? String(value) : '—';
@@ -117,9 +241,11 @@ async function stats() {
         document.querySelector('.stock-alert--amber').classList.toggle('is-clear', Number.isFinite(shortages) && shortages === 0);
         document.querySelector('.stock-alert--rust').classList.toggle('is-clear', Number(data.expired_items) === 0 && Number(data.batch_review_items) === 0);
     } catch {
+        if (retired || statsAgain) return;
         $('stock-stats-error').textContent = L.stockStatsFailed;
         $('stock-stats-error').hidden = false;
     } finally {
+        clearTimeout(expiry);
         statsPending = false;
         if (statsAgain) {
             statsAgain = false;
@@ -129,17 +255,84 @@ async function stats() {
 }
 function fact(label,value){const group=element('div');group.append(element('dt','',label),element('dd','',value||'—'));$('stock-item-facts').append(group);}
 function action(label,url,primary=false){const a=element('a','button '+(primary?'primary':'secondary'),label);a.href=url;return a;}
-function openItem(row,button){selected=row;opener=button;$('stock-item-title').textContent=row[1];$('stock-item-facts').replaceChildren();const q=quantity(row);[[L.recordId,'#'+id(row)],[L.category,c.categories[row[2]]||row[2]],[L.recordedStock,q.number+' '+q.unit],[L.unitPrice,money(row[4])],[L.supplier,row[5]||L.stockNoSupplier],[L.status,plain(row[7])]].forEach(([label,value])=>fact(label,value));const flags=$('stock-item-flags');flags.replaceChildren();if(q.zero)flags.append(tag(L.stockZero));
+function openItem(row,button){if(retired)return;selected=row;opener=button;$('stock-item-title').textContent=row[1];$('stock-item-facts').replaceChildren();const q=quantity(row);[[L.recordId,'#'+id(row)],[L.category,c.categories[row[2]]||row[2]],[L.recordedStock,q.number+' '+q.unit],[L.unitPrice,money(row[4])],[L.supplier,row[5]||L.stockNoSupplier],[L.status,plain(row[7])]].forEach(([label,value])=>fact(label,value));const flags=$('stock-item-flags');flags.replaceChildren();if(q.zero)flags.append(tag(L.stockZero));
 if (batchDates[id(row)]?.stock_changed) flags.append(expiryTag('batchStockChanged'));
 if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row[6]))) fact(L.itemExpiry, L.stockNoExpiry);
 for (const [label, value, alert] of expiryFacts(row)) {
     fact(label, date(value));
     if (alert) flags.append(expiryTag(alert));
 }
-const nav=$('stock-item-actions');nav.replaceChildren();if(c.can.view)nav.append(action(L.stockShowRecord,path(row),true));if(c.can.edit)nav.append(action(L.editRecord,path(row,'/edit')));if(c.can.delete){const button=element('button','button stock-destructive',L.delete);button.type='button';button.addEventListener('click',()=>{$('stock-delete-name').textContent=row[1];$('stock-delete-error').hidden=true;drawer.close();remove.showModal();});nav.append(button);}drawer.showModal();}
-drawer.addEventListener('close',()=>{if(!remove.open)opener?.focus();});remove.addEventListener('close',()=>opener?.focus());$('stock-delete-cancel').addEventListener('click',()=>remove.close());$('stock-delete-confirm').addEventListener('click',async event=>{if(!selected||!safe(selected))return;const button=event.currentTarget;button.disabled=true;const token=security();try{const response=await fetch(path(selected),{method:'DELETE',credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest',[token.header]:token.token}});const data=await response.json();updateToken(data);if(!response.ok||data.success!==true)throw Error();remove.close();load();stats();search.focus();}catch{$('stock-delete-error').textContent=L.deleteFailed;$('stock-delete-error').hidden=false;}finally{button.disabled=false;}});
-search.addEventListener('input',()=>{clearTimeout(timer);pending?.abort();version++;stop();timer=setTimeout(()=>{page=0;load();},300);});$('stock-search-form').addEventListener('submit',event=>{event.preventDefault();clearTimeout(timer);page=0;load();});sort.addEventListener('change',()=>{page=0;load();});size.addEventListener('change',()=>{page=0;load();});$('stock-prev').addEventListener('click',()=>{if(page>0){page--;load();}});$('stock-next').addEventListener('click',()=>{if((page+1)*Number(size.value)<filtered){page++;load();}});$('stock-retry').addEventListener('click',()=>{load();stats();});$('stock-clear').addEventListener('click',()=>{search.value='';page=0;load();search.focus();});
-document.querySelectorAll('[data-stock-export]').forEach(button=>button.addEventListener('click',()=>{if(!rows.length)return;if(button.dataset.stockExport==='print'){window.print();return;}try{const quote=value=>{let text=String(value??'');if(/^[=+@\-\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
+const nav=$('stock-item-actions');nav.replaceChildren();if(c.can.view)nav.append(action(L.stockShowRecord,path(row),true));if(c.can.edit)nav.append(action(L.editRecord,path(row,'/edit')));if(c.can.delete){const button=element('button','button stock-destructive',L.delete);button.type='button';button.addEventListener('click',()=>{$('stock-delete-confirm').disabled=false;$('stock-delete-name').textContent=row[1];$('stock-delete-error').hidden=true;drawer.close();remove.showModal();});nav.append(button);}drawer.showModal();}
+for (const dialog of [drawer, remove]) {
+    dialog.addEventListener('close', () => {
+        if (retired || remove.open || drawer.open) return;
+        if (window.StudioReturnFocus) window.StudioReturnFocus(dialog, opener, search);
+        else opener?.focus();
+    });
+}
+$('stock-delete-cancel').addEventListener('click',()=>remove.close());
+$('stock-delete-confirm').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    const row = selected;
+    if (retired || button.disabled || !row || !safe(row)) return;
+    button.disabled = true;
+    const token = security();
+    const error = $('stock-delete-error');
+    let message = L.deleteUnconfirmed;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+        const response = await fetch(path(row), {
+            method:'DELETE', credentials:'same-origin', redirect:'error', signal:controller.signal,
+            headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest', [token.header]:token.token, 'X-Record-Revision':row.deleteRevision || ''},
+        });
+        const data = await response.json().catch(() => null);
+        if (retired) return;
+        const reason = denied(response, data);
+        if (reason) return retire(reason);
+        if (!data) throw Error();
+        updateToken(data);
+        if (!response.ok || data.success !== true) {
+            if (data.success === false && typeof data.message === 'string') message = data.message;
+            throw Error();
+        }
+        const restoreFocus = selected === row && remove.open;
+        if (restoreFocus) remove.close();
+        load();
+        stats();
+        if (restoreFocus) search.focus();
+    } catch {
+        if (retired) return;
+        if (selected === row && remove.open) {
+            error.textContent = message;
+            error.hidden = false;
+        }
+        load();
+    } finally {
+        clearTimeout(timeout);
+    }
+});
+search.addEventListener('input', () => {
+    if (retired) return;
+    clearTimeout(timer);
+    pending?.abort();
+    version++;
+    stop();
+    lockResults();
+    timer = setTimeout(() => {page=0;load();}, 300);
+});
+$('stock-search-form').addEventListener('submit',event=>{event.preventDefault();page=0;load();});
+for (const input of [sort,size]) input.addEventListener('change',()=>{page=0;load();});
+prev.addEventListener('click',()=>{if(prev.getAttribute('aria-disabled')==='false'){page--;load();}});
+next.addEventListener('click',()=>{if(next.getAttribute('aria-disabled')==='false'){page++;load();}});
+retry.addEventListener('click', () => {
+    if (retired) return window.StudioCommand.review();
+    search.focus();
+    load();
+    stats();
+});
+$('stock-clear').addEventListener('click',()=>{search.value='';page=0;load();search.focus();});
+document.querySelectorAll('[data-stock-export]').forEach(button=>button.addEventListener('click',()=>{if(retired||button.disabled||!rows.length)return;if(button.dataset.stockExport==='print'){window.print();return;}try{const quote=value=>{let text=String(value??'');if(/^[=+@\-\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
 const data = [[L.recordId, headers[0], L.category, ...headers.slice(1,4), L.itemExpiry, L.batchExpiry, L.batchReviewDate, headers[5], L.expiryAlerts],
     ...rows.map(row => {
         const dates = batchDates[id(row)];
@@ -149,5 +342,8 @@ const data = [[L.recordId, headers[0], L.category, ...headers.slice(1,4), L.item
             row[6], dates?.batch_expiry, dates?.review_expiry, plain(row[7]), alerts];
     })];
 const csv='\uFEFF'+data.map(row=>row.map(quote).join(',')).join('\r\n'),url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='inventory-current-page.csv';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch{error.querySelector('p').textContent=L.exportFailed;error.hidden=false;}}));
-document.querySelectorAll('.stock-menu').forEach(menu=>{menu.addEventListener('keydown',event=>{if(menu.tagName==='DETAILS'&&event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});document.addEventListener('click',event=>{if(menu.tagName==='DETAILS'&&!menu.contains(event.target))menu.open=false;});});load();stats();
+document.querySelectorAll('.stock-menu').forEach(menu=>{menu.addEventListener('keydown',event=>{if(menu.tagName==='DETAILS'&&event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});document.addEventListener('click',event=>{if(menu.tagName==='DETAILS'&&!menu.contains(event.target))menu.open=false;});});
+if (!window.StudioHeaders?.['X-Studio-Context']) return retire(L.requestDenied);
+load();
+stats();
 })();

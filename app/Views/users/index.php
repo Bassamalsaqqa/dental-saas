@@ -24,14 +24,16 @@
 <?php if (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
 <a class="button secondary" href="<?= base_url('users/create?from=doctors') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
 <?php endif ?>
-<a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create')) ?>">
+<a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create', $staffDirectory ?? 'users')) ?>">
 <?= $studioIcon('plus') ?>
 <?= esc(lang('UserRole.createNewUser')) ?>
 </a>
 <?php endif; ?>
 </div>
 </header>
-<?php $managementErrors=is_array(session('errors'))?session('errors'):[];$managementValidation=session('validation');if($managementValidation instanceof \CodeIgniter\Validation\Validation)$managementErrors=array_merge($managementErrors,$managementValidation->getErrors());if(session('error')||!empty($error)||$managementErrors): ?>
+<?php $managementErrors=is_array(session('errors'))?session('errors'):[];$managementValidation=session('validation');if($managementValidation instanceof \CodeIgniter\Validation\Validation)$managementErrors=array_merge($managementErrors,$managementValidation->getErrors());
+$reopenStaffForm = old('source_modal') === 'studio_users_create' && $v4Can('users','create');
+if (!$reopenStaffForm && (session('error') || !empty($error) || $managementErrors)): ?>
 <section class="form-notice form-notice--error" role="alert">
 <h2>
 <?= esc(lang('Studio.checkFields')) ?>
@@ -80,7 +82,7 @@
 </div>
 <button class="button primary" type="submit"><?= esc(lang('Inventory.filter')) ?></button>
 </form>
-<div class="staff-grid-wrap"><table class="studio-grid staff-table" data-grid-widths="20,21,15,19,25"><thead><tr><?php foreach(['Studio.staffIdentity','Studio.contactDetails','UserRole.role','UserRole.membershipStatus','Studio.actions'] as $label): ?><th scope="col"><?= esc(lang($label)) ?></th><?php endforeach; ?></tr></thead><tbody class="staff-rows">
+<div class="staff-grid-wrap"><table data-stack-records class="studio-grid staff-table" data-grid-widths="20,21,15,19,25"><thead><tr><?php foreach(['Studio.staffIdentity','Studio.contactDetails','UserRole.role','UserRole.membershipStatus','Studio.actions'] as $label): ?><th scope="col"><?= esc(lang($label)) ?></th><?php endforeach; ?></tr></thead><tbody class="staff-rows">
 <?php foreach($users as $staff): ?>
 <?php $name=trim(($staff->first_name??'').' '.($staff->last_name??''))?:$staff->email;$active=($staff->membership_status??'active')==='active';$globallyDisabled=(int)($staff->active??0)!==1;$self=(int)$staff->id===$currentUserId; ?>
 <tr class="staff-row">
@@ -129,14 +131,16 @@
 <div class="workspace-action-menu"><?= view('components/studio_row_menu_trigger',['rowMenuLabel'=>lang('Studio.actions').': '.$name,'rowMenuId'=>'staff-menu-'.(int)$staff->id]) ?><nav id="<?= esc('staff-menu-'.(int)$staff->id,'attr') ?>" popover="auto" data-studio-menu-panel>
 <?php if ($v4Can('users','edit')): ?>
 
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$staff->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $active ? 0 : 1 ?>" data-confirm="<?= esc(lang('UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $globallyDisabled && $staff->email && !$active ? 'disabled' : '' ?>>
-<?= esc(lang('UserRole.'.($active?'deactivate':'activate'))) ?>
-</button>
+<?= view('users/partials/membership_action', [
+    'member' => $staff,
+    'change' => $active ? 'deactivate' : 'activate',
+    'blocked' => $globallyDisabled && $staff->email && !$active,
+    'withPrerequisite' => false,
+    'returnToRoster' => false,
+]) ?>
 <?php endif; ?>
 <?php if($v4Can('users','delete')): ?>
-<button type="button" class="button destructive" data-management-action data-url="<?= base_url('users/'.(int)$staff->id) ?>" data-method="DELETE" data-confirm="<?= esc(lang('UserRole.confirmRemoveClinicAccess'),'attr') ?>">
-<?= esc(lang('UserRole.removeClinicAccess')) ?>
-</button>
+<?= view('users/partials/membership_action', ['member' => $staff, 'change' => 'remove']) ?>
 <?php endif; ?>
 </nav></div>
 <?php endif ?>
@@ -144,7 +148,7 @@
 </tr>
 <?php endforeach; ?>
 </tbody></table></div>
-<?php if (!$users): ?><div class="staff-empty"><?= esc(lang('Studio.noMatchingRecords')) ?></div><?php endif ?>
+<?php if (!$users && empty($error)): ?><div class="staff-empty"><?= esc(lang('Studio.noMatchingRecords')) ?></div><?php endif ?>
 <?php $pageUrl = static fn($number) => base_url('users?'.http_build_query($filters + ['page'=>$number], '', '&', PHP_QUERY_RFC3986)); ?>
 <footer class="staff-pagination">
 <span><?= (int)($filtered ?? 0) ?> / <?= (int)$total_users ?> · <?= esc(lang('Studio.pageNumber', ['page'=>$page ?? 1])) ?></span>
@@ -155,7 +159,7 @@
 </footer>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
-<?php if($v4Can('users','create')): ?><?= view('components/studio_native_create_dialog',['studioIcon'=>$studioIcon,'createId'=>'users-create-dialog','createFormId'=>'users-create-form','createUserForm'=>true,'createTitle'=>lang('UserRole.createNewUser'),'createAction'=>base_url('users/store'),'createSource'=>'studio_users_create','createReturn'=>'users','createFields'=>'users/partials/studio_form','createData'=>['userEditing'=>false,'editedUser'=>null,'roles'=>$roles??[],'departments'=>$departments??[]],'createFullPage'=>base_url('users/create?return_to=users'),'createSubmit'=>lang('UserRole.createUser')]) ?><?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?><?php endif ?>
+<?php if($v4Can('users','create')): ?><?= view('components/studio_native_create_dialog',['studioIcon'=>$studioIcon,'tenantCreate'=>true,'createId'=>'users-create-dialog','createFormId'=>'users-create-form','createUserForm'=>true,'createTitle'=>lang('UserRole.createNewUser'),'createAction'=>base_url('users/store'),'createSource'=>'studio_users_create','createReturn'=>$staffDirectory ?? 'users','createFields'=>'users/partials/studio_form','createData'=>['userEditing'=>false,'editedUser'=>null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'departments'=>$departments??[]],'createFullPage'=>workflow_context_url('users/create', $staffDirectory ?? 'users'),'createSubmit'=>lang('UserRole.createUser')]) ?><?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?><?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer>

@@ -73,6 +73,34 @@ final class ClinicalWriteTransaction
         }
     }
 
+    public static function lockPrescriptionForDelete(BaseConnection $db, int $clinic, int $id): ?array
+    {
+        return self::reviewedRow($db, 'prescriptions', $clinic, $id);
+    }
+
+    public static function lockTreatmentForReview(BaseConnection $db, int $clinic, int $id): ?array
+    {
+        return self::reviewedRow($db, 'treatments', $clinic, $id);
+    }
+
+    /** The revision covers the full persisted record, including edits made within one second. */
+    private static function reviewedRow(BaseConnection $db, string $table, int $clinic, int $id): ?array
+    {
+        self::check($db);
+        if ($clinic < 1 || $id < 1) {
+            throw new \DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
+        $name = $db->escapeIdentifiers($db->prefixTable($table));
+        $query = $db->query(
+            "SELECT * FROM $name WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT",
+            [$clinic, $id]
+        );
+        if ($query === false) {
+            throw new RuntimeException('Clinical record lock failed.');
+        }
+        return $query->getRowArray();
+    }
+
     private static function lockLive(BaseConnection $db, string $table, int $clinic, int $id): void
     {
         $name = $db->escapeIdentifiers($db->prefixTable($table));

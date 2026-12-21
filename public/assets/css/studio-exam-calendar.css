@@ -1,4 +1,66 @@
-﻿/* Examination calendar shares the existing calendar control skin and semantic theme. */
-.exam-calendar-page{display:grid;gap:24px;min-width:0}.exam-calendar-heading{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:var(--ui-panel-space,24px);background:var(--color-surface);border-radius:16px}.exam-calendar-heading h1{font-size:var(--studio-font-34,34px);margin:0 0 10px}.exam-calendar-heading p{font-size:var(--studio-font-18,18px);color:var(--color-ink-muted);margin:0}.exam-calendar-heading nav{display:flex;gap:12px;flex-wrap:wrap}.exam-calendar-context{background:var(--color-surface-strong);padding:18px;border-radius:12px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}.exam-calendar-context p{font-size:var(--studio-font-16,16px);line-height:1.65;margin:0;max-width:65ch}.exam-calendar-legend{display:flex;gap:10px;flex-wrap:wrap}.exam-calendar-legend span{font-size:var(--studio-font-15,15px);font-weight:750;padding:7px 10px;border-radius:8px;background:var(--color-info-soft);color:var(--color-info)}.exam-calendar-legend [data-status=completed]{background:var(--color-success-soft);color:var(--color-success)}.exam-calendar-legend [data-status=pending]{background:var(--color-warning-soft);color:var(--color-warning)}.exam-calendar-legend [data-status=cancelled]{background:var(--color-danger-soft);color:var(--color-danger)}#exam-calendar-count{font-size:var(--studio-font-15,15px);color:var(--color-ink-muted);margin:0 0 16px}#exam-calendar-error{padding:18px;background:var(--color-warning-soft);color:var(--color-warning);border-radius:10px;margin-bottom:18px}#exam-calendar-error p{font-size:var(--studio-font-17,17px);line-height:1.65;margin:0 0 14px}.exam-calendar-page #calendar .fc-daygrid-day-frame{min-height:130px}.exam-calendar-page #calendar .fc-daygrid-event{white-space:normal;font-size:var(--studio-font-15,15px);padding:6px 8px;line-height:1.5}.exam-calendar-page #calendar .fc-list{border-color:var(--color-line)}.exam-calendar-page #calendar .fc-list-day-cushion{background:var(--color-surface-heading)}.exam-calendar-page #calendar .fc-list-event td{padding:14px 10px;font-size:var(--studio-font-17,17px)}.exam-calendar-page #calendar .fc-list-event:hover td{background:var(--color-surface-hover)}.exam-calendar-page #calendar .fc-list-empty{background:var(--color-surface-raised)}.exam-calendar-drawer{position:fixed;inset-block:0;inset-inline-start:auto;inset-inline-end:0;margin:0;width:min(560px,100%);max-width:100%;height:100dvh;max-height:100dvh;border:0;border-radius:0;background:var(--color-surface);color:var(--color-ink);padding:0;overflow:auto}.exam-calendar-drawer::backdrop{background:color-mix(in srgb,var(--color-frame-deep) 55%,transparent);backdrop-filter:blur(5px)}.exam-calendar-drawer header{background:var(--color-surface-heading);padding:var(--ui-panel-space,24px);display:flex;align-items:center;justify-content:space-between;gap:18px}.exam-calendar-drawer h2{font-size:var(--studio-font-25,25px);margin:0}.exam-calendar-drawer dl{display:grid;gap:24px;padding:var(--ui-panel-space,24px);margin:0}.exam-calendar-drawer dt{font-size:var(--studio-font-15,15px);font-weight:650;color:var(--color-ink-muted);margin-bottom:6px}.exam-calendar-drawer dd{font-size:var(--studio-font-19,19px);font-weight:700;margin:0;overflow-wrap:anywhere}.exam-calendar-drawer footer{display:flex;gap:12px;flex-wrap:wrap;padding:var(--ui-panel-space,24px);background:var(--color-surface-heading)}.exam-calendar-drawer :focus-visible{outline:3px solid var(--color-focus);outline-offset:3px}
-@media(max-width:900px){.exam-calendar-heading{align-items:flex-start;flex-direction:column}}
-@media(max-width:650px){.exam-calendar-heading{padding:18px}.exam-calendar-heading h1{font-size:var(--studio-font-28,28px)}.exam-calendar-heading nav{width:100%}.exam-calendar-heading nav>a{flex:1;justify-content:center;text-align:center}.exam-calendar-page #calendar .fc-header-toolbar{flex-direction:column;align-items:stretch}.exam-calendar-page #calendar .fc-toolbar-chunk{display:flex;justify-content:center;flex-wrap:wrap;gap:10px}.exam-calendar-drawer header,.exam-calendar-drawer dl,.exam-calendar-drawer footer{padding:18px}}
+/* Examination dates, record summaries and accessible note state. */
+.exam-calendar-page { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.exam-calendar-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 24px;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+}
+.exam-calendar-heading h1 { font-size: var(--studio-font-34, 34px); margin: 0; }
+.exam-calendar-heading p { font-size: var(--studio-font-17, 17px); color: var(--color-ink-muted); margin: 4px 0 0; }
+.exam-calendar-heading nav { display: flex; gap: 12px; flex-wrap: wrap; }
+#exam-calendar-count { font-size: var(--studio-font-16, 16px); color: var(--color-ink-muted); margin: 0 0 12px; }
+#exam-calendar-error { padding: 18px; background: var(--color-warning-soft); color: var(--color-warning); border-radius: 10px; margin-bottom: 16px; }
+#exam-calendar-error p { margin: 0 0 12px; }
+
+.exam-calendar-page #calendar .fc-daygrid-day-frame { min-height: 112px; }
+.exam-calendar-page #calendar .fc-daygrid-event { white-space: normal; padding: 7px; }
+.exam-calendar-page #calendar .fc-list-event-time,
+.exam-calendar-page #calendar .fc-list-event-graphic { display: none; }
+.exam-event { display: grid; gap: 4px; font-size: var(--studio-font-16, 16px); line-height: 1.45; overflow-wrap: anywhere; }
+.exam-event > bdi { font-weight: 750; }
+.exam-event > span { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: var(--studio-font-15, 15px); }
+.fc-list .exam-event { font-size: var(--studio-font-19, 19px); }
+.fc-list .exam-event > span { color: var(--color-ink-muted); font-size: var(--studio-font-16, 16px); }
+
+.exam-calendar-drawer {
+    position: fixed;
+    inset-block: 0;
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+    margin: 0;
+    padding: 0;
+    width: min(560px, 100%);
+    max-width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    background: var(--color-surface);
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+}
+.exam-calendar-drawer::backdrop { background: color-mix(in srgb, var(--color-frame-deep) 55%, transparent); backdrop-filter: blur(5px); }
+.exam-calendar-drawer :is(header, footer) { background: var(--color-surface-heading); padding: 16px 20px; display: flex; align-items: center; gap: 12px; }
+.exam-calendar-drawer header { justify-content: space-between; }
+.exam-calendar-drawer h2 { font-size: var(--studio-font-24, 24px); margin: 0; }
+.exam-calendar-drawer dl { padding: 8px 20px; margin: 0; }
+.exam-calendar-drawer dl > div { display: flex; justify-content: space-between; gap: 2px 16px; flex-wrap: wrap; align-items: baseline; padding-block: 12px; }
+.exam-calendar-drawer dl > div + div { border-block-start: 1px solid var(--color-surface-strong); }
+.exam-calendar-drawer dt { font-size: var(--studio-font-16, 16px); color: var(--color-ink-muted); }
+.exam-calendar-drawer dd { font-size: var(--studio-font-18, 18px); font-weight: 700; margin: 0; }
+.exam-calendar-drawer footer { flex-wrap: wrap; }
+.exam-calendar-drawer [hidden] { display: none; }
+.exam-calendar-drawer :focus-visible { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+@container (max-width: 42rem) {
+    .exam-calendar-page #calendar .fc-daygrid-day-frame { min-height: 84px; }
+}
+@media (max-width: 650px) {
+    .exam-calendar-heading h1 { font-size: var(--studio-font-28, 28px); }
+    .exam-calendar-heading nav { width: 100%; }
+    .exam-calendar-heading nav > a { flex: 1; text-align: center; }
+    .exam-calendar-page #calendar .fc-header-toolbar { align-items: stretch; }
+    .exam-calendar-page #calendar .fc-toolbar-chunk { justify-content: center; flex-wrap: wrap; gap: 8px; }
+}

@@ -79,6 +79,30 @@ final class ChartEvidence
         return $key + 10 + 2 * intdiv($key - 1, 8);
     }
 
+    /** Examination archives can be reopened without access to the full patient chart. */
+    public static function examinationFinding(array $row): array
+    {
+        $key = (int) $row['tooth_number'];
+        return [
+            'Examination.tooth' => $key . ' (FDI ' . self::secondary($key) . ')',
+            'UI.patientConditionType' => lang('UI.patientCondition' . str_replace(' ', '', ucwords(str_replace('_', ' ', $row['condition_type'])))),
+            'UI.patientConditionDescription' => $row['condition_description'] ?? null,
+        ];
+    }
+
+    /** Supplementary chart details require access to the patient file. */
+    public static function finding(array $row): array
+    {
+        $fields = self::examinationFinding($row) + [
+            'Studio.chartTreatmentNotes' => $row['treatment_notes'] ?? null,
+            'Studio.chartTreatmentStatus' => self::attention($row['treatment_status'] ?? null),
+        ];
+        if (!empty($row['treatment_date'])) {
+            $fields['Studio.chartRecordedDate'] = $row['treatment_date'];
+        }
+        return $fields;
+    }
+
     public static function preview(array $rows): string
     {
         if (!$rows || !self::valid($rows) || !class_exists(\DOMDocument::class)) {

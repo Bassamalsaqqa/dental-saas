@@ -751,13 +751,38 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $receipt($invoice, 'payment', 'cash', 50, ['payment_date'=>'2026-12-19']);
         $receipt($invoice, 'refund', 'cash', 20);
         $receipt($invoice, 'void', 'card', 25);
-        $receipt($invoice, 'adjustment', 'cash', 5);
+        // The older donor's enum would silently coerce an adjustment into an empty type.
+        $type = $db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
+        $supportsAdjustment = !str_starts_with($type, 'enum(') || str_contains($type, "'adjustment'");
+        if ($supportsAdjustment) {
+            $receipt($invoice, 'adjustment', 'cash', 5);
+        }
         $receipt($invoice, 'payment', 'card', 1, ['payment_date'=>'2026-12-16', 'liquidity_account'=>'safe_cash']);
         $receipt($invoice, 'payment', 'cash', 2, ['payment_date'=>'2026-12-15', 'currency'=>null]);
         self::assertNull($read->dailyInflow(1, '2026-12-16', true), 'Conflicting custody and payment method');
         self::assertNull($read->dailyInflow(1, '2026-12-15', true), 'Unknown receipt unit');
         $expense = $document('expense', 'expense', 30);
         $receipt($expense, 'payment', 'cash', 30);
+        // A missing received currency prevents a cash count. The booking setting still proves the report unit.
+        self::assertSame(['amount'=>2.0, 'currency'=>'ILS'], $read->dailyInflow(1, '2026-12-15'));
+        self::assertSame(0, $read->receiptOverview(1, '2026-12-15', '2026-12-18')['excluded_period']);
+        // This legacy receipt predates the known setting and has no booking audit.
+        $receipt($invoice, 'payment', 'card', 3, ['payment_date'=>'2026-11-30', 'created_at'=>'2026-11-30 09:00:00']);
+        $overview = $read->receiptOverview(1, '2026-11-30', '2026-12-18');
+        self::assertSame(1, $overview['excluded_period']);
+        self::assertSame(0, $read->receiptOverview(1, '2026-12-18', '2026-12-18')['excluded_period']);
+        $ledger = $read->ledger(1, '2026-12-18', '2026-12-18');
+        $writeOff = array_values(array_filter($ledger['rows'], static fn ($event) =>
+            $event['finance_id'] === $invoice && $event['event_type'] === 'adjustment'));
+        self::assertCount($supportsAdjustment ? 1 : 0, $writeOff);
+        if ($supportsAdjustment) {
+            self::assertNull($writeOff[0]['payment_method']);
+            self::assertNull($writeOff[0]['liquidity_account']);
+        }
+        $today = $read->dailyReceipts(1, '2026-12-18');
+        self::assertSame(['currency'=>'ILS', 'total'=>300.0, 'cash'=>100.0, 'methods'=>['card'=>200.0], 'count'=>2], $today);
+        self::assertSame($today['total'], $read->dailyInflow(1, '2026-12-18')['amount']);
+        self::assertSame($today['cash'], $read->dailyInflow(1, '2026-12-18', true)['amount']);
         $verify = static function (int $id, string $headline, string $amount) use ($db, $worker, $dispatch, $driver): void {
             $job = $db->table('whatsapp_staff_commands')->where('notification_id', $id)->get()->getRowArray();
             self::assertSame(['cash', '2026-12-18'], [$job['intent'], $job['target_date']]);
@@ -790,7 +815,34 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $pending = $prepare('cash today');
         $known = ['amount'=>104.25, 'currency'=>'ILS'];
         self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
+        // The reports, day answer and exported rows share the same verified clinic setting.
+        foreach (['not-a-currency', null] as $badCurrency) {
+            if ($badCurrency !== null) {
+                self::assertTrue($settings->where($unit)->update(['setting_value'=>$badCurrency]));
+            } else {
+                self::assertTrue($settings->where($unit)->update(['setting_key'=>'test_missing_unit']));
+            }
+            $missing = $read->receiptOverview(1, '2026-12-18', '2026-12-18');
+            self::assertSame('UNKNOWN', $missing['currency']);
+            self::assertNull($missing['amount']);
+            self::assertNull($read->dailyReceipts(1, '2026-12-18'));
+            self::assertNull($read->comparisonInflow(1, '2026-12-18', '2026-12-18'));
+            self::assertSame(0, $read->receiptKeys(1, '2026-12-18', '2026-12-18')->countAllResults());
+            if ($badCurrency === null) {
+                self::assertTrue($settings->where(['clinic_id'=>1, 'setting_key'=>'test_missing_unit'])->update(['setting_key'=>'currency']));
+            }
+        }
+        $missingAtReview = new App\Services\FinanceCashReadService($db, 1);
+        self::assertSame('UNKNOWN', $missingAtReview->receiptOverview(1, '2026-12-18', '2026-12-18')['currency']);
+        self::assertTrue($settings->where($unit)->update($setting));
+        self::assertSame(0, $missingAtReview->receiptKeys(1, '2026-12-18', '2026-12-18')->countAllResults());
+        self::assertNull($missingAtReview->comparisonInflow(1, '2026-12-18', '2026-12-18'));
+        $report = new App\Services\FinanceCashReadService($db, 1);
+        self::assertSame('ILS', $report->receiptOverview(1, '2026-12-18', '2026-12-18')['currency']);
         self::assertTrue($settings->where($unit)->update(['setting_value'=>'USD', 'updated_at'=>'2026-12-19 00:00:00']));
+        self::assertSame('USD', $read->receiptOverview(1, '2026-12-18', '2026-12-18')['currency']);
+        self::assertSame('ILS', $report->ledger(1, '2026-12-18', '2026-12-18')['reporting_currency']);
+        self::assertSame('ILS', $report->receiptOverview(1, '2026-12-18', '2026-12-18')['currency']);
         $event = $unconfirmed($pending, 'cash receipts are unconfirmed');
         self::assertTrue($settings->where($unit)->update($setting));
         self::assertSame($known, $read->dailyInflow(1, '2026-12-18', true));
@@ -1687,6 +1739,17 @@ final class OfflineDispatchSql extends CIUnitTestCase
         $beforeConflict = $snapshot();
         self::assertFalse($message($shared, 'Hello', ['user_id' => $address(18)['bsuid']]));
         self::assertSame($beforeConflict, $snapshot());
+        // The old patient's receipt is evidence of delivery, never permission to attach an
+        // account to whichever patient now owns the same destination.
+        self::assertSame($patient, (int) $read[0]['recipient_id']);
+        self::assertTrue((new ReflectionMethod($webhook, 'processStatusEvent'))->invoke($webhook, ['payload'=>[
+            'metadata'=>['phone_number_id'=>'offline-channel'],
+            'status'=>['id'=>$read[1][0]['provider_message_id'], 'status'=>'read',
+                'recipient_id'=>$address(21)['wa_number'], 'user_id'=>$address(21)['bsuid']],
+        ]]));
+        self::assertSame($beforeConflict, $snapshot());
+        self::assertSame($read, $ledger($receipts['read']));
+
         $unique = ['user_id' => $address(21)['bsuid'], 'parent_user_id' => $address(21)['parent_bsuid']];
         self::assertTrue($message($address(21)['wa_number'], 'STOP', $unique));
         $verified = $identities->findByPatient(1, $other);

@@ -59,12 +59,14 @@ class WhatsAppOptoutModel extends TenantAwareModel
         return $query->groupEnd()->first() !== null;
     }
 
-    public function getControlPlaneRecentOptouts(int $limit = 50): array
+    public function getControlPlaneRecentOptouts(int $limit = 50, ?int $clinic = null): array
     {
         $limit = max(1, min($limit, 200));
 
-        return $this->withoutTenantScope()
-            ->select('whatsapp_optouts.*, clinics.name AS clinic_name')
+        $query = $this->withoutTenantScope();
+        if ($clinic !== null) $query->where('whatsapp_optouts.clinic_id', $clinic);
+        return $query->select('whatsapp_optouts.clinic_id, whatsapp_optouts.created_at, whatsapp_optouts.wa_number,
+                whatsapp_optouts.bsuid, whatsapp_optouts.parent_bsuid, clinics.name AS clinic_name')
             ->join('clinics', 'clinics.id = whatsapp_optouts.clinic_id', 'left')
             ->orderBy('whatsapp_optouts.id', 'DESC')
             ->limit($limit)

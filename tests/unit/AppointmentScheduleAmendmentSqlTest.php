@@ -79,10 +79,14 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         }
     }
 
-    private function amendmentForm(int $id): array
+    private function amendmentForm(int $id, ?string $retry = null, ?string $notice = null): array
     {
-        $page = $this->withSession()->withHeaders([])->get("/appointment/$id/edit?correct_schedule=1");
+        $page = $this->withSession()->withHeaders([])->get("/appointment/$id/edit?correct_schedule=1" . ($retry ? "&retry=$retry" : ""));
         $page->assertStatus(200);
+        if ($notice) {
+            self::assertTrue($page->seeXPath('//section[@role="alert" and @autofocus]'));
+            self::assertStringContainsString(esc(lang($notice)), $page->getBody());
+        }
         $document = new \DOMDocument();
         $document->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NONET);
         $xpath = new \DOMXPath($document);
@@ -151,9 +155,10 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         $submit($change)->assertRedirectTo(base_url($path));
 
         $conflict = $submit($otherTab);
-        $conflict->assertRedirectTo(base_url("$path/edit?correct_schedule=1"));
-        $conflict->assertSessionHas('error', lang('DoctorSchedulingOutcome.amendmentConflict'));
-        $current = $this->amendmentForm($id);
+        $conflict->assertRedirect();
+        parse_str(parse_url($conflict->getRedirectUrl(), PHP_URL_QUERY), $query);
+        self::assertSame('1', $query['correct_schedule']);
+        $current = $this->amendmentForm($id, $query['retry'], 'AppointmentEdit.correctionChanged');
         self::assertNotSame($change['amendment_key'], $current['amendment_key']);
         self::assertSame('1', $current['amendment_revision']);
         self::assertSame($change['appointment_date'], $current['appointment_date']);
@@ -166,7 +171,12 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
             $details->assertSee(formatDate($schedule['appointment_date']) . ' · ' . formatTime($schedule['appointment_time']), 'bdi');
         }
         $missing = $submit(['amendment_reason' => ' ', 'appointment_time' => '12:30'] + $current);
-        $missing->assertSessionHas('error', lang('DoctorSchedulingOutcome.amendmentReasonRequired'));
+        $missing->assertRedirect();
+        parse_str(parse_url($missing->getRedirectUrl(), PHP_URL_QUERY), $query);
+        $retry = $this->amendmentForm($id, $query['retry'], 'DoctorSchedulingOutcome.amendmentReasonRequired');
+        self::assertSame($current['amendment_key'], $retry['amendment_key']);
+        self::assertSame($current['amendment_revision'], $retry['amendment_revision']);
+        self::assertSame('12:30', $retry['appointment_time']);
         self::assertSame($saved, $revisions());
         self::assertSame($before, $evidence());
         self::assertSame(1, $this->db->table('activity_logs')->where([

@@ -10,6 +10,7 @@ use App\Models\ControlPlaneAuditModel;
 use App\Models\IonAuthModel;
 use App\Services\ClinicAdminLifecycleService;
 use App\Services\ClinicMembershipService;
+use App\Services\MembershipReview;
 use App\Services\ControlPlaneAuditService;
 use App\Services\PermissionService;
 use CodeIgniter\Database\MySQLi\Connection;
@@ -151,9 +152,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->db->table('user_roles')->insert(['user_id' => $this->target, 'role_id' => $manager, 'assigned_by' => $this->actor, 'is_active' => 1]);
         $grantId = (int) $this->db->insertID();
         $service = $this->service();
-        $this->assertTrue($service->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor)['success']);
+        $this->assertTrue($service->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->assertTrue((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
-        $this->assertTrue($service->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor)['success']);
+        $this->assertTrue($service->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->staffRole))['success']);
         $this->assertFalse((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
         $this->assertSame($this->staffRole, (int) $this->membership($this->clinicB, $this->target)['role_id']);
         $this->assertSame(1, $this->db->table('user_roles')->where('id', $grantId)->where('is_active', 1)->countAllResults());
@@ -162,14 +163,14 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testClinicRemovalPreservesGlobalAccountAndOtherMembershipAndCannotReactivateDisabledIdentity(): void
     {
         $service = $this->service();
-        $this->assertTrue($service->removeMembership($this->clinicA, $this->target, $this->actor)['success']);
+        $this->assertTrue($service->removeMembership($this->clinicA, $this->target, $this->actor, $this->membershipRevision($this->clinicA, $this->target))['success']);
         $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
         $this->assertSame('active', $this->membership($this->clinicB, $this->target)['status']);
         $this->assertSame(1, (int) $this->db->table('users')->where('id', $this->target)->get()->getRowArray()['active']);
         $this->db->table('users')->where('id', $this->target)->update(['active' => 0]);
         $edit = $this->page('/users/'.$this->target.'/edit');
         self::assertSame(1, $edit->query('//button[@data-management-action and @data-method="POST" and @disabled]')->length);
-        $result = $service->updateStatus($this->clinicA, $this->target, 'active', $this->actor);
+        $result = $service->updateStatus($this->clinicA, $this->target, 'active', $this->actor, $this->membershipRevision($this->clinicA, $this->target));
         $this->assertFalse($result['success']);
         $this->assertSame('global_user_inactive', $result['code']);
         $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
@@ -179,11 +180,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         $before = $this->membership($this->clinicA, $this->target);
         session()->remove(['identity', 'user_id']);
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->login();
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->target)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->target, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         session()->set('active_clinic_id', $this->clinicB);
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->assertSame($before, $this->membership($this->clinicA, $this->target));
         $this->assertSame(0, $this->auditCount());
     }
@@ -192,14 +193,14 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         ApiRuntimeContext::setUserId($this->actor);
         ApiRuntimeContext::setClinicId($this->clinicA);
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->assertSame($this->staffRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
     }
 
     public function testNestedTransactionIsRejectedWithoutCommittingOrRollingBackCaller(): void
     {
         $this->db->transBegin();
-        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor);
+        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole));
         $this->assertFalse($result['success']);
         $this->assertSame('nested_transaction_rejected', $result['code']);
         $this->assertSame(1, $this->db->transDepth);
@@ -212,19 +213,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->target)->update(['role_id' => $manager]);
         $disabled = $this->user('disabled-manager', 0);
         $this->member($this->clinicA, $disabled, $manager);
-        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor);
+        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->staffRole));
         $this->assertFalse($result['success']);
         $this->assertSame('cannot_demote_last_admin', $result['code']);
         $before = $this->membership($this->clinicA, $this->target);
-        self::assertFalse($this->service()->removeMembership($this->clinicA, $this->target, $this->actor)['success']);
+        self::assertFalse($this->service()->removeMembership($this->clinicA, $this->target, $this->actor, $this->membershipRevision($this->clinicA, $this->target))['success']);
         self::assertSame($before, $this->membership($this->clinicA, $this->target));
         $this->db->table('users')->where('id', $disabled)->update(['active' => 1]);
         $this->db->table('settings')->insert(['clinic_id' => $this->clinicA, 'setting_key' => ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN,
             'setting_value' => (string) $this->target, 'setting_type' => 'number']);
-        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor);
+        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->staffRole));
         $this->assertFalse($result['success']);
         $this->assertSame('cannot_demote_designated_admin', $result['code']);
-        self::assertSame('cannot_deactivate_designated_admin', $this->service()->removeMembership($this->clinicA, $this->target, $this->actor)['code']);
+        self::assertSame('cannot_deactivate_designated_admin', $this->service()->removeMembership($this->clinicA, $this->target, $this->actor, $this->membershipRevision($this->clinicA, $this->target))['code']);
         self::assertSame($before, $this->membership($this->clinicA, $this->target));
         self::assertSame(0, $this->auditCount());
         $this->assertSame($manager, (int) $this->membership($this->clinicA, $this->target)['role_id']);
@@ -233,7 +234,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testGenuinePlatformTargetIsProtected(): void
     {
         $this->db->table('user_roles')->insert(['user_id' => $this->target, 'role_id' => $this->systemRole('super_admin'), 'assigned_by' => $this->actor, 'is_active' => 1]);
-        $result = $this->service()->updateStatus($this->clinicA, $this->target, 'inactive', $this->actor);
+        $result = $this->service()->updateStatus($this->clinicA, $this->target, 'inactive', $this->actor, $this->membershipRevision($this->clinicA, $this->target));
         $this->assertFalse($result['success']);
         $this->assertSame('cannot_mutate_platform_account', $result['code']);
         $this->assertSame('active', $this->membership($this->clinicA, $this->target)['status']);
@@ -246,7 +247,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertFalse($result['success']);
         $this->assertSame('plan_quota_exceeded', $result['code']);
         $this->assertNull($this->createdIdentity());
-        $this->assertTrue($this->service()->updateStatus($this->clinicA, $this->target, 'active', $this->actor)['success']);
+        $this->assertTrue($this->service()->updateStatus($this->clinicA, $this->target, 'active', $this->actor, $this->membershipRevision($this->clinicA, $this->target))['success']);
     }
 
     public function testAuditFailureRollsBackIdentityGroupMembershipAndAuditInsert(): void
@@ -313,6 +314,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             yield "$operation admin role disabled" => [$operation, true, 'admin_role'];
             if ($operation === 'replace') {
                 yield 'replacement demotion role disabled' => [$operation, true, 'staff_role'];
+                yield 'replacement waits for suspension' => [$operation, true, 'suspension'];
+                yield 'replacement after suspension rollback' => [$operation, false, 'suspension'];
             }
             yield "$operation commit" => [$operation, true];
             yield "$operation rollback" => [$operation, false];
@@ -387,9 +390,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 };
             }
         };
+        $waitingReview = $service->reviewAdministrator($clinic, $waiting);
+        $firstReview = $service->reviewAdministrator($clinic, $candidate);
         $first = new \Fiber(fn() => $replace
-            ? $service->replaceAdministrator($clinic, $candidate, $operator, 'keep_role', 'first', $this->target)
-            : $service->assignAdministrator($clinic, $candidate, $operator, 'first'));
+            ? $service->replaceAdministrator($clinic, $candidate, $operator, 'keep_role', 'first', $this->target, revision: $firstReview)
+            : $service->assignAdministrator($clinic, $candidate, $operator, 'first', revision: $firstReview));
         $roleId = match ($race) {
             'admin_role' => (int) $service->resolveAdminRole()['id'],
             'staff_role' => (int) $service->resolveStaffRole()['id'],
@@ -407,6 +412,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     'grant', 'revoke' => $this->db->table('user_roles')
                         ->where('user_id', $race === 'grant' ? $waiting : $second)->update(['is_active' => (int) ($race === 'grant')]),
                     'admin_role', 'staff_role' => $this->db->table('roles')->where('id', $roleId)->update(['is_active' => 0]),
+                    'suspension' => $this->db->table('clinics')->where('id', $clinic)->update(['status' => 'suspended']),
                     'seat_wait' => $this->db->query('SELECT id FROM plans WHERE id = ? FOR UPDATE', [$this->plan]),
                     'expiry_wait' => $this->db->query('SELECT id FROM user_roles WHERE user_id = ? FOR UPDATE', [$second]),
                     default => $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]),
@@ -422,7 +428,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $worker = proc_open([PHP_BINARY, ROOTPATH.'tests/regression/administrator/waiter.php'],
                 [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes, ROOTPATH);
             self::assertIsResource($worker);
-            fwrite($pipes[0], json_encode([$operation, $clinic, $waiting, $second, $this->target])."\n");
+            fwrite($pipes[0], json_encode([$operation, $clinic, $waiting, $second, $this->target, $waitingReview])."\n");
             fclose($pipes[0]);
             stream_set_timeout($pipes[1], 8);
             $waiter = (int) fgets($pipes[1]);
@@ -451,7 +457,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             } elseif ($assignmentWait) {
                 self::assertStringStartsWith('SELECT ur.id FROM user_roles ur', (string) $sql);
             } elseif (in_array($race, ['disabled', 'operator_disabled'], true)) {
-                self::assertStringStartsWith('SELECT id, active, email FROM users', (string) $sql);
+                self::assertStringStartsWith('SELECT id, active, email, username, first_name, last_name FROM users', (string) $sql);
             } else {
                 self::assertSame("SELECT id FROM clinics WHERE id = $clinic FOR UPDATE", $sql);
             }
@@ -478,6 +484,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'designation' => ['assign' => 'already_assigned', 'replace' => 'stale_state', 'restore' => 'target_mismatch'][$operation],
                 'disabled' => $operation === 'restore' ? 'account_disabled' : 'user_inactive',
                 'admin_role', 'staff_role' => 'system_error',
+                'suspension' => 'stale_state',
                 'grant' => 'superadmin_forbidden',
                 'expired', 'inactive' => null,
                 default => 'operator_forbidden',
@@ -564,7 +571,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 'rollback_false', 'rollback_throw', 'denial_false', 'denial_throw', 'commit_rollback_throw', 'commit_throw', 'unhealthy', 'clinic_missing'] as $fault) {
                 yield "$operation $fault" => [$operation, $fault];
             }
-            for ($lock = 1; $lock <= ['assign' => 7, 'replace' => 9, 'restore' => 10][$operation]; $lock++) {
+            for ($lock = 1; $lock <= ['assign' => 9, 'replace' => 11, 'restore' => 12][$operation]; $lock++) {
                 foreach (['false', 'throw'] as $failure) {
                     yield "$operation lock $lock $failure" => [$operation, "lock-$lock-$failure"];
                 }
@@ -582,13 +589,16 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->prepareRestoreMembership($candidate, 'inactive');
             $this->designateMember($candidate);
         } elseif ($operation === 'replace') {
-            self::assertTrue((new ClinicAdminLifecycleService())->assignAdministrator($this->clinicA, $candidate, $operator)['success']);
+            $setup = new ClinicAdminLifecycleService();
+            self::assertTrue($setup->assignAdministrator($this->clinicA, $candidate, $operator,
+                revision: $setup->reviewAdministrator($this->clinicA, $candidate))['success']);
             $candidate = $this->user('replacement');
             $this->member($this->clinicA, $candidate, $this->staffRole);
         } elseif ($denied) {
             $this->designateMember($candidate);
         }
         $before = $this->adminSnapshot($this->db, $operator);
+        $revision = (new ClinicAdminLifecycleService())->reviewAdministrator($this->clinicA, $candidate);
         $methods = ['transBegin', 'transCommit', 'transRollback'];
         $writer = $this->getMockBuilder(Connection::class)->setConstructorArgs([config('Database')->tests])
             ->onlyMethods([...$methods, 'query'])->getMock();
@@ -687,11 +697,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $queries = [];
             $expectedId = $denied ? $operator : $this->target;
             $result = match ($operation) {
-                'assign' => $service->assignAdministrator($this->clinicA, $candidate, $operator),
+                'assign' => $service->assignAdministrator($this->clinicA, $candidate, $operator, revision: $revision),
                 'replace' => $service->replaceAdministrator($this->clinicA, $candidate, $operator,
-                    'demote_to_staff', expectedCurrentAdminUserId: $expectedId),
+                    'demote_to_staff', expectedCurrentAdminUserId: $expectedId, revision: $revision),
                 'restore' => $service->restoreAdministrator($this->clinicA, $candidate, $operator,
-                    expectedDesignatedAdminUserId: $expectedId),
+                    expectedDesignatedAdminUserId: $expectedId, revision: $revision),
             };
             $uncertain = in_array($fault, ['commit', 'lost', 'commit_throw', 'commit_rollback_throw'], true);
             self::assertFalse($result['success']);
@@ -731,7 +741,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     ...($operation === 'replace' ? ['clinic_users'] : []),
                     ...($operation === 'restore' ? ['plans', 'clinic_subscriptions', 'clinic_users'] : []),
                     'roles', ...($operation === 'replace' ? ['roles'] : []),
-                    'user_roles', 'user_roles'];
+                    'roles', 'role_permissions', 'user_roles', 'user_roles'];
                 self::assertSame(array_slice($sequence, 0, $fault === 'clinic_missing' ? 1 : (int) explode('-', $fault)[1]), $locks);
                 self::assertSame($failedAt, count($queries));
             }
@@ -784,12 +794,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         $invitee = $this->user('existing-account');
         $before = $this->db->table('users')->where('id', $invitee)->get()->getRowArray();
-        $denied = $this->service()->addExistingUserMembership($this->clinicA, $invitee, $this->staffRole, $this->actor);
+        $denied = $this->service()->addExistingUserMembership($this->clinicA, $invitee, $this->staffRole, $this->actor, MembershipReview::absent($this->clinicA, $invitee), $this->roleReview($this->staffRole));
         $this->assertFalse($denied['success']);
         $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'), 'assigned_by' => $this->actor, 'is_active' => 1]);
         session()->set('global_mode', true);
         session()->remove('active_clinic_id');
-        $result = $this->service()->addExistingUserMembership($this->clinicA, $invitee, $this->staffRole, $this->actor);
+        $result = $this->service()->addExistingUserMembership($this->clinicA, $invitee, $this->staffRole, $this->actor, MembershipReview::absent($this->clinicA, $invitee), $this->roleReview($this->staffRole));
         $this->assertTrue($result['success'], json_encode($result));
         $this->assertSame($before, $this->db->table('users')->where('id', $invitee)->get()->getRowArray());
         $this->assertSame($this->staffRole, (int) $this->membership($this->clinicA, $invitee)['role_id']);
@@ -798,14 +808,14 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testValidatedWebImpersonationWorksButForgedFlagsDoNotAuthorizeMutation(): void
     {
         session()->set(['is_impersonating' => true, 'impersonated_clinic_id' => $this->clinicA]);
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'), 'assigned_by' => $this->actor, 'is_active' => 1]);
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->actor)->delete();
-        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor);
+        $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole));
         $this->assertTrue($result['success'], json_encode($result));
         $this->assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
         session()->set('impersonated_clinic_id', $this->clinicB);
-        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor)['success']);
+        $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->staffRole))['success']);
     }
 
     public function testMismatchedAuditConnectionIsRejectedBeforeAnyWrites(): void
@@ -835,14 +845,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $path = '/users/' . $this->actor;
         $before = $this->membership($this->clinicA, $this->actor);
         $service = $this->service();
-        self::assertSame('cannot_deactivate_self', $service->updateStatus($this->clinicA, $this->actor, 'inactive', $this->actor)['code']);
-        self::assertSame('cannot_deactivate_self', $service->removeMembership($this->clinicA, $this->actor, $this->actor)['code']);
-        self::assertTrue($service->updateStatus($this->clinicA, $this->actor, 'active', $this->actor)['success']);
+        self::assertSame('cannot_deactivate_self', $service->updateStatus($this->clinicA, $this->actor, 'inactive', $this->actor, $this->membershipRevision($this->clinicA, $this->actor))['code']);
+        self::assertSame('cannot_deactivate_self', $service->removeMembership($this->clinicA, $this->actor, $this->actor, $this->membershipRevision($this->clinicA, $this->actor))['code']);
+        self::assertTrue($service->updateStatus($this->clinicA, $this->actor, 'active', $this->actor, $this->membershipRevision($this->clinicA, $this->actor))['success']);
         $show = $this->withSession(session()->get())->get($path);
         $show->assertStatus(200);
         self::assertStringNotContainsString('id="staff-role-dialog"', $show->response()->getBody());
         $this->withSession(session()->get())->get($path . '/edit')->assertRedirectTo(site_url('profile'));
+        $revision = $this->page('/profile')->evaluate('string(//input[@name="record_revision"]/@value)');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
         $this->postWithCsrf('/profile/update', [
+            'record_revision'=>$revision,
             'first_name'=>'Updated', 'last_name'=>'Fixture', 'email'=>$this->prefix.'-actor@example.test', 'phone'=>'',
         ])->assertRedirectTo(site_url('profile'));
         self::assertSame('Updated', $this->db->table('users')->where('id',$this->actor)->get()->getRow('first_name'));
@@ -850,7 +863,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->staffRole])->assertStatus(422);
         $this->postWithCsrf($path . '/update', ['role'=>$this->staffRole]);
         self::assertSame($before, $this->membership($this->clinicA, $this->actor));
-        $this->postWithCsrf('/users/' . $this->target . '/update', ['role'=>$this->actorRole]);
+        $this->postWithCsrf('/users/' . $this->target . '/update', ['role'=>$this->actorRole,
+            'role_reviews'=>json_encode([$this->actorRole=>$this->roleReview($this->actorRole)]),
+            'record_revision'=>$this->membershipRevision($this->clinicA, $this->target)]);
         self::assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
         self::assertSame($this->staffRole, (int) $this->membership($this->clinicB, $this->target)['role_id']);
     }
@@ -889,7 +904,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $reset->assertStatus(403);
             $this->assertSame($before, $this->db->table('users')->where('id', $id)->get()->getRowArray());
         }
-        $this->postWithCsrf('/users/' . $this->target . '/update', ['role' => $this->actorRole])->assertStatus(302);
+        $this->postWithCsrf('/users/' . $this->target . '/update', ['role'=>$this->actorRole,
+            'role_reviews'=>json_encode([$this->actorRole=>$this->roleReview($this->actorRole)]),
+            'record_revision'=>$this->membershipRevision($this->clinicA, $this->target)])->assertStatus(302);
         $this->assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
         $this->assertSame($this->staffRole, (int) $this->membership($this->clinicB, $this->target)['role_id']);
     }
@@ -910,6 +927,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     public function testEmailLookupRequiresCreateAuthorityAndReturnsNoForeignProfile(): void
     {
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->target)->delete();
+        $invalid = $this->withSession(session()->get())->withHeaders(['Accept'=>'application/json'])
+            ->get('/users/check-email?email=sam%40clinic');
+        $invalid->assertStatus(422);
+        self::assertSame('invalid_email', json_decode((string) $invalid->getJSON(), true, flags: JSON_THROW_ON_ERROR)['error']['code']);
         $path = '/users/check-email?email=' . rawurlencode($this->prefix . '-target@example.test');
         $response = $this->withSession(session()->get())->withHeaders(['Accept' => 'application/json'])->get($path);
         $response->assertStatus(200);
@@ -1044,8 +1065,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         $permission = $this->db->table('permissions')->where('module', 'users')->where('action', 'edit')->get()->getRowArray();
         $this->db->table('role_permissions')->where('role_id', $this->actorRole)->where('permission_id', $permission['id'])->delete();
-        $this->assertFalse($this->service()->updateStatus($this->clinicA, $this->target, 'inactive', $this->actor)['success']);
-        $this->assertTrue($this->service()->removeMembership($this->clinicA, $this->target, $this->actor)['success']);
+        $this->assertFalse($this->service()->updateStatus($this->clinicA, $this->target, 'inactive', $this->actor, $this->membershipRevision($this->clinicA, $this->target))['success']);
+        $this->assertTrue($this->service()->removeMembership($this->clinicA, $this->target, $this->actor, $this->membershipRevision($this->clinicA, $this->target))['success']);
         $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
         $this->assertSame('active', $this->membership($this->clinicB, $this->target)['status']);
     }
@@ -1053,7 +1074,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     {
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->target)->update(['status' => 'inactive']);
         $this->db->table('roles')->where('id', $this->staffRole)->update(['is_active' => 0]);
-        $result = $this->service()->updateStatus($this->clinicA, $this->target, 'active', $this->actor);
+        $result = $this->service()->updateStatus($this->clinicA, $this->target, 'active', $this->actor, $this->membershipRevision($this->clinicA, $this->target));
         $this->assertFalse($result['success']);
         $this->assertSame('invalid_role', $result['code']);
         $this->assertSame('inactive', $this->membership($this->clinicA, $this->target)['status']);
@@ -1116,6 +1137,22 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($locale, $page->evaluate('string(/html/@lang)'));
         self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $page->evaluate('string(/html/@dir)'));
         return $page;
+    }
+
+    private function assertAdministratorResult($reply, string $path, string $locale, int $clinic, int $user,
+        string $key, bool $success = false): void
+    {
+        $reply->assertRedirect();
+        self::assertSame($path, parse_url($reply->getRedirectUrl(), PHP_URL_PATH));
+        $query = parse_url($reply->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        self::assertNull(session()->getFlashdata('success'));
+        self::assertNull(session()->getFlashdata('error'));
+        $outcome = \App\Services\PlatformAccountResult::take(ltrim($path, '/'), substr($query, 7), $user);
+        $expected = lang('Studio.platformClinic', [], $locale)." \u{2066}#$clinic\u{2069} · "
+            .lang('Studio.platformAccountId', [], $locale)." \u{2066}#$user\u{2069} · ".lang('UI.'.$key, [], $locale);
+        self::assertSame($expected, $outcome[$success ? 'success' : 'error']);
+        self::assertNull($outcome[$success ? 'error' : 'success']);
     }
 
     private function administratorPage(array $session, string $operation): \DOMXPath
@@ -1195,12 +1232,6 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
             'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
         $tenant = ['global_mode' => true, 'cp_ui_locale' => $locale] + $this->signedIn($this->actor, $clinic);
-        $message = function (string $type, string $code) use ($locale) {
-            $key = 'UI.clinicAdminCode_'.$code;
-            $expected = lang($key, [], $locale);
-            self::assertNotSame($key, $expected);
-            self::assertSame($expected, session()->getFlashdata($type));
-        };
         $manager = (int) $service->resolveAdminRole()['id'];
         $before = $snapshot();
         self::assertSame([4, 3], [$quota->countActiveByClinic($clinic), $this->service()->countActiveUsers($clinic, $reader)]);
@@ -1236,14 +1267,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $invalid['stale_state'] = ['expected_admin_id' => $replacement];
             }
             foreach ($invalid as $code => $change) {
-                $post($session, $change)->assertRedirect();
-                $message('error', $code);
+                $this->assertAdministratorResult($post($session, $change), $path, $locale, $clinic,
+                    $change['user_id'] ?? $candidate, $code === 'stale_state' ? 'adminReviewChanged' : 'clinicAdminCode_'.$code);
                 self::assertSame(0, $this->db->transDepth);
                 self::assertSame($baseline, $snapshot());
             }
-            $post($session)->assertRedirectTo(base_url($path));
             $code = $replace ? 'admin_replaced' : 'admin_assigned';
-            $message('success', $code);
+            $this->assertAdministratorResult($post($session), $path, $locale, $clinic, $candidate, 'clinicAdminCode_'.$code, true);
             self::assertSame(0, $this->db->transDepth);
             $after = $snapshot();
             self::assertSame([4, 3], [$quota->countActiveByClinic($clinic), $this->service()->countActiveUsers($clinic, $reader)]);
@@ -1267,11 +1297,132 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $reader->close();
     }
 
+    public static function staleAdministratorForms(): iterable
+    {
+        foreach (['en', 'ar'] as $locale) {
+            foreach (['profile', 'clinic'] as $surface) {
+                foreach (['assign', 'replace', 'previous', 'grants', 'identity', 'reversal', 'designation',
+                    'clinic-status', 'clinic-reversal', 'restore', 'removed', 'missing', 'repaired', 'omitted'] as $change) {
+                    yield "$locale $surface $change" => [$locale, $surface, $change];
+                }
+            }
+        }
+    }
+
+    #[DataProvider('staleAdministratorForms')]
+    public function testControlPlaneAdministratorHandoffRejectsStaleReview(string $locale, string $surface, string $change): void
+    {
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        $operator = $this->platformOperator();
+        $session = ['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>$locale];
+        $profile = $surface === 'profile';
+        $replace = in_array($change, ['replace', 'previous', 'grants', 'designation', 'clinic-status', 'clinic-reversal'], true);
+        $restore = in_array($change, ['restore', 'removed', 'missing', 'repaired'], true);
+        if ($replace) $this->designateMember($this->actor);
+        if ($restore) $this->designateMember($user);
+        if ($change === 'missing') $this->prepareRestoreMembership($user, 'missing');
+        if ($change === 'designation') {
+            $manager = $this->systemRole('practice_manager');
+            $this->db->table('clinic_users')->where(['clinic_id'=>$clinic, 'user_id'=>$this->actor])->update(['role_id'=>$manager]);
+            $alternate = $this->user('alternate');
+            $this->member($clinic, $alternate, $manager);
+        }
+        $path = $profile ? "/controlplane/users/$user" : "/controlplane/clinics/$clinic";
+        $operation = $restore ? 'restore' : ($profile ? 'designate' : ($replace ? 'replace' : 'assign'));
+        $route = "$path/admin/$operation";
+        $page = $this->adminSurface($session, $path);
+        $form = "//form[@action='".base_url($route)."']";
+        $values = $hidden = [];
+        if ($profile) {
+            $form .= "[.//input[@name='clinic_id' and @value='$clinic']]";
+            $hidden['clinic_id'] = (string) $clinic;
+            $values['reason'] = 'Reviewed action';
+        } elseif ($restore) {
+            $hidden['user_id'] = (string) $user;
+        } else {
+            $values['user_id'] = (string) $user;
+        }
+        if ($restore) {
+            $hidden['expected_designated_admin_id'] = (string) $user;
+        } elseif ($replace) {
+            $hidden['expected_admin_id'] = (string) $this->actor;
+            $values['previous_admin_action'] = 'demote_to_staff';
+            self::assertSame(0, $page->query("$form//input[@type='radio' and @checked]")->length);
+        } elseif ($profile) {
+            $hidden['expected_admin_id'] = '';
+        }
+        [, $fields] = $this->submission($page, $form, $route, $values, $hidden);
+        $row = fn(int $id) => $this->db->table('clinic_users')->where(['clinic_id'=>$clinic, 'user_id'=>$id]);
+        if ($change === 'omitted') {
+            unset($fields['candidate_reviews'], $fields['record_revision']);
+        } elseif ($change === 'clinic-status') {
+            // Status alone must invalidate the review, even without a new audit.
+            $this->db->table('clinics')->where('id', $clinic)->update(['status'=>'suspended']);
+        } elseif ($change === 'clinic-reversal') {
+            session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+            session()->set($session);
+            $service = new \App\Services\ControlPlaneSubscriptionService($this->db);
+            $review = fn() => $service->clinicStatusReview(
+                $this->db->table('clinics')->where('id', $clinic)->get()->getRowArray(),
+                $service->replacementReview($clinic)
+            );
+            self::assertTrue($service->suspendClinic($clinic, $operator, $review()['suspend'])['success']);
+            self::assertTrue($service->reactivateClinic($clinic, $operator, $review()['reactivate'])['success']);
+        } elseif ($change === 'designation') {
+            $original = $this->membership($clinic, $this->actor);
+            $setting = $this->db->table('settings')->where(['clinic_id'=>$clinic,
+                'setting_key'=>ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN])->get()->getRowArray();
+            $service = new ClinicAdminLifecycleService();
+            foreach ([[$this->actor, $alternate], [$alternate, $this->actor]] as [$previous, $next]) {
+                $transfer = $service->replaceAdministrator($clinic, $next, $operator, 'keep_role',
+                    expectedCurrentAdminUserId: $previous, revision: $service->reviewAdministrator($clinic, $next));
+                self::assertTrue($transfer['success'], json_encode($transfer));
+            }
+            $row($this->actor)->update(['updated_at'=>$original['updated_at']]);
+            $this->db->table('settings')->where('id', $setting['id'])->update(['updated_at'=>$setting['updated_at']]);
+            self::assertSame($original, $this->membership($clinic, $this->actor));
+            self::assertSame($this->actor, $service->getDesignatedAdminUserId($clinic));
+        } elseif ($change === 'removed') {
+            $this->prepareRestoreMembership($user, 'inactive');
+        } elseif ($change === 'missing') {
+            $this->member($clinic, $user, $this->staffRole);
+        } elseif ($change === 'repaired') {
+            $service = new ClinicAdminLifecycleService();
+            self::assertTrue($service->restoreAdministrator($clinic, $user, $operator,
+                expectedDesignatedAdminUserId: $user, revision: $fields['record_revision'])['success']);
+        } elseif ($change === 'previous') {
+            $row($this->actor)->update(['role_id'=>$this->staffRole]);
+        } elseif ($change === 'grants') {
+            $this->db->table('role_permissions')->where('role_id', $this->actorRole)->update(['granted'=>0]);
+        } elseif ($change === 'identity') {
+            $this->db->table('users')->where('id', $user)->update(['first_name'=>'Corrected']);
+        } elseif ($change === 'reversal') {
+            $original = $this->membership($clinic, $user);
+            foreach (['inactive', 'active'] as $status) {
+                $result = $this->service()->updateStatus($clinic, $user, $status, $operator, $this->membershipRevision($clinic, $user));
+                self::assertTrue($result['success'], json_encode($result));
+            }
+            // Make the row byte-for-byte identical, as in a same-second reversal.
+            $row($user)->update(['updated_at'=>$original['updated_at']]);
+            self::assertSame($original, $this->membership($clinic, $user));
+        } else {
+            $row($user)->update(['role_id'=>$this->actorRole]);
+        }
+        $before = $this->adminSnapshot($this->db, $operator);
+        $reply = $this->withSession($session)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$fields[csrf_token()]])
+            ->post($route, $fields);
+        $this->assertAdministratorResult($reply, $path, $locale, $clinic, $user, 'adminReviewChanged');
+        self::assertSame(0, $this->db->transDepth);
+        self::assertSame($before, $this->adminSnapshot($this->db, $operator));
+    }
+
     public static function outgoingCases(): iterable
     {
         foreach (['en', 'ar'] as $locale) {
             foreach (['clinic', 'profile'] as $caller) {
-                foreach (['active', 'inactive', 'missing', 'fallback', 'removed'] as $state) {
+                foreach (['active', 'inactive', 'missing', 'fallback', 'removed', 'roster'] as $state) {
                     foreach (['keep_role', 'demote_to_staff', 'deactivate_membership'] as $choice) {
                         yield "$locale $caller $state $choice" => [$locale, $caller, $state, $choice];
                     }
@@ -1289,8 +1440,16 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $session = ['identity' => $this->prefix.'-operator@example.test', 'user_id' => $operator,
             'last_check' => time(), 'global_mode' => true, 'cp_ui_locale' => $locale];
         $manager = $this->systemRole('practice_manager');
+        $roster = $state === 'roster';
+        $previousRole = $roster ? $this->systemRole('doctor') : $manager;
+        if ($roster) {
+            $this->users[] = $this->actor;
+            $this->db->table('users')->where('id', $this->actor)->update([
+                'active'=>0, 'email'=>null, 'username'=>null, 'password'=>null,
+            ]);
+        }
         $this->db->table('clinic_users')->where(['clinic_id' => $clinic, 'user_id' => $this->actor])
-            ->update(['role_id' => $manager, 'updated_at' => '2001-01-01 00:00:00']);
+            ->update(['role_id' => $previousRole, 'updated_at' => '2001-01-01 00:00:00']);
         if ($state !== 'fallback') {
             $this->designateMember($this->actor);
         }
@@ -1300,13 +1459,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $page = $this->adminSurface($session, $path);
         $form = "//form[@action='".base_url($route)."'][.//input[@name='expected_admin_id' and @value='$this->actor']]";
         $radios = "$form//input[@type='radio' and @name='previous_admin_action']";
-        self::assertSame($state === 'missing' ? 1 : 3, $page->query($radios)->length);
+        self::assertSame($state === 'missing' ? 1 : ($roster ? 2 : 3), $page->query($radios)->length);
+        if ($roster) {
+            self::assertSame(0, $page->query($radios."[@checked or @value='demote_to_staff']")->length);
+            self::assertStringContainsString(lang('UI.clinicAdminCode_roster_only_demotion', [], $locale),
+                $page->evaluate("string($form)"));
+        }
         if ($state === 'missing') {
             self::assertSame(lang('UI.clinicAdminKeepAbsent', [], $locale),
                 trim($page->evaluate("string($radios"."[@checked and @value='keep_role']/parent::label)")));
         }
         $hidden = ['expected_admin_id' => (string) $this->actor];
-        $values = ['previous_admin_action' => $state === 'missing' ? 'keep_role' : $choice];
+        $forbiddenDemotion = $roster && $choice === 'demote_to_staff';
+        $values = ['previous_admin_action' => $state === 'missing' || $forbiddenDemotion ? 'keep_role' : $choice];
         if ($profile) {
             $hidden['clinic_id'] = (string) $clinic;
             $values['reason'] = 'Profile handoff';
@@ -1321,16 +1486,23 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $reader = Database::connect('tests', false);
         try {
             $before = $this->adminSnapshot($reader, $operator);
-            $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
-                ->post($route, $fields)->assertRedirect();
+            $reply = $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
+                ->post($route, $fields);
             $after = $this->adminSnapshot($reader, $operator);
             self::assertSame($after, $this->adminSnapshot($this->db, $operator));
             $absent = in_array($state, ['missing', 'removed'], true);
-            if ($absent && $choice !== 'keep_role') {
-                self::assertSame(lang('UI.clinicAdminCode_previous_membership_missing', [], $locale), session()->getFlashdata('error'));
+            if ($forbiddenDemotion) {
+                $this->assertAdministratorResult($reply, $path, $locale, $clinic, $this->target, 'clinicAdminCode_roster_only_demotion');
                 self::assertSame($before, $after);
                 return;
             }
+            if ($state === 'removed' || ($absent && $choice !== 'keep_role')) {
+                $this->assertAdministratorResult($reply, $path, $locale, $clinic, $this->target,
+                    $choice === 'keep_role' ? 'adminReviewChanged' : 'clinicAdminCode_previous_membership_missing');
+                self::assertSame($before, $after);
+                return;
+            }
+            $this->assertAdministratorResult($reply, $path, $locale, $clinic, $this->target, 'clinicAdminCode_admin_replaced', true);
             $outcome = match ($choice) {
                 'keep_role' => $absent ? 'absent' : 'unchanged',
                 'demote_to_staff' => 'demoted_to_staff',
@@ -1349,19 +1521,82 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 foreach ($before['members'] as $index => $row) {
                     if ((int) $row['user_id'] === $this->actor && (int) $row['clinic_id'] === $clinic) {
                         $before['members'][$index]['status'] = 'inactive';
-                        $roles[$this->actor] = $manager;
+                        $roles[$this->actor] = $previousRole;
                     }
                 }
             }
             $this->assertAdministratorRows($before, $after, $this->target, $roles);
             $active = !$absent && $state !== 'inactive' && $choice !== 'deactivate_membership';
             self::assertSame(1 + (int) $active, (new ClinicUserModel($reader))->countActiveByClinic($clinic));
-            self::assertSame($active ? ($choice === 'keep_role' ? $manager : $staff) : null,
+            self::assertSame($active && !$roster ? ($choice === 'keep_role' ? $manager : $staff) : null,
                 (new PermissionService())->getTenantRoleId($this->actor, $clinic));
             session()->set($this->signedIn($this->target, $clinic));
             self::assertTrue((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
         } finally {
             $reader->close();
+        }
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testControlPlaneAdministratorHandoffMissingAccountRecovery(string $locale): void
+    {
+        $clinic = $this->clinicA;
+        $operator = $this->platformOperator();
+        $session = ['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>$locale];
+        $missing = 2147483647;
+        self::assertSame(0, $this->db->table('users')->where('id', $missing)->countAllResults());
+        $this->designateMember($missing);
+        $help = lang('UI.clinicAdminIssueUserMissing', [], $locale);
+        self::assertNotSame('UI.clinicAdminIssueUserMissing', $help);
+        $detail = $this->adminSurface($session, "/controlplane/clinics/$clinic");
+        self::assertStringContainsString($help, $detail->evaluate('string(//main)'));
+        self::assertSame(0, $detail->query("//button[starts-with(@data-dialog,'clinic-admin-')] | //form[contains(@action,'/admin/')]")->length);
+        $profile = $this->adminSurface($session, "/controlplane/users/$this->target");
+        $dialog = "//dialog[@id='membership-".$this->membership($clinic, $this->target)['id']."']";
+        self::assertStringContainsString($help, $profile->evaluate("string($dialog)"));
+        self::assertSame(0, $profile->query("$dialog//form[contains(@action,'/admin/')]")->length);
+        self::assertSame(1, $profile->query("//form[contains(@action,'/admin/designate')][.//input[@name='clinic_id' and @value='$this->clinicB']]")->length);
+
+        $service = new ClinicAdminLifecycleService();
+        $revision = $service->reviewAdministrator($clinic, $this->target);
+        $before = $this->adminSnapshot($this->db, $operator);
+        self::assertSame('already_assigned', $service->assignAdministrator($clinic, $this->target, $operator, revision: $revision)['code']);
+        self::assertSame('stale_state', $service->replaceAdministrator($clinic, $this->target, $operator, 'keep_role',
+            expectedCurrentAdminUserId: $missing, revision: $revision)['code']);
+        self::assertSame($before, $this->adminSnapshot($this->db, $operator));
+    }
+
+    public function testControlPlaneAdministratorHandoffManagerRoleEligibility(): void
+    {
+        $clinic = $this->clinicA;
+        $manager = $this->systemRole('practice_manager');
+        $service = new ClinicAdminLifecycleService();
+        $permission = new PermissionService();
+        // Keep changes to the shared role private to this connection.
+        self::assertTrue($this->db->transBegin());
+        try {
+            $this->db->table('clinic_users')->where('user_id', $this->target)->update(['role_id'=>$manager]);
+            foreach ([['is_active'=>0], ['is_active'=>1, 'clinic_id'=>$this->clinicB]] as $role) {
+                $this->db->table('roles')->where('id', $manager)->update($role);
+                self::assertNull($permission->getTenantRoleId($this->target, $clinic));
+                $directory = $service->getClinicAdministrators([$clinic, $this->clinicB]);
+                self::assertSame('none', $directory[$clinic]['designation_source']);
+                self::assertSame('none', $service->getClinicAdministrator($clinic)['designation_source']);
+                self::assertSame((bool) $role['is_active'], $directory[$this->clinicB]['is_healthy']);
+            }
+            $this->designateMember($this->target);
+            foreach ([['is_active'=>1, 'clinic_id'=>$this->clinicB], ['is_active'=>0, 'clinic_id'=>null]] as $role) {
+                $this->db->table('roles')->where('id', $manager)->update($role);
+                foreach ([$service->getClinicAdministrators([$clinic])[$clinic], $service->getClinicAdministrator($clinic)] as $info) {
+                    self::assertSame('designated', $info['designation_source']);
+                    self::assertSame(ClinicAdminLifecycleService::STATE_MISSING_AUTHORITY, $info['state']);
+                    self::assertFalse($info['is_healthy']);
+                    self::assertFalse($info['has_admin_authority']);
+                }
+            }
+        } finally {
+            $this->db->transRollback();
         }
     }
 
@@ -1400,8 +1635,6 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $values['previous_admin_action'] = 'keep_role';
             self::assertSame(3, $page->query("$form//input[@type='radio' and @name='previous_admin_action']")->length);
             self::assertStringContainsString($this->prefix.'-actor@example.test', $page->evaluate("string($form)"));
-        } else {
-            $hidden['previous_admin_action'] = 'demote_to_staff';
         }
         [$route, $fields] = $this->submission($page, $form, "$path/admin/designate", $values, $hidden);
         if ($scenario === 'disappeared') {
@@ -1420,17 +1653,17 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $reader = Database::connect('tests', false);
         try {
             $before = $this->adminSnapshot($reader, $operator);
-            $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
-                ->post($route, $fields)->assertRedirect();
+            $reply = $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
+                ->post($route, $fields);
             $after = $this->adminSnapshot($reader, $operator);
             if (in_array($scenario, ['disappeared', 'became-own', 'changed', 'assigned'], true)) {
-                $key = $scenario === 'assigned' ? 'clinicAdminErrorExpectedAdminRequired' : 'clinicAdminCode_stale_state';
-                self::assertSame(lang('UI.'.$key, [], $locale), session()->getFlashdata('error'));
+                $key = $scenario === 'assigned' ? 'clinicAdminErrorExpectedAdminRequired' : 'adminReviewChanged';
+                $this->assertAdministratorResult($reply, $path, $locale, $clinic, $this->target, $key);
                 self::assertSame($before, $after);
                 return;
             }
             $code = $replace ? 'admin_replaced' : 'admin_assigned';
-            self::assertSame(lang('UI.clinicAdminCode_'.$code, [], $locale), session()->getFlashdata('success'));
+            $this->assertAdministratorResult($reply, $path, $locale, $clinic, $this->target, 'clinicAdminCode_'.$code, true);
             $event = $this->assertAdminEvent($before, $after, $operator, 'clinic_'.$code,
                 "$path/admin/designate", 'POST');
             $this->assertAdminMetadata($event, $this->target, $values['reason']);
@@ -1569,6 +1802,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                     $current = $model->lockCurrentSubscription($this->clinicA);
                     self::assertSame($winner, (int) $current['id']);
                     self::assertSame($winner, (int) $model->getCurrentSubscription($this->clinicA)['id']);
+                    $grouped = $model->normalizedForClinics([$this->clinicB, $this->clinicA, $this->clinicB, 0]);
+                    self::assertCount(2, $grouped);
+                    self::assertSame([], $model->normalizedForClinics([]));
+                    foreach ([$this->clinicA, $this->clinicB] as $clinicId) {
+                        $one = $model->getNormalizedSubscription($clinicId);
+                        foreach (['id','plan_id','clinic_id','start_at','end_at','status'] as $key) {
+                            self::assertSame($one[$key], $grouped[$clinicId][$key], $key);
+                        }
+                    }
                     foreach ([-1 => 'NOT_STARTED', 0 => 'ACTIVE', 59 => 'ACTIVE', 60 => 'EXPIRED'] as $offset => $reason) {
                         self::assertSame(['is_valid' => $reason === 'ACTIVE', 'reason' => $reason],
                             $model::evaluateStanding($current, $start + $offset));
@@ -1648,7 +1890,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $before = $snapshot();
         self::assertSame([], $before['settings']);
         self::assertSame('no_designated_admin', $service->restoreAdministrator($clinic, $this->target, $operator,
-            expectedDesignatedAdminUserId: $this->target)['code']);
+            expectedDesignatedAdminUserId: $this->target, revision: $service->reviewAdministrator($clinic, $this->target))['code']);
         self::assertSame($before, $snapshot());
         $this->designateMember($this->target);
         $resolved = $service->getClinicAdministrator($clinic);
@@ -1699,18 +1941,18 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             'clinicAdminErrorTargetMismatch' => ['expected_designated_admin_id' => $this->actor],
             'clinicAdminCode_no_designated_admin' => ['clinic_id' => $this->clinicB],
         ] : [
-            'clinicAdminCode_stale_state' => ['expected_designated_admin_id' => $this->actor],
+            'adminReviewChanged' => ['expected_designated_admin_id' => $this->actor],
             'clinicAdminCode_target_mismatch' => ['user_id' => $this->actor],
         ];
         foreach ($errors as $key => $change) {
-            $post($session, $change)->assertRedirect();
-            self::assertSame(lang('UI.'.$key, [], $locale), session()->getFlashdata('error'));
+            $this->assertAdministratorResult($post($session, $change), $path, $locale, $change['clinic_id'] ?? $clinic,
+                $change['user_id'] ?? $this->target, $key);
             self::assertSame($baseline, $snapshot());
         }
         if ($blocked) {
             $deny = function (string $code) use ($service, $clinic, $operator, $post, $session, $snapshot, $baseline): void {
                 self::assertSame($code, $service->restoreAdministrator($clinic, $this->target, $operator,
-                    expectedDesignatedAdminUserId: $this->target)['code']);
+                    expectedDesignatedAdminUserId: $this->target, revision: $service->reviewAdministrator($clinic, $this->target))['code']);
                 session()->remove('error');
                 try {
                     $post($session);
@@ -1738,8 +1980,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         if ($state === 'missing' && $locale === 'ar') {
             $this->db->table('plans')->where('id', $this->plan)->update(['limits_json' => '{"users_max":-1}']);
         }
-        $post($session)->assertRedirectTo(base_url($path));
-        self::assertSame(lang('UI.clinicAdminCode_admin_restored', [], $locale), session()->getFlashdata('success'));
+        $this->assertAdministratorResult($post($session), $path, $locale, $clinic, $this->target,
+            'clinicAdminCode_admin_restored', true);
         self::assertSame(0, $this->db->transDepth);
         $after = $snapshot();
         $event = $this->assertAdminEvent($baseline, $after, $operator, 'clinic_admin_restored', $route, 'POST');
@@ -1834,7 +2076,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         // Render recovery after a durable repair removed the affected clinic's launcher.
         $service = new ClinicAdminLifecycleService();
         self::assertTrue($service->restoreAdministrator($this->clinicA, $this->target, $operator,
-            expectedDesignatedAdminUserId: $this->target)['success']);
+            expectedDesignatedAdminUserId: $this->target, revision: $service->reviewAdministrator($this->clinicA, $this->target))['success']);
         $language = service('language');
         $previous = $language->getLocale();
         try {
@@ -1884,9 +2126,9 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
         self::assertSame([(string) $disabled, (string) $disabled], [$fields['user_id'], $fields['expected_designated_admin_id']]);
         self::assertNotEmpty($fields[csrf_token()]);
-        $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
-            ->post("$path/admin/restore", $fields)->assertRedirect();
-        self::assertSame(lang('UI.clinicAdminCode_account_disabled', [], $locale), session()->getFlashdata('error'));
+        $reply = $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$fields[csrf_token()]])
+            ->post("$path/admin/restore", $fields);
+        $this->assertAdministratorResult($reply, $path, $locale, $clinic, $disabled, 'clinicAdminCode_account_disabled');
         self::assertSame(0, $this->db->transDepth);
         self::assertSame($baseline, $snapshot());
 
@@ -1897,10 +2139,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertAdminEvent($baseline, $after, $operator, 'surface_get', $profile, 'GET');
         $token = $page->evaluate("string(//input[@name='".csrf_token()."']/@value)");
         self::assertNotEmpty($token);
-        $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$token])
+        $reply = $this->withSession($session)->withHeaders(['Cookie' => config('Security')->cookieName.'='.$token])
             ->post("$profile/admin/restore", [csrf_token() => $token, 'clinic_id' => $clinic,
-                'expected_designated_admin_id' => $disabled])->assertRedirect();
-        self::assertSame(lang('UI.clinicAdminAccountDeactivatedHelp', [], $locale), session()->getFlashdata('error'));
+                'expected_designated_admin_id' => $disabled]);
+        $this->assertAdministratorResult($reply, $profile, $locale, $clinic, $disabled, 'clinicAdminAccountDeactivatedHelp');
         self::assertSame($after, $snapshot());
         $reader->close();
     }
@@ -1932,7 +2174,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
         $replace = $operation === 'replace';
         if ($replace) {
-            self::assertTrue($service->assignAdministrator($clinic, $this->target, $operator)['success']);
+            self::assertTrue($service->assignAdministrator($clinic, $this->target, $operator,
+                revision: $service->reviewAdministrator($clinic, $this->target))['success']);
         }
         $before = $this->adminSnapshot($reader, $operator);
         $audit = new class extends ControlPlaneAuditService {
@@ -1951,11 +2194,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $observed = [$strict, $this->db->transDepth, $this->adminSnapshot($this->db, $operator),
                 $this->adminSnapshot($reader, $operator)];
         };
+        $revision = $service->reviewAdministrator($clinic, $candidate);
         $service->useAudit($audit);
         $result = match ($operation) {
-            'restore' => $service->restoreAdministrator($clinic, $candidate, $operator, expectedDesignatedAdminUserId: $candidate),
-            'replace' => $service->replaceAdministrator($clinic, $candidate, $operator, 'demote_to_staff', expectedCurrentAdminUserId: $this->target),
-            'assign' => $service->assignAdministrator($clinic, $candidate, $operator),
+            'restore' => $service->restoreAdministrator($clinic, $candidate, $operator, expectedDesignatedAdminUserId: $candidate, revision: $revision),
+            'replace' => $service->replaceAdministrator($clinic, $candidate, $operator, 'demote_to_staff', expectedCurrentAdminUserId: $this->target, revision: $revision),
+            'assign' => $service->assignAdministrator($clinic, $candidate, $operator, revision: $revision),
         };
         self::assertFalse($result['success']);
         self::assertSame('system_error', $result['code']);
@@ -2111,19 +2355,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->withSession($local)->withHeaders([])->get('/api/v1/patients')->assertStatus(401);
         $this->login();
         $service = $this->service();
-        self::assertTrue($service->replaceRole($a, $this->target, $restricted, $this->actor)['success']);
+        self::assertTrue($service->replaceRole($a, $this->target, $restricted, $this->actor, $this->membershipRevision($a, $this->target), $this->roleReview($restricted))['success']);
         $checkBoth('forbidden');
-        self::assertTrue($service->replaceRole($a, $this->target, $this->staffRole, $this->actor)['success']);
+        self::assertTrue($service->replaceRole($a, $this->target, $this->staffRole, $this->actor, $this->membershipRevision($a, $this->target), $this->roleReview($this->staffRole))['success']);
         $checkBoth();
         $this->db->table('roles')->where('id', $this->staffRole)->update(['is_doctor'=>1]);
         self::assertFalse($service->manageDoctor($a, $this->target, $this->actor, 'disable', [])['success']);
-        self::assertTrue($service->updateStatus($a, $this->target, 'inactive', $this->actor)['success']);
+        self::assertTrue($service->updateStatus($a, $this->target, 'inactive', $this->actor, $this->membershipRevision($a, $this->target))['success']);
         $checkBoth('tenant_context_forbidden');
         $this->login();
-        self::assertTrue($service->updateStatus($a, $this->target, 'active', $this->actor)['success']);
+        self::assertTrue($service->updateStatus($a, $this->target, 'active', $this->actor, $this->membershipRevision($a, $this->target))['success']);
         $checkBoth();
         $this->login();
-        self::assertTrue($service->removeMembership($a, $this->target, $this->actor)['success']);
+        self::assertTrue($service->removeMembership($a, $this->target, $this->actor, $this->membershipRevision($a, $this->target))['success']);
         $checkBoth('tenant_context_forbidden');
         self::assertSame($foreign, $this->membership($b, $this->target));
     }
@@ -2176,12 +2420,249 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->withBody($body);
         $reply = $this->withSession(session()->get())->withHeaders([
             'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token, 'X-Requested-With'=>'XMLHttpRequest',
+            'X-Record-Revision'=>$button->getAttribute('data-record-revision'),
         ])->call($button->getAttribute('data-method'), parse_url($button->getAttribute('data-url'), PHP_URL_PATH));
         $this->withBody('');
         $reply->assertStatus($allowed ? 200 : 422);
         $body = json_decode($reply->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame($allowed, $body['success']);
         return $body;
+    }
+
+    private function platformAccountForm(string $path, string $operation, string $password = 'New-synthetic-password-86'): array
+    {
+        $page = $this->adminSurface(session()->get(), $path);
+        $route = "$path/$operation";
+        $selector = "//form[@action='".base_url($route)."']";
+        $review = $page->evaluate("string($selector/input[@name='account_review']/@value)");
+        self::assertMatchesRegularExpression('/^[a-f0-9]{48}$/D', $review);
+        $hidden = ['account_review'=>$review];
+        $values = [];
+        if ($operation === 'toggle-status') {
+            $hidden['expected_active'] = (string) $this->db->table('users')->where('id', $this->target)->get()->getRow('active');
+        } else {
+            $values['password'] = $password;
+            self::assertSame(0, $page->query("$selector//input[@type='password' and @value]")->length);
+            if ($operation === 'reset-admin-password') {
+                $hidden += ['expected_admin_id'=>(string) $this->target, 'expected_email'=>$this->prefix.'-target@example.test'];
+            }
+        }
+        return $this->submission($page, $selector, $route, $values, $hidden);
+    }
+
+    private function platformAccountRedirect(array $form): string
+    {
+        $reply = $this->submit(...$form);
+        $reply->assertStatus(302);
+        self::assertNull(session()->getFlashdata('success'));
+        self::assertNull(session()->getFlashdata('error'));
+        self::assertSame(dirname($form[0]), parse_url($reply->getRedirectUrl(), PHP_URL_PATH));
+        $query = parse_url($reply->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        return '?'.$query;
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testPlatformAccountReviewAcrossTabs(string $locale): void
+    {
+        $operator = $this->platformOperator();
+        $this->designateMember($this->target);
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        session()->set(['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>$locale]);
+        $user = "/controlplane/users/$this->target";
+        $clinic = "/controlplane/clinics/$this->clinicA";
+        $account = fn(int $id) => $this->db->table('users')->where('id', $id)->get()->getRowArray();
+        $stale = function (array $form, string $key = 'PlatformAccount.review') use ($operator, $locale): void {
+            $before = $this->adminSnapshot($this->db, $operator);
+            $query = $this->platformAccountRedirect($form);
+            self::assertSame($before, $this->adminSnapshot($this->db, $operator));
+            $page = $this->adminSurface($_SESSION, dirname($form[0]).$query);
+            self::assertSame(lang($key, [], $locale), trim($page->evaluate('string(//main//*[@role="alert" and @autofocus])')));
+        };
+        $reset = $this->platformAccountForm($user, 'reset-password');
+        $toggle = $this->platformAccountForm($user, 'toggle-status');
+        $admin = $this->platformAccountForm($clinic, 'reset-admin-password');
+        $this->db->table('users')->where('id', $this->target)->update(['last_name'=>'Changed']);
+        $stale($reset);
+        $stale($toggle);
+        $stale($admin, 'PlatformAccount.administrator');
+
+        $admin = $this->platformAccountForm($clinic, 'reset-admin-password');
+        $toggle = $this->platformAccountForm($user, 'toggle-status');
+        $fresh = $this->platformAccountForm($user, 'reset-password');
+        $query = $this->platformAccountRedirect($fresh);
+        self::assertTrue(password_verify($fresh[1]['password'], $account($this->target)['password']));
+        $notice = lang('Studio.pcPasswordDone', [$account($this->target)['email']], $locale);
+        $status = 'string(//main//*[@role="status"]/p)';
+        $other = $this->adminSurface($_SESSION, "/controlplane/users/$this->actor".$query);
+        self::assertStringNotContainsString($notice, $other->evaluate('string(//main)'));
+        self::assertSame($notice, trim($this->adminSurface($_SESSION, $user.$query)->evaluate($status)));
+        self::assertStringNotContainsString($notice, $this->adminSurface($_SESSION, $user.$query)->evaluate('string(//main)'));
+        $stale($fresh);
+        $stale($admin, 'PlatformAccount.administrator');
+        $stale($toggle);
+
+        $old = $this->platformAccountForm($user, 'toggle-status');
+        foreach ([0, 1] as $active) {
+            $this->submit(...$this->platformAccountForm($user, 'toggle-status'))->assertStatus(302);
+            self::assertSame($active, (int) $account($this->target)['active']);
+        }
+        $stale($old);
+        $admin = $this->platformAccountForm($clinic, 'reset-admin-password', 'Next-synthetic-password-88');
+        $query = $this->platformAccountRedirect($admin);
+        self::assertTrue(password_verify($admin[1]['password'], $account($this->target)['password']));
+        $other = $this->adminSurface($_SESSION, "/controlplane/clinics/$this->clinicB".$query);
+        self::assertStringNotContainsString($notice, $other->evaluate('string(//main)'));
+        self::assertSame($notice, trim($this->adminSurface($_SESSION, $clinic.$query)->evaluate($status)));
+        $old = $this->platformAccountForm($clinic, 'reset-admin-password');
+        $this->db->table('settings')->where(['clinic_id'=>$this->clinicA,
+            'setting_key'=>ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN])->update(['setting_value'=>(string) $this->actor]);
+        $stale($old, 'PlatformAccount.administrator');
+        $events = $this->db->table('control_plane_audits')->where('actor_user_id', $operator)
+            ->whereIn('event_type', ['user_password_reset','admin_password_reset','user_status_toggle'])
+            ->orderBy('id')->get()->getResultArray();
+        self::assertSame(['user_password_reset','user_status_toggle','user_status_toggle','admin_password_reset'],
+            array_column($events, 'event_type'));
+        foreach ([$fresh, $admin] as [, $fields]) {
+            self::assertStringNotContainsString($fields['password'], serialize([$events, $_SESSION]));
+            self::assertStringNotContainsString($fields['account_review'], serialize($events));
+        }
+    }
+
+    private function platformAccountRow(string $search): array
+    {
+        $token = csrf_hash();
+        $reply = $this->withSession()->withHeaders([
+            'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token,
+            'X-Requested-With'=>'XMLHttpRequest',
+        ])->post('/controlplane/users', [csrf_token()=>$token, 'q'=>$search]);
+        $reply->assertStatus(200);
+        $rows = json_decode($reply->response()->getBody(), true, flags: JSON_THROW_ON_ERROR)['data'];
+        self::assertCount(1, $rows);
+        self::assertArrayNotHasKey('password', $rows[0]);
+        return $rows[0];
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testPlatformAccountWithoutLogin(string $locale): void
+    {
+        $operator = $this->platformOperator();
+        $doctor = $this->user('roster', 0);
+        $this->users[] = $doctor; // The account will have no email for the usual fixture lookup.
+        $this->member($this->clinicA, $doctor, $this->systemRole('doctor'));
+        $this->designateMember($doctor);
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        session()->set(['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>$locale]);
+        $account = fn() => $this->db->table('users')->where('id', $doctor)->get()->getRowArray();
+        $actions = new \App\Services\PlatformAccountActions(new \App\Libraries\IonAuth(), new ControlPlaneAuditService());
+        $old = $actions->profile($account());
+        $admin = $actions->administrator($this->clinicA, (new ClinicAdminLifecycleService())->getClinicAdministrator($this->clinicA));
+        self::assertNotEmpty($admin);
+        $this->db->table('users')->where('id', $doctor)->update([
+            'first_name'=>$this->prefix.'-roster', 'username'=>null, 'email'=>null, 'password'=>null,
+        ]);
+        $before = $account();
+        $row = $this->platformAccountRow($this->prefix.'-roster');
+        self::assertFalse($row['has_login']);
+        self::assertSame('', $row['account_review']);
+        $page = $this->adminSurface($_SESSION, "/controlplane/users/$doctor");
+        self::assertSame(0, $page->query('//*[@name="account_review" or @data-dialog="passwordResetModal" or @id="passwordResetModal"]')->length);
+        self::assertStringContainsString(lang('DoctorScheduleSettings.noLogin', [], $locale), $page->evaluate('string(//main)'));
+        $page = $this->adminSurface($_SESSION, "/controlplane/clinics/$this->clinicA");
+        self::assertSame(0, $page->query('//*[@name="account_review" or @data-dialog="clinic-admin-password" or @id="clinic-admin-password"]')->length);
+        foreach ([[$old['toggle'], null, 0], [$old['password'], 'No-change-42', 0], [$admin, 'No-change-42', $this->clinicA]] as [$review, $password, $clinic]) {
+            try {
+                $actions->apply($doctor, $review, $password, '0', $clinic, $before['email']);
+                self::fail('A roster-only identity accepted an account action.');
+            } catch (\App\Libraries\RecordChanged) {
+                self::assertSame($before, $account());
+            }
+        }
+        self::assertSame(0, $this->db->table('users_groups')->where('user_id', $doctor)->countAllResults());
+        self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($this->clinicA, $doctor));
+        $this->login();
+        $password = bin2hex(random_bytes(12));
+        self::assertTrue($this->service()->manageDoctor($this->clinicA, $doctor, $this->actor, 'grant', [
+            'email'=>$this->prefix.'-roster@example.test', 'password'=>$password, 'password_confirm'=>$password,
+        ])['success']);
+        self::assertTrue(password_verify($password, $account()['password']));
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testPlatformAccountProspectiveAuthority(string $locale): void
+    {
+        $operator = $this->platformOperator();
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        session()->set(['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>$locale]);
+        $user = "/controlplane/users/$this->target";
+        $this->db->table('users')->where('id', $this->target)->update(['active'=>0, 'username'=>null]);
+        $this->db->table('user_roles')->insert(['user_id'=>$this->target, 'role_id'=>$this->systemRole('super_admin'),
+            'assigned_by'=>$operator, 'is_active'=>1]);
+        $grant = (int) $this->db->insertID();
+        $scoped = $this->customRole('scoped', $this->clinicA);
+        $this->db->table('roles')->where('id', $scoped)->update(['slug'=>'super_admin']);
+        $permissions = new PermissionService();
+        $effect = 'string(//form[.//input[@name="expected_active"]]/@data-account-effect)';
+        $notice = lang('PlatformAccount.restoreAccess', [], $locale);
+        $global = $this->systemRole('super_admin');
+        foreach ([[$scoped, 1, null, false], [$global, 0, null, false], [$global, 1, '2001-01-01 00:00:00', false],
+            [$global, 1, null, true]] as [$role, $active, $expiry, $restores]) {
+            $this->db->table('user_roles')->where('id', $grant)->update(['role_id'=>$role, 'is_active'=>$active, 'expires_at'=>$expiry]);
+            $row = $this->platformAccountRow($this->prefix.'-target@');
+            self::assertNotEmpty($row['account_review']);
+            self::assertFalse($row['platform_access']);
+            self::assertNotSame('Super Admin', $row['role']);
+            self::assertSame($restores, $row['restores_platform_access']);
+            self::assertFalse($permissions->isSuperAdmin($this->target));
+            $page = $this->adminSurface($_SESSION, $user);
+            self::assertSame($restores, str_contains($page->evaluate($effect), $notice));
+            self::assertSame(1, $page->query('//button[@data-dialog="passwordResetModal"]')->length);
+        }
+        $this->platformAccountRedirect($this->platformAccountForm($user, 'toggle-status'));
+        self::assertTrue($permissions->isSuperAdmin($this->target));
+        $row = $this->platformAccountRow($this->prefix.'-target@');
+        self::assertTrue($row['platform_access']);
+        self::assertFalse($row['restores_platform_access']);
+        self::assertSame('Super Admin', $row['role']);
+        self::assertStringContainsString(lang('PlatformAccount.disableAccess', [], $locale),
+            $this->adminSurface($_SESSION, $user)->evaluate($effect));
+    }
+
+    public function testPlatformDirectoryAccountReview(): void
+    {
+        $operator = $this->platformOperator();
+        session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+        session()->set(['identity'=>$this->prefix.'-operator@example.test', 'user_id'=>$operator,
+            'last_check'=>time(), 'global_mode'=>true, 'cp_ui_locale'=>'en']);
+        $post = function (string $path, array $fields) {
+            $token = csrf_hash();
+            return $this->withSession(session()->get())->withHeaders([
+                'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token,
+                'X-Requested-With'=>'XMLHttpRequest',
+            ])->post($path, [csrf_token()=>$token] + $fields);
+        };
+        $directory = function () {
+            $row = $this->platformAccountRow($this->prefix.'-target@');
+            self::assertMatchesRegularExpression('/^[a-f0-9]{48}$/D', $row['account_review']);
+            return ['expected_active'=>'1', 'account_review'=>$row['account_review']];
+        };
+        $route = "/controlplane/users/$this->target/toggle-status";
+        $old = $directory();
+        $this->db->table('users')->where('id', $this->target)->update(['first_name'=>'Changed']);
+        $post($route, $old)->assertStatus(409);
+        $post($route, ['expected_active'=>'1'])->assertStatus(409);
+        $post($route, ['expected_active'=>'0'] + $directory())->assertStatus(409);
+        $response = $post($route, $directory());
+        $response->assertStatus(200);
+        $result = json_decode($response->response()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertTrue($result['success']);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $result['result']);
+        $page = $this->adminSurface($_SESSION, dirname($route).'?result='.$result['result']);
+        self::assertSame(lang('Studio.platformAccountDisabled'), trim($page->evaluate('string(//main//*[@role="status"]/p)')));
+        self::assertSame(0, (int) $this->db->table('users')->where('id', $this->target)->get()->getRow('active'));
     }
 
     public function testPlatformStatusAuditFailure(): void
@@ -2201,19 +2682,22 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 return false;
             }
         };
-        $controller = new \App\Controllers\ControlPlane\Users();
-        (new \ReflectionProperty($controller, 'auditService'))->setValue($controller, $audit);
+        $actions = new \App\Services\PlatformAccountActions(new \App\Libraries\IonAuth(), $audit);
         $reader = Database::connect('tests', false);
         try {
             $snapshot = fn() => [
                 $reader->table('users')->where('id', $this->target)->get()->getRowArray(),
-                $reader->table('control_plane_audits')->where('route', "/controlplane/users/$this->target/toggle-status")->get()->getResultArray(),
+                $reader->table('control_plane_audits')->whereIn('route', ["/controlplane/users/$this->target/toggle-status",
+                    "/controlplane/users/$this->target/reset-password"])->get()->getResultArray(),
             ];
             $before = $snapshot();
             self::assertSame(1, (int) $before[0]['active']);
-            $method = new \ReflectionMethod($controller, 'changeLoginStatus');
-            self::assertFalse($method->invoke($controller, $this->target, 0, 'deactivated'));
+            $reviews = $actions->profile($before[0]);
+            self::assertNull($actions->apply($this->target, $reviews['toggle'], expectedActive: '1'));
             self::assertSame(['user_status_toggle', true, 1, 0, true], $audit->observed);
+            self::assertSame($before, $snapshot());
+            self::assertNull($actions->apply($this->target, $reviews['password'], 'Rollback-synthetic-password-89'));
+            self::assertSame(['user_password_reset', true, 1, 1, true], $audit->observed);
             self::assertSame(0, $audit->getAuditModel()->db->transDepth);
             self::assertSame($before, $snapshot());
         } finally {
@@ -2350,7 +2834,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame([['doctor_disable', true, true]], $failedAudit->events);
         self::assertSame($initialExpiry, $expiry());
         self::assertSame($before, $state());
-        self::assertFalse($service->removeMembership($clinic, $id, $this->actor)['success']);
+        self::assertFalse($service->removeMembership($clinic, $id, $this->actor, $this->membershipRevision($clinic, $id))['success']);
         self::assertSame([['doctor_disable', true, true], ['clinic_member_status_update', true, false]], $failedAudit->events);
         self::assertSame($initialExpiry, $expiry());
         self::assertSame($before, $state());
@@ -2389,7 +2873,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"users_max":2}']);
             self::assertSame(lang('UserRole.membershipQuotaExceeded', [], $locale), $this->membershipAction($id, 'POST', false)['message']);
             $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"users_max":3}']);
-            self::assertFalse($service->updateStatus($clinic, $id, 'active', $this->actor)['success']);
+            self::assertFalse($service->updateStatus($clinic, $id, 'active', $this->actor, $this->membershipRevision($clinic, $id))['success']);
             self::assertSame(['clinic_member_status_update', true, true], end($failedAudit->events));
             self::assertSame($departed, $state());
             self::assertSame('active', $this->membershipAction($id, 'POST', true, $suspendedDeparture === 'DELETE')['new_status']);
@@ -2412,16 +2896,19 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             foreach ([1, 0] as $active) {
                 session()->set($global);
                 session()->remove(['active_clinic_id', 'active_clinic_role_id', 'active_clinic_membership_id']);
+                $actions = new \App\Services\PlatformAccountActions(new \App\Libraries\IonAuth(), new ControlPlaneAuditService());
+                $review = $actions->profile($this->db->table('users')->where('id', $id)->get()->getRowArray());
                 $token = csrf_hash();
                 $this->withSession(session()->get())->withHeaders([
                     'Cookie'=>config('Security')->cookieName.'='.$token, 'X-CSRF-TOKEN'=>$token,
-                ])->post('/controlplane/users/'.$id.'/toggle-status', [csrf_token()=>$token])->assertStatus(302);
+                ])->post('/controlplane/users/'.$id.'/toggle-status', [csrf_token()=>$token, 'expected_active'=>(string) (1-$active),
+                    'account_review'=>$review['toggle']])->assertStatus(302);
                 self::assertSame($active, (int) $account()['active']);
             }
             session()->remove('global_mode');
             session()->set($tenant);
             self::assertFalse($this->service()->disabledHere($clinic, $id));
-            self::assertSame('global_user_inactive', $this->service()->updateStatus($clinic, $id, 'active', $this->actor)['code']);
+            self::assertSame('global_user_inactive', $this->service()->updateStatus($clinic, $id, 'active', $this->actor, $this->membershipRevision($clinic, $id))['code']);
             foreach ([$profile, $path.'/edit'] as $url) {
                 $page = $this->page($url);
                 self::assertSame(1, $page->query('//button[@disabled and @aria-describedby="login-prerequisite"]')->length);
@@ -2529,7 +3016,27 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $data[$name] = $values[$name];
             }
         }
+        if ($admin) {
+            if (isset($values['user_id'])) {
+                $reviews = json_decode($data['candidate_reviews'], true, flags: JSON_THROW_ON_ERROR);
+                self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $reviews[$values['user_id']]);
+                $hidden['candidate_reviews'] = $data['candidate_reviews'];
+            } else {
+                self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $data['record_revision']);
+                $hidden['record_revision'] = $data['record_revision'];
+            }
+        }
         $token = csrf_token();
+        if (preg_match('~^/users/[0-9]+/(?:update|inline-update-role)$~D', $path)) {
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $data['record_revision']);
+            $hidden['record_revision'] = $data['record_revision'];
+        }
+        if ($path === '/users/store' || preg_match('~^/users/[0-9]+/(?:update|inline-update-role)$~D', $path)) {
+            $selected = (int) ($values['role'] ?? $values['role_id'] ?? $hidden['role']);
+            self::assertSame($this->roleReview($selected), MembershipReview::selected($data['role_reviews'], $selected));
+            $hidden['role_reviews'] = $data['role_reviews'];
+        }
+        $hidden = \Tests\Support\StudioFormInputs::fill($path, $hidden);
         self::assertEqualsCanonicalizing([$token, ...array_keys($values), ...array_keys($hidden)], array_keys($data));
         self::assertNotEmpty($data[$token]);
         foreach ($values + $hidden as $name => $value) {
@@ -2633,8 +3140,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             [$update, $data] = $fields($form);
             $data['role'] = (string) $invalid; // Deliberate server-side validation probe.
             session()->set('_ci_previous_url', site_url($path . '/edit'));
-            $this->submit($update, $data)->assertRedirectTo(site_url($path . '/edit'));
-            $form = $this->roleEditForm($path, $locale, $excluded, $role);
+            $rejected = $this->submit($update, $data);
+            $rejected->assertRedirect();
+            self::assertSame($path.'/edit', parse_url($rejected->getRedirectUrl(), PHP_URL_PATH));
+            $query = parse_url($rejected->getRedirectUrl(), PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^retry=[0-9a-f]{32}$/D', $query);
+            $form = $this->roleEditForm($path, $locale, $excluded, $role, '?'.$query);
             self::assertSame(1, $form->query('//select[@name="role" and @aria-invalid="true" and @aria-describedby="role-error"]')->length);
             $error = trim($form->evaluate('string(//*[@id="role-error"])'));
             self::assertNotSame('', $error);
@@ -2688,10 +3199,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertFalse((new PermissionService())->hasPermission($this->target, 'users', 'edit'));
     }
 
-    private function roleEditForm(string $path, string $locale, array $excluded, int $role): \DOMXPath
+    private function roleEditForm(string $path, string $locale, array $excluded, int $role, string $query = ''): \DOMXPath
     {
-        // Carry redirect flash data as well as ordinary session values.
-        $response = $this->withSession()->withHeaders([])->get($path . '/edit');
+        // Keep the opaque recovery token and the corresponding session tempdata together.
+        $response = $this->withSession()->withHeaders([])->get($path . '/edit'.$query);
         $response->assertStatus(200);
         $html = $response->response()->getBody();
         self::assertStringContainsString(lang('Studio.sharedAccountReadOnly', [], $locale), html_entity_decode($html));
@@ -2710,9 +3221,204 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         return $xpath;
     }
 
+    public function testRoleEditPreservesDecisionIdsAndDatesAcrossDescriptionAndGrantChanges(): void
+    {
+        $model = new \App\Models\RoleModel($this->db);
+        $role = $this->customRole('permissions', $this->clinicA);
+        $permissions = $this->db->table('permissions')->where('module', 'users')
+            ->whereIn('action', ['view', 'create', 'edit', 'delete'])->get()->getResultArray();
+        $ids = array_map('intval', array_column($permissions, 'id', 'action'));
+        self::assertCount(4, $ids);
+        foreach (['view'=>1, 'create'=>1, 'edit'=>0, 'delete'=>0] as $action => $grant) {
+            $this->db->table('role_permissions')->insert([
+                'role_id'=>$role, 'permission_id'=>$ids[$action], 'granted'=>$grant, 'created_at'=>'2020-01-02 03:04:05',
+            ]);
+        }
+        $rows = fn() => array_column($this->db->table('role_permissions')->where('role_id', $role)
+            ->orderBy('permission_id')->get()->getResultArray(), null, 'permission_id');
+        $save = fn(string $note, array $grants) => $model->updateWithPermissions(
+            $role, ['description'=>$note], $grants, $model->find($role), $this->roleReview($role)
+        );
+        $before = $rows();
+        self::assertTrue($save('Description only', [$ids['create'], $ids['view']]));
+        self::assertSame($before, $rows());
+        self::assertTrue($save('Remove one', [$ids['view']]));
+        unset($before[$ids['create']]);
+        self::assertSame($before, $rows());
+        self::assertTrue($save('Retain current grants', []));
+        self::assertSame($before, $rows());
+
+        self::assertTrue($save('Grant two', [$ids['view'], $ids['edit'], $ids['create']]));
+        $after = $rows();
+        self::assertCount(4, $after);
+        foreach (['view', 'delete'] as $unchanged) {
+            self::assertSame($before[$ids[$unchanged]], $after[$ids[$unchanged]]);
+        }
+        self::assertSame($before[$ids['edit']]['id'], $after[$ids['edit']]['id']);
+        self::assertSame(1, (int) $after[$ids['edit']]['granted']);
+        self::assertSame(1, (int) $after[$ids['create']]['granted']);
+        self::assertSame('Grant two', $model->find($role)['description']);
+    }
+
+    public function testProtectedGlobalRoleRenameCannotClaimClinicIdentitiesOrBlockLegacyEdits(): void
+    {
+        $model = new \App\Models\RoleModel($this->db);
+        $system = $this->customRole('system', null);
+        $this->db->table('roles')->where('id', $system)->update(['is_system'=>1]);
+        $local = $this->customRole('local', $this->clinicB);
+        $identity = fn(int $id) => array_intersect_key($model->find($id), ['name'=>true, 'slug'=>true]);
+        $taken = ['name'=>'roleNameTaken', 'slug'=>'roleIdentifierTaken'];
+        $clinicIdentity = $identity($local);
+        $systemIdentity = $identity($system);
+        self::assertSame($taken, $model->identityErrors($clinicIdentity, null, $system));
+        self::assertSame($taken, $model->identityErrors($systemIdentity, $this->clinicB, $local));
+        self::assertSame([], $model->identityErrors($clinicIdentity, $this->clinicA, null));
+        self::assertSame([], $model->identityErrors($clinicIdentity, null, $this->staffRole));
+        foreach ($clinicIdentity as $field => $value) {
+            self::assertFalse($model->updateWithPermissions($system, [$field=>$value], [],
+                $model->find($system), $this->roleReview($system)));
+            self::assertSame($systemIdentity, $identity($system));
+        }
+
+        // The pre-migration schema already permits matching slugs across scopes.
+        self::assertTrue($model->updateWithPermissions($this->staffRole, ['slug'=>$clinicIdentity['slug']], [],
+            $model->find($this->staffRole), $this->roleReview($this->staffRole)));
+        $this->db->table('roles')->where('id', $local)->update(['slug'=>$systemIdentity['slug']]);
+        foreach ([$local, $system] as $id) {
+            self::assertTrue($model->updateWithPermissions($id, $identity($id) + ['description'=>'Legacy edit'], [],
+                $model->find($id), $this->roleReview($id)));
+            self::assertSame('Legacy edit', $model->find($id)['description']);
+        }
+        self::assertSame($taken, $model->identityErrors($systemIdentity, $this->clinicA, null));
+    }
+
+    public function testRoleOffersRejectChangedGrantsAcrossTenantFormsAndAliases(): void
+    {
+        $this->grantUserView();
+        $path = '/users/'.$this->target;
+        $role = $this->customRole('offer', $this->clinicA);
+        $permission = $this->db->table('permissions')->where(['module'=>'users','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$role, 'permission_id'=>$permission, 'granted'=>0]);
+        $form = $this->page($path.'/edit');
+        [$update, $fields] = $this->submission($form, '//form[.//select[@name="role"]]', $path.'/update', ['role'=>(string) $role]);
+        $original = $this->membership($this->clinicA, $this->target);
+        $identity = ['role_revision'=>$this->roleReview($role)] + $this->newIdentity();
+        $this->db->table('role_permissions')->where('role_id', $role)->update(['granted'=>1]);
+        $audit = $this->auditCount();
+        $rejected = $this->submit($update, $fields);
+        $rejected->assertRedirect();
+        $retry = $this->page($path.'/edit?'.parse_url($rejected->getRedirectUrl(), PHP_URL_QUERY));
+        self::assertStringContainsString(lang('UserRole.membershipChanged'), $retry->document->textContent);
+        self::assertSame((string) $this->staffRole, $retry->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
+        foreach ([$fields['role_reviews'], '', 'bad', [], json_encode([$role=>$this->roleReview($this->staffRole)])] as $reviews) {
+            foreach ([$path.'/inline-update-role', '/users/assign-role'] as $alias) {
+                $this->postWithCsrf($alias, [
+                    'user_id'=>$this->target, 'role_id'=>$role, 'role_reviews'=>$reviews,
+                    'record_revision'=>$fields['record_revision'],
+                ])->assertStatus(409);
+            }
+        }
+        $created = $this->service()->createMemberWithIdentity($this->clinicA, $identity, $role, $this->actor);
+        self::assertSame('membership_changed', $created['code']);
+        self::assertNull($this->createdIdentity());
+        self::assertSame($audit, $this->auditCount());
+        self::assertSame($original, $this->membership($this->clinicA, $this->target));
+
+        // An unrelated option changing must not invalidate the selected role.
+        $this->db->table('roles')->where('id', $role)->update(['description'=>'Changed']);
+        $this->postWithCsrf('/users/assign-role', [
+            'user_id'=>$this->target, 'role_id'=>$this->actorRole, 'role_reviews'=>$fields['role_reviews'],
+            'record_revision'=>$fields['record_revision'],
+        ])->assertStatus(200);
+        self::assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
+    }
+
+    public function testReactivationChecksTheStoredRoleEvenWhenOnlyItsGrantsChanged(): void
+    {
+        $service = $this->service();
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        self::assertTrue($service->removeMembership($clinic, $user, $this->actor, $this->membershipRevision($clinic, $user))['success']);
+        $review = $this->membershipRevision($clinic, $user);
+        $audit = $this->auditCount();
+        $permission = $this->db->table('permissions')->where(['module'=>'users','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->staffRole, 'permission_id'=>$permission, 'granted'=>1]);
+        self::assertSame('membership_changed', $service->updateStatus($clinic, $user, 'active', $this->actor, $review)['code']);
+        self::assertSame('inactive', $this->membership($clinic, $user)['status']);
+        self::assertSame($audit, $this->auditCount());
+        $fresh = $this->membershipRevision($clinic, $user);
+        self::assertTrue($service->updateStatus($clinic, $user, 'active', $this->actor, $fresh)['success']);
+        self::assertSame('membership_unchanged', $service->updateStatus($clinic, $user, 'active', $this->actor, $fresh)['code']);
+    }
+
+    public function testOldMembershipFormsCannotRestorePriorAccessOrActOnAnotherClinic(): void
+    {
+        $this->grantUserView();
+        $this->login();
+        $path = '/users/'.$this->target;
+        $role = $this->customRole('revised', $this->clinicA);
+        $review = $this->page($path.'/edit');
+        [$update, $old] = $this->submission($review, '//form[.//select[@name="role"]]',
+            $path.'/update', ['role'=>(string) $this->actorRole]);
+        $button = $review->query('//button[@data-management-action and @data-method="POST"]')->item(0);
+        self::assertSame($old['record_revision'], $button->getAttribute('data-record-revision'));
+        $detail = $this->page($path.'?tab=profile');
+        self::assertSame($old['record_revision'], $detail->evaluate('string(//form[@data-staff-role]//input[@name="record_revision"]/@value)'));
+
+        $this->postWithCsrf($update, ['role'=>(string) $role, 'record_revision'=>$old['record_revision'], 'role_reviews'=>$old['role_reviews']])->assertStatus(302);
+        $locked = $this->membership($this->clinicA, $this->target);
+        self::assertSame($role, (int) $locked['role_id']);
+        $count = $this->auditCount();
+        $failure = $this->postWithCsrf($update, ['role'=>$old['role'], 'record_revision'=>$old['record_revision'], 'role_reviews'=>$old['role_reviews']]);
+        $failure->assertRedirect();
+        $again = $this->page($path.'/edit?'.parse_url($failure->getRedirectUrl(), PHP_URL_QUERY));
+        self::assertSame((string) $role, $again->evaluate('string(//select[@name="role"]/option[@selected]/@value)'));
+        self::assertStringContainsString(lang('UserRole.membershipChanged'), $again->document->textContent);
+        self::assertNotSame($old['record_revision'], $again->evaluate('string(//input[@name="record_revision"]/@value)'));
+
+        $foreign = $this->membershipRevision($this->clinicB, $this->target);
+        foreach ([$foreign, $old['record_revision'], '', 'broken'] as $token) {
+            foreach ([$path.'/inline-update-role', '/users/assign-role', '/users/remove-role'] as $route) {
+                $result = $this->postWithCsrf($route, [
+                    'user_id'=>$this->target, 'role_id'=>$this->actorRole, 'record_revision'=>$token, 'role_reviews'=>$old['role_reviews'],
+                ]);
+                $result->assertStatus(409);
+                $result->assertJSONFragment(['success'=>false, 'requires_review'=>true], true);
+            }
+        }
+        $hash = csrf_hash();
+        $this->withSession()->withHeaders([
+            'Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash,
+            'X-Requested-With'=>'XMLHttpRequest', 'X-Record-Revision'=>$button->getAttribute('data-record-revision'),
+        ])->withBody('{"status":0}')->post($path.'/toggle-status')->assertStatus(409);
+        $this->withBody('');
+        self::assertSame($locked, $this->membership($this->clinicA, $this->target));
+        self::assertSame($foreign, $this->membershipRevision($this->clinicB, $this->target));
+        self::assertSame($count, $this->auditCount());
+
+        $fresh = $this->membershipRevision($this->clinicA, $this->target);
+        $service = $this->service();
+        $remove = fn($proof) => $service->removeMembership($this->clinicA, $this->target, $this->actor, $proof);
+        self::assertTrue($remove($fresh)['success']);
+        self::assertSame('membership_unchanged', $remove($fresh)['code']);
+        $inactive = $this->membershipRevision($this->clinicA, $this->target);
+        self::assertTrue($service->updateStatus($this->clinicA, $this->target, 'active', $this->actor, $inactive)['success']);
+        // A same-second reversal must not revive a spent removal form.
+        $this->db->table('clinic_users')->where('id', $locked['id'])->update(['updated_at'=>$locked['updated_at']]);
+        self::assertNotSame($fresh, $this->membershipRevision($this->clinicA, $this->target));
+        self::assertSame('membership_changed', $remove($fresh)['code']);
+        self::assertSame('active', $this->membership($this->clinicA, $this->target)['status']);
+        self::assertSame($foreign, $this->membershipRevision($this->clinicB, $this->target));
+    }
+
     public function testUserManagementRendersMembershipOnlyFormsInEnglishAndArabic(): void
     {
         $this->grantSearchPermissions();
+        // Share the CI renderer with onboarding to exercise the platform-to-clinic boundary.
+        $onboarding = view('components/email_check_script', [
+            'emailCheckUrl'=>base_url('controlplane/onboarding/check-email'),
+        ]);
+        self::assertStringContainsString('"link":', html_entity_decode($onboarding, ENT_QUOTES));
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->target)->update(['status' => 'inactive']);
         foreach (['en', 'ar'] as $locale) {
             $this->login();
@@ -2741,8 +3447,63 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $targetRow = '//tr[.//span[normalize-space(.)="' . $this->prefix . '-target@example.test"]]';
             self::assertSame(lang('UserRole.inactiveMembership', [], $locale),
                 trim($rows->evaluate('string(' . $targetRow . '//span[@class="staff-badge inactive"])')));
-            $this->assertStringContainsString('const allowExistingLink = false;', $list->response()->getBody());
-            $this->assertStringContainsString(json_encode(lang('UserRole.existingAccountRestricted', [], $locale), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT), $list->response()->getBody());
+            $config = $rows->query('//script[contains(@src,"/studio-email-check.js")]')->item(0);
+            $this->assertNotNull($config);
+            $this->assertSame(base_url('users/check-email'), $config->getAttribute('data-endpoint'));
+            $labels = json_decode($config->getAttribute('data-labels'), true, flags: JSON_THROW_ON_ERROR);
+            $this->assertArrayNotHasKey('link', $labels);
+            $this->assertSame(lang('UserRole.existingAccountRestricted', [], $locale), $labels['restricted']);
+            $retry = ['first_name'=>"O'Neil", 'email'=>"o'neil@example.test"];
+            $this->login();
+            session()->set('ui_locale', $locale);
+            session()->setFlashdata('_ci_old_input', ['get'=>[], 'post'=>$retry]);
+            $attempt = $this->withSession()->get('/users/create');
+            $attempt->assertStatus(200);
+            foreach ($retry as $value) {
+                self::assertStringNotContainsString('value="'.esc($value, 'attr').'"', $attempt->response()->getBody());
+            }
+            $token = \App\Libraries\FormRetry::issue(session(), 'users/create', ['draft'=>$retry]);
+            $attempt = $this->withSession()->get('/users/create?retry='.$token);
+            $attempt->assertStatus(200);
+            $retryDoc = new \DOMDocument();
+            @$retryDoc->loadHTML('<?xml encoding="UTF-8">' . $attempt->response()->getBody());
+            $inputs = new \DOMXPath($retryDoc);
+            foreach ($retry as $name=>$value) {
+                $this->assertSame($value, $inputs->evaluate('string(//input[@name="' . $name . '"]/@value)'));
+            }
+            $doctor = \App\Libraries\FormRetry::render(session(), ['draft'=>$retry],
+                fn() => view('users/partials/doctor_profile', [
+                    'person'=>(object) ['id'=>$this->actor, 'email'=>null], 'manageLogin'=>true,
+                ]));
+            @$retryDoc->loadHTML('<?xml encoding="UTF-8">' . $doctor);
+            $inputs = new \DOMXPath($retryDoc);
+            foreach ($retry as $name=>$value) {
+                $this->assertSame($value, $inputs->evaluate('string(//input[@name="' . $name . '"]/@value)'));
+            }
+
+            $secret = bin2hex(random_bytes(10));
+            $rejected = $this->postWithCsrf('/users/store', $retry + [
+                'last_name'=>'Test', 'source_modal'=>'studio_users_create', 'role'=>(string) $this->actorRole,
+                'password'=>$secret, 'password_confirm'=>'mismatch',
+            ]);
+            $rejected->assertStatus(302);
+            $retryUrl = $rejected->response()->getHeaderLine('Location');
+            self::assertMatchesRegularExpression('~/users\?retry=[a-f0-9]{32}$~D', $retryUrl);
+            self::assertStringNotContainsString($secret, serialize(session()->get()));
+            $other = $this->withSession()->withHeaders([])->get('/profile');
+            self::assertStringNotContainsString('value="'.esc($retry['first_name'], 'attr').'"', $other->response()->getBody());
+            $retryList = $this->withSession()->withHeaders([])->get('/users?'.parse_url($retryUrl, PHP_URL_QUERY));
+            $retryList->assertStatus(200);
+            $directory = $retryList->response()->getBody();
+            $this->assertStringNotContainsString($secret, $directory);
+            @$retryDoc->loadHTML('<?xml encoding="UTF-8">' . $directory);
+            $inputs = new \DOMXPath($retryDoc);
+            $dialog = '//dialog[@id="users-create-dialog" and @data-open-on-load="true"]';
+            $this->assertSame(1, $inputs->query($dialog . '//*[@data-native-errors]')->length);
+            foreach ($retry as $name=>$value) {
+                $this->assertSame($value, $inputs->evaluate('string(' . $dialog . '//input[@name="' . $name . '"]/@value)'));
+            }
+            $this->assertSame(2, $inputs->query($dialog . '//input[@type="password" and not(string(@value))]')->length);
             foreach ([$html, $showHtml, $list->response()->getBody()] as $rendered) {
                 preg_match_all('/<script(?![^>]*\bsrc=)[^>]*>(.*?)<\/script>/is', $rendered, $scripts);
                 foreach ($scripts[1] as $js) {
@@ -2778,7 +3539,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $hash = (string) $security->getHash();
         return $this->withSession(session()->get())->withHeaders([
             'Cookie' => $config->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
-        ])->post($path, array_merge($data, [$config->tokenName => $hash]));
+        ])->post($path, \Tests\Support\StudioFormInputs::fill($path, $data) + [$config->tokenName => $hash]);
     }
 
     private function service(): ClinicMembershipService { return new ClinicMembershipService(db: $this->db); }
@@ -2790,10 +3551,25 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     }
     private function newIdentity(): array
     {
-        return ['email' => $this->prefix . '-new@example.test', 'password' => 'Synthetic-password-42', 'first_name' => 'Synthetic', 'last_name' => 'New'];
+        return ['role_revision'=>$this->roleReview($this->staffRole), 'email' => $this->prefix . '-new@example.test', 'password' => 'Synthetic-password-42', 'first_name' => 'Synthetic', 'last_name' => 'New'];
     }
     private function createdIdentity(): ?array { return $this->db->table('users')->where('email', $this->prefix . '-new@example.test')->get()->getRowArray(); }
     private function auditCount(): int { return $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)->countAllResults(); }
+    private function membershipRevision(int $clinic, int $user): string
+    {
+        $row = $this->membership($clinic, $user);
+        $current = MembershipReview::of($row);
+        return $row['status'] === 'inactive'
+            ? MembershipReview::activation($current, $this->roleReview((int) $row['role_id']))
+            : $current;
+    }
+
+    private function roleReview(int $role): string
+    {
+        $model = new \App\Models\RoleModel($this->db);
+        return $model::revision($this->db->table('roles')->where('id', $role)->get()->getRowArray(), $model->decisions($role));
+    }
+
     private function membership(int $clinic, int $user): array { return $this->db->table('clinic_users')->where('clinic_id', $clinic)->where('user_id', $user)->get()->getRowArray(); }
     private function user(string $name, int $active = 1): int
     {

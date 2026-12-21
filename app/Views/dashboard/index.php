@@ -19,22 +19,19 @@ $studioUpcoming = $upcoming_appointments ?? [];
 $studioCompleted = (int) ($today_routing['completed_count'] ?? 0);
 $studioCompletedOnly = !$studioVisits && $studioCompleted > 0;
 $studioCanViewPatients = $v4Can('patients', 'view');
-$studioCanBook = $v4Can('appointments', 'create');
+$studioCanBook = $v4Can('appointments', 'create') && empty($dashboard_unavailable);
+$deskContext = $booking_context ?? null;
+$bookingOffline = $studioCanBook && is_array($deskContext)
+    && (!empty($deskContext['unavailable']) || (isset($deskContext['schema_ready']) && !$deskContext['schema_ready'])
+        || !is_array($deskContext['providers'] ?? null) || !is_array($deskContext['rooms'] ?? null));
+$showSetup = $studioCanBook && !$bookingOffline && is_array($deskContext)
+    && (!$deskContext['providers'] || !$deskContext['rooms']);
+$openBooking = $studioCanBook && !$showSetup && !$bookingOffline;
 $studioInitialTab = !$studioCompletedOnly && empty($studioVisits) && !empty($studioUpcoming) ? 'upcoming' : 'today';
 $studioCanVisits = !empty($can_route_appointments);
 $studioCanEditVisits = $studioCanVisits && $v4Can('appointments', 'edit');
 
-$studioStageLabels = [
-    'scheduled' => lang('UI.appointmentStageScheduled'),
-    'confirmed' => lang('UI.appointmentStageConfirmed'),
-    'arrived'   => lang('UI.appointmentStageArrived'),
-    'ready'     => lang('UI.appointmentStageReady'),
-    'in_chair'  => lang('UI.appointmentStageInChair'),
-    'checkout'  => lang('UI.appointmentStageCheckout'),
-    'completed' => lang('UI.appointmentStageCompleted'),
-    'cancelled' => lang('UI.appointmentStageCancelled'),
-    'no_show'   => lang('UI.appointmentStageNoShow')
-];
+$studioStageLabels = \App\Libraries\AppointmentLabels::stages();
 
 $studioActionArrival = lang('UI.appointmentActionArrival');
 $studioActionReady = lang('UI.appointmentActionReady');
@@ -42,6 +39,19 @@ $studioActionStartVisit = lang('UI.appointmentActionStartVisit');
 $studioActionReadyForReception = lang('UI.appointmentActionReadyForReception');
 $studioActionView = lang('UI.appointmentActionView');
 
+// Only these stages have a one-step action. Checkout needs the existing completion review.
+$nextActions = [
+    'arrived' => $studioActionArrival,
+    'ready' => $studioActionReady,
+    'in_chair' => $studioActionStartVisit,
+    'checkout' => $studioActionReadyForReception,
+];
+$day = new DateTimeImmutable($clinic_today ?? 'today');
+$arabic = ($locale ?? '') === 'ar';
+$dayLocale = $arabic ? 'ar_PS@numbers=latn' : 'en';
+$monthName = IntlDateFormatter::formatObject($day, 'MMMM', $dayLocale);
+$dayHeading = IntlDateFormatter::formatObject($day, $arabic ? 'EEEE، d MMMM y' : 'EEEE, d MMMM y', $dayLocale);
+$visitTypes = [];
 $waitingStages = ['arrived', 'ready'];
 
 $studioDocs = $clinical_documentation_queue ?? [];
@@ -57,37 +67,53 @@ $renderUnavailable = static function (): void { ?>
 ?>
 
 <div class="dashboard-workspace">
-  <!-- Page Header: Single compact H1, clinic date, primary Book + secondary Register actions -->
-  <div class="dashboard-header page-title-row" role="banner">
+  <header class="dashboard-header page-title-row">
     <div class="dashboard-title-group">
-      <h1><?= esc(lang('Studio.clinicWork')) ?><span class="title-period">.</span></h1>
-      <span class="dashboard-date-chip date-chip">
-        <?= $studioIcon('calendar') ?>
-        <span><?= esc(formatDate(date('Y-m-d'))) ?></span>
-      </span>
+      <div class="dashboard-date-chip" aria-hidden="true">
+        <?= esc($monthName) ?><strong><?= esc($day->format('j')) ?></strong>
+      </div>
+      <div>
+        <h1><?= esc(lang('Studio.clinicWork')) ?></h1>
+        <div class="dashboard-date">
+          <time datetime="<?= $day->format('Y-m-d') ?>"><?= esc($dayHeading) ?></time>
+          <?php if (!empty($clinic['name'])): ?> · <bdi><?= esc($clinic['name']) ?></bdi><?php endif ?>
+        </div>
+      </div>
     </div>
     <div class="dashboard-actions-group heading-actions">
       <?php if ($v4Can('patients', 'create')): ?>
         <a class="dashboard-btn-secondary button secondary" data-patient-create-open href="<?= base_url('patient/create?return_to=dashboard') ?>">
-          <?= $studioIcon('plus') ?>
-          <span><?= esc(lang('Studio.register')) ?></span>
+          <?= $studioIcon('people') ?>
+          <span><?= esc(lang('Studio.deskNewPatient')) ?></span>
         </a>
       <?php endif ?>
-      <?php if ($studioCanBook): ?>
+      <?php if ($openBooking): ?>
         <a class="dashboard-btn-primary button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=dashboard') ?>">
-          <?= $studioIcon('calendar') ?>
-          <span><?= esc(lang('Studio.book')) ?></span>
+          <?= $studioIcon('plus') ?>
+          <span><?= esc(lang('Studio.deskBook')) ?></span>
         </a>
       <?php endif ?>
     </div>
-  </div>
+  </header>
 
   <?php if (!empty($dashboard_unavailable)): ?>
     <?php $renderUnavailable(); ?>
   <?php else: ?>
-  <!-- 2-Column Operational Grid -->
+  <?php if ($showSetup): ?>
+    <div class="desk-setup">
+      <?php // This partial returns after the setup section. Keep its single resume token and permission checks. ?>
+      <?= view('appointment/partials/studio_booking_fields', array_merge($this->getData(), [
+          'booking_context' => $deskContext, 'editing' => false, 'bookingReturn' => 'dashboard',
+          'studioIcon' => $studioIcon,
+      ])) ?>
+    </div>
+  <?php elseif ($bookingOffline): ?>
+    <div class="form-notice form-notice--error" role="alert">
+      <p><?= esc(lang('Studio.deskOffline')) ?></p>
+      <a class="button secondary" href="<?= esc(base_url('dashboard'), 'attr') ?>"><?= esc(lang('Studio.retry')) ?></a>
+    </div>
+  <?php endif ?>
   <div class="dashboard-grid">
-    <!-- Main Column: Today / Upcoming Schedule Desk -->
     <section class="appointment-desk" aria-labelledby="desk-title">
       <h2 id="desk-title" class="sr-only"><?= esc(lang('Studio.day')) ?></h2>
 
@@ -108,12 +134,11 @@ $renderUnavailable = static function (): void { ?>
             }
         }
       ?>
-      <!-- Toolbar: Navigation Tabs & Restrained Plain Filter Controls -->
       <div class="dashboard-toolbar">
         <div class="dashboard-tabs" role="tablist" aria-label="<?= esc(lang('Studio.day')) ?>">
           <button type="button" id="tab-today" class="dashboard-tab-btn" role="tab" data-tab="today" aria-controls="panel-today" aria-selected="<?= $studioInitialTab === 'today' ? 'true' : 'false' ?>">
-            <span><?= esc(lang('Studio.todayTab')) ?></span>
-            <span class="dashboard-tab-badge" id="count-tab-today"><?= $studioCompletedOnly ? $studioCompleted : count($studioVisits) ?></span>
+            <span><?= esc(lang('Studio.deskToday')) ?></span>
+            <span class="dashboard-tab-badge" id="count-tab-today"><?= count($studioVisits) ?></span>
           </button>
           <button type="button" id="tab-upcoming" class="dashboard-tab-btn" role="tab" data-tab="upcoming" aria-controls="panel-upcoming" aria-selected="<?= $studioInitialTab === 'upcoming' ? 'true' : 'false' ?>">
             <span><?= esc(lang('Studio.upcoming')) ?></span>
@@ -123,84 +148,120 @@ $renderUnavailable = static function (): void { ?>
           </button>
         </div>
 
-        <div class="visit-filters-bar" role="toolbar" <?= $countAll === 0 ? 'hidden' : '' ?> aria-label="<?= esc(lang('Studio.filtered')) ?>">
+        <div class="visit-filters-bar" role="group" <?= $countAll === 0 ? 'hidden' : '' ?> aria-label="<?= esc(lang('Studio.filtered')) ?>">
           <div class="filter-group" role="radiogroup" aria-label="<?= esc(lang('Studio.filtered')) ?>">
             <button type="button" class="filter-btn active" data-filter="all" role="radio" aria-checked="true">
-              <span><?= esc(lang('Studio.all')) ?></span>
+              <span><?= esc(lang('Studio.deskAll')) ?></span>
               <span class="filter-count" dir="ltr">(<?= $countAll ?>)</span>
             </button>
-            <button type="button" class="filter-btn" data-filter="waiting" role="radio" aria-checked="false">
-              <span><?= esc(lang('Studio.lane_waiting')) ?></span>
+            <button type="button" class="filter-btn" tabindex="-1" data-filter="waiting" role="radio" aria-checked="false" <?= $studioInitialTab === 'upcoming' ? 'hidden' : '' ?>>
+              <span><?= esc(lang('Studio.deskWaiting')) ?></span>
               <span class="filter-count" dir="ltr">(<?= $countWaiting ?>)</span>
             </button>
-            <button type="button" class="filter-btn" data-filter="in_chair" role="radio" aria-checked="false">
+            <button type="button" class="filter-btn" tabindex="-1" data-filter="in_chair" role="radio" aria-checked="false" <?= $studioInitialTab === 'upcoming' ? 'hidden' : '' ?>>
               <span><?= esc(lang('Studio.lane_care')) ?></span>
               <span class="filter-count" dir="ltr">(<?= $countInChair ?>)</span>
             </button>
-            <button type="button" class="filter-btn" data-filter="other" role="radio" aria-checked="false" <?= $countOther === 0 ? 'hidden' : '' ?>>
+            <button type="button" class="filter-btn" tabindex="-1" data-filter="other" role="radio" aria-checked="false" <?= $studioInitialTab === 'upcoming' || $countOther === 0 ? 'hidden' : '' ?>>
               <span><?= esc(lang('Finance.other')) ?></span>
               <span class="filter-count" dir="ltr">(<?= $countOther ?>)</span>
             </button>
           </div>
-          <label for="visit-filter" class="sr-only"><?= esc(lang('Studio.filtered')) ?></label>
-          <select id="visit-filter" class="sr-only" aria-label="<?= esc(lang('Studio.filtered')) ?>">
-            <option value="all"><?= esc(lang('Studio.all')) ?></option>
-            <option value="waiting"><?= esc(lang('Studio.lane_waiting')) ?></option>
-            <option value="in_chair"><?= esc($studioStageLabels['in_chair']) ?></option>
-            <option value="other"><?= esc(lang('Finance.other')) ?></option>
-            <?php foreach ($studioStageLabels as $status => $label): ?>
-              <option value="<?= esc($status) ?>"><?= esc($label) ?></option>
+          <div class="stage-picker" title="<?= esc(lang('Studio.deskMoreStages'), 'attr') ?>">
+          <?= $studioIcon('filter') ?>
+          <span data-stage-filter hidden></span>
+          <select id="visit-filter" aria-label="<?= esc(lang('Studio.deskMoreStages')) ?>">
+            <?php foreach (['all' => lang('Studio.deskAll'), 'waiting' => lang('Studio.deskWaiting'), 'other' => lang('Finance.other')] + $studioStageLabels as $status => $label):
+              if ($status === 'completed') continue;
+              $todayOnly = !in_array($status, ['all', 'scheduled', 'confirmed'], true);
+            ?>
+              <option value="<?= esc($status) ?>" <?= $todayOnly ? 'data-today-only' : '' ?> <?= $todayOnly && $studioInitialTab === 'upcoming' ? 'hidden disabled' : '' ?>><?= esc($label) ?></option>
             <?php endforeach; ?>
           </select>
+          </div>
         </div>
       </div>
 
       <?php foreach (['today' => $studioVisits, 'upcoming' => $studioUpcoming] as $tab => $rows): ?>
         <div role="tabpanel" id="panel-<?= $tab ?>" aria-labelledby="tab-<?= $tab ?>" <?= $tab !== $studioInitialTab ? 'hidden' : '' ?>>
 
+          <?php if ($tab === 'today' && ($rows || $studioCompletedOnly)): ?>
+            <a id="today-completed" class="button secondary" <?= $studioCompleted ? '' : 'hidden' ?>
+               href="<?= esc(base_url('appointments?date=' . $day->format('Y-m-d') . '&status=completed'), 'attr') ?>">
+              <?= esc(lang('Studio.deskViewCompleted')) ?>
+              <span id="count-completed" class="dashboard-tab-badge" dir="ltr"><?= $studioCompleted ?></span>
+            </a>
+            <div id="today-finished" class="empty-agenda" <?= $studioCompletedOnly ? '' : 'hidden' ?>>
+              <div class="empty-calendar-icon"><?= $studioIcon('calendar') ?></div>
+              <h3><?= esc(lang('Studio.todayFinished')) ?></h3>
+            </div>
+          <?php endif ?>
           <?php if ($tab === 'upcoming' && $studioUpcomingFailed): ?>
             <?php $renderUnavailable(); ?>
-          <?php elseif (!$rows): ?>
+          <?php elseif (!$rows && ($tab === 'upcoming' || !$studioCompletedOnly)): ?>
             <div class="empty-agenda">
               <div class="empty-calendar-icon"><?= $studioIcon('calendar') ?></div>
-              <?php if ($tab === 'today' && $studioCompletedOnly): ?>
-                <h3><?= esc(lang('Studio.todayFinished')) ?></h3>
-                <p><?= esc(lang('Studio.todayCompletedCount', ['count' => $studioCompleted])) ?></p>
-              <?php elseif ($tab === 'today'): ?>
+              <?php if ($tab === 'today'): ?>
                 <h3><?= esc(lang('Studio.todayNoBookings')) ?></h3>
               <?php else: ?>
                 <h3><?= esc(lang('Studio.noUpcoming')) ?></h3>
                 <p><?= esc(lang('Studio.noUpcomingHelp')) ?></p>
               <?php endif; ?>
-              <?php if ($studioCanBook): ?>
-                <a class="dashboard-btn-secondary button secondary" href="<?= base_url('appointment/create') ?>">
-                  <?= $studioIcon('plus') ?>
-                  <span><?= esc(lang('Studio.book')) ?></span>
-                </a>
-              <?php endif; ?>
             </div>
-          <?php else: ?>
+          <?php elseif ($rows): ?>
             <?php if ($tab === 'today'): ?>
               <div id="visit-handoff" class="form-notice" role="status" aria-atomic="true" hidden></div>
             <?php endif; ?>
-            <!-- Single Accessible Visit Deck: Desktop aligned rows -> Mobile flat cards -->
-            <div class="visit-deck visit-table-scroll grid-scroll" tabindex="0" role="region" aria-label="<?= esc(lang('Studio.visits'), 'attr') ?>">
-              <!-- Desktop Column Headers -->
+            <div class="visit-deck visit-table-scroll grid-scroll" tabindex="0" role="region" aria-labelledby="tab-<?= $tab ?>">
               <div class="visit-header-row" aria-hidden="true">
-                <div class="col-head col-head-time"><?= esc(lang('Studio.time')) ?> (<?= esc(lang('Studio.duration')) ?>)</div>
+                <div class="col-head col-head-time"><?= esc(lang('Studio.time')) ?></div>
                 <div class="col-head col-head-identity"><?= esc(lang('Studio.name')) ?></div>
                 <div class="col-head col-head-resource"><?= esc(lang('DoctorScheduling.doctorRequired')) ?></div>
                 <div class="col-head col-head-status"><?= esc(lang('Studio.status')) ?></div>
                 <div class="col-head col-head-action visit-action-head"><?= esc(lang('Studio.actions')) ?></div>
               </div>
-
-              <!-- Single Semantic Representation per Visit -->
               <div class="visit-list" role="list">
-                <?php foreach ($rows as $i => $visit):
+                <?php
+                // Compare displayed names across the whole tab, before any stage filter.
+                // Only the comparison key is folded. Visit and file IDs still own every action.
+                $visitNames = $nameKeys = [];
+                foreach ($rows as $i => $visit) {
+                    $name = trim(($visit['first_name'] ?? '').' '.($visit['last_name'] ?? ''));
+                    $folded = Normalizer::normalize($name, Normalizer::FORM_KC_CF);
+                    $key = trim(preg_replace('/\s+/u', ' ', $folded !== false ? $folded : $name) ?? '');
+                    if ($key === '') {
+                        $name = lang('UI.patientUnknown');
+                        $key = Normalizer::normalize($name, Normalizer::FORM_KC_CF);
+                    }
+                    $visitNames[$i] = $name;
+                    $nameKeys[$i] = $key;
+                }
+                $nameCounts = array_count_values($nameKeys);
+                foreach ($rows as $i => $visit):
                   $visitId = (int)$visit['id'];
                   $patientId = (int)($visit['patient_id'] ?? 0);
-                  $name = trim(($visit['first_name'] ?? '').' '.($visit['last_name'] ?? ''));
-                  $stage = (string)($visit['status'] ?? 'scheduled');
+                  $name = $visitNames[$i];
+                  $sharedName = $nameCounts[$nameKeys[$i]] > 1;
+                  $stage = (string)($visit['status'] ?? '');
+                  $target = $tab === 'today' && $studioCanEditVisits
+                      ? \App\Services\TodayRoutingService::primaryNextStage($stage) : null;
+                  $nextAction = $nextActions[$target] ?? null;
+                  $stageRevision = $nextAction ? \App\Services\AppointmentStageReview::revision($visit) : null;
+                  $type = (string)($visit['appointment_type'] ?? '');
+                  $typeLabel = $visitTypes[$type] ??= lang('Studio.type_' . $type);
+                  if ($typeLabel === 'Studio.type_' . $type) $typeLabel = $type;
+                  $doctor = trim((string)($visit['chair_name'] ?? ''));
+                  $doctorId = (int) ($visit['provider_user_id'] ?? 0);
+                  $doctorLabel = $doctorId > 0
+                      ? \App\Libraries\ProviderDisplayLabel::forOption($doctorId, $doctor)
+                      : \App\Libraries\ProviderDisplayLabel::forUnassignedOption($doctor);
+                  $room = trim((string)($visit['room_name_snapshot'] ?? ''));
+                  $roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit);
+                  $canOpenFile = $studioCanViewPatients && $patientId > 0;
+                  $identityRef = 'file-' . $tab . '-' . $visitId;
+                  $identityCode = $canOpenFile ? trim((string) ($visit['patient_number'] ?? $visit['patient_code'] ?? '')) : '';
+                  if ($identityCode === '') $identityCode = '#' . ($canOpenFile ? $patientId : $visitId);
+                  $visitHref = workflow_context_url('appointment/' . $visitId, 'dashboard');
                   $encounter = $visit['encounter_action'] ?? null;
                   $encounterType = $encounter['type'] ?? 'fallback';
                   $hasEncounterAction = $encounterType !== 'fallback' && !empty($encounter['url']);
@@ -211,18 +272,23 @@ $renderUnavailable = static function (): void { ?>
                 ?>
                 <article class="visit-entry" role="listitem"
                   data-stage="<?= esc($stage, 'attr') ?>"
+                  <?php if ($stageRevision !== null): ?>
+                  data-record-revision="<?= esc($stageRevision, 'attr') ?>"
+                  <?php endif ?>
+                  data-doctor="<?= esc($doctorLabel ?: lang('Studio.notAssigned'), 'attr') ?>"
+                  data-room="<?= esc($roomLabel ?: lang('Studio.notAssigned'), 'attr') ?>"
+                  <?php if ($studioCanEditVisits): ?>
+                  data-edit-href="<?= esc(workflow_context_url('appointment/' . $visitId . '/edit', 'dashboard'), 'attr') ?>"
+                  <?php endif ?>
                   data-visit-id="<?= $visitId ?>"
                   data-patient-name="<?= esc($name, 'attr') ?>"
                   data-encounter-type="<?= esc($encounterType, 'attr') ?>"
                   data-encounter-url="<?= esc($encounterUrl, 'attr') ?>"
                   data-encounter-label="<?= esc($encounterLabel, 'attr') ?>"
                   data-encounter-aria-label="<?= esc($encounterAccessibleLabel, 'attr') ?>">
-
-                  <!-- Mobile Card Top: Identity + Resource & Status + Time -->
                   <div class="visit-card-meta">
-                    <!-- Column 1: Time + Duration Combined -->
                     <div class="visit-col visit-col-time">
-                      <a class="visit-link" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc(lang('Studio.details').' - '.$name, 'attr') ?>">
+                      <a class="visit-link" aria-describedby="<?= $identityRef ?>" href="<?= esc($visitHref, 'attr') ?>" aria-label="<?= esc(lang('Studio.details').' - '.$name, 'attr') ?>">
                         <span class="visit-time-combined visit-card-time" dir="ltr">
                           <strong class="visit-time-val"><?= esc(formatTime($visit['appointment_time'] ?? '')) ?></strong>
                           <span class="visit-duration-val">(<?= isset($visit['duration']) ? esc((string)(int)$visit['duration'].' '.lang('Studio.minutes')) : '-' ?>)</span>
@@ -233,109 +299,49 @@ $renderUnavailable = static function (): void { ?>
                       </a>
                     </div>
 
-                    <!-- Column 2: Patient Identity -->
                     <div class="visit-col visit-col-identity visit-card-identity">
-                      <a class="visit-person" href="<?= esc(workflow_context_url($studioCanViewPatients && $patientId > 0 ? 'patient/'.$patientId : 'appointment/'.$visitId, 'dashboard'), 'attr') ?>">
-                        <span class="patient-avatar avatar-tone-<?= $i % 4 ?>"><?= esc($studioInitials($name)) ?></span>
-                        <span class="patient-info">
-                          <strong class="patient-name"><?= esc($name ?: lang('UI.patientUnknown')) ?></strong>
-                          <small class="patient-code"><?= esc($visit['patient_number'] ?? $visit['patient_code'] ?? lang('Studio.created')) ?></small>
-                          <?php if (!empty($visit['phone'])): ?>
-                            <small class="patient-phone" dir="ltr"><?= esc($visit['phone']) ?></small>
-                          <?php endif; ?>
-                        </span>
+                      <a class="visit-person" href="<?= esc($canOpenFile ? workflow_context_url('patient/'.$patientId, 'dashboard') : $visitHref, 'attr') ?>"
+                         <?= $canOpenFile ? 'data-file' : '' ?>>
+                        <strong class="patient-name"><bdi><?= esc($name) ?></bdi></strong>
+                        <?php if ($typeLabel !== ''): ?><small class="visit-type"><?= esc($typeLabel) ?></small><?php endif ?>
+                        <small class="patient-code" id="<?= $identityRef ?>" dir="ltr"<?= $sharedName ? ' data-shared-name' : '' ?>><?= esc($identityCode) ?></small>
+                        <?php if (!empty($visit['phone'])): ?><small class="patient-phone" dir="ltr"><?= esc($visit['phone']) ?></small><?php endif ?>
                       </a>
                     </div>
-
-                    <!-- Column 3: Resource / Chair -->
                     <div class="visit-col visit-col-resource">
-                      <span class="resource-badge">
-                        <span class="resource-name"><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($visit['provider_user_id'] ?? null, $visit['chair_name'] ?? '') ?: lang('Studio.notAssigned')) ?></span>
-                      </span>
-                      <?php if ($roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit)): ?><small class="resource-room" title="<?= esc($roomLabel, 'attr') ?>"><?= esc(lang('ClinicRooms.required')) ?>: <?= esc($roomLabel) ?></small><?php endif; ?>
+                      <bdi class="resource-name"><?= esc($doctorId > 0 ? ($doctor ?: $doctorLabel) : lang('DoctorScheduling.unassignedDoctor')) ?></bdi>
+                      <?php if ($roomLabel): ?><small class="resource-room"><bdi><?= esc($room ?: $roomLabel) ?></bdi></small><?php endif ?>
+                      <small class="resource-reference"><bdi><?= esc($doctorLabel) ?></bdi> · <bdi><?= esc($roomLabel) ?></bdi></small>
                     </div>
-
-                    <!-- Column 4: Status Badge -->
                     <div class="visit-col visit-col-status visit-card-status-wrap">
                       <span class="status-badge status-<?= esc($stage, 'attr') ?>">
                         <span></span>
-                        <span class="status-badge-text"><?= esc($studioStageLabels[$stage] ?? $studioStageLabels['scheduled']) ?></span>
+                        <span class="status-badge-text"><?= esc($studioStageLabels[$stage] ?? $stage) ?></span>
                       </span>
                     </div>
                   </div>
 
-                  <!-- Column 5: Direct Visible Actions (Desktop Right-aligned / Mobile Full-width Cards) -->
-                  <div class="visit-col visit-col-action visit-action">
-                    <div class="visit-action-group">
-                      <?php if ($tab === 'today'): ?>
-                        <?php if ($stage === 'in_chair'): ?>
-                          <?php if ($hasEncounterAction): ?>
-                            <a class="button secondary encounter-btn" href="<?= esc($encounterUrl, 'attr') ?>" aria-label="<?= esc($encounterAccessibleLabel, 'attr') ?>">
-                              <?= esc($encounterLabel) ?>
-                            </a>
-                          <?php endif; ?>
-                          <?php if ($studioCanEditVisits): ?>
-                            <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
-                              <?= csrf_field() ?>
-                              <input type="hidden" name="status" value="checkout">
-                              <input type="hidden" name="expected_status" value="in_chair">
-                              <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionReadyForReception.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc($studioActionReadyForReception) ?>
-                              </button>
-                            </form>
-                          <?php endif; ?>
-                          <?php if (!$hasEncounterAction): ?>
-                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                              <?= esc($studioActionView) ?>
-                            </a>
-                          <?php endif; ?>
-                        <?php elseif ($studioCanEditVisits): ?>
-                          <?php if ($stage === 'scheduled' || $stage === 'confirmed'): ?>
-                            <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
-                              <?= csrf_field() ?>
-                              <input type="hidden" name="status" value="arrived">
-                              <input type="hidden" name="expected_status" value="<?= esc($stage, 'attr') ?>">
-                              <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionArrival.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc($studioActionArrival) ?>
-                              </button>
-                            </form>
-                          <?php elseif ($stage === 'arrived'): ?>
-                            <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
-                              <?= csrf_field() ?>
-                              <input type="hidden" name="status" value="ready">
-                              <input type="hidden" name="expected_status" value="arrived">
-                              <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button secondary transition-btn" aria-label="<?= esc($studioActionReady.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc($studioActionReady) ?>
-                              </button>
-                            </form>
-                          <?php elseif ($stage === 'ready'): ?>
-                            <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
-                              <?= csrf_field() ?>
-                              <input type="hidden" name="status" value="in_chair">
-                              <input type="hidden" name="expected_status" value="ready">
-                              <input type="hidden" name="return_to" value="dashboard">
-                              <button type="submit" class="button primary transition-btn" aria-label="<?= esc($studioActionStartVisit.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                                <?= esc($studioActionStartVisit) ?>
-                              </button>
-                            </form>
-                          <?php else: ?>
-                            <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                              <?= esc($studioActionView) ?>
-                            </a>
-                          <?php endif; ?>
-                        <?php else: ?>
-                          <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                            <?= esc($studioActionView) ?>
-                          </a>
-                        <?php endif; ?>
-                      <?php else: ?>
-                        <a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.$visitId, 'dashboard')) ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>">
-                          <?= esc($studioActionView) ?>
-                        </a>
-                      <?php endif; ?>
+                  <div class="visit-action-slot">
+                    <div class="visit-col visit-col-action visit-action">
+                      <div class="visit-action-group">
+                        <?php $showEncounter = $tab === 'today' && $stage === 'in_chair' && $hasEncounterAction; ?>
+                        <?php if ($showEncounter): ?>
+                          <a class="button secondary encounter-btn" aria-describedby="<?= $identityRef ?>" href="<?= esc($encounterUrl, 'attr') ?>" aria-label="<?= esc($encounterAccessibleLabel, 'attr') ?>"><?= esc($encounterLabel) ?></a>
+                        <?php endif ?>
+                        <?php if ($nextAction): ?>
+                          <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="status" value="<?= esc($target, 'attr') ?>">
+                            <input type="hidden" name="expected_status" value="<?= esc($stage, 'attr') ?>">
+                            <input type="hidden" name="record_revision" value="<?= esc($stageRevision, 'attr') ?>">
+                            <input type="hidden" name="return_to" value="dashboard">
+                            <button type="submit" class="button primary transition-btn" aria-describedby="<?= $identityRef ?>" aria-label="<?= esc($nextAction.($name !== '' ? ' - '.$name : ''), 'attr') ?>"><?= esc($nextAction) ?></button>
+                          </form>
+                        <?php endif ?>
+                        <?php if (!$showEncounter && (!$nextAction || $stage === 'in_chair')): ?>
+                          <a class="button secondary" href="<?= esc($visitHref, 'attr') ?>" aria-describedby="<?= $identityRef ?>" aria-label="<?= esc($studioActionView.($name !== '' ? ' - '.$name : ''), 'attr') ?>"><?= esc($studioActionView) ?></a>
+                        <?php endif ?>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -349,63 +355,79 @@ $renderUnavailable = static function (): void { ?>
 
         <div class="desk-footer">
           <a class="text-link" href="<?= base_url('appointments') ?>"><?= esc(lang('Studio.allVisits')) ?></a>
-          <?php if ($studioCanVisits): ?>
+          <?php if ($v4Can('appointments', 'calendar')): ?>
             <a class="text-link" href="<?= base_url('appointment/calendar') ?>">
               <?= $studioIcon('calendar') ?>
               <span><?= esc(lang('Studio.calendar')) ?></span>
             </a>
           <?php endif; ?>
-          <span><?= esc(lang('Studio.today')) ?> · <?= esc(formatDate(date('Y-m-d'))) ?></span>
         </div>
       <?php else: ?>
-        <div class="empty-agenda">
-          <h3><?= esc(lang('Studio.quick')) ?></h3>
-          <p><?= esc(lang('Studio.records')) ?></p>
+        <div class="desk-tasks">
+          <h2><?= esc(lang('Studio.quick')) ?></h2>
+          <?php foreach ([
+              ['finance', 'view', 'finance', 'Studio.deskMoney', 'wallet'],
+              ['finance', 'reports', 'finance/reports', 'Studio.financialAnalysis', 'report'],
+              ['patients', 'view', 'patients', 'Studio.registry', 'people'],
+              ['examinations', 'view', 'examinations', 'UI.menuExaminations', 'chart'],
+              ['inventory', 'view', 'inventory', 'UI.menuInventory', 'box'],
+              ['settings', 'view', 'settings', 'UI.menuSettings', 'settings'],
+          ] as [$module, $action, $path, $label, $icon]):
+              if (!$v4Can($module, $action)) continue; ?>
+            <a class="button secondary" href="<?= esc(base_url($path), 'attr') ?>"><?= $studioIcon($icon) ?><?= esc(lang($label)) ?></a>
+          <?php endforeach ?>
+          <a class="button secondary" href="<?= base_url('profile') ?>"><?= $studioIcon('user') ?><?= esc(lang('Studio.profile')) ?></a>
         </div>
       <?php endif; ?>
     </section>
 
-    <!-- Side Column: 3 Canonical Attention Queues (Desktop Rail & Mobile Disclosure) + Recent Patients -->
-    <aside class="dashboard-rail-panel" aria-labelledby="attention-title">
-      <?php $renderQueues = static function () use ($studioDocs, $studioRecovery, $studioAccepted, $v4Can, $renderUnavailable) {
-          $missingCount = false; ?>
-          <?php foreach ([
-            ['examinations', 'examination?documentation=ready_to_sign', 'notes', $studioDocs['ready_to_sign_count'] ?? null],
-            ['appointments', 'appointments?view=all&status=recent_missed', 'recover', $studioRecovery['count'] ?? null],
-            ['treatments', 'treatments?accepted_page=1#accepted-treatments', 'accepted', $studioAccepted['count'] ?? null]
-          ] as [$module, $url, $label, $count]):
-            if (!$v4Can($module, 'view')) continue;
-            if ($count === null) $missingCount = true; ?>
-            <a class="attention-queue-link attention-queue-link--<?= $label ?>" href="<?= esc(base_url($url), 'attr') ?>">
-              <span class="attention-queue-label">
-                <span class="attention-queue-dot"></span>
-                <span><?= esc(lang('Studio.'.$label.'Task')) ?></span>
-              </span>
+    <aside class="dashboard-rail-panel" aria-label="<?= esc(lang('Studio.deskFollow'), 'attr') ?>">
+      <?php if ($studioCanVisits && ($studioVisits || $studioUpcoming)): ?>
+        <div data-visit-dock>
+          <section class="visit-focus" data-visit-pane aria-labelledby="active-visit-name" hidden>
+            <header>
+              <div><?= $studioIcon('clock') ?><bdi data-time dir="ltr"></bdi><span data-type></span></div>
+              <span class="status-badge" data-status></span>
+              <button type="button" class="icon-button" data-dismiss-visit aria-label="<?= esc(lang('Studio.close'), 'attr') ?>"><?= $studioIcon('close') ?></button>
+            </header>
+            <h2 id="active-visit-name" dir="auto" tabindex="-1"></h2>
+            <div class="visit-contact"><bdi dir="ltr" data-phone></bdi><bdi dir="ltr" data-code></bdi></div>
+            <p class="visit-focus-date"><bdi data-date></bdi><bdi data-duration></bdi></p>
+            <dl>
+              <div><dt><?= esc(lang('Studio.deskVisitDoctor')) ?></dt><dd><bdi data-doctor></bdi></dd></div>
+              <div><dt><?= esc(lang('Studio.deskVisitRoom')) ?></dt><dd><bdi data-room></bdi></dd></div>
+            </dl>
+            <div data-visit-tools></div>
+            <div class="visit-focus-links">
+              <?php if ($studioCanViewPatients): ?><a data-file-link hidden><?= $studioIcon('user') ?><?= esc(lang('Studio.deskFile')) ?></a><?php endif ?>
+              <?php if ($studioCanEditVisits): ?><a data-edit-link hidden><?= $studioIcon('calendar') ?><?= esc(lang('Studio.deskEdit')) ?></a><?php endif ?>
+              <a data-encounter-link hidden><?= $studioIcon('chart') ?><span></span></a>
+              <a data-details-link hidden><?= $studioIcon('eye') ?><?= esc(lang('Studio.visitDetails')) ?></a>
+            </div>
+          </section>
+        </div>
+        <dialog id="visit-sheet" aria-labelledby="active-visit-name" closedby="any"></dialog>
+      <?php endif ?>
+      <?php
+      $queues = array_filter([
+          ['examinations', 'examination?documentation=ready_to_sign', 'notes', 'chart', $studioDocs['ready_to_sign_count'] ?? null],
+          ['appointments', 'appointments?view=all&status=recent_missed', 'recover', 'calendar', $studioRecovery['count'] ?? null],
+          ['treatments', 'treatments?accepted_page=1#accepted-treatments', 'accepted', 'tooth', $studioAccepted['count'] ?? null],
+      ], static fn($queue) => $v4Can($queue[0], 'view'));
+      if ($queues): ?>
+        <div class="attention-rail">
+          <h2 id="attention-title"><?= esc(lang('Studio.deskFollow')) ?></h2>
+          <?php foreach ($queues as [, $url, $label, $icon, $count]): ?>
+            <a class="attention-queue-link attention-queue-link--<?= $label ?>" <?= $count === 0 ? 'data-quiet' : '' ?> href="<?= esc(base_url($url), 'attr') ?>">
+              <?= $studioIcon($icon) ?>
+              <span><?= esc(lang($label === 'notes' ? 'Studio.deskSign' : 'Studio.'.$label.'Task')) ?></span>
               <span class="attention-queue-count" dir="ltr"><?= $count === null ? '—' : (int) $count ?></span>
             </a>
           <?php endforeach; ?>
-      <?php if ($missingCount) $renderUnavailable();
-      }; ?>
-      <div class="attention-rail">
-        <h2 id="attention-title" class="attention-rail-heading"><?= esc(lang('Studio.attention')) ?></h2>
-        <div class="attention-queue-list">
-          <?php $renderQueues(); ?>
+          <?php if (in_array(null, array_column($queues, 4), true)) $renderUnavailable(); ?>
         </div>
-      </div>
+      <?php endif ?>
 
-      <section class="attention-disclosure">
-        <h3 class="attention-summary">
-          <span class="flex items-center gap-2">
-            <?= $studioIcon('chart') ?>
-            <span><?= esc(lang('Studio.attention')) ?></span>
-          </span>
-        </h3>
-        <div class="attention-disclosure-body">
-          <?php $renderQueues(); ?>
-        </div>
-      </section>
-
-      <!-- Recent Patients Access (Preserved context and permissions) -->
       <?php if ($studioCanViewPatients): ?>
         <section class="recent-patients-card" aria-labelledby="recent-title">
           <div class="recent-patients-header">
@@ -440,13 +462,14 @@ $renderUnavailable = static function (): void { ?>
 <?php if ($v4Can('patients', 'create')): ?>
   <?= view('patient/partials/studio_intake_dialog', ['studioIcon' => $studioIcon, 'intakeReturn' => 'dashboard', 'studioCanCreatePatient' => true]) ?>
 <?php endif ?>
-<?php if ($studioCanBook): ?>
-  <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['studioIcon' => $studioIcon, 'bookingReturnTo' => 'dashboard', 'studioCanCreateAppointment' => true, 'hasPatientIntake' => $v4Can('patients', 'create')])) ?>
+<?php if ($openBooking): ?>
+  <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['booking_context' => $deskContext, 'studioIcon' => $studioIcon, 'bookingReturnTo' => 'dashboard', 'studioCanCreateAppointment' => true, 'hasPatientIntake' => $v4Can('patients', 'create')])) ?>
 <?php endif ?>
 <?= $this->endSection() ?>
 
 <?= $this->section('scripts') ?>
 <div id="today-transitions-config" hidden
+  data-review="<?= esc(lang('Studio.deskSelect'), 'attr') ?>"
   data-visit-started="<?= esc(lang('Studio.visitStarted'), 'attr') ?>"
   data-visit-details="<?= esc(lang('Studio.visitDetails'), 'attr') ?>"
   data-action-arrival="<?= esc($studioActionArrival, 'attr') ?>"
@@ -456,6 +479,7 @@ $renderUnavailable = static function (): void { ?>
   data-action-view="<?= esc($studioActionView, 'attr') ?>"
   data-status-updating="<?= esc(lang('UI.appointmentUpdating'), 'attr') ?>"
   data-status-stale="<?= esc(lang('UI.appointmentStatusStale'), 'attr') ?>"
+  data-review-changed="<?= esc(lang('Studio.recordNeedsReview'), 'attr') ?>"
   data-status-error="<?= esc(lang('UI.appointmentTransitionError'), 'attr') ?>"
   data-status-uncertain="<?= esc(lang('UI.appointmentUncertainOutcome'), 'attr') ?>"
   data-base-url="<?= esc(base_url('appointment/'), 'attr') ?>"

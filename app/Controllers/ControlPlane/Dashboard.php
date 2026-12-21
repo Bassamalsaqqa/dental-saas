@@ -43,20 +43,7 @@ class Dashboard extends BaseController
         $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
         $nowUtc = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         $now = $nowUtc->format('Y-m-d H:i:s');
-        $activeSubscriptions = (new ClinicSubscriptionModel())
-            ->withoutTenantScope()
-            ->where('status', 'active')
-            ->groupStart()
-                ->where('start_at IS NULL', null, false)
-                ->orWhere('start_at <=', $now)
-            ->groupEnd()
-            ->groupStart()
-                ->where('end_at IS NULL', null, false)
-                ->orWhere('end_at >', $now)
-            ->groupEnd()
-            ->countAllResults();
-        $activeSubscriptionRows = (new ClinicSubscriptionModel())
-            ->withoutTenantScope()
+        $activeSubscriptionRows = $subscriptionModel->select('plan_id')
             ->where('status', 'active')
             ->groupStart()
                 ->where('start_at IS NULL', null, false)
@@ -83,23 +70,49 @@ class Dashboard extends BaseController
             ->where('end_at <=', $thirtyDaysThreshold)
             ->countAllResults();
 
+        $planRequests = (new PlanRequestModel())->withoutTenantScope();
+        $pendingRequests = $planRequests->where('status', 'pending')->countAllResults();
+        $recentRequestsRaw = $planRequests->select('id,clinic_id,requested_plan_id,requested_duration,status')
+            ->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->findAll(3);
+
+        // Include retired plans that are still referenced. Keep every qualifying subscription.
+        $planIds = array_unique(array_filter(array_merge(
+            array_column($activeSubscriptionRows, 'plan_id'), array_column($recentRequestsRaw, 'requested_plan_id')
+        )));
+        $plans = $planIds ? array_column(
+            $planModel->select('id,name,limits_json')->whereIn('id', array_values($planIds))->findAll(), null, 'id'
+        ) : [];
+        $prices = array_map([PlanModel::class, 'monthlyProjection'], $plans);
         $mrr = 0.0;
-        foreach ($activeSubscriptionRows as $subRow) {
-            if (empty($subRow['plan_id'])) {
-                continue;
-            }
-            $plan = $planModel->find($subRow['plan_id']);
-            if (!$plan) {
-                continue;
-            }
-            $limits = json_decode($plan['limits_json'] ?? '{}', true) ?? [];
-            $price = (float) ($limits['price'] ?? 0);
-            $duration = $limits['duration'] ?? 'monthly';
-            if ($duration === 'yearly' && $price > 0) {
-                $mrr += ($price / 12);
-            } elseif ($duration === 'monthly') {
-                $mrr += $price;
-            }
+        $distribution = [];
+        foreach ($activeSubscriptionRows as $row) {
+            $id = (int) $row['plan_id'];
+            if ($id < 1) continue;
+            $distribution[$id] = ($distribution[$id] ?? 0) + 1;
+            $mrr += $prices[$id] ?? 0.0;
+        }
+        ksort($distribution, SORT_NUMERIC);
+        $planDistribution = [];
+        foreach ($distribution as $id=>$total) {
+            $planDistribution[] = [
+                'label'=>$plans[$id]['name'] ?? (lang('Studio.planName') . ' #' . $id),
+                'value'=>$total,
+            ];
+        }
+        $requestClinicIds = array_values(array_unique(array_column($recentRequestsRaw, 'clinic_id')));
+        $requestClinics = $requestClinicIds ? array_column(
+            $clinicModel->select('id,name')->whereIn('id', $requestClinicIds)->findAll(), 'name', 'id'
+        ) : [];
+        $recentRequests = [];
+        foreach ($recentRequestsRaw as $request) {
+            $duration = $request['requested_duration'] ?? lang('Studio.unknown');
+            $recentRequests[] = [
+                'id'=>(int) $request['id'],
+                'clinic_name'=>$requestClinics[$request['clinic_id']] ?? lang('UI.cpClinicFallback'),
+                'summary'=>($plans[$request['requested_plan_id']]['name'] ?? lang('Studio.planName')) . ' · '
+                    . (in_array($duration, ['monthly','yearly','lifetime'], true) ? lang('Studio.' . $duration) : $duration),
+                'status'=>$request['status'] ?? 'pending',
+            ];
         }
 
         $recentClinics = $clinicModel
@@ -155,51 +168,6 @@ class Dashboard extends BaseController
         $lastEvent = $auditModel->selectMax('created_at', 'last_event')->first();
         $lastEventAt = $lastEvent['last_event'] ?? null;
 
-        $planRequestModel = (new PlanRequestModel())->withoutTenantScope();
-        $pendingRequests = $planRequestModel->where('status', 'pending')->countAllResults();
-        $recentRequestsRaw = $planRequestModel->orderBy('created_at', 'DESC')->limit(3)->findAll();
-        $recentRequests = [];
-
-        if (!empty($recentRequestsRaw)) {
-            $planModel = new PlanModel();
-            foreach ($recentRequestsRaw as $request) {
-                $clinic = $clinicModel->find($request['clinic_id']);
-                $plan = $planModel->find($request['requested_plan_id']);
-                $recentRequests[] = [
-                    'clinic_name' => $clinic['name'] ?? 'Clinic',
-                    'summary' => ($plan['name'] ?? 'Plan') . ' • ' . ucfirst($request['requested_duration'] ?? 'monthly'),
-                    'status' => $request['status'] ?? 'pending',
-                ];
-            }
-        }
-
-        $planDistributionRows = (new ClinicSubscriptionModel())
-            ->withoutTenantScope()
-            ->select('plan_id, COUNT(*) as total')
-            ->where('status', 'active')
-            ->groupStart()
-                ->where('start_at IS NULL', null, false)
-                ->orWhere('start_at <=', $now)
-            ->groupEnd()
-            ->groupStart()
-                ->where('end_at IS NULL', null, false)
-                ->orWhere('end_at >', $now)
-            ->groupEnd()
-            ->groupBy('plan_id')
-            ->findAll();
-        $planDistribution = [];
-        foreach ($planDistributionRows as $row) {
-            $planId = (int) ($row['plan_id'] ?? 0);
-            if ($planId <= 0) {
-                continue;
-            }
-            $plan = $planModel->find($planId);
-            $planDistribution[] = [
-                'label' => $plan['name'] ?? ('Plan #' . $planId),
-                'value' => (int) ($row['total'] ?? 0),
-            ];
-        }
-
         $clinicGrowth = [];
         for ($i = 5; $i >= 0; $i--) {
             $monthStart = date('Y-m-01 00:00:00', strtotime('-' . $i . ' months'));
@@ -209,18 +177,18 @@ class Dashboard extends BaseController
                 ->where('created_at <=', $monthEnd)
                 ->countAllResults();
             $clinicGrowth[] = [
-                'label' => date('M', strtotime('-' . $i . ' months')),
+                'label' => substr($monthStart, 0, 7),
                 'value' => $count,
             ];
         }
 
         $data = [
-            'title' => 'Control Plane Dashboard',
+            'title' => lang('Studio.platformOverview'),
             'global_mode' => true,
             'stats' => [
                 'total_clinics' => $totalClinics,
                 'active_clinics' => $activeClinics,
-                'active_subscriptions' => $activeSubscriptions,
+                'active_subscriptions' => count($activeSubscriptionRows),
                 'active_plans' => $activePlans,
                 'active_users' => $activeUsers,
                 'expiring_subscriptions' => $expiringCount,
@@ -233,7 +201,6 @@ class Dashboard extends BaseController
             ],
             'recent_clinics' => $recentClinics,
             'recent_plan_requests' => $recentRequests,
-            'activity_series' => $activitySeries,
             'storage_top' => $storageTop,
             'chart_data' => [
                 'activity_series' => $activitySeries,

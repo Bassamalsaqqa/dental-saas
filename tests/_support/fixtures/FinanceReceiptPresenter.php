@@ -8,7 +8,7 @@ $canEdit = ($argv[2] ?? '') !== 'viewer';
 foreach (['Finance', 'Studio', 'UI'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
-foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceWebMoney'] as $class) {
+foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 function helper($name) {}
@@ -22,6 +22,7 @@ function config($name) { return (object) ['enabled' => false]; }
 function asset_version($path) { return 'fixture'; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="synthetic">'; }
 function formatDate($date) { return $date; }
+function ui_initials($first, $last, $fallback) { return $fallback; }
 function workflow_back($path) { return base_url($path); }
 function workflow_context_url($path) { return base_url($path); }
 function base_url($path) { return '/' . $path; }
@@ -46,14 +47,38 @@ class ReceiptView
 
     public function render(bool $expense): void
     {
+        $mode = $GLOBALS['argv'][2] ?? '';
+        if (in_array($mode, ['receive', 'patient', 'provider', 'print'], true)) {
+            $kind = $mode === 'provider' ? 'provider' : 'patient';
+            $account = ['name'=>'Synthetic', 'code'=>'F-42'];
+            $filters = ['account'=>'42'];
+            $page = 1;
+            $url = static fn() => '/finance/statements';
+            $start = $end = $statement_currency = '';
+            $statement_return = 'finance/statements';
+            $interactive = $mode !== 'print';
+            $current_settlements = [17=>'174.50 ILS'];
+            $rows = [['id'=>17, 'finance_id'=>17, 'document_date'=>'2026-12-10', 'reference'=>'SYN-17',
+                'currency'=>'ILS', 'opening'=>0, 'movement'=>250, 'closing'=>250]];
+            $statement = ['rows'=>$rows, 'totals'=>[], 'undated_expense_cash'=>false];
+            $events = [];
+            require APPPATH . 'Views/finance/partials/' . ($mode === 'receive' ? 'receive_payment' : 'statement_results') . '.php';
+            return;
+        }
         $patient = $examination = null;
         $base_currency = $booked_unit = 'ILS';
         $currency_options = ['ILS', 'USD', 'EUR'];
         $supports_payment_exchange_fields = $expense_payable = true;
         $refundable_cash = $net_cash = 15;
         $paid_total = 20;
+        $reversible = [31 => true];
+        if (($GLOBALS['argv'][2] ?? '') === 'unverified') {
+            $currentInvoice = ['due'=>null, 'eligible'=>false];
+            $booked_unit = 'UNKNOWN';
+        }
         $provider_payouts = $expense ? [] : [[
             'id' => 9, 'finance_id' => 17, 'currency' => 'ILS', 'gross_amount' => 100,
+            'clinic_id'=>2, 'provider_type'=>'guest', 'provider_name_snapshot'=>'نور Example', 'status'=>'unpaid',
             'provider_share_amount' => 10, 'provider_paid_amount' => 0, 'provider_balance_due' => 10,
         ]];
         $provider_payout_summary = \App\Services\ProviderCurrencySummary::summarize($provider_payouts);
@@ -74,6 +99,21 @@ class ReceiptView
         ];
         foreach ($payments as $index => $payment) {
             $payments[$index] += ['booked_unit' => 'ILS', 'payment_date' => '2026-02-15'];
+        }
+        if (in_array($mode, ['converted', 'same-unit', 'legacy', 'unknown-unit', 'expense'], true)) {
+            $patient = ['id'=>42, 'first_name'=>'نور', 'last_name'=>'Test & Co', 'patient_id'=>'F-42'];
+            $finance['counterparty_name'] = 'Supplier';
+            $settlementNotice = ['key'=>'paymentRecordedNotice', 'receipt'=>31];
+            $settlementReview = ['payment'=>['receipt'=>31, 'token'=>'synthetic']];
+            if ($mode === 'converted') {
+                $payments[0] += ['amount_original'=>'2.75', 'currency'=>'USD'];
+                $receipt_balances = [31=>'90.00'];
+            } elseif ($mode === 'same-unit') {
+                $payments[0] += ['amount_original'=>'10.00', 'currency'=>'ILS'];
+            } elseif ($mode === 'unknown-unit') {
+                $payments[0]['amount_original'] = '2.75';
+                $payments[0]['booked_unit'] = null;
+            }
         }
         include APPPATH . 'Views/finance/show.php';
     }

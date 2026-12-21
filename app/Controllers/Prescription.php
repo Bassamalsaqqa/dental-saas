@@ -7,6 +7,8 @@ use App\Models\PatientModel;
 use App\Services\ActivityLogger;
 use App\Services\ClinicSchedulingSettings;
 use App\Libraries\ClinicalFormRetry;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use CodeIgniter\Exceptions\PageNotFoundException;
 
 class Prescription extends BaseController
@@ -289,6 +291,8 @@ class Prescription extends BaseController
         $token = ClinicalFormRetry::issue(session(), $path, [
             'patient_id' => ClinicSchedulingSettings::positiveInt($post['patient_id'] ?? null),
             'record_patient_id' => (int) ($prescription['patient_id'] ?? 0),
+            // The update path already matched this exact row before validating fields.
+            'record_revision' => $prescription ? PrescriptionModel::editRevision($prescription) : null,
             'appointment_id' => $prescription ? $prescription['source_appointment_id'] : $appointment,
             'source_provider_user_id' => $postedString('source_provider_user_id'),
             'source_schedule_revision' => $postedString('source_schedule_revision'),
@@ -332,7 +336,7 @@ class Prescription extends BaseController
             }
         }
 
-        $data['languageRetry'] = $retry['languageRetry'] ?? null;
+        $data['languageRetry'] ??= $retry['languageRetry'] ?? null;
         if ($retry) {
             $retry['draft'] = $draft;
             $retry['errors'] = $errors;
@@ -433,6 +437,24 @@ class Prescription extends BaseController
         }
     }
 
+    /** Screen and print must identify the same current, clinic-scoped patient. */
+    private function prescriptionForDisplay(int $clinicId, int $id): array
+    {
+        $record = $this->prescriptionModel
+            ->select('prescriptions.*, patients.patient_id as patient_number, patients.first_name, patients.last_name,
+                patients.phone, patients.email, patients.date_of_birth, patients.gender,
+                users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
+            ->join('users', 'users.id = prescriptions.created_by', 'left')
+            ->where('prescriptions.clinic_id', $clinicId)
+            ->where('patients.clinic_id', $clinicId)
+            ->where('patients.deleted_at', null)
+            ->where('prescriptions.deleted_at', null)
+            ->where('prescriptions.id', $id)
+            ->first();
+        return $record ?: throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -440,23 +462,12 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
-                    ->join('users', 'users.id = prescriptions.created_by', 'left')
-                    ->where('prescriptions.clinic_id', $clinicId)
-                    ->where('patients.clinic_id', $clinicId)
-                    ->where('patients.deleted_at', null)
-                    ->where('prescriptions.deleted_at', null)
-                    ->where('prescriptions.id', $id)
-                    ->first();
-        
-        if (!$prescription) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
-        }
+        $prescription = $this->prescriptionForDisplay((int) $clinicId, (int) $id);
 
         $data = [
-            'title' => 'Prescription Details',
+            'title' => lang('Prescription.details_title'),
             'prescription' => $prescription,
+            'command_revision' => \App\Services\ClinicalActionRevision::forRecord('prescription', $prescription),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
                 ?? $this->resolveReturnTo((int) $prescription['patient_id'], $this->request->getGet('return_to')),
         ];
@@ -471,12 +482,12 @@ class Prescription extends BaseController
             return null;
         }
 
-        if (preg_match('#^(patients|prescription|prescriptions)(\\?|$)#', $returnTo)) {
+        if (preg_match('#^(prescription|prescriptions)(\\?|$)#', $returnTo)) {
             return $returnTo;
         }
-
-        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
-            return $returnTo;
+        if (preg_match('#^patients(?:\?|$)#', $returnTo)
+            || \App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return has_permission('patients', 'view') ? $returnTo : null;
         }
 
         return null;
@@ -507,6 +518,14 @@ class Prescription extends BaseController
             || $retry['appointment_id'] !== $prescription['source_appointment_id'])) {
             throw new PageNotFoundException('Prescription not found');
         }
+        $revision = PrescriptionModel::editRevision($prescription);
+        $returnTo = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
+        // The URL's token is spent. Keep the rotated link even when discarding the stale draft.
+        $languageRetry = $retry['languageRetry'] ?? null;
+        $reviewRequired = $retry && !RecordRevision::matches($retry['record_revision'] ?? null, $revision);
+        if ($reviewRequired) {
+            $retry = null;
+        }
         $owner = $this->resolveActiveClinicPatient((int) $clinicId, $prescription['patient_id']);
         $patient = $retry && $retry['patient_id'] !== (int) $prescription['patient_id']
             ? $this->resolveActiveClinicPatient((int) $clinicId, $retry['patient_id']) : $owner;
@@ -518,11 +537,14 @@ class Prescription extends BaseController
         if (!$owner) {
             $unmatchedPatient = ClinicalFormRetry::issue(session(), 'prescription/' . (int) $id . '/update', [
                 'record_patient_id' => (string) $prescription['patient_id'],
+                'record_revision' => $revision,
             ]);
             unset($prescription['patient_id']);
         }
-        $returnTo = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
         $data = [
+            'reviewRequired' => $reviewRequired,
+            'languageRetry' => $languageRetry,
+            'record_revision' => $owner ? $revision : null,
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
             'title' => 'Edit Prescription',
             'prescription' => $prescription,
@@ -549,6 +571,7 @@ class Prescription extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
         }
         $input = $this->request->getPost();
+        $input['record_revision'] = $this->reviewedRecordRevision();
         $owner = $this->resolveActiveClinicPatient((int) $clinicId, $prescription['patient_id']);
         if (!$owner) {
             // A guessed raw ID must not distinguish an unmatched owner from any other patient.
@@ -558,10 +581,16 @@ class Prescription extends BaseController
             $evidence = ClinicalFormRetry::take(session(), 'prescription/' . (int) $id . '/update',
                 $input['unmatched_patient'], languageSwitch: false);
             $input['original_patient_id'] = $evidence['record_patient_id'];
+            $input['record_revision'] = $evidence['record_revision'] ?? null;
         } elseif (isset($input['unmatched_patient'])) {
             throw new PageNotFoundException();
         }
         ClinicalFormRetry::checkPatient($prescription, $input);
+        $returnTo = $this->editDestination((int) $id, (int) ($owner['id'] ?? 0), $input['return_to'] ?? null);
+        $reviewPath = 'prescription/' . (int) $id . '/edit' . ($returnTo ? '?' . http_build_query(['return_to'=>$returnTo]) : '');
+        if (!RecordRevision::matches($input['record_revision'], PrescriptionModel::editRevision($prescription))) {
+            return $this->clinicalCommandFailure($reviewPath);
+        }
 
         $rules = [
             'patient_id' => 'required|integer',
@@ -633,6 +662,8 @@ class Prescription extends BaseController
                     );
                 }
             );
+        } catch (RecordChanged) {
+            return $this->clinicalCommandFailure($reviewPath);
         } catch (\DomainException $e) {
             return $this->retryPrescription($e->getMessage(), $prescription);
         }
@@ -657,42 +688,49 @@ class Prescription extends BaseController
         $prescription = $this->prescriptionModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$prescription) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Prescription not found']);
-            }
-            return redirect()->to(base_url('prescription'))->with('error', 'Prescription not found');
+            return $this->clinicalCommandFailure('prescription', 200, 'recordUnavailable');
         }
 
-        if ($this->prescriptionModel->delete($id)) {
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($prescription['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-            
-            // Log the prescription deletion activity
-            $this->activityLogger->logPrescriptionActivity(
-                'delete',
-                $id,
-                "Prescription deleted for {$patientName} - Status was: {$prescription['status']}"
-            );
-            
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => 'Prescription deleted successfully']);
-            }
-
-            $returnTo = $this->sanitizeInternalReturnTo(
-                (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
-                ['patient', 'patients', 'prescription', 'prescriptions']
-            );
-            if ($returnTo) {
-                return redirect()->to(base_url($returnTo))->with('success', lang('Studio.noticePrescriptionDeleted'));
-            }
-            return redirect()->to(base_url('prescription'))->with('success', lang('Studio.noticePrescriptionDeleted'));
-        } else {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete prescription']);
-            }
-            return redirect()->to(base_url('prescription'))->with('error', 'Failed to delete prescription. Please try again.');
+        $clinicId = (int) $clinicId;
+        $id = (int) $id;
+        $revision = $this->reviewedRecordRevision();
+        if ($revision === '') {
+            return $this->clinicalCommandFailure('prescription/'.$id);
         }
+        try {
+            \App\Services\ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $revision, $prescription) {
+                \App\Services\ClinicalWriteTransaction::lockParents($this->db, $clinicId, $prescription['patient_id'], null);
+                $locked = \App\Services\ClinicalWriteTransaction::lockPrescriptionForDelete($this->db, $clinicId, $id);
+                if (!$locked || (int) $locked['patient_id'] !== (int) $prescription['patient_id']) {
+                    throw new \App\Services\ClinicalRecordChanged();
+                }
+                \App\Services\ClinicalActionRevision::check($revision, 'prescription', $locked);
+                $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
+                $name = trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? ''));
+                if (!$this->prescriptionModel->where('clinic_id', $clinicId)->delete($id)
+                    || !$this->activityLogger->logPrescriptionActivity('delete', $id,
+                        "Prescription deleted for {$name} - Status was: {$locked['status']}")) {
+                    throw new \RuntimeException('Prescription removal not recorded.');
+                }
+            }, true);
+        } catch (\App\Services\ClinicalRecordChanged) {
+            return $this->clinicalCommandFailure('prescription/'.$id);
+        } catch (\App\Services\PatientWriteUnconfirmed) {
+            return $this->clinicalCommandFailure('prescriptions', 503, 'commandUnknown');
+        } catch (\Throwable $e) {
+            log_message('error', 'Prescription deletion failed: {exception}', ['exception'=>get_class($e)]);
+            return $this->clinicalCommandFailure('prescription/'.$id, 422, 'deleteFailed');
+        }
+
+        $message = lang('Studio.noticePrescriptionDeleted');
+        if ($this->request->isAJAX()) {
+            return $this->response->setJSON(['success' => true, 'message' => $message]);
+        }
+        $returnTo = $this->sanitizeInternalReturnTo(
+            (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
+            ['patient', 'patients', 'prescription', 'prescriptions']
+        );
+        return redirect()->to(base_url($returnTo ?: 'prescription'))->with('success', $message);
     }
 
     public function remove($id)
@@ -707,19 +745,7 @@ class Prescription extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $prescription = $this->prescriptionModel->select('prescriptions.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.email, patients.date_of_birth, patients.gender, users.first_name as creator_first_name, users.last_name as creator_last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
-                    ->join('users', 'users.id = prescriptions.created_by', 'left')
-                    ->where('prescriptions.clinic_id', $clinicId)
-                    ->where('patients.clinic_id', $clinicId)
-                    ->where('patients.deleted_at', null)
-                    ->where('prescriptions.deleted_at', null)
-                    ->where('prescriptions.id', $id)
-                    ->first();
-        
-        if (!$prescription) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
-        }
+        $prescription = $this->prescriptionForDisplay((int) $clinicId, (int) $id);
 
         $data = [
             'title' => 'Print Prescription',

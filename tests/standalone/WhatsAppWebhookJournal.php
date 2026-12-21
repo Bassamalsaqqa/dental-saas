@@ -68,7 +68,21 @@ namespace Config {
     }
 }
 namespace App\Models {
-    class NotificationModel {}
+    class NotificationModel
+    {
+        public static array $updates = [];
+        public function withoutTenantScope(): static { return $this; }
+        public function where(...$args): static { return $this; }
+        public function whereNotIn(...$args): static { return $this; }
+        public function first(): array {
+            return ['id'=>41, 'clinic_id'=>7, 'channel_type'=>'whatsapp',
+                'recipient_type'=>'patient', 'recipient_id'=>124, 'status'=>'sent'];
+        }
+        public function update($id, $row): bool {
+            self::$updates[] = [$id, $row['status']];
+            return true;
+        }
+    }
     class NotificationAttemptModel
     {
         public function withoutTenantScope(): static { return $this; }
@@ -97,35 +111,42 @@ namespace App\Models {
     {
         public static array $matches = [];
         public static array $updates = [];
-        public function update(int $id, array $fields): void {
-            self::$updates[] = [$id, $fields];
-            if (self::$patients === null) return;
-            foreach (self::$patients as $index => $patient) {
-                if ($patient['id'] !== $id) continue;
-                \check($patient['clinic_id'] === end(self::$lookups), 'patient update clinic');
-                self::$patients[$index] = $fields + $patient;
-                return;
-            }
-            throw new \LogicException('Unexpected patient update');
-        }
         public static array $lookups = [];
         public static ?array $patients = null;
-        private array $criteria = [];
-        public function where(...$args): static {
-            \check($args[0] === 'clinic_id', 'tenant predicate');
-            $this->criteria = [];
-            self::$lookups[] = $args[1];
-            return $this;
+        private ?int $locked = null;
+        public function withIdentityLock(int $clinic, callable $write): mixed {
+            \check($clinic > 0 && !$this->locked, 'contact lock order');
+            if (\CodeIgniter\Model::$failure === 'identity-lock') throw new \RuntimeException('busy');
+            $this->locked = $clinic;
+            try { return $write(); } finally { $this->locked = null; }
         }
-        public function findAll(...$args): array {
-            \check($args === [2], 'ambiguity check');
-            $clinic = end(self::$lookups);
+        public function updateMatchedIdentity(array $matched, array $fields): bool {
+            $id = $matched['id'];
+            \check($this->locked === $matched['clinic_id'], 'patient update clinic');
+            if (self::$patients === null) {
+                self::$updates[] = [$id, $fields];
+                return true;
+            }
+            foreach (self::$patients as $index => $patient) {
+                if ($patient['id'] !== $id) continue;
+                foreach (['clinic_id','patient_id','wa_number','bsuid','parent_bsuid'] as $key) {
+                    if (($patient[$key] ?? null) !== $matched[$key]) return false;
+                }
+                self::$updates[] = [$id, $fields];
+                self::$patients[$index] = $fields + $patient;
+                return true;
+            }
+            return false;
+        }
+        public function lockedIdentityMatches(int $clinic, array $criteria): array {
+            \check($clinic === $this->locked, 'tenant predicate within contact lock');
+            self::$lookups[] = $clinic;
             $matches = self::$matches;
             if (self::$patients !== null) {
                 $matches = [];
                 foreach (self::$patients as $patient) {
                     if ($patient['clinic_id'] !== $clinic) continue;
-                    foreach ($this->criteria as $field => $values) {
+                    foreach ($criteria as $field => $values) {
                         if (in_array($patient[$field] ?? null, $values, true)) {
                             $matches[] = $patient;
                             break;
@@ -133,20 +154,16 @@ namespace App\Models {
                     }
                 }
             }
-            return array_slice($matches, 0, 2);
+            return array_map(static fn($row) => $row + ['clinic_id'=>$clinic, 'wa_number'=>null, 'bsuid'=>null,
+                'parent_bsuid'=>null], array_slice($matches, 0, 2));
         }
-        public function groupStart(): static { return $this; }
-        public function orWhereIn($field, $values): static {
-            $this->criteria[$field] = $values;
-            return $this;
-        }
-        public function groupEnd(): static { return $this; }
     }
     class WhatsAppOptoutModel extends NotificationAttemptModel
     {
         public static array $records = [];
         public function first() { return null; }
         public function insert($row): bool {
+            if (\CodeIgniter\Model::$failure === 'withdrawal') return false;
             self::$records[] = $row;
             return true;
         }
@@ -178,6 +195,9 @@ namespace {
         exit;
     }
     require __DIR__ . '/../../app/Services/WhatsAppOptOutText.php';
+    require __DIR__ . '/../../app/Services/ClinicalWriteTransaction.php';
+    require_once __DIR__ . '/../_support/fixtures/WhatsAppStaffConnection.php';
+    require_once __DIR__ . '/../../app/Services/WhatsAppStaffStore.php';
     require __DIR__ . '/../../app/Models/PlatformSecretModel.php';
     require __DIR__ . '/../../app/Models/ClinicNotificationChannelModel.php';
     require __DIR__ . '/../../app/Services/WhatsAppClient.php';
@@ -212,6 +232,12 @@ namespace {
     }
     check($logs === array_fill(0, 2, ['error','WHATSAPP_WEBHOOK_JOURNAL_FAILED']), 'private diagnostics');
     Model::$failure = '';
+    // Continue with the transaction double for journal, withdrawal and replay cases.
+    $batch = $controller->body;
+    Model::useJournal($journal = new CodeIgniter\Database\BaseConnection());
+    $controller = new App\Controllers\Webhooks\WhatsAppWebhook();
+    $controller->request = $controller->response = $controller;
+    $controller->body = $batch;
     $summary = $controller->events()['summary'];
     check($controller->code === 200 && $summary['journaled'] === 4 && $summary['duplicates'] === 2
         && $summary['processed'] === 4 && !$summary['errors'] && $summary['optouts_created'] === 1, 'mixed batch');
@@ -348,11 +374,66 @@ namespace {
     $result = $controller->events()['summary'];
     check($result['processed'] === 1 && !$result['errors'] && !$result['optouts_created']
         && count(WhatsAppOptoutModel::$records) === $before, 'non-text event cannot issue withdrawal command');
+    foreach (['user_id'=>'bsuid', 'parent_user_id'=>'parent_bsuid'] as $incoming=>$stored) {
+        PatientWhatsAppModel::$patients = [['clinic_id'=>7, 'id'=>104, 'patient_id'=>124, $stored=>'synthetic-only']];
+        $message = ['id'=>'id-only-'.$incoming, 'type'=>'text', $incoming=>'synthetic-only', 'text'=>['body'=>'STOP']];
+        $change = ['field'=>'messages', 'value'=>['metadata'=>$direct, 'messages'=>[$message]]];
+        $controller->body = json_encode(['entry'=>[['changes'=>[$change]]]], JSON_THROW_ON_ERROR);
+        $before = count(WhatsAppOptoutModel::$records);
+        check($controller->events()['summary']['optouts_created'] === 1, 'identifier-only withdrawal');
+        $identifierStop = end(WhatsAppOptoutModel::$records);
+        check($identifierStop['patient_id'] === 124 && $identifierStop['wa_number'] === null && $identifierStop[$stored] === 'synthetic-only',
+            'identifier-only patient attribution');
+        check($controller->events()['summary']['duplicates'] === 1 && count(WhatsAppOptoutModel::$records) === $before + 1,
+            'identifier-only replay');
+    }
+    // A unique contact can also be the only signed source of an identifier.
+    foreach (['user_id'=>'bsuid', 'parent_user_id'=>'parent_bsuid'] as $incoming=>$stored) {
+        PatientWhatsAppModel::$patients = [['clinic_id'=>7, 'id'=>104, 'patient_id'=>124, $stored=>'only-in-contact']];
+        $message = ['id'=>'contact-only-'.$incoming, 'type'=>'text', 'text'=>['body'=>'STOP']];
+        $change = ['field'=>'messages', 'value'=>['metadata'=>$direct, 'messages'=>[$message],
+            'contacts'=>[[$incoming=>'only-in-contact']]]];
+        $controller->body = json_encode(['entry'=>[['changes'=>[$change]]]], JSON_THROW_ON_ERROR);
+        check($controller->events()['summary']['optouts_created'] === 1, 'contact identifier withdrawal');
+        $stopRow = end(WhatsAppOptoutModel::$records);
+        check($stopRow['patient_id'] === 124 && $stopRow['wa_number'] === null && $stopRow[$stored] === 'only-in-contact',
+            'patient attributed by sole contact identifier');
+    }
+
+    $receipt = new ReflectionMethod($controller, 'applyParentNotificationWebhookStatus');
+    $original = ['clinic_id'=>7, 'id'=>104, 'patient_id'=>124, 'wa_number'=>'0007',
+        'resolution_status'=>'pending', 'updated_at'=>'2026-12-18 10:05:00'];
+    PatientWhatsAppModel::$patients = [$original];
+    $identity = ['wa_number'=>'0007', 'bsuid'=>'from-an-earlier-registration'];
+    $receipt->invoke($controller, 7, 41, 'delivered', null, 123, 'original', $identity, '2026-12-18 15:00:00');
+    check(PatientWhatsAppModel::$patients === [$original], 'local 10:05 can follow 15:00 UTC on re-registration');
+    Model::$failure = 'identity-lock';
+    $receipt->invoke($controller, 7, 41, 'read', null, 123, 'original', $identity, '2026-12-20 15:00:00');
+    check(\App\Models\NotificationModel::$updates === [[41,'delivered'],[41,'read']]
+        && PatientWhatsAppModel::$patients === [$original], 'receipt evidence survives an enrichment outage');
+    Model::$failure = '';
+    $receipt->invoke($controller, 7, 41, 'read', null, 123, 'fresh', ['wa_number'=>'0007','bsuid'=>'current'], '2026-12-20 15:00:00');
+    check(PatientWhatsAppModel::$patients[0]['bsuid'] === 'current', 'a strictly earlier registration remains eligible');
+    PatientWhatsAppModel::$patients = null;
+    foreach (['identity-lock', 'withdrawal'] as $failure) {
+        $id = 'retry-stop-'.$failure;
+        $change = ['field'=>'messages','value'=>['metadata'=>$direct,'messages'=>[['id'=>$id] + $stop]]];
+        $controller->body = json_encode(['entry'=>[['changes'=>[$change]]]], JSON_THROW_ON_ERROR);
+        $before = count(WhatsAppOptoutModel::$records);
+        Model::$failure = $failure;
+        $failed = $controller->events();
+        check($controller->code === 503 && $failed === ['error'=>'WEBHOOK_JOURNAL_UNAVAILABLE']
+            && !isset(Model::$rows[$id.'/message:text']) && count(WhatsAppOptoutModel::$records) === $before
+            && $journal->transDepth === 0 && $journal->transStatus(), 'withdrawal rollback allows retry');
+        Model::$failure = '';
+        check($controller->events()['summary']['optouts_created'] === 1
+            && $controller->events()['summary']['duplicates'] === 1
+            && count(WhatsAppOptoutModel::$records) === $before + 1, 'retry records STOP exactly once');
+    }
     echo "Offline WhatsApp webhook journal passed\n";
 
     require __DIR__ . '/../../app/Services/WhatsAppStaffText.php';
     require __DIR__ . '/../_support/fixtures/OfflineStaffLink.php';
-    Model::useJournal(new CodeIgniter\Database\BaseConnection());
 
     function signedStaffRequest(
         Closure $receive,

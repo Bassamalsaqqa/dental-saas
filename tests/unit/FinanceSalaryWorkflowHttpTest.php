@@ -95,8 +95,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $snapshot = fn() => array_map($rows, ['finances','finance_payments','finance_checkout_requests','activity_logs','clinical_charge_lines']);
             $before = $snapshot();
             foreach (['ILS', ''] as $wrong) {
-                $this->postFinance('/finance/store', ['currency'=>$wrong, 'exchange_rate'=>'1.00'] + $terms)->assertRedirect();
-                self::assertSame(lang('Finance.chargeCurrencyMismatch'), session()->getFlashdata('error'));
+                $response = $this->postFinance('/finance/store', ['currency'=>$wrong, 'exchange_rate'=>'1.00'] + $terms);
+                $retry = $this->creationRejection($response, '/finance/create');
+                self::assertSame(lang('Finance.chargeCurrencyMismatch'), $retry['error']);
+                self::assertSame($terms['checkout_request_key'], $retry['draft']['checkout_request_key']);
                 self::assertSame($before, $snapshot());
             }
             $this->postFinance('/finance/store', $terms)->assertRedirect();
@@ -515,6 +517,74 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame((int) $closed, $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic,
             'entity_type' => 'finance', 'entity_id' => $id, 'action' => 'write_off'])->countAllResults());
         self::assertSame($closed ? 0.0 : 1.0, (float) $this->db->table('finances')->where('id', $id)->get()->getRow('balance_due'));
+
+        // ILS 1.01 books as USD 0.25. Inverting that rounded booking would lose one agora.
+        $this->postFinance('/finance/store', [
+            'patient_id'=>$this->patient, 'transaction_type'=>'invoice', 'service_type'=>'consultation',
+            'transaction_date'=>'2026-11-01', 'description'=>'Synthetic FX void', 'payment_method'=>'cash',
+            'amount_original'=>'1.00', 'currency'=>'USD', 'exchange_rate'=>'1.00',
+        ])->assertRedirect();
+        $fxId = (int) $this->db->table('finances')->where(['clinic_id'=>$this->clinic,
+            'transaction_type'=>'invoice', 'currency'=>'USD'])->get()->getRow('id');
+        self::assertGreaterThan(0, $fxId);
+        $fxPost = function (string $operation, string $suffix, array $fields = []) use ($requests, $fxId): array {
+            $wire = $requests->issue($this->clinic, $this->actor, $operation, [$fxId]);
+            $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            $path = "/finance/$fxId/payments" . $suffix;
+            $result = json_decode($this->postFinance($path, $input)->getJSON(), true);
+            self::assertTrue($result['success'] ?? false, json_encode($result));
+            if ($operation === 'void') {
+                $retry = json_decode($this->postFinance($path, $input)->getJSON(), true);
+                self::assertTrue($retry['request_replayed'] ?? false);
+                self::assertSame($result['settlement_result'], $retry['settlement_result']);
+            }
+            return $result['settlement_result']['receipts']['finance'][0];
+        };
+        $fxTerms = ['amount_original'=>'1.01', 'exchange_rate'=>'0.25'] + $terms;
+        $paid = $fxPost('payment', '', $fxTerms);
+        $reversed = $fxPost('void', "/{$paid['id']}/void");
+        self::assertSame((int) $paid['id'], (int) $reversed['related_payment_id']);
+        $rows = $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic, 'finance_id'=>$fxId])
+            ->orderBy('id')->get()->getResultArray();
+        self::assertSame(['payment', 'void'], array_column($rows, 'type'));
+        foreach ($rows as $row) {
+            self::assertSame(['ILS', '1.01', '0.250000', '0.25'],
+                [$row['currency'], $row['amount_original'], $row['exchange_rate'], $row['amount']]);
+        }
+        $fxEvents = array_column($posting()['rows'], null, 'id');
+        $in = $fxEvents[$paid['id']];
+        $out = $fxEvents[$reversed['id']];
+        self::assertSame(['USD', 'USD'], [$in['base_currency'], $out['base_currency']]);
+        self::assertSame(0.0, $in['signed_amount_base'] + $out['signed_amount_base']);
+        self::assertSame(0.0, $in['amount_original'] - $out['amount_original']);
+
+        // New cash cannot make the fully reversed receipt eligible again.
+        $second = $fxPost('payment', '', $fxTerms);
+        $wire = $requests->issue($this->clinic, $this->actor, 'void', [$fxId]);
+        $this->postFinance("/finance/$fxId/payments/{$paid['id']}/void",
+            array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))
+            ->assertJSONFragment(['success'=>false, 'message'=>lang('Finance.nothingToReverse')]);
+        self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+
+        // An unlinked refund caps the invoice even with no adjustments linked to this receipt.
+        $fxPost('refund', '/refund', ['amount_original'=>'0.40'] + $fxTerms);
+        $partial = $fxPost('void', "/{$second['id']}/void");
+        self::assertSame(['0.15', '0.60'], [$partial['amount'], $partial['amount_original']]);
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $copy = $this->get("/finance/$fxId/invoice?receipt={$paid['id']}");
+            $copy->assertOK();
+            $html = $copy->response()->getBody();
+            self::assertStringContainsString(lang('Finance.receiptVoided'), $html);
+            self::assertStringContainsString('#' . $reversed['id'], $html);
+            self::assertStringContainsString('1.01 ILS', $html);
+            self::assertStringContainsString('0.75 USD', $html);
+            self::assertStringNotContainsString('#' . $partial['id'] . ' ·', $html);
+            $other = $this->get("/finance/$fxId/invoice?receipt={$second['id']}")->response()->getBody();
+            self::assertStringNotContainsString(lang('Finance.receiptVoided'), $other);
+            self::assertStringContainsString(lang('Finance.linkedVoid'), $other);
+            self::assertStringContainsString('#' . $partial['id'] . ' · 0.15 USD', $other);
+        }
     }
 
     private function renderedExport(string $html): array
@@ -531,6 +601,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $fields[$key] = $input->getAttribute('value');
         }
         self::assertNotEmpty($fields[csrf_token()]);
+        self::assertSame(\App\Libraries\StudioContext::marker(), $fields['rendered_context']);
         self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $fields['export_request']);
         return $fields;
     }
@@ -543,7 +614,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             return $this->withSession(session()->get())->withHeaders([
                 'Cookie'=>$cookie->getName().'='.$cookie->getValue(),
                 'Content-Type'=>'application/x-www-form-urlencoded',
-            ])->withBody(http_build_query($fields).$suffix)->post('/finance/export', $fields);
+            ])->withBody(http_build_query($fields).$suffix)->postRenderedFields('/finance/export', $fields);
         } finally {
             $this->withBody('')->withHeaders([]);
         }
@@ -572,7 +643,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $expected = array_column($this->db->table('finances')->select('id')->where('clinic_id',$this->clinic)
             ->orderBy('id','DESC')->get()->getResultArray(), 'id');
         self::assertCount(1601, $expected);
-        $fields = ['include_all_events'=>'0','all_history'=>'1','export_request'=>bin2hex(random_bytes(16)),csrf_token()=>csrf_hash()];
+        $fields = ['rendered_context'=>\App\Libraries\StudioContext::marker(),
+            'include_all_events'=>'0','all_history'=>'1','export_request'=>bin2hex(random_bytes(16)),csrf_token()=>csrf_hash()];
         gc_collect_cycles();
         memory_reset_peak_usage();
         $baseline = memory_get_usage();
@@ -625,7 +697,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('finances')->where('id',$ids[601])->update(['payment_status'=>'paid']);
         $this->db->table('finances')->where('id',$ids[602])->update(['transaction_date'=>'2026-11-02']);
         $raw = array_merge(array_reverse($chosen),range($foreign,$foreign+9000),$chosen,[$ids[601],$ids[602],PHP_INT_MAX]);
-        $selected = ['ids'=>implode(',', $raw),'export_request'=>bin2hex(random_bytes(16)),
+        $selected = ['rendered_context'=>\App\Libraries\StudioContext::marker(),
+            'ids'=>implode(',', $raw),'export_request'=>bin2hex(random_bytes(16)),
             'start_date'=>'2026-11-01','end_date'=>'2026-11-01','status'=>'pending','include_all_events'=>'0',csrf_token()=>csrf_hash()];
         foreach (['0','01','1,','1,,2','-1','1x',PHP_INT_MAX.'0'] as $bad) {
             $this->submitExport(['ids'=>$bad]+$selected)->assertStatus(400);
@@ -758,6 +831,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(403, $e->getCode());
         }
         $token[csrf_token()] = csrf_hash();
+        foreach ([[], ['rendered_context'=>str_repeat('0', 64)]] as $stale) {
+            $denied = $this->submitExport($filter + $token + $stale);
+            $denied->assertStatus(303);
+            self::assertSame('/clinic/select', parse_url($denied->getRedirectUrl(), PHP_URL_PATH));
+            self::assertSame($before, $this->invoiceSnapshot());
+        }
+        $token['rendered_context'] = \App\Libraries\StudioContext::marker();
         $this->submitExport($filter+$token, '&event_q=other')->assertStatus(400);
         $docs = ['include_all_events'=>'0']+$token;
         foreach ([[],['start_date'=>$date],['ids'=>'1,,2','all_history'=>'1'],['status'=>'invalid','all_history'=>'1'],
@@ -1660,9 +1740,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['2026-11-03', 'bank_transfer', 'bank', '54.32', '92.21', '24.46'],
         ] as [$date, $method, $account, $amount, $paid, $due]) {
             $this->login('en');
-            $context = $this->get("/finance/settlement-context?operation=payment&targets=$id");
+            $contextUrl = "/finance/settlement-context?operation=payment&targets=$id";
+            $open = fn () => $this->withSession(session()->get())->withHeaders(['X-Studio-Settlement'=>'document'])->get($contextUrl);
+            $context = $open();
             $context->assertOK();
             $wire = json_decode($context->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+            // Simulate an interrupted submission that never reached the writer.
+            $review = $this->withSession(session()->get())->withHeaders([])->get($url . '?review=payments');
+            $review->assertOK();
+            self::assertStringContainsString(lang('Finance.receiptUnmatched'), $review->response()->getBody());
+            $resumed = json_decode($open()->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+            self::assertSame($wire['request_key'], $resumed['request_key']);
+            self::assertSame($wire['settlement_revision'], $resumed['settlement_revision']);
             self::assertSame('ILS', $wire['currency']);
             self::assertSame(['paid'=>$invoice['amount_paid'], 'due'=>$invoice['balance_due'], 'total'=>'116.67'], $wire['facts']);
             $terms = [
@@ -1704,6 +1793,21 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 if ($locale === 'en') {
                     self::assertStringContainsString(lang('Finance.paymentRecordedNotice'), $html);
                     self::assertStringContainsString('href="#receipt-'.$receipt['id'].'"', $html);
+                    // Losing this GET after the server has rendered it must not issue a new payment key.
+                    self::assertSame(1, preg_match('/data-settlement-review="([a-f0-9]{64})"/', $html, $reviewed));
+                    $open()->assertStatus(409);
+                    $again = $this->withSession(session()->get())->withHeaders([])->get($url . '?review=payments');
+                    $again->assertOK();
+                    self::assertStringContainsString('data-settlement-review="' . $reviewed[1] . '"', $again->response()->getBody());
+                    $open()->assertStatus(409);
+                    $next = $this->withSession(session()->get())->withHeaders([
+                        'X-Studio-Settlement'=>'document', 'X-Studio-Review'=>$reviewed[1],
+                    ])->get($contextUrl);
+                    $next->assertOK();
+                    $newContext = json_decode($next->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+                    self::assertNotSame($wire['request_key'], $newContext['request_key']);
+                    self::assertSame($due, $newContext['facts']['due']);
+                    self::assertSame($receipts, $payments());
                 }
                 $print = $this->postFinance("$url/invoice/print", ['print_request'=>bin2hex(random_bytes(16))]);
                 $print->assertOK();
@@ -1715,6 +1819,39 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 }
             }
         }
+        foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale=>$direction) {
+            $this->login($locale);
+            $copy = $this->get("$url/invoice?receipt=" . $receipts[0]['id']);
+            $copy->assertOK();
+            $html = $copy->response()->getBody();
+            self::assertStringContainsString('lang="'.$locale.'" dir="'.$direction.'"', $html);
+            self::assertStringContainsString(lang('Finance.receiptNumber'), $html);
+            self::assertStringContainsString('#' . $receipts[0]['id'], $html);
+            self::assertStringContainsString('37.89 ILS', $html);
+            self::assertStringContainsString('78.78 ILS', $html);
+            self::assertStringNotContainsString('54.32 ILS', $html);
+            self::assertStringNotContainsString('24.46 ILS', $html);
+            self::assertStringNotContainsString('request_key', $html);
+            try {
+                $this->get("$url/invoice?receipt=999999999")->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+        }
+        // An old cached balance cannot contradict the patient account or manufacture a historical due.
+        $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$id])
+            ->update(['balance_due'=>'0.00','payment_status'=>'paid']);
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $detail = $this->get($url);
+            $detail->assertOK();
+            $html = $detail->response()->getBody();
+            self::assertStringContainsString('id="record-payment"', $html);
+            $this->assertPartialInvoiceDocument($html, false, $receipts, '92.21', '24.46');
+            $copy = $this->get("$url/invoice?receipt=" . $receipts[0]['id']);
+            $copy->assertOK();
+            self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $copy->response()->getBody());
+        }
         self::assertSame($receipts, $payments());
     }
 
@@ -1724,7 +1861,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
         $xpath = new \DOMXPath($dom);
         $fields = [];
-        foreach ($xpath->query('//div[dt and dd] | //div[@class="fr-breakdown"]//div[span]') as $pair) {
+        foreach ($xpath->query('//div[dt and dd] | //dl[dt and dd] | //div[@class="fr-breakdown"]//div[span]') as $pair) {
             $label = $xpath->evaluate('normalize-space(dt | span[1])', $pair);
             $fields[$label] = $xpath->evaluate('normalize-space(dd | span[2])', $pair);
         }
@@ -1805,6 +1942,35 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         foreach (['en','ar'] as $locale) {
             $this->login($locale);
             service('request')->setLocale($locale);
+            $document = ['patient'=>$patient, 'clinic'=>settings()->getClinicInfo(), 'examination'=>null,
+                'supplier'=>null, 'currentInvoice'=>['status'=>'unknown', 'due'=>null, 'eligible'=>false]];
+            foreach (['show','invoice'] as $view) {
+                $this->resetRenderer();
+                $mixed = view('finance/'.$view, $document + [
+                    'finance'=>['amount_paid'=>60, 'balance_due'=>40, 'payment_status'=>'partial'] + $finance,
+                    'booked_unit'=>'ILS', 'net_cash'=>60, 'paid_total'=>60,
+                    'payments'=>[['id'=>1, 'type'=>'payment', 'payment_date'=>'2026-12-01',
+                        'payment_method'=>'cash', 'amount'=>60, 'booked_unit'=>'USD', 'notes'=>'']],
+                ]);
+                foreach (['netCashReceived','totalSettled'] as $key) {
+                    self::assertMatchesRegularExpression('~'.preg_quote(lang('Finance.'.$key),'~').'\s*'
+                        .preg_quote(lang('Finance.unknown'),'~').'~u', strip_tags($mixed), "$locale $view $key");
+                }
+                self::assertStringContainsString('+60.00 USD', $mixed);
+                self::assertStringNotContainsString('60.00 ILS', $mixed);
+
+                $this->resetRenderer();
+                $unknown = lang('Finance.providerCurrencyUnknown');
+                $legacy = view('finance/'.$view, $document + [
+                    // Both total and original defaulted to zero on this older positive line.
+                    'finance'=>['amount_original'=>'0.00', 'total_amount'=>'0.00', 'exchange_rate'=>'1.000000', 'amount_paid'=>0,
+                        'balance_due'=>100, 'payment_status'=>'pending'] + $finance,
+                    'booked_unit'=>$unknown, 'payments'=>[], 'paid_total'=>0, 'net_cash'=>0,
+                ]);
+                self::assertStringContainsString("100.00 $unknown", strip_tags($legacy));
+                self::assertStringNotContainsString('0.00 ILS', $legacy);
+                self::assertStringNotContainsString('<dt>'.lang('Finance.exchangeRate').'</dt>', $legacy);
+            }
             $payments = [];
             foreach ([
                 [null,0,null,100,0], ['payment',60,60,60,40], ['adjustment',40,60,100,0],
@@ -1904,6 +2070,64 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $paid = json_decode($this->postFinance($path, ['exchange_rate'=>'3.46'] + $terms + $issue())->getJSON(), true);
         self::assertTrue($paid['success']);
         self::assertSame('346.00', $this->db->table('finance_payments')->where('finance_id', $id)->get()->getRow('amount'));
+    }
+
+    public function testExpenseValidationRetryKeepsOriginalReviewAndRejectsStaleTabs(): void
+    {
+        $bill = $this->salary('Review payee', 'pending', '0.00');
+        $id = (int) $bill['id'];
+        $edit = "/finance/$id/edit";
+        $url = "/finance/$id/update";
+        $wire = static function (string $html): array {
+            $fields = [];
+            foreach (['request_key', 'settlement_revision'] as $name) {
+                self::assertSame(1, preg_match_all('/name="'.$name.'" value="([^"]+)"/', $html, $matches), $name);
+                $fields[$name] = $matches[1][0];
+            }
+            return $fields;
+        };
+        $post = function (array $fields) use ($url) {
+            // A native form follows redirects and keeps the other tab's temporary retry token.
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash])
+                ->post($url, $fields + [config('Security')->tokenName=>$hash]);
+        };
+        $base = ['counterparty_name'=>$bill['counterparty_name'], 'expense_category'=>'salaries',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'amount_original'=>'1000.00'];
+        $first = $wire($this->retryPage($edit));
+        $second = $wire($this->retryPage($edit));
+        self::assertNotSame($first['request_key'], $second['request_key']);
+        self::assertSame($first['settlement_revision'], $second['settlement_revision']);
+        $bad = ['amount_original'=>'0', 'notes'=>'First draft & details'];
+        $retry = $this->retryLocation($post($bad + $first + $base), $edit);
+        $delayed = $this->retryLocation($post(['notes'=>'Second draft'] + $bad + $second + $base), $edit);
+        session()->set('_ci_old_input', ['post'=>['notes'=>'Unrelated draft']]);
+        $html = $this->retryPage($retry);
+        self::assertStringContainsString('First draft & details', $html);
+        self::assertStringNotContainsString('Second draft', $html);
+        self::assertStringNotContainsString('Unrelated draft', $html);
+        self::assertSame($first, $wire($html));
+        $post(['notes'=>'Saved correction', 'expense_category'=>'rent'] + $wire($html) + $base)->assertRedirect();
+        $snapshot = fn() => array_map(fn($table) => $this->db->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','finance_settlement_requests','activity_logs']);
+        $saved = $snapshot();
+        self::assertSame('Saved correction', $saved[0][0]['notes']);
+        self::assertSame('rent', $saved[0][0]['expense_category']);
+        self::assertCount(1, $saved[2]);
+        self::assertSame($first['request_key'], $saved[2][0]['request_key']);
+
+        // The competing save can land before the validation redirect, or after the form is displayed.
+        $latest = $this->retryPage($delayed);
+        self::assertStringContainsString(lang('Studio.recordNeedsReview'), $latest);
+        self::assertStringNotContainsString('Second draft', $latest);
+        self::assertStringContainsString('Saved correction', $latest);
+        self::assertNotSame($second['settlement_revision'], $wire($latest)['settlement_revision']);
+        $conflict = $post(['notes'=>'Unseen overwrite'] + $second + $base);
+        $review = $this->retryPage($this->retryLocation($conflict, $edit));
+        self::assertStringContainsString(lang('Finance.settlementConflictHelp'), $review);
+        self::assertStringNotContainsString('Unseen overwrite', $review);
+        self::assertStringContainsString('Saved correction', $review);
+        self::assertSame($saved, $snapshot());
     }
 
     public function testExpenseRetryAfterBaseChangeReturnsOriginalReceiptAndRejectsChangedTerms(): void
@@ -2233,7 +2457,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         try {
             $result=$this->postFinance('/finance/expenses/store',['counterparty_name'=>'Synthetic failure payee','expense_category'=>'salaries','amount_original'=>'1000.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_status'=>'pending']);
             $result->assertRedirect();
-            self::assertSame(lang('Finance.expenseSaveFailed'),session()->getFlashdata('error'));
+            self::assertSame(lang('Finance.expenseSaveFailed'), $this->creationRejection($result, '/finance/expenses/create')['error']);
             self::assertStringNotContainsString('SYNTHETIC_RESTRICTED_DATABASE_DETAIL',(string)$result->getBody());
             self::assertSame(0,$this->db->table('finances')->where('clinic_id',$this->clinic)->countAllResults());
         } finally {
@@ -2255,12 +2479,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testZeroPartialSalaryCannotCreateAnObligationOrReceipt(): void
     {
         $this->login();
-        $this->postFinance('/finance/expenses/store', [
+        $response = $this->postFinance('/finance/expenses/store', [
             'counterparty_name'=>'Zero partial', 'expense_category'=>'salaries',
             'amount_original'=>'100.00', 'currency'=>'ILS', 'payment_method'=>'cash',
             'payment_status'=>'partial', 'amount_paid'=>'0.00',
             'transaction_date'=>date('Y-m-d'), 'paid_date'=>date('Y-m-d'),
-        ])->assertSessionHas('error', lang('Finance.billPaymentDetailsRequired'));
+        ]);
+        self::assertSame(lang('Finance.billPaymentDetailsRequired'), $this->creationRejection($response, '/finance/expenses/create')['error']);
         foreach (['finances','finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults());
         }
@@ -2280,10 +2505,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'transaction_date'=>'2026-11-01',
         ]);
         $response->assertRedirect();
-        $response->assertSessionHas('errors');
+        $location = $this->retryLocation($response, '/finance/expenses/create');
+        self::assertNull(session('errors'));
+        self::assertNull(session('_ci_old_input'));
         self::assertSame(0,$this->db->table('finances')->where(['clinic_id'=>$this->clinic,'counterparty_name'=>'Synthetic invalid payee'])->countAllResults());
         self::assertSame(0,$this->db->table('finance_payments')->where('clinic_id',$this->clinic)->countAllResults());
-        $page=$this->withSession($_SESSION)->get('/finance/expenses/create');
+        $page=$this->withSession($_SESSION)->get($location);
         $page->assertOK();
         $body=(string)$page->getBody();
         self::assertStringContainsString('value="Synthetic invalid payee"',$body);
@@ -2291,6 +2518,70 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('value="bank_transfer" selected',$body);
         self::assertStringContainsString('value="pending" selected',$body);
         self::assertStringContainsString(esc(lang('Finance.expensePendingMethodHelp')),$body);
+    }
+
+    private function postCreationTab(string $path, array $draft)
+    {
+        // Preserve both tabs' tempdata, which session()->get() excludes.
+        $hash = csrf_hash();
+        return $this->withSession()->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash])
+            ->post($path, $draft + [config('Security')->tokenName=>$hash]);
+    }
+
+    public function testFinanceCreationRetriesSeparateTabsAndDialogTemplates(): void
+    {
+        $draft = ['amount_original'=>'', 'description'=>'First & second', 'currency'=>'USD', 'exchange_rate'=>'3.45',
+            'source_modal'=>'studio_finance_transaction', 'patient_id'=>(string) $this->patient,
+            'transaction_type'=>'payment', 'return_to'=>'https://example.invalid', 'arbitrary'=>'Never keep me'];
+        $income = $this->postCreationTab('/finance/store', $draft);
+        $location = $this->retryLocation($income, '/finance');
+        $fields = $this->creationRejection($income, '/finance')['draft'];
+        foreach (['arbitrary', 'return_to', 'rendered_context', config('Security')->tokenName] as $key) {
+            self::assertArrayNotHasKey($key, $fields);
+        }
+        $expense = $this->retryLocation($this->postCreationTab('/finance/expenses/store', [
+            'source_modal'=>'studio_finance_expense', 'notes'=>'Separate expense', 'description'=>['invalid'],
+            'expense_category'=>'rent', 'payment_status'=>'pending', 'counterparty_name'=>'Synthetic rent',
+        ]), '/finance');
+        self::assertNotSame($location, $expense);
+        session()->set('_ci_old_input', ['post'=>['source_modal'=>'studio_finance_expense', 'notes'=>'Unrelated form']]);
+        session()->set('errors', ['amount_original'=>'Unrelated validation']);
+        foreach ([$expense=>['expense', 'Separate expense', 'First & second'],
+                  $location=>['transaction', 'First & second', 'Separate expense']] as $url=>[$mode, $own, $other]) {
+            $html = $this->retryPage($url);
+            self::assertStringContainsString('data-reopen-mode="'.$mode.'"', $html);
+            self::assertSame(1, substr_count($html, $own));
+            self::assertSame(1, substr_count($html, 'data-native-errors'));
+            self::assertStringNotContainsString($other, $html);
+            self::assertStringNotContainsString('Unrelated', $html);
+            if ($mode === 'transaction') {
+                self::assertStringContainsString('value="3.45"', $html);
+                self::assertStringNotContainsString('example.invalid', $html);
+            }
+        }
+        self::assertSame('Unrelated form', session('_ci_old_input')['post']['notes']);
+        self::assertSame(0, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
+    }
+
+    public function testFinanceTransferAndIncomeRetriesUseTheirOwnRoutes(): void
+    {
+        $transfer = $this->retryLocation($this->postCreationTab('/finance/transfers/store', [
+            'transfer_date'=>'2026-12-01', 'transfer_type'=>'internal_transfer',
+            'from_account'=>'bank', 'to_account'=>'bank', 'amount'=>'20.00', 'notes'=>'Transfer & details',
+        ]), '/finance/transfers');
+        $income = $this->retryLocation($this->postCreationTab('/finance/store?origin=income', [
+            'transaction_type'=>'invoice', 'patient_id'=>(string) $this->patient,
+            'source_modal'=>'finance_create', 'notes'=>'Invoice & details', 'return_to'=>'patient/'.$this->patient,
+        ]), '/finance/income/create');
+        $html = $this->retryPage($transfer);
+        self::assertStringContainsString('Transfer & details', $html);
+        self::assertStringContainsString('href="#transfer-to_account"', $html);
+        self::assertStringNotContainsString('Invoice & details', $html);
+        $html = $this->retryPage($income);
+        self::assertStringContainsString('Invoice & details', $html);
+        self::assertStringContainsString('name="return_to" value="patient/'.$this->patient.'"', $html);
+        self::assertStringNotContainsString('Transfer & details', $html);
+        self::assertSame(0, $this->db->table('finance_liquidity_transfers')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
     public function testSettlementContextConcealsAnotherClinicsSalary(): void
@@ -2669,7 +2960,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $csv = $this->statementCsv($query.'&currency=USD');
         self::assertSame(['USD', '0.00', '15.00', '15.00'], $csv[2]);
         self::assertSame(lang('Finance.historicalBalanceUnavailable'), $csv[8][3]);
-        self::assertSame(['5.00', 'USD'], array_slice($csv[8], 5));
+        self::assertSame(['5.00', 'USD', lang('Finance.cash')], array_slice($csv[8], 5));
         [, , $dated] = $this->assertStatementFormats($query.'&currency=USD&start_date=2026-12-01&end_date=2026-12-05',
             ['USD', '20.00', '-5.00', '15.00']);
         self::assertSame(['2026-12-01', '2026-12-05', 'USD'], array_slice($dated[0], 2));
@@ -2758,6 +3049,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'created_at'=>'2026-10-26 09:00:00','created_by'=>$this->actor]);
         $check(true);
 
+        // The three bills now have distinct statuses. Only a real search needs a second count.
+        foreach ([['', 3, 1], ['   ', 3, 1], [' 0 ', 3, 1], [' pending ', 1, 2], ['no-such-bill', 0, 2]] as [$term, $matches, $expectedCounts]) {
+            $counts = 0;
+            $listener = static function ($query) use (&$counts): void {
+                if (preg_match('/^SELECT COUNT\(\*\).*?\bFROM\s+`?finances`?\b/is', $query->getQuery())) {
+                    ++$counts;
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery', $listener);
+            try {
+                $ledger = $this->postFinance('/finance/getFinancesData', ['search' => ['value' => $term]]);
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+            }
+            $ledger->assertOK();
+            $page = json_decode($ledger->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame(3, $page['recordsTotal']);
+            self::assertSame($matches, $page['recordsFiltered']);
+            self::assertCount($matches, $page['data']);
+            self::assertSame($expectedCounts, $counts, $term);
+        }
     }
 
     public function testStatementPickerBrowsesAndFindsFullNamesBeyondTheFirstHundred(): void
@@ -3187,9 +3499,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $before = $snapshot();
         foreach ([['provider_paid_amount'=>['']], ['provider_paid_date'=>['']], ['provider_paid_date'=>['2026-02-29']],
             ['provider_paid_date'=>['31/04/2026']], ['provider_paid_date'=>['today']]] as $invalid) {
-            $this->postFinance('/finance/store', $invalid + $post)->assertRedirect();
+            $response = $this->postFinance('/finance/store', $invalid + $post);
             self::assertSame($before, $snapshot());
-            self::assertSame($invalid, array_intersect_key(session('finance_create_providers')['fields'], $invalid));
+            $retry = $this->creationRejection($response, '/finance/create');
+            self::assertSame($invalid, array_intersect_key($retry['providers']['fields'], $invalid));
         }
         foreach ([['provider_paid_date'=>['29/2/2028']], ['provider_paid_date'=>['2028-02-29']], []] as $valid) {
             $this->postFinance('/finance/store', $valid + $post)->assertRedirect();
@@ -3213,8 +3526,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
             ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
         $before = $snapshot();
-        $this->postFinance('/finance/store', $post)->assertRedirect();
-        $page = $this->withSession($_SESSION)->get("/finance/create?patient_id=$this->patient");
+        $location = $this->retryLocation($this->postFinance('/finance/store', $post), '/finance/create');
+        $page = $this->withSession($_SESSION)->get($location);
         $page->assertOK();
         $dom = new \DOMDocument();
         $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
@@ -3231,17 +3544,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ['source_modal'=>'studio_finance_transaction'], ['transaction_type'=>'refund'], ['patient_id'=>'0'], []] as $change) {
             $security = service('security');
             $hash = $security->getHash();
-            $this->withSession($state)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash])
-                ->post('/finance/store', $change + $partial + [config('Security')->tokenName=>$hash])->assertRedirect();
+            $response = $this->withSession($state)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash])
+                ->post('/finance/store', $change + $partial + [config('Security')->tokenName=>$hash]);
+            $rejection = $this->creationRejection($response, isset($change['source_modal']) ? '/finance' : '/finance/create');
             self::assertSame($before, $snapshot());
             if ($change) {
-                self::assertNull(session('finance_create_providers'));
+                self::assertSame([], $rejection['providers']);
                 self::assertNull(session('_ci_old_input'));
                 continue;
             }
-            self::assertSame(['First','Second'], session('_ci_old_input')['post']['provider_name_snapshot']);
-            self::assertSame(['4',''], session('finance_create_providers')['fields']['provider_paid_amount']);
-            $retry = $this->withSession($_SESSION)->get("/finance/create?patient_id=$this->patient");
+            self::assertSame(['First','Second'], $rejection['draft']['provider_name_snapshot']);
+            self::assertSame(['4',''], $rejection['providers']['fields']['provider_paid_amount']);
+            $retry = $this->withSession($_SESSION)->get($this->retryLocation($response, '/finance/create'));
             $retry->assertOK();
             self::assertStringContainsString('data-provider-recovery="2"', $retry->getBody());
         }
@@ -3271,18 +3585,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString('Private terms', $initial->getBody());
         }
         $post = ['source_modal'=>$source, 'transaction_type'=>$type] + $fields;
-        $this->postFinance('/finance/store', $post)->assertRedirect();
+        $targetPath = str_starts_with($source, 'patient') ? "/patient/$this->patient"
+            : (str_starts_with($source, 'studio') ? '/finance' : '/finance/create');
+        $response = $this->postFinance('/finance/store', $post);
+        $location = $this->retryLocation($response, $targetPath);
+        $rejection = $this->creationRejection($response, $targetPath);
         $state = $_SESSION;
         foreach (['user_id','active_clinic_id'] as $key) {
             session()->set($key, $state[$key]+1);
-            self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft(['restore'=>true]));
+            self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft(['restore'=>true], $rejection));
             session()->set($key, $state[$key]);
         }
         $other = \App\Services\InvoicePickerState::resolve(str_replace('_reselect','',$source),
             $this->patient+1, $type, [], [], $post);
-        self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft($other));
-        foreach (['patient'=>"/patient/$this->patient", 'finance_create'=>"/finance/create?patient_id=$this->patient",
+        self::assertSame([], \App\Services\ProviderAllocationInput::restoredCreateDraft($other, $rejection));
+        foreach (['patient'=>"/patient/$this->patient", 'finance_create'=>'/finance/create',
             'studio_finance_transaction'=>'/finance'] as $target=>$url) {
+            if ($url === $targetPath) $url = $location;
             $page = $this->withSession($state)->get($url);
             $page->assertOK();
             $dom = new \DOMDocument();
@@ -3303,6 +3622,91 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         self::assertSame($before, $snapshot());
         $reader->close();
+    }
+
+    public function testInvoiceNoteRetryStaysOnItsDocumentAcrossLanguageSwitch(): void
+    {
+        $this->login('en');
+        foreach (['First invoice', 'Second invoice'] as $description) {
+            $this->postFinance('/finance/store', [
+                'patient_id'=>$this->patient, 'transaction_type'=>'invoice', 'amount_original'=>'100',
+                'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment', 'description'=>$description,
+            ])->assertRedirect();
+        }
+        $before = $this->invoiceSnapshot();
+        self::assertCount(2, $before['finances']);
+        [$first, $second] = array_column($before['finances'], 'id');
+        $path = "/finance/$first/edit";
+        $return = "patient/{$this->patient}?tab=finances";
+        $this->retryPage("/finance/$second/edit");
+        $response = $this->postCreationTab("/finance/$first/update", [
+            'internal_note'=>'First <note> & review', 'description'=>'Forged text', 'arbitrary'=>'Other input',
+            'return_to'=>$return,
+        ]);
+        $retry = $this->retryLocation($response, $path);
+        self::assertSame(['internal_note'=>'First <note> & review'], $this->creationRejection($response, $path)['draft']);
+        self::assertArrayNotHasKey('_ci_old_input', session()->getFlashdata());
+        session()->set('_ci_old_input', ['post'=>['internal_note'=>'Unrelated note', 'description'=>'Wrong invoice']]);
+        $other = $this->retryPage("/finance/$second/edit");
+        self::assertStringContainsString('Second invoice', $other);
+        self::assertStringNotContainsString('First <note>', $other);
+        self::assertStringNotContainsString('Unrelated note', $other);
+        self::assertStringNotContainsString('Wrong invoice', $other);
+        $page = $this->retryPage($retry);
+        foreach (['en', 'ar'] as $locale) {
+            self::assertStringContainsString(lang('Finance.invoiceChangeRejected', [], $locale), $page);
+            self::assertStringContainsString('First <note> & review</textarea>', $page);
+            self::assertStringContainsString('First invoice', $page);
+            self::assertStringNotContainsString('Forged text', $page);
+            self::assertStringContainsString('name="return_to" value="'.$return.'"', $page);
+            self::assertStringContainsString('data-recovered', $page);
+            if ($locale === 'en') {
+                self::assertSame(1, preg_match('~href="[^"]*/language/switch/ar\?([^"]+)"~', $page, $switch));
+                $redirect = $this->withSession()->withHeaders([])->get('language/switch/ar?' . $switch[1]);
+                $rotated = $this->retryLocation($redirect, $path);
+                self::assertNotSame($retry, $rotated);
+                $page = $this->retryPage($rotated);
+            }
+        }
+        self::assertSame($before, $this->invoiceSnapshot());
+        $this->postFinance("/finance/$first/update", ['internal_note'=>'Corrected note', 'return_to'=>$return])->assertRedirect();
+        $after = $this->invoiceSnapshot();
+        self::assertSame($before['finances'], $after['finances']);
+        self::assertCount(count($before['activity_logs']) + 1, $after['activity_logs']);
+        $audit = end($after['activity_logs']);
+        self::assertSame((int) $first, (int) $audit['entity_id']);
+        self::assertStringContainsString('Corrected note', $audit['description']);
+    }
+
+    public function testDirectPaymentRetrySeparatesTabsAndReturnsToPatient(): void
+    {
+        $base = ['patient_id'=>(string) $this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment'];
+        $this->postFinance('/finance/store', $base)->assertRedirect();
+        $before = $this->invoiceSnapshot();
+        $id = (int) $before['finances'][0]['id'];
+        $edit = "/finance/$id/edit";
+        $post = "/finance/$id/update";
+        $return = "patient/{$this->patient}?tab=finances";
+        $draft = ['amount_original'=>'', 'return_to'=>$return, 'notes'=>'First draft', 'internal_note'=>'Wrong form',
+            'arbitrary'=>'Private', 'request_key'=>'Ignored'] + $base + $this->directEditVersions($id);
+        $one = $this->postCreationTab($post, $draft);
+        $first = $this->retryLocation($one, $edit);
+        $fields = $this->creationRejection($one, $edit)['draft'];
+        foreach (['arbitrary','internal_note','request_key','return_to','rendered_context',config('Security')->tokenName] as $name) {
+            self::assertArrayNotHasKey($name, $fields);
+        }
+        $second = $this->retryLocation($this->postCreationTab($post, ['notes'=>'Second draft'] + $draft), $edit);
+        session()->set('errors', ['notes'=>'Unrelated validation']);
+        foreach ([$second=>['Second draft','First draft'], $first=>['First draft','Second draft']] as $url=>[$own,$other]) {
+            $html = $this->retryPage($url);
+            self::assertStringContainsString($own, $html);
+            self::assertStringNotContainsString($other, $html);
+            self::assertStringNotContainsString('Unrelated validation', $html);
+            self::assertStringContainsString('data-form-cancel href="'.base_url($return).'"', $html);
+            self::assertStringContainsString('href="#amountOriginal"', $html);
+        }
+        self::assertSame($before, $this->invoiceSnapshot());
     }
 
     public function testDirectPaymentDraftVersionsSurviveOnlyTheirOwnEdit(): void
@@ -3330,25 +3734,25 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 } else {
                     $attempt[$field] = $bad;
                 }
-                $this->postFinance($url, $attempt)->assertRedirect();
-                self::assertSame(lang('Finance.settlementConflictHelp'), session('error'));
+                $rejected = $this->postFinance($url, $attempt);
+                $location = $this->retryLocation($rejected, "/finance/$first/edit");
                 self::assertArrayNotHasKey('_ci_old_input', session()->getFlashdata());
-                $page = $this->withSession()->get("/finance/$first/edit");
-                self::assertStringNotContainsString('Private draft', (string) $page->getBody());
+                $page = $this->retryPage($location);
+                self::assertStringContainsString(lang('Finance.settlementConflictHelp'), $page);
+                self::assertStringNotContainsString('Private draft', $page);
                 self::assertSame($initial, $snapshot());
             }
         }
-        $this->postFinance($url, $invalid)->assertRedirect();
+        $location = $this->retryLocation($this->postFinance($url, $invalid), "/finance/$first/edit");
         $state = $_SESSION;
         $state['_ci_old_input'] = ['post'=>['parent_version'=>'wrong', 'notes'=>'Unrelated']];
         $other = $this->withSession($state)->get("/finance/$second/edit");
         self::assertStringNotContainsString('Private draft', (string) $other->getBody());
         self::assertStringNotContainsString('Unrelated', (string) $other->getBody());
-        $reader->table('finances')->where('id', $first)->update(['notes'=>'Concurrent note',
-            'updated_at'=>$initial[0][0]['updated_at']]);
-        $latest = $snapshot();
-        $html = (string) $this->withSession($state)->get("/finance/$first/edit")->getBody();
+        $html = (string) $this->withSession($state)->get($location)->getBody();
         self::assertStringContainsString('Private draft', $html);
+        self::assertStringContainsString('href="#amountOriginal"', $html);
+        self::assertStringNotContainsString('Unrelated', $html);
         $dom = new \DOMDocument();
         $dom->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
         $data = (new \DOMXPath($dom))->evaluate('string(//*[@data-provider-rows]/@data-provider-rows)');
@@ -3357,6 +3761,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         foreach ($versions as $name=>$version) {
             self::assertStringContainsString('name="'.$name.'" value="'.$version.'"', $html);
         }
+        $delayed = $this->retryLocation($this->postFinance($url, $invalid), "/finance/$first/edit");
+        $reader->table('finances')->where('id', $first)->update(['notes'=>'Concurrent note',
+            'updated_at'=>$initial[0][0]['updated_at']]);
+        $latest = $snapshot();
+        $review = $this->retryPage($delayed);
+        self::assertStringContainsString(lang('Studio.recordNeedsReview'), $review);
+        self::assertStringContainsString('Concurrent note', $review);
+        self::assertStringNotContainsString('Private draft', $review);
+        self::assertStringNotContainsString('data-recovered', $review);
+        self::assertStringNotContainsString($versions['parent_version'], $review);
         $this->postFinance($url, $base + $invalid)->assertRedirect();
         self::assertSame($latest, $snapshot());
         $reader->close();
@@ -3386,11 +3800,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->changeBaseToUsd();
         $this->login($locale);
         service('language')->setLocale($locale);
-        $this->postFinance($url, ['amount_original'=>'', 'provider_user_id'=>[1=>$this->providers[1]]] + $edit)->assertRedirect();
-        $page = $this->withSession($_SESSION)->get("/finance/$id/edit");
+        $failure = $this->postFinance($url, ['amount_original'=>'', 'provider_user_id'=>[1=>$this->providers[1]]] + $edit);
+        $page = $this->withSession()->get($this->retryLocation($failure, "/finance/$id/edit"));
         self::assertStringNotContainsString('historicalLabel', $page->getBody());
-        $this->postFinance($url, ['amount_original'=>''] + $edit)->assertRedirect();
-        $page = $this->withSession($_SESSION)->get("/finance/$id/edit");
+        $failure = $this->postFinance($url, ['amount_original'=>''] + $edit);
+        $page = $this->withSession()->get($this->retryLocation($failure, "/finance/$id/edit"));
         $dom = new \DOMDocument();
         $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
         $xpath = new \DOMXPath($dom);
@@ -3438,8 +3852,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         foreach ([[], ['provider_payout_id'=>[1=>$ids[1]]], ['provider_payout_id'=>[0=>$ids[1],3=>$ids[3]]]] as $column) {
             foreach (['100', ''] as $amount) {
-                $deny($url, ['amount_original'=>$amount, 'notes'=>'Malformed draft'] + $column + $base + $split + $versions);
-                self::assertNull(session()->getFlashdata("finance_edit_{$this->clinic}_{$this->actor}_$id"));
+                $before = $snapshot();
+                $failure = $this->postFinance($url, ['amount_original'=>$amount, 'notes'=>'Malformed draft'] + $column + $base + $split + $versions);
+                self::assertArrayNotHasKey('draft', $this->creationRejection($failure, "/finance/$id/edit"));
+                self::assertSame($before, $snapshot());
             }
         }
         foreach (['mismatch','expired'] as $reason) {
@@ -3472,10 +3888,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $deny($url, $bad + $edit + $versions);
         }
         $row = fn () => $reader->table('provider_payouts')->where('id', $ids[1]);
-        $this->postFinance($url, ['amount_original'=>''] + $edit + $versions)->assertRedirect();
+        $failure = $this->postFinance($url, ['amount_original'=>'', 'notes'=>'Stale split'] + $edit + $versions);
         $row()->update(['currency'=>'USD','updated_at'=>$initial[1][0]['updated_at']]);
-        $retry = $this->withSession()->get("/finance/$id/edit");
-        self::assertStringContainsString('name="provider_split_version" value="'.$versions['provider_split_version'].'"', (string) $retry->getBody());
+        $retry = $this->retryPage($this->retryLocation($failure, "/finance/$id/edit"));
+        self::assertStringContainsString(lang('Studio.recordNeedsReview'), $retry);
+        self::assertStringNotContainsString('Stale split', $retry);
+        self::assertStringNotContainsString($versions['provider_split_version'], $retry);
         $deny($url, $edit + $pay + $versions);
         $deny($url, $edit + $pay + $this->directEditVersions($id));
         $deny($url, $base + $this->directEditVersions($id));
@@ -3620,8 +4038,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->postFinance($url, $current + ['notes'=>'Cannot remove'] + $this->directEditVersions($id))->assertRedirect();
         self::assertSame($updated, $snapshot());
         $this->changeBaseToUsd();
-        $this->postFinance($url, ['exchange_rate'=>'1.00'] + $base + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame(lang('Finance.bookingConflict'), session()->getFlashdata('error'));
+        $failure = $this->postFinance($url, ['exchange_rate'=>'1.00'] + $base + $this->directEditVersions($id));
+        self::assertStringContainsString(lang('Finance.bookingConflict'), $this->retryPage($this->retryLocation($failure, "/finance/$id/edit")));
         self::assertSame($updated, $snapshot());
     }
 
@@ -3849,6 +4267,111 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(125.0, $read->statement($this->clinic, 'salary', 'Salary after supplier', '2026-12-01', '2026-12-31', 'ILS')['totals']['ILS']['closing']);
     }
 
+    private function employeeStatusFields(string $html, int $id): array
+    {
+        $doc = new \DOMDocument();
+        $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+        $xpath = new \DOMXPath($doc);
+        $form = "//form[contains(@action,'/finance/employees/$id/status')]";
+        self::assertSame(1, $xpath->query("$form//button[@aria-labelledby='employee-action-$id employee-$id']")->length);
+        $fields = [];
+        foreach ($xpath->query("$form//input[@name]") as $input) {
+            $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+        }
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $fields['record_revision']);
+        self::assertSame(\App\Libraries\StudioContext::marker(), $fields['rendered_context']);
+        unset($fields[config('Security')->tokenName]);
+        return $fields;
+    }
+
+    public function testEmployeeDirectoryPagesPrivateSearchAndReviewedStatus(): void
+    {
+        $employees = new \App\Services\FinanceEmployeePayees($this->db);
+        if (!$employees->ready()) {
+            self::markTestSkipped('This case requires the separately staged employee schema.');
+        }
+        $ops = config('ClinicOperations');
+        $prior = $ops->employeeSalaryPayees;
+        $ops->employeeSalaryPayees = true;
+        try {
+            $name = 'Synthetic سمير';
+            $base = ['display_name'=>$name, 'created_by'=>$this->actor, 'created_at'=>'2026-11-01 09:00:00'];
+            $rows = [];
+            foreach (range(1, 101) as $i) {
+                $rows[] = ['clinic_id'=>$this->clinic, 'reference_code'=>sprintf('STAFF%03d', $i)] + $base;
+            }
+            $this->db->table('clinic_employees')->insertBatch($rows);
+            $this->db->table('clinic_employees')->insert(['clinic_id'=>$this->otherClinic, 'reference_code'=>'FOREIGN101'] + $base);
+            $foreign = (int) $this->db->insertID();
+            $ids = array_map('intval', array_column($employees->directory($this->clinic)->orderBy('employee_id')->get()->getResultArray(), 'employee_id'));
+            $id = $ids[100];
+            $path = '/finance/employees';
+            $search = function (string $term) use ($path): string {
+                $result = $this->postCreationTab($path, ['intent'=>'search', 'search'=>$term]);
+                $result->assertRedirect();
+                $location = $result->getRedirectUrl();
+                self::assertSame($path, parse_url($location, PHP_URL_PATH));
+                self::assertMatchesRegularExpression('/^search_ref=[a-f0-9]{32}$/D', parse_url($location, PHP_URL_QUERY));
+                return $path . '?' . parse_url($location, PHP_URL_QUERY);
+            };
+            $browse = $this->retryPage($path);
+            self::assertSame(100, substr_count($browse, 'name="record_revision"'));
+            self::assertStringContainsString('STAFF100', $browse);
+            self::assertStringNotContainsString('STAFF101', $browse);
+            $filtered = $search('سمير');
+            $first = $this->retryPage($filtered);
+            self::assertSame(100, substr_count($first, 'name="record_revision"'));
+            self::assertStringContainsString($filtered . '&page=2', $first);
+            $second = $filtered . '&page=2';
+            $html = $this->retryPage($second);
+            self::assertSame(1, substr_count($html, 'name="record_revision"'));
+            self::assertStringContainsString('STAFF101', $html);
+            self::assertStringNotContainsString('FOREIGN101', $html);
+            $fields = $this->employeeStatusFields($html, $id);
+            self::assertSame('0', $fields['is_active']);
+            $return = site_url('finance/employees') . '?' . parse_url($second, PHP_URL_QUERY);
+            $filters = array_intersect_key($fields, array_flip(['search_ref', 'page']));
+            $invalid = $this->postCreationTab($path, ['display_name'=>''] + $filters);
+            $retry = $this->retryPage($this->retryLocation($invalid, $path));
+            self::assertSame($filters, array_intersect_key($this->employeeStatusFields($retry, $id), $filters));
+            $expired = $this->retryPage($path . '?search_ref=' . str_repeat('0', 32));
+            self::assertStringContainsString(lang('Finance.employeeSearchExpired'), $expired);
+            self::assertStringNotContainsString('name="record_revision"', $expired);
+            $action = "$path/$id/status";
+            $this->postCreationTab($action, ['rendered_context'=>'stale'] + $fields)->assertSessionHas('error', lang('Studio.submissionChanged'));
+            $this->postCreationTab($action, array_diff_key($fields, ['record_revision'=>1]))->assertSessionHas('error', lang('Finance.employeeChanged'));
+            $this->postCreationTab("$path/{$ids[0]}/status", $fields)->assertSessionHas('error', lang('Finance.employeeChanged'));
+            self::assertSame(101, $employees->directory($this->clinic, true)->countAllResults());
+            $saved = $this->postCreationTab($action, $fields);
+            $saved->assertRedirectTo($return);
+            $saved->assertSessionHas('success', lang('Finance.employeeSaved'));
+            self::assertSame(100, $employees->directory($this->clinic, true)->countAllResults());
+            $stale = $this->postCreationTab($action, $fields);
+            $stale->assertRedirectTo($return);
+            $stale->assertSessionHas('error', lang('Finance.employeeChanged'));
+            $single = $this->retryPage($search('STAFF101'));
+            self::assertSame(1, substr_count($single, 'name="record_revision"'));
+            $reactivate = $this->employeeStatusFields($single, $id);
+            self::assertSame('1', $reactivate['is_active']);
+            $employees->directory($this->clinic)->where('employee_id', $id)->update(['display_name'=>'Corrected name']);
+            $this->postCreationTab($action, $reactivate)->assertSessionHas('error', lang('Finance.employeeChanged'));
+            self::assertSame(100, $employees->directory($this->clinic, true)->countAllResults());
+            $fresh = $this->employeeStatusFields($this->retryPage($search('STAFF101')), $id);
+            $this->postCreationTab($action, $fresh)->assertSessionHas('success', lang('Finance.employeeSaved'));
+            self::assertSame(101, $employees->directory($this->clinic, true)->countAllResults());
+            $this->postCreationTab($path, ['display_name'=>'Another employee'] + $filters)->assertRedirectTo($return);
+            self::assertSame(102, $employees->directory($this->clinic, true)->countAllResults());
+            try {
+                $this->postCreationTab("$path/$foreign/status", $fields)->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+            self::assertSame(1, $employees->directory($this->otherClinic, true)->countAllResults());
+        } finally {
+            $ops->employeeSalaryPayees = $prior;
+        }
+    }
+
     public function testEmployeeSelectionIsExplicitAndSurvivesDeactivation(): void
     {
         $employees = new \App\Services\FinanceEmployeePayees($this->db);
@@ -3862,19 +4385,30 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $ids[] = (int) $this->db->insertID();
             }
             [$employee, $sameName, $foreign] = $ids;
+            $invalidName = str_repeat('Test & ', 23);
+            $rejected = $this->postCreationTab('/finance/employees', ['display_name'=>$invalidName, 'notes'=>'Not an employee field']);
+            $page = $this->retryPage($this->retryLocation($rejected, '/finance/employees'));
+            self::assertStringContainsString('value="'.$invalidName.'"', $page);
+            self::assertStringContainsString('aria-describedby="employee-name-error" autofocus', $page);
+            self::assertStringNotContainsString('Not an employee field', $page);
             $terms = [
                 'employee_id' => (string) $employee, 'employee_request_key' => str_repeat('a', 32),
                 'expense_category' => 'salaries', 'currency' => 'ILS', 'exchange_rate' => '1',
                 'amount_original' => '100.00', 'payment_status' => 'partial', 'payment_method' => 'cash',
                 'amount_paid' => '40.00', 'paid_date' => '2026-11-03', 'transaction_date' => '2026-11-01',
             ];
+            $invalid = $this->postCreationTab('/finance/expenses/store', ['amount_original'=>''] + $terms);
+            $salary = $this->retryPage($this->retryLocation($invalid, '/finance/expenses/create'));
+            self::assertStringContainsString('name="employee_request_key" value="'.$terms['employee_request_key'].'"', $salary);
+            self::assertStringContainsString('value="'.$employee.'" selected', $salary);
             $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
             $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
             $this->postFinance('/finance/expenses/store', ['employee_id' => (string) $foreign, 'employee_request_key' => str_repeat('b', 32)] + $terms)->assertRedirect();
             $this->postFinance('/finance/expenses/store', ['employee_id' => (string) $sameName, 'employee_request_key' => str_repeat('c', 32), 'amount_original' => '180.00'] + $terms)->assertRedirect();
             $assoc = $this->db->table('finance_employee_payees')->where('clinic_id', $this->clinic)->orderBy('finance_id')->get()->getResultArray();
             self::assertSame([$employee, $sameName], array_map('intval', array_column($assoc, 'employee_id')));
-            $this->postFinance('/finance/employees/' . $employee . '/status', ['is_active' => '0'])->assertRedirect();
+            $status = $this->employeeStatusFields($page, $employee);
+            $this->postCreationTab('/finance/employees/' . $employee . '/status', $status)->assertRedirect();
             self::assertSame(0, (int) $employees->directory($this->clinic)->where('employee_id', $employee)->get()->getRow('is_active'));
             $this->postFinance('/finance/expenses/store', ['employee_request_key' => str_repeat('d', 32)] + $terms)->assertRedirect();
             $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
@@ -4167,6 +4701,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testProviderRecoveryBrowser(string $locale, int $width, string $scenario): void
     {
         if (!$width) self::markTestSkipped('Requires the offline DENTA_CHARGE_BROWSER bridge');
+        if (getenv('DENTA_CHARGE_BROWSER') === 'local-assets') {
+            // Keep absolute asset and form URLs on the offline fixture origin in this isolated process.
+            config(\Config\App::class)->baseURL = 'https://127.0.0.1:57591/';
+        }
         self::assertFalse(config('FinanceCheckout')->enabled);
         $this->setting('date_format', 'd/m/Y');
         $this->login($locale);
@@ -4176,8 +4714,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $studio = $clinical || $scenario === 'studioMethod';
         if ($clinical) [, $line] = $this->chargeFixture('completed', null, false);
         $source = $studio ? 'finance_create' : 'patientPaymentDrawer';
-        $url = $studio ? "/finance/create?patient_id=$this->patient" : "/patient/$this->patient";
+        $path = $studio ? '/finance/create' : "/patient/$this->patient";
         $post = ['patient_id'=>(string)$this->patient,'transaction_type'=>$clinical ? 'invoice' : 'payment',
+            'rendered_context'=>\App\Libraries\StudioContext::marker(),
             'source_modal'=>$source,'amount_original'=>'','currency'=>'ILS','exchange_rate'=>'1',
             'payment_method'=>'cash','service_type'=>'treatment','provider_split_enabled'=>'1',
             'provider_type'=>['guest','guest'],'provider_name_snapshot'=>['First','Second'],
@@ -4191,27 +4730,45 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $before = $snapshot();
         $send = function (array $data) {
             $hash = service('security')->getHash();
-            $this->withSession($_SESSION)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash,
-                'X-CSRF-TOKEN'=>$hash])->post('/finance/store', $data + [config('Security')->tokenName=>$hash])->assertRedirect();
+            $response = $this->withSession($_SESSION)->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash,
+                'X-CSRF-TOKEN'=>$hash])->post('/finance/store', $data + [config('Security')->tokenName=>$hash]);
+            $response->assertRedirect();
+            return $response;
         };
-        $browser = function (string $step) use ($locale, $width, $url) {
-            $page = $this->withSession($_SESSION)->get($url);
+        $browser = function (string $step, $response) use ($locale, $width, $path, $post) {
+            $url = $this->retryLocation($response, $path);
+            service('superglobals')->setGlobalArray('post', []);
+            $page = $this->withSession($_SESSION)->withHeaders([])->get($url);
             $page->assertOK();
-            return $this->serializedTreatment($page->getBody(), $locale, "provider:$step:$width", []);
+            $dom = new \DOMDocument();
+            $dom->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xpath = new \DOMXPath($dom);
+            $selector = '//input[@name="provider_recovery_pending"]';
+            self::assertCount(1, $xpath->query($selector), 'Server must retain the complete provider draft');
+            self::assertCount(1, $xpath->query('//fieldset[@data-provider-recovery="2" and @disabled]'));
+            $action = $xpath->evaluate('string('.$selector.'/ancestor::form/@action)');
+            self::assertSame('/finance/store', parse_url($action, PHP_URL_PATH));
+            if (getenv('DENTA_CHARGE_BROWSER') === 'local-assets') {
+                self::assertSame('https://127.0.0.1:57591/finance/store', $action);
+            }
+            $data = $this->serializedTreatment($page->getBody(), $locale, "provider:$step:$width:$path", []);
+            // Check successful controls before PhaseBFixture can supply an absent marker.
+            self::assertSame(\App\Libraries\StudioContext::marker(), $data['rendered_context']);
+            self::assertSame($post['patient_id'], $data['patient_id']);
+            self::assertSame($post['transaction_type'], $data['transaction_type']);
+            self::assertSame($post['source_modal'] . ($step === 'retry' ? '_reselect' : ''), $data['source_modal']);
+            return $data;
         };
-        $send($post);
-        $data = $browser($scenario);
+        $data = $browser($scenario, $send($post));
         self::assertSame($before, $snapshot());
         if ($clinical) {
-            self::assertSame($source, $data['source_modal']);
-            self::assertNotEmpty($data['provider_recovery_pending']);
+            self::assertMatchesRegularExpression('/^[a-f0-9]{48}$/D', $data['provider_recovery_pending']);
             self::assertArrayNotHasKey('provider_type', $data);
             self::assertSame([(string)$line], $data['clinical_charge_line_ids']);
             session()->remove(['_ci_old_input','finance_create_providers']);
-            $send($data);
+            $rejected = $send($data);
             self::assertSame($before, $snapshot());
-            $data = $browser('retry');
-            self::assertSame($source.'_reselect', $data['source_modal']);
+            $data = $browser('retry', $rejected);
             self::assertSame([(string)$line], $data['clinical_charge_line_ids']);
         }
         self::assertArrayNotHasKey('provider_recovery_pending', $data);
@@ -4226,7 +4783,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         if ($method) {
             $invalid = $data;
             $invalid['provider_paid_method'][1] = 'car';
-            $send($invalid);
+            $this->creationRejection($send($invalid), $path);
             self::assertSame($before, $snapshot());
         }
         $send($data);
@@ -4245,16 +4802,57 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $reader->close();
     }
 
+    private function creationRejection(\CodeIgniter\Test\TestResponse $response, string $path): array
+    {
+        $response->assertRedirect();
+        $location = $response->response()->getHeaderLine('Location');
+        self::assertSame($path, parse_url($location, PHP_URL_PATH));
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $query['retry'] ?? '');
+        $retry = session()->getTempdata('form_retry_' . \App\Libraries\StudioContext::marker() . '_' . $query['retry']);
+        self::assertIsArray($retry);
+        return $retry;
+    }
+
+    private function retryLocation(\CodeIgniter\Test\TestResponse $response, string $path): string
+    {
+        $response->assertRedirect();
+        $location = $response->response()->getHeaderLine('Location');
+        self::assertSame($path, parse_url($location, PHP_URL_PATH));
+        $query = (string) parse_url($location, PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
+        return "$path?$query";
+    }
+
+    private function retryPage(string $location): string
+    {
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get($location);
+        $page->assertOK();
+        return html_entity_decode((string) $page->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
     private function serializedTreatment(string $html, string $locale, string $mode, array $fallback): array
     {
+        $treatment = !str_starts_with($mode, 'provider:') && !in_array($mode, ['drawer','picker'], true);
+        if ($treatment) {
+            self::assertSame(1, preg_match('/name="record_revision" value="([a-f0-9]{64})"/', $html, $match));
+            $fallback['record_revision'] = $match[1];
+        }
         if (!getenv('DENTA_CHARGE_BROWSER')) {
             return $fallback;
+        }
+        $local = getenv('DENTA_CHARGE_BROWSER') === 'local-assets';
+        if ($local) {
+            self::assertStringStartsWith('provider:', $mode);
+            self::assertNotEmpty(getenv('CHROMIUM'), 'Local provider recovery requires CHROMIUM');
         }
         $process = proc_open(['node', 'tests/regression/InvoicedTreatmentBrowser.cjs', $locale, $mode],
             [['pipe','r'], ['pipe','w'], STDERR], $pipes, ROOTPATH, [
                 'HOME'=>getenv('HOME'), 'PATH'=>getenv('PATH'), 'NODE_PATH'=>getenv('NODE_PATH'),
                 'TMPDIR'=>sys_get_temp_dir(),
                 'DENTA_CHARGE_BROWSER'=>getenv('DENTA_CHARGE_BROWSER'),
+                ...($local ? ['CHROMIUM'=>getenv('CHROMIUM')] : []),
             ]);
         fwrite($pipes[0], $html);
         fclose($pipes[0]);
@@ -4262,9 +4860,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         fclose($pipes[1]);
         self::assertSame(0, proc_close($process));
         unset($post[config('Security')->tokenName]);
-        if (str_starts_with($mode, 'provider:') || in_array($mode,['drawer','picker'],true)) {
+        if (!$treatment) {
             return $post;
         }
+        self::assertSame($fallback['record_revision'], $post['record_revision']);
         self::assertSame("Unrelated description $locale", $post['description']);
         return $post;
     }
@@ -4344,7 +4943,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30];
             $post = $this->serializedTreatment($html,$locale,$history ? 'history' : 'billed',$post);
             self::assertArrayNotHasKey('charge_enabled',$post);
-            foreach ([$post,['charge_enabled'=>'0','description'=>"Disabled $locale"] + $post] as $fields) {
+            foreach ([$post,['charge_enabled'=>'0','description'=>"Disabled $locale"] + $post] as $index=>$fields) {
+                if ($index > 0) $fields = $this->reviewedForm("treatment/$id") + $fields;
                 $this->postFinance("/treatment/$id/update",$fields)->assertRedirect();
                 $saved = $this->stockEvidence($probe);
                 self::assertSame($fields['description'],$saved['treatments'][0]['treatment_description'],(string) session()->getFlashdata('error'));
@@ -4360,8 +4960,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
             $forged = ['description'=>'Must roll back','charge_enabled'=>'1','charge_quantity'=>'1',
                 'charge_unit_price'=>'20','charge_currency'=>'ILS'] + $post;
-            $this->postFinance("/treatment/$id/update",$forged)->assertRedirect();
-            self::assertStringContainsString('already invoiced',(string) session()->getFlashdata('error'));
+            $rejected = $this->postFinance("/treatment/$id/update", $this->reviewedForm("treatment/$id") + $forged);
+            self::assertStringContainsString('already invoiced', $this->retryPage($this->retryLocation($rejected, "/treatment/$id/edit")));
             self::assertSame($saved,$this->stockEvidence($probe));
         }
         $probe->close();
@@ -4379,10 +4979,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post = ['description'=>'Recapture charge','patient_id'=>$this->patient,
             'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
             'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
-        $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
+        $response = $this->postFinance("/treatment/$id/update", $this->reviewedForm("treatment/$id") + $post);
+        $response->assertRedirect();
         $saved = $this->stockEvidence($probe);
         if ($linked) {
-            self::assertStringContainsString('already linked',(string) session()->getFlashdata('error'));
+            self::assertStringContainsString('already linked', $this->retryPage($this->retryLocation($response, "/treatment/$id/edit")));
             self::assertSame($before,$saved);
         } else {
             $new = array_pop($saved['clinical_charge_lines']);
@@ -4615,7 +5216,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
             ]);
             foreach ([$post, ['charge_enabled'=>'0'] + $post,
-                ['charge_enabled'=>'1','charge_currency'=>'USD','charge_quantity'=>'1','charge_unit_price'=>'1'] + $post] as $fields) {
+                ['charge_enabled'=>'1','charge_currency'=>'USD','charge_quantity'=>'1','charge_unit_price'=>'1'] + $post] as $index=>$fields) {
+                if ($index > 0) $fields = $this->reviewedForm("treatment/$id") + $fields;
                 $this->postFinance("/treatment/$id/update",$fields)->assertRedirect();
                 $saved = $this->stockEvidence($probe);
                 self::assertSame($post['description'],$probe->table('treatments')->where('id',$id)->get()->getRowArray()['treatment_description']);
@@ -4682,6 +5284,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'charge_date'=>'2024-02-29','adjustment_amount'=>7] as $when=>$fault) {
             $db->table('clinical_charge_lines')->where('id',$line)->update(['source_entity_id'=>$when === 'before' ? null : $id]);
             $before = $this->stockEvidence($probe);
+            $review = $this->reviewedForm("treatment/$id");
             foreach (in_array($when,['before','source_entity_id'],true) ? ['0','1'] : ['1'] as $enabled) {
                 $hit = false;
                 $listener = static function ($query) use (&$hit,$db,$line,$when,$fault) {
@@ -4692,7 +5295,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 };
                 \CodeIgniter\Events\Events::on('DBQuery',$listener);
                 try {
-                    $this->postFinance("/treatment/$id/update",['charge_enabled'=>$enabled] + $post)->assertRedirect();
+                    $this->postFinance("/treatment/$id/update",['charge_enabled'=>$enabled] + $review + $post)->assertRedirect();
                 } finally {
                     \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
                 }
@@ -4723,6 +5326,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
             'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
         $route = "/treatment/$id/update";
+        $post += $this->reviewedForm("treatment/$id");
 
         // Billing holds both rows while the routed edit reaches its NOWAIT lock.
         self::assertTrue($billing->transBegin());
@@ -4804,7 +5408,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertTrue($billing->transBegin());
         self::assertFalse($claim($fresh));
         self::assertTrue($billing->transRollback());
-        $this->postFinance($route,['description'=>'Must roll back'] + $post)->assertRedirect();
+        $this->postFinance($route,['description'=>'Must roll back'] + $post)->assertStatus(409);
         self::assertSame($billed,$this->stockEvidence($probe));
         $billing->close();
         $probe->close();
@@ -4841,24 +5445,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(2, $before['finances']);
         foreach ($protected as $id) {
             foreach ([[],['charge_enabled'=>'0'],['charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'20','charge_currency'=>'ILS']] as $controls) {
-                $rejected = $this->postFinance("/treatment/$id/update", $post+$controls);
-                $rejected->assertRedirect();
-                $location = $rejected->response()->getHeaderLine('Location');
-                self::assertSame("/treatment/$id/edit", parse_url($location, PHP_URL_PATH));
-                $query = (string) parse_url($location, PHP_URL_QUERY);
-                self::assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
-                $retry = $this->withSession()->get("treatment/$id/edit?" . $query);
-                $retry->assertOK();
-                $retry->assertSee(lang('Treatment.patientLinked'));
+                $rejected = $this->postFinance("/treatment/$id/update", $this->reviewedForm("treatment/$id") + $post + $controls);
+                $retry = $this->retryPage($this->retryLocation($rejected, "/treatment/$id/edit"));
+                self::assertStringContainsString(lang('Treatment.patientLinked'), $retry);
                 self::assertSame($before, $this->stockEvidence($probe));
             }
         }
-        $this->postFinance("/treatment/$billed/update", ['patient_id'=>$this->patient]+$post)->assertRedirect();
+        $this->postFinance("/treatment/$billed/update", $this->reviewedForm("treatment/$billed") + ['patient_id'=>$this->patient]+$post)->assertRedirect();
         $after = $this->stockEvidence($probe);
         self::assertSame($post['description'], $after['treatments'][0]['treatment_description']);
         self::assertSame($before['clinical_charge_lines'], $after['clinical_charge_lines']);
         // Commit a competing reassignment between the initial read and lock acquisition.
         $race = $this->legacyTreatment();
+        $review = $this->reviewedForm("treatment/$race");
         $moved = false;
         $listener = function ($query) use ($probe, $race, $second, &$moved) {
             if (!$moved && !$this->db->transDepth && preg_match('/^SELECT .*FROM treatments\s/is', str_replace(chr(96), '', (string) $query))) {
@@ -4868,7 +5467,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         \CodeIgniter\Events\Events::on('DBQuery', $listener);
         try {
-            $this->postFinance("/treatment/$race/update", ['patient_id'=>$this->patient]+$post)->assertRedirect();
+            $this->postFinance("/treatment/$race/update", $review + ['patient_id'=>$this->patient]+$post)->assertStatus(409);
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
         }
@@ -4877,8 +5476,91 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($second, (int) $winner['patient_id']);
         self::assertNotSame($post['description'], $winner['treatment_description']);
         $clean = $this->legacyTreatment();
-        $this->postFinance("/treatment/$clean/update", $post)->assertRedirect();
+        $this->postFinance("/treatment/$clean/update", $this->reviewedForm("treatment/$clean") + $post)->assertRedirect();
         self::assertSame($second, (int) $probe->table('treatments')->where('id',$clean)->get()->getRow('patient_id'));
+    }
+
+    private function allowTreatmentActions(array $actions): void
+    {
+        foreach ($actions as $action) {
+            $permission = $this->db->table('permissions')->where(['module'=>'treatments','action'=>$action])->get()->getRow('id');
+            self::assertNotEmpty($permission);
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1]);
+        }
+        $this->login();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['charge'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['usage'])]
+    public function testTreatmentEditRejectsUnseenChargeOrUsage(string $change): void
+    {
+        $this->grantClinicalEdit();
+        $id = $this->legacyTreatment();
+        $path = "/treatment/$id";
+        $post = $this->reviewedForm($path) + ['patient_id'=>$this->patient,
+            'treatment_type'=>'comprehensive_oral_evaluation', 'description'=>'Edit from the original form',
+            'start_date'=>date('Y-m-d'), 'estimated_duration'=>30, 'charge_enabled'=>'0'];
+        $probe = \Config\Database::connect('tests', false);
+        $before = $this->stockEvidence($probe);
+        if ($change === 'charge') {
+            $result = (new \App\Services\ClinicalChargeLineService())->syncTreatmentChargeLine(
+                $this->clinic, $before['treatments'][0], ['charge_enabled'=>'1', 'charge_quantity'=>'1',
+                    'charge_unit_price'=>'42', 'charge_currency'=>'ILS', 'charge_status'=>'accepted'], $this->actor);
+        } else {
+            $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'Later material','category'=>'supplies',
+                'quantity'=>5,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>'0.00','status'=>'active','created_by'=>$this->actor]);
+            $result = (new \App\Services\InventoryUsageService())->record($this->clinic, ['treatment_id'=>$id,
+                'usage_date'=>date('Y-m-d'),'items'=>[['item_id'=>$this->db->insertID(),'quantity'=>1]]], $this->actor);
+        }
+        self::assertTrue($result['success'], $result['message'] ?? '');
+        $changed = $this->stockEvidence($probe);
+        self::assertSame($before['treatments'], $changed['treatments']);
+        self::assertCount(1, $changed[$change === 'charge' ? 'clinical_charge_lines' : 'inventory_usage']);
+        self::assertNotSame($post['record_revision'], $this->reviewedForm($path)['record_revision']);
+        $rejected = $this->postFinance("$path/update", $post);
+        $rejected->assertStatus(409);
+        $rejected->assertJSONFragment(['success'=>false, 'requires_review'=>true]);
+        self::assertSame($changed, $this->stockEvidence($probe));
+        $probe->close();
+    }
+
+    public function testStaleTreatmentRemovalRequiresFreshConfirmation(): void
+    {
+        $this->allowTreatmentActions(['view','edit','delete']);
+        $probe = \Config\Database::connect('tests', false);
+        $id = $this->legacyTreatment();
+        $path = "/treatment/$id";
+        $revision = $this->reviewedRevision($path, 'treatment-delete');
+        $scope = ['clinic_id'=>$this->clinic, 'id'=>$id];
+        $probe->table('treatments')->where($scope)->update(['treatment_description'=>'علاج آخر']);
+        $updated = $this->stockEvidence($probe);
+        foreach (['', $revision] as $submitted) {
+            $response = $this->deleteReviewed($path, $submitted);
+            $response->assertStatus(409);
+            $response->assertJSONFragment(['success'=>false, 'requires_review'=>true]);
+            self::assertSame($updated, $this->stockEvidence($probe));
+        }
+        $current = $this->reviewedRevision($path, 'treatment-delete');
+        $this->postFinance($path.'/complete', ['record_revision'=>$revision])->assertStatus(409);
+        self::assertSame($updated, $this->stockEvidence($probe));
+        $linked = $this->legacyTreatment();
+        $linkedPath = "/treatment/$linked";
+        $beforeUsage = $this->reviewedRevision($linkedPath, 'treatment-delete');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic,'item_name'=>'New material','category'=>'supplies',
+            'quantity'=>5,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>'0.00','status'=>'active','created_by'=>$this->actor]);
+        $result = (new \App\Services\InventoryUsageService())->record($this->clinic, ['treatment_id'=>$linked,
+            'usage_date'=>date('Y-m-d'),'items'=>[['item_id'=>$this->db->insertID(),'quantity'=>1]]], $this->actor);
+        self::assertTrue($result['success'], $result['message']);
+        $used = $this->stockEvidence($probe);
+        $this->deleteReviewed($linkedPath, $beforeUsage)->assertStatus(409);
+        $this->postFinance($linkedPath.'/complete', ['record_revision'=>$beforeUsage])->assertStatus(409);
+        self::assertSame($used, $this->stockEvidence($probe));
+        // Editing a separate treatment does not invalidate the reviewed one.
+        $this->deleteReviewed($path, $current)->assertJSONFragment(['success'=>true]);
+        self::assertNull($probe->table('treatments')->where($scope)->get()->getRowArray());
+        self::assertSame(1, $probe->table('activity_logs')->where([
+            'clinic_id'=>$this->clinic, 'entity_type'=>'treatment', 'entity_id'=>$id, 'action'=>'delete',
+        ])->countAllResults());
     }
 
     public function testCompletionOwnsTransitionsAndActivity(): void
@@ -4897,8 +5579,25 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $before = $this->stockEvidence($probe);
         $this->postFinance($path, [])->assertStatus(403);
         self::assertSame($before, $this->stockEvidence($probe));
-        $this->grantClinicalEdit();
-        $fault = function (int $id, bool $begin) use ($db) {
+        $this->allowTreatmentActions(['view','edit']);
+        $this->postFinance($path, [])->assertStatus(409);
+        self::assertSame($before, $this->stockEvidence($probe));
+        // Another user changes only the linked procedure, leaving the treatment and its timestamp untouched.
+        $prior = $this->reviewedRevision("/treatment/$id", 'treatment-complete');
+        $procedureScope = ['clinic_id'=>$this->clinic, 'treatment_id'=>$id];
+        $probe->table('clinical_procedures')->where($procedureScope)->update(['procedure_name'=>'Updated plan']);
+        $before = $this->stockEvidence($probe);
+        $this->postFinance($path, ['record_revision'=>$prior])->assertStatus(409);
+        self::assertSame($before, $this->stockEvidence($probe));
+        self::assertSame(0, $activity());
+        $review = ['record_revision'=>$this->reviewedRevision("/treatment/$id", 'treatment-complete')];
+        $this->withSession()->get("/treatment/$id")->assertSee('Updated plan');
+        self::assertNotSame($prior, $review['record_revision']);
+        // Already completed records have no Complete button. Exercise the underlying no-op with current evidence.
+        $current = fn(int $id) => ['record_revision'=>\App\Services\ClinicalActionRevision::forRecord('treatment',
+            $db->table('treatments')->where(['clinic_id'=>$this->clinic, 'id'=>$id])->get()->getRowArray(),
+            (new \App\Services\TreatmentProcedureIntegrationService($db))->getForTreatment($this->clinic, $id))];
+        $fault = function (int $id, bool $begin) use ($db, $current) {
             $proxy = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
             $proxy->method('__get')->willReturnCallback(fn($key) => $db->$key);
             foreach (['transStatus','transRollback','query','escapeIdentifiers','prefixTable'] as $method) {
@@ -4912,7 +5611,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $controller = new \App\Controllers\Treatment();
             $controller->initController(service('request'),service('response',null,false),service('logger'));
             (new \ReflectionProperty($controller,'db'))->setValue($controller,$proxy);
-            return $controller->complete($id);
+            service('request')->setHeader('X-Record-Revision', $current($id)['record_revision']);
+            try {
+                return $controller->complete($id);
+            } finally {
+                service('request')->removeHeader('X-Record-Revision');
+            }
         };
         self::assertSame(422,$fault($id,false)->getStatusCode());
         self::assertSame($before,$this->stockEvidence($probe));
@@ -4925,14 +5629,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         \CodeIgniter\Events\Events::on('DBQuery',$listener);
         try {
-            $this->postFinance($path, [])->assertStatus(422);
+            $this->postFinance($path, $review)->assertStatus(422);
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
         }
         self::assertTrue($hit);
         self::assertSame(0,$activity());
         self::assertSame($before,$this->stockEvidence($probe));
-        $this->postFinance($path, [])->assertOK();
+        $this->postFinance($path, $review)->assertOK();
         $saved = $this->stockEvidence($probe);
         self::assertSame('completed',$saved['treatments'][0]['status']);
         self::assertSame('completed',$saved['clinical_procedures'][0]['status']);
@@ -4942,18 +5646,21 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ->where(['clinic_id'=>$this->clinic,'entity_type'=>'treatment','action'=>'complete'])->orderBy('id')->get()->getResultArray()];
         $db->table('treatments')->where('id',$id)->update(['completion_date'=>'2026-01-02 10:30:00','end_date'=>'2026-01-02']);
         $earlier = $evidence();
-        $this->postFinance($path, [])->assertOK();
+        $this->postFinance($path, $review)->assertStatus(409);
+        self::assertSame($earlier,$evidence());
+        $this->postFinance($path, $current($id))->assertOK();
         self::assertSame($earlier,$evidence());
         $conflict = $create();
         $db->table('treatments')->where('id',$conflict)->update(['status'=>'completed',
             'completion_date'=>'2026-01-02 10:30:00','end_date'=>'2026-01-02']);
         $inconsistent = $evidence();
-        $this->postFinance("/treatment/$conflict/complete", [])->assertStatus(422);
+        $this->postFinance("/treatment/$conflict/complete", $current($conflict))->assertStatus(422);
         self::assertSame($inconsistent,$evidence());
         foreach (['en','ar'] as $index=>$locale) {
             $id = $create();
             $this->login($locale);
             service('language')->setLocale($locale);
+            $submitted = $current($id);
             $response = $fault($id,true);
             self::assertSame(503,$response->getStatusCode());
             $body = json_decode($response->getBody(),true);
@@ -4964,9 +5671,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame('completed',$saved['treatments'][$index+2]['status']);
             self::assertCount(4*($index+2)+1,$saved['clinical_procedure_status_history']);
             $committed = $evidence();
-            $this->postFinance("/treatment/$id/complete", [])->assertOK();
+            $this->postFinance("/treatment/$id/complete", $submitted)->assertStatus(409);
+            self::assertSame($committed,$evidence());
+            $this->postFinance("/treatment/$id/complete", $current($id))->assertOK();
             self::assertSame($committed,$evidence());
         }
+    }
+
+    private function rejectedStockUsage(\CodeIgniter\Test\TestResponse $result): array
+    {
+        $result->assertRedirect();
+        self::assertSame('/inventory/usage', parse_url($result->getRedirectUrl(), PHP_URL_PATH));
+        parse_str(parse_url($result->getRedirectUrl(), PHP_URL_QUERY), $query);
+        self::assertArrayHasKey('retry', $query);
+        return \App\Libraries\FormRetry::take(session(), 'inventory/usage', $query['retry'], false);
     }
 
     public function testStandaloneUsageAuditFailureRollsBackAllEvidence(): void
@@ -4994,12 +5712,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             };
             \CodeIgniter\Events\Events::on('DBQuery',$listener);
             try {
-                $this->postFinance($path,$post)->assertRedirect();
+                $rejected = $this->postFinance($path, $post);
             } finally {
                 \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
             }
             self::assertTrue($hit);
-            self::assertSame(lang('Inventory.stockOperationFailed',[],$locale),session()->getFlashdata('error'));
+            $retry = $this->rejectedStockUsage($rejected);
+            self::assertSame(lang('Inventory.stockOperationFailed', [], $locale), $retry['error']);
+            self::assertSame($post['items'], $retry['draft']['items']);
             self::assertSame($before,$this->stockEvidence($probe));
             self::assertSame($logs,$audit());
             $this->postFinance($path,$post)->assertRedirect();
@@ -5126,8 +5846,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     public function testRoutedStockMovementEvidence(): void
     {
-        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'create'])->get()->getRow('id');
-        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        foreach (['view', 'create'] as $action) {
+            $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>$action])->get()->getRow('id');
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
         $this->grantClinicalEdit();
         $probe = \Config\Database::connect('tests',false);
         $snapshot = fn() => $this->stockEvidence($probe);
@@ -5141,9 +5863,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         [$first,$item] = array_map('intval',array_column($saved['inventory'],'id'));
         foreach ([[5,5],[5,6],[6,4]] as [$old,$qty]) {
+            $review = $this->reviewedForm("/inventory/$item");
             $this->postFinance("/inventory/$item/update",['expected_quantity'=>(string)$old,'quantity'=>(string)$qty,
-                'item_name'=>'Edited']+$form)->assertRedirect();
-            self::assertSame($qty,(int)$snapshot()['inventory'][1]['quantity']);
+                'item_name'=>'Edited']+$form+$review)->assertRedirect();
+            $edited = $snapshot()['inventory'][1];
+            self::assertSame('Edited', $edited['item_name']);
+            self::assertSame($qty,(int)$edited['quantity']);
         }
         $json = function ($path,$data,$success=true) {
             try {
@@ -5156,8 +5881,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $this->withBody('')->withHeaders([]);
             }
         };
-        $json("/inventory/$first/adjust",['type'=>'add','adjustment'=>4]);
-        $json("/inventory/$first/adjust",['type'=>'subtract','adjustment'=>1]);
+        $json("/inventory/$first/adjust",['type'=>'add','adjustment'=>4] + $this->reviewedForm("/inventory/$first", 'adjust'));
+        $json("/inventory/$first/adjust",['type'=>'subtract','adjustment'=>1] + $this->reviewedForm("/inventory/$first", 'adjust'));
         $batches = fn() => $probe->table('inventory_batches')->where('clinic_id',$this->clinic)->get()->getResultArray();
         $prior = [$snapshot(),$batches()];
         $linked = false;
@@ -5167,15 +5892,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 throw new \RuntimeException('Fault after receipt link');
             }
         };
+        $delivery = ['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0] + $this->reviewedForm("/inventory/$item", 'receive');
         \CodeIgniter\Events\Events::on('DBQuery',$listener);
         try {
-            $json("/inventory/$item/receive",['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0],false);
+            $json("/inventory/$item/receive",$delivery,false);
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
         }
         self::assertTrue($linked);
         self::assertSame($prior,[$snapshot(),$batches()]);
-        $json("/inventory/$item/receive",['quantity'=>2,'lot_number'=>'Synthetic','unit_cost'=>0]);
+        $json("/inventory/$item/receive",$delivery);
         $before = $snapshot();
         $receipt = end($before['inventory_stock_movements']);
         $batch = $probe->table('inventory_batches')->where(['clinic_id'=>$this->clinic,'id'=>$receipt['batch_id']])->get()->getRowArray();
@@ -5208,7 +5934,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $failed = $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
             'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>5]]]);
         $failed->assertRedirect();
-        $failed->assertSessionHas('error', 'Insufficient stock for Edited.');
+        $retry = $this->rejectedStockUsage($failed);
+        self::assertSame('Insufficient stock for Edited.', $retry['error']);
+        self::assertSame([$first, $item], array_map('intval', array_column($retry['draft']['items'], 'item_id')));
         self::assertSame(0, $this->db->transDepth);
         self::assertSame([$after, $lots], [$snapshot(), $batches()]);
     }
@@ -5328,11 +6056,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('32.48', $saved['finances'][0]['amount']);
         $id = $saved['treatments'][0]['id'];
         $path = '/treatment/'.$id.'/update';
+        $post += $this->reviewedForm("treatment/$id");
         unset($post['treating_user_id']);
         $post['charge_enabled'] = '0';
         $post['description'] = 'Changed clinical workflow';
         $fail('/^UPDATE clinical_charge_lines /i');
-        $fail('/^SELECT .* FROM clinical_charge_lines WHERE /i', 2);
+        // Target the post-void readback, independent of earlier review and billing reads.
+        $fail('/^SELECT \* FROM clinical_charge_lines WHERE clinic_id = .* AND id = .* FOR UPDATE NOWAIT/i');
         $fail('/^UPDATE clinical_procedures /i');
 
         $service = new \App\Services\InventoryUsageService();
@@ -5482,6 +6212,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $email = $this->prefix . '@example.test';
         $name = $locale === 'ar' ? 'تجربة' : 'Synthetic';
         $intake = $this->postFinance('/patient/store', [
+            'rendered_context' => \App\Libraries\StudioContext::marker(),
             'first_name'=>$name, 'last_name'=>$locale === 'ar' ? 'زيارة' : 'Visit', 'email'=>$email,
             'phone'=>'0598123456', 'date_of_birth'=>'1988-10-20', 'gender'=>'female',
         ]);
@@ -5758,8 +6489,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ]);
         $item = (int) $db->insertID();
         $receive = function () use ($item): int {
+            $delivery = ['quantity' => 3, 'unit_cost' => 8] + $this->reviewedForm("/inventory/$item", 'receive');
             try {
-                $result = $this->withBody(json_encode(['quantity' => 3, 'unit_cost' => 8]))->withSession(session()->get())
+                $result = $this->withBody(json_encode($delivery))->withSession(session()->get())
                     ->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'X-CSRF-TOKEN' => service('security')->getHash()])
                     ->post("/inventory/$item/receive");
                 $result->assertOK();
@@ -5792,7 +6524,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $uncertain = $this->postFinance('/finance/expenses/store', $terms);
                 $uncertain->assertRedirect();
                 self::assertStringContainsString('?stock_receipt=' . $receipt, $uncertain->response()->getHeaderLine('Location'));
-                self::assertSame(lang('Finance.receiptBillUnconfirmed'), session()->getFlashdata('error'));
+                self::assertSame(lang('Finance.receiptBillUnconfirmed'), $this->creationRejection($uncertain, '/finance/expenses/create')['error']);
             } finally {
                 $this->withRoutes(null);
             }
@@ -6089,7 +6821,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $receive = (new \DOMXPath($landingDom))->query('//a[contains(@class,"money-task-choice") and contains(@href,"kind=patient")]')->item(0);
         self::assertNotNull($receive);
         $receiveQuery = parse_url($receive->getAttribute('href'), PHP_URL_QUERY);
-        self::assertSame('kind=patient', $receiveQuery, 'Receiving money uses current invoice balances, even while the overview shows an older period.');
+        self::assertSame('kind=patient&task=receive', $receiveQuery, 'Receiving money uses current invoice balances, even while the overview shows an older period.');
         self::assertStringContainsString(lang('Finance.otherMoneyReceived'), $html);
 
         $undated = $add(['transaction_type'=>'expense', 'patient_id'=>null, 'amount_paid'=>30,

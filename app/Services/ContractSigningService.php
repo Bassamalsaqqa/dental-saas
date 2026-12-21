@@ -51,22 +51,11 @@ class ContractSigningService
         $plan['items'] = array_map(static fn($item) => array_intersect_key($item, array_flip([
             'procedure_code', 'tooth_no', 'description', 'qty', 'price',
         ])), $capture['items']);
-        $plan['snapshot_svg'] = (new OdontogramSvgSnapshotService())->decode($capture['snapshot']['svg_snapshot'] ?? null);
-        // Match the print view's fallback when the frozen chart has no SVG.
-        if (!$plan['snapshot_svg']) {
-            $conditions = json_decode($capture['snapshot']['data_snapshot_json'] ?? '', true);
-            foreach (is_array($conditions) ? $conditions : [] as $condition) {
-                if (empty($condition['condition_type']) || $condition['condition_type'] === 'healthy') {
-                    continue;
-                }
-                $plan['conditions'][] = [
-                    'tooth' => $condition['tooth_number'] ?? '--',
-                    'condition' => str_replace('_', ' ', $condition['condition_type']),
-                    'notes' => ($condition['condition_description'] ?? '') ?: ($condition['treatment_notes'] ?? '—'),
-                ];
-            }
+        $snapshot = $capture['snapshot'];
+        if ($snapshot) {
+            $snapshot['svg_snapshot'] = (new OdontogramSvgSnapshotService())->decode($snapshot['svg_snapshot'] ?? null);
         }
-        return $plan;
+        return $plan + ContractPresentation::fromSnapshot($snapshot);
     }
 
     private function checkRevision(array $capture, ?string $expected): void
@@ -440,16 +429,24 @@ class ContractSigningService
         $this->mutateDraft($clinicId, $contractId, $mutateFn, 'contract_update');
     }
 
-    public function deleteDraftWithLock(int $clinicId, int $contractId, callable $deleteFn): void
-    {
-        $this->mutateDraft($clinicId, $contractId, $deleteFn, 'contract_delete');
+    public function deleteDraftWithLock(
+        int $clinicId, int $contractId, callable $deleteFn, ?string $reviewedRevision = null
+    ): void {
+        $this->mutateDraft($clinicId, $contractId, $deleteFn, 'contract_delete', $reviewedRevision);
     }
 
-    private function mutateDraft(int $clinicId, int $contractId, callable $callback, string $action): void
-    {
-        $this->transaction(function () use ($clinicId, $contractId, $callback, $action) {
+    private function mutateDraft(
+        int $clinicId, int $contractId, callable $callback, string $action, ?string $reviewedRevision = null
+    ): void {
+        $this->transaction(function () use ($clinicId, $contractId, $callback, $action, $reviewedRevision) {
             $capture = $this->capture($clinicId, $contractId, null, null);
             $this->assertDraft($capture);
+            if ($reviewedRevision !== null && !hash_equals(
+                $this->immutableConsentFingerprint($capture['contract'], $capture['items'], $capture['snapshot']),
+                $reviewedRevision
+            )) {
+                throw new ClinicalRecordChanged();
+            }
             if ($callback($this->db, $capture['contract']) !== true) {
                 throw new \RuntimeException('SIGN_ERR_WRITE: Draft callback must explicitly confirm all writes.');
             }

@@ -98,7 +98,13 @@ final class PatientWorkflowBoundaryTest extends CIUnitTestCase
             // Layout still has global search dialog
             self::assertSame(1, $xp->query('//dialog[@id="search-dialog"]')->length);
 
-            // But the form itself does NOT have the search trigger in edit mode
+            foreach (['record_revision'=>'a', 'alert_revision'=>'b'] as $field=>$digit) {
+                $nodes = $xp->query("//form[contains(@action,'/patient/901/update')]//input[@name='$field']");
+                self::assertSame(1, $nodes->length);
+                self::assertSame(str_repeat($digit, 64), $nodes->item(0)->getAttribute('value'));
+            }
+
+            // The editor must not start a second patient lookup.
             self::assertSame(0, $xp->query('//h2[@id="patient-basics"]/..//button[@data-dialog="search-dialog"]')->length);
         }
     }

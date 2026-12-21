@@ -8,6 +8,44 @@ const fixture = (locale, part) => execFileSync('php',
     ['tests/standalone/StatementPrint.php', locale, part], {encoding:'utf8'});
 const assets = ['/assets/js/search-recovery.js', '/assets/css/studio-forms.css', '/assets/css/studio-money.css', '/assets/js/studio-patient-picker.js'];
 
+async function checkPreview(page, locale, width, scale) {
+    await page.setViewportSize({width, height:900});
+    const failures = await page.evaluate(scale => {
+        const root = document.documentElement;
+        root.style.fontSize = scale + '%';
+        const failures = [];
+        if (root.scrollWidth > root.clientWidth) failures.push('page overflow');
+        for (const table of document.querySelectorAll('table[data-stack-records]')) {
+            const headings = table.tHead.rows[0].cells;
+            for (const row of table.tBodies[0].rows) {
+                for (const cell of row.cells) {
+                    const label = headings[cell.cellIndex].textContent.trim();
+                    const box = cell.getBoundingClientRect();
+                    if (!box.width || !box.height || box.left < -1 || box.right > root.clientWidth + 1 ||
+                        cell.scrollWidth > cell.clientWidth + 1) failures.push(label + ' outside preview');
+                    if (cell.dataset.fieldLabel !== label ||
+                        !getComputedStyle(cell, '::before').content.includes(label)) failures.push(label + ' missing');
+                }
+            }
+        }
+        return failures;
+    }, scale);
+    assert.deepEqual(failures, [], `${locale} preview ${width}px at ${scale}%`);
+    assert.equal(await page.getByRole('table').count(), 3);
+    assert.equal(await page.getByRole('columnheader').count(), 17);
+    assert.equal(await page.getByRole('rowheader').count(), 4);
+}
+
+async function checkNativeTables(page) {
+    assert.equal(await page.locator('table[data-stack-records]').count(), 3);
+    assert(await page.locator('table').evaluateAll(tables => tables.every(table =>
+        getComputedStyle(table).display === 'table' &&
+        getComputedStyle(table.tHead).display === 'table-header-group' &&
+        [...table.tBodies[0].rows].every(row => getComputedStyle(row).display === 'table-row' &&
+            [...row.cells].every(cell => getComputedStyle(cell).display === 'table-cell' &&
+                getComputedStyle(cell, '::before').content === 'none')))));
+}
+
 (async () => {
     assert(process.env.CHROMIUM);
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM, chromiumSandbox:true,
@@ -63,14 +101,22 @@ const assets = ['/assets/js/search-recovery.js', '/assets/css/studio-forms.css',
                 await page.waitForURL('**/statements/print?*');
                 assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),{
                     kind:'provider', account:'42', q:'Test & تجربة', start_date:'2026-01-01', end_date:'2026-01-31', currency:'USD'});
-                await page.emulateMedia({media:'print'});
                 assert.equal(await page.locator('html').getAttribute('dir'),dir);
                 assert.equal(await page.locator('html').getAttribute('lang'),locale);
+                if (width === 1280) await checkNativeTables(page);
+                else await checkPreview(page, locale, width, 100);
+                await checkPreview(page, locale, width === 390 ? 320 : width, 200);
+                assert.deepEqual(await cells(),expected);
+                await page.emulateMedia({media:'print'});
+                await checkNativeTables(page);
+                await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+                await page.setViewportSize({width, height:900});
+                await checkNativeTables(page);
                 assert.deepEqual(await cells(),expected);
                 assert.deepEqual(errors,[]);
                 await page.close();
             }
         }
-        console.log('Statement print and CSV passed EN/AR at 390, 768 and 1280');
+        console.log('Statement print and CSV passed EN/AR including 320px preview at 200% text');
     } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

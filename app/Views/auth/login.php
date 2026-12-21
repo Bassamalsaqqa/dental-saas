@@ -8,23 +8,19 @@
 <?= esc(lang('Auth.login_subheading')) ?>
 </p>
 </header>
-<?php $accessMessage=$message??session()->getFlashdata('message');$accessSuccess=session()->getFlashdata('success');if($accessMessage||$accessSuccess): ?>
-<div class="access-message <?= $accessSuccess?'success':'' ?>" role="<?= $accessSuccess?'status':'alert' ?>">
-<?= esc(html_entity_decode(strip_tags(str_replace(['</p>','</li>','<br>','<br />'],"\n",(string)($accessSuccess?:$accessMessage))),ENT_QUOTES,'UTF-8')) ?>
-</div>
-<?php endif; ?>
+<?php require __DIR__ . '/access_feedback.php' ?>
 <?= form_open('auth/login',['class'=>'access-form','novalidate'=>true,'aria-labelledby'=>'login-title']) ?>
 <div class="access-field">
 <label for="identity">
-<?= esc(lang('Auth.login_identity_label')) ?>
+<?= esc($identity_label ?? lang('Auth.login_identity_label')) ?>
 </label>
-<?= form_input($identity+['autocomplete'=>'username','autocapitalize'=>'off','spellcheck'=>'false','dir'=>'ltr','inputmode'=>'email']) ?>
+<?= form_input($identity + $accessField('identity')) ?>
 </div>
 <div class="access-field">
 <label for="password">
 <?= esc(lang('Auth.login_password_label')) ?>
 </label>
-<?= form_input($password+['autocomplete'=>'current-password','dir'=>'ltr']) ?>
+<?= form_input($password + $accessField('password') + ['autocomplete'=>'current-password','dir'=>'ltr']) ?>
 </div>
 <div class="access-options">
 <label for="remember">

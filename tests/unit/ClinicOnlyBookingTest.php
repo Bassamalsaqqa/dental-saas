@@ -156,6 +156,30 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     private function input(array $changes=[]): array { return array_replace(['patient_id'=>5,'appointment_date'=>'2026-12-02','appointment_time'=>'10:00','duration'=>30,'appointment_type'=>'consultation','provider_user_id'=>11,'room_id'=>31],$changes); }
     private function booked(array $changes=[]): array { return array_replace($this->input(),['id'=>40,'clinic_id'=>7,'status'=>'scheduled','chair_name'=>'Doctor snapshot','room_name_snapshot'=>'Room snapshot','notes'=>'','created_by'=>99,'signed_by'=>98],$changes); }
 
+    public function testWebEditComparesTheLockedVisitBeforeNotesOrSchedulingWrites(): void
+    {
+        $service = $this->service();
+        $reviewed = \App\Libraries\AppointmentEditReview::revision($this->booked());
+        foreach ([['notes'=>'Newer note'], ['status'=>'arrived'], ['appointment_time'=>'11:00'],
+            ['provider_user_id'=>13], ['room_id'=>32], ['duration'=>45]] as $change) {
+            $current = $this->booked($change);
+            foreach ([['notes'=>'Older note'], $this->input(['appointment_time'=>'12:00'])] as $input) {
+                $this->rows = [$current];
+                $result = $service->updateForClinic(7, 40, $input, 42, 'session', $reviewed);
+                self::assertSame('RECORD_CHANGED', $result['code']);
+                self::assertSame(['SELECT * FROM appointments WHERE id = ? AND clinic_id = ? FOR UPDATE', [40, 7]], end($this->queries));
+                self::assertSame([], $this->writes);
+                self::assertSame([$current], $this->rows);
+                self::assertSame(0, $this->memoryDb->transDepth);
+            }
+        }
+        $this->rows = [$this->booked()];
+        self::assertSame('RECORD_CHANGED', $service->updateForClinic(7, 40, ['notes'=>'Missing'], 42, 'session', '')['code']);
+        self::assertSame([], $this->writes);
+        self::assertTrue($service->updateForClinic(7, 40, ['notes'=>'Reviewed'], 42, 'session', $reviewed)['success']);
+        self::assertSame('Reviewed', $this->rows[0]['notes']);
+    }
+
     public function testCanonicalCreatesDoctorAndRoomSnapshotsAndPreservesProvenanceOnReschedule(): void
     {
         $service=$this->service();

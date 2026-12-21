@@ -58,6 +58,33 @@ final class ClinicSchedulingSettings
         if (!is_string($value)||!preg_match('/^([0-9]{4})-([0-9]{2})-([0-9]{2})$/D',$value,$m)) return false;
         return checkdate((int)$m[2],(int)$m[3],(int)$m[1]);
     }
+
+    /** FullCalendar sends an exclusive timestamp end. Older date-only links use an inclusive end. */
+    public static function calendarRange(mixed $from, mixed $to): ?array
+    {
+        $date = static function ($value): ?string {
+            if (!is_string($value) || !preg_match(
+                '/^(\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/D',
+                $value, $parts
+            )) return null;
+            return self::validDate($parts[1]) ? $parts[1] : null;
+        };
+        $start = $date($from);
+        $end = $date($to);
+        if (!$start || !$end) return null;
+        $utc = new \DateTimeZone('UTC');
+        $first = new \DateTimeImmutable($start, $utc);
+        $last = new \DateTimeImmutable($end, $utc);
+        if (strlen($to) > 10) {
+            $last = $last->modify('-1 day');
+        }
+        // Both native FullCalendar views request at most a six-week month grid.
+        if ($first > $last || $first->diff($last)->days >= 42) {
+            return null;
+        }
+        return [$start, $last->format('Y-m-d')];
+    }
+
     public static function positiveInt($value,int $max=2147483647): ?int
     {
         if (!is_int($value)&&!is_string($value)) return null;

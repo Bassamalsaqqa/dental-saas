@@ -15,15 +15,17 @@
                             <?= esc(lang('Studio.close')) ?>
                         </button>
                     </div>
-                    <form class="finance-inline-modal-form provider-payout-payment-form" data-url="<?= esc(base_url('finance/payouts/' . (int) $providerPayout['id'] . '/payments')) ?>" data-finance-modal-close="<?= esc($providerPayoutModalId) ?>">
+                    <form class="finance-inline-modal-form provider-payout-payment-form"
+                          data-allocation-reference="<?= \App\Services\FinanceSettlementRequestService::allocationReference($providerPayout) ?>"
+                          data-url="<?= esc(base_url('finance/payouts/' . (int) $providerPayout['id'] . '/payments')) ?>" data-finance-modal-close="<?= esc($providerPayoutModalId) ?>">
                         <?= csrf_field() ?>
 <div class="finance-task-body">
-<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']),'attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(workflow_context_url('finance/'.(int) $finance['id'], $return_to ?? null).'#provider-allocation-'.(int) $providerPayout['id'], 'attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                         <div >
                             <div >
                                 <div >
                                     <p ><?= esc($providerPayoutUi['kicker']) ?></p>
-                                    <h5 ><?= esc($providerDisplayName) ?></h5>
+                                    <h5><bdi><?= esc($providerDisplayName) ?></bdi> · <?= esc(lang('Studio.reviewAllocation')) ?> <?= (int) $providerPayout['id'] ?></h5>
                                     <p >
                                         <?= esc(lang('Finance.financeTransaction')) ?>:
                                         <span ><?= esc($finance['transaction_id'] ?? ('#' . ($finance['id'] ?? ''))) ?></span>
@@ -32,15 +34,15 @@
                                 <div class="fr-field-grid">
                                     <div >
                                         <p ><?= esc($providerPayoutUi['doctorShare']) ?></p>
-                                        <p  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_share_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
+                                        <p data-settlement-fact="total" dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_share_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
                                     </div>
                                     <div >
                                         <p ><?= esc($providerPayoutUi['paid']) ?></p>
-                                        <p  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_paid_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
+                                        <p data-settlement-fact="paid" dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_paid_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
                                     </div>
                                     <div >
                                         <p ><?= esc($providerPayoutUi['left']) ?></p>
-                                        <p  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerBalanceDue, $providerPayout['currency'] ?? null)) ?></p>
+                                        <p data-settlement-fact="due" dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($providerBalanceDue, $providerPayout['currency'] ?? null)) ?></p>
                                     </div>
                                 </div>
                             </div>

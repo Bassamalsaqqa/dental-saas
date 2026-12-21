@@ -26,7 +26,7 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
         $this->db->table('appointments')->insert($row+['clinic_id'=>$this->clinic,'appointment_id'=>'I'.bin2hex(random_bytes(9)),'chair_name'=>'Immutable doctor snapshot','created_by'=>$this->actor]);
         return (int)$this->db->insertID();
     }
-    private function hours():array { return (new ScheduleImpactService($this->db))->validateProposedHoursDto(['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],'appointment_duration'=>'30','dynamic_doctor_scheduling_enabled'=>'1'],$this->clinic); }
+    private function hours():array { return (new ScheduleImpactService($this->db))->validateProposedHoursDto(['working_hours_start'=>'09:00','working_hours_end'=>'17:00','working_days'=>['monday','tuesday','wednesday','thursday','friday','saturday','sunday'],'appointment_duration'=>'30'],$this->clinic); }
     public function testNoonPolicyOmitsElapsedIncludesOngoingAndUpcomingWithoutChangingRows():void
     {
         $past=$this->seed('09:00');$ended=$this->seed('11:30');$ongoing=$this->seed('11:45');$exact=$this->seed('12:00');$later=$this->seed('13:00');$tomorrow=$this->seed('09:00',30,'2030-01-08');
@@ -106,8 +106,10 @@ final class PR3IndependentTemporalTest extends PhaseBFixture
             if($locale==='ar'){$this->assertSame(1,preg_match('/[\x{0600}-\x{06ff}]/u',$markers->item(0)->textContent));$this->assertStringNotContainsString('???',$markers->item(0)->textContent);}
             $this->assertSame(0,$xp->query('//a[contains(@href,"appointment/'.$ongoing.'/edit")]')->length);
             $dto=$this->hours();$dto['working_hours_start']='14:00';
+            $dto['settings_revision']=$xp->evaluate('string(//input[@name="settings_revision"]/@value)');
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D',$dto['settings_revision']);
             $security=service('security');$hash=$security->getHash();$cookie=config('Security')->cookieName;
-            $preview=$this->withSession(session()->get())->withHeaders(['Cookie'=>$cookie.'='.$hash,'X-CSRF-TOKEN'=>$hash])->post('/settings/preview-schedule-impact',['target_type'=>'clinic_hours']+$dto);$preview->assertStatus(200);
+            $preview=$this->withSession(session()->get())->withHeaders(['Cookie'=>$cookie.'='.$hash,'X-CSRF-TOKEN'=>$hash])->post('/settings/preview-schedule-impact',['rendered_clinic_id'=>(string)$this->clinic,'target_type'=>'clinic_hours']+$dto);$preview->assertStatus(200);
             $previewDoc=new \DOMDocument();@$previewDoc->loadHTML('<?xml encoding="UTF-8">'.$preview->response()->getBody());$previewXp=new \DOMXPath($previewDoc);
             $this->assertSame(0,$previewXp->query('//a[contains(@href,"appointment/'.$ongoing.'/edit")]')->length);
             $this->assertSame(1,$previewXp->query('//a[contains(@href,"appointment/'.$later.'/edit")]')->length);

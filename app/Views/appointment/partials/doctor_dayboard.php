@@ -62,21 +62,81 @@ usort($legacyAppointments, static function ($a, $b) {
     return strcmp((string) ($a['appointment_time'] ?? ''), (string) ($b['appointment_time'] ?? ''));
 });
 
-$statusLabelMap = [
-    'scheduled' => lang('UI.appointmentStatusScheduled'),
-    'confirmed' => lang('UI.appointmentStatusConfirmed'),
-    'arrived'   => lang('UI.appointmentStageArrived'),
-    'ready'     => lang('UI.appointmentStageReady'),
-    'in_chair'  => lang('UI.appointmentStageInChair'),
-    'checkout'  => lang('UI.appointmentStageCheckout'),
-    'completed' => lang('UI.appointmentStageCompleted') ?: lang('UI.dashboardCompleted'),
-    'cancelled' => lang('UI.appointmentStatusCancelled'),
-    'no_show'   => lang('UI.appointmentStatusNoShow'),
-];
-?>
+$statusLabelMap = \App\Libraries\AppointmentLabels::stages();
 
-<section class="doctor-dayboard-container" data-doctor-dayboard="1" data-chosen-day="<?= esc($chosenDay,'attr') ?>"><header><div><h2><?= esc(lang('DoctorScheduling.doctorDayboard')) ?></h2><p><?= esc(formatDate($chosenDay)) ?></p></div><span class="calendar-status"><?= count($activeDoctors) ?> <?= esc(lang('DoctorScheduling.dayboardAllDoctors')) ?></span></header><div class="doctor-dayboard-track" role="region" tabindex="0" aria-label="<?= esc(lang('DoctorScheduling.doctorDayboard'),'attr') ?>">
-<?php $columns=array_values($activeDoctors);if ($legacyAppointments) $columns[]=['user_id'=>null,'name'=>lang('DoctorScheduling.unassignedLegacyColumn'),'appointments'=>$legacyAppointments];foreach($columns as $doctor):$legacy=$doctor['user_id']===null; ?>
-<section class="doctor-dayboard-column <?= $legacy?'doctor-dayboard-column--legacy':'' ?>" <?= $legacy?'data-dayboard-legacy-column="1"':'data-provider-user-id="'.(int)$doctor['user_id'].'"' ?>><header><h3><?= esc($legacy?$doctor['name']:\App\Libraries\ProviderDisplayLabel::forOption($doctor['user_id'],$doctor['name'])) ?></h3><p><?= count($doctor['appointments']) ?> <?= esc(lang('UI.menuAppointments')) ?></p><?php if($legacy): ?><p><?= esc(lang('DoctorScheduling.unassignedLegacyDesc')) ?></p><?php elseif($v4Can('appointments','create')): ?><a class="button secondary" href="<?= base_url('appointment/create?'.http_build_query(['provider_user_id'=>(int)$doctor['user_id'],'appointment_date'=>$chosenDay,'return_to'=>'appointment/calendar?date='.$chosenDay])) ?>"><?= esc(lang('DoctorScheduling.newBooking')) ?></a><?php endif; ?></header><div class="doctor-visits">
-<?php if(!$doctor['appointments']): ?><p class="doctor-empty"><?= esc(lang($legacy?'DoctorScheduling.noUnassignedAppointments':'DoctorScheduling.noAppointmentsForDoctor')) ?></p><?php endif; ?>
-<?php foreach($doctor['appointments'] as $visit):$status=(string)($visit['status']??'scheduled');$statusClass=in_array($status,['scheduled','confirmed','completed','cancelled','no_show','arrived','ready','in_chair','checkout'],true)?$status:'unknown'; ?><article class="doctor-visit"><a href="<?= esc(workflow_context_url('appointment/'.(int)$visit['id']),'attr') ?>"><div><strong dir="ltr"><?= esc(formatTime($visit['appointment_time']??'')) ?></strong><span class="calendar-status calendar-status--<?= $statusClass ?>"><?= esc($statusLabelMap[$status]??$status) ?></span></div><h4><?= esc(trim(($visit['first_name']??'').' '.($visit['last_name']??''))) ?></h4><p><span><?= esc($visit['patient_number']??$visit['phone']??'') ?></span><span><?= (int)($visit['duration']??30) ?> <?= esc(lang('UI.patientMinutes')) ?></span></p><?php if($roomLabel=\App\Libraries\AppointmentRoomLabel::forAppointment($visit)): ?><p><?= esc(lang('ClinicRooms.required')) ?>: <?= esc($roomLabel) ?></p><?php endif; ?><?php if($legacy): ?><p><?php if(!empty($visit['provider_user_id'])): ?><bdi dir="ltr">#<?= (int)$visit['provider_user_id'] ?></bdi><?php endif; ?> <?= esc(lang('DoctorScheduling.storedChairSnapshot',[trim((string)($visit['chair_name']??''))?:'N/A'])) ?></p><?php endif; ?></a><?php if($legacy&&$v4Can('appointments','edit')): ?><a class="button secondary" href="<?= esc(workflow_context_url('appointment/'.(int)$visit['id'].'/edit'),'attr') ?>"><?= esc(lang('DoctorScheduling.reassign')) ?></a><?php endif; ?></article><?php endforeach; ?></div></section><?php endforeach; ?></div></section>
+$columns = array_values($activeDoctors);
+if ($legacyAppointments) {
+    $columns[] = ['user_id'=>null, 'name'=>lang('DoctorScheduling.unassignedLegacyColumn'), 'appointments'=>$legacyAppointments];
+}
+$canRead = $v4Can('appointments','view');
+$canBook = $v4Can('appointments','create');
+$canEdit = $v4Can('appointments','edit');
+$returnTarget = $calendar_return ?? 'appointment/calendar?date='.$chosenDay;
+?>
+<section class="doctor-dayboard-container" data-doctor-dayboard="1" data-chosen-day="<?= esc($chosenDay,'attr') ?>">
+    <header>
+        <h2><?= esc(lang('DoctorScheduling.doctorDayboard')) ?> · <bdi><?= esc(formatDate($chosenDay)) ?></bdi></h2>
+        <span><?= count($activeDoctors) ?> <?= esc(lang('DoctorScheduling.dayboardAllDoctors')) ?></span>
+    </header>
+    <?php if (empty($appointments) && !empty($calendar_filtered)): ?>
+        <p class="form-notice"><?= esc(lang('Studio.emptyList')) ?></p>
+    <?php endif ?>
+    <div class="doctor-dayboard-track">
+        <?php foreach ($columns as $doctor): $legacy = $doctor['user_id'] === null; ?>
+            <section class="doctor-dayboard-column <?= $legacy ? 'doctor-dayboard-column--legacy' : '' ?>"
+                <?= $legacy ? 'data-dayboard-legacy-column="1"' : 'data-provider-user-id="'.(int)$doctor['user_id'].'"' ?>>
+                <header>
+                    <h3><bdi><?= esc($legacy ? $doctor['name'] : \App\Libraries\ProviderDisplayLabel::forOption($doctor['user_id'],$doctor['name'])) ?></bdi></h3>
+                    <p><?= count($doctor['appointments']) ?> <?= esc(lang('UI.menuAppointments')) ?></p>
+                    <?php if ($legacy): ?>
+                        <p><?= esc(lang('DoctorScheduling.unassignedLegacyDesc')) ?></p>
+                    <?php elseif ($canBook): ?>
+                        <a class="button secondary" href="<?= esc(base_url('appointment/create?'.http_build_query([
+                            'provider_user_id'=>(int)$doctor['user_id'], 'appointment_date'=>$chosenDay, 'return_to'=>$returnTarget,
+                        ])), 'attr') ?>"><?= esc(lang('DoctorScheduling.newBooking')) ?></a>
+                    <?php endif ?>
+                </header>
+                <div class="doctor-visits">
+                    <?php if (!$doctor['appointments']): ?>
+                        <p class="doctor-empty"><?= esc(lang(empty($calendar_filtered) ? 'DoctorScheduling.noAppointmentsForDoctor' : 'Studio.emptyList')) ?></p>
+                    <?php endif ?>
+                    <?php foreach ($doctor['appointments'] as $visit): ?>
+                        <?php
+                        $status = (string) ($visit['status'] ?? 'scheduled');
+                        $statusClass = isset($statusLabelMap[$status]) ? $status : 'unknown';
+                        $path = 'appointment/'.(int)$visit['id'];
+                        $roomLabel = \App\Libraries\AppointmentRoomLabel::forAppointment($visit);
+                        ?>
+                        <article class="doctor-visit">
+                            <?php if ($canRead): ?>
+                                <a href="<?= esc(workflow_context_url($path,$returnTarget),'attr') ?>">
+                            <?php else: ?>
+                                <div class="doctor-visit-summary">
+                            <?php endif ?>
+                            <div>
+                                <strong dir="ltr"><?= esc(formatTime($visit['appointment_time'] ?? '')) ?></strong>
+                                <span class="calendar-status calendar-status--<?= $statusClass ?>"><?= esc($statusLabelMap[$status] ?? $status) ?></span>
+                            </div>
+                            <h4><bdi><?= esc(trim(($visit['first_name'] ?? '').' '.($visit['last_name'] ?? ''))) ?></bdi></h4>
+                            <p>
+                                <bdi dir="ltr"><?= esc($visit['patient_number'] ?? $visit['phone'] ?? '') ?></bdi>
+                                <span><?= (int)($visit['duration'] ?? 30) ?> <?= esc(lang('UI.patientMinutes')) ?></span>
+                                <?php if ($roomLabel): ?><bdi><?= esc($roomLabel) ?></bdi><?php endif ?>
+                            </p>
+                            <?php if ($legacy): ?>
+                                <p>
+                                    <?php if (!empty($visit['provider_user_id'])): ?><bdi dir="ltr">#<?= (int)$visit['provider_user_id'] ?></bdi><?php endif ?>
+                                    <?= esc(lang('DoctorScheduling.storedChairSnapshot',[trim((string)($visit['chair_name'] ?? '')) ?: '—'])) ?>
+                                </p>
+                            <?php endif ?>
+                            <?php if ($canRead): ?></a><?php else: ?></div><?php endif ?>
+                            <?php if ($legacy && $canEdit): ?>
+                                <a class="button secondary" href="<?= esc(workflow_context_url($path.'/edit',$returnTarget),'attr') ?>"><?= esc(lang('DoctorScheduling.reassign')) ?></a>
+                            <?php endif ?>
+                        </article>
+                    <?php endforeach ?>
+                </div>
+            </section>
+        <?php endforeach ?>
+    </div>
+</section>

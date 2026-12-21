@@ -1,4 +1,4 @@
-/* Existing provider allocation presenter, with scoped idempotent mounting for native dialogs. Monetary previews are unchanged; the server remains authoritative. */
+/* Existing provider allocation presenter, with scoped idempotent mounting for native dialogs. The server remains authoritative. */
 (()=>{'use strict';
 window.initStudioProviderAllocations = (root = document) => root.querySelectorAll('[data-provider-rows]').forEach(section => {
     const form = section.closest('form');
@@ -24,9 +24,6 @@ function initialize(section, form, recovery, pending) {
     const addBtn = section.querySelector('[id$="addProviderAllocationBtn"]');
     const rowTemplate = section.querySelector('[data-provider-allocation-template]');
     const grossInput = form.querySelector('[data-finance-total], #totalAmountLive, [name="total_amount"], [name="amount"]');
-    const grossPreview = section.querySelector('[id$="splitGrossPreview"]');
-    const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
-    const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
     const initialRows = JSON.parse(section.dataset.providerRows);
 
     if (recovery || pending) {
@@ -40,11 +37,6 @@ function initialize(section, form, recovery, pending) {
             throw new Error('Invalid provider recovery');
         }
     }
-
-    const parseNum = (val) => {
-        const n = parseFloat(val || '0');
-        return Number.isFinite(n) ? n : 0;
-    };
 
     const syncToggleVisual = (row) => {
         const toggle = row.querySelector('.provider-paid-toggle');
@@ -104,49 +96,9 @@ function initialize(section, form, recovery, pending) {
         if (splitValueInput) splitValueInput.required = splitToggle.checked;
     };
 
-    const computeRowShare = (row) => {
-        const gross = parseNum(grossInput?.value);
-        const mode = row.querySelector('.provider-split-mode')?.value || 'percent';
-        const raw = parseNum(row.querySelector('.provider-split-value')?.value);
-        let share = 0;
-        if (mode === 'fixed') {
-            share = Math.max(0, Math.min(raw, gross));
-        } else {
-            const pct = Math.max(0, Math.min(raw, 100));
-            share = gross * (pct / 100);
-        }
-        share = Math.max(0, Math.min(share, gross));
-        const label = row.querySelector('.provider-row-share-value');
-        if (label) label.textContent = share.toFixed(2);
-        return share;
-    };
-
-    const updateSummary = () => {
-        const gross = parseNum(grossInput?.value);
-        let providerTotal = 0;
-        allocationsList.querySelectorAll('.provider-allocation-row').forEach((row) => {
-            providerTotal += computeRowShare(row);
-            updateRowState(row);
-        });
-        providerTotal = Math.min(providerTotal, gross);
-        const clinicNet = Math.max(0, gross - providerTotal);
-        if (grossPreview) grossPreview.textContent = gross.toFixed(2);
-        if (providerPreview) providerPreview.textContent = providerTotal.toFixed(2);
-        if (clinicPreview) clinicPreview.textContent = clinicNet.toFixed(2);
-
-        const rows = allocationsList.querySelectorAll('.provider-allocation-row');
-        rows.forEach((row, index) => {
-            // Disabled guest/staff controls leave holes in individual columns.
-            row.querySelectorAll('[name^="provider_"]').forEach(field => {
-                field.name = field.name.replace(/\[\d*\]$/, '[' + index + ']');
-            });
-            const removeBtn = row.querySelector('.provider-remove-row');
-            if (removeBtn) {
-                removeBtn.disabled = rows.length <= 1;
-                removeBtn.classList.toggle('opacity-50', rows.length <= 1);
-            }
-        });
-    };
+    const {updateSummary, bindAllocation} = window.bindFinanceProviderRows(
+        section, grossInput, allocationsList, addBtn, updateRowState
+    );
 
     const bindRow = (row, amountSubmitted) => {
         const providerTypeSelect = row.querySelector('.provider-type-select');
@@ -154,27 +106,7 @@ function initialize(section, form, recovery, pending) {
             updateRowState(row);
         };
         providerTypeSelect?.addEventListener('change', syncProviderType);
-        row.querySelector('.provider-split-mode')?.addEventListener('change', updateSummary);
-        row.querySelector('.provider-split-value')?.addEventListener('input', updateSummary);
-        const pay = row.querySelector('.provider-paid-toggle');
-        const amount = row.querySelector('.provider-paid-amount');
-        let untouched = !amountSubmitted && !pay.checked && !amount.value;
-        amount.addEventListener('input', () => { untouched = false; });
-        pay.addEventListener('change', () => {
-            if (pay.checked && untouched && !amount.value) {
-                amount.value = computeRowShare(row).toFixed(2);
-            }
-            untouched = false;
-            updateRowState(row);
-        });
-        row.querySelector('.provider-remove-row')?.addEventListener('click', () => {
-            if (allocationsList.querySelectorAll('.provider-allocation-row').length <= 1) {
-                return;
-            }
-            row.remove();
-            updateSummary();
-        });
-        updateRowState(row);
+        bindAllocation(row, amountSubmitted);
     };
 
     const addRow = (row = {}) => {
@@ -311,5 +243,10 @@ function initialize(section, form, recovery, pending) {
         pending.disabled = true;
     }
 }
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>window.initStudioProviderAllocations());else window.initStudioProviderAllocations();
+// Full pages defer finance-calc.js after this partial. Dialogs can mount later.
+if (document.readyState === 'loading' || !window.bindFinanceProviderRows) {
+    document.addEventListener('DOMContentLoaded', () => window.initStudioProviderAllocations());
+} else {
+    window.initStudioProviderAllocations();
+}
 })();

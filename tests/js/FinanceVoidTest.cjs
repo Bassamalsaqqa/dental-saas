@@ -31,7 +31,7 @@ async function exercise(outcome) {
         location:{origin:'https://fixture.invalid',href:'https://fixture.invalid/finance/17',reload:()=>reloads++},
         setTimeout:(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},clearTimeout:noop,
         document:{body,activeElement:controls[0],addEventListener:noop,querySelector:()=>link,querySelectorAll:key=>key.includes('void-payment')?controls:[],
-            getElementById:id=>id==='void-task'?{querySelector:()=>box}:{textContent:JSON.stringify(config[id])}},
+            getElementById:id=>id==='void-task'?{dataset:{},querySelector:()=>box}:{textContent:JSON.stringify(config[id])}},
         StudioDialogs:{notice:value=>notices.push(value),reason:async (_,__,options)=>{
             confirmed=options.subject;
             ctx.document.activeElement=outcome==='moved'?{closest:()=>null}:body;

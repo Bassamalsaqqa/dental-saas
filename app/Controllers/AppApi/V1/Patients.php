@@ -2,7 +2,10 @@
 
 namespace App\Controllers\AppApi\V1;
 
+use App\Libraries\ApiEntityTag;
+use App\Libraries\RecordChanged;
 use App\Models\PatientModel;
+use App\Services\ClinicalWriteTransaction;
 use App\Services\ActivityLogger;
 use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
@@ -139,6 +142,7 @@ class Patients extends Controller
             return $this->notFound();
         }
 
+        $this->response->setHeader('ETag', $this->patientTag($patient));
         return $this->ok([
             'patient' => $this->serializeDetail($patient),
         ]);
@@ -245,16 +249,36 @@ class Patients extends Controller
             return $this->validationFailed($errors);
         }
 
+        $condition = ApiEntityTag::condition($this->request, $this->patientTag(...));
         $model = new PatientModel();
-        $model->skipValidation(true);
+        $db = $model->db;
+        $save = function () use ($model, $clinicId, $patientId, $payload, $condition): ?array {
+            if ($condition !== null) {
+                $locked = $model->lockLivePatient($clinicId, $patientId);
+                if (!$locked) {
+                    return null;
+                }
+                if (!$condition($locked)) {
+                    throw new RecordChanged();
+                }
+            }
 
-        if (! $model->withoutTenantScope()->where('clinic_id', $clinicId)->where('id', $patientId)->set($payload)->update()) {
+            $model->skipValidation(true);
+            if (!$model->withoutTenantScope()->where('clinic_id', $clinicId)->where('id', $patientId)->set($payload)->update()) {
+                throw new \RuntimeException('Patient update failed.');
+            }
+            return $this->findPatient($clinicId, $patientId);
+        };
+
+        try {
+            $updated = $condition === null ? $save() : ClinicalWriteTransaction::run($db, $save, true);
+        } catch (RecordChanged) {
+            return $this->error('precondition_failed', 'Reload the patient before editing.', 412);
+        } catch (\Throwable) {
             log_message('error', 'APP_API_PATIENT_UPDATE_FAILED');
             return $this->error('server_error', 'Unable to update patient.', 500);
         }
-
-        $updated = $this->findPatient($clinicId, $patientId);
-        if (! $updated) {
+        if (!$updated) {
             return $this->notFound();
         }
 
@@ -697,6 +721,12 @@ class Patients extends Controller
     private function emailExistsInClinic(string $email, int $clinicId, ?int $patientId): bool
     {
         return (new PatientModel())->emailExistsInClinic($email, $clinicId, $patientId);
+    }
+
+    private function patientTag(array $patient): string
+    {
+        $fields = ['clinic_id', 'id', 'patient_id', 'status', 'created_at', 'updated_at', ...$this->writeFields];
+        return ApiEntityTag::of('patient', array_intersect_key($patient, array_flip($fields)));
     }
 
     private function findPatient(int $clinicId, int $patientId): ?array

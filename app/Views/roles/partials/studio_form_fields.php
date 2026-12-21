@@ -22,15 +22,16 @@ foreach ($permissions as $module => $items) {
 <label for="name">
 <?= esc(lang('UserRole.roleName')) ?>
 </label>
-<input type="text" id="name" name="name" value="<?= esc(old('name',$role['name']??''),'attr') ?>" required>
+<input type="text" id="name" name="name" maxlength="100" dir="auto" value="<?= esc(old('name',$role['name']??'',false),'attr') ?>" required>
 </div>
 <div class="form-field">
 <label for="slug">
 <?= esc(lang('UserRole.roleSlug')) ?>
 </label>
-<input type="text" id="slug" name="slug" dir="ltr" value="<?= esc(old('slug',$role['slug']??''),'attr') ?>" required>
-<small>
-<?= esc(lang('Studio.roleSlugHelp')) ?>
+<input type="text" id="slug" name="slug" dir="ltr" maxlength="100" autocapitalize="none" spellcheck="false"
+       aria-describedby="role-id-help" value="<?= esc(old('slug',$role['slug']??'',false),'attr') ?>" required>
+<small id="role-id-help">
+<?= esc(lang($roleEditing ? 'Studio.roleIdRetained' : 'Studio.roleSlugHelp')) ?>
 </small>
 </div>
 </div>
@@ -38,12 +39,10 @@ foreach ($permissions as $module => $items) {
 <label for="description">
 <?= esc(lang('UserRole.description')) ?>
 </label>
-<textarea id="description" name="description" rows="2">
-<?= esc(old('description',$role['description']??'')) ?>
-</textarea>
+<textarea id="description" name="description" rows="2" dir="auto"><?= esc(old('description',$role['description']??'',false)) ?></textarea>
 </div>
 <div class="role-options">
-<fieldset>
+<fieldset id="is_active" tabindex="-1">
 <legend>
 <?= esc(lang('UserRole.status')) ?>
 </legend>
@@ -54,7 +53,7 @@ foreach ($permissions as $module => $items) {
 </label>
 <?php endforeach; ?>
 </fieldset>
-<fieldset>
+<fieldset id="is_medical" tabindex="-1">
 <legend>
 <?= esc(lang('UserRole.roleType')) ?>
 </legend>
@@ -104,7 +103,7 @@ foreach ($permissions as $module => $items) {
 </header>
 <p class="field-error" id="permissions" data-role-error role="alert" hidden>
 </p>
-<div class="permission-modules" id="role-categories">
+<div class="permission-modules" id="role-categories" tabindex="-1">
 <?php $categoryIndex = 0; foreach($permissions as $module=>$modulePermissions): $categoryIndex++; ?>
 <section class="permission-module" data-permission-module="<?= esc($module, 'attr') ?>" aria-labelledby="role-category-<?= $categoryIndex ?>">
 <header>

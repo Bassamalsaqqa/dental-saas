@@ -47,6 +47,7 @@ namespace {
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require_once APPPATH.'Libraries/StudioContext.php';
     require APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Controllers/Treatment.php';
@@ -75,7 +76,7 @@ namespace {
         }
         public function getGet($key) { return ($this->params + ['lookup'=>'stock'])[$key] ?? null; }
         public function find($id) {
-            if ($this->filters !== ['clinic_id'=>1]) throw new Error('Treatment scope');
+            if ($this->filters !== ['clinic_id'=>1, 'deleted_at'=>null]) throw new Error('Treatment scope');
             $this->filters = [];
             return $id === 301 ? ['id'=>301] : null;
         }
@@ -89,7 +90,10 @@ namespace {
                 || $offset !== ($this->params ? 5 : 0)) throw new Error('Stock query');
             return $offset ? stockRows() : array_merge(stockRows(),stockRows(),stockRows());
         }
-        public function setHeader($name,$value) { return $this; }
+        public function setCache($flags) {
+            if ($flags !== ['no-store', 'private']) throw new Error('Unprotected stock response');
+            return $this;
+        }
         public function setJSON($json) { return $json; }
     }
     try {

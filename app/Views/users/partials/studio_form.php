@@ -2,15 +2,17 @@
 $doctorOnly = $doctorOnly ?? false;
 $fieldErrors = $doctorOnly ? ($doctorRetry['errors'] ?? []) : (is_array(session('errors')) ? session('errors') : []);
 $userValue = static fn(string $field, $default = '') => $doctorOnly
-    ? ($doctorRetry['input'][$field] ?? $default) : old($field, $default);
+    ? ($doctorRetry['input'][$field] ?? $default) : old($field, $default, false);
 $currentRoleId=$defaultRole??'';if($userEditing){if(!empty($editedUser->roles)&&is_array($editedUser->roles))$currentRoleId=$editedUser->roles[0]['role_id']??'';elseif(!empty($editedUser->current_role_id))$currentRoleId=$editedUser->current_role_id;}
 $selectedRole = $userValue('role', $currentRoleId);
 ?>
 <section class="form-section">
 <header>
-<h2>
-<?= esc(lang('UserRole.personalInformation')) ?>
-</h2>
+<?php if ($doctorOnly): ?>
+    <p><?= esc(lang('Studio.deskNewDoctor')) ?></p>
+<?php else: ?>
+    <h2><?= esc(lang('UserRole.personalInformation')) ?></h2>
+<?php endif ?>
 <?php if($userEditing): ?>
 <p>
 <?= esc(lang('Studio.sharedAccountReadOnly')) ?>
@@ -27,7 +29,15 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?php if($userEditing): ?>
 <dl class="account-facts"><div><dt><?= esc(lang('UserRole.'.(['first_name'=>'firstName','last_name'=>'lastName','email'=>'email'][$field]??$label))) ?></dt><dd><?= esc($field==='hire_date'?(!empty($editedUser->hire_date)?formatDate((string)$editedUser->hire_date):lang('UserRole.na')):(($editedUser->$field??'')?:lang('UserRole.na'))) ?></dd></div></dl>
 <?php else: ?>
-<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> value="<?= esc($userValue($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
+<input type="<?= $type ?>" id="<?= $field ?>" name="<?= $field ?>"
+    <?= $doctorOnly && $field === (array_key_first($fieldErrors) ?? 'first_name') ? 'autofocus' : '' ?>
+    <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> value="<?= esc($userValue($field,$field==='hire_date'?date('Y-m-d'):''),'attr') ?>" <?= $field==='phone'?'':'required' ?> <?= in_array($type,['email','tel','date'],true)?'dir="ltr"':'' ?> <?= $field==='email'?'data-user-email-check data-password-targets="#password,#password_confirm" data-existing-note-target="#users-email-exists-note"':'' ?>>
+<?php if ($field === 'email'): ?>
+    <div id="users-email-exists-note" class="account-lookup" role="status" hidden>
+        <span data-note-text></span>
+        <button class="button secondary" type="button" data-email-retry hidden><?= esc(lang('Studio.retry')) ?></button>
+    </div>
+<?php endif ?>
 <?php endif; ?>
 <?= view('users/partials/field_error',['field'=>$field,'fieldErrors'=>$fieldErrors]) ?>
 </div>
@@ -35,12 +45,6 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?php if($userEditing): ?><div class="form-field"><dl class="account-facts"><div><dt><?= esc(lang('UserRole.department')) ?></dt><dd><?= esc($departments[$editedUser->department??'']??(($editedUser->department??'')?:lang('UserRole.na'))) ?></dd></div></dl></div><?php endif; ?>
 </div>
 </section>
-<?php if (!$userEditing && $doctorOnly): ?>
-<section class="form-section">
-    <label><input type="checkbox" name="with_login" value="1" data-doctor-login <?= $userValue('with_login') === '1' ? 'checked' : '' ?>> <?= esc(lang('DoctorScheduleSettings.withLogin')) ?></label>
-    <?= view('users/partials/doctor_credentials', ['optional'=>true, 'doctorRetry'=>$doctorRetry??[]]) ?>
-</section>
-<?php endif ?>
 <?php if(!$userEditing && !$doctorOnly): ?>
 <section class="form-section">
 <header>
@@ -55,33 +59,30 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?= esc(lang('UserRole.'.$label)) ?>
 </label>
 <input id="<?= $field ?>" name="<?= $field ?>" type="password" <?= isset($fieldErrors[$field])?'aria-invalid="true" aria-describedby="'.esc($field,'attr').'-error"':'' ?> autocomplete="new-password" dir="ltr" required>
-<?php if($field==='password'): ?>
-<p id="users-email-exists-note" class="field-error hidden" role="status">
-<span data-note-text>
-</span>
-</p>
-<?php endif; ?>
 <?= view('users/partials/field_error',['field'=>$field,'fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php endforeach; ?>
 </div>
 </section>
 <?php endif; ?>
-<?php if ($doctorOnly && count($roles) === 1): ?>
+<input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
+<?php if ($doctorOnly && count($roles) === 1 && (empty($doctorRetry) || (string) $selectedRole === (string) array_key_first($roles))): ?>
 <input type="hidden" name="role" value="<?= (int) array_key_first($roles) ?>">
 <?php else: ?>
 <section class="form-section">
-<header>
-<h2>
-<?= esc(lang('UserRole.roleAndPermissions')) ?>
-</h2>
-</header>
+<?php if (!$doctorOnly): ?>
+    <header><h2><?= esc(lang('UserRole.roleAndPermissions')) ?></h2></header>
+<?php endif ?>
 <div class="staff-access-grid">
 <div class="form-field">
+<?php if ($userEditing && isset($editedUser->roles[0]['role_name'])
+    && (!isset($roles[$currentRoleId]) || (string) $selectedRole !== (string) $currentRoleId)): ?>
+<p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($editedUser->roles[0]['role_name']) ?></bdi></p>
+<?php endif ?>
 <label for="role">
 <?= esc(lang('UserRole.roleRequired')) ?>
 </label>
-<select id="role" name="role" required data-studio-local-picker data-placeholder="<?= esc(lang('UserRole.selectRole'), 'attr') ?>" <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
+<select id="role" name="role" required <?= !$doctorOnly || count($roles) > 6 ? 'data-studio-local-picker' : '' ?> data-placeholder="<?= esc(lang('UserRole.selectRole'), 'attr') ?>" <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
 <option value="">
 <?= esc(lang('UserRole.selectRole')) ?>
 </option>
@@ -117,3 +118,12 @@ $selectedRole = $userValue('role', $currentRoleId);
 </div>
 </section>
 <?php endif; ?>
+<?php if (!$userEditing && $doctorOnly): ?>
+<section class="form-section doctor-login">
+    <label>
+        <input type="checkbox" name="with_login" value="1" data-doctor-login <?= $userValue('with_login') === '1' ? 'checked' : '' ?>>
+        <?= esc(lang('DoctorScheduleSettings.withLogin')) ?>
+    </label>
+    <?= view('users/partials/doctor_credentials', ['optional'=>true, 'doctorRetry'=>$doctorRetry??[]]) ?>
+</section>
+<?php endif ?>

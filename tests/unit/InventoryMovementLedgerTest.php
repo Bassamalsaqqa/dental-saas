@@ -43,6 +43,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
     private function postInventory(string $path, array $fields, bool $json = false): TestResponse
     {
         $this->login();
+        $this->withSession(); // retain other tabs' tempdata, excluded by session()->get()
         $security = config('Security');
         $hash = service('security')->getHash();
         $this->withHeaders(['X-Requested-With'=>'XMLHttpRequest', $security->headerName=>$hash,
@@ -72,6 +73,91 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         return $snapshot;
     }
 
+    private function reorderForm(int $item, ?int $line = null): array
+    {
+        $revision = $this->formRevision($line ? '/inventory/reorder-list' : "/inventory/$item", $line ? "line-$line" : 'stock-reorder');
+        return ['inventory_id'=>(string) $item, 'record_revision'=>$revision];
+    }
+
+    private function formRevision(string $path, string $scope): string
+    {
+        $this->login();
+        $page = $this->withSession()->get($path);
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $revision = (new \DOMXPath($doc))->evaluate("string(//*[@id='$scope']//input[@name='record_revision']/@value)");
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+        return $revision;
+    }
+
+    public function testRejectedItemCreationReturnsOnlyToItsOwnForm(): void
+    {
+        $this->grantInventory('view', 'create', 'edit');
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>'Local supplier', 'is_active'=>1]);
+        $supplier = (string) $this->db->insertID();
+        $before = $this->inventorySnapshot();
+        $fields = ['category'=>'supplies', 'quantity'=>'-1', 'min_quantity'=>'0', 'unit_price'=>'0.00',
+            'supplier_id'=>$supplier, 'supplier_sku'=>'Retained SKU', 'supplier_price_currency'=>'USD'];
+        $full = $this->postInventory('/inventory/store', $fields + [
+            'item_name'=>'Full draft', 'return_to'=>'inventory/low-stock?page=2',
+        ])->getRedirectUrl();
+        $dialog = $this->postInventory('/inventory/store', $fields + [
+            'item_name'=>'Dialog draft', 'source_modal'=>'inventory_quick_create', 'return_to'=>'https://invalid.example/',
+        ])->getRedirectUrl();
+        self::assertMatchesRegularExpression('~/inventory/create\?retry=[a-f0-9]{32}$~D', $full);
+        self::assertMatchesRegularExpression('~/inventory\?retry=[a-f0-9]{32}$~D', $dialog);
+        foreach (['_ci_old_input','errors','error'] as $key) self::assertNull(session($key));
+        service('superglobals')->setGlobalArray('post', []);
+        $query = '?'.parse_url($full, PHP_URL_QUERY);
+        try {
+            $this->withSession()->get('/inventory'.$query);
+            self::fail('The inventory list accepted a full-page draft.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        session()->set(['_ci_old_input'=>['post'=>['item_name'=>'Unrelated tab', 'source_modal'=>'inventory_quick_create']],
+            'error'=>'Unrelated error', 'errors'=>['notes'=>'Unrelated notes']]);
+        $clean = $this->withSession()->get('/inventory/create');
+        $clean->assertOK();
+        self::assertStringNotContainsString('Unrelated', $clean->getBody());
+        foreach ([
+            ['/inventory/create'.$query.'&return_to=inventory', 'Full draft', 'Dialog draft', 'inventory/low-stock?page=2'],
+            ['/inventory?'.parse_url($dialog, PHP_URL_QUERY), 'Dialog draft', 'Full draft', 'inventory'],
+        ] as [$path, $name, $other, $back]) {
+            $page = $this->withSession()->get($path);
+            $page->assertOK();
+            self::assertStringNotContainsString('Unrelated', $page->getBody());
+            self::assertStringNotContainsString($other, $page->getBody());
+            self::assertStringNotContainsString('invalid.example', $page->getBody());
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $xp = new \DOMXPath($doc);
+            $form = '//form[contains(@action,"/inventory/store")]';
+            self::assertSame($name, $xp->evaluate("string($form//input[@name='item_name']/@value)"));
+            self::assertSame($back, $xp->evaluate("string($form/input[@name='return_to']/@value)"));
+            self::assertSame($supplier, $xp->evaluate("string($form//select[@name='supplier_id']/option[@selected]/@value)"));
+            self::assertSame('Retained SKU', $xp->evaluate("string($form//input[@name='supplier_sku']/@value)"));
+            self::assertSame('USD', $xp->evaluate("string($form//select[@name='supplier_price_currency']/option[@selected]/@value)"));
+            self::assertSame('true', $xp->evaluate("string($form//input[@name='quantity']/@aria-invalid)"));
+            self::assertTrue($xp->evaluate('boolean(//section[@role="alert" and @tabindex="-1"]//a[@href="#quantity"])'));
+            self::assertSame($name === 'Dialog draft', $xp->evaluate('boolean(//dialog[@data-open-on-load="true"])'));
+        }
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
+    public function testStaleSupplierConfirmationDoesNotCreateASupplier(): void
+    {
+        $this->grantInventory('view', 'create', 'edit');
+        $before = $this->inventoryRows('suppliers');
+        $denied = $this->postInventory('/inventory/suppliers/quick-create', [
+            'name'=>'Rejected supplier', 'rendered_context'=>'stale',
+        ]);
+        $denied->assertStatus(403);
+        $denied->assertJSONFragment(['error'=>['code'=>'tenant_context_changed']], true);
+        self::assertSame($before, $this->inventoryRows('suppliers'));
+    }
+
     public function testReorderTopsUpOnlyThePreferredSupplierDraft(): void
     {
         $this->grantInventory('view', 'create', 'edit');
@@ -89,7 +175,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $item = (int) $items[0]['id'];
         self::assertSame($original, (int) $items[0]['supplier_id']);
         $path = '/inventory/reorder-list/add';
-        $form = ['inventory_id'=>(string) $item];
+        $form = $this->reorderForm($item);
         $this->postInventory($path, $form)->assertJSONFragment([
             'success'=>true, 'reorder_supplier'=>'Original supplier', 'requested_qty'=>8,
         ], true);
@@ -97,12 +183,16 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
 
         // The preferred mapping can change independently of the supplier recorded on the item.
         $this->postInventory("/inventory/$item/supplier-link", [
+            'record_revision'=>$this->formRevision("/inventory/$item", 'stock-mapping'),
             'link_supplier_id'=>(string) $preferred, 'is_preferred'=>'1', 'preferred_order_qty'=>'5', 'last_unit_price'=>'',
         ])->assertRedirect();
         $links = $this->inventoryRows('inventory_supplier_links');
         self::assertSame([$original, $preferred], array_map('intval', array_column($links, 'supplier_id')));
         self::assertSame([0, 1], array_map('intval', array_column($links, 'is_preferred')));
         self::assertSame(5, (int) $links[1]['preferred_order_qty']);
+        $this->postInventory($path, $form)->assertStatus(409);
+        self::assertSame([$originalDraft], $this->inventoryRows('inventory_reorder_items'));
+        $form = $this->reorderForm($item);
         $first = $this->postInventory($path, $form + ['notes'=>'Keep this note']);
         $first->assertStatus(200);
         $drafts = $this->inventoryRows('inventory_reorder_items');
@@ -116,6 +206,9 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $detail->assertSee('Preferred supplier', 'dl#reorder-context');
         $detail->assertSeeInField('requested_qty', '5');
         $detail->assertSee('10', 'output#reorder-total');
+        $this->postInventory($path, $form)->assertStatus(409);
+        $lineForm = $this->reorderForm($item, $draftId);
+        $form = $this->reorderForm($item);
         $topUp = $this->postInventory($path, $form + ['supplier_id'=>(string) $original, 'requested_qty'=>'2']);
         $topUp->assertStatus(200);
         $topUp->assertJSONFragment(['success'=>true, 'reorder_item_id'=>$draftId, 'requested_qty'=>7,
@@ -136,7 +229,14 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame(['initial_stock'], array_column($saved['inventory_stock_movements'], 'movement_type'));
         $this->get("/inventory/$item")->assertSee('12', 'output#reorder-total');
 
-        $invalid = $this->postInventory($path, $form + ['requested_qty'=>'0']);
+        $this->postInventory($path, $form)->assertStatus(409);
+        $this->postInventory($path, ['inventory_id'=>$item])->assertStatus(409);
+        foreach (['status'=>['status'=>'received'], 'contacted'=>['method'=>'phone'], 'delete'=>[]] as $action=>$fields) {
+            $this->postInventory("/inventory/reorder-list/$draftId/$action", $lineForm + $fields)
+                ->assertSessionHas('error', lang('Inventory.reorderLineChanged'));
+            self::assertSame($saved, $this->inventorySnapshot());
+        }
+        $invalid = $this->postInventory($path, $this->reorderForm($item) + ['requested_qty'=>'0']);
         $invalid->assertStatus(400);
         $invalid->assertJSONFragment(['success'=>false], true);
         self::assertSame($saved, $this->inventorySnapshot());
@@ -210,7 +310,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             self::assertSame($room, $this->itemFormValues($item)['location']);
             $this->get("/inventory/$item")->assertSee('Reorder supplier', 'dl#reorder-context');
         }
-        $this->postInventory('/inventory/reorder-list/add', ['inventory_id'=>$item])
+        $this->postInventory('/inventory/reorder-list/add', $this->reorderForm($item))
             ->assertJSONFragment(['success'=>true, 'requested_qty'=>8, 'reorder_supplier'=>'Reorder supplier'], true);
         self::assertSame($preferred, (int) $this->inventoryRows('inventory_reorder_items')[0]['supplier_id']);
 
@@ -225,6 +325,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->postInventory("/inventory/$item/update", $fields)->assertRedirect();
         self::assertSame('Room 4', $this->itemFormValues($item)['location']);
         self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
+        $fields = $this->itemFormValues($item);
         $fields['preferred_order_qty'] = '12';
         $fields['supplier_sku'] = '0';
         unset($fields['supplier_price_currency'], $fields['supplier_last_unit_price']);
@@ -258,6 +359,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame('New room', $now['location']);
         self::assertSame($missing, (int) $now['supplier_id']);
         self::assertSame('Past supplier', $now['supplier']);
+        $form = $this->itemFormValues($item);
         $form['supplier_id'] = '';
         $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
         self::assertNull($this->inventoryRows('inventory')[0]['supplier_id']);
@@ -276,7 +378,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $newer = $this->inventoryRows('inventory_supplier_links');
         $form['location'] = 'New room';
         $this->postInventory("/inventory/$item/update", $form)->assertRedirect();
-        self::assertSame('New room', $this->inventoryRows('inventory')[0]['location']);
+        self::assertSame('Room 1', $this->inventoryRows('inventory')[0]['location']);
         self::assertSame($newer, $this->inventoryRows('inventory_supplier_links'));
         $form['preferred_order_qty'] = '9';
         $form['location'] = 'Conflicting edit';
@@ -287,10 +389,10 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame("/inventory/$item/edit", parse_url($retry, PHP_URL_PATH));
         self::assertNull(session()->get('_ci_old_input')['post']['location'] ?? null);
         $reopened = $this->itemFormValues($item, "/inventory/$item/edit?".parse_url($retry, PHP_URL_QUERY),
-            lang('Inventory.supplierTermsChanged'));
-        self::assertSame('Conflicting edit', $reopened['location']);
+            lang('Inventory.itemChanged'));
+        self::assertSame('Room 1', $reopened['location']);
         self::assertSame('12', $reopened['preferred_order_qty']);
-        self::assertSame('New room', $this->inventoryRows('inventory')[0]['location']);
+        self::assertSame('Room 1', $this->inventoryRows('inventory')[0]['location']);
         self::assertSame($newer, $this->inventoryRows('inventory_supplier_links'));
     }
 
@@ -331,8 +433,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             $untouched = $this->itemFormValues($other);
             self::assertSame('Other item', $untouched['item_name']);
             self::assertSame('Other room', $untouched['location']);
-            $reopened = $this->itemFormValues($item, "/inventory/$item/edit$query", lang('Inventory.supplierTermsChanged'));
-            self::assertSame('New record A', $reopened['location']);
+            $reopened = $this->itemFormValues($item, "/inventory/$item/edit$query", lang('Inventory.itemChanged'));
+            self::assertSame('Room 1', $reopened['location']);
             $stored = $this->db->table('inventory_supplier_links')->where($where)->get()->getRowArray();
             self::assertSame($stored['currency'], $reopened['supplier_price_currency']);
             self::assertSame($stored['last_unit_price'], $reopened['supplier_last_unit_price']);
@@ -344,8 +446,11 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         [$item, $recorded, $preferred] = $this->linkedStockItem();
         $links = $this->inventoryRows('inventory_supplier_links');
         $path = "/inventory/$item/supplier-link";
-        $params = ['link_supplier_id'=>(string) $recorded, 'is_preferred'=>'1',
+        $params = ['record_revision'=>$this->formRevision("/inventory/$item", 'stock-mapping'),
+            'link_supplier_id'=>(string) $recorded, 'is_preferred'=>'1',
             'preferred_order_qty'=>'4', 'last_unit_price'=>'12.00', 'link_currency'=>'EUR'];
+        $this->postInventory($path, ['rendered_context'=>'other-clinic'] + $params)->assertStatus(403);
+        self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
         $failed = $this->postInventory($path, ['supplier_sku'=>str_repeat('X', 101)] + $params);
         $failed->assertRedirect();
         self::assertSame($links, $this->inventoryRows('inventory_supplier_links'));
@@ -355,7 +460,16 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame('EUR', $current[0]['currency']);
         self::assertSame('12.00', $current[0]['last_unit_price']);
         self::assertSame($preferred, (int) $current[1]['supplier_id']);
-        $this->postInventory("$path/".$current[1]['id'].'/delete', [])->assertRedirectTo(base_url("inventory/$item"));
+        $unlink = "$path/".$current[1]['id'].'/delete';
+        $this->postInventory($unlink, [
+            'rendered_context'=>'other-clinic', 'record_revision'=>$this->formRevision("/inventory/$item", 'stock-mapping'),
+        ])->assertStatus(403);
+        self::assertSame($current, $this->inventoryRows('inventory_supplier_links'));
+        $this->postInventory($unlink, ['record_revision'=>$params['record_revision']])->assertRedirect();
+        $this->postInventory($path, ['link_notes'=>'Stale'] + $params)->assertRedirect();
+        self::assertSame($current, $this->inventoryRows('inventory_supplier_links'));
+        $this->postInventory($unlink, ['record_revision'=>$this->formRevision("/inventory/$item", 'stock-mapping')])
+            ->assertRedirectTo(base_url("inventory/$item"));
         self::assertSame([$current[0]], $this->inventoryRows('inventory_supplier_links'));
     }
 
@@ -391,14 +505,26 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->db->table('suppliers')->insert(['clinic_id'=>$this->otherClinic, 'name'=>'Foreign supplier', 'is_active'=>1]);
         $foreign = (int) $this->db->insertID();
         $mapping = $this->postInventory("/inventory/$item/supplier-link", [
+            'record_revision'=>$this->formRevision("/inventory/$item", 'stock-mapping'),
             'link_supplier_id'=>(string) $foreign, 'is_preferred'=>'1', 'preferred_order_qty'=>'5',
         ]);
         $mapping->assertRedirect();
-        $mapping->assertSessionHas('error', 'Supplier not found in this clinic.');
+        $destination = $mapping->getRedirectUrl();
+        self::assertSame("/inventory/$item", parse_url($destination, PHP_URL_PATH));
+        self::assertSame('suppliers', parse_url($destination, PHP_URL_FRAGMENT));
+        $retry = $this->withSession()->get("/inventory/$item?".parse_url($destination, PHP_URL_QUERY));
+        $retry->assertOK();
+        $retry->assertSee(lang('Inventory.chooseLocalSupplier'));
+        $retry->assertDontSee('Foreign supplier');
+        $doc = new \DOMDocument();
+        $doc->loadHTML($retry->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xpath = new \DOMXPath($doc);
+        self::assertSame('true', $xpath->evaluate("string(//*[@id='detail-link_supplier_id']/@aria-invalid)"));
+        self::assertSame('5', $xpath->evaluate("string(//*[@id='stock-mapping']//input[@name='preferred_order_qty']/@value)"));
         self::assertSame([], $this->inventoryRows('inventory_supplier_links'));
 
         $path = '/inventory/reorder-list/add';
-        $form = ['inventory_id'=>(string) $item, 'supplier_id'=>(string) $foreign];
+        $form = $this->reorderForm($item) + ['supplier_id'=>(string) $foreign];
         $unassigned = $this->postInventory($path, $form);
         $unassigned->assertStatus(200);
         $unassigned->assertJSONFragment(['success'=>true, 'reorder_supplier'=>lang('Inventory.noSupplier'), 'requested_qty'=>6], true);
@@ -419,6 +545,93 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame($before, $this->inventorySnapshot());
     }
 
+    public function testUsageOnlyLoadsTheReviewedRowsAndKeepsRejectedSelectionsSeparate(): void
+    {
+        $this->grantInventory('view', 'edit');
+        $this->login('ar');
+        $item = ['clinic_id'=>$this->clinic, 'category'=>'supplies', 'unit'=>'pieces',
+            'quantity'=>5, 'min_quantity'=>1, 'unit_price'=>'1.35', 'status'=>'active', 'created_by'=>$this->actor];
+        for ($i = 1; $i <= 7; $i++) {
+            $this->db->table('inventory')->insert(['item_name'=>"Test supplies $i", 'expiry_date'=>'2022-01-01'] + $item);
+            $ids[] = (int) $this->db->insertID();
+        }
+        foreach ([['clinic_id'=>$this->otherClinic], ['quantity'=>0], ['status'=>'inactive']] as $offset=>$extra) {
+            $this->db->table('inventory')->insert($extra + ['item_name'=>"Test supplies 0$offset"] + $item);
+        }
+        $treatment = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'created_by'=>$this->actor,
+            'treatment_type'=>'comprehensive_oral_evaluation', 'treatment_name'=>'Synthetic procedure', 'status'=>'active'];
+        $this->db->table('treatments')->insert(['treatment_id'=>'TX'.bin2hex(random_bytes(4))] + $treatment);
+        $linked = (int) $this->db->insertID();
+        $this->db->table('treatments')->insert(['treatment_id'=>'TX'.bin2hex(random_bytes(4)), 'deleted_at'=>date('Y-m-d H:i:s')] + $treatment);
+        $page = $this->get('/inventory/usage');
+        $page->assertOK();
+        self::assertStringNotContainsString('Test supplies', $page->getBody());
+        self::assertStringNotContainsString('Synthetic procedure', $page->getBody());
+        $lookup = function (string $args): array {
+            $page = $this->withSession()->get('/inventory/usage?lookup='.$args);
+            $page->assertOK();
+            $page->assertHeader('Cache-Control', 'no-store, private');
+            return json_decode($page->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        };
+        $first = $lookup('stock');
+        $last = $lookup('stock&q=supplies&page=2');
+        self::assertTrue($first['pagination']['more']);
+        self::assertFalse($last['pagination']['more']);
+        self::assertCount(5, $first['results']);
+        self::assertSame($ids, array_map('intval', array_column([...$first['results'], ...$last['results']], 'id')));
+        self::assertStringContainsString('2022-01-01', $last['results'][0]['warning']);
+        self::assertSame('1.35', $last['results'][0]['price']);
+        self::assertSame(5, $last['results'][0]['quantity']);
+        $matches = $lookup('treatments&q=Synthetic%20Patient');
+        self::assertCount(1, $matches['results']);
+        self::assertSame(['id','text'], array_keys($matches['results'][0]));
+        self::assertSame($linked, (int) $matches['results'][0]['id']);
+        $this->get('/inventory/usage?lookup=stock&page=0')->assertStatus(400);
+        $selected = $this->get('/inventory/usage?item_id='.$ids[6]);
+        $selected->assertOK();
+        self::assertStringContainsString('Test supplies 7', $selected->getBody());
+        self::assertStringNotContainsString('Test supplies 6', $selected->getBody());
+
+        $snapshot = $this->inventorySnapshot();
+        $payload = ['usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
+            ['item_id'=>$ids[0], 'quantity'=>'3'], ['item_id'=>$ids[0], 'quantity'=>'4'],
+        ]];
+        foreach (['First notes', 'Second notes'] as $notes) {
+            $failed = $this->postInventory('/inventory/record-usage', $payload + ['notes'=>$notes]);
+            $failed->assertRedirect();
+            $queries[] = parse_url($failed->getRedirectUrl(), PHP_URL_QUERY);
+        }
+        self::assertSame($snapshot, $this->inventorySnapshot());
+        self::assertNotSame($queries[0], $queries[1]);
+        $retry = $this->withSession()->get('/inventory/usage?'.$queries[0].'&item_id='.$ids[6]);
+        $retry->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($retry->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xp = new \DOMXPath($doc);
+        $rows = [];
+        foreach ($xp->query('//*[@data-usage-row and not(ancestor::template)]') as $node) {
+            $rows[] = [
+                $xp->evaluate('string(.//select/option[@selected]/@value)', $node),
+                $xp->evaluate('string(.//input[@class="quantity-input"]/@value)', $node),
+            ];
+        }
+        self::assertSame([[(string) $ids[0], '3'], [(string) $ids[0], '4']], $rows);
+        $retry->assertSee('Test supplies 1');
+        $retry->assertSee('First notes');
+        $retry->assertDontSee('Second notes');
+        $retry->assertDontSee('Test supplies 7');
+        $retry->assertSee('Synthetic procedure');
+        $this->db->table('inventory')->where('id', $ids[0])->update(['quantity'=>0]);
+        $this->db->table('treatments')->where('id', $linked)->update(['deleted_at'=>date('Y-m-d H:i:s')]);
+        $retry = $this->withSession()->get('/inventory/usage?'.$queries[1]);
+        $retry->assertOK();
+        $retry->assertSee('Second notes');
+        $retry->assertDontSee('Synthetic procedure');
+        self::assertSame(2, substr_count($retry->getBody(), 'data-stock-unavailable'));
+        self::assertStringContainsString('data-unlink-treatment', $retry->getBody());
+        self::assertStringContainsString('id="treatment_id" required', $retry->getBody());
+    }
+
     public function testInventoryViewerCannotReorderReceiveUseOrAdjustStock(): void
     {
         $this->grantInventory('view');
@@ -431,6 +644,11 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $detail = $this->get("/inventory/$item");
         $detail->assertStatus(200);
         $detail->assertDontSeeElement('dialog#stock-reorder');
+        self::assertStringNotContainsString('inventory/usage?item_id=', $detail->getBody());
+        $this->get('/inventory/usage')->assertRedirectTo(base_url('inventory/usage-history'));
+        foreach (['stock', 'treatments'] as $lookup) {
+            $this->get('/inventory/usage?lookup='.$lookup)->assertStatus(403);
+        }
         $before = $this->inventorySnapshot();
         foreach ([
             ['/inventory/reorder-list/add', ['inventory_id'=>$item, 'requested_qty'=>'2'], false],
@@ -502,6 +720,78 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame([3, 0], [$stats['expired_items'], $stats['batch_review_items']]);
     }
 
+    public function testStockReviewRejectsReplayEvenAfterQuantityAndItemReturnToOriginal(): void
+    {
+        [$item] = $this->linkedStockItem();
+        $path = "/inventory/$item";
+        $original = $this->inventoryRows('inventory')[0];
+        $edit = $this->itemFormValues($item);
+        $receive = ['record_revision'=>$this->formRevision($path, 'stock-receive'), 'quantity'=>2, 'lot_number'=>'Delivery'];
+        $adjust = ['record_revision'=>$this->formRevision($path, 'stock-adjust'), 'type'=>'subtract', 'adjustment'=>2];
+        $this->postInventory("$path/receive", $receive, true)->assertJSONFragment(['success'=>true, 'new_quantity'=>5], true);
+        $this->postInventory("$path/adjust", $adjust, true)->assertStatus(409);
+        $fresh = ['record_revision'=>$this->formRevision($path, 'stock-adjust')] + $adjust;
+        $this->postInventory("$path/adjust", $fresh, true)->assertJSONFragment(['success'=>true, 'new_quantity'=>3], true);
+        $this->db->table('inventory')->where(['clinic_id'=>$this->clinic, 'id'=>$item])->update(['updated_at'=>$original['updated_at']]);
+        self::assertSame($original, $this->inventoryRows('inventory')[0]);
+        $before = $this->inventorySnapshot();
+        self::assertCount(2, $before['inventory_stock_movements']);
+        self::assertCount(1, $before['inventory_batches']);
+        foreach (['receive'=>$receive, 'adjust'=>$adjust] as $action=>$payload) {
+            foreach ([$payload, array_diff_key($payload, ['record_revision'=>true])] as $input) {
+                $result = $this->postInventory("$path/$action", $input, true);
+                $result->assertStatus(409);
+                $result->assertJSONFragment(['success'=>false, 'review_required'=>true], true);
+            }
+        }
+        $this->postInventory("$path/update", ['location'=>'Outdated'] + $edit)->assertRedirect();
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
+    public function testEditRetryCannotRebaseARejectedDraftOntoNewerItemDetails(): void
+    {
+        [$item] = $this->linkedStockItem();
+        $form = $this->itemFormValues($item);
+        $path = "/inventory/$item";
+        $invalid = ['location'=>'My draft', 'item_name'=>'X'] + $form;
+        $first = $this->postInventory("$path/update", $invalid)->getRedirectUrl();
+        $draft = $this->itemFormValues($item, "$path/edit?".parse_url($first, PHP_URL_QUERY));
+        self::assertSame('My draft', $draft['location']);
+        $later = $this->postInventory("$path/update", $invalid)->getRedirectUrl();
+        $this->db->table('inventory')->where(['clinic_id'=>$this->clinic, 'id'=>$item])
+            ->update(['location'=>'New room','unit_price'=>'2.50']);
+        $before = $this->inventorySnapshot();
+        $this->postInventory("$path/update", $form)->assertRedirect();
+        $result = $this->itemFormValues($item, "$path/edit?".parse_url($later, PHP_URL_QUERY), lang('Inventory.itemChanged'));
+        self::assertSame('New room', $result['location']);
+        self::assertSame('2.50', $result['unit_price']);
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
+    public function testDeleteReviewsTheSameItemInCatalogueAndDetail(): void
+    {
+        $this->grantInventory('view', 'delete');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Unused',
+            'category'=>'supplies', 'quantity'=>0, 'unit_price'=>0, 'status'=>'active']);
+        $item = (int) $this->db->insertID();
+        $path = "/inventory/$item";
+        $revision = $this->formRevision($path, 'stock-delete');
+        $catalogue = json_decode($this->get('/inventory/getInventoryData?presentation=studio')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($revision, $catalogue['delete_revisions'][$item]);
+        $this->db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->update(['notes'=>'Keep this']);
+        $attempt = function (string $value) use ($path): TestResponse {
+            $this->login();
+            $security = config('Security');
+            $hash = service('security')->getHash();
+            return $this->withHeaders(['X-Requested-With'=>'XMLHttpRequest', 'X-Record-Revision'=>$value,
+                $security->headerName=>$hash, 'Cookie'=>$security->cookieName.'='.$hash])->delete($path);
+        };
+        $attempt($revision)->assertStatus(409);
+        self::assertSame('Keep this', $this->inventoryRows('inventory')[0]['notes']);
+        $attempt($this->formRevision($path, 'stock-delete'))->assertJSONFragment(['success'=>true], true);
+        self::assertSame([], $this->inventoryRows('inventory'));
+    }
+
     public function testReceiptsConsumptionAndMixedBatchReview(): void
     {
         $this->grantInventory('view', 'edit');
@@ -511,7 +801,8 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $receive = function (string $lot, string $expiry = '2020-01-01') use ($item): int {
             $this->login();
             try {
-                $response = $this->withBody(json_encode(['quantity'=>4, 'lot_number'=>$lot, 'batch_expiry_date'=>$expiry]))
+                $revision = $this->formRevision("/inventory/$item", 'stock-receive');
+                $response = $this->withBody(json_encode(['record_revision'=>$revision, 'quantity'=>4, 'lot_number'=>$lot, 'batch_expiry_date'=>$expiry]))
                     ->withHeaders(['X-Requested-With'=>'XMLHttpRequest', 'X-CSRF-TOKEN'=>service('security')->getHash()])
                     ->post("/inventory/$item/receive");
                 $response->assertOK();
@@ -569,6 +860,45 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $this->get('/inventory/expired?scope=review')->assertSee('Batch fixture');
         $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame([0, 1], [$stats['expired_items'], $stats['batch_review_items']]);
+    }
+
+    public function testActiveShortagesAndLocalizedHistoryKeepDistinctScopes(): void
+    {
+        $this->grantInventory('view');
+        $this->login('ar');
+        $category = lang('Inventory.categorySupplies', [], 'ar');
+        foreach (['active', 'inactive', 'discontinued'] as $status) {
+            $this->db->table('inventory')->insert([
+                'clinic_id'=>$this->clinic, 'item_name'=>'Stock '.$status, 'category'=>'supplies',
+                'quantity'=>0, 'min_quantity'=>1, 'unit_price'=>1, 'status'=>$status,
+            ]);
+            $ids[$status] = (int) $this->db->insertID();
+        }
+        $stats = json_decode($this->get('/inventory/stats')->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([3, 1, 1, 1], [
+            $stats['total_items'], $stats['active_items'], $stats['low_stock_items'], $stats['out_of_stock_items'],
+        ]);
+        foreach (['getInventoryData'=>3, 'getLowStockData'=>1] as $endpoint=>$expected) {
+            $result = $this->get('/inventory/'.$endpoint.'?'.http_build_query(['search'=>['value'=>$category]]));
+            $data = json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame([$expected, $expected, $expected], [$data['recordsTotal'], $data['recordsFiltered'], count($data['data'])]);
+            if ($expected === 1) self::assertSame($ids['active'], $data['data'][0][0]);
+        }
+        $item = $ids['inactive'];
+        $base = ['clinic_id'=>$this->clinic, 'inventory_id'=>$item, 'reference_id'=>$item,
+            'quantity_change'=>1, 'quantity_before'=>0, 'quantity_after'=>1, 'created_at'=>'2026-12-01 12:00:00'];
+        $this->db->table('inventory_stock_movements')->insert($base + ['movement_type'=>'receive_stock', 'reference_type'=>'inventory_receive']);
+        $receipt = (int) $this->db->insertID();
+        $this->db->table('inventory_stock_movements')->insertBatch(array_fill(0, 100,
+            $base + ['movement_type'=>'manual_adjust_in', 'reference_type'=>'inventory_adjustment']));
+        $ledger = $this->get('/inventory/movements?'.http_build_query(['q'=>$category, 'page'=>2]));
+        $ledger->assertOK();
+        self::assertStringContainsString("?received=$receipt", $ledger->getBody());
+        self::assertStringContainsString('#stock-received', $ledger->getBody());
+        $page = $this->get("/inventory/$item?received=$receipt");
+        $page->assertSeeElement('#stock-received');
+        self::assertStringNotContainsString('finance/expenses/create?stock_receipt', $page->getBody());
+        $this->get('/inventory/'.$ids['active'].'?received='.$receipt)->assertDontSeeElement('#stock-received');
     }
 
     public function testTiedPagesAndHistoricalOptionsAreClinicScoped(): void

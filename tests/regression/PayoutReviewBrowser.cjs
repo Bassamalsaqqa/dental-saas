@@ -9,7 +9,7 @@ module.exports = async function payoutReview(page, [[alpha, beta], [gamma, delta
     const drawer = page.locator('#money-record-drawer');
     const submit = async id => {
         await row(id).press('Enter');
-        await drawer.locator('a[href$="#provider-payouts"]').waitFor();
+        await drawer.locator('a[href$="?return_to=finance%2Fpayouts#provider-allocation-'+id+'"]').waitFor();
         assert(await drawer.locator('form').evaluate((form, id) => form.dataset.settlementUrl.endsWith('/'+id+'/payments'), id));
         await drawer.locator('.money-record-actions button:enabled').press('Enter');
         await page.locator('#money-confirm[open] [data-money-confirm-go]').press('Enter');

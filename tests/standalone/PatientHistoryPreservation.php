@@ -23,23 +23,24 @@ namespace {
 
     $patient = ['id' => 1, 'medical_history' => '<older>', 'allergies' => 'Earlier entry', 'notes' => null];
     $patientContextReturnTo = '';
-    $latestSnapshot = null;
-    $patientOverviewFacts = $patientContactFacts = $patientChartFacts = [];
-    $activeMedicalAlerts = [['label' => 'Active flag', 'details' => '0']];
+    $patientFileFacts = $snapshotPreviewRows = [];
+    $odontogram = null;
+    $attachments_enabled = false;
     foreach (['en', 'ar'] as $locale) {
         $labels = require __DIR__ . "/../../app/Language/$locale/UI.php";
         foreach ([true, false] as $hasStructuredMedicalAlerts) {
-            $medicalAlertCount = (int) $hasStructuredMedicalAlerts;
+            $activeMedicalAlerts = $hasStructuredMedicalAlerts ? [['label' => 'Active flag', 'details' => '0']] : [];
             ob_start();
             require __DIR__ . '/../../app/Views/patient/partials/workspace_details.php';
             $html = ob_get_clean();
-            foreach (['patientLegacyMedicalHistory', 'patientLegacyAllergies'] as $key) {
+            foreach (['patientMedicalInformation', 'patientLegacyMedicalHistory', 'patientLegacyAllergies'] as $key) {
                 checkHistory(str_contains($html, $labels[$key]), "$locale lost $key");
             }
             checkHistory(str_contains($html, '&lt;older&gt;'), 'History was lost or unescaped');
             checkHistory(str_contains($html, 'Active flag') === $hasStructuredMedicalAlerts, 'Wrong current alerts');
-            checkHistory(str_contains($html, 'patient-alert-copy">0</p>') === $hasStructuredMedicalAlerts, 'Zero alert details lost');
-            checkHistory(str_contains($html, $labels['patientCurrentMedicalAlerts']) === $hasStructuredMedicalAlerts, 'Wrong alert heading');
+            checkHistory(str_contains($html, 'Earlier entry'), 'Earlier allergy lost');
+            checkHistory(str_contains($html, 'class="patient-alert-grid"') === $hasStructuredMedicalAlerts, 'Wrong current alert group');
+            checkHistory(str_contains($html, 'class="patient-alert-copy" dir="auto">0</p>') === $hasStructuredMedicalAlerts, 'Zero alert details lost');
         }
     }
 

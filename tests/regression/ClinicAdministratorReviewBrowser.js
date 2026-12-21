@@ -156,7 +156,20 @@ async function exercise(browser, locale, state, width, missing = false) {
         assert.equal(await review.locator('dd').last().textContent(), await page.evaluate(() =>
             JSON.parse(document.querySelector('#clinic-ui').textContent).hidden));
         assert(!(await review.textContent()).includes('synthetic-only'));
+        assert((await review.textContent()).includes('synthetic@example.test'));
+        assert.equal(await page.locator('#clinic-admin-password input[name=expected_admin_id]').inputValue(),'42');
+        assert.equal(await page.locator('#clinic-admin-password input[name=expected_email]').inputValue(),'synthetic@example.test');
         await page.keyboard.press('Escape');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => document.querySelector('#clinic-new-password').value === '');
+        const dateForm = page.locator('form[action$="/subscription/update-dates"]');
+        await dateForm.locator('..').locator('summary').click();
+        assert.equal(await dateForm.locator('input[name=time_basis]').inputValue(), 'UTC');
+        assert.equal(await dateForm.locator('input[name=expected_start_at]').inputValue(),'2026-10-25 01:30:00');
+        await dateForm.locator('input[name=end_at]').fill('2028-11-05T11:30');
+        await enter(dateForm.locator('button[type=submit]'));
+        assert((await review.textContent()).includes('2026-10-25 01:30'));
+        assert((await review.textContent()).includes('UTC'));
         await page.keyboard.press('Escape');
     }
     assert.deepEqual(errors, []);
@@ -233,6 +246,7 @@ async function staleChecks(form, review, profile) {
         source.close();
         await pause();
         check(!dialog.open && accepted() === start, 'source dismissed');
+        check(document.activeElement.dataset.dialog === source.id, 'focus returned outside closed dialogs');
         source.showModal();
         open();
         dialog.close();

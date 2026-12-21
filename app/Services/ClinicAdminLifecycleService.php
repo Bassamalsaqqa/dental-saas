@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Libraries\RecordRevision;
 use App\Models\ClinicModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\ClinicUserModel;
@@ -115,14 +116,14 @@ class ClinicAdminLifecycleService
      * Check if a given role ID has administrative / management capabilities for a clinic.
      * Supports preloaded roles map and memoization to eliminate N+1 queries (Delta Finding 5).
      */
-    public function isManagerRole(int $roleId, ?array $preloadedRolesMap = null): bool
+    public function isManagerRole(int $roleId, ?array $preloadedRolesMap = null, ?int $clinicId = null): bool
     {
         if ($roleId <= 0) {
             return false;
         }
 
-        if ($preloadedRolesMap !== null && isset($preloadedRolesMap[$roleId])) {
-            $role = $preloadedRolesMap[$roleId];
+        if ($preloadedRolesMap !== null) {
+            $role = $preloadedRolesMap[$roleId] ?? null;
         } else {
             if (!isset($this->roleCache[$roleId])) {
                 $this->roleCache[$roleId] = $this->roleModel->find($roleId);
@@ -130,11 +131,11 @@ class ClinicAdminLifecycleService
             $role = $this->roleCache[$roleId];
         }
 
-        if (!$role) {
-            return false;
-        }
-
-        return in_array($role['slug'] ?? '', ['practice_manager', 'clinic_admin'], true);
+        // Match PermissionService::getTenantRoleId without querying once per membership.
+        return (int) ($role['is_active'] ?? 0) === 1
+            && array_key_exists('clinic_id', $role)
+            && ($role['clinic_id'] === null || ($clinicId > 0 && (int) $role['clinic_id'] === $clinicId))
+            && in_array($role['slug'] ?? '', self::ADMIN_SLUGS, true);
     }
 
     /**
@@ -174,6 +175,7 @@ class ClinicAdminLifecycleService
             ->where('setting_key', self::SETTING_KEY_DESIGNATED_ADMIN)
             ->findAll();
 
+        $settings = array_column($settingsRows, null, 'clinic_id');
         $designatedMap = [];
         foreach ($settingsRows as $s) {
             $val = (int) ($s['setting_value'] ?? 0);
@@ -258,7 +260,7 @@ class ClinicAdminLifecycleService
                 $chosen = null;
                 // Priority 1: Active user, Active membership, Manager role (evaluated in memory via $rolesMap)
                 foreach ($members as $m) {
-                    if ((int) $m['user_active'] === 1 && ($m['status'] ?? '') === 'active' && $this->isManagerRole((int) $m['role_id'], $rolesMap)) {
+                    if ((int) $m['user_active'] === 1 && ($m['status'] ?? '') === 'active' && $this->isManagerRole((int) $m['role_id'], $rolesMap, $cid)) {
                         $chosen = $m;
                         break;
                     }
@@ -266,7 +268,7 @@ class ClinicAdminLifecycleService
                 // Priority 2: Any Manager role (evaluated in memory via $rolesMap)
                 if (!$chosen) {
                     foreach ($members as $m) {
-                        if ($this->isManagerRole((int) $m['role_id'], $rolesMap)) {
+                        if ($this->isManagerRole((int) $m['role_id'], $rolesMap, $cid)) {
                             $chosen = $m;
                             break;
                         }
@@ -371,14 +373,15 @@ class ClinicAdminLifecycleService
                     'role' => null,
                     'admin_name' => 'Unknown',
                     'admin_email' => 'Unknown',
-                    'action_required' => 'assign',
+                    'account_missing' => true,
+                    'action_required' => 'review_account',
                 ];
                 continue;
             }
 
             $roleId = $candidateMembership ? (int) ($candidateMembership['role_id'] ?? 0) : 0;
             $role = $rolesMap[$roleId] ?? null;
-            $isManager = $role && in_array($role['slug'] ?? '', ['practice_manager', 'clinic_admin'], true);
+            $isManager = $this->isManagerRole($roleId, $rolesMap, $cid);
 
             $userActive = (int) ($user['active'] ?? 0) === 1;
             $membershipActive = $candidateMembership && ($candidateMembership['status'] ?? '') === 'active';
@@ -450,6 +453,7 @@ class ClinicAdminLifecycleService
                 'account_active' => $userActive,
                 'membership_active' => $membershipActive,
                 'has_admin_authority' => $isManager,
+                'roster_only' => $user['email'] === null,
                 'designation_source' => $designationSource,
                 'assigned_since' => $candidateMembership['created_at'] ?? null,
                 'issues' => $issues,
@@ -464,6 +468,7 @@ class ClinicAdminLifecycleService
                     'status' => $candidateMembership['status'] ?? 'inactive',
                     'is_active' => $membershipActive,
                     'created_at' => $candidateMembership['created_at'] ?? null,
+                    'updated_at' => $candidateMembership['updated_at'] ?? null,
                 ] : null,
                 'role' => $role ? [
                     'id' => (int) $role['id'],
@@ -477,6 +482,9 @@ class ClinicAdminLifecycleService
             ];
         }
 
+        foreach ($cleanIds as $cid) {
+            $results[$cid]['setting_revision'] = ClinicAdministratorReview::setting($settings[$cid] ?? null);
+        }
         return $results;
     }
 
@@ -492,7 +500,7 @@ class ClinicAdminLifecycleService
         }
 
         $all = $this->getClinicAdministrators([$clinicId]);
-        return $all[$clinicId];
+        return $all[$clinicId] + ['clinic_status' => $clinic['status']];
     }
 
     /**
@@ -565,20 +573,50 @@ class ClinicAdminLifecycleService
 
         // Priority 1: Active user, Active membership, Manager role
         foreach ($allMemberships as $m) {
-            if ((int) $m['user_active'] === 1 && $m['status'] === 'active' && $this->isManagerRole((int) $m['role_id'])) {
+            if ((int) $m['user_active'] === 1 && $m['status'] === 'active' && $this->isManagerRole((int) $m['role_id'], clinicId: $clinicId)) {
                 return $m;
             }
         }
 
         // Priority 2: Any Manager role
         foreach ($allMemberships as $m) {
-            if ($this->isManagerRole((int) $m['role_id'])) {
+            if ($this->isManagerRole((int) $m['role_id'], clinicId: $clinicId)) {
                 return $m;
             }
         }
 
         // Without a manager role, administrator state is unassigned
         return null;
+    }
+
+    /** Candidates are the actual displayed memberships keyed by clinic and user, including absent repairs. */
+    public function administratorReviews(array $admins, array $candidates, array $accounts): array
+    {
+        if (!$candidates) return [];
+        $db = $this->clinicUserModel->db;
+        $members = array_column($admins, 'membership');
+        foreach ($candidates as $choices) {
+            foreach ($choices as $member) $members[] = $member;
+        }
+        $roles = ClinicAdministratorReview::roles($db, $members, [...self::ADMIN_SLUGS, ...self::STAFF_SLUGS], false);
+        return ClinicAdministratorReview::revisions($db, $admins, $candidates, $accounts, $roles, self::ADMIN_SLUGS, self::STAFF_SLUGS);
+    }
+
+    /** Single-candidate read for callers without a roster page. Never refresh a submitted review. */
+    public function reviewAdministrator(int $clinic, int $user): string
+    {
+        $member = $this->clinicUserModel->where(['clinic_id' => $clinic, 'user_id' => $user])->first();
+        $account = $this->userModel->select('id, active, email, username, first_name, last_name')->find($user);
+        return $this->administratorReviews([$clinic => $this->getClinicAdministrator($clinic)],
+            [$clinic => [$user => $member]], [$user => $account])[$clinic][$user];
+    }
+
+    private function reviewed(BaseConnection $db, array $roles, array $accounts, array $admin, int $clinic, int $user,
+        ?array $member, string $revision): bool
+    {
+        $current = ClinicAdministratorReview::revisions($db, [$clinic => $admin], [$clinic => [$user => $member]],
+            $accounts, $roles, self::ADMIN_SLUGS, self::STAFF_SLUGS);
+        return RecordRevision::matches($revision, $current[$clinic][$user]);
     }
 
     private function canStartMutation(BaseConnection $db): bool
@@ -594,6 +632,8 @@ class ClinicAdminLifecycleService
 
     private function lockDesignation(BaseConnection $db, int $clinicId): ?array
     {
+        // Lock the whole clinic row before any consistent read. getClinicAdministrator
+        // reads its status again under this lock, alongside the review's audit history.
         $clinic = $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId]);
         if (!$clinic || !$clinic->getRowArray()) {
             throw new \RuntimeException('Clinic lock unavailable.');
@@ -605,14 +645,16 @@ class ClinicAdminLifecycleService
         if (!$settings) {
             throw new \RuntimeException('Designation lock unavailable.');
         }
-        return $settings->getRowArray();
+        $rows = $settings->getResultArray();
+        if (count($rows) > 1) throw new \RuntimeException('Ambiguous administrator designation.');
+        return $rows[0] ?? null;
     }
 
-    private function lockAccounts(BaseConnection $db, int $actor, int $target): array
+    private function lockAccounts(BaseConnection $db, int $actor, int $target, ?int $previous = null): array
     {
         $rows = $db->query(
-            'SELECT id, active, email FROM users WHERE id IN (?, ?) ORDER BY id FOR UPDATE',
-            [$actor, $target]
+            'SELECT id, active, email, username, first_name, last_name FROM users WHERE id IN ? ORDER BY id FOR UPDATE',
+            [array_values(array_filter([$actor, $target, $previous]))]
         );
         if (!$rows) {
             throw new \RuntimeException('Account lock failed');
@@ -626,14 +668,16 @@ class ClinicAdminLifecycleService
     // An ordinary read can establish a snapshot before a concurrent change and
     // cause MariaDB 11.8 to reject a later locking read (1020). Lock candidates
     // before roster reads, but preserve the order of business denials.
-    private function lockEligibility(BaseConnection $db, int $actor, int $target, bool $demote = false): array
+    private function lockEligibility(BaseConnection $db, int $actor, int $target, ?array $member, ?array $previous = null): array
     {
         $admin = $this->lockRoleCandidates($db, self::ADMIN_SLUGS);
-        $staff = $demote ? $this->lockRoleCandidates($db, self::STAFF_SLUGS) : [];
+        $staff = $previous ? $this->lockRoleCandidates($db, self::STAFF_SLUGS) : [];
+        $roles = ClinicAdministratorReview::roles($db, [$member, $previous],
+            array_column([...$admin, ...$staff], 'id'), true);
         if (!$db->query('SELECT ur.id' . self::ASSIGNMENT_FROM . ' FOR UPDATE', [$actor, $target])) {
             throw new \RuntimeException('Assignment lock failed');
         }
-        return [$admin, $staff];
+        return [$admin, $staff, $roles];
     }
 
     private function authorityDenial(BaseConnection $db, array $accounts, int $actor, int $target): ?array
@@ -707,8 +751,14 @@ class ClinicAdminLifecycleService
      * Rejects cross-clinic candidates and inactive memberships (Finding 2).
      * Enforces row-level concurrency lock on clinic and membership rows (Fix 1 & 3).
      */
-    public function assignAdministrator(int $clinicId, int $userId, int $actorUserId, ?string $reason = null, bool $fromUserProfile = false): array
-    {
+    public function assignAdministrator(
+        int $clinicId,
+        int $userId,
+        int $actorUserId,
+        ?string $reason = null,
+        bool $fromUserProfile = false,
+        string $revision = ''
+    ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
         }
@@ -725,7 +775,7 @@ class ClinicAdminLifecycleService
         $owned = $committing = false;
         try {
             $this->beginMutation($db, $owned);
-            $this->lockDesignation($db, $clinicId);
+            $settingRow = $this->lockDesignation($db, $clinicId);
             $accounts = $this->lockAccounts($db, $actorUserId, $userId);
             $targetUser = $accounts[$userId] ?? null;
             if (!$targetUser) {
@@ -742,10 +792,10 @@ class ClinicAdminLifecycleService
                 [$clinicId, $userId]
             )->getRowArray();
 
-            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
+            [$adminCandidates, , $roles] = $this->lockEligibility($db, $actorUserId, $userId, $targetMembership);
 
             // Check if an explicit primary administrator is already assigned to this clinic
-            $designatedAdminId = $this->getDesignatedAdminUserId($clinicId);
+            $designatedAdminId = (int) ($settingRow['setting_value'] ?? 0);
             if ($designatedAdminId > 0) {
                 return [
                     'success' => false,
@@ -788,6 +838,9 @@ class ClinicAdminLifecycleService
             }
 
             $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
+            if (!$this->reviewed($db, $roles, $accounts, $currentAdmin, $clinicId, $userId, $targetMembership, $revision)) {
+                return ['success' => false, 'code' => 'stale_state'];
+            }
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }
@@ -850,10 +903,11 @@ class ClinicAdminLifecycleService
         int $clinicId,
         int $newUserId,
         int $actorUserId,
-        string|bool $previousAdminAction = 'demote_to_staff',
+        string|bool $previousAdminAction = '',
         ?string $reason = null,
         ?int $expectedCurrentAdminUserId = null,
-        bool $fromUserProfile = false
+        bool $fromUserProfile = false,
+        string $revision = ''
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -891,7 +945,7 @@ class ClinicAdminLifecycleService
         try {
             $this->beginMutation($db, $owned);
             $this->lockDesignation($db, $clinicId);
-            $accounts = $this->lockAccounts($db, $actorUserId, $newUserId);
+            $accounts = $this->lockAccounts($db, $actorUserId, $newUserId, $expectedCurrentAdminUserId);
             $newUser = $accounts[$newUserId] ?? null;
             if (!$newUser) {
                 return ['success' => false, 'code' => 'user_not_found', 'message' => 'Replacement user not found.'];
@@ -930,8 +984,8 @@ class ClinicAdminLifecycleService
                 [$clinicId, $expectedCurrentAdminUserId]
             )->getRowArray();
 
-            [$adminCandidates, $staffCandidates] = $this->lockEligibility(
-                $db, $actorUserId, $newUserId, $prevMembership && $previousAdminAction === 'demote_to_staff'
+            [$adminCandidates, $staffCandidates, $roles] = $this->lockEligibility(
+                $db, $actorUserId, $newUserId, $targetMembership, $prevMembership
             );
 
             $currentAdmin = $this->getClinicAdministrator($clinicId);
@@ -958,12 +1012,20 @@ class ClinicAdminLifecycleService
             if ($prevMembership && $previousAdminAction === 'demote_to_staff') {
                 $staffRole = $this->selectLockedRole($staffCandidates, self::STAFF_SLUGS);
             }
+            if (!$prevMembership && $previousAdminAction !== 'keep_role') {
+                return ['success' => false, 'code' => 'previous_membership_missing'];
+            }
+
+            $currentAdmin['membership'] = $prevMembership;
+            if (!$this->reviewed($db, $roles, $accounts, $currentAdmin, $clinicId, $newUserId, $targetMembership, $revision)) {
+                return ['success' => false, 'code' => 'stale_state'];
+            }
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $newUserId)) {
                 return $denial;
             }
-
-            if (!$prevMembership && $previousAdminAction !== 'keep_role') {
-                return ['success' => false, 'code' => 'previous_membership_missing'];
+            // As in ClinicMembershipService, a roster-only doctor must retain a doctor role.
+            if ($previousAdminAction === 'demote_to_staff' && !isset($accounts[$previousUserId]['email'])) {
+                return ['success' => false, 'code' => 'roster_only_demotion'];
             }
 
             $changes = [];
@@ -1050,7 +1112,8 @@ class ClinicAdminLifecycleService
         int $actorUserId,
         ?string $reason = null,
         ?int $expectedDesignatedAdminUserId = null,
-        bool $fromUserProfile = false
+        bool $fromUserProfile = false,
+        string $revision = ''
     ): array {
         if ($actorUserId <= 0) {
             throw new \InvalidArgumentException('A valid authenticated actor user ID is required.');
@@ -1139,8 +1202,16 @@ class ClinicAdminLifecycleService
                 }
             }
 
-            [$adminCandidates] = $this->lockEligibility($db, $actorUserId, $userId);
+            [$adminCandidates, , $roles] = $this->lockEligibility($db, $actorUserId, $userId, $membership);
             $adminRole = $this->selectLockedRole($adminCandidates, self::ADMIN_SLUGS);
+            $currentAdmin = $this->getClinicAdministrator($clinicId);
+            $currentAdmin['membership'] = $membership;
+            if (!$this->reviewed($db, $roles, $accounts, $currentAdmin, $clinicId, $userId, $membership, $revision)) {
+                return ['success' => false, 'code' => 'stale_state'];
+            }
+            if ($currentAdmin['is_healthy']) {
+                return ['success' => false, 'code' => 'already_healthy'];
+            }
             if ($denial = $this->authorityDenial($db, $accounts, $actorUserId, $userId)) {
                 return $denial;
             }
@@ -1223,10 +1294,10 @@ class ClinicAdminLifecycleService
             ->findAll();
 
         $eligible = [];
+        $platform = array_flip($this->permissionService->platformAdministratorIds(array_column($memberships, 'uid')));
         foreach ($memberships as $m) {
             $userId = (int) $m['uid'];
-            // Exclude superadmin
-            if ($this->permissionService->isSuperAdmin($userId)) {
+            if (isset($platform[$userId])) {
                 continue;
             }
 
@@ -1242,7 +1313,9 @@ class ClinicAdminLifecycleService
                 'first_name' => $m['first_name'] ?? '',
                 'last_name' => $m['last_name'] ?? '',
                 'name' => $name,
+                'active' => (int) $m['user_active'],
                 'is_member' => true,
+                'membership' => array_intersect_key($m, array_flip(['id', 'clinic_id', 'user_id', 'status', 'role_id', 'updated_at'])),
                 'membership_status' => $m['status'] ?? null,
                 'current_role' => $m['role_name'] ?? null,
                 'clinic_role_title' => $m['role_name'] ?? 'Staff',
@@ -1283,7 +1356,7 @@ class ClinicAdminLifecycleService
 
             $managerCount = 0;
             foreach ($memberships as $m) {
-                if ($this->isManagerRole((int) ($m['role_id'] ?? 0))) {
+                if ($this->isManagerRole((int) ($m['role_id'] ?? 0), clinicId: $clinicId)) {
                     $managerCount++;
                 }
             }

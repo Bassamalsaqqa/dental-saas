@@ -2,10 +2,15 @@
 // Synthetic CLI controller seams only: no framework boot, SQL, HTTP or persisted session.
 namespace App\Controllers {
     class BaseController {
-        public $validator;
+        public $validator, $request, $ionAuth;
         protected function validate($rules) { return false; }
+        protected function validateCredentialForm($rules) { return str_ends_with($GLOBALS['scenario'], '-fail'); }
+        protected function flashFormInput($fields) {
+            $GLOBALS['redirect']->input = true;
+            $GLOBALS['redirect']->retained = $fields;
+        }
         protected function isLoggedIn() { return true; }
-        protected function getCurrentUser() { return (object)['id'=>25]; }
+        protected function getCurrentUser() { return (object)['id'=>25,'password'=>'synthetic-hash']; }
     }
 }
 namespace {
@@ -15,18 +20,22 @@ function redirect() { return $GLOBALS['redirect']; }
 $GLOBALS['redirect']=new class {
     public array $flash=[];
     public bool $input=false;
+    public array $retained=[];
+    function to($path) { return $this; }
     function back() { return $this; }
     function withInput() { $this->input=true;return $this; }
     function with($key,$value) { $this->flash[$key]=$value;return $this; }
 };
 $root=dirname(__DIR__,3);
 require $root.'/app/Controllers/Profile.php';
+require $root.'/app/Controllers/ClinicalPrint.php';
 require $root.'/app/Controllers/Finance.php';
-if (($argv[1]??'')==='render-transfer') {
-    define('APPPATH',$root.'/app/');
-    $locale=($argv[2]??'en')==='ar'?'ar':'en';
+$scenario = $argv[1] ?? '';
+define('APPPATH',$root.'/app/');
+$locale=($argv[2]??'en')==='ar'?'ar':'en';
+function lang($key,$args=[]) { [$group,$name]=explode('.',$key,2);$data=require APPPATH.'Language/'.$GLOBALS['locale'].'/'.$group.'.php';return $data[$name]??$key; }
+if ($scenario==='render-transfer') {
     function helper($name) {}
-    function lang($key,$args=[]) { [$group,$name]=explode('.',$key,2);$data=require APPPATH.'Language/'.$GLOBALS['locale'].'/'.$group.'.php';return $data[$name]??$key; }
     function esc($value,$context=null) { return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'); }
     function base_url($path) { return '/'.$path; }
     function asset_version($path) { return 'test'; }
@@ -46,8 +55,21 @@ $controller->validator=new class {
     function __construct() { $this->dependency=static fn()=>null; }
     function getErrors() { return ['amount'=>'Synthetic <invalid>']; }
 };
-$method=match($argv[1]??'') { 'password'=>'changePassword','transfer'=>'storeTransfer',default=>'update' };
+if ($scenario !== 'transfer') {
+    $controller->request = new class {
+        public function getPost($key) { return 'synthetic-'.$key; }
+    };
+    $controller->ionAuth = new class {
+        public function errors(): string { return '<p>private-diagnostic</p>'; }
+        public function verifyPassword($current, $hash): bool { return $GLOBALS['scenario'] !== 'password-wrong-fail'; }
+        public function update($id, $values): bool {
+            if ($GLOBALS['scenario'] === 'password-wrong-fail') throw new RuntimeException('Unexpected save');
+            return false;
+        }
+    };
+}
+$method=match($argv[1]??'') { 'password','password-wrong-fail','password-save-fail'=>'changePassword','transfer'=>'storeTransfer',default=>'update' };
 $result=$controller->$method();
 $roundtrip=unserialize(serialize($result->flash));
-echo json_encode(['flash'=>$roundtrip,'input'=>$result->input],JSON_THROW_ON_ERROR);
+echo json_encode(['flash'=>$roundtrip,'input'=>$result->input,'retained'=>$result->retained],JSON_THROW_ON_ERROR);
 }

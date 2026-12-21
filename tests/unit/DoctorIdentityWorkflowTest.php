@@ -110,19 +110,33 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             return $values;
         };
 
+        $savedSettings = function ($response, string $message, string $fragment = '') use ($page): \DOMXPath {
+            $response->assertRedirect();
+            $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^tab=hours&retry=[a-f0-9]{32}$/D', $query);
+            $response->assertRedirectTo(base_url('settings?' . $query . $fragment));
+            service('superglobals')->setGlobalArray('post', []);
+            $settings = $page('settings?' . $query);
+            self::assertSame((string) $this->clinic, $settings->evaluate('string(//form[@data-settings-form]//input[@name="rendered_clinic_id"]/@value)'));
+            self::assertSame(lang($message), $settings->evaluate('string(//p[@role="status" and @tabindex="-1" and @autofocus])'));
+            return $settings;
+        };
         $settings = $page('settings?tab=hours');
         $hours = $fields($settings, 'settings/save-schedule');
         $hours['working_hours_start'] = '10:00';
         $hours['working_hours_end'] = '11:45';
         $hours['appointment_duration'] = '60';
-        $post('settings/save-schedule', $hours + ['working_days' => ['monday']])->assertRedirectTo(base_url('settings?tab=hours'));
+        $settings = $savedSettings($post('settings/save-schedule', $hours + ['working_days' => ['monday']]), 'DoctorScheduleSettings.saved');
         $roomForm = $fields($settings, 'settings/rooms');
-        $addRoom = static function (string $name) use ($post, $roomForm): void {
-            $post('settings/rooms', ['room_name' => $name] + $roomForm)->assertRedirectTo(base_url('settings?tab=hours#treatment-rooms'));
+        $addRoom = static function (string $name) use ($post, $roomForm, $savedSettings): \DOMXPath {
+            $result = $post('settings/rooms', ['room_name' => $name] + $roomForm);
+            return $savedSettings($result, 'ClinicRooms.saved', '#treatment-rooms');
         };
-        $addRoom('Room A');
-        $settings = $page('settings?tab=hours');
-        self::assertSame($hours, $fields($settings, 'settings/save-schedule'));
+        $settings = $addRoom('Room A');
+        $saved = $fields($settings, 'settings/save-schedule');
+        self::assertNotSame($hours['settings_revision'], $saved['settings_revision']);
+        unset($hours['settings_revision'], $saved['settings_revision']);
+        self::assertSame($hours, $saved);
         self::assertSame(1, $settings->query('//input[@name="working_days[]" and @checked]')->length);
         self::assertSame('monday', $settings->evaluate('string(//input[@name="working_days[]" and @checked]/@value)'));
         $room = $settings->evaluate('string(//form[.//input[@name="room_name" and @value="Room A"]]/input[@name="room_id"]/@value)');
@@ -139,13 +153,20 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $doctor = $page($path);
         self::assertStringNotContainsString('Synthetic Patient', $doctor->document->saveHTML());
         $form = $fields($doctor, 'users/store');
-        self::assertEqualsCanonicalizing(['from', 'resume_booking', 'role', 'first_name', 'last_name', 'phone'], array_keys($form));
+        self::assertEqualsCanonicalizing([
+            'from', 'resume_booking', 'role', 'role_reviews', 'rendered_context', 'first_name', 'last_name', 'phone',
+        ], array_keys($form));
+        self::assertSame(\App\Libraries\StudioContext::marker(), $form['rendered_context']);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D',
+            \App\Services\MembershipReview::selected($form['role_reviews'], (int) $role));
         self::assertSame(['hours', $match[1], $role], [$form['from'], $form['resume_booking'], $form['role']]);
         $form['first_name'] = 'New';
         $post('users/store', $form)->assertRedirectTo($setup);
         self::assertSame([], $newDoctors());
-        $post('users/store', ['first_name' => 'Unrelated'])->assertRedirect();
-        self::assertSame('Unrelated', session('_ci_old_input')['post']['first_name']);
+        $rejected = $post('users/store', ['first_name' => 'Unrelated', 'rendered_context' => $form['rendered_context']]);
+        $rejected->assertRedirect();
+        self::assertMatchesRegularExpression('~/users/create\?retry=[a-f0-9]{32}$~D', $rejected->response()->getHeaderLine('Location'));
+        self::assertNotSame('Unrelated', session('_ci_old_input')['post']['first_name'] ?? null);
         $retry = $page($path);
         self::assertSame('true', $retry->evaluate('string(//input[@name="last_name"]/@aria-invalid)'));
         self::assertSame($form, $fields($retry, 'users/store'));
@@ -280,7 +301,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertNotContains('10:15', $times($secondDoctor));
         self::assertNotContains('10:15', $times(['room_id' => $roomB]));
         self::assertContains('10:15', $times($secondDoctor + ['room_id' => $roomB]));
-        $preview = $html($post('settings/preview-schedule-impact', ['target_type' => 'room_retirement', 'room_id' => $room]));
+        $preview = $html($post('settings/preview-schedule-impact', ['rendered_clinic_id' => (string) $this->clinic, 'target_type' => 'room_retirement', 'room_id' => $room]));
         parse_str(http_build_query($fields($preview, 'settings/apply-schedule-impact')), $apply);
         self::assertSame('retain', $apply['dispositions'][$visit]['action']);
         self::assertSame($saved, $visits());
@@ -294,21 +315,34 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame($event, $calendar($date, $visit));
     }
 
+    private function roleReview(int $role): string
+    {
+        $row = $this->db->table('roles')->where('id', $role)->get()->getRowArray();
+        return \App\Services\MembershipReview::roles([$row], $this->db)[$role];
+    }
+
     public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
     {
         $member = new ClinicMembershipService($this->db);
         $role = (int) $this->db->table('roles')->where('slug','doctor')->get()->getRow('id');
-        $created = $member->createMemberWithIdentity($this->clinic, ['first_name'=>'First','last_name'=>'Doctor'], $role, $this->actor, true);
+        $created = $member->createMemberWithIdentity($this->clinic, ['first_name'=>'First','last_name'=>'Doctor', 'role_revision'=>$this->roleReview($role)], $role, $this->actor, true);
         self::assertTrue($created['success']);
         $this->users[] = $id = (int) $created['user_id'];
         $manage = fn($action, $data=[]) => $member->manageDoctor($this->clinic, $id, $this->actor, $action, $data)['success'];
         $details = ['first_name'=>'Corrected','last_name'=>'Doctor','phone'=>'0591111111'];
-        self::assertTrue($manage('details', $details));
+        $review = fn() => ['record_revision'=>\App\Models\UserModel::contactRevision($this->clinic,
+            $this->db->table('users')->where('id', $id)->get()->getRowArray())];
+        $initial = $review();
+        self::assertFalse($manage('details', $details));
+        self::assertTrue($manage('details', $details + $initial));
+        self::assertFalse($manage('details', $details + $initial));
         $roster = new ProviderDirectoryService($this->db);
         self::assertStringContainsString('Corrected', $roster->findBookable($this->clinic,$id)['name']);
         $secret = bin2hex(random_bytes(12));
         $credentials = ['email'=>$this->prefix.'new@example.test','password'=>$secret,'password_confirm'=>$secret];
+        $beforeLogin = $review();
         self::assertTrue($manage('grant', $credentials));
+        self::assertFalse($manage('details', $details + $beforeLogin));
         self::assertFalse($manage('grant', $credentials));
         self::assertTrue($manage('disable'));
         self::assertNotNull($roster->findBookable($this->clinic, $id));
@@ -323,7 +357,93 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $workspace->read($this->clinic, $id, 'finance', 1)['payroll']['summary']);
         $this->db->table('clinic_users')->insert(['clinic_id'=>$this->otherClinic, 'user_id'=>$id,'role_id'=>$role,'status'=>'inactive']);
         self::assertFalse($manage('disable'));
-        self::assertFalse($manage('details', $details));
+        self::assertFalse($manage('details', $details + $review()));
+    }
+
+    public function testDoctorAndPersonalContactEditsRejectEachOthersStaleFormsAndRetries(): void
+    {
+        $id = $this->providers[0];
+        $record = fn() => $this->db->table('users')->where('id', $id)->get()->getRowArray();
+        $auditCount = fn() => $this->db->table('control_plane_audits')
+            ->where(['actor_user_id'=>$this->actor, 'event_type'=>'doctor_details'])->countAllResults();
+        $initial = $record();
+        $manager = session()->get();
+        $doctor = ['user_id'=>$id, 'identity'=>$initial['email'], 'ui_locale'=>'ar'] + $manager;
+        $path = '/users/'.$id.'?tab=profile';
+        $save = '/users/'.$id.'/doctor';
+        $read = function (array $session, string $path): \DOMXPath {
+            $result = $this->withSession($session)->withHeaders([])->get($path);
+            $result->assertOK();
+            $doc = new \DOMDocument();
+            @$doc->loadHTML('<?xml encoding="UTF-8">'.$result->response()->getBody());
+            return new \DOMXPath($doc);
+        };
+        $post = function (array $session, string $path, array $data) {
+            service('validation')->reset();
+            $hash = csrf_hash();
+            $response = $this->withSession($session)->withHeaders([
+                'Cookie'=>config('Security')->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash,
+            ])->post($path, [csrf_token()=>$hash] + $data);
+            $response->assertRedirect();
+            return $response->response()->getHeaderLine('Location');
+        };
+        $evidence = static function (\DOMXPath $page): array {
+            $form = '//form[.//input[@name="first_name"]]';
+            $values = [];
+            foreach (['record_revision', 'rendered_context'] as $name) {
+                $values[$name] = $page->evaluate("string($form//input[@name='$name']/@value)");
+                self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $values[$name]);
+            }
+            return $values;
+        };
+        $review = static function (\DOMXPath $page, string $locale, string $name, string $phone): void {
+            self::assertStringContainsString(lang('CredentialForm.contactChanged', [], $locale),
+                $page->evaluate('string(//main//*[@role="alert"])'));
+            self::assertSame($name, $page->evaluate('string(//input[@name="first_name"]/@value)'));
+            self::assertSame($phone, $page->evaluate('string(//input[@name="phone"]/@value)'));
+            self::assertSame(0, $page->query('//input[@aria-invalid="true"]')->length);
+        };
+
+        $details = $evidence($read($manager, $path)) + ['doctor_action'=>'details',
+            'first_name'=>'Manager', 'last_name'=>'Doctor', 'phone'=>'0591111111'];
+        $personal = $evidence($read($doctor, '/profile')) + ['first_name'=>$initial['first_name'],
+            'last_name'=>$initial['last_name'], 'email'=>$initial['email'], 'phone'=>'0592222222'];
+        $url = $post($manager, $save, ['phone'=>'123', 'password'=>'never-store-this'] + $details);
+        self::assertStringContainsString('&retry=', $url);
+        self::assertStringNotContainsString('never-store-this', serialize($_SESSION));
+        $retry = $_SESSION;
+
+        // Ion Auth changes the phone without advancing updated_at.
+        self::assertSame(base_url('profile'), $post($doctor, '/profile/update', $personal));
+        $winner = $record();
+        self::assertSame($personal['phone'], $winner['phone']);
+        self::assertSame($initial['updated_at'], $winner['updated_at']);
+        $fresh = $read($retry, '/users/'.$id.'?'.parse_url($url, PHP_URL_QUERY));
+        $review($fresh, 'en', $winner['first_name'], $winner['phone']);
+        self::assertNotSame($details['record_revision'], $evidence($fresh)['record_revision']);
+        $post($manager, $save, $details);
+        $review($read($_SESSION, $path), 'en', $winner['first_name'], $winner['phone']);
+        self::assertSame($winner, $record());
+        self::assertSame(0, $auditCount());
+
+        $personal = $evidence($read($doctor, '/profile')) + $personal;
+        $url = $post($doctor, '/profile/update', ['phone'=>'123', 'first_name'=>'OldDraft'] + $personal);
+        self::assertStringContainsString('?retry=', $url);
+        $retry = $_SESSION;
+        $details = $evidence($fresh) + $details;
+        self::assertSame(site_url($path), $post($manager, $save, $details));
+        self::assertSame(1, $auditCount());
+        $winner = $record();
+        self::assertSame('Manager', $winner['first_name']);
+        $fresh = $read($retry, '/profile?'.parse_url($url, PHP_URL_QUERY));
+        $review($fresh, 'ar', 'Manager', $details['phone']);
+        self::assertNotSame($personal['record_revision'], $evidence($fresh)['record_revision']);
+        foreach ([$personal, array_diff_key($personal, ['record_revision'=>true])] as $stale) {
+            $post($doctor, '/profile/update', $stale);
+            $review($read($_SESSION, '/profile'), 'ar', 'Manager', $details['phone']);
+            self::assertSame($winner, $record());
+            self::assertSame(0, $this->db->transDepth);
+        }
     }
 
     public function testStandaloneDoctorRequiredAndCorrectionsPreserveEvidence(): void
@@ -353,6 +473,13 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    private function removeVisit(\App\Models\AppointmentModel $model, int $clinic, int $id): ?bool
+    {
+        $row = $this->db->table('appointments')->where('id', $id)->get()->getRowArray();
+        return $model->deleteUnlinked($clinic, $id, \App\Services\ClinicalActionRevision::forRecord('appointment', $row),
+            fn() => (new \App\Services\ActivityLogger())->logAppointmentActivity('delete', $id, 'Synthetic removal'));
+    }
+
     public function testLinkedExaminationCannotMoveOrLoseItsBooking(): void
     {
         $db = $this->db;
@@ -372,16 +499,17 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             'first_name'=>'Other', 'last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
         $other = (int) $db->insertID();
         $notes = new \App\Services\ExaminationNoteGovernanceService($db);
+        $revision = $notes::revision($db->table('examinations')->where(['clinic_id'=>$this->clinic, 'id'=>$exam])->get()->getRowArray());
         try {
-            $notes->updateUnsignedWithLock($this->clinic, $exam, $other, static fn()=>self::fail('Patient change reached writer.'));
+            $notes->updateUnsignedWithLock($this->clinic, $exam, $other, $revision, static fn()=>self::fail('Patient change reached writer.'));
             self::fail('Another patient was accepted.');
         } catch (\DomainException $e) {
             self::assertSame(lang('DoctorScheduleSettings.linkedPatient'), $e->getMessage());
         }
-        self::assertTrue($notes->updateUnsignedWithLock($this->clinic, $exam, $this->patient, static fn()=>true));
-        self::assertNull($model->deleteUnlinked($this->clinic, $visit));
-        self::assertFalse($model->deleteUnlinked($this->otherClinic, $unlinked));
-        self::assertTrue($model->deleteUnlinked($this->clinic, $unlinked));
+        self::assertTrue($notes->updateUnsignedWithLock($this->clinic, $exam, $this->patient, $revision, static fn()=>true));
+        self::assertNull($this->removeVisit($model, $this->clinic, $visit));
+        self::assertFalse($this->removeVisit($model, $this->otherClinic, $unlinked));
+        self::assertTrue($this->removeVisit($model, $this->clinic, $unlinked));
         self::assertSame(1, $db->table('appointments')->where('id', $visit)->countAllResults());
         self::assertSame(0, $db->transDepth);
     }
@@ -408,7 +536,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertFalse($policy::batchEvaluate($this->db, $clinic, [$visit])[$appointment]);
         $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
         self::assertTrue($schedule->hasPrescription($clinic, $appointment));
-        self::assertNull((new \App\Models\AppointmentModel($this->db))->deleteUnlinked($clinic, $appointment));
+        self::assertNull($this->removeVisit(new \App\Models\AppointmentModel($this->db), $clinic, $appointment));
         self::assertFalse($schedule->hasPrescription($this->otherClinic, $appointment));
         $operations = config('ClinicOperations');
         $previous = $operations->linkedScheduleAmendments;
@@ -422,13 +550,15 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             'first_name'=>'Another', 'last_name'=>'Patient','gender'=>'other','status'=>'active','created_by'=>$this->actor]);
         $other = (int) $this->db->insertID();
         try {
-            $model->updateForPatient($clinic, $id, ['patient_id'=>$other]);
+            $model->updateForPatient($clinic, $id, ['patient_id'=>$other],
+                ['record_revision'=>$model::editRevision($model->find($id))]);
             self::fail('A linked prescription moved to a different patient.');
         } catch (\DomainException $e) {
             self::assertSame(lang('DoctorScheduleSettings.linkedPatient'), $e->getMessage());
         }
         self::assertSame(0, $this->db->transDepth);
-        self::assertTrue($model->updateForPatient($clinic, $id, ['patient_id'=>$this->patient, 'instructions'=>'Updated instructions']));
+        self::assertTrue($model->updateForPatient($clinic, $id, ['patient_id'=>$this->patient, 'instructions'=>'Updated instructions'],
+            ['record_revision'=>$model::editRevision($model->find($id))]));
         $saved = $model->find($id);
         self::assertSame($this->patient, (int) $saved['patient_id']);
         self::assertSame($appointment, (int) $saved['source_appointment_id']);
@@ -441,8 +571,8 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $member = new ClinicMembershipService();
         $role = (int) $this->db->table('roles')->where('slug','doctor')->get()->getRow('id');
         $name = ['first_name'=>'Same','last_name'=>'Doctor'];
-        self::assertFalse($member->createMemberWithIdentity($clinic, $name, $this->role, $this->actor, true)['success']);
-        $created = $member->createMemberWithIdentity($clinic, $name, $role, $this->actor, true);
+        self::assertFalse($member->createMemberWithIdentity($clinic, $name + ['role_revision'=>$this->roleReview($this->role)], $this->role, $this->actor, true)['success']);
+        $created = $member->createMemberWithIdentity($clinic, $name + ['role_revision'=>$this->roleReview($role)], $role, $this->actor, true);
         self::assertTrue($created['success'], $created['code'] ?? '');
         $this->users[] = $doctor = (int) $created['user_id'];
         $user = $this->db->table('users')->where('id', $doctor)->get()->getRowArray();
@@ -451,7 +581,9 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0, (int) $user['active']);
         self::assertSame(0, $this->db->table('users_groups')->where('user_id',$doctor)->countAllResults());
         self::assertNull((new PermissionService($this->db))->getTenantRoleId($doctor, $clinic));
-        self::assertFalse($member->replaceRole($clinic, $doctor, $this->role, $this->actor)['success']);
+        $review = \App\Services\MembershipReview::of($this->db->table('clinic_users')
+            ->where(['clinic_id'=>$clinic, 'user_id'=>$doctor])->get()->getRowArray());
+        self::assertFalse($member->replaceRole($clinic, $doctor, $this->role, $this->actor, $review, $this->roleReview($this->role))['success']);
         $roster = new ProviderDirectoryService($this->db);
         self::assertNotNull($roster->findBookable($clinic, $doctor));
         self::assertNull($roster->findBookable($this->otherClinic, $doctor));

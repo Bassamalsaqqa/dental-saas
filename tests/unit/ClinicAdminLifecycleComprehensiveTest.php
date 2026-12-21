@@ -31,8 +31,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
     private array $restoreUsers = [];
     private ?int $restorePlan = null;
 
-    // Restore must own its transaction. Track only these synthetic IDs for cleanup.
-    private function startRestoreFixture(): void
+    // Administrator changes must own their transactions. Track only these synthetic IDs for cleanup.
+    private function startAdministratorFixture(): void
     {
         self::assertSame(1, $this->db->transDepth);
         self::assertTrue($this->db->transRollback());
@@ -65,6 +65,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         }
         if ($this->restoreUsers) {
             $this->db->table('control_plane_audits')->whereIn('actor_user_id', $this->restoreUsers)->delete();
+            $this->db->table('user_roles')->whereIn('user_id', $this->restoreUsers)->delete();
             $this->db->table('users')->whereIn('id', $this->restoreUsers)->delete();
         }
         if ($this->restorePlan) {
@@ -162,42 +163,14 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         ]);
     }
 
-    private function getOrCreateSuperAdmin(): array
+    private function createOperator(): array
     {
-        $superAdminRole = $this->roleModel->getBySlug('super_admin');
-        if (!$superAdminRole) {
-            $ok = $this->db->table('roles')->insert([
-                'name' => 'Super Administrator',
-                'slug' => 'super_admin',
-                'description' => 'Global control plane super administrator',
-                'created_at' => date('Y-m-d H:i:s'),
-            ]);
-            $this->assertTrue($ok, 'Fixture: super_admin role insert must succeed');
-            $roleId = (int) $this->db->insertID();
-            $superAdminRole = $this->roleModel->find($roleId);
-        }
-
-        $superAdminRoleId = (int) $superAdminRole['id'];
-
-        $existing = $this->db->table('user_roles')
-            ->select('users.*')
-            ->join('users', 'users.id = user_roles.user_id')
-            ->where('user_roles.role_id', $superAdminRoleId)
-            ->where('users.active', 1)
-            ->get()
-            ->getRowArray();
-
-        if ($existing) {
-            return $existing;
-        }
-
-        $user = $this->createUser('superadmin_fix', 1);
+        $role = $this->roleModel->getBySlug('super_admin');
+        self::assertSame(1, (int) ($role['is_active'] ?? 0));
+        $user = $this->createUser('operator');
         $this->db->table('user_roles')->insert([
-            'user_id' => $user['id'],
-            'role_id' => $superAdminRoleId,
-            'created_at' => date('Y-m-d H:i:s'),
+            'user_id' => $user['id'], 'role_id' => $role['id'], 'is_active' => 1, 'assigned_by' => $user['id'],
         ]);
-
         return $user;
     }
 
@@ -362,17 +335,20 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testCrossClinicAssignmentRejected(): void
     {
+        $this->startAdministratorFixture();
         $clinicA = $this->createClinic('Clinic Alpha');
         $clinicB = $this->createClinic('Clinic Beta');
         $userB = $this->createUser('user_beta', 1);
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         // User B is a member of Clinic B ONLY
         $this->addMembership($clinicB['id'], $userB['id'], $staffRoleId, 'active');
 
         // Attempt assigning User B to Clinic A
-        $result = $this->service->assignAdministrator($clinicA['id'], $userB['id'], actorUserId: (int) $actor['id']);
+        $result = $this->service->assignAdministrator($clinicA['id'], $userB['id'], actorUserId: (int) $actor['id'],
+            revision: $this->service->reviewAdministrator($clinicA['id'], $userB['id'])
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('cross_clinic_forbidden', $result['code']);
@@ -390,13 +366,14 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testCrossClinicReplacementRejected(): void
     {
+        $this->startAdministratorFixture();
         $clinicA = $this->createClinic('Clinic Alpha');
         $clinicB = $this->createClinic('Clinic Beta');
         $userA = $this->createUser('user_alpha', 1);
         $userB = $this->createUser('user_beta', 1);
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $this->addMembership($clinicA['id'], $userA['id'], $adminRoleId, 'active');
         $this->setDesignatedAdmin($clinicA['id'], $userA['id']);
@@ -408,7 +385,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinicA['id'],
             $userB['id'],
             actorUserId: (int) $actor['id'],
-            expectedCurrentAdminUserId: (int) $userA['id']
+            previousAdminAction: 'keep_role',
+            expectedCurrentAdminUserId: (int) $userA['id'],
+            revision: $this->service->reviewAdministrator($clinicA['id'], $userB['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -424,16 +403,19 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testAssignAdministratorExistingMember(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Assign Clinic');
         $user = $this->createUser('assign_candidate', 1);
         $staffRoleId = $this->getStaffRoleId();
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
         $actorUserId = (int) $actor['id'];
 
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'active');
 
-        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], $actorUserId, 'Promotion to admin');
+        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], $actorUserId, 'Promotion to admin',
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
+        );
 
         $this->assertTrue($result['success']);
 
@@ -468,6 +450,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorWithDemotionPreservesUnrelatedMembers(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Replace Demote Clinic');
         $user1 = $this->createUser('admin_current', 1);
         $user2 = $this->createUser('admin_replacement', 1);
@@ -482,7 +465,7 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
         $this->addMembership($clinic['id'], $user2['id'], $staffRoleId, 'active');
         $this->addMembership($clinic['id'], $user3['id'], $staffRoleId, 'active');
 
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
         $actorUserId = (int) $actor['id'];
 
         // Replace user 1 with user 2, expecting user 1 as current
@@ -492,7 +475,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             actorUserId: $actorUserId,
             previousAdminAction: 'demote_to_staff',
             reason: 'Leadership change',
-            expectedCurrentAdminUserId: $user1['id']
+            expectedCurrentAdminUserId: $user1['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
 
         $this->assertTrue($result['success']);
@@ -516,10 +500,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorWithoutDemotion(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Replace Keep Role Clinic');
         $user1 = $this->createUser('admin_keep', 1);
         $user2 = $this->createUser('admin_new', 1);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
@@ -533,7 +518,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             newUserId: $user2['id'],
             actorUserId: (int) $actor['id'],
             previousAdminAction: 'keep_role',
-            expectedCurrentAdminUserId: $user1['id']
+            expectedCurrentAdminUserId: $user1['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
 
         $this->assertTrue($result['success']);
@@ -548,10 +534,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorSameUserRejected(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Same User Clinic');
         $user = $this->createUser('same_user', 1);
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $this->addMembership($clinic['id'], $user['id'], $adminRoleId, 'active');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
@@ -560,7 +547,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinic['id'],
             $user['id'],
             actorUserId: (int) $actor['id'],
-            expectedCurrentAdminUserId: (int) $user['id']
+            previousAdminAction: 'keep_role',
+            expectedCurrentAdminUserId: (int) $user['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -572,10 +561,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testStaleReplacementConcurrencyRejected(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Stale Concurrency Clinic');
         $user1 = $this->createUser('admin_original', 1);
         $user2 = $this->createUser('admin_concurrent', 1);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
@@ -590,7 +580,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             clinicId: $clinic['id'],
             newUserId: $user2['id'],
             actorUserId: (int) $actor['id'],
-            expectedCurrentAdminUserId: $wrongExpectedAdminId
+            previousAdminAction: 'keep_role',
+            expectedCurrentAdminUserId: $wrongExpectedAdminId,
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -606,11 +598,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testGlobalAccountActivationDecoupledFromRestore(): void
     {
-        $this->startRestoreFixture();
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Decoupled Restore Clinic');
         $user = $this->createUser('disabled_user_restore', 0); // Globally disabled
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->createUser('restore_actor');
+        $actor = $this->createOperator();
 
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
@@ -620,7 +612,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinic['id'],
             $user['id'],
             actorUserId: (int) $actor['id'],
-            expectedDesignatedAdminUserId: (int) $user['id']
+            expectedDesignatedAdminUserId: (int) $user['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -636,18 +629,19 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorSucceedsWhenUserActive(): void
     {
-        $this->startRestoreFixture();
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Restore Active Clinic');
         $user = $this->createUser('active_user_restore', 1);
         $staffRoleId = $this->getStaffRoleId();
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->createUser('restore_actor');
+        $actor = $this->createOperator();
 
         $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
 
         $denied = $this->service->restoreAdministrator(
-            $clinic['id'], $user['id'], (int) $actor['id'], expectedDesignatedAdminUserId: (int) $user['id']
+            $clinic['id'], $user['id'], (int) $actor['id'], expectedDesignatedAdminUserId: (int) $user['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
         $this->assertSame('subscription_inactive', $denied['code']);
         $this->assertSame('inactive', $this->clinicUserModel->where('clinic_id', $clinic['id'])
@@ -663,7 +657,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinic['id'],
             $user['id'],
             actorUserId: (int) $actor['id'],
-            expectedDesignatedAdminUserId: (int) $user['id']
+            expectedDesignatedAdminUserId: (int) $user['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
 
         $this->assertTrue($result['success']);
@@ -682,11 +677,14 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testCannotAssignSuperAdmin(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Superadmin Guard Clinic');
-        $superAdmin = $this->getOrCreateSuperAdmin();
+        $superAdmin = $this->createOperator();
         $this->addMembership($clinic['id'], (int) $superAdmin['id'], $this->getStaffRoleId(), 'active');
 
-        $result = $this->service->assignAdministrator($clinic['id'], (int) $superAdmin['id'], actorUserId: (int) $superAdmin['id']);
+        $result = $this->service->assignAdministrator($clinic['id'], (int) $superAdmin['id'], actorUserId: (int) $superAdmin['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $superAdmin['id'])
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('superadmin_forbidden', $result['code']);
@@ -697,13 +695,16 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testCannotAssignDisabledUser(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Inactive User Assign Clinic');
         $user = $this->createUser('inactive_candidate', 0);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $this->addMembership($clinic['id'], $user['id'], $this->getStaffRoleId(), 'active');
 
-        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], actorUserId: (int) $actor['id']);
+        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], actorUserId: (int) $actor['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('user_inactive', $result['code']);
@@ -893,14 +894,17 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testAssignAdministratorRejectsInactiveMembershipWithZeroMutation(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Assign Inactive Reject Clinic');
         $user = $this->createUser('inactive_assignee', 1);
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $membershipId = $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'inactive');
 
-        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], (int) $actor['id']);
+        $result = $this->service->assignAdministrator($clinic['id'], $user['id'], (int) $actor['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('inactive_membership_forbidden', $result['code']);
@@ -922,12 +926,13 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorRejectsInactiveCandidateWithZeroMutation(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Replace Inactive Reject Clinic');
         $user1 = $this->createUser('current_admin', 1);
         $user2 = $this->createUser('inactive_replacement', 1);
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $m1Id = $this->addMembership($clinic['id'], $user1['id'], $adminRoleId, 'active');
         $this->setDesignatedAdmin($clinic['id'], $user1['id']);
@@ -937,7 +942,9 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             clinicId: $clinic['id'],
             newUserId: $user2['id'],
             actorUserId: (int) $actor['id'],
-            expectedCurrentAdminUserId: $user1['id']
+            previousAdminAction: 'keep_role',
+            expectedCurrentAdminUserId: $user1['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -961,19 +968,22 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testAssignAdministratorRejectsAlreadyAssignedClinicWithZeroMutation(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Already Assigned Clinic');
         $user1 = $this->createUser('existing_admin', 1);
         $user2 = $this->createUser('new_assignee', 1);
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         $m1Id = $this->addMembership($clinic['id'], $user1['id'], $adminRoleId, 'active');
         $this->setDesignatedAdmin($clinic['id'], $user1['id']);
         $m2Id = $this->addMembership($clinic['id'], $user2['id'], $staffRoleId, 'active');
 
         // Assigning to a clinic that already has an admin must return already_assigned
-        $result = $this->service->assignAdministrator($clinic['id'], $user2['id'], (int) $actor['id']);
+        $result = $this->service->assignAdministrator($clinic['id'], $user2['id'], (int) $actor['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('already_assigned', $result['code']);
@@ -994,11 +1004,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsWhenNoDesignatedAdminWithZeroMutation(): void
     {
-        $this->startRestoreFixture();
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('No Designated Admin Clinic');
         $user = $this->createUser('member_no_designation', 1);
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->createUser('restore_actor');
+        $actor = $this->createOperator();
 
         $mId = $this->addMembership($clinic['id'], $user['id'], $staffRoleId, 'active');
 
@@ -1006,7 +1016,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinic['id'],
             $user['id'],
             (int) $actor['id'],
-            expectedDesignatedAdminUserId: (int) $user['id']
+            expectedDesignatedAdminUserId: (int) $user['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -1028,13 +1039,13 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsTargetMismatchWithZeroMutation(): void
     {
-        $this->startRestoreFixture();
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Target Mismatch Clinic');
         $user1 = $this->createUser('designated_user_1', 1);
         $user2 = $this->createUser('arbitrary_user_2', 1);
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->createUser('restore_actor');
+        $actor = $this->createOperator();
 
         // User 1 is designated, degraded (inactive membership)
         $m1Id = $this->addMembership($clinic['id'], $user1['id'], $adminRoleId, 'inactive');
@@ -1048,7 +1059,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $clinic['id'],
             $user2['id'],
             (int) $actor['id'],
-            expectedDesignatedAdminUserId: (int) $user1['id']
+            expectedDesignatedAdminUserId: (int) $user1['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -1069,11 +1081,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testRestoreAdministratorRejectsStaleExpectedDesignatedAdminWithZeroMutation(): void
     {
-        $this->startRestoreFixture();
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Stale Restore Clinic');
         $user = $this->createUser('degraded_admin_user', 1);
         $adminRoleId = $this->getAdminRoleId();
-        $actor = $this->createUser('restore_actor');
+        $actor = $this->createOperator();
 
         $mId = $this->addMembership($clinic['id'], $user['id'], $adminRoleId, 'inactive');
         $this->setDesignatedAdmin($clinic['id'], $user['id']);
@@ -1084,7 +1096,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             clinicId: $clinic['id'],
             userId: $user['id'],
             actorUserId: (int) $actor['id'],
-            expectedDesignatedAdminUserId: $wrongExpectedId
+            expectedDesignatedAdminUserId: $wrongExpectedId,
+            revision: $this->service->reviewAdministrator($clinic['id'], $user['id'])
         );
 
         $this->assertFalse($result['success']);
@@ -1100,9 +1113,10 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorActionAllowlist(): void
     {
+        $this->startAdministratorFixture();
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
         // 1. Action: deactivate_membership
         $clinic = $this->createClinic('Deactivate Prev Admin Clinic');
@@ -1118,7 +1132,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             newUserId: $user2['id'],
             actorUserId: (int) $actor['id'],
             previousAdminAction: 'deactivate_membership',
-            expectedCurrentAdminUserId: (int) $user1['id']
+            expectedCurrentAdminUserId: (int) $user1['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $user2['id'])
         );
         $this->assertTrue($res['success']);
 
@@ -1139,7 +1154,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             newUserId: $uB['id'],
             actorUserId: (int) $actor['id'],
             previousAdminAction: 'keep_role',
-            expectedCurrentAdminUserId: (int) $uA['id']
+            expectedCurrentAdminUserId: (int) $uA['id'],
+            revision: $this->service->reviewAdministrator($clinic2['id'], $uB['id'])
         );
         $this->assertTrue($res2['success']);
 
@@ -1153,10 +1169,13 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testAssignAdministratorRejectsNonExistentUserWithZeroMutation(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Non Existent User Clinic');
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
-        $result = $this->service->assignAdministrator($clinic['id'], 999999, (int) $actor['id']);
+        $result = $this->service->assignAdministrator($clinic['id'], 999999, (int) $actor['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], 999999)
+        );
 
         $this->assertFalse($result['success']);
         $this->assertSame('user_not_found', $result['code']);
@@ -1170,10 +1189,14 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdministratorRejectsNonExistentClinicWithZeroMutation(): void
     {
+        $this->startAdministratorFixture();
         $user = $this->createUser('orphan_user', 1);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
 
-        $result = $this->service->replaceAdministrator(999999, $user['id'], (int) $actor['id'], expectedCurrentAdminUserId: 123);
+        $clinic = $this->createClinic('Original clinic');
+        $this->addMembership($clinic['id'], $user['id'], $this->getStaffRoleId());
+        $result = $this->service->replaceAdministrator(999999, $user['id'], (int) $actor['id'], 'keep_role',
+            expectedCurrentAdminUserId: 123, revision: $this->service->reviewAdministrator($clinic['id'], $user['id']));
 
         $this->assertFalse($result['success']);
         $this->assertSame('clinic_not_found', $result['code']);
@@ -1184,10 +1207,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdminDemoteToStaffPreservesInactiveMembershipStatus(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Demote Inactive Unit Clinic');
         $prevAdmin = $this->createUser('prev_inact_u', 1);
         $newAdmin = $this->createUser('new_act_u', 1);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
 
@@ -1207,7 +1231,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             (int) $actor['id'],
             'demote_to_staff',
             reason: 'Testing inactive status preservation during demotion',
-            expectedCurrentAdminUserId: $prevAdmin['id']
+            expectedCurrentAdminUserId: $prevAdmin['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $newAdmin['id'])
         );
 
         $this->assertTrue($result['success'], 'Replacement must succeed');
@@ -1233,7 +1258,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdminKeepRolePreservesStatusForInactiveAndActiveAdmins(): void
     {
-        $actor = $this->getOrCreateSuperAdmin();
+        $this->startAdministratorFixture();
+        $actor = $this->createOperator();
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
 
@@ -1256,7 +1282,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $new1['id'],
             (int) $actor['id'],
             'keep_role',
-            expectedCurrentAdminUserId: $prev1['id']
+            expectedCurrentAdminUserId: $prev1['id'],
+            revision: $this->service->reviewAdministrator($clinic1['id'], $new1['id'])
         );
         $this->assertTrue($res1['success']);
         $prev1M = $this->clinicUserModel->find($prev1MId);
@@ -1282,7 +1309,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $new2['id'],
             (int) $actor['id'],
             'keep_role',
-            expectedCurrentAdminUserId: $prev2['id']
+            expectedCurrentAdminUserId: $prev2['id'],
+            revision: $this->service->reviewAdministrator($clinic2['id'], $new2['id'])
         );
         $this->assertTrue($res2['success']);
         $prev2M = $this->clinicUserModel->find($prev2MId);
@@ -1295,10 +1323,11 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
      */
     public function testReplaceAdminDeactivateMembershipSetsInactive(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Deactivate Prev Clinic');
         $prevAdmin = $this->createUser('prev_deact', 1);
         $newAdmin = $this->createUser('new_deact', 1);
-        $actor = $this->getOrCreateSuperAdmin();
+        $actor = $this->createOperator();
         $adminRoleId = $this->getAdminRoleId();
         $staffRoleId = $this->getStaffRoleId();
 
@@ -1317,7 +1346,8 @@ final class ClinicAdminLifecycleComprehensiveTest extends CIUnitTestCase
             $newAdmin['id'],
             (int) $actor['id'],
             'deactivate_membership',
-            expectedCurrentAdminUserId: $prevAdmin['id']
+            expectedCurrentAdminUserId: $prevAdmin['id'],
+            revision: $this->service->reviewAdministrator($clinic['id'], $newAdmin['id'])
         );
 
         $this->assertTrue($result['success']);

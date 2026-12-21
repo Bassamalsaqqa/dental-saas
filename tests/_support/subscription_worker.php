@@ -39,10 +39,11 @@ $result = match ($operation) {
         $sub['updated_at'] ?? '__NULL__', expectedSubscriptionId: (int) $sub['id']),
     'dates' => $service->updateSubscriptionDates($clinic, null, '2035-01-01 00:00:00', $actor,
         $sub['start_at'], $sub['end_at'] ?? '__NULL__', $sub['updated_at'] ?? '__NULL__', expectedSubscriptionId: (int) $sub['id']),
-    'suspend' => $service->suspendClinic($clinic, $actor),
-    'reactivate' => $service->reactivateClinic($clinic, $actor),
-    'terminate' => $service->terminateClinic($clinic, $actor),
+    'suspend' => $service->suspendClinic($clinic, $actor, $sub['expected_clinic_review']),
+    'reactivate' => $service->reactivateClinic($clinic, $actor, $sub['expected_clinic_review']),
+    'terminate' => $service->terminateClinic($clinic, $actor, $sub['expected_clinic_review']),
     'cancel' => $service->cancelSubscription($clinic, $actor, expectedUpdatedAt: $sub['updated_at'] ?? '__NULL__', expectedSubscriptionId: (int) $sub['id']),
-    'start' => $service->startSubscription($clinic, $plan, 'monthly', $actor),
+    'start' => $service->startSubscription($clinic, $plan, 'monthly', $actor,
+        expectedReview: $sub['expected_subscription_review']),
 };
 echo json_encode($result, JSON_THROW_ON_ERROR);

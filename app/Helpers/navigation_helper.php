@@ -57,3 +57,12 @@ if (!function_exists('workflow_current_target')) {
         return null;
     }
 }
+
+/** Use the same permitted directory name in clinic navigation, the workspace and its title. */
+function provider_directory_label(callable $can): string
+{
+    if (!$can('inventory', 'view')) {
+        return 'Provider.filterProviders';
+    }
+    return $can('finance', 'view') ? 'Studio.partnerDirectory' : 'Provider.filterSuppliers';
+}

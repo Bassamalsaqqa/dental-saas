@@ -7,6 +7,7 @@ const {chromium} = require('playwright-core');
 function render(locale, mode) {
     return execFileSync('php', ['-r', String.raw`
         require 'app/Config/Permissions.php';
+        require 'app/Libraries/StudioContext.php';
         [,$locale,$mode] = $argv;
         foreach (['UserRole','Studio','UI'] as $file) $strings[$file] = require "app/Language/$locale/$file.php";
         function lang($key) { [$file,$line] = explode('.', $key, 2); return $GLOBALS['strings'][$file][$line] ?? $key; }
@@ -17,7 +18,7 @@ function render(locale, mode) {
         function workflow_back($route,$return) { return base_url($route); }
         function session($key) { return null; }
         function old($key,$default = null) { return $GLOBALS['old'][$key] ?? $default; }
-        function view($name,$data) {
+        function view($name,$data=[]) {
             extract($data);
             require "app/Views/$name.php";
         }
@@ -42,7 +43,7 @@ function render(locale, mode) {
             echo '<a id="open" href="/roles/create">Open</a><script defer src="/assets/js/studio-management.js"></script>';
             view('components/studio_native_create_dialog', [
                 'studioIcon'=>fn($name)=>'', 'createId'=>'role-create-dialog','createFormId'=>'roleForm',
-                'createRoleForm'=>true,'createTitle'=>lang('UserRole.createRole'),'createAction'=>base_url('roles/store'),
+                'tenantCreate'=>true,'createRoleForm'=>true,'createTitle'=>lang('UserRole.createRole'),'createAction'=>base_url('roles/store'),
                 'createSource'=>'studio_role_create','createReturn'=>'roles','createFields'=>'roles/partials/studio_form_fields',
                 'createData'=>$data,'createFullPage'=>base_url('roles/create'),'createSubmit'=>lang('UserRole.createRole')
             ]);
@@ -107,7 +108,11 @@ async function exercise(browser, locale) {
         assert.ok(await review.isDisabled());
         await fits();
         const allHeight = await height();
-        await page.fill('#name', 'Demo');
+        await page.fill('#name', 'Demo Role');
+        assert.equal(await page.inputValue('#slug'), 'demo_role', 'Suggest only during creation');
+        await page.fill('#slug', 'desk_2');
+        await page.fill('#name', 'مساعد الطبيب');
+        assert.equal(await page.inputValue('#slug'), 'desk_2', 'Arabic renaming preserves the chosen identifier');
         await category.selectOption('patients');
         assert.deepEqual(await groups(), ['patients']);
         const patientsHeight = await height();
@@ -148,17 +153,37 @@ async function exercise(browser, locale) {
             await page.keyboard.press('Escape');
             await page.click('[data-native-confirm-discard]');
             await page.click('#open');
+            await page.fill('#name', 'New role');
+            assert.equal(await page.inputValue('#slug'), 'new_role', 'Discard clears prior custom state');
             assert.deepEqual(await selected(), []);
             assert.equal(await category.inputValue(), '');
             assert.ok(await review.isDisabled());
         }
     }
     await page.goto('https://fixture.invalid/edit');
+    for (const name of ['اسم عربي', 'Front desk']) {
+        await page.fill('#name', name);
+        assert.equal(await page.inputValue('#slug'), 'fixture', 'Edits preserve the existing identifier');
+    }
     assert.deepEqual(await selected(), ['1','2']);
     await page.locator('.permission-checkbox:checked').first().uncheck();
     await page.locator('.permission-checkbox:checked').first().uncheck();
     assert.deepEqual(await selected(), []);
     assert.ok(await page.isVisible('[data-permission-retained]'));
+    // Browsers can restore native form state without firing change events.
+    await page.evaluate(() => {
+        document.querySelector('.permission-checkbox').checked = true;
+        window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+    });
+    assert.deepEqual(await selected(), ['1']);
+    assert.match(await count.textContent(), /^1 \/ /);
+    assert.ok(await page.isHidden('[data-permission-retained]'));
+    await review.click();
+    assert.deepEqual(await groups(), ['dashboard','patients']);
+    await page.locator('form').evaluate(form => form.reset());
+    assert.deepEqual(await selected(), ['1','2']);
+    assert.match(await count.textContent(), /^2 \/ /);
+    assert.ok(await category.isVisible());
     await page.goto('https://fixture.invalid/retry');
     assert.deepEqual(await selected(), ['2','3']);
     await review.click();

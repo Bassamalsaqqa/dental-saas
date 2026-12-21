@@ -16,7 +16,18 @@
     let confirmed = false;
     let submitter = null;
     let activeForm = form;
-    const trackedForms = [form, document.getElementById('appearance-catalog-form')].filter(Boolean);
+    // Only the Control Plane renders the catalog. Its session has no clinic marker.
+    const catalog = document.getElementById('appearance-catalog-form');
+    const trackedForms = [form, catalog].filter(Boolean);
+    let retired = false;
+    function retire(message) {
+        retired = true;
+        preview.disabled = true;
+        for (const editor of trackedForms) {
+            for (const control of editor.elements) if (control.type === 'submit') control.disabled = true;
+        }
+        status.textContent = message || config.labels.context || document.querySelector('[data-search-status]')?.dataset.denied || config.labels.invalid;
+    }
     const snapshot = form => JSON.stringify(Array.from(form.elements).filter(e => e.name && !['hidden','submit','button'].includes(e.type)).map(e => [e.name,e.type==='checkbox'||e.type==='radio'?e.checked:e.value]));
     const originals = new Map(trackedForms.map(f => [f,snapshot(f)]));
     let leaving = false;
@@ -31,7 +42,7 @@
     function invalidatePreview() {
         ++previewRevision;
         style.textContent = originalCss;
-        status.textContent = config.labels.unchanged;
+        if (!retired) status.textContent = config.labels.unchanged;
         contrastErrors.replaceChildren();
         contrastErrors.hidden = true;
         form.querySelectorAll('[data-theme-hex]').forEach(input => input.removeAttribute('aria-invalid'));
@@ -65,7 +76,8 @@
         const reason = form.elements.namedItem('reason'); if (reason) reason.value = '';
     });
     preview?.addEventListener('click', async () => {
-        if (busy) return;
+        if (busy || retired) return;
+        if (!catalog && !window.StudioHeaders?.['X-Studio-Context']) return retire();
         if (Array.from(form.querySelectorAll('[data-theme-hex]')).some(input => !input.reportValidity())) return;
         contrastErrors.replaceChildren(); contrastErrors.hidden = true;
         form.querySelectorAll('[data-theme-hex]').forEach(input=>input.removeAttribute('aria-invalid'));
@@ -75,9 +87,14 @@
         const data = new FormData(form);
         data.set('intent', 'preview');
         try {
-            const response = await fetch(form.action, {method:'POST',body:data,headers:{Accept:'application/json'},credentials:'same-origin'});
+            const response = await fetch(form.action, {
+                method:'POST', body:data, credentials:'same-origin', redirect:'error',
+                headers:{...window.StudioHeaders, 'X-Requested-With':'XMLHttpRequest', Accept:'application/json'}
+            });
             if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Session or request failed');
             const payload = await response.json();
+            if (payload?.error?.code === 'tenant_context_changed') return retire(payload.error.message);
+            if (payload?.error?.code === 'tenant_context_missing') return retire();
             if (payload.csrf) {
                 const csrf = form.elements.namedItem(payload.csrf.name);
                 if (csrf) csrf.value = payload.csrf.hash;
@@ -103,9 +120,10 @@
         } catch (_) {
             if (revision === previewRevision) status.textContent = config.labels.invalid;
         }
-        finally { busy = false; preview.disabled = false; }
+        finally { busy = false; preview.disabled = retired; }
     });
     function reviewSubmit(event) {
+        if (retired) return event.preventDefault();
         if (confirmed) return;
         event.preventDefault();
         if (busy) return;
@@ -119,11 +137,11 @@
         confirm.showModal();
     }
     form.addEventListener('submit', reviewSubmit);
-    document.getElementById('appearance-catalog-form')?.addEventListener('submit', reviewSubmit);
+    catalog?.addEventListener('submit', reviewSubmit);
     confirm.addEventListener('close', () => { confirmed = false; submitter?.focus(); });
     document.getElementById('theme-confirm-cancel').addEventListener('click', () => confirm.close());
     document.getElementById('theme-confirm-go').addEventListener('click', () => {
-        if (!submitter) return;
+        if (retired || !submitter) return;
         const old = form.querySelector('[name=revert_version]');
         if (old) old.remove();
         if (submitter.dataset.revertVersion) {

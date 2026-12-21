@@ -37,14 +37,14 @@ $reviewDoctorDraft = $needsDoctor && ($reviewModalDraft ?? (isset($treatmentDraf
 <?php if (!$needsDoctor): ?>
 <?= view('components/clinical_alerts', ['alertPatientId' => $patientId, 'alertPicker' => !$fixedPatient]) ?>
 <?php endif ?>
-<?php if (!$editing && isset($treatmentDraft['procedure_intent'])):
-    $procedureIntent = $treatmentDraft['procedure_intent'];
+<?php if (!$editing):
+    $procedureIntent = $input('procedure_intent', 'planned');
     include __DIR__ . '/procedure_intent.php';
 endif ?>
 <section class="form-section">
     <header class="clinical-details-heading">
         <h2><?= esc($tr('treatment_details')) ?></h2>
-        <span class="visit-action-group" role="group" aria-labelledby="treatment-browse" data-treatment-shortcuts hidden>
+        <span role="group" aria-labelledby="treatment-browse" data-treatment-shortcuts hidden>
             <span id="treatment-browse"><?= esc($tr('browse_procedures')) ?></span>
         </span>
     </header>

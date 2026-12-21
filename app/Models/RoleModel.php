@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
+use App\Libraries\RoleLabels;
 use CodeIgniter\Model;
 
 class RoleModel extends Model
@@ -31,8 +34,8 @@ class RoleModel extends Model
 
     // Validation
     protected $validationRules = [
-        'name' => 'required|max_length[100]|is_unique[roles.name,id,{id}]',
-        'slug' => 'required|max_length[100]|is_unique[roles.slug,id,{id}]',
+        'name' => 'required|max_length[100]',
+        'slug' => 'required|max_length[100]',
         'description' => 'permit_empty',
         'is_active' => 'permit_empty|in_list[0,1]',
         'is_system' => 'permit_empty|in_list[0,1]',
@@ -44,13 +47,11 @@ class RoleModel extends Model
     protected $validationMessages = [
         'name' => [
             'required' => 'Role name is required',
-            'max_length' => 'Role name cannot exceed 100 characters',
-            'is_unique' => 'Role name already exists'
+            'max_length' => 'Role name cannot exceed 100 characters'
         ],
         'slug' => [
             'required' => 'Role slug is required',
-            'max_length' => 'Role slug cannot exceed 100 characters',
-            'is_unique' => 'Role slug already exists'
+            'max_length' => 'Role slug cannot exceed 100 characters'
         ],
         'created_by' => [
             'required' => 'Creator is required',
@@ -147,6 +148,63 @@ class RoleModel extends Model
         }));
     }
 
+    /** Include inactive names for existing memberships, without offering inactive choices. */
+    public function staffRoleDirectory(int $clinic): array
+    {
+        if ($clinic <= 0) return ['roles' => [], 'names' => []];
+        $rows = $this->applyClinicScope($this->builder(), $clinic)
+            ->orderBy('name')->get()->getResultArray();
+        $rows = array_filter($rows, static fn($role) => $role['slug'] !== 'super_admin');
+        $labels = new RoleLabels($rows, true);
+        $names = $roles = [];
+        foreach ($rows as $role) {
+            $names[$role['id']] = $labels->name($role);
+            if ((int) $role['is_active'] === 1) $roles[] = $role;
+        }
+        return compact('roles', 'names');
+    }
+
+    /** Resolve collisions outside the search result or page in one scoped lookup. */
+    public function pageLabels(array $rows, ?int $clinic): RoleLabels
+    {
+        if (!$rows || ($clinic !== null && $clinic <= 0)) return new RoleLabels($rows);
+        $query = $this->applyClinicScope($this->builder(), $clinic);
+        if ($clinic !== null) $query->where('slug !=', 'super_admin');
+        $matches = $query->select('id, name, clinic_id')
+            ->whereIn('name', array_unique(array_column($rows, 'name')))->get()->getResultArray();
+        return new RoleLabels(array_column($rows, null, 'id') + array_column($matches, null, 'id'));
+    }
+
+    /** Platform account detail. Fetch role labels and choices in one read across the active clinics. */
+    public function platformMembershipRoles(array $clinics, array $current): array
+    {
+        if (!$clinics) return ['roles' => [], 'choices' => [], 'assignable' => [], 'labels' => new RoleLabels([])];
+        $rows = $this->builder()
+            ->groupStart()->where('clinic_id', null)->orWhereIn('clinic_id', $clinics)->groupEnd()
+            ->orderBy('name')->orderBy('id')->get()->getResultArray();
+        $choices = $assignable = [];
+        $current = array_fill_keys(array_intersect($current, $clinics), true);
+        $labels = new RoleLabels($rows);
+        $addLabels = new RoleLabels(array_filter($rows, static fn($role) => !isset($current[$role['clinic_id']])));
+        foreach ($rows as $role) {
+            if (!(int) $role['is_active'] || $role['slug'] === 'super_admin') continue;
+            $id = (int) $role['id'];
+            $scope = $role['clinic_id'] === null ? null : (int) $role['clinic_id'];
+            if ($scope === null || !isset($current[$scope])) {
+                // Send common choices once, even when there are hundreds of clinics.
+                $assignable[] = ['id' => $id, 'name' => $addLabels->name($role), 'clinic' => $scope];
+            }
+            if ($scope === null) {
+                foreach ($current as $clinic => $_) {
+                    $choices[$clinic][] = ['id' => $id, 'name' => $labels->name($role, $clinic)];
+                }
+            } elseif (isset($current[$scope])) {
+                $choices[$scope][] = ['id' => $id, 'name' => $labels->name($role)];
+            }
+        }
+        return ['roles' => array_column($rows, null, 'id'), 'choices' => $choices, 'assignable' => $assignable, 'labels' => $labels];
+    }
+
     /**
      * Find a single assignable role by ID for a clinic scope.
      */
@@ -177,24 +235,64 @@ class RoleModel extends Model
         return $role;
     }
 
-    /**
-     * Check if a slug already exists within the same clinic scope
-     */
-    public function slugExists($slug, $clinicId, $ignoreId = null)
+    /** Two clinics can use the same role. Reserve protected platform identities in both. */
+    public function identityErrors(array $data, ?int $clinicId, ?int $ignoreId): array
     {
-        $builder = $this->builder()->where('slug', $slug);
-
-        if ($clinicId === null) {
-            $builder->where('clinic_id', null);
-        } else {
-            $builder->where('clinic_id', $clinicId);
+        // Read protection and retained values from the role in the authorized scope.
+        $owner = $ignoreId && (isset($data['name']) || isset($data['slug']))
+            ? $this->db->table('roles')->select('name,slug,is_system')
+                ->where('clinic_id', $clinicId)->where('id', $ignoreId)->get()->getRowArray()
+            : null;
+        $protected = $clinicId === null && (int) ($owner['is_system'] ?? 0) === 1;
+        $errors = [];
+        foreach (['name' => 'roleNameTaken', 'slug' => 'roleIdentifierTaken'] as $field => $message) {
+            if (!isset($data[$field])) continue;
+            if ($field === 'slug' && strtolower(trim($data[$field])) === 'super_admin') {
+                $errors[$field] = $message;
+                continue;
+            }
+            // A legacy collision must not prevent unrelated edits to either role.
+            if ($owner && $owner[$field] === $data[$field]) continue;
+            $check = $this->db->table('roles')->where($field, $data[$field]);
+            // Global slug locks require exact spelling. A collation alias of the owner is taken.
+            if ($ignoreId && ($clinicId !== null || $field !== 'slug')) $check->where('id !=', $ignoreId);
+            if ($clinicId === null) {
+                if (!$protected) $check->where('clinic_id', null);
+            } else {
+                $check->groupStart()->where('clinic_id', $clinicId)
+                    ->orGroupStart()->where('clinic_id', null)
+                        ->groupStart()->where('is_system', 1)->orWhere('slug', 'super_admin')->groupEnd()
+                    ->groupEnd()->groupEnd();
+            }
+            if ($check->countAllResults() > 0) {
+                $errors[$field] = $message;
+            }
         }
+        return $errors;
+    }
 
-        if ($ignoreId) {
-            $builder->where('id !=', $ignoreId);
-        }
+    /** Map each recorded permission ID to its decision. Explicit denials also protect the edit. */
+    public function decisions(int $roleId, bool $lock = false): array
+    {
+        $suffix = $lock && $this->db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
+        $rows = $this->db->query(
+            'SELECT permission_id, granted FROM role_permissions WHERE role_id = ? ORDER BY permission_id'.$suffix,
+            [$roleId]
+        )->getResultArray();
+        return array_map('intval', array_column($rows, 'granted', 'permission_id'));
+    }
 
-        return $builder->countAllResults() > 0;
+    public static function revision(array $role, array $decisions): string
+    {
+        return RecordRevision::of('role', array_intersect_key($role, array_flip([
+            'id', 'clinic_id', 'name', 'slug', 'description', 'is_medical', 'is_doctor',
+            'is_active', 'is_system', 'created_by', 'created_at', 'updated_at',
+        ])), array_map('intval', $decisions));
+    }
+
+    private function verifyGrants(array $locked, string $revision): void
+    {
+        RecordRevision::check($revision, self::revision($locked, $this->decisions((int) $locked['id'], true)));
     }
 
     /**
@@ -228,17 +326,19 @@ class RoleModel extends Model
             return null;
         }
 
-        $db = $this->db;
-        $permissions = $db->table('role_permissions rp')
-                         ->select('p.*, rp.granted')
-                         ->join('permissions p', 'p.id = rp.permission_id')
-                         ->where('rp.role_id', $roleId)
-                         ->where('rp.granted', 1)
-                         ->get()
-                         ->getResultArray();
-
-        $role['permissions'] = $permissions;
+        $role['permissions'] = $this->grantedPermissions($roleId);
         return $role;
+    }
+
+    /** Read the saved grants after the caller has scoped the role. */
+    public function grantedPermissions(int $roleId): array
+    {
+        return $this->db->table('role_permissions rp')
+            ->select('p.*, rp.granted')
+            ->join('permissions p', 'p.id = rp.permission_id')
+            ->where('rp.role_id', $roleId)->where('rp.granted', 1)
+            ->orderBy('p.module')->orderBy('p.sort_order')->orderBy('p.id')
+            ->get()->getResultArray();
     }
 
     /** Scope role inspection before loading permission assignments. */
@@ -387,6 +487,10 @@ class RoleModel extends Model
                 return count(array_diff($ids, $this->assignedPermissionIds($existing['id'])));
             }
 
+            // A unique composite index permits NULL clinic IDs. Check names under the global write lock.
+            if ($this->identityErrors(['name'=>$role['name']], null, null)) {
+                throw new \RuntimeException('Global role name already exists under another identifier.');
+            }
             $roleId = $this->insertGlobalRole($role);
             if (!$roleId) {
                 throw new \RuntimeException("Could not create role {$role['slug']}.");
@@ -474,35 +578,28 @@ class RoleModel extends Model
                  ->delete();
     }
 
-    /**
-     * Assign multiple permissions to role
-     */
+    /** Replace grants, retaining unselected denials. Return the grant count or true for an empty set. */
     public function assignPermissions($roleId, $permissions)
     {
-        $db = $this->db;
-        
-        // Remove all existing permissions
-        $db->table('role_permissions')
-           ->where('role_id', $roleId)
-           ->delete();
-
-        // Insert new permissions
-        if (!empty($permissions)) {
-            $data = [];
-            foreach ($permissions as $permissionId) {
-                $data[] = [
-                    'role_id' => $roleId,
-                    'permission_id' => $permissionId,
-                    'granted' => 1
-                ];
-            }
-            
-            if (!empty($data)) {
-                return $db->table('role_permissions')->insertBatch($data);
-            }
+        $wanted = array_fill_keys(array_map('intval', $permissions), 1);
+        $current = $this->decisions((int) $roleId, true);
+        $remove = [];
+        $grant = [];
+        $rows = [];
+        foreach ($current as $id => $decision) {
+            if ($decision === 1 && !isset($wanted[$id])) $remove[] = $id;
+            if ($decision !== 1 && isset($wanted[$id])) $grant[] = $id;
         }
-        
-        return true;
+        foreach (array_diff_key($wanted, $current) as $id => $decision) {
+            $rows[] = ['role_id' => $roleId, 'permission_id' => $id, 'granted' => $decision];
+        }
+
+        if ($remove && !$this->db->table('role_permissions')->where('role_id', $roleId)
+            ->whereIn('permission_id', $remove)->delete()) return false;
+        if ($grant && !$this->db->table('role_permissions')->where('role_id', $roleId)
+            ->whereIn('permission_id', $grant)->update(['granted' => 1])) return false;
+        if ($rows && $this->db->table('role_permissions')->insertBatch($rows) !== count($rows)) return false;
+        return $wanted ? count($wanted) : true;
     }
 
     /**
@@ -569,6 +666,92 @@ class RoleModel extends Model
             ->where('ur.is_active', 1)->get()->getResultArray();
     }
 
+    /** Only count assignments and grants for this authorized page. */
+    public function directory(?int $clinic, bool $platform, array $filters = [], int $page = 1): array
+    {
+        if ($platform ? $clinic !== null : $clinic <= 0) {
+            return ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1];
+        }
+        $query = $this->db->table('roles');
+        if ($platform) {
+            $query->where('clinic_id', null);
+        } else {
+            $query->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinic)->groupEnd()
+                ->where('slug !=', 'super_admin');
+        }
+        $search = trim($filters['search'] ?? '');
+        if ($search !== '') {
+            // The builder binds the value and supplies ESCAPE. Treat the typed query as literal text.
+            $escape = $this->db->likeEscapeChar;
+            $search = strtr($search, [$escape => $escape . $escape, '%' => $escape . '%', '_' => $escape . '_']);
+            $query->groupStart()->like('name', $search)->orLike('slug', $search)
+                ->orLike('description', $search)->groupEnd();
+        }
+        if (in_array($filters['status'] ?? '', ['active', 'inactive'], true)) {
+            $query->where('is_active', $filters['status'] === 'active' ? 1 : 0);
+        }
+        $size = 100;
+        $total = $query->countAllResults(false);
+        $pages = max(1, (int) ceil($total / $size));
+        $page = min($pages, max(1, $page));
+        $roles = $total ? $query->orderBy('name')->orderBy('id')->get($size, ($page - 1) * $size)->getResultArray() : [];
+        $rows = $roles ? $this->directoryCounts($roles, $clinic, $platform) : [];
+        return compact('rows', 'total', 'page', 'pages');
+    }
+
+    private function directoryCounts(array $roles, ?int $clinic, bool $platform): array
+    {
+        $ids = array_column($roles, 'id');
+        try {
+            $members = $platform
+                ? $this->db->table('user_roles')->where('is_active', 1)
+                : $this->db->table('clinic_users')->where('clinic_id', $clinic)->where('status', 'active');
+            $assigned = $members->select('role_id, COUNT(*) AS n', false)->whereIn('role_id', $ids)
+                ->groupBy('role_id')->get()->getResultArray();
+            $grants = $this->db->table('role_permissions rp')->join('permissions p', 'p.id = rp.permission_id', 'left')
+                ->select('rp.role_id, rp.permission_id, rp.granted, p.id AS permission_exists')->whereIn('rp.role_id', $ids)
+                ->get()->getResultArray();
+            $users = array_column($assigned, 'n', 'role_id');
+            $permissions = $visible = [];
+            foreach ($grants as $grant) {
+                $id = (int) $grant['role_id'];
+                $permissions[$id][$grant['permission_id']] = (int) $grant['granted'];
+                if ((int) $grant['granted'] === 1 && $grant['permission_exists'] !== null) {
+                    $visible[$id] = ($visible[$id] ?? 0) + 1;
+                }
+            }
+        } catch (\Throwable $error) {
+            // Missing counts cannot be presented as an unused role with no access.
+            log_message('error', 'ROLE_DIRECTORY_COUNTS_UNAVAILABLE');
+            return $roles;
+        }
+        // The visible count is active and local. Deletion also requires no historical references.
+        $eligible = [];
+        foreach ($roles as $offset => $role) {
+            $id = (int) $role['id'];
+            $roles[$offset]['user_count'] = (int) ($users[$id] ?? 0);
+            $roles[$offset]['permission_count'] = $visible[$id] ?? 0;
+            $roles[$offset]['revision'] = self::revision($role, $permissions[$id] ?? []);
+            $owner = $platform ? $role['clinic_id'] === null : (int) $role['clinic_id'] === $clinic;
+            if ($owner && empty($role['is_system']) && $role['slug'] !== 'super_admin' && empty($users[$id])) {
+                $eligible[$id] = true;
+            }
+        }
+        try {
+            foreach (['clinic_users', 'user_roles'] as $table) {
+                if (!$eligible) break;
+                $references = $this->db->table($table)->select('role_id')->distinct()
+                    ->whereIn('role_id', array_keys($eligible))->get()->getResultArray();
+                foreach ($references as $reference) unset($eligible[$reference['role_id']]);
+            }
+        } catch (\Throwable) {
+            $eligible = [];
+            log_message('error', 'ROLE_DIRECTORY_REFERENCES_UNAVAILABLE');
+        }
+        foreach ($roles as $offset => $role) $roles[$offset]['can_delete'] = isset($eligible[$role['id']]);
+        return $roles;
+    }
+
     public function getUserCount($roleId, $clinicId = null)
     {
         if ($clinicId !== null) {
@@ -599,7 +782,7 @@ class RoleModel extends Model
     }
 
     /** Refuse every membership or legacy assignment reference, including inactive history. */
-    public function deleteRole($id)
+    public function deleteRole($id, string $revision)
     {
         if ($this->db->transDepth !== 0) {
             return false;
@@ -618,6 +801,7 @@ class RoleModel extends Model
                 $this->db->transRollback();
                 return false;
             }
+            $this->verifyGrants($locked, $revision);
             // Locking reads see the latest committed references after the role lock is acquired.
             $suffix = $this->db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
             foreach (['clinic_users', 'user_roles'] as $table) {
@@ -637,95 +821,76 @@ class RoleModel extends Model
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
             }
+            if ($e instanceof RecordChanged) throw $e;
             return false;
         }
     }
 
-    /**
-     * Create role with permissions
-     */
+    /** Serialize local names on the clinic row. Global names use the existing platform lock. */
+    private function withRoleWrite(?int $clinicId, string $targetSlug, callable $write)
+    {
+        if ($clinicId === null) return $this->withGlobalRole($targetSlug, $write);
+        $db = $this->db;
+        if ($clinicId < 1 || $db->DBDriver !== 'MySQLi' || $db->transDepth !== 0 || !$db->transBegin()) {
+            return false;
+        }
+        try {
+            $clinic = $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
+            $result = $clinic ? $write(null) : false;
+            if (!$result || !$db->transStatus() || !$db->transCommit()) {
+                if ($db->transDepth > 0) $db->transRollback();
+                return false;
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            if ($db->transDepth > 0) $db->transRollback();
+            throw $e;
+        }
+    }
+
+    private function canWriteIdentity(array $data, ?int $clinic, ?array $current): bool
+    {
+        $changed = array_diff_assoc(array_intersect_key($data, ['name'=>true, 'slug'=>true]), $current ?? []);
+        if (!$changed) return true;
+
+        // A platform rename exclusively locks its role before checking clinic identities.
+        // Keep that role stable through a local create or rename, before the first snapshot read.
+        if ($clinic !== null && !$this->db->query(
+            "SELECT id FROM roles WHERE clinic_id IS NULL AND (is_system = 1 OR slug = 'super_admin') LOCK IN SHARE MODE"
+        )) return false;
+        return !$this->identityErrors($changed, $clinic, $current['id'] ?? null);
+    }
+
     public function createWithPermissions($roleData, $permissions = [])
     {
-        if ($roleData['clinic_id'] === null) {
-            return $this->withGlobalRole($roleData['slug'], function ($existing) use ($roleData, $permissions) {
-                if ($existing) {
-                    return false;
-                }
-                $id = $this->insertGlobalRole($roleData);
-                if (!$id || ($permissions && !$this->assignPermissions($id, $permissions))) {
-                    return false;
-                }
-                return $id;
-            });
-        }
-
-        $this->db->transStart();
-
-        // Create role
-        $roleId = $this->insert($roleData);
-
-        if ($roleId && !empty($permissions)) {
-            // Assign permissions
-            $this->assignPermissions($roleId, $permissions);
-        }
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus() ? $roleId : false;
+        $clinic = $roleData['clinic_id'];
+        return $this->withRoleWrite($clinic, $roleData['slug'], function ($target) use ($clinic, $roleData, $permissions) {
+            if ($target || !$this->canWriteIdentity($roleData, $clinic, null)) return false;
+            $id = $clinic === null ? $this->insertGlobalRole($roleData) : $this->insert($roleData);
+            if (!$id || ($permissions && !$this->assignPermissions($id, $permissions))) return false;
+            return $id;
+        });
     }
 
-    /**
-     * Update role with permissions
-     */
-    public function updateWithPermissions($id, $roleData, $permissions, array $expected)
+    public function updateWithPermissions($id, $roleData, $permissions, array $expected, string $revision)
     {
-        if ($expected['clinic_id'] === null) {
-            return $this->withGlobalRole($roleData['slug'], function ($target) use ($id, $roleData, $permissions, $expected) {
-                $current = $this->lockedGlobalRole($expected['slug']);
-                if (!$current || (int) $current['id'] !== (int) $id || $current['slug'] === 'super_admin'
-                    || ($target && (int) $target['id'] !== (int) $id)) {
-                    return false;
-                }
-                try {
-                    $this->skipValidation(true);
-                    return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));
-                } finally {
-                    $this->skipValidation(false);
-                }
-            });
-        }
-
-        $role = $this->find($id);
-        
-        if (!$role || $role['clinic_id'] !== $expected['clinic_id']) {
-            return false;
-        }
-
-        // Cannot update Super Admin role
-        if ($role['slug'] === 'super_admin') {
-            return false;
-        }
-
-        $this->db->transStart();
-
-        // Update role (disable validation for updates)
-        $this->skipValidation(true);
-        $this->update($id, $roleData);
-        $this->skipValidation(false);
-
-        // Update permissions
-        if (!empty($permissions)) {
-            $this->assignPermissions($id, $permissions);
-        }
-
-        $this->db->transComplete();
-
-        return $this->db->transStatus();
+        $clinic = $expected['clinic_id'];
+        $slug = $roleData['slug'] ?? $expected['slug'];
+        return $this->withRoleWrite($clinic, $slug, function ($target) use ($id, $roleData, $permissions, $expected, $clinic, $revision) {
+            $current = $clinic === null
+                ? $this->lockedGlobalRole($expected['slug'])
+                : $this->db->query('SELECT * FROM roles WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinic, $id])->getRowArray();
+            if (!$current || (int) $current['id'] !== (int) $id || $current['slug'] === 'super_admin'
+                || ($target && (int) $target['id'] !== (int) $id)) {
+                return false;
+            }
+            $this->verifyGrants($current, $revision);
+            if (!$this->canWriteIdentity($roleData, $clinic, $current)) return false;
+            // Edit forms keep the current grants when no boxes are selected.
+            return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));
+        });
     }
 
-    /**
-     * Return all role-permission assignments for debug/inspection.
-     */
     public function getAllRolePermissions(): array
     {
         $db = $this->db;

@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const {execFileSync} = require('node:child_process');
 const configs = JSON.parse(execFileSync('php',[__dirname+'/recovery.php']));
+const shared=fs.readFileSync(__dirname+'/../../../public/assets/js/studio.js','utf8');
+const access=shared.slice(shared.indexOf('window.StudioAccessMessage ='),shared.indexOf('window.StudioCommand ='));
 const scripts = ['studio-loading','studio-money'].map(name =>
     fs.readFileSync(__dirname+'/../../../public/assets/js/'+name+'.js','utf8'));
 const flush = () => new Promise(resolve=>setImmediate(resolve));
@@ -22,7 +24,7 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
             this.events={};
             this.style={};
             this.value='';
-            this.classList={toggle(){}};
+            this.classList={toggle(){},remove(){}};
         }
         set textContent(value){this.text=String(value);}
         get textContent(){return this.text??this.children.map(n=>n.textContent).join('');}
@@ -40,6 +42,7 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
                 else{n.parent=this;this.children.push(n);}
             }
         }
+        contains(node){return node===this||this.children.some(child=>child.contains(node));}
         get isConnected(){return this.parent?this.parent.isConnected:!!this.root;}
         replaceChildren(...items){for(const child of this.children)child.parent=null;this.children=[];this.append(...items);}
         remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;this.root=false;}
@@ -50,6 +53,8 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
         fire(k,event={}){for(const fn of this.events[k]||[])fn({currentTarget:this,preventDefault(){},...event});}
         focus(){if(!this.disabled&&!this.hidden)document.activeElement=this;}
         click(){if(!this.disabled)this.fire('click');}
+        matches(){return false;}
+        getClientRects(){return [1];}
         showModal(){this.open=true;document.activeElement=this;}
         close(){
             if(!this.open)return;
@@ -65,7 +70,7 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
         '#money-workspace-config','#money-rows','#money-record-drawer','#money-confirm','#money-search','#money-length',
         'table','.money-ledger-panel>.money-feedback','.money-retry','[data-money-next]','[data-money-prev]',
         '[data-money-range]','[data-money-page]','meta[name=csrf-name]','meta[name=csrf-header]','meta[name=csrf-token]',
-        '[data-money-confirm-go]','.money-record-facts','.money-record-actions','.money-record-body',
+        '[data-money-confirm-go]','[data-money-confirm-message]','[data-money-confirm-error]','.money-record-facts','.money-record-actions','.money-record-body',
         '#money-record-title','[data-money-record-kind]','[data-money-record-identity]','[data-money-record-description]',
         '[data-money-record-warning]','.money-workspace',
         ...(partners||ledger?['.money-stats-feedback','.money-stats-retry']:[]),
@@ -82,11 +87,11 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
         return nodes.get(k);
     }
     const stats=(ledger?['money_received_formatted','money_paid_formatted','recorded_funds_formatted',
-        'patients_owe_formatted','clinic_owes_formatted']:partners?['total_combined',...(inventory?['active_suppliers']:[]),
+        'patients_owe_formatted','clinic_owes_formatted']:partners?[...(inventory?['total_combined','active_suppliers']:[]),
         ...(finance?['total_providers','outstanding_label']:[])]:[]).map(moneyStat=>{
         const node=new Element('dd');node.dataset.moneyStat=moneyStat;return node;
     });
-    const filters=(partners?['',...(inventory?['supplier']:[]),...(finance?['clinical_provider']:[])]:[]).map(moneyType=>{
+    const filters=(partners&&inventory&&finance?['','supplier','clinical_provider']:[]).map(moneyType=>{
         const node=new Element('button');node.dataset.moneyType=moneyType;return node;
     });
     const stat=stats[0],body=get('#money-rows'),table=get('table'),search=get('#money-search');
@@ -98,6 +103,7 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
     get('meta[name=csrf-header]').content='X-CSRF-TOKEN';
     const hidden=Object.assign(new Element('input'),{name:'csrf_test_name',value:token.content});
     config.permissions.view=finance;
+    config.permissions.delete=ledger;
     config.permissions.export=ledger||mode==='payables';
     table.tHead={rows:[{cells:Array(partners?6:7)}]};
     body.append(new Element('tr'));
@@ -130,7 +136,9 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
         },getSelection:()=>'',
         setTimeout(fn,ms){timers.set(++id,{fn,at:now+ms});return id;},clearTimeout:key=>timers.delete(key),
         // Deliberately ignore abort, including after the request deadline.
-        fetch(url,options){return new Promise((resolve,reject)=>calls.push({url,...options,reject,
+        fetch(url,options){
+            assert.equal(options.headers['X-Studio-Context'],'clinic-a');
+            return new Promise((resolve,reject)=>calls.push({url,...options,reject,
             send:(data,status=200)=>resolve({status,ok:status<400,json:async()=>data})}));},
     });
     async function tick(ms){
@@ -142,8 +150,11 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
         }
         now=end;
     }
+    context.window.StudioHeaders={'X-Studio-Context':'clinic-a'};
+    context.window.StudioCommand={review(){context.reloaded=true;}};
+    vm.runInContext(access,context);
     for(const source of scripts)vm.runInContext(source,context);
-    return {stats,filters,hidden,calls,tick,get,body,table,search,retry,totals,next,feedback,summary,token,stat,document,exports,L:config.labels};
+    return {context,Element,stats,filters,hidden,calls,tick,get,body,table,search,retry,totals,next,feedback,summary,token,stat,document,exports,L:config.labels};
 }
 
 async function recovery(locale){
@@ -236,15 +247,81 @@ async function races(){
     assert.equal(feedback.textContent,L.recordsTimeout+' '+L.retainedResults);
     assert.equal(summary.textContent,'');
     retry.click();calls[5].send({},403);await flush();
-    assert.equal(feedback.textContent,L.denied);
+    assert.equal(get('.money-workspace').children[0].textContent,L.denied);
     assert.equal(body.children.length,0);
+    assert.equal(stat.textContent,'—');
     get('#money-supplier-form').fire('submit');
-    calls[6].send({success:true});await flush();
-    calls[7].send({success:false,total_combined:0});calls[8].send({},500);await flush();
-    assert.equal(summary.textContent,L.statsFailed);
-    assert.equal(feedback.textContent,L.failed);
-    totals.click();calls[9].send({},401);await flush();
-    assert.equal(summary.textContent,L.denied);
+    assert.equal(calls.length,6);
+    const fresh=fixture('en');
+    fresh.calls[1].send({success:false,total_combined:0});fresh.calls[0].send({},500);await flush();
+    assert.equal(fresh.summary.textContent,L.statsFailed);
+    assert.equal(fresh.feedback.textContent,L.failed);
+    fresh.totals.click();fresh.calls[2].send({},401);await flush();
+    assert.equal(fresh.get('.money-workspace').children[0].textContent,L.denied);
+}
+async function changedContext(locale){
+    const saved={id:1,transaction_id:'A',transaction_type:'expense',amount:1};
+    for(const [index,status,code] of [[0,403,'tenant_context_changed'],[1,422,'tenant_context_missing']]){
+        const {calls,get,search,body,context,token,stats,exports,document,tick}=fixture(locale,'ledger');
+        const access=configs[locale].ledger.access;
+        get('.money-workspace').append(get('#money-record-drawer'));
+        assert.equal(/[ء-ي]/.test(access.context),locale==='ar');
+        calls[0].send({recordsFiltered:1,data:[saved]});await flush();
+        search.value='filter';search.fire('input');await tick(300);
+        body.fire('click',{button:0,target:{closest:()=>body.children[0]}});
+        assert.ok(get('#money-record-drawer').open);
+        calls[index===0?2:1].send({error:{code}},status);await flush();
+        const [notice,reload]=get('.money-workspace').children;
+        assert.equal(notice.textContent,access.context);
+        assert.equal(document.activeElement,reload);
+        assert.equal(get('#money-record-drawer').open,false);
+        assert.equal(search.value,'filter');
+        calls[index===0?1:2].send({recordsFiltered:1,data:[saved],money_received_formatted:99,csrf_token:'late'});
+        await flush();
+        assert.ok(stats.every(node=>node.textContent==='—'));
+        assert.equal(token.content,'initial');
+        assert.equal(body.children.length,0);
+        get('[data-money-export]').click();
+        assert.equal(exports.length,0);
+        reload.click();
+        assert.ok(context.reloaded);
+    }
+    const {calls,get,L}=fixture(locale);
+    const supplier=get('#money-supplier-form');
+    supplier.fire('submit');
+    calls[2].send({success:false,message:'Required'},400);await flush();
+    assert.equal(get('[type=submit]').disabled,false);
+    supplier.fire('submit');
+    calls[3].reject(Error());await flush();
+    assert.equal(get('[data-supplier-error]').textContent,L.supplierUnconfirmed);
+    assert.ok(get('[type=submit]').disabled);
+    supplier.fire('submit');
+    assert.equal(calls.length,4);
+}
+async function deletion(locale){
+    for(const status of [403,503]){
+        const {calls,get,body,L}=fixture(locale,'ledger');
+        calls[0].send({recordsFiltered:1,data:[{id:1,transaction_id:'A',transaction_type:'expense',amount:1}]});
+        await flush();
+        body.fire('click',{button:0,target:{closest:()=>body.children[0]}});
+        get('.money-record-actions').children.at(-1).click();
+        const go=get('[data-money-confirm-go]');
+        go.click();
+        assert.equal(calls[2].method,'DELETE');
+        assert.equal(calls[2].redirect,'error');
+        calls[2].send({error:{code:'tenant_context_changed'}},status);
+        await flush();
+        if(status===403){
+            assert.equal(get('.money-workspace').children[0].textContent,configs[locale].ledger.access.context);
+            assert.equal(get('#money-confirm').open,false);
+        }else{
+            assert.ok(get('#money-confirm').open);
+            assert.equal(get('[data-money-confirm-error]').textContent,L.financeUnconfirmed);
+        }
+        assert.ok(go.disabled);
+        go.click();
+        assert.equal(calls.length,3);
+    }
 }
 async function changedQuery(){
     const {calls,get,tick,search,next,retry,body,stat,summary,token,L}=fixture('ar');
@@ -315,7 +392,7 @@ async function scopes(locale){
         calls[0].send({...page('A'),csrf_token:'old'});await flush();
         assert.equal(hidden.value,'rotated');
         assert.equal(token.content,'rotated');
-        for(const button of [...filters.slice(1),filters[0]]){
+        for(const button of (filters.length?[...filters.slice(1),filters[0]]:[])){
             button.click();
             const request=calls.at(-1);
             assert.equal(request.body.get('type'),button.dataset.moneyType);
@@ -327,6 +404,77 @@ async function scopes(locale){
         }
     }
 }
+// The shared transport owns responses. Flush the directory's presentation observers after each change.
+async function directoryPresentation(locale) {
+    const source=fs.readFileSync(__dirname+'/../../../public/assets/js/studio-providers.js','utf8');
+    for (const scope of ['supplier','clinical_provider','both']) {
+        const role={supplier:'inventory',clinical_provider:'finance',both:'both'}[scope];
+        const {context,Element,body,get,document,table,feedback,calls,search,tick,filters}=fixture(locale,'partners',role);
+        const root=new Element(),empty=new Element(),message=new Element(),clear=new Element('button');
+        const drawer=get('#money-record-drawer'),close=new Element('button'),heading=new Element('th');
+        root.dataset={directoryScope:scope,statusLabel:'status',backLabel:'back',activityLabel:'last'};
+        empty.dataset={all:'both',supplier:'supplier',shares:'clinical_provider',noMatch:'no match'};
+        empty.querySelector=key=>key==='button'?clear:message;
+        table.tHead.rows[0].cells[4]=heading;
+        const observers=new Map();
+        context.MutationObserver=class {
+            constructor(callback){this.callback=callback;}
+            observe(node){observers.set(node,this.callback);}
+        };
+        context.Event=class { constructor(type){this.type=type;} };
+        search.dispatchEvent=event=>search.fire(event.type);
+        document.querySelector=key=>key==='.provider-directory'?root:get(key);
+        root.querySelector=key=>({
+            '.provider-empty':empty,'.money-pagination':{before:node=>assert.equal(node,empty)},
+            '.money-ledger-panel > .money-feedback':feedback,
+            '[data-money-type][aria-pressed="true"]':filters.find(node=>node['aria-pressed']==='true')
+        })[key]||get(key);
+        drawer.querySelector=key=>key==='[data-close]'?close:get(key);
+        close.addEventListener('click',()=>drawer.close());
+        body.querySelector=()=>body.children.length===1&&body.children[0].children[0]?.colSpan===6;
+        vm.runInContext(source,context);
+        assert.ok(empty.hidden);
+        calls[0].send(page('',0));await flush();observers.get(body)();
+        assert.equal(message.textContent,scope);
+        assert.ok(!empty.hidden&&clear.hidden&&table.hidden);
+        if (filters.length) {
+            filters[1].click();calls.at(-1).send(page('',0));await flush();observers.get(body)();
+            assert.equal(message.textContent,'supplier');
+        }
+        search.value='م';search.fire('input');await tick(300);
+        calls.at(-1).send(page('',0));await flush();observers.get(body)();
+        assert.equal(message.textContent,'no match');
+        assert.equal(clear.hidden,false);
+        clear.focus();clear.click();observers.get(feedback)();
+        assert.equal(document.activeElement,search);
+        assert.ok(empty.hidden&&table.hidden);
+        await tick(300);
+        assert.equal(calls.at(-1).body.get('search[value]'),'');
+        calls.at(-1).send({},503);await flush();observers.get(body)();
+        assert.ok(empty.hidden&&!feedback.hidden);
+        if(scope==='supplier')assert.equal(heading.textContent,'status');
+        const back=get('.money-record-body').children.at(-1);
+        assert.equal(back.textContent,'back');
+        get('.money-retry').click();
+        const row=scope==='clinical_provider'
+            ? {type:scope,id:1,name:'Staff',outstanding_label:'12.00 ILS / 4.00 USD'}
+            : page('Supplier').data[0];
+        calls.at(-1).send({recordsFiltered:1,data:[row]});await flush();observers.get(body)();
+        assert.ok(!table.hidden&&empty.hidden);
+        const tr=body.children[0],trigger=tr.children[0].children[0];
+        tr.querySelector=()=>trigger;
+        body.fire('click',{button:0,target:{closest:key=>key.startsWith('tr')?tr:null}});
+        const facts=get('.money-record-facts').children;
+        for(const fact of facts)fact.querySelector=key=>fact.children[key==='dt'?0:1];
+        observers.get(drawer)();
+        assert.equal(facts[2].hidden,scope==='supplier');
+        assert.equal(facts[3].children[0].textContent,'last');
+        back.click();await flush();
+        assert.ok(!drawer.open);
+        assert.equal(document.activeElement,trigger);
+    }
+}
+
 async function staffLinks(locale){
     for(const allowed of [false,true]){
         const {calls,body,get}=fixture(locale,'partners','finance');
@@ -382,11 +530,15 @@ async function malformedLedger(locale){
 async function retainedDrawer(locale){
     for(const moved of [false,true]){
         const {calls,get,body,next,search,document,feedback,L}=fixture(locale);
-        const guest={id:0,type:'clinical_provider',name:'Guest',outstanding:null,outstanding_label:'—'};
+        const guest={id:0,type:'clinical_provider',name:'Guest',outstanding:null,outstanding_label:'—',
+            show_link:true,link:'/finance/payouts'};
         calls[0].send({recordsFiltered:21,data:[guest]});await flush();
         const drawer=get('#money-record-drawer'),row=body.children[0],trigger=row.children[0].children[0];
         const open=()=>body.fire('click',{button:0,target:{closest:key=>key.startsWith('tr')?row:trigger}});
         open();
+        assert.equal(get('[data-money-record-warning]').hidden,false);
+        assert.equal(get('[data-money-record-warning]').textContent,L.guestGroupHelp);
+        assert.deepEqual(get('.money-record-actions').children.map(node=>node.href),['/finance/payouts']);
         drawer.close();await flush();
         assert.equal(document.activeElement,trigger);
         next.click();open();
@@ -446,6 +598,8 @@ async function collateral(locale){
     payouts.calls[0].send({recordsFiltered:21,data:[payout]});
     await flush();
     assert.match(payouts.body.textContent,/0\.00 USD/);
+    assert.equal(payouts.body.children[0].children[0].children[0].href,'/finance/2?return_to=finance%2Fpayouts#provider-allocation-1');
+    assert(payouts.body.textContent.includes(payouts.L.reviewAllocation+' 1'));
     for(const bad of [{},{...payout,finance_id:undefined},{...payout,id:0},{...payout,provider_name:''}]){
         payouts.next.click();payouts.calls.at(-1).send({recordsFiltered:21,data:[bad]});await flush();
         assert.match(payouts.body.textContent,/Doctor/);
@@ -463,12 +617,12 @@ async function collateral(locale){
     payouts.search.fire('input');await payouts.tick(300);
     payouts.get('#money-record-drawer').fire('finance:denied');
     payouts.calls.at(-1).send({...page('stale'),csrf_token:'stale'});await flush();
-    assert.equal(payouts.get('.money-workspace').textContent,payouts.L.denied);
+    assert.equal(payouts.get('.money-workspace').children[0].textContent,payouts.L.denied);
     assert.equal(payouts.token.content,'initial');
 }
 (async()=>{
     for(const locale of ['en','ar']){
-        await recovery(locale);await pagination(locale);await scopes(locale);await staffLinks(locale);await malformedLedger(locale);await retainedDrawer(locale);await collateral(locale);
+        await recovery(locale);await changedContext(locale);await deletion(locale);await directoryPresentation(locale);await pagination(locale);await scopes(locale);await staffLinks(locale);await malformedLedger(locale);await retainedDrawer(locale);await collateral(locale);
     }
     await races();await changedQuery();
     console.log('Provider recovery and money workspace checks passed');

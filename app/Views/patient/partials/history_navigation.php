@@ -3,9 +3,11 @@
     <?php if (!empty($history_navigation['expired'])): ?>
         <p role="status"><?= esc(lang('PatientHistory.expired')) ?></p>
     <?php endif; ?>
-    <p><?= esc(lang('PatientHistory.page', [$history_page['limit']])) ?></p>
-    <?php if (empty($history_page['items'])): ?><p><?= esc(lang('PatientHistory.none')) ?></p><?php endif; ?>
-    <p><?= esc(lang(!empty($history_navigation['next']) ? 'PatientHistory.unfinished' : 'PatientHistory.complete')) ?></p>
+    <?php if (!empty($history_navigation['next'])): ?>
+        <p><?= esc(lang('PatientHistory.page', [$history_page['limit']])) ?> <?= esc(lang('PatientHistory.unfinished')) ?></p>
+    <?php else: ?>
+        <p><?= esc(lang('PatientHistory.complete')) ?></p>
+    <?php endif; ?>
     <div >
         <a href="<?= esc($history_navigation['latest']) ?>"><?= esc(lang('PatientHistory.latest')) ?></a>
         <?php if (!empty($history_navigation['next'])): ?><a rel="next" href="<?= esc($history_navigation['next']) ?>"><?= esc(lang('PatientHistory.older')) ?></a><?php endif; ?>

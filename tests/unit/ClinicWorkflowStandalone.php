@@ -3,6 +3,8 @@
 require __DIR__ . '/../../app/Services/ClinicWorkflowFormatter.php';
 require __DIR__ . '/../../app/Services/WorkflowTemplatePayload.php';
 require __DIR__ . '/../../app/Services/ClinicWorkflowClaimService.php';
+require __DIR__ . '/../../app/Services/ClinicSchedulingSettings.php';
+use App\Services\ClinicSchedulingSettings;
 use App\Services\ClinicWorkflowFormatter as Formatter;
 use App\Services\WorkflowTemplatePayload as Payload;
 use App\Services\ClinicWorkflowClaimService as Claim;
@@ -17,6 +19,18 @@ check($a->currentDate($now) === '2026-06-10', 'Jerusalem day');
 check($b->currentDate($now) === '2026-06-09', 'New York day');
 check($a->date('2026-06-10') === '10/06/2026' && $b->date('2026-06-10') === '06/10/2026', 'Calendar dates unchanged across zones');
 check($utc->date('2026-06-10') === '2026-06-10', 'ISO calendar format');
+check(ClinicSchedulingSettings::calendarRange('2026-12-01','2027-01-11') === ['2026-12-01','2027-01-11'], 'Six-week month');
+check(ClinicSchedulingSettings::calendarRange('2026-12-01','2027-01-12T00:00:00Z') === ['2026-12-01','2027-01-11'], 'Exclusive six-week month');
+check(ClinicSchedulingSettings::calendarRange('2026-12-01','2027-01-12') === null, 'Reject extra inclusive day');
+check(ClinicSchedulingSettings::calendarRange('2026-12-01','2027-01-13T00:00:00Z') === null, 'Reject extra exclusive day');
+check(ClinicSchedulingSettings::calendarRange('2026-12-01', '2026-12-01') === ['2026-12-01','2026-12-01'], 'Inclusive legacy end');
+check(ClinicSchedulingSettings::calendarRange('2026-12-31T00:00:00-08:00','2027-01-01T00:00:00-08:00')
+    === ['2026-12-31','2026-12-31'], 'Exclusive grid end, unchanged civil dates');
+check(ClinicSchedulingSettings::calendarRange('2028-02-01T00:00:00Z','2028-03-01T00:00:00Z')
+    === ['2028-02-01','2028-02-29'], 'Leap day and month boundary');
+foreach ([null, [], '2026-02-30', '2026-02-28T00:00:00Z', '2026-02-27', '2026-03-01T88:00:00Z'] as $end) {
+    check(ClinicSchedulingSettings::calendarRange('2026-02-28', $end) === null, 'Invalid, empty or reversed range');
+}
 $patient = ['id' => 2, 'clinic_id' => 1, 'first_name' => 'مريم Mary', 'last_name' => 'Smith'];
 $source = ['id' => 3, 'clinic_id' => 1, 'patient_id' => 2, 'status' => 'scheduled', 'appointment_date' => '2026-06-10', 'appointment_time' => '13:05:00'];
 $clinic = ['clinic_name' => 'عيادة Clinic', 'clinic_phone' => '123', 'clinic_address' => 'Street'];

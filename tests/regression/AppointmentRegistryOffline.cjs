@@ -38,7 +38,8 @@ function render(locale, role, query) {
         }
         echo view('appointment/index', [
             'clinic_today'=>$params['today'], 'selected_date'=>$params['date'],
-            'view_mode'=>$params['view'], 'selected_status'=>$params['status'], 'search_term'=>$params['search'],
+            'view_mode'=>$params['view'], 'selected_status'=>$params['status'],
+            'search_term'=>$params['search'], 'search_ref'=>$params['search_ref'] ?? null,
             'appointments'=>$params['empty'] ? [] : $rows,
             'pagination'=>['current_page'=>$params['page'], 'has_more'=>!$params['empty'], 'total_count'=>$params['empty'] ? 0 : 209],
             'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
@@ -58,11 +59,21 @@ async function check(browser, locale, javaScriptEnabled) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     let role = 'all';
+    const searchRef = 'a'.repeat(32);
+    const submissions = [];
     await page.route('**/*', route => {
         const request = route.request(), url = new URL(request.url());
+        if (url.href === origin+'/appointments/filter' && request.method() === 'POST') {
+            const fields = Object.fromEntries(new URLSearchParams(request.postData()));
+            submissions.push(fields);
+            const filters = new URLSearchParams({date:fields.date, status:fields.status, search_ref:searchRef});
+            // Model filterVisits' 303 with a fresh, interceptable GET even without JavaScript.
+            return route.fulfill({contentType:'text/html', body:'', headers:{Refresh:'0; url=/appointments?'+filters}});
+        }
         if (url.origin !== origin || request.method() !== 'GET') return route.abort();
         if (url.pathname === '/appointments') {
-            const query = {view:'', date:today, search:'', status:'', page:1, empty:false, ...Object.fromEntries(url.searchParams)};
+            const query = {view:'', date:today, status:'', page:1, empty:false, ...Object.fromEntries(url.searchParams)};
+            query.search = query.search_ref === searchRef ? submissions.at(-1)?.search ?? '' : '';
             return route.fulfill({body:render(locale, role, query), contentType:'text/html;charset=utf-8'});
         }
         if (/^\/assets\/(css|js)\/studio[-\w]*\.(css|js)$/.test(url.pathname)) return route.fulfill({path:'public'+url.pathname});
@@ -110,9 +121,14 @@ async function check(browser, locale, javaScriptEnabled) {
     await page.fill('#visit-date',date);
     await page.fill('#visit-search', search);
     await page.selectOption('#visit-status','confirmed');
+    const marker = await page.locator('.visit-filters [name=rendered_context]').inputValue();
+    assert.match(marker, /^[a-f0-9]{64}$/);
     await page.locator('.visit-filters button[type=submit]').press('Enter');
     await page.waitForURL(url => url.searchParams.get('status') === 'confirmed');
-    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {view:'',date,search,status:'confirmed'});
+    assert.deepEqual(submissions, [{csrf_test_name:'synthetic', rendered_context:marker, view:'', date, search, status:'confirmed'}]);
+    const filtered = {date,search_ref:searchRef,status:'confirmed'};
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), filtered);
+    assert.equal(await page.locator('#visit-search').inputValue(),search);
     assert(await page.locator('#visit-status').isVisible());
     const booking = new URL(await page.locator('[data-booking-create-open]').getAttribute('href'));
     assert.equal(booking.searchParams.get('date'), date);
@@ -120,12 +136,14 @@ async function check(browser, locale, javaScriptEnabled) {
     assert.equal(fullPage.pathname, booking.pathname);
     assert.deepEqual(Object.fromEntries(fullPage.searchParams), Object.fromEntries(booking.searchParams));
     assert.equal(booking.searchParams.get('return_to'), await page.locator('#booking-create-dialog').getAttribute('data-return-context'));
-    assert.equal(new URL(await page.locator('a[href*="/appointment/calendar"]').getAttribute('href')).searchParams.get('date'),date);
+    assert.deepEqual(Object.fromEntries(new URL(booking.searchParams.get('return_to'),origin).searchParams), {view:'',...filtered});
+    const calendar = new URL(await page.locator('a[href*="/appointment/calendar"]').getAttribute('href'));
+    assert.deepEqual(Object.fromEntries(calendar.searchParams),filtered);
     await fits();
 
     await page.locator('.visit-views a[href*="status=recent_missed"]').press('Enter');
     await page.waitForURL(url => url.searchParams.get('status') === 'recent_missed');
-    const recent = {view:'all',date,search,status:'recent_missed',page:'1'};
+    const recent = {view:'all',date,search_ref:searchRef,status:'recent_missed',page:'1'};
     assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), recent);
     assert.equal(await page.locator('#visit-status').inputValue(),'recent_missed');
     assert.equal(await page.locator('.visit-total').innerText(),'209');
@@ -133,6 +151,8 @@ async function check(browser, locale, javaScriptEnabled) {
         ? 'المواعيد الفائتة والملغاة خلال آخر 30 يومًا' : 'Missed and cancelled in the last 30 days');
     await page.locator('.visit-pagination a').press('Enter');
     await page.waitForURL(url => url.searchParams.get('page') === '2');
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {...recent,page:'2'});
+    assert.equal(await page.locator('#visit-search').inputValue(),search);
     await fits();
     assert((await page.locator('.visit-registry tbody tr').first().innerText()).includes('#3 - Room 3'));
     const rebooks = page.locator('a.visit-rebook');
@@ -163,9 +183,11 @@ async function check(browser, locale, javaScriptEnabled) {
     assert(await rebooks.first().evaluate(a => a.matches(':focus-visible') && a.querySelector('svg') && a.innerText.trim()));
     await page.locator('.visit-views a[href*="view=&"]').press('Enter');
     await page.waitForURL(url => url.searchParams.get('view') === '');
-    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {view:'',date,search,status:'',page:'1'});
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {view:'',date,search_ref:searchRef,status:'',page:'1'});
     await page.locator('.visit-filters + a').press('Enter');
-    await page.waitForURL(url => url.searchParams.get('search') === '');
+    await page.waitForURL(url => !url.searchParams.has('search_ref'));
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), {view:'',date,status:''});
+    assert.equal(await page.locator('#visit-search').inputValue(),'');
     assert.equal(await page.locator('.visit-current time').getAttribute('datetime'),date);
     assert.equal(await page.locator('#visit-search').isHidden(), javaScriptEnabled);
 

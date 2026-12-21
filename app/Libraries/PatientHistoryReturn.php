@@ -6,6 +6,8 @@ namespace App\Libraries;
 final class PatientHistoryReturn
 {
     private const PREFIX = 'patient_history_';
+    private const DIRECTORY = 'patient_directory_';
+    private const VISITS = 'appointment_search_';
     private const LIMIT = 16;
     private const TTL = 600;
 
@@ -20,12 +22,12 @@ final class PatientHistoryReturn
         return preg_match('#^patients?/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
     }
 
-    private static function scope(object $session, int $patientId): ?array
+    private static function scope(object $session, ?int $patientId): ?array
     {
         $actor = (int) $session->get('user_id');
         $clinic = (int) $session->get('active_clinic_id');
         $acting = $session->get('is_impersonating') === true;
-        if ($actor <= 0 || $clinic <= 0 || $patientId <= 0 || $session->get('global_mode')
+        if ($actor <= 0 || $clinic <= 0 || ($patientId !== null && $patientId <= 0) || $session->get('global_mode')
             || (int) $session->get('impersonated_clinic_id') !== ($acting ? $clinic : 0)) {
             return null;
         }
@@ -45,16 +47,53 @@ final class PatientHistoryReturn
         if (!$wanted || ($scope = self::scope($session, $patientId)) === null) {
             return $refs;
         }
+        $refs = self::store($session, self::PREFIX, $scope, $wanted) + $refs;
+        $refs['page_ref'] ??= $refs['filter_ref'];
+        return $refs;
+    }
+
+    /** Directory terms can be patient names or phone numbers. Only the opaque
+     * reference travels in navigation URLs. Always re-read results on return. */
+    public static function rememberDirectory(object $session, string $search, int $start, int $length, string $sort): ?string
+    {
+        $scope = self::scope($session, null);
+        if (!$scope || strlen($search) > 1024) return null;
+        return self::store($session, self::DIRECTORY, $scope, [
+            'list' => compact('search', 'start', 'length', 'sort'),
+        ])['list'];
+    }
+
+    public static function restoreDirectory(object $session, mixed $ref): ?array
+    {
+        return self::read($session, self::DIRECTORY, null, $ref);
+    }
+
+    /** The schedule and calendar share a search term, never their permitted results. */
+    public static function rememberVisitSearch(object $session, string $search): ?string
+    {
+        $scope = self::scope($session, null);
+        if (!$scope || $search === '' || strlen($search) > 1024) return null;
+        return self::store($session, self::VISITS, $scope, ['term' => ['search' => $search]])['term'];
+    }
+
+    public static function visitSearch(object $session, mixed $ref): ?string
+    {
+        return self::read($session, self::VISITS, null, $ref)['search'] ?? null;
+    }
+
+    private static function store(object $session, string $prefix, array $scope, array $wanted): array
+    {
+        $refs = array_fill_keys(array_keys($wanted), null);
         // Keep both selections on the rendered page usable even when the session is full.
         $older = [];
         foreach ($session->getTempKeys() as $key) {
-            if (!str_starts_with($key, self::PREFIX)) {
+            if (!str_starts_with($key, $prefix)) {
                 continue;
             }
             $saved = $session->getTempdata($key);
             $name = ($saved['scope'] ?? null) === $scope ? array_search($saved['filters'], $wanted, true) : false;
             if ($name !== false) {
-                $refs[$name] = substr($key, strlen(self::PREFIX));
+                $refs[$name] = substr($key, strlen($prefix));
             } else {
                 $older[] = $key;
             }
@@ -65,20 +104,24 @@ final class PatientHistoryReturn
         foreach ($wanted as $name => $selection) {
             if ($refs[$name] === null) {
                 $refs[$name] = bin2hex(random_bytes(16));
-                $session->setTempdata(self::PREFIX . $refs[$name], ['scope' => $scope, 'filters' => $selection], self::TTL);
+                $session->setTempdata($prefix . $refs[$name], ['scope' => $scope, 'filters' => $selection], self::TTL);
             }
         }
-        $refs['page_ref'] ??= $refs['filter_ref'];
         return $refs;
     }
 
     public static function restore(object $session, int $patientId, mixed $ref): ?array
     {
+        return self::read($session, self::PREFIX, $patientId, $ref);
+    }
+
+    private static function read(object $session, string $prefix, ?int $patientId, mixed $ref): ?array
+    {
         if (!is_string($ref) || !preg_match('/^[a-f0-9]{32}$/D', $ref)) {
             return null;
         }
         $scope = self::scope($session, $patientId);
-        $saved = $session->getTempdata(self::PREFIX . $ref);
+        $saved = $session->getTempdata($prefix . $ref);
         return $scope !== null && ($saved['scope'] ?? null) === $scope ? $saved['filters'] : null;
     }
 }

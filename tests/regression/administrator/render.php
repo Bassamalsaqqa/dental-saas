@@ -28,6 +28,7 @@ $info = static function ($state) use ($name) {
 };
 $data = compact('locale');
 if ($state === 'profile') {
+    $data['adminReviews'] = array_fill_keys(range(71, 76), [41 => str_repeat('a', 64)]);
     $data['restoreClinics'] = [76 => ['name' => $clinicName, 'issue_codes' => ['clinicAdminIssueMembershipMissing']]];
     $data['userProfile'] = ['id' => 41, 'first_name' => $name, 'active' => 1];
     foreach (['assign', 'fallback', 'replace', 'other', 'restore'] as $i => $mode) {
@@ -41,7 +42,13 @@ if ($state === 'profile') {
 } else {
     $data['clinic'] = ['id' => 71, 'name' => $clinicName, 'status' => 'active'];
     $data['admin_info'] = $info($state);
+    if (!empty($data['admin_info']['admin_user'])) $data['adminPasswordReview'] = str_repeat('a', 48);
+    $data['invoice_data_available'] = false;
+    $data['wa_editor'] = ['readable'=>false, 'revision'=>str_repeat('0', 64)];
+    $data['subscription'] = ['id'=>31, 'status'=>'active', 'start_at'=>'2026-10-25 01:30:00', 'end_at'=>null, 'updated_at'=>null];
+    $data['plan_name'] = 'Example';
     foreach ([41, 42, 43] as $id) {
+        $data['adminReviews'][$id] = hash('sha256', (string) $id);
         $data['eligible_admin_users'][] = compact('id', 'name') + ['email' => 'synthetic@example.test'];
     }
     echo view('control_plane/clinic_detail', $data);

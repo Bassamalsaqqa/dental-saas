@@ -2,6 +2,14 @@
 $columns = ['opening' => 'statementOpening', 'movement' => 'statementMovement', 'closing' => 'statementClosing'];
 $amount = static fn(?float $value): string => $value === null
     ? lang('Finance.historicalBalanceUnavailable') : number_format($value, 2);
+// The passive copy has no StudioGrid script. Reuse each escaped heading across streamed rows.
+$fieldLabel = static function (string $key) use ($interactive): string {
+    if ($interactive) {
+        return '';
+    }
+    static $attributes = [];
+    return $attributes[$key] ??= ' data-field-label="' . esc(lang('Finance.' . $key), 'attr') . '"';
+};
 ?>
 <section class="record-panel">
     <h2><?= esc($account['name'] . (isset($account['code']) ? ' · ' . $account['code'] : '')) ?></h2>
@@ -16,17 +24,17 @@ $amount = static fn(?float $value): string => $value === null
     <p><?= esc(lang('Finance.statementMovementHelp')) ?></p>
     <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
     <?php if ($statement['totals']): ?>
-        <table class="studio-grid">
+        <table data-stack-records class="studio-grid" role="table">
             <caption><?= esc(lang('Finance.statementTotals')) ?></caption>
-            <thead><tr>
-                <th scope="col"><?= esc(lang('Finance.currency')) ?></th>
-                <?php foreach ($columns as $label): ?><th scope="col"><?= esc(lang('Finance.' . $label)) ?></th><?php endforeach ?>
+            <thead role="rowgroup"><tr role="row">
+                <th scope="col" role="columnheader"><?= esc(lang('Finance.currency')) ?></th>
+                <?php foreach ($columns as $label): ?><th scope="col" role="columnheader"><?= esc(lang('Finance.' . $label)) ?></th><?php endforeach ?>
             </tr></thead>
-            <tbody>
+            <tbody role="rowgroup">
                 <?php foreach ($statement['totals'] as $currency => $values): ?>
-                    <tr>
-                        <th scope="row"><bdi><?= esc($currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency) ?></bdi></th>
-                        <?php foreach ($columns as $key => $label): ?><td><bdi><?= esc($amount($values[$key])) ?></bdi></td><?php endforeach ?>
+                    <tr role="row">
+                        <th scope="row" role="rowheader"<?= $fieldLabel('currency') ?>><bdi><?= esc($currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency) ?></bdi></th>
+                        <?php foreach ($columns as $key => $label): ?><td role="cell"<?= $fieldLabel($label) ?>><bdi><?= esc($amount($values[$key])) ?></bdi></td><?php endforeach ?>
                     </tr>
                 <?php endforeach ?>
             </tbody>
@@ -36,18 +44,18 @@ $amount = static fn(?float $value): string => $value === null
         <p><?= esc(lang('Finance.statementEmpty')) ?></p>
     <?php else: ?>
         <div class="statement-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Finance.statementDocuments'), 'attr') ?>">
-            <table class="studio-grid statement-documents">
+            <table data-stack-records class="studio-grid statement-documents" role="table">
                 <caption><?= esc(lang('Finance.statementDocuments')) ?></caption>
-                <thead><tr>
+                <thead role="rowgroup"><tr role="row">
                     <?php foreach (['transactionId', 'transactionDate', 'currency', ...array_values($columns)] as $label): ?>
-                        <th scope="col"><?= esc(lang('Finance.' . $label)) ?></th>
+                        <th scope="col" role="columnheader"><?= esc(lang('Finance.' . $label)) ?></th>
                     <?php endforeach ?>
-                    <?php if ($interactive && $current_settlements): ?><th scope="col"><?= esc(lang('Finance.statementSettlementNow')) ?></th><?php endif ?>
+                    <?php if ($interactive && $current_settlements): ?><th scope="col"><?= esc(lang('Finance.remainingNow')) ?></th><?php endif ?>
                 </tr></thead>
-                <tbody>
+                <tbody role="rowgroup">
                     <?php foreach ($rows as $row): ?>
-                        <tr>
-                            <th scope="row">
+                        <tr role="row">
+                            <th scope="row" role="rowheader"<?= $fieldLabel('transactionId') ?>>
                                 <?php if ($interactive): ?>
                                     <?php $anchor = $kind === 'provider' ? 'provider-allocation-' . $row['id'] : 'finance-settlement'; ?>
                                     <a href="<?= esc(workflow_context_url('finance/' . $row['finance_id'], $statement_return) . '#' . $anchor, 'attr') ?>"><?= esc($row['reference']) ?></a>
@@ -55,9 +63,9 @@ $amount = static fn(?float $value): string => $value === null
                                     <?= esc($row['reference']) ?>
                                 <?php endif ?>
                             </th>
-                            <td><bdi dir="ltr"><?= esc($row['document_date']) ?></bdi></td>
-                            <td><bdi><?= esc($row['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $row['currency']) ?></bdi></td>
-                            <?php foreach ($columns as $key => $label): ?><td><bdi><?= esc($amount($row[$key])) ?></bdi></td><?php endforeach ?>
+                            <td role="cell"<?= $fieldLabel('transactionDate') ?>><bdi dir="ltr"><?= esc($row['document_date']) ?></bdi></td>
+                            <td role="cell"<?= $fieldLabel('currency') ?>><bdi><?= esc($row['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $row['currency']) ?></bdi></td>
+                            <?php foreach ($columns as $key => $label): ?><td role="cell"<?= $fieldLabel($label) ?>><bdi><?= esc($amount($row[$key])) ?></bdi></td><?php endforeach ?>
                             <?php if ($interactive && $current_settlements): ?>
                                 <td>
                                     <?php if (isset($current_settlements[$row['id']])): ?>
@@ -66,9 +74,12 @@ $amount = static fn(?float $value): string => $value === null
                                         if ($kind === 'salary') {
                                             $target .= '?salary_group=' . substr($account['key'], -64);
                                         } ?>
-                                        <a class="button secondary" href="<?= esc(workflow_context_url($target, $statement_return) . '#' . $action, 'attr') ?>">
-                                            <?= esc(lang('Finance.recordPayment')) ?> <bdi><?= esc($current_settlements[$row['id']]) ?></bdi>
-                                        </a>
+                                        <div class="statement-settlement">
+                                            <strong><bdi dir="ltr"><?= esc($current_settlements[$row['id']]) ?></bdi></strong>
+                                            <a class="button secondary" href="<?= esc(workflow_context_url($target, $statement_return) . '#' . $action, 'attr') ?>">
+                                                <?= esc(lang($kind === 'patient' ? 'Finance.receiveInvoicePayment' : 'Finance.recordPayment')) ?>
+                                            </a>
+                                        </div>
                                     <?php endif ?>
                                 </td>
                             <?php endif ?>
@@ -87,16 +98,16 @@ $amount = static fn(?float $value): string => $value === null
         <p><?= esc(lang('Finance.statementNoEvents')) ?></p>
     <?php else: ?>
         <div class="statement-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Finance.statementEvents'), 'attr') ?>">
-            <table class="studio-grid statement-documents">
-                <thead><tr>
-                    <?php foreach (['transactionId', 'date', 'type', 'statementBaseMovement', 'statementOriginalAmount', 'currency'] as $label): ?>
-                        <th scope="col"><?= esc(lang('Finance.' . $label)) ?></th>
+            <table data-stack-records class="studio-grid statement-documents" role="table">
+                <thead role="rowgroup"><tr role="row">
+                    <?php foreach (['transactionId', 'date', 'type', 'statementBaseMovement', 'statementOriginalAmount', 'currency', 'method'] as $label): ?>
+                        <th scope="col" role="columnheader"><?= esc(lang('Finance.' . $label)) ?></th>
                     <?php endforeach ?>
                 </tr></thead>
-                <tbody>
+                <tbody role="rowgroup">
                 <?php foreach ($events as $event): ?>
-                    <tr>
-                        <th scope="row">
+                    <tr role="row">
+                        <th scope="row" role="rowheader"<?= $fieldLabel('transactionId') ?>>
                             <?php if ($interactive && $event['finance_id']): ?>
                                 <?php $anchor = $event['provider_payout_id'] ? 'provider-allocation-' . $event['provider_payout_id'] : 'finance-settlement'; ?>
                                 <a href="<?= esc(workflow_context_url('finance/' . $event['finance_id'], $statement_return) . '#' . $anchor, 'attr') ?>"><?= esc($event['reference']) ?></a>
@@ -104,11 +115,12 @@ $amount = static fn(?float $value): string => $value === null
                                 <?= esc($event['reference']) ?>
                             <?php endif ?>
                         </th>
-                        <td><bdi dir="ltr"><?= esc($event['report_date']) ?></bdi></td>
-                        <td><?= esc(lang('Finance.' . ($event['event_type'] === 'provider_payout_payment' ? 'providerPayout' : $event['event_type']))) ?></td>
-                        <td><bdi><?= esc($amount($event['signed_amount_base'])) ?><?= $event['signed_amount_base'] !== null ? ' ' . esc($event['base_currency']) : '' ?></bdi></td>
-                        <td><bdi><?= esc($amount($event['amount_original'])) ?></bdi></td>
-                        <td><bdi><?= esc($event['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['currency']) ?></bdi></td>
+                        <td role="cell"<?= $fieldLabel('date') ?>><bdi dir="ltr"><?= esc($event['report_date']) ?></bdi></td>
+                        <td role="cell"<?= $fieldLabel('type') ?>><?= esc(lang('Finance.' . ($event['event_type'] === 'provider_payout_payment' ? 'providerPayout' : $event['event_type']))) ?></td>
+                        <td role="cell"<?= $fieldLabel('statementBaseMovement') ?>><bdi><?= esc($amount($event['signed_amount_base'])) ?><?= $event['signed_amount_base'] !== null ? ' ' . esc($event['base_currency']) : '' ?></bdi></td>
+                        <td role="cell"<?= $fieldLabel('statementOriginalAmount') ?>><bdi><?= esc($amount($event['amount_original'])) ?></bdi></td>
+                        <td role="cell"<?= $fieldLabel('currency') ?>><bdi><?= esc($event['currency'] === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $event['currency']) ?></bdi></td>
+                        <td role="cell"<?= $fieldLabel('method') ?>><?= esc(\App\Services\FinanceDocumentSummary::method($event['payment_method'] ?? null)) ?></td>
                     </tr>
                 <?php endforeach ?>
                 </tbody>

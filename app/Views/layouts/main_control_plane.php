@@ -581,6 +581,7 @@
                         <div class="h-px bg-slate-100 my-1"></div>
                         <form action="<?= base_url('controlplane/exit') ?>" method="post">
                             <?= csrf_field() ?>
+                            <?php include APPPATH . 'Views/components/studio_context.php'; ?>
                             <button class="w-full group flex items-center px-3 py-2.5 rounded-xl hover:bg-rose-50 transition-all duration-200 text-left">
                                 <div class="w-8 h-8 rounded-lg bg-rose-50 flex items-center justify-center mr-3 group-hover:bg-white group-hover:shadow-sm transition-all">
                                     <i class="fas fa-sign-out-alt text-xs text-rose-500 group-hover:text-rose-600"></i>
@@ -620,6 +621,7 @@
                     </div>
                     <form action="<?= base_url('controlplane/exit') ?>" method="post">
                         <?= csrf_field() ?>
+                        <?php include APPPATH . 'Views/components/studio_context.php'; ?>
                         <button class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition">
                             <?= lang('UI.cpExitControlPlane') ?>
                         </button>

@@ -53,9 +53,25 @@ class InvoiceCorrectionService
         if (!$row) { throw new \DomainException('Correction document not available.'); }
         return (int) $row['finance_id'];
     }
+    private const LEDGER_TABLES = [
+        'invoice_corrections', 'invoice_correction_lines', 'invoice_credit_applications',
+        'invoice_correction_approvals', 'invoice_correction_sequences', 'invoice_replacement_links',
+        'invoice_credit_application_reversals',
+    ];
+
+    /** A partly installed or unreadable ledger cannot prove an invoice has no corrections. */
+    public function schemaAbsent(): bool
+    {
+        if (!$this->db->tableExists('finances')) return false;
+        foreach (self::LEDGER_TABLES as $table) {
+            if ($this->db->tableExists($table)) return false;
+        }
+        return true;
+    }
+
     public function supportsSchema(): bool
     {
-        foreach (['invoice_corrections', 'invoice_correction_lines', 'invoice_credit_applications', 'invoice_correction_approvals', 'invoice_correction_sequences', 'invoice_replacement_links', 'invoice_credit_application_reversals'] as $table) {
+        foreach (self::LEDGER_TABLES as $table) {
             if (!$this->db->tableExists($table)) { return false; }
         }
         return true;

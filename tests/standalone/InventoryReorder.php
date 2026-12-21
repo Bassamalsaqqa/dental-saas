@@ -3,7 +3,22 @@ declare(strict_types=1);
 
 // CLI only. Real controller, supplier/draft lookups and templates. No application bootstrap.
 namespace App\Controllers {
-    class BaseController { protected $request, $response; }
+    class BaseController {
+        protected $request, $response;
+        protected function reviewedRecordRevision() { return $this->request->getPost('record_revision'); }
+    }
+}
+namespace App\Services {
+    class InventoryStockService {
+        public function transaction($clinic, $write) { return $write(); }
+        public function lockRow($clinic, $id) { return session()->find($id); }
+        public static function actor() { return 19; }
+        public static function failureMessage($error) { return $error->getMessage(); }
+        public static function integer($value) {
+            if (!is_numeric($value) || $value < 1) throw new \DomainException();
+            return (int) $value;
+        }
+    }
 }
 namespace CodeIgniter\I18n {
     class Time { public static function now() { return new \DateTimeImmutable('2026-12-19'); } }
@@ -37,6 +52,10 @@ namespace App\Models {
 namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     const APPPATH = __DIR__ . '/../../app/';
+    require APPPATH.'Services/InventoryItemReview.php';
+    require APPPATH . 'Libraries/RecordRevision.php';
+    require_once APPPATH.'Libraries/StudioContext.php';
+    require APPPATH . 'Libraries/FormRetry.php';
     require APPPATH . 'Controllers/ClinicalPrint.php';
     require APPPATH . 'Controllers/Inventory.php';
     require APPPATH . 'Models/InventorySupplierLinkModel.php';
@@ -88,6 +107,7 @@ namespace {
         public function getPost($key) { return $this->post[$key] ?? null; }
         public function setStatusCode($status) { $this->status = $status; return $this; }
         public function setJSON($result) { return $result; }
+        public function forReview($clinic, $id) { return $this->find($id) + ['latest_movement_id'=>null]; }
         public function select() { return $this; }
         public function join() { return $this; }
         public function where() { return $this; }
@@ -130,6 +150,8 @@ namespace {
         $dialog = '//*[@id="stock-reorder"]';
         $preview = static function ($supplier, $pending, $add) use ($fixture, $locale, $dialog) {
             $page = $fixture->show(7);
+            $fixture->post['record_revision'] = $page->evaluate("string($dialog//input[@name='record_revision']/@value)");
+            check(strlen($fixture->post['record_revision']) === 64, "$locale revision");
             check($page->evaluate('count(//*[@id="reorder" and @data-dialog="stock-reorder"])') === 1.0
                 && !$page->evaluate('boolean(//*[@data-reorder-qty])')
                 && $page->evaluate('count(//form[@data-confirm-mapping])') === 2.0, "$locale single action, mappings retained");
@@ -158,6 +180,8 @@ namespace {
         check(!$fixture->addToReorder()['success'] && count($drafts->writes) === 2, "$locale zero denied");
         unset($fixture->post['requested_qty']);
         $db->exec('UPDATE inventory_supplier_links SET is_preferred=0 WHERE clinic_id=1');
+        check(!$fixture->addToReorder()['success'] && $fixture->status === 409 && count($drafts->writes) === 2,
+            "$locale changed preference cannot redirect the addition");
         $preview(lang('Inventory.noSupplier'), 11, 6);
         check($fixture->addToReorder()['requested_qty'] === 17 && end($drafts->writes)['id'] === 5, "$locale unassigned draft");
         $db->exec("UPDATE inventory_reorder_items SET status='ordered' WHERE id=5");

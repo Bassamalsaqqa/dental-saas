@@ -1,18 +1,752 @@
 // Evaluate in a signed-in, populated synthetic Studio page after requests settle.
-// Returns counts only. Never submits a form or changes a selection.
-(() => {
+// Read-only. Return fixed rule names and aggregate measurements, never field or record data.
+// To catch redirects to a different signed-in page, pass the requested path and query in the final ().
+((expectedPath) => {
     if (!['127.0.0.1', 'localhost'].includes(location.hostname)) throw Error('Synthetic loopback only');
-    const all = selector => Array.from(document.querySelectorAll(selector));
+    const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const failures = [];
     const check = (condition, rule) => { if (!condition) failures.push(rule); };
-    check(document.querySelector('main') && !location.pathname.includes('/auth/'), 'signed-in page');
-    check(document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow');
-    check(!document.querySelector('main details'), 'no concealed workflows');
-    check((document.documentElement.lang === 'ar') === (document.documentElement.dir === 'rtl'), 'direction');
-    for (const select of all('#clinical-size,#directory-size,#money-length,#stock-size,#records-size')) {
-        check(select.value === '100', select.id);
+    const visible = node => node.checkVisibility({visibilityProperty:true, opacityProperty:true});
+    const shown = node => {
+        if (!node || !visible(node) || node.closest('[hidden],[inert],[aria-hidden=true]')) return false;
+        const box = node.getBoundingClientRect();
+        return box.width > 1 && box.height > 1 && box.left >= -1 && box.right <= innerWidth + 1;
+    };
+    const usable = node => shown(node) && node.tabIndex >= 0 && !node.closest(':disabled,[aria-disabled=true]');
+    const direct = node => usable(node) && !node.closest('details');
+    const exposed = node => shown(node) && !node.closest('details');
+    const directControls = (root, selectors) => selectors.every(selector => direct(root?.querySelector(selector)));
+    const locale = document.documentElement.lang;
+    const params = new URLSearchParams(location.search);
+    const passwordChange = location.pathname === '/auth/change-password';
+    const receiptCopy = /^\/finance\/[1-9]\d*\/invoice$/.test(location.pathname) && params.has('receipt');
+    const usagePrint = /^\/inventory\/usage-print\/([1-9]\d*)$/.exec(location.pathname);
+    const navigation = performance.getEntriesByType('navigation')[0];
+    if (expectedPath !== undefined) {
+        check(!navigation?.redirectCount && location.pathname + location.search === expectedPath, 'requested page');
     }
-    for (const retry of all('[id$="-retry"]')) check(!retry.getClientRects().length, retry.id);
+    if (passwordChange || receiptCopy || usagePrint) {
+        check(!navigation?.redirectCount && ['en','ar'].includes(locale)
+            && document.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr')
+            && !document.querySelector('[role=alert],[aria-invalid=true]'), 'direct localized page without errors');
+    }
+    check((navigation?.responseStatus ?? 0) < 400 && !document.querySelector('main.status-workspace,#login-title'),
+        'successful page response');
+    if (passwordChange) {
+        const workspace = document.querySelector('main#access-main > .access-workspace');
+        const heading = workspace?.querySelector('header > h2');
+        const title = locale === 'ar' ? 'تغيير كلمة المرور' : 'Change Password';
+        const form = workspace?.querySelector('form[data-access-password][action]');
+        const submit = form?.querySelector('button[type=submit]:not([formaction])');
+        const back = workspace?.querySelector('a.access-back[href]');
+        check(exposed(heading) && heading.textContent.trim() === title && form?.method === 'post'
+            && form.action === location.origin + location.pathname && form.querySelector('input[type=hidden][name=user_id]')
+            && !document.querySelector('input[name=identity]'), 'signed-in page');
+        for (const name of ['old','new','new_confirm']) {
+            const input = form?.querySelector('input[type=password][required]#' + name + '[name=' + name + ']');
+            const label = input?.labels?.[0];
+            check(direct(input) && input.form === form && !input.readOnly
+                && input.autocomplete === (name === 'old' ? 'current-password' : 'new-password')
+                && exposed(label) && label.textContent.trim(), 'direct labeled password fields');
+        }
+        check(direct(submit) && submit.form === form && submit.textContent.trim() === title
+            && direct(back) && back.href === location.origin + '/dashboard', 'direct password change and return');
+    } else if (receiptCopy) {
+        const ar = locale === 'ar';
+        const receipt = params.get('receipt');
+        const heading = document.querySelector('body > header > h1');
+        const reference = heading?.querySelector('bdi');
+        const print = document.querySelector('body > header > button.print-download[type=button]');
+        const sections = all('body > main > section');
+        check(params.getAll('receipt').length === 1 && /^[1-9]\d*$/.test(receipt)
+            && exposed(heading) && heading.firstChild?.textContent.trim() === (ar ? 'نسخة إيصال دفع' : 'Payment receipt · Copy')
+            && exposed(reference) && reference.textContent.trim() && sections.length === 2, 'signed-in page');
+        check(direct(print) && print.textContent.trim() === (ar ? 'طباعة / حفظ PDF' : 'Print / save PDF')
+            && print.getAttribute('onclick') === 'window.print()' && !document.querySelector('form,input,select,textarea')
+            && all('button').length === 1, 'passive receipt print');
+        const receiptNumber = ar ? 'رقم الإيصال' : 'Receipt number';
+        function receiptFields(section, title, labels) {
+            const heading = section?.querySelector('h2');
+            if (!exposed(heading) || heading.textContent.trim() !== title) return false;
+            const terms = all('dl > div > dt', section);
+            return labels.every(label => {
+                const term = terms.find(node => node.textContent.trim() === label);
+                const value = term?.parentElement.querySelector('dd > bdi');
+                return exposed(term) && exposed(value) && value.textContent.trim()
+                    && (label !== receiptNumber || value.textContent.trim() === '#' + receipt);
+            });
+        }
+        check(receiptFields(sections[0], ar ? 'فاتورة إلى' : 'Bill To',
+            ar ? ['المريض','رقم المريض'] : ['Patient','Patient ID']), 'receipt patient details');
+        check(receiptFields(sections[1], ar ? 'دفعة' : 'Payment',
+            ar ? [receiptNumber,'التاريخ','الطريقة','المبلغ الأصلي','المبلغ بالعملة الأساسية','المتبقي بعد هذه الدفعة']
+                : [receiptNumber,'Date','Method','Original Amount','Amount Base','Balance after this payment']),
+            'requested receipt and historical payment details');
+    } else if (usagePrint) {
+        const ar = locale === 'ar';
+        const heading = document.querySelector('body > header > h1');
+        const form = document.querySelector('body > .print-download > form[data-clinical-print]');
+        const lines = all('main > section');
+        check(exposed(heading) && heading.firstChild?.textContent.trim() === (ar ? 'استخدام المخزون' : 'Inventory Usage')
+            && heading.querySelector('bdi')?.textContent.trim() === usagePrint[1], 'requested usage record');
+        check(direct(form?.querySelector('button[type=submit]')) && form.method === 'post'
+            && form.action === location.origin + location.pathname && form.target === '_blank'
+            && form.querySelector('input[type=hidden][name=print_request]')?.value, 'explicit usage print');
+        check(lines.length > 1 && lines[0].querySelector('h2')?.textContent.trim() === (ar ? 'سجل الاستخدام' : 'Usage History')
+            && lines[0].querySelectorAll('dd bdi').length === 7
+            && lines.slice(1).some(line => line.querySelectorAll('dd bdi').length === 3), 'usage summary and materials');
+    } else {
+        // Other print previews have their own contracts.
+        check(document.querySelector('main') && location.pathname !== '/auth' && !location.pathname.includes('/auth/')
+            && !document.querySelector('main#access-main,body > header > h1 > bdi'), 'signed-in page');
+    }
+    check(document.documentElement.scrollWidth <= innerWidth + 1, 'horizontal overflow');
+    check((document.documentElement.lang === 'ar') === (document.documentElement.dir === 'rtl'), 'direction');
+
+    // At ordinary text size allow line breaks between words. Enlarged text may also wrap within words.
+    if (['en','ar'].includes(locale) && parseFloat(getComputedStyle(document.documentElement).fontSize) <= 16) {
+        const range = document.createRange();
+        for (const action of all('.staff-pagination :is(button,.button),.report-pagination :is(button,.button),'
+            + '.delivery-filters .button,.finance-exam-search button,.fr-provider-cta :is(.button,button),.report-sort')) {
+            if (!visible(action) || action.closest('[hidden],[aria-hidden=true],.sr-only')) continue;
+            if (action.matches('.report-sort')) {
+                const box = action.getBoundingClientRect();
+                check(box.width >= 24 && box.height >= 24, 'report sort target size');
+            }
+            const walker = document.createTreeWalker(action, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                const parent = node.parentElement;
+                if (parent.closest('svg,[hidden],[aria-hidden=true],.sr-only') || !visible(parent)) continue;
+                for (const word of node.data.matchAll(/(?:\p{L}\p{M}*){4,}/gu)) {
+                    range.setStart(node, word.index);
+                    range.setEnd(node, word.index + word[0].length);
+                    const lines = Array.from(range.getClientRects()).filter(rect => rect.width > 0);
+                    check(lines.every(rect => Math.abs(rect.top - lines[0].top) < 10), 'split action word');
+                }
+            }
+        }
+    }
+
+    // Check both edges (including RTL) and local clipping. Contained table scrolling is intentional.
+    for (const region of all('#application,#studio-workspace,main.canvas,#studio-workspace > .toolbar,'
+        + '.toolbar :is(.brand-row,.toolbar-actions,#studio-nav,.studio-nav-list)')) {
+        check(shown(region) && region.scrollWidth <= region.clientWidth + 1, 'shell overflow');
+    }
+    for (const workspace of all('#studio-workspace')) {
+        const toolbar = workspace.querySelector(':scope > .toolbar');
+        check(toolbar, 'Studio toolbar');
+        if (!toolbar) continue;
+        const controls = all('.brand-row :is(a,button),.toolbar-actions :is(a,button),.studio-nav-list .nav-link', toolbar);
+        check(direct(toolbar.querySelector('.language-switch')) && direct(toolbar.querySelector('.avatar')), 'toolbar access');
+        for (const id of all('#platform-exit-target bdi[dir=ltr]', toolbar)) {
+            const range = document.createRange();
+            range.selectNodeContents(id);
+            const lines = Array.from(range.getClientRects()).filter(rect => rect.width && rect.height);
+            check(shown(id) && /^#[1-9]\d*$/.test(id.textContent.trim()) && lines.length
+                && lines.every(rect => Math.abs(rect.top - lines[0].top) < 1), 'single-line platform exit clinic ID');
+        }
+        const boxes = [];
+        for (const control of controls) {
+            check(usable(control) && control.scrollWidth <= control.clientWidth + 1
+                && control.scrollHeight <= control.clientHeight + 1, 'toolbar control');
+            const box = control.getBoundingClientRect();
+            check(!boxes.some(other => Math.min(other.right, box.right) - Math.max(other.left, box.left) > 1
+                && Math.min(other.bottom, box.bottom) - Math.max(other.top, box.top) > 1), 'toolbar overlap');
+            boxes.push(box);
+        }
+        const nav = toolbar.querySelector('#studio-nav');
+        if (nav && getComputedStyle(nav).position === 'fixed') {
+            const shell = toolbar.closest('.with-dock');
+            const box = nav.getBoundingClientRect();
+            check(shell && box.top >= 0 && Math.abs(box.bottom - innerHeight) <= 1
+                && parseFloat(getComputedStyle(shell).paddingBottom) + 1 >= box.height
+                && parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) + 1 >= box.height,
+                'fixed dock clearance');
+        }
+    }
+
+    // Allow only the secondary content rendered by these clinic views. Even open details
+    // must not contain a routine task or another disclosure. Custom report dates
+    // become required only with the date editor open and both dates usable.
+    const secondary = new Set();
+    const interactive = 'form,input,select,textarea,button,a,details,[tabindex],[contenteditable],[onclick],[role]:not([role=status])';
+    function allowPanel(selector, permitted = [], repeated = null, {exact = false, requiredDates = []} = {}) {
+        const panels = all(selector);
+        if (panels.length !== 1) return;
+        const panel = panels[0];
+        const summary = panel.firstElementChild;
+        check(summary?.matches('summary') && usable(summary) && all('summary', panel).length === 1
+            && parseFloat(getComputedStyle(summary).fontSize) > 0
+            && !summary.matches('[role],[aria-label],[aria-labelledby]')
+            && Array.from(summary.childNodes).some(n => n.nodeType === Node.TEXT_NODE && /\p{L}/u.test(n.textContent)),
+            'visible named keyboard summary');
+        if (panel.querySelector('[aria-required=true],[aria-invalid=true],[formaction],[form],[onclick],[popovertarget]')) return;
+        if (all('[required]', panel).some(node => !panel.open || !requiredDates.includes(node) || !usable(node))) return;
+        const allowed = new Set([summary]);
+        for (const rule of permitted) {
+            const matches = all(rule, panel);
+            if (matches.length > 1 || (exact && !matches.length)) return;
+            if (matches.length) allowed.add(matches[0]);
+        }
+        if (repeated) for (const field of all(repeated, panel)) allowed.add(field);
+        if (!all(interactive, panel).every(node => allowed.has(node))) return;
+        secondary.add(panel);
+        return true;
+    }
+    function exactPanel(selector, controls, rule, requiredDates = []) {
+        check(allowPanel(selector, controls, null, {exact: true, requiredDates}), rule);
+    }
+    const calendar = ['/appointment/calendar', '/appointments/calendar'].includes(location.pathname);
+    if (calendar) {
+        allowPanel('main > .calendar-workspace > form.calendar-search > details#calendar-filter-panel', [
+            '.calendar-filters input#calendarSearchFilter[type=search][name=search]',
+            '.calendar-filters select#calendarStatusFilter[name=status]',
+            '.calendar-filters select#calendarTypeFilter[name=type]',
+            '.calendar-filters > .calendar-apply > button[type=submit]:not([name])',
+            '.calendar-filters > .calendar-apply > a#calendarClearFilters[href]'
+        ]);
+        allowPanel('main > details#calendar-context-panel.calendar-context-disclosure');
+        const grid = !!document.querySelector('main .calendar-workspace.calendar-enhanced');
+        const day = 'main .calendar-search > .calendar-switch-day ';
+        check(direct(document.querySelector(day + '#calendar-date[type=date]'))
+            && direct(document.querySelector(day + 'button[type=submit]')), 'direct calendar date');
+        check(['prev','next'].every(key => direct(document.querySelector(grid
+            ? '#calendar .fc-' + key + '-button' : day + 'a[data-calendar-' + key + ']'))), 'direct calendar navigation');
+        const schedule = document.querySelector(grid ? '#calendar-grid #calendar' : '#calendar-daily [data-doctor-dayboard]');
+        check(shown(schedule) && !schedule.closest('details'), 'direct calendar schedule');
+        if (document.querySelector('main #booking-create-dialog')) {
+            check(direct(document.querySelector('main .calendar-heading a[data-calendar-book][href]')), 'direct booking');
+        }
+        for (const link of all('main [data-calendar-book],main [data-calendar-list],main [data-calendar-mode]')) {
+            check(link.matches('.calendar-heading a[href]') && direct(link), 'direct calendar actions');
+        }
+    }
+    const tab = params.get('tab');
+    const whatsapp = ['/settings', '/settings/whatsapp'].includes(location.pathname)
+        && (tab === 'whatsapp' || (tab === 'communications' && params.get('subtab') === 'whatsapp')
+            || (location.pathname === '/settings/whatsapp' && tab === null));
+    if (whatsapp) {
+        const reference = 'main .settings-content > .settings-messaging > .settings-message-reference > ';
+        allowPanel(reference + 'section[aria-labelledby=wa-staff] > details.settings-example');
+        allowPanel(reference + 'details[data-wa-history][data-wa-current]', [':scope > button[type=button][data-settings-test]']);
+        // Unavailable workflows can only be switched off. Available switches and their save stay direct.
+        const preferences = 'main .settings-content > section[aria-labelledby=wa-preferences]';
+        allowPanel(preferences + ' > details[data-wa-preferences]');
+        const form = document.querySelector(preferences + ' > form[data-wa-form]');
+        const switches = all('main .settings-content input[role=switch]');
+        // The review notice is emitted for editors only, even before a check is requested.
+        const editor = document.querySelector('main .settings-message-status [data-wa-review]');
+        if (document.querySelector('main .settings-message-status > #wa-status[data-wa-current]')) {
+            check(switches.length && (!editor || form), 'available WhatsApp preferences');
+        } else if (editor) {
+            check(direct(document.querySelector('main .settings-message-status a[data-wa-support]'))
+                || (direct(document.querySelector('main .settings-message-status #wa-request'))
+                    && direct(document.querySelector('main .settings-message-status button[data-wa-copy]'))),
+                'direct WhatsApp setup');
+        }
+        if (form) {
+            const save = ':scope > .settings-save > button[type=submit]';
+            if (switches.length) check(direct(form.querySelector(save)), 'direct WhatsApp save');
+            allowPanel(preferences + ' > form[data-wa-form] > details[data-wa-preferences]',
+                switches.length ? [] : [save + '[data-wa-disable-save]'],
+                ':scope > .settings-alert-preferences > label.settings-switch > input[type=checkbox][name^="trigger_toggles["][value="0"]:not([role])');
+        }
+        for (const key of ['#wa-status','[data-wa-attempt]','[data-wa-test]','#wa-staff']) {
+            const item = document.querySelector('main .settings-messaging ' + key);
+            check(shown(item) && !item.closest('details'), 'direct WhatsApp status');
+        }
+        for (const action of all('main [data-wa-support],main [data-wa-copy],main #wa-request,main [data-wa-pause]')) {
+            check(direct(action), 'direct WhatsApp actions');
+        }
+        for (const field of switches) {
+            check(!field.closest('details') && (field.disabled ? shown(field) : direct(field)), 'direct WhatsApp switches');
+        }
+    }
+    if (location.pathname === '/reports') {
+        const types = new Map([
+            ['overview', []], ['patients', []], ['examinations', ['examination_type']],
+            ['appointments', ['appointment_status', 'appointment_type']],
+            ['treatments', ['treatment_status', 'treatment_type']]
+        ]);
+        const type = params.get('report_type') ?? 'overview';
+        const reports = 'main > .reports-workspace';
+        const workspace = document.querySelector(reports);
+        const filters = reports + ' > form#report-filters.report-filters[method=get]';
+        const form = document.querySelector(filters);
+        const links = all(reports + ' > .reports-navigation > a[href]');
+        check(types.has(type) && form?.querySelector('input[type=hidden][name=report_type]')?.value === type
+            && exposed(workspace?.querySelector('.reports-navigation > [aria-current=page]'))
+            && links.every(direct) && [...types.keys()].every(key => key === type || links.some(link => {
+                const url = new URL(link.href);
+                return url.origin === location.origin && url.pathname === '/reports' && url.searchParams.get('report_type') === key;
+            })), 'direct report navigation');
+        check(directControls(form, ['.form-field > select#dateRange[name=date_range]',
+            ':scope > .reports-filter-actions > button.primary[type=submit]']), 'direct report period and apply');
+        const period = all(reports + ' > .record-heading .report-period > span');
+        check(period.length === 2 && period.every(exposed) && exposed(workspace?.querySelector('.reports-summary'))
+            && direct(workspace?.querySelector('button[data-report-print]')), 'direct report scope, totals and print');
+        if (workspace?.querySelector('#report-exports,[popovertarget=report-exports]')) {
+            check(direct(workspace.querySelector('button[popovertarget=report-exports]'))
+                && workspace.querySelector('#report-exports[popover]'), 'direct report export menu');
+        }
+        const tables = all(reports + ' button[data-report-table]');
+        const active = all(reports + ' .report-detail-panel:not([hidden])');
+        const table = active[0]?.querySelector('.grid-scroll > table.report-detail-table');
+        // Wide tables may scroll inside their visible, keyboard-accessible viewport.
+        check(tables.length && tables.every(direct) && active.length === 1
+            && directControls(active[0], ['input[data-report-search]', 'select[data-report-size]'])
+            && direct(table?.parentElement) && visible(table) && !table.matches('[aria-hidden=true],[inert]'),
+            'direct report records');
+
+        const options = filters + ' > details.report-options';
+        const field = ':scope > .report-filter-grid > .form-field > ';
+        const controls = [':scope > p#report-period-error[role=alert][hidden]'];
+        const custom = form?.querySelector('[name=date_mode]')?.value === 'custom';
+        const requiredDates = [];
+        for (const name of ['custom_from', 'custom_to']) {
+            const date = 'input[type=date]#report-' + name + '[name=' + name + ']';
+            const input = form?.querySelector(date);
+            const enhanced = input?.parentElement.matches('.studio-date-field');
+            const selector = field + (enhanced ? '.studio-date-field > ' : '') + date;
+            controls.push(selector);
+            if (enhanced) controls.push(selector + ' + button.studio-date-trigger[type=button][aria-label]:not([name])');
+            if (custom) requiredDates.push(input);
+        }
+        check(requiredDates.every(date => date?.required && usable(date)), 'visible custom report dates');
+        if (type === 'overview') {
+            controls.push(field + 'select#compareMode[name=compare_mode]');
+        } else if (types.has(type)) {
+            for (const name of types.get(type)) controls.push(field + 'select#report-' + name + '[name=' + name + ']');
+            const patient = ':scope > .report-filter-grid > .report-patient-filter > ';
+            const select = 'select#patientFilter[name=patient_id]';
+            // Both local and remote Studio pickers retain the submitted select and add a combobox.
+            if (form?.querySelector('#patientFilter:is([data-studio-patient-picker],[data-studio-local-picker])')) {
+                const picker = patient + '.studio-combobox > ';
+                const popup = picker + '.studio-combobox-panel > ';
+                const page = popup + '.patient-picker-pages > button[type=button]:not([name])';
+                controls.push(picker + select + '[data-picker-bound=true][aria-hidden=true][tabindex="-1"]',
+                    picker + 'input#patientFilter-search[type=text][role=combobox][aria-controls=patientFilter-options]:not([name])',
+                    picker + 'button.patient-picker-clear[type=button][aria-label]:not([name])',
+                    popup + '#patientFilter-options[role=listbox]', popup + 'button.secondary[type=button]:not([name])',
+                    page + ':first-child', page + ':nth-child(2):last-child');
+            } else {
+                controls.push(patient + select);
+            }
+        }
+        const panel = document.querySelector(options);
+        if (panel) {
+            const applied = all('select', panel).some(select => select.value !== (select.id === 'compareMode' ? 'none' : ''));
+            check(!applied || panel.open, 'visible applied report filters');
+            if (panel.open) {
+                check(all('select:not(#patientFilter[data-picker-bound=true]),input,button.studio-date-trigger', panel).every(usable),
+                    'usable expanded report filters');
+            }
+        }
+        if (types.has(type)) exactPanel(options, controls, 'only supplementary report filters', requiredDates);
+    }
+    const visit = location.pathname.match(/^\/appointments?\/(\d+)$/);
+    if (visit) {
+        const root = 'main > .visit-workspace';
+        const actions = root + ' > .record-layout--visit > .record-next > .record-next-actions';
+        const other = actions + ' > details';
+        const workspace = document.querySelector(root);
+        const facts = all(root + ' > .visit-facts .record-visit-context dd');
+        check(exposed(workspace?.querySelector('.record-heading h1')) && facts.length >= 3 && facts.every(exposed),
+            'direct visit identity, time, doctor and room');
+        check(directControls(workspace, ['.record-heading nav > a[href]', '[data-clinical-print] button[type=submit]'])
+            && all(root + ' :is(.record-heading,.record-trace,.appointment-contact-form) :is(a,button,textarea)').every(direct),
+            'direct visit record and care actions');
+
+        // TodayRoutingService picks the routine next step. Never infer that a
+        // transition is secondary from its button styling or position alone.
+        const next = new Map([['scheduled','arrived'], ['confirmed','arrived'], ['arrived','ready'],
+            ['ready','in_chair'], ['in_chair','checkout'], ['checkout','completed']]);
+        const path = '/appointment/' + visit[1];
+        const primary = document.querySelector(actions + ' > form:has(> button.primary[type=submit])');
+        const current = primary?.querySelector('input[type=hidden][name=expected_status]')?.value;
+        const target = form => form.querySelector('input[type=hidden][name=status]')?.value;
+        const revision = form => form?.querySelector('input[type=hidden][name=record_revision]')?.value;
+        const transition = form => form.method === 'post' && form.action === location.origin + path + '/transition'
+            && /^[a-f0-9]{64}$/.test(revision(form)) && revision(form) === revision(primary);
+        const closed = document.querySelector(actions + ' > .booking-warning');
+        const editor = all(root + ' .record-heading a[href]').some(link => new URL(link.href).pathname === path + '/edit');
+        if (primary || document.querySelector(other + ' form') || (editor && !closed)) {
+            check(primary && next.has(current) && target(primary) === next.get(current)
+                && all(actions + ' > form').every(form => transition(form) && direct(form.querySelector(':scope > button[type=submit]'))),
+                'direct next visit stage');
+        }
+        check(all(root + ' .record-next-actions :is([required],[name=checkout_override],[name=checkout_override_reason])')
+            .every(direct), 'direct visit completion review');
+        if (document.querySelector(other)) {
+            const controls = [':scope > summary.button.secondary'];
+            const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
+            const seen = new Set();
+            for (const [index, form] of all(other + ' > form').entries()) {
+                const stage = target(form);
+                const exceptional = (stage === 'cancelled' && ['scheduled','confirmed','arrived','ready'].includes(current))
+                    || (stage === 'no_show' && ['scheduled','confirmed'].includes(current))
+                    || (stage === 'confirmed' && current === 'scheduled');
+                if (!exceptional || seen.has(stage) || !transition(form) || !csrfName
+                    || form.querySelector('input[name=expected_status]')?.value !== current) continue;
+                seen.add(stage);
+                const row = ':scope > form:nth-of-type(' + (index + 1) + ')';
+                controls.push(row, row + ' > button[type=submit]:not([name]).' + (stage === 'confirmed' ? 'secondary' : 'destructive'));
+                for (const name of [csrfName, 'status', 'expected_status', 'record_revision', 'return_to']) {
+                    controls.push(row + ' > input[type=hidden][name="' + CSS.escape(name) + '"]');
+                }
+            }
+            if (workspace.querySelector('dialog#visit-delete-dialog')) {
+                controls.push(':scope > button.destructive[type=button][data-dialog=visit-delete-dialog]:not([name])');
+            }
+            exactPanel(other + ':has(> form, > button)', controls, 'only exceptional visit actions');
+        }
+    }
+    if (/^\/contracts\/(?:create\/\d+|\d+\/edit)$/.test(location.pathname)) {
+        const builder = 'main > form#contractForm.contract-build';
+        const form = document.querySelector(builder);
+        const chart = builder + ' > section.form-section > .contract-chart-layout';
+        exactPanel(chart + ' > div > details.contract-legend:has(> .contract-condition-legend)', [], 'reference-only chart legend');
+        const terms = ['terms_conditions','payment_terms','duration_plan','notes'].map(name =>
+            ':scope > .contract-build-terms > .form-field > textarea#contract-' + name + '[name=' + name + ']');
+        exactPanel(builder + ' > details.form-section', terms, 'only optional contract terms');
+        check(exposed(document.querySelector('main > .contract-build-context'))
+            && exposed(form?.querySelector('#odontogramSvgWrapper')) && exposed(form?.querySelector('.contract-findings'))
+            && directControls(form, ['select#contract-tooth-choice', 'button#contract-tooth-open', 'button#batchModeToggleBtn'])
+            && all(builder + ' [data-edit-tooth]').every(direct), 'direct contract patient and chart');
+        check(direct(form?.querySelector('button#addItemBtn')) && exposed(form?.querySelector('#itemsBody'))
+            && all(builder + ' #itemsBody :is(input:not([type=hidden]),textarea,button)').every(direct), 'direct contract items');
+        check(directControls(form, ['select#contract-currency[name=currency]', 'input#contractTotalInput[name=total_cost]',
+            'textarea#contract-cost_details[name=cost_details]', 'footer > button#save-contract[type=submit]',
+            'footer > a[data-form-cancel][href]']), 'direct contract cost, save and cancel');
+    }
+    if (location.pathname === '/rbac/setup') {
+        const refresh = document.querySelector('#maintenance-status-refresh');
+        check(direct(refresh) && refresh.form?.method === 'get'
+            && refresh.form.action === location.origin + '/rbac/setup#maintenance-status', 'direct maintenance comparison');
+        const commands = ['sync', 'init'].map(key =>
+            'button[type=button][aria-haspopup=dialog][data-maintenance-action=' + key
+            + '][data-url="' + location.origin + '/rbac/' + key + '"]');
+        check(allowPanel('.maintenance-page > details.maintenance-actions',
+            ['a[href="' + location.origin + '/rbac/status"]', ...commands], null, {exact:true})
+            && document.querySelector('#maintenance-confirm form[method=post] #maintenance-acknowledgment[required][pattern=CONFIRM]'),
+            'separate access maintenance confirmation');
+    }
+    if (location.pathname.startsWith('/controlplane/')) {
+        const main = document.querySelector('.platform-shell #studio-workspace > main#main');
+        const path = location.pathname;
+        const base = location.origin + '/controlplane/';
+        const find = selector => main?.querySelector(selector);
+        const csrf = document.querySelector('meta[name=csrf-name]')?.content;
+        const hidden = name => 'input[type=hidden][name="' + CSS.escape(name) + '"]';
+        const post = (route, names, fields, submit = 'footer > button.primary[type=submit]') => {
+            const form = ':scope > form[method=post][action="' + base + route + '"]';
+            return [form, ...[csrf, ...names].map(hidden).concat(fields, submit).map(field => form + ' > ' + field)];
+        };
+        check(main && csrf, 'platform workspace');
+
+        // A platform panel can own an independent operation (e.g. extending a term).
+        // Account for every control, including CSRF, JS enhancements and required fields.
+        // A hidden summary is valid only inside a closed create dialog, a closed
+        // template editor's passive reference, or the inactive manual JSON option.
+        function platformPanel(panel, selectors = [], dormant = false) {
+            const summary = panel?.firstElementChild;
+            if (!summary?.matches('summary') || !panel.matches('details')) return false;
+            const title = summary.querySelector(':scope > h3 > span:first-child') || summary;
+            const named = Array.from(title.childNodes).some(node =>
+                node.nodeType === Node.TEXT_NODE && /\p{L}/u.test(node.textContent));
+            check(named && !summary.matches('[role],[aria-label],[aria-labelledby],[hidden],[aria-hidden=true],[inert]')
+                && summary.tabIndex >= 0 && (dormant ? !visible(summary)
+                    : usable(summary) && shown(title) && parseFloat(getComputedStyle(title).fontSize) > 0),
+                'named keyboard platform summary');
+            if (panel.querySelector('[aria-required=true],[aria-invalid=true],[formaction],[form],[onclick],[popovertarget]')) return false;
+            const allowed = new Set([summary]);
+            for (const selector of selectors) {
+                const nodes = all(selector, panel);
+                if (nodes.length !== 1 || allowed.has(nodes[0])) return false;
+                const node = nodes[0];
+                if (node.hasAttribute('required') && !selector.includes('[required]')) return false;
+                if (node.matches('details') && !secondary.has(node)) return false;
+                if (panel.open && !dormant && node.matches('input:not([type=hidden]),select,textarea,button,a')
+                    && !usable(node)) return false;
+                allowed.add(node);
+            }
+            for (const node of all(interactive + ',summary,[required]', panel)) {
+                const owner = node.parentElement.closest('details');
+                if (owner === panel ? !allowed.has(node) : !secondary.has(owner)) return false;
+            }
+            secondary.add(panel);
+            return true;
+        }
+
+        const onboard = 'a.button.primary[href="' + base + 'onboarding/clinic/create"]';
+        if (path === '/controlplane/dashboard') {
+            check(directControls(find('.platform-overview-actions'), [onboard, 'a[href="' + base + 'operations"]'])
+                && ['clinics','users','plans'].every(route => direct(find('.platform-overview-band > a[href="' + base + route + '"]')))
+                && ['plan-requests?request_status=pending','clinics','operations'].every(route =>
+                    direct(find('.platform-overview-queue > a[href="' + base + route + '"]'))), 'direct platform destinations');
+            const plan = find('.platform-trend-grid > section[data-trend=plan_distribution]');
+            const panel = plan?.querySelector(':scope > details.platform-plan-breakdown');
+            const heading = 'platform-trend-plan_distribution';
+            const table = plan?.querySelector('table[aria-labelledby=' + heading + ']');
+            const rows = table?.tBodies[0]?.rows.length;
+            check(exposed(plan) && table && (rows > 14 ? panel?.contains(table)
+                && shown(panel.querySelector('summary > h3#' + heading + ' bdi'))
+                && platformPanel(panel, [':scope > .grid-scroll[role=region][tabindex="0"][aria-labelledby=' + heading + ']'])
+                : exposed(plan.querySelector('h3#' + heading)) && exposed(table.closest('.grid-scroll')) && visible(table)),
+                'only long plan breakdown folded');
+        }
+
+        if (['/controlplane/clinics','/controlplane/users'].includes(path)) {
+            const clinics = path.endsWith('/clinics');
+            const directory = find('#platform-directory[data-mode=' + path.split('/').pop() + ']');
+            const filters = directory?.querySelector('form#platform-directory-filters');
+            check(directControls(filters, ['input[type=search][name=q]', 'select[name=status]', 'button[type=submit]',
+                'button[data-directory-reset]']) && (!clinics || (direct(find('.page-title-row > ' + onboard))
+                && direct(filters.querySelector('select[name=plan_id]')))), 'direct platform directory filters and creation');
+            const tools = directory?.querySelector('.platform-directory-heading > details.platform-directory-tools');
+            check(platformPanel(tools, ['select#platform-directory-order:not([name])', 'select#platform-directory-length:not([name])',
+                ...['csv','print','refresh'].map(key => 'button[type=button][data-directory-' + key + ']:not([name])')])
+                && (params.has('size') || tools.querySelector('#platform-directory-length').value === '100'),
+                'only directory sort, size, output and refresh');
+            const table = directory?.querySelector('#platform-directory-table:not([aria-busy=true])');
+            let labels;
+            try { labels = JSON.parse(find('#platform-directory-config')?.textContent || '{}').labels; }
+            catch { check(false, 'platform directory configuration'); }
+            const feedback = directory?.querySelector('[data-directory-feedback]');
+            const records = table?.tBodies[0]?.rows;
+            check(records && labels && exposed(feedback)
+                && (records.length ? feedback.textContent.startsWith(labels.showing) : feedback.textContent === labels.empty)
+                && ['prev','next'].every(key => {
+                    const button = directory.querySelector('button[data-directory-' + key + ']');
+                    return button?.disabled ? exposed(button) : direct(button);
+                }), 'settled platform directory and direct paging');
+            for (const row of records ?? []) {
+                const link = row.querySelector('a.platform-directory-identity[href]');
+                const actions = all('td:last-child button.button[type=button][aria-label]', row);
+                check(direct(link) && link.origin === location.origin && link.pathname.startsWith(path + '/')
+                    && /^[1-9]\d*$/.test(link.pathname.slice(path.length + 1))
+                    && labels?.review && actions[0]?.textContent.trim() === labels.review && actions.every(direct),
+                    'direct platform record and review');
+            }
+        }
+
+        const clinic = path.match(/^\/controlplane\/clinics\/([1-9]\d*)$/);
+        if (clinic) {
+            const heading = find('.clinic-heading');
+            check(exposed(heading?.querySelector('h1')) && direct(heading?.querySelector('.clinic-back'))
+                && direct(heading.querySelector('form[data-clinic-review] button[type=submit],a[href^="#clinic-"]'))
+                && ['access','subscription','billing','whatsapp','lifecycle'].every(key =>
+                    direct(find('.clinic-sections a[href="#clinic-' + key + '"]')) && exposed(find('#clinic-' + key + ' h2'))),
+                'direct platform clinic and sections');
+            check(exposed(find('#clinic-access .clinic-state')) && direct(find('#clinic-billing header a[href]'))
+                && all('#clinic-access :is(a,button),[data-clinic-invoice] a').every(direct), 'direct administrator and billing');
+            const access = find('#clinic-access > details.clinic-advanced:has(> dl.clinic-authority-facts)');
+            if (access) check(platformPanel(access) && (access.open || !find('#clinic-access .needs-attention')),
+                'administrator access facts');
+            const sub = 'clinics/' + clinic[1] + '/subscription/';
+            const term = key => find('#clinic-subscription > details.clinic-advanced:has(> form[action="' + base + sub + key + '"])');
+            const expected = ['expected_subscription_id','expected_updated_at'];
+            check(exposed(find('#clinic-subscription header .clinic-state'))
+                && all('#clinic-subscription .clinic-subscription-facts dd').every(exposed), 'direct subscription status and dates');
+            const extend = term('extend');
+            if (extend) check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
+                ['.form-field > select#clinic-duration[name=duration][required]'])), 'only subscription extension');
+            const start = term('start');
+            const plans = 'a.button.secondary[href="' + base + 'plans"]';
+            const change = start || find('#clinic-subscription > details.clinic-advanced:has(> ' + plans + ')');
+            check(platformPanel(change, start ? post(sub + 'start', ['expected_subscription_review'], [
+                '.form-field > select#clinic-plan[name=plan_id][required]',
+                '.form-field > select#clinic-start-duration[name=duration][required]',
+                'label.clinic-pause > input[type=checkbox][required]:not([name])'
+            ]) : [':scope > ' + plans]) && (term('update-dates') || change.open), 'new term or plan and visible initial setup');
+            const dates = term('update-dates');
+            if (dates) check(platformPanel(dates, [
+                ...post(sub + 'update-dates', [...expected,'expected_start_at','expected_end_at','time_basis'],
+                    ['start_at','end_at'].map(key => '.form-field > input[type=datetime-local][name=' + key + ']')),
+                ...post(sub + 'cancel', [...expected,'canceled_reason'], [])
+            ]), 'only subscription date correction and cancellation');
+
+            const wa = find('#clinic-whatsapp');
+            const pause = 'whatsapp/emergency-pause';
+            const reason = wa?.querySelector(':scope > details.clinic-sender:has(#clinic-pause-reason)');
+            if (reason) {
+                const origin = params.get('from');
+                const context = origin === 'policies' ? ['from','q','page'] : origin ? ['from'] : [];
+                check(reason.querySelector('input[name=suspend][value="1"]') && platformPanel(reason,
+                    post(pause, ['clinic_id','policy_revision','suspend',...context],
+                        ['.form-field > input#clinic-pause-reason[name=suspended_reason]'])), 'only paused clinic reason update');
+            }
+            const unreadable = wa?.querySelector(':scope > .form-notice--error');
+            const policy = wa?.querySelector(':scope > form[action="' + base + 'whatsapp/policy"]');
+            check(exposed(wa?.querySelector('.clinic-policy-state')) && direct(wa.querySelector('header a[href]'))
+                && (policy ? directControls(policy, ['footer button[type=submit]', '.clinic-policy-limits input[required]'])
+                    && all('input[required],input[role=switch]:enabled', policy).every(direct) : exposed(unreadable))
+                && (reason && !policy || direct(wa.querySelector(':scope > form[action="' + base + pause + '"] button[type=submit]'))),
+                'direct clinic policy and emergency pause state');
+            check(platformPanel(wa?.querySelector(':scope > details.clinic-sender:has(> .clinic-contact-facts)')),
+                'reference-only sender details');
+        }
+
+        const listing = path === '/controlplane/invoices';
+        if (listing || path === '/controlplane/invoices/create') {
+            const dialog = find('dialog#platform-invoice-create-dialog[data-native-create-dialog][data-create-bound=true]');
+            const dormant = listing && dialog && !dialog.open;
+            const form = listing ? dialog?.querySelector(':scope > form#invoiceForm') : find(':scope > form#invoiceForm');
+            const picker = id => 'select#' + id + '[name=clinic_id]:not([data-studio-local-picker]),'
+                + '.studio-combobox > input#' + id + '-search[role=combobox]';
+            if (listing) {
+                check(dialog && direct(find('.page-title-row > a[data-native-create=platform-invoice-create-dialog]'
+                    + '[href="' + base + 'invoices/create"]')) && directControls(find('.platform-invoice-filters'),
+                    [picker('billing-clinic'), '#billing-status', '#billing-from', '#billing-to', 'button[type=submit]']),
+                    'direct platform invoice creation and filters');
+                const records = all('#platform-invoices tbody tr');
+                check(records.length ? directControls(find('.platform-billing-tools'), ['[data-billing-export]', '[data-billing-print]'])
+                    && records.every(row => {
+                        const link = row.querySelector('td:first-child a[href]');
+                        return direct(link) && link.origin === location.origin && /^\/controlplane\/invoices\/[1-9]\d*$/.test(link.pathname);
+                    }) : exposed(find('.platform-billing-empty')), 'direct platform invoices or empty result');
+            }
+            // A closed dialog has no rendered boxes. Check its real form and JS-created
+            // line controls, then require rendered access in the dialog or full editor.
+            const available = node => dormant ? node && !node.closest('details,[hidden],[inert],[aria-hidden=true],:disabled')
+                && node.tabIndex >= 0 : direct(node);
+            const lines = form?.querySelectorAll('#lineItemsBody > fieldset.platform-invoice-item');
+            check(form?.method === 'post' && form.action === base + 'invoices' && lines.length
+                && [picker('clinic_id'), '#issue_date', '#due_date', '#currency', '#taxPercentage', 'button[data-line-add]',
+                    'button.primary[type=submit]', listing ? 'footer button[data-native-close]' : 'a[data-form-cancel]']
+                    .every(selector => available(form.querySelector(selector)))
+                && Array.from(lines).every(line => ['description','quantity','unit_price'].every(field =>
+                    available(line.querySelector('input[data-line-field=' + field + ']')))), 'direct platform invoice fields and save');
+            check(platformPanel(form?.querySelector('.platform-invoice-compose-main > details.platform-compose-notes'),
+                ['notes','private_notes'].map(key => ':scope > .form-grid > .form-field > textarea#' + key + '[name=' + key + ']'),
+                dormant), 'only optional platform invoice notes');
+        }
+
+        if (/^\/controlplane\/invoices\/[1-9]\d*$/.test(path)) {
+            const quick = find('.platform-invoice-identity-card .platform-billing-quick');
+            check(directControls(find('.platform-billing-actions'), ['a[href]', 'button[data-billing-print]'])
+                && exposed(find('.platform-invoice-metrics')) && direct(quick?.querySelector('a[href="#invoice-payments"]'))
+                && exposed(find('#invoice-payments h2')), 'direct platform invoice totals, print and history');
+            const payment = find('#receive-payment > form[data-billing-payment]');
+            const pay = quick?.querySelector('a[href="#payment-amount"]');
+            if (payment || pay) {
+                check(direct(pay) && payment?.method === 'post' && new URL(payment.action).origin === location.origin
+                    && new URL(payment.action).pathname === path + '/mark-paid'
+                    && directControls(payment, ['#payment-amount[required]', '#payment-method[required]', '#payment-reference',
+                        'button[data-use-due]', 'button[type=submit][data-billing-review=payment]']), 'direct platform payment review');
+                check(platformPanel(payment?.querySelector(':scope > details.platform-compose-notes'),
+                    [':scope > textarea#payment-notes[name=payment_notes]']), 'only optional platform payment notes');
+            }
+            for (const item of all('#invoice-payments .platform-payment-list > li[id^=platform-payment-]')) {
+                const notes = item.querySelector(':scope > details.platform-billing-private:has(> p[dir=auto])');
+                if (notes) check(platformPanel(notes) && exposed(item.querySelector('time')), 'reference-only payment notes');
+            }
+            const panel = find('.platform-invoice-sidebar > details.form-section');
+            const actions = [];
+            for (const key of ['email','delete']) {
+                const form = ':scope > form[method=post]' + (key === 'delete' ? '#invoice-delete' : ':not([id])');
+                const action = panel?.querySelector(form);
+                if (!action && key === 'delete') continue;
+                if (!action || new URL(action.action).origin !== location.origin || new URL(action.action).pathname !== path + '/' + key) {
+                    check(false, 'platform invoice secondary action destination');
+                    continue;
+                }
+                actions.push(form, form + ' > ' + hidden(csrf), form + ' > button[type=submit][data-billing-review=' + key + ']');
+                if (key === 'delete') actions.push(form + ' > ' + hidden('invoice_review'));
+            }
+            check(platformPanel(panel, actions), 'only email log and permitted invoice deletion');
+        }
+
+        if (path === '/controlplane/whatsapp' && tab === 'send') {
+            const form = find('#pane-send #messaging-test-form');
+            if (form) {
+                const mode = form.querySelector('#message-send_mode')?.value;
+                const source = form.querySelector('#message-template_source')?.value;
+                const custom = mode === 'template' && ['explicit','fallback'].includes(source);
+                const manual = form.querySelector('.messaging-fields > details[data-show=custom]');
+                const json = manual?.querySelector('textarea#message-template_components_json');
+                const fields = ['#message-target_number[required]', '#message-send_mode', '.messaging-actions a[href]',
+                    '.messaging-actions button[type=submit]'];
+                if (mode === 'text') fields.push('#message-message[required]');
+                if (mode === 'template') {
+                    fields.push('#message-template_source');
+                    if (source === 'explicit') fields.push('#message-template_name[required]', '#message-template_language');
+                    if (source === 'trigger_template') fields.push('#message-trigger_key[required]');
+                    if (!custom || !json?.value.trim()) fields.push('#message-template_body_params');
+                }
+                check(form.method === 'post' && form.action === base + 'whatsapp/review-test'
+                    && (params.has('clinic_id') ? exposed(form.querySelector('#message-clinic_id strong'))
+                        : direct(form.querySelector('select#message-clinic_id[required]')))
+                    && ['text','template'].includes(mode) && directControls(form, fields), 'direct test message and review');
+                check(manual?.hidden === !custom && json?.disabled === !custom
+                    && platformPanel(manual, [':scope > textarea#message-template_components_json[name=template_components_json]'],
+                        !custom), 'only mode-specific manual message components');
+            } else {
+                check(exposed(find('#pane-send [role=status]')) && direct(find('#pane-send [role=status] + a[href]')),
+                    'direct test message unavailable guidance');
+            }
+        }
+
+        const waSettings = tab === 'whatsapp-templates' || (tab === 'communications' && params.get('subtab') === 'whatsapp-templates');
+        const pane = params.get('wa_tab') || 'templates';
+        if (path === '/controlplane/settings' && waSettings && ['templates','credentials'].includes(pane)) {
+            const section = find('.platform-settings-content > #wa-settings-pane-' + pane);
+            const current = find('#settings-sections > #nav-wa-' + pane + '[aria-current=page]');
+            check(exposed(section) && current && (direct(current) || direct(find('button#settings-menu[aria-controls=settings-sections]')))
+                && direct(find('.page-title-row a[href="' + base + 'whatsapp"]')), 'direct platform messaging navigation');
+            const status = panel => {
+                const label = panel?.querySelector(':scope > summary > span');
+                return shown(label) && label.textContent.trim();
+            };
+            if (pane === 'credentials') {
+                // Check the four status summaries and independent rotation forms without reading any credential.
+                for (const key of ['wa_access_token','wa_app_secret','wa_verify_token','wa_phone_number_id']) {
+                    const panel = section?.querySelector('.form-section > details.platform-disclosure:has(input#secret-' + key + ')');
+                    const password = '.settings-fields > .form-field > .studio-password > ';
+                    check(status(panel) && panel.querySelector('form.settings-credential[data-sensitive-settings] > '
+                        + hidden('secret_key') + '[value="' + key + '"]')
+                        && platformPanel(panel, post('whatsapp/rotate-secret', ['secret_key'], [
+                            password + 'input#secret-' + key + '[name=new_value][type=password][autocomplete=new-password][required]',
+                            password + 'button.studio-password-toggle[type=button][aria-controls=secret-' + key + '][aria-label]',
+                            '.settings-fields > .form-field > input#note-' + key + '[name=rotation_note]'
+                        ], 'button.secondary[type=submit]')), 'credential status and isolated rotation');
+                }
+            } else {
+                const form = section?.querySelector(':scope > form.settings-form[data-settings-form]');
+                check(form?.method === 'post' && form.action === base + 'settings/whatsapp-templates'
+                    && form.querySelector('input[type=hidden][name=wa_section][value=templates]')
+                    && direct(form.querySelector('.settings-save > button.primary[type=submit]')), 'direct shared template save');
+                const editor = key => form?.querySelector(':scope > .form-section > details.platform-disclosure#wa-template-editor-' + key);
+                const field = ':scope > .settings-fields > .form-field > ';
+                check(platformPanel(editor('fallback'), [field + 'input#wa-fallback-name[name="fallback_template[name]"]',
+                    field + 'textarea#wa-fallback-body[name="fallback_template[reference_body_text]"]']), 'only fallback template fields');
+                for (const key of ['appointment_reminder','appointment_confirmation','follow_up','no_show_follow_up','payment_reminder']) {
+                    const panel = editor(key);
+                    const controls = ['name','header_param_key','reference_header_text','body_param_keys','reference_body_text',
+                        'button_type','button_index','button_param_key','reference_button_text'].map(name => {
+                        const tag = name === 'button_type' ? 'select' : name === 'reference_body_text' ? 'textarea' : 'input[type=text]';
+                        return field + tag + '#wa-' + key + '-' + name + '[name="trigger_templates[' + key + '][' + name + ']"]';
+                    });
+                    // Only passive variables and sample wording can sit one level deeper.
+                    const help = [':scope > details.settings-context:has(> dl > dt > code)'];
+                    const sample = field + 'textarea#wa-' + key + '-reference_body_text + details:has(> p[dir=rtl])';
+                    if (panel?.querySelector(sample)) help.push(sample);
+                    check(status(panel) && (location.hash !== '#' + panel.id || panel.open)
+                        && help.every(selector => platformPanel(panel.querySelector(selector), [], !panel.open))
+                        && platformPanel(panel, [...controls, ...help]), 'named template editor, readiness and reference-only help');
+                }
+            }
+        }
+    }
+    check(all('main details').every(panel => secondary.has(panel)), 'no concealed workflows');
+    for (const select of all('#clinical-size,#directory-size,#money-length,#stock-size,#records-size')) {
+        check(select.value === '100', 'default page size');
+    }
+    // Delivery retries are record actions and the clinical alert refresh is always available.
+    for (const retry of all('[id$="-retry"],[data-records-retry],.money-retry,.money-stats-retry,.notification-retry,'
+        + '[data-directory-retry],[data-doctor-retry],[data-report-retry],[data-email-retry],button[data-retry],#calendar-fallback')) {
+        check(!retry.getClientRects().length, 'visible retry');
+    }
     const rows = all('tbody tr');
     if (['/patients', '/treatments', '/finance', '/examinations'].includes(location.pathname)) {
         check(rows.length > 0 && rows.some(row => row.querySelector('button,a')), 'actionable records');
@@ -34,25 +768,24 @@
         return (Math.max(x,y)+.05) / (Math.min(x,y)+.05);
     }
     let checked = 0;
-    const visible = node => node.checkVisibility({visibilityProperty:true, opacityProperty:true});
     for (const button of all('.button,.search-trigger,.command-result,.studio-icon-action,.studio-row-menu-trigger')) {
         if (!visible(button) || button.matches(':disabled,[aria-disabled=true]')) continue;
         const style = getComputedStyle(button);
         const fill = style.backgroundColor;
-        const label = button.className;
         let parent = button.parentElement;
         while (parent && getComputedStyle(parent).backgroundColor === 'rgba(0, 0, 0, 0)') parent = parent.parentElement;
         const surface = parent && getComputedStyle(parent).backgroundColor;
         if (button.matches('.secondary,.search-trigger,.command-result,.studio-icon-action,.studio-row-menu-trigger')) {
-            check(style.borderTopWidth === '0px' && !style.boxShadow.includes('inset'), 'permanent stroke ' + label);
-            check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15), 'blended fill ' + label);
+            check(style.borderTopWidth === '0px' && !style.boxShadow.includes('inset'), 'permanent stroke');
+            check(fill.startsWith('rgb(') && (!surface || contrast(fill,surface) >= 1.15), 'blended fill');
         }
         const background = fill.startsWith('rgb(') ? fill : surface;
         if (!background) continue;
-        if (button.textContent.trim()) check(contrast(style.color,background) >= 4.5, 'text contrast ' + label);
+        if (button.textContent.trim()) check(contrast(style.color,background) >= 4.5, 'text contrast');
         const icon = button.querySelector('svg');
-        if (icon) check(visible(icon) && icon.getBoundingClientRect().width > 0 && contrast(getComputedStyle(icon).color,background) >= 3, 'icon ' + label);
+        if (icon) check(visible(icon) && icon.getBoundingClientRect().width > 0 && contrast(getComputedStyle(icon).color,background) >= 3, 'icon');
         checked++;
     }
-    return {checked, path: location.pathname, width: innerWidth, locale: document.documentElement.lang, rows: rows.length, failures: [...new Set(failures)]};
+    return {checked, width: innerWidth, locale: ['en','ar'].includes(locale) ? locale : null,
+        rows: rows.length, failures: [...new Set(failures)]};
 })()

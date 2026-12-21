@@ -40,15 +40,23 @@ foreach (['history_runtime','clinical_presentation_runtime','workspace_details']
 }
 // Subranges from fb3cfd97 exclude retired preview metrics, SVG loader and editor logic.
 $style = section($view, '    .patient-odontogram-mini-svg {', '</style>');
-$fdi = section($view, '$getFDINumber = static function (', '$isRtl = !empty($is_rtl);');
 check(hash('sha256', $style) === '0fa4535cc246b061015f27d73f2e8e349fbfd4da9e070a822b4d1a9c36891654', 'Mini chart style');
-check(hash('sha256', $fdi) === '9cb8e86eb5c24587af72d2e5c18b6ca1f02afd853bc3a5f398e688b89b805f3a', 'FDI numbering');
+// The workspace has one read-only preview. The full editor remains at its existing route.
+$clinical = $partials['clinical_presentation_runtime'];
+check(!str_contains($view, 'id="toothModal"') && !str_contains($clinical, 'updateTooth('), 'No duplicate chart writer');
+check(str_contains($clinical, 'patientChargeDrawerForm') && str_contains($clinical, 'data-clinical-charge-line'), 'Charge drawer connected');
+check(str_contains($partials['workspace_details'], "workflow_context_url('odontogram/'"), 'Full chart link');
+$chart = source(APPPATH.'Views/odontogram/index.php');
+check(str_contains($chart, 'id="toothModal"') && str_contains($chart, 'studio-chart.js'), 'Dedicated editor connected');
+foreach ([11,21,31,41] as $quadrant=>$first) {
+    for ($n=0; $n<8; ++$n) {
+        check(App\Services\ChartEvidence::secondary($quadrant*8+$n+1) === $first+$n, 'Existing FDI identity');
+    }
+}
 $mini = section($partials['history_runtime'], 'const patientMiniOdontogramData =', '    // Global variables for filtering');
-$full = section($partials['clinical_presentation_runtime'], '    // Odontogram functionality', '    function openToothModal(');
 $flags = ' | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT';
-check(substr_count($mini, $flags) === 1 && substr_count($full, $flags) === 5, 'All six JSON data slots hardened');
+check(substr_count($mini, $flags) === 1 && !str_contains($clinical, 'odontogramData'), 'One protected read-only chart payload');
 check(hash('sha256', str_replace($flags, '', section($mini, 'const patientMiniOdontogramData =', '        const conditionColors ='))) === 'd8b4bbd90901e2e5fd96e32a6169b5a555799104d1f3f2a044fdbe40cde1bb18', 'Original mini initialization');
-check(hash('sha256', str_replace($flags, '', $full)) === '06a7bc75e8069fbe709b77ff4a2e0adf956c6cf6f693e2f016342f7de81013d4', 'Original chart data and numbering switch');
 check(App\Services\ChartEvidence::template() !== '' && str_contains($view, '\App\Services\ChartEvidence::template()')
     && str_contains($partials['workspace_details'], '<?= $miniOdontogramInlineSvg ?>'), 'Pinned native chart connected');
 foreach (['json_encode(\App\Services\ChartEvidence::COLORS)', 'json_encode(\App\Services\ChartEvidence::SHAPES)',

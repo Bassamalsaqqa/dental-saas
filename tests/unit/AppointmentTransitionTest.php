@@ -7,6 +7,7 @@ namespace Tests\Unit;
 use App\Controllers\Appointment;
 use App\Models\AppointmentModel;
 use App\Services\ActivityLogger;
+use App\Services\AppointmentStageReview;
 use App\Services\AppointmentVisitStageService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\HTTP\IncomingRequest;
@@ -26,6 +27,12 @@ class TestableAppointment extends Appointment
     public ?array $mockAssessment = null;
     public ?array $mockCompletionDecision = null;
     public ?\Throwable $mockCompletionException = null;
+    public bool $canViewVisit = true;
+
+    protected function hasPermission($module, $action): bool
+    {
+        return $this->canViewVisit && $module === 'appointments' && $action === 'view';
+    }
 
     protected function canViewCheckoutFinance(): bool
     {
@@ -110,7 +117,8 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->mockActivityLogger = $this->createMock(ActivityLogger::class);
         $this->visitStageService = new AppointmentVisitStageService();
 
-        $this->controller = new TestableAppointment();
+        // The production constructor and BaseController::initController load database-backed services.
+        $this->controller = (new \ReflectionClass(TestableAppointment::class))->newInstanceWithoutConstructor();
         $this->setProtected('db', $this->mockDb);
         $this->setProtected('appointmentModel', $this->mockAppointmentModel);
         $this->setProtected('activityLogger', $this->mockActivityLogger);
@@ -158,8 +166,8 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $request->ajaxFlag = $isAjax;
         $request->postData = $post;
 
-        $response = new Response($appConfig);
-        $this->controller->initController($request, $response, Services::logger());
+        $this->setProtected('request', $request);
+        $this->setProtected('response', new Response($appConfig));
 
         return $request;
     }
@@ -268,23 +276,95 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->assertSame('Invalid expected stage.', $body['message']);
     }
 
+    private function visit(string $stage): array
+    {
+        return ['id' => 10, 'clinic_id' => 7, 'patient_id' => 55, 'status' => $stage,
+            'appointment_date' => '2030-01-07', 'appointment_time' => '10:00:00', 'duration' => 30,
+            'provider_user_id' => 28, 'room_id' => 4, 'notes' => 'Synthetic visit'];
+    }
+
+    public function testAmendedDetailAndDayListHaveTheSameReview(): void
+    {
+        $original = $this->visit('ready');
+        $head = ['revision' => 2, 'appointment_id' => 10, 'appointment_time' => '10:15:00',
+            'provider_user_id' => 29, 'chair_name' => null, 'room_id' => 5];
+        $effective = AppointmentStageReview::effective($original, $head);
+        $list = ['schedule_revision' => '2', 'appointment_time' => '10:15:00', 'provider_user_id' => '29',
+            'room_id' => '5', 'routing_group' => 'waiting', 'first_name' => 'Synthetic'] + $original;
+        $review = AppointmentStageReview::revision($effective);
+        self::assertSame($review, AppointmentStageReview::revision($list));
+        self::assertNotSame($review, AppointmentStageReview::revision($original));
+        foreach (['schedule_revision' => 3, 'patient_id' => 56, 'room_id' => 4, 'provider_user_id' => 28,
+            'appointment_time' => '10:30:00', 'duration' => 60, 'notes' => 'Changed'] as $field => $value) {
+            self::assertNotSame($review, AppointmentStageReview::revision([$field => $value] + $list), $field);
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([['appointment_time' => '11:00:00']])]
+    #[\PHPUnit\Framework\Attributes\TestWith([['provider_user_id' => 29]])]
+    #[\PHPUnit\Framework\Attributes\TestWith([['schedule_revision' => 1]])]
+    #[\PHPUnit\Framework\Attributes\TestWith([['patient_id' => 56, 'status' => 'arrived']])]
+    public function testChangedBookingCannotAdvanceOrRefreshReview(array $changes): void
+    {
+        $this->setupRequest(['status' => 'confirmed', 'expected_status' => 'scheduled',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled'))]);
+        $current = $changes + $this->visit('scheduled');
+        $this->mockAppointmentModel->expects(self::once())->method('findForUpdateByClinic')->with(7, 10)
+            ->willReturn($current);
+        $this->mockAppointmentModel->expects(self::never())->method('conditionalStatusUpdate');
+        $this->mockActivityLogger->expects(self::never())->method('logAppointmentActivity');
+        $response = $this->controller->transition(10);
+        self::assertSame(409, $response->getStatusCode());
+        $body = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('APPOINTMENT_REVIEW_CHANGED', $body['error']);
+        self::assertSame($current['status'], $body['current_status']);
+        self::assertSame([], $body['allowed_statuses']);
+        self::assertArrayNotHasKey('record_revision', $body);
+        self::assertTrue($this->mockDb->transRolledBack);
+    }
+
+    public function testLegacyActionsAlsoRequireReview(): void
+    {
+        $this->mockAppointmentModel->expects(self::exactly(3))->method('findForUpdateByClinic')
+            ->willReturn($this->visit('scheduled'), $this->visit('checkout'), $this->visit('scheduled'));
+        $this->mockAppointmentModel->expects(self::never())->method('conditionalStatusUpdate');
+        $this->mockActivityLogger->expects(self::never())->method('logAppointmentActivity');
+        foreach (['confirm', 'complete', 'cancel'] as $action) {
+            $this->setupRequest();
+            $response = $this->controller->$action(10);
+            self::assertSame(409, $response->getStatusCode());
+            self::assertSame('APPOINTMENT_REVIEW_CHANGED', json_decode($response->getBody(), true)['error']);
+        }
+    }
+
+    public function testLostViewPermissionConcealsCurrentStageOnConflict(): void
+    {
+        $this->controller->canViewVisit = false;
+        $this->setupRequest(['status' => 'arrived', 'expected_status' => 'scheduled',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled'))]);
+        $this->mockAppointmentModel->method('findForUpdateByClinic')->willReturn($this->visit('arrived'));
+        $this->mockAppointmentModel->expects(self::never())->method('conditionalStatusUpdate');
+        $response = $this->controller->transition(10);
+        self::assertSame(409, $response->getStatusCode());
+        $body = json_decode($response->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertArrayNotHasKey('current_status', $body);
+        self::assertArrayNotHasKey('record_revision', $body);
+        self::assertSame([], $body['allowed_statuses']);
+    }
+
     public function testStaleExpectedStatusReturns409ConflictWithAllowedNextStages(): void
     {
         $this->setupRequest([
             'status' => 'arrived',
             'expected_status' => 'scheduled',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled')),
         ], true);
 
         // Actual DB row is already 'arrived' (modified concurrently)
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'arrived',
-            ]);
+            ->willReturn($this->visit('arrived'));
 
         // Must NOT attempt conditional update or audit log
         $this->mockAppointmentModel->expects($this->never())
@@ -298,6 +378,7 @@ final class AppointmentTransitionTest extends CIUnitTestCase
 
         $this->assertFalse($body['success']);
         $this->assertSame('CONFLICT', $body['error']);
+        self::assertSame(AppointmentStageReview::revision($this->visit('arrived')), $body['record_revision']);
         $this->assertSame('The appointment status has changed since the page was loaded.', $body['message']);
         $this->assertSame('arrived', $body['current_status']);
         $this->assertSame(['ready', 'in_chair', 'cancelled'], $body['allowed_statuses']);
@@ -309,17 +390,13 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'completed',
             'expected_status' => 'scheduled',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled')),
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'scheduled',
-            ]);
+            ->willReturn($this->visit('scheduled'));
 
         $this->mockAppointmentModel->expects($this->never())
             ->method('conditionalStatusUpdate');
@@ -339,18 +416,14 @@ final class AppointmentTransitionTest extends CIUnitTestCase
     {
         $this->setupRequest([
             'status' => 'arrived',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled')),
             // No expected_status parameter
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'scheduled',
-            ]);
+            ->willReturn($this->visit('scheduled'));
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('conditionalStatusUpdate')
@@ -378,17 +451,13 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'ready',
             'expected_status' => 'arrived',
+            'record_revision' => AppointmentStageReview::revision($this->visit('arrived')),
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'arrived',
-            ]);
+            ->willReturn($this->visit('arrived'));
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('conditionalStatusUpdate')
@@ -414,17 +483,13 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'ready',
             'expected_status' => 'arrived',
+            'record_revision' => AppointmentStageReview::revision($this->visit('arrived')),
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'arrived',
-            ]);
+            ->willReturn($this->visit('arrived'));
 
         // Simulating conditionalStatusUpdate returning false (e.g. 0 affected rows or query failure)
         $this->mockAppointmentModel->expects($this->once())
@@ -446,17 +511,13 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'ready',
             'expected_status' => 'arrived',
+            'record_revision' => AppointmentStageReview::revision($this->visit('arrived')),
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'arrived',
-            ]);
+            ->willReturn($this->visit('arrived'));
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('conditionalStatusUpdate')
@@ -478,17 +539,13 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'completed',
             'expected_status' => 'checkout',
+            'record_revision' => AppointmentStageReview::revision($this->visit('checkout')),
         ], true);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'checkout',
-            ]);
+            ->willReturn($this->visit('checkout'));
 
         $this->controller->mockAssessment = [
             'requires_override' => true,
@@ -515,6 +572,7 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'completed',
             'expected_status' => 'checkout',
+            'record_revision' => AppointmentStageReview::revision($this->visit('checkout')),
             'checkout_override' => '1',
             'checkout_override_reason' => 'Patient promised to pay tomorrow',
         ], true);
@@ -522,12 +580,7 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'checkout',
-            ]);
+            ->willReturn($this->visit('checkout'));
 
         $this->controller->mockAssessment = [
             'requires_override' => true,
@@ -573,6 +626,7 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'completed',
             'expected_status' => 'checkout',
+            'record_revision' => AppointmentStageReview::revision($this->visit('checkout')),
             'checkout_override' => '1',
             'checkout_override_reason' => $longReason,
         ], true);
@@ -580,12 +634,7 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'checkout',
-            ]);
+            ->willReturn($this->visit('checkout'));
 
         $this->controller->mockAssessment = [
             'requires_override' => true,
@@ -634,18 +683,14 @@ final class AppointmentTransitionTest extends CIUnitTestCase
         $this->setupRequest([
             'status' => 'arrived',
             'expected_status' => 'scheduled',
+            'record_revision' => AppointmentStageReview::revision($this->visit('scheduled')),
             'return_to' => 'dashboard',
         ], false);
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('findForUpdateByClinic')
             ->with(7, 10)
-            ->willReturn([
-                'id' => 10,
-                'clinic_id' => 7,
-                'patient_id' => 55,
-                'status' => 'scheduled',
-            ]);
+            ->willReturn($this->visit('scheduled'));
 
         $this->mockAppointmentModel->expects($this->once())
             ->method('conditionalStatusUpdate')

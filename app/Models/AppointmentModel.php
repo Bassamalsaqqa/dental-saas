@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Services\AppointmentRecoveryQueueService;
+use App\Services\AppointmentEffectiveSchedule;
+use App\Services\AppointmentStageReview;
 use App\Services\ClinicSchedulingSettings;
 use App\Services\ClinicTemporalPolicyService;
 use CodeIgniter\Database\BaseBuilder;
@@ -97,33 +99,25 @@ class AppointmentModel extends TenantAwareModel
         return $data;
     }
 
-    /** Null indicates protected evidence. Hold the same appointment lock as clinical creation. */
-    public function deleteUnlinked(int $clinic, int $id): ?bool
+    /** Null indicates protected evidence. Review, removal and audit own one transaction. */
+    public function deleteUnlinked(int $clinic, int $id, string $revision, callable $audit): ?bool
     {
-        if ($clinic <= 0 || $id <= 0 || $this->db->transDepth || !$this->db->transBegin()) return false;
-        try {
-            $db = $this->db;
+        $db = $this->db;
+        if ($clinic <= 0 || $id <= 0 || $db->transDepth) return false;
+        return \App\Services\ClinicalWriteTransaction::run($db, function () use ($db, $clinic, $id, $revision, $audit) {
             $db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
-            $row = $db->query('SELECT id FROM appointments WHERE clinic_id = ? AND id = ? FOR UPDATE',
+            $row = $db->query('SELECT * FROM appointments WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE',
                 [$clinic, $id])->getRowArray();
-            if (!$row) {
-                $db->transRollback();
-                return false;
-            }
-            $schedule = new \App\Services\AppointmentEffectiveSchedule($db);
-            if ($schedule->deletionProtected($clinic, $id)) {
-                $db->transRollback();
+            if (!$row) return false;
+            \App\Services\ClinicalActionRevision::check($revision, 'appointment', $row);
+            if ((new \App\Services\AppointmentEffectiveSchedule($db))->deletionProtected($clinic, $id)) {
                 return null;
             }
-            if (!$this->where('clinic_id', $clinic)->delete($id) || !$db->transStatus() || !$db->transCommit()) {
-                if ($db->transDepth) $db->transRollback();
-                return false;
+            if (!$this->where('clinic_id', $clinic)->delete($id) || $db->affectedRows() !== 1 || !$audit($row)) {
+                throw new \RuntimeException('Appointment removal not recorded.');
             }
             return true;
-        } catch (\Throwable $e) {
-            if ($this->db->transDepth) $this->db->transRollback();
-            throw $e;
-        }
+        }, true);
     }
 
     public function scheduleBuilder(?int $clinicId = null, ?string $start = null, ?string $end = null): \CodeIgniter\Database\BaseBuilder
@@ -213,10 +207,10 @@ class AppointmentModel extends TenantAwareModel
         }
     }
 
-    public function getAppointmentStatsByClinic($clinicId)
+    public function getAppointmentStatsByClinic($clinicId, ?string $clinicToday = null)
     {
         try {
-            $today = $this->db->escape(date('Y-m-d'));
+            $today = $this->db->escape($clinicToday ?? date('Y-m-d'));
             $row = $this->scheduleBuilder()->where('clinic_id', $clinicId)
                 ->select("COUNT(*) AS total_appointments,
                     COUNT(CASE WHEN appointment_date = {$today} THEN 1 END) AS today_appointments,
@@ -489,7 +483,8 @@ class AppointmentModel extends TenantAwareModel
     }
 
     /**
-     * Find an appointment by ID and clinic with a row lock (FOR UPDATE).
+     * Lock the appointment before reading its effective schedule. Amendments
+     * take this same parent lock before appending a new revision.
      */
     public function findForUpdateByClinic(int $clinicId, int $id): ?array
     {
@@ -498,7 +493,7 @@ class AppointmentModel extends TenantAwareModel
         }
 
         $query = $this->db->query(
-            "SELECT id, clinic_id, patient_id, status FROM {$this->table} WHERE id = ? AND clinic_id = ? FOR UPDATE",
+            "SELECT * FROM {$this->table} WHERE id = ? AND clinic_id = ? FOR UPDATE",
             [$id, $clinicId]
         );
 
@@ -507,7 +502,11 @@ class AppointmentModel extends TenantAwareModel
         }
 
         $row = $query->getRowArray();
-        return is_array($row) ? $row : null;
+        if (!is_array($row)) {
+            return null;
+        }
+        $schedule = new AppointmentEffectiveSchedule($this->db);
+        return AppointmentStageReview::effective($row, $schedule->ready() ? $schedule->head($clinicId, $id) : null);
     }
 
     /**

@@ -1,160 +1,108 @@
-(function () {
-    const openStack = [];
-    const triggerMap = new Map();
+/* Side sheets keep the current form nodes, including entered values, between openings. */
+(() => {
+    'use strict';
+    const stack = [];
+    const background = new Map();
+    const resolve = value => typeof value === 'string' ? document.getElementById(value) : value;
+    const current = () => stack.at(-1)?.drawer;
 
-    function getDrawer(idOrElement) {
-        if (!idOrElement) return null;
-        return typeof idOrElement === 'string' ? document.getElementById(idOrElement) : idOrElement;
+    function syncBackground() {
+        const active = current();
+        document.documentElement.classList.toggle('app-drawer-lock', !!active);
+        document.body.classList.toggle('app-drawer-lock', !!active);
+        if (!active) {
+            for (const [node, original] of background) node.inert = original;
+            background.clear();
+            return;
+        }
+        for (const node of document.body.children) {
+            if (node.matches('script,style,link,dialog')) continue;
+            if (!background.has(node)) background.set(node, node.inert);
+            node.inert = node !== active || background.get(node);
+        }
     }
 
-    function getFocusable(root) {
-        return Array.from(root.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])'))
-            .filter((element) => !element.matches(':disabled') && (element.offsetParent !== null || element === document.activeElement));
+    function controls(drawer) {
+        return Array.from(drawer.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex]'))
+            .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]')
+                && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
     }
 
-    function setBodyLock() {
-        document.documentElement.classList.toggle('app-drawer-lock', openStack.length > 0);
-        document.body.classList.toggle('app-drawer-lock', openStack.length > 0);
-    }
+    function open(id, trigger = document.activeElement) {
+        const drawer = resolve(id);
+        if (!drawer?.classList.contains('app-drawer') || stack.some(item => item.drawer === drawer)) return;
+        const menu = trigger?.closest('[popover]');
+        const opener = menu ? document.querySelector('[popovertarget="' + CSS.escape(menu.id) + '"]') : trigger;
+        if (menu?.matches(':popover-open')) menu.hidePopover();
+        const entry = {drawer, opener};
+        stack.push(entry);
 
-    function ensureDrawerPortal(drawer) {
-        if (!drawer || drawer.parentElement === document.body) return;
-        document.body.appendChild(drawer);
-    }
-
-    function syncDrawerDirection(drawer) {
-        const direction = document.documentElement.getAttribute('dir') || document.body.getAttribute('dir') || 'ltr';
-        const normalized = direction === 'rtl' ? 'rtl' : 'ltr';
-        drawer.setAttribute('dir', normalized);
-        drawer.classList.toggle('app-drawer--rtl', normalized === 'rtl');
-        drawer.classList.toggle('app-drawer--ltr', normalized !== 'rtl');
-    }
-
-    function openDrawer(id, trigger) {
-        const drawer = getDrawer(id);
-        if (!drawer || drawer.classList.contains('is-open')) return;
-
-        ensureDrawerPortal(drawer);
-        syncDrawerDirection(drawer);
-        triggerMap.set(drawer.id, trigger || document.activeElement);
+        if (drawer.parentElement !== document.body) document.body.append(drawer);
+        drawer.dir = document.documentElement.dir || document.body.dir || 'ltr';
+        drawer.classList.toggle('app-drawer--rtl', drawer.dir === 'rtl');
+        drawer.classList.toggle('app-drawer--ltr', drawer.dir !== 'rtl');
         drawer.setAttribute('aria-hidden', 'false');
-        drawer.classList.remove('is-settled');
         drawer.classList.remove('hidden');
-        requestAnimationFrame(() => { if (openStack.includes(drawer.id)) drawer.classList.add('is-open'); });
-        openStack.push(drawer.id);
-        setBodyLock();
+        syncBackground();
 
-        window.setTimeout(() => {
-            if (!openStack.includes(drawer.id)) return;
-            if (typeof window.initAppSelects === 'function') {
-                window.initAppSelects(drawer);
-            }
-            if (typeof window.initializeClinicDateInputs === 'function') {
-                window.initializeClinicDateInputs(drawer);
-            }
-            if (typeof window.initializeClinicTimeInputs === 'function') {
-                window.initializeClinicTimeInputs(drawer);
-            }
-            if (typeof window.initContextualAppointmentForms === 'function') {
-                window.initContextualAppointmentForms(drawer);
-            }
-            if (typeof window.initContextualTreatmentForms === 'function') {
-                window.initContextualTreatmentForms(drawer);
-            }
-            if (typeof window.initContextualExaminationForms === 'function') {
-                window.initContextualExaminationForms(drawer);
-            }
-            if (typeof window.initFinanceCalculators === 'function') {
-                window.initFinanceCalculators(drawer);
-            }
+        window.initAppSelects?.(drawer);
+        window.initializeClinicDateInputs?.(drawer);
+        window.initializeClinicTimeInputs?.(drawer);
+        window.initContextualAppointmentForms?.(drawer);
+        window.initContextualTreatmentForms?.(drawer);
+        window.initContextualExaminationForms?.(drawer);
+        window.initFinanceCalculators?.(drawer);
 
-            const focusable = getFocusable(drawer);
-            (focusable.find((el) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName)) || focusable[0])?.focus();
-        }, 80);
-
-        window.setTimeout(() => {
-            if (drawer.classList.contains('is-open')) {
-                drawer.classList.add('is-settled');
-            }
-        }, 240);
+        // Do not schedule a delayed focus that can undo a user's first click or a rapid cancellation.
+        drawer.classList.add('is-open', 'is-settled');
+        const fields = controls(drawer);
+        const first = fields.find(field => field.matches('[aria-invalid="true"]'))
+            || fields.find(field => field.matches('input,select,textarea')) || fields[0];
+        first?.focus();
     }
 
-    function closeDrawer(id) {
-        const drawer = getDrawer(id);
-        if (!drawer || !openStack.includes(drawer.id)) return;
-
-        drawer.classList.remove('is-open');
-        drawer.classList.remove('is-settled');
-        openStack.splice(openStack.lastIndexOf(drawer.id), 1);
-        setBodyLock();
-
-        window.setTimeout(() => {
-            if (openStack.includes(drawer.id)) return;
-            drawer.setAttribute('aria-hidden', 'true');
-            drawer.classList.add('hidden');
-            const trigger = triggerMap.get(drawer.id);
-            triggerMap.delete(drawer.id);
-            const restoreTarget = trigger?.getClientRects().length ? trigger : trigger?.closest('details')?.querySelector('summary');
-            restoreTarget?.focus();
-        }, 230);
+    function close(id) {
+        const drawer = resolve(id);
+        if (!drawer || current() !== drawer) return;
+        const {opener} = stack.pop();
+        drawer.classList.remove('is-open', 'is-settled');
+        drawer.classList.add('hidden');
+        syncBackground();
+        const restore = opener?.getClientRects().length ? opener : opener?.closest('details')?.querySelector('summary');
+        restore?.focus();
+        drawer.setAttribute('aria-hidden', 'true');
     }
 
-    function closeTopDrawer() {
-        const id = openStack[openStack.length - 1];
-        if (id) closeDrawer(id);
-    }
-
-    document.addEventListener('click', function (event) {
+    const closeTop = () => close(current());
+    document.addEventListener('click', event => {
+        if (event.defaultPrevented) return;
         const opener = event.target.closest('[data-app-drawer-open]');
+        const closer = event.target.closest('[data-app-drawer-close]');
         if (opener) {
             event.preventDefault();
-            openDrawer(opener.getAttribute('data-app-drawer-open'), opener);
-            return;
-        }
-
-        const closer = event.target.closest('[data-app-drawer-close]');
-        if (closer) {
+            open(opener.dataset.appDrawerOpen, opener);
+        } else if (closer) {
             event.preventDefault();
-            closeDrawer(closer.getAttribute('data-app-drawer-close'));
-            return;
-        }
-
-        const shell = event.target.closest('.app-drawer__shell');
-        if (shell && !event.target.closest('.app-drawer__panel')) {
-            event.preventDefault();
-            closeDrawer(shell.closest('.app-drawer')?.id);
+            close(closer.dataset.appDrawerClose);
         }
     });
 
-    document.addEventListener('keydown', function (event) {
-        const id = openStack[openStack.length - 1];
-        if (!id) return;
-        const drawer = getDrawer(id);
-        if (!drawer) return;
-
+    document.addEventListener('keydown', event => {
+        const drawer = current();
+        if (!drawer || event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
         if (event.key === 'Escape') {
             event.preventDefault();
-            closeTopDrawer();
-            return;
-        }
-
-        if (event.key !== 'Tab') return;
-        const focusable = getFocusable(drawer);
-        if (!focusable.length) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault();
-            last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
+            closeTop();
+        } else if (event.key === 'Tab') {
+            const fields = controls(drawer);
+            const first = fields[0], last = fields.at(-1);
+            if (!fields.length || !drawer.contains(document.activeElement) ||
+                document.activeElement === (event.shiftKey ? first : last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first)?.focus();
+            }
         }
     });
 
-    window.AppDrawer = {
-        open: openDrawer,
-        close: closeDrawer,
-        closeTop: closeTopDrawer
-    };
+    window.AppDrawer = {open, close, closeTop};
 })();

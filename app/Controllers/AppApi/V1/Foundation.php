@@ -103,6 +103,14 @@ class Foundation extends Controller
             return $this->error('unauthenticated', 'Authentication required.', 401);
         }
 
+        // Only the audited web exits may leave global mode or an impersonation visit.
+        if (session('global_mode') === true) {
+            return $this->error('tenant_plane_required', 'Tenant mode is required for this resource.', 403);
+        }
+        if (session('is_impersonating') === true || (int) session('impersonated_clinic_id') > 0) {
+            return $this->error('tenant_context_forbidden', 'Web impersonation is not supported for App API resources.', 403);
+        }
+
         $clinicId = (int) ($this->input('clinic_id') ?? 0);
         if ($clinicId <= 0) {
             return $this->error('validation_failed', 'Please correct the highlighted fields.', 422, [
