@@ -30,6 +30,8 @@ Return JSON without HTML or redirects. The [separate React client](refactor/LOVA
 
 Inspect tests and bootstraps before execution. For source checks run `git diff --check` and `bash scripts/ci/saas_guardrails.sh`. With dependencies installed, `npm test` runs the [selected PHPUnit and JavaScript checks](../package.json). Avoid blanket PHPUnit runs. Even [AppApiFoundationTest](../tests/unit/AppApiFoundationTest.php) connects to a database in setup.
 
+Run `php scripts/ci/frontend_rebuild_guard.php` with the full Git history. The check compares installed PR 32, the fixed clinic day source commit, HEAD, the index, working files and the [view inventory](UI_CLINIC_DAY_COVERAGE.csv). The first observed route is a sample. A pending row carries no acceptance. Update the source pin and inventory digest only after reviewing the next source diff and evidence. Use `--pr22` to reproduce historical drift and `--final` to check for outstanding human acceptance. Run `python3 -B tests/regression/FrontendReleaseGuard.py` for the offline regression.
+
 ### Database isolation
 
 Verify listener ownership and database identity on this machine. Keep business MySQL (`democa_dental_saas`, port 3306) stopped. Protect prior 3307 data directories and recovery vaults. A port number proves neither ownership nor disposability. Require a verified preservation archive and reference checks before any authorized retirement.

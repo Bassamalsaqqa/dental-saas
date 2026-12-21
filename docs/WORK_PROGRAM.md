@@ -10,7 +10,7 @@
 
 This working tree has no release approval. Use [the isolated runner](../tests/regression/administrator/run.py) only after its synthetic database preflight. Check both languages and role boundaries. Run `python3 -B scripts/verify_milestone.py --details` for index coverage only.
 
-On 21 December 2026 the local review paired 112 screens in English and Arabic at two widths. Traces reached 262 of 317 view files in both languages. The other 55 have source review only in that inventory. The signed-in reflow run found zero overflows across 360 layouts. The SaaS guardrails passed. The [historical frontend check](../scripts/ci/frontend_rebuild_guard.php) still fails against its frozen release and view list. Keep those pins intact and review the differences before release.
+On 21 December 2026 the local review paired 112 screens in English and Arabic at two widths. Traces reached 262 of 317 view files in both languages. The other 55 have source review only in that inventory. The signed-in reflow run found zero overflows across 360 layouts. The SaaS guardrails passed. The [frontend source guard](../scripts/ci/frontend_rebuild_guard.php) now checks the PR 32 baseline, exact clinic day source `a6fce016` and [317 view registrations](UI_CLINIC_DAY_COVERAGE.csv). Its offline regression rejects staged drift. The original PR 22 comparison remains available with `--pr22`. Human acceptance remains pending for 284 entries under `--final`.
 
 ### Booking evidence
 
