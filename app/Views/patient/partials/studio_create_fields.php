@@ -26,6 +26,11 @@ if($dob!==''&&!preg_match('/^\d{4}-\d{2}-\d{2}$/',$dob)){
  $dateErrors=\DateTimeImmutable::getLastErrors();
  $dobValue=$date&&(!$dateErrors||(!$dateErrors['warning_count']&&!$dateErrors['error_count']))?$date->format('Y-m-d'):'';
 }
+// Browsers clear impossible ISO dates in native controls. Keep the rejected entry visible below it.
+if (!$studioEditing && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $dob, $parts)
+    && !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+    $dobValue = '';
+}
 $medicalAlerts=[
  ['alert_has_allergies','patientAnyAllergies','alert_allergies_details','patientAllergyDetails','textarea',false],
  ['alert_taking_medications','patientTakingMedications','alert_medications_details','patientMedicationDetails','textarea',false],
@@ -37,28 +42,56 @@ $medicalAlerts=[
  ['alert_anesthesia_problem','patientAnesthesiaProblem','alert_anesthesia_problem_details','patientAnesthesiaReactionDetails','textarea',false],
 ];
 ?>
-<section class="form-section registration-basics" aria-labelledby="patient-basics">
-    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if(!$studioEditing && $v4Can('patients','view')): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
+<?php $lookup = !$studioEditing && $v4Can('patients','view'); ?>
+<?php if (!$studioEditing): ?>
+<input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+<?php endif ?>
+<section class="form-section registration-basics"<?= $studioEditing ? '' : ' data-intake-identity' ?> aria-labelledby="patient-basics">
+    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
     <div class="registration-fields">
-        <?php foreach(['first_name'=>'patientFirstName','last_name'=>'patientLastName'] as $name=>$label): ?>
-        <div class="form-field">
-            <label for="<?= $name ?>"><?= esc(lang('UI.'.$label)) ?> <span aria-hidden="true">*</span></label>
-            <input id="<?= $name ?>" name="<?= $name ?>" type="text" required minlength="2" maxlength="50" autocomplete="<?= $name==='first_name'?'given-name':'family-name' ?>" value="<?= esc($studioValue($name),'attr') ?>" aria-invalid="<?= isset($studioFormErrors[$name])?'true':'false' ?>" <?= isset($studioFormErrors[$name])?'aria-describedby="'.$name.'-error"':'' ?>>
-            <?php if(isset($studioFormErrors[$name])): ?><p class="field-error" id="<?= $name ?>-error"><?= esc($studioFormErrors[$name]) ?></p><?php endif; ?>
-        </div>
-        <?php endforeach; ?>
+        <?php
+        $names = ['first_name'=>'patientFirstName','last_name'=>'patientLastName'];
+        $order = $studioEditing ? $names + ['phone'=>null] : ['phone'=>null] + $names;
+        foreach ($order as $name => $label):
+            if ($name === 'phone'): ?>
         <div class="form-field form-field--phone">
             <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <span aria-hidden="true">*</span></label>
-            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="[0-9]{9,15}" minlength="9" maxlength="15" autocomplete="tel" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
+            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="<?= $studioEditing ? '[0-9٠-٩۰-۹]' : '[0-9]' ?>{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
             <?php if(isset($studioFormErrors['phone'])): ?><p class="field-error" id="phone-error"><?= esc($studioFormErrors['phone']) ?></p><?php endif; ?>
-            <?php if (!$studioEditing && $v4Can('patients', 'view')): ?>
+            <?php if ($lookup): ?>
                 <input type="hidden" name="review_phone" value="1">
+                <div data-phone-search hidden
+                    data-url="<?= esc(base_url('api/search/patients'), 'attr') ?>"
+                    data-file="<?= esc(base_url('patient/'), 'attr') ?>"
+                    data-no-phone="<?= esc(lang('UI.patientNoPhone'), 'attr') ?>"
+                    data-loading="<?= esc(lang('Studio.phoneLooking'), 'attr') ?>"
+                    data-matches="<?= esc(lang('Studio.phoneMatches'), 'attr') ?>"
+                    data-empty="<?= esc(lang('Studio.phoneNoMatches'), 'attr') ?>"
+                    data-failed="<?= esc(lang('Studio.phoneLookupFailed'), 'attr') ?>"
+                    data-denied="<?= esc(lang('Studio.requestDenied'), 'attr') ?>"
+                    data-select="<?= esc(lang('Studio.phoneUse'), 'attr') ?>"
+                    data-open="<?= esc(lang('Studio.deskFile'), 'attr') ?>">
+                    <p role="status"></p>
+                    <div class="phone-candidates"></div>
+                    <div class="phone-pages">
+                        <button type="button" class="button secondary" data-prev hidden><?= esc(lang('Studio.previous')) ?></button>
+                        <button type="button" class="button secondary" data-next hidden><?= esc(lang('Studio.next')) ?></button>
+                        <button type="button" class="button secondary" data-retry hidden><?= esc(lang('Studio.retry')) ?></button>
+                    </div>
+                </div>
                 <label <?= isset($studioFormErrors['confirm_shared_phone']) ? '' : 'hidden' ?> data-shared-phone>
                     <input type="checkbox" id="confirm_shared_phone" name="confirm_shared_phone" value="<?= esc($studioValue('phone'), 'attr') ?>">
                     <?= esc(lang('Studio.sharedPhoneConfirmation')) ?>
                 </label>
             <?php endif; ?>
         </div>
+        <?php else: ?>
+        <div class="form-field">
+            <label for="<?= $name ?>"><?= esc(lang('UI.'.$label)) ?> <span aria-hidden="true">*</span></label>
+            <input id="<?= $name ?>" name="<?= $name ?>" type="text" dir="auto" required minlength="2" maxlength="50" autocomplete="off" value="<?= esc($studioValue($name),'attr') ?>" aria-invalid="<?= isset($studioFormErrors[$name])?'true':'false' ?>" <?= isset($studioFormErrors[$name])?'aria-describedby="'.$name.'-error"':'' ?>>
+            <?php if(isset($studioFormErrors[$name])): ?><p class="field-error" id="<?= $name ?>-error"><?= esc($studioFormErrors[$name]) ?></p><?php endif; ?>
+        </div>
+        <?php endif; endforeach ?>
         <div class="form-field form-field--date">
             <label for="date_of_birth"><?= esc(lang('UI.patientDateOfBirth')) ?> <span aria-hidden="true">*</span></label>
             <input id="date_of_birth" name="date_of_birth" type="date" data-clinic-date="1" autocomplete="bday" required value="<?= esc($dobValue,'attr') ?>" aria-invalid="<?= isset($studioFormErrors['date_of_birth'])?'true':'false' ?>" <?= isset($studioFormErrors['date_of_birth'])?'aria-describedby="date_of_birth-error"':'' ?>>
@@ -92,7 +125,8 @@ $medicalAlerts=[
                         <?php if(isset($studioFormErrors[$name])): ?><p class="field-error" id="<?= $name ?>-error"><?= esc($studioFormErrors[$name]) ?></p><?php endif; ?>
                     </div>
                     <?php endforeach; ?>
-                    <div class="form-field"><label for="notes"><?= esc(lang('UI.patientNotes')) ?></label><textarea id="notes" name="notes" rows="3"><?= esc($studioValue('notes')) ?></textarea></div>
+                    <?php // HTML consumes the first newline inside a textarea. ?>
+                    <div class="form-field"><label for="notes"><?= esc(lang('UI.patientNotes')) ?></label><textarea id="notes" name="notes" rows="3"><?= "\n" . esc($studioValue('notes')) ?></textarea></div>
                 </div>
             </section>
             <section class="registration-medical" aria-labelledby="medical-alerts-title">

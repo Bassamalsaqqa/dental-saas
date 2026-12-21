@@ -68,8 +68,16 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $rows = fn (string $table) => $this->db->table($table)
             ->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
         $before = [$rows('finances'), $rows('finance_payments')];
-        $this->submit('/finance/transfers/store', ['to_account' => 'invalid'] + $transfer)->assertRedirect();
-        self::assertArrayHasKey('to_account', session()->getFlashdata('errors') ?? []);
+        $invalid = $this->submit('/finance/transfers/store', ['to_account' => 'invalid'] + $transfer);
+        $invalid->assertRedirect();
+        $location = $invalid->getRedirectUrl();
+        self::assertStringStartsWith(site_url('finance/transfers').'?retry=', $location);
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $retry = \App\Libraries\FormRetry::take(session(), 'finance/transfers', $query['retry'], false);
+        self::assertArrayHasKey('to_account', $retry['errors']);
+        self::assertSame('60.25', $retry['draft']['amount']);
+        self::assertArrayNotHasKey('rendered_context', $retry['draft']);
+        self::assertNull(session()->getFlashdata('_ci_old_input'));
         self::assertSame([], $rows('finance_liquidity_transfers'));
         $this->submit('/finance/transfers/store', $transfer)->assertRedirectTo(base_url('finance/transfers'));
         $transfers = $rows('finance_liquidity_transfers');

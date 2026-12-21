@@ -6,7 +6,7 @@ use App\Services\PermissionService;
 
 pcntl_alarm(25);
 require __DIR__ . '/bootstrap.php';
-[$operation, $clinic, $candidate, $operator, $expected] = json_decode(fgets(STDIN), true, flags: JSON_THROW_ON_ERROR);
+[$operation, $clinic, $candidate, $operator, $expected, $revision] = json_decode(fgets(STDIN), true, flags: JSON_THROW_ON_ERROR);
 $db = \Config\Database::connect('tests');
 if (!(new PermissionService())->isSuperAdmin($operator)) {
     throw new RuntimeException('Expected platform operator');
@@ -46,8 +46,8 @@ $service = new ClinicAdminLifecycleService();
 echo json_encode($id()), PHP_EOL;
 fflush(STDOUT);
 $result = match ($operation) {
-    'assign' => $service->assignAdministrator($clinic, $candidate, $operator, 'waiting'),
-    'replace' => $service->replaceAdministrator($clinic, $candidate, $operator, 'demote_to_staff', 'waiting', $expected),
-    'restore' => $service->restoreAdministrator($clinic, $candidate, $operator, 'waiting', $expected),
+    'assign' => $service->assignAdministrator($clinic, $candidate, $operator, 'waiting', revision: $revision),
+    'replace' => $service->replaceAdministrator($clinic, $candidate, $operator, 'demote_to_staff', 'waiting', $expected, revision: $revision),
+    'restore' => $service->restoreAdministrator($clinic, $candidate, $operator, 'waiting', $expected, revision: $revision),
 };
 echo json_encode([$id(), $locks, $db->transDepth, $db->transStatus(), $result['success'], $result['code']]), PHP_EOL;

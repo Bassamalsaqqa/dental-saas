@@ -27,6 +27,22 @@ exports.serialize = async (page, locale, scenario, live = false, lineId = null) 
     check(document.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'direction');
     const form = document.querySelector('[name="provider_recovery_pending"]')?.form;
     check(form, 'pending form');
+    if (!live) {
+        const studio = ['studioMethod', 'interrupt', 'retry'].includes(scenario);
+        check(document.documentElement.lang === locale, 'language');
+        check(document.querySelectorAll('[name="provider_recovery_pending"]').length === 1, 'unique recovery');
+        check(form.method === 'post' && new URL(form.action).pathname === '/finance/store', 'store action');
+        check(studio ? form.matches('[data-studio-finance-entry]')
+            : form.id === 'patientPaymentDrawerForm' && form.closest('#patientPaymentDrawer[aria-hidden="false"]'),
+            'recovery destination');
+        const summary = (studio ? form.closest('.finance-entry-workspace') : form)?.querySelector('[data-native-errors]');
+        check(summary?.getClientRects().length && form.getClientRects().length, 'visible retry');
+        if (!studio) {
+            const sibling = document.getElementById('patientChargeDrawerForm');
+            check(sibling && !sibling.querySelector('[name="provider_split_enabled"]').checked
+                && ![...new FormData(sibling).values()].includes('First'), 'unrelated invoice drawer');
+        }
+    }
     if (form.id === 'patientPaymentDrawerForm') check(window.firstCloneAfterLayout, 'layout binding');
     const field = selector => form.querySelector(selector);
     const input = (el, value) => {
@@ -82,5 +98,15 @@ exports.serialize = async (page, locale, scenario, live = false, lineId = null) 
     }
     form.requestSubmit();
     check(sent, 'submit failed ' + [...form.querySelectorAll(':invalid')].map(el => el.name));
+    if (!live) {
+        const data = new URLSearchParams(sent);
+        for (const name of ['rendered_context', 'source_modal', 'patient_id', 'transaction_type']) {
+            check(data.getAll(name).length === 1, 'unique ' + name);
+        }
+        if (scenario === 'interrupt') {
+            const keys = [...data.keys()].filter(key => key.startsWith('provider_'));
+            check(keys.length === 1 && keys[0] === 'provider_recovery_pending', 'partial provider data');
+        }
+    }
     return sent;
 }, {locale, scenario, live, lineId});

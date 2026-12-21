@@ -95,12 +95,27 @@ final class KioskPrivacyTest extends CIUnitTestCase
 
     public function testNormalizationKeepsLeadingZerosAndDoesNotInferCountryCodes(): void
     {
-        foreach (['(050) 123-4567', '050.123.4567', '050/1234567'] as $input) {
+        foreach (['(050) 123-4567', '050.123.4567', '050/1234567', '٠٥٠ ١٢٣ ٤٥٦٧', '۰۵۰۱۲۳۴۵۶۷'] as $input) {
             self::assertSame('0501234567', $this->invoke('normalizePhone', $input));
         }
         self::assertSame('970501234567', $this->invoke('normalizePhone', '+970 501234567'));
         self::assertSame('', $this->invoke('normalizePhone', '()---'));
         self::assertSame('********67', $this->invoke('maskPhone', '0501234567'));
+    }
+
+    public function testOnlyDistinctMaskedLabelsAreSelectableEvenAcrossPages(): void
+    {
+        $rows = [
+            ['id'=>1, 'first_name'=>'نور', 'last_name'=>'سالم'],
+            ['id'=>2, 'first_name'=>'ريم', 'last_name'=>'حسن'],
+            ['id'=>3, 'first_name'=>'نُور', 'last_name'=>'سليم'],
+            ['id'=>4, 'first_name'=>'Rami', 'last_name'=>'smith'],
+        ];
+        $other = [['first_name'=>'rami','last_name'=>'S']];
+        self::assertSame([['id'=>2,'name'=>'ريم ح']], $this->invoke('distinctChoices',$rows,$other));
+        self::assertSame('نور س', $this->invoke('patientLabel',$rows[0]));
+        self::assertSame('Rami S', $this->invoke('patientLabel',$rows[3]));
+        self::assertSame('', $this->invoke('safeInitial','<test>'));
     }
 
     public function testUnscopedAndUnnormalizedQueriesFailBeforeDatabaseAccess(): void

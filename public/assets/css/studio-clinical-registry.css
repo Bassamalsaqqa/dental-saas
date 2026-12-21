@@ -5,3 +5,35 @@
 
 .registry-counts{margin-top:20px}.registry-counts>div{padding:7px 10px;gap:8px}.registry-counts dt{font-size:var(--studio-font-14,14px)}.registry-counts dd{font-size:var(--studio-font-20,20px)}.registry-stats-error{margin-top:12px;color:var(--color-danger);font-size:var(--studio-font-15,15px)}
 @media(max-width:700px){.registry-controls{grid-template-columns:1fr 100px}.registry-controls>.form-field:nth-child(2){grid-column:1/-1}.registry-counts>div{flex:1;min-width:130px;justify-content:space-between}}
+
+.clinical-registry .registry-task[aria-current="true"] {
+    background: var(--color-selected);
+    color: var(--color-on-selected);
+    font-weight: 700;
+}
+.clinical-registry .registry-task[aria-current="true"] span {
+    text-decoration: underline;
+    text-underline-offset: .2em;
+}
+
+/* Wide tables already link the exam number. Keep a named route to the full note by the stacked actions. */
+.clinical-table .exam-row-open { display: none; }
+@container records (max-width: 64rem) {
+    .studio .record-scroll table.clinical-table > tbody > tr > td.row-actions:has(.exam-row-open) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .studio .record-scroll table.clinical-table td.row-actions:has(.exam-row-open)::before { display: none; }
+    .clinical-table .row-actions .exam-row-open {
+        display: inline-flex;
+        flex: 1 1 auto;
+        padding: 8px 10px;
+        min-inline-size: 0;
+    }
+    .studio .record-scroll .clinical-table .row-actions:has(.exam-row-open) .studio-icon-action {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+    }
+}
+@container records (max-width: 22rem) {
+    .clinical-table .row-actions .exam-row-open { flex-basis: 100%; }
+}

@@ -5,23 +5,7 @@
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-billing.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-billing.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?php helper('form');
-    $lineItemsOld = [];
-    $oldLineJson = old('line_items_json') ?? '';
-    if ($oldLineJson) {
-        $decoded = json_decode($oldLineJson, true);
-        if (is_array($decoded) && !empty($decoded)) {
-            $lineItemsOld = $decoded;
-        }
-    }
-    if (empty($lineItemsOld)) {
-        $lineItemsOld = [
-            ['description' => '', 'quantity' => 1, 'unit_price' => 0],
-        ];
-    }
-    $lineItemsJson = json_encode($lineItemsOld, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
-    $taxDefault = old('tax_percentage') ?? 0;
-$billingErrors=array_values(is_array(session('errors'))?session('errors'):[]);foreach(['clinic_id','issue_date','due_date','tax_percentage','line_items_json'] as $key){$message=isset($validation)?$validation->getError($key):'';if($message)$billingErrors[]=$message;} ?>
+<?php $billingErrors = (array) session('errors'); ?>
 <header class="page-title-row">
 <h1>
 <?= esc(lang('Studio.platformInvoiceCreate')) ?>
@@ -31,7 +15,7 @@ $billingErrors=array_values(is_array(session('errors'))?session('errors'):[]);fo
 </a>
 </header>
 <?php if($billingErrors||session('error')): ?>
-<section class="form-notice form-notice--error" role="alert">
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
 <h2>
 <?= esc(lang('Studio.checkFields')) ?>
 </h2>
@@ -41,16 +25,17 @@ $billingErrors=array_values(is_array(session('errors'))?session('errors'):[]);fo
 </p>
 <?php endif; ?>
 <ul>
-<?php foreach($billingErrors as $message): ?>
-<li>
-<?= esc($message) ?>
-</li>
+<?php foreach ($billingErrors as $field=>$message): ?>
+    <li><a href="#<?= esc($field, 'attr') ?>"><?= esc($message) ?></a></li>
 <?php endforeach; ?>
 </ul>
 </section>
 <?php endif; ?>
-<form id="invoiceForm" class="studio-form" action="<?= base_url('controlplane/invoices') ?>" method="post" data-unsaved-form>
-<?= csrf_field() ?><?= view('control_plane/invoices/partials/studio_compose_fields',$this->getData()) ?>
+<form id="invoiceForm" class="studio-form" action="<?= base_url('controlplane/invoices') ?>" method="post" data-unsaved-form<?= !empty($platformOutcome['token']) && !empty(session('_ci_old_input')['post']) ? ' data-recovered' : '' ?> data-prevent-repeat data-pending-text="<?= esc(lang('Studio.submittingForm'), 'attr') ?>">
+<?= csrf_field() ?>
+<?= view('control_plane/invoices/partials/studio_compose_fields', [
+    'clinics'=>$clinics, 'studioIcon'=>$studioIcon, 'invoiceKey'=>$invoiceKey, 'composeDialog'=>false,
+]) ?>
 </form>
 <dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title">
 <header>
@@ -73,6 +58,8 @@ $billingErrors=array_values(is_array(session('errors'))?session('errors'):[]);fo
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 
-<script src="<?= base_url('assets/js/studio-forms.js') ?>?v=<?= esc(asset_version('assets/js/studio-forms.js')) ?>" defer>
-</script>
+<?php foreach (['studio-patient-picker', 'studio-platform-invoice', 'studio-forms'] as $script):
+    $src = 'assets/js/' . $script . '.js'; ?>
+    <script src="<?= base_url($src) ?>?v=<?= esc(asset_version($src)) ?>" defer></script>
+<?php endforeach ?>
 <?= $this->endSection() ?>

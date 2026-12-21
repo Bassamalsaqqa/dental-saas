@@ -108,6 +108,22 @@ final class FinanceObligationReadService
         return $this->withHistory($sql, $asOf);
     }
 
+    /** Bound the all-history statement projection to invoices already shown in one patient file. */
+    public function patientPositions(int $clinic, int $patient, array $ids): array
+    {
+        if ($patient <= 0 || !$ids) return [];
+        $projection = new InvoiceCorrectionReadService($this->db);
+        $positions = [];
+        foreach (array_chunk($ids, 500) as $batch) {
+            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
+            $rows = $this->db->query("SELECT id, history_unknown, booked_currency currency, payment_count, ledger_settled,
+                CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
+                FROM ({$sql}) p WHERE patient_id=?", [$patient])->getResultArray();
+            $positions += array_column($rows, null, 'id');
+        }
+        return $positions;
+    }
+
     /** Called only inside the statement's repeatable-read snapshot. */
     public function statementPayables(int $clinic, string $asOf, string $kind, int|string $account): array
     {

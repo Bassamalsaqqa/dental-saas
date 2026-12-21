@@ -4,7 +4,7 @@
  const canPopover = typeof HTMLElement.prototype.showPopover === 'function';
  const errorLinks = new WeakSet();
  const menus = new WeakSet(), dates = new WeakSet(), decorated = new WeakSet(), panels = new WeakSet(), anchors = new WeakMap();
- const openRows = new Set();
+ const openPanels = new Set();
  let serial = 0;
  const items = panel => Array.from(panel.querySelectorAll('a[href],button:not(:disabled),input:not(:disabled),[tabindex="0"]')).filter(node => node.getClientRects().length && !node.closest('[hidden]'));
  const open = panel => canPopover && panel.matches(':popover-open');
@@ -14,7 +14,8 @@
   if (box.bottom < 0 || box.top > innerHeight) { panel.hidePopover(); return; }
   const width = panel.offsetWidth, height = panel.offsetHeight;
   const inline = document.documentElement.dir === 'rtl' ? box.right - width : box.left;
-  const top = box.bottom + 6 + height <= innerHeight - 12 ? box.bottom + 6 : box.top - height - 6;
+  const above = box.top - height - 6;
+  const top = box.bottom + 6 + height <= innerHeight - 12 || above < 12 ? box.bottom + 6 : above;
   panel.style.inset = 'auto';
   panel.style.left = Math.max(12, Math.min(inline, innerWidth - width - 12)) + 'px';
   panel.style.top = Math.max(12, Math.min(top, innerHeight - height - 12)) + 'px';
@@ -22,19 +23,20 @@
  function bindPanel(panel, trigger) {
   if (panels.has(panel)) return;
   panels.add(panel); anchors.set(panel, trigger);
+  if (canPopover) trigger.setAttribute('aria-expanded', String(open(panel)));
   panel.addEventListener('toggle', () => {
    const expanded = open(panel);
    trigger.setAttribute('aria-expanded', String(expanded));
-   if (panel.matches('.workspace-action-menu > nav') && expanded && panel.isConnected) {
-    openRows.add(panel);
+   if (expanded && panel.isConnected) {
+    openPanels.add(panel);
     place(panel,trigger);
-   } else openRows.delete(panel);
+   } else openPanels.delete(panel);
   });
   trigger.addEventListener('keydown', event => {
    if (!['ArrowDown', 'ArrowUp'].includes(event.key) || !canPopover) return;
    event.preventDefault();
    if (!open(panel)) trigger.click();
-   if (trigger.closest('.workspace-action-menu')!==null) place(panel, trigger);
+   place(panel, trigger);
    const all = items(panel); (event.key === 'ArrowUp' ? all.at(-1) : all[0])?.focus();
   });
  }
@@ -52,7 +54,7 @@
  const iconSelector = '[data-studio-icon],[data-registry-print],[data-money-print],[data-records-print],[data-registry-csv],[data-records-csv],[data-money-export],button[data-dialog$="-create-dialog"]';
  function bindIcon(button) {
   if (decorated.has(button) || button.querySelector('svg')) return;
-  const compact = !!button.dataset.studioIcon;
+  const compact = !!button.dataset.studioIcon && !button.hasAttribute('data-studio-label');
   const key = button.dataset.studioIcon || (button.hasAttribute('data-dialog') ? 'plus'
    : button.matches('[data-registry-print],[data-money-print],[data-records-print]') ? 'print' : 'export');
   const icon = icons?.querySelector('.si-' + key)?.cloneNode(true);
@@ -145,7 +147,7 @@
   root.querySelectorAll?.('.workspace-action-menu').forEach(bindRow);
   if (root.matches?.('input[type=date]')) bindDate(root);
   root.querySelectorAll?.('input[type=date]').forEach(bindDate);
-  root.querySelectorAll?.('[popovertarget]').forEach(trigger => {
+  root.querySelectorAll?.('[popovertarget]:not([popovertargetaction=hide])').forEach(trigger => {
    const panel = document.getElementById(trigger.getAttribute('popovertarget'));
    if (panel?.matches('[data-studio-menu-panel]')) bindPanel(panel, trigger);
   });
@@ -168,16 +170,16 @@
    panel.hidePopover(); trigger?.focus();
   }
  }, true);
- function positionOpenRows() {
-  for (const panel of openRows) place(panel, anchors.get(panel));
+ function positionOpenPanels() {
+  for (const panel of openPanels) place(panel, anchors.get(panel));
  }
- window.addEventListener('resize', positionOpenRows);
- window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenRows(); }, true);
+ window.addEventListener('resize', positionOpenPanels);
+ window.addEventListener('scroll', event => { if (!event.target.matches?.('[data-studio-menu-panel]')) positionOpenPanels(); }, true);
  enhance(document);
  const pending = new Set(); let scheduled = false;
  new MutationObserver(records => {
   // Removing an open row can skip the native toggle event.
-  for (const panel of openRows) if (!panel.isConnected) openRows.delete(panel);
+  for (const panel of openPanels) if (!panel.isConnected) openPanels.delete(panel);
   for (const record of records) {
    if (record.type === 'attributes') {
     const input = record.target;

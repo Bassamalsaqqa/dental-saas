@@ -43,6 +43,7 @@ class Filters extends BaseFilters
         'appsubscription' => \App\Filters\AppApiSubscription::class,
         'controlplane'  => \App\Filters\ControlPlaneFilter::class,
         'tenant'        => \App\Filters\TenantFilter::class,
+        'studioform'    => \App\Filters\StudioSubmissionFilter::class,
         'subscription'  => \App\Filters\SubscriptionFilter::class,
         'permission'    => \App\Filters\PermissionFilter::class,
         'csrfjson'      => \App\Filters\CsrfJson::class,

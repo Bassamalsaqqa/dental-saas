@@ -3,6 +3,8 @@
 declare(strict_types=1);
 namespace Tests\Unit;
 
+use App\Libraries\ClinicSettingsReview;
+use App\Libraries\RecordChanged;
 use App\Services\ClinicRoomLifecycleService;
 use CodeIgniter\Database\{BaseConnection, BaseBuilder, BaseResult};
 use CodeIgniter\Test\CIUnitTestCase;
@@ -62,10 +64,29 @@ final class ClinicRoomLifecycleTest extends CIUnitTestCase
         self::assertSame('commit', $e[5]);
     }
 
+    public function testConcurrentSetupStopsAfterTheFirstActiveRoom(): void
+    {
+        foreach (['create'=>null, 'reactivate'=>2] as $action => $id) {
+            [$service, $events] = $this->harness(['id'=>1, 'clinic_id'=>7, 'is_active'=>1]);
+            try {
+                $service->save(7, 11, $action, $id, 'Room 1', firstRoomOnly: true);
+                self::fail('Stale setup must not add another room');
+            } catch (DomainException $error) {
+                self::assertSame('roomAlreadyReady', $error->getMessage());
+            }
+            self::assertSame(['begin', ['lock'=>[7, 11]], 'authorize',
+                ['clinic_id'=>7, 'is_active'=>1], 'rollback'], $events->getArrayCopy());
+        }
+        [$service, $events] = $this->harness();
+        $service->save(7, 11, 'create', null, 'Room 1', firstRoomOnly: true);
+        self::assertSame('commit', $events[6]);
+    }
+
     public function testRenameScopesStableIdAndLeavesSnapshotsUntouched(): void
     {
-        [$s, $events] = $this->harness(['id' => 31, 'clinic_id' => 7, 'name' => 'Original', 'is_active' => 1]);
-        $s->save(7, 11, 'rename', '31', 'New name');
+        $room = ['id' => 31, 'clinic_id' => 7, 'name' => 'Original', 'is_active' => 1];
+        [$s, $events] = $this->harness($room);
+        $s->save(7, 11, 'rename', '31', 'New name', revision: ClinicSettingsReview::room(7, $room));
         $e = $events->getArrayCopy();
         self::assertSame(['clinic_id' => 7, 'id' => 31], $e[3]);
         self::assertSame(['clinic_id' => 7, 'id' => 31], $e[4]);
@@ -76,11 +97,29 @@ final class ClinicRoomLifecycleTest extends CIUnitTestCase
 
     public function testReactivateDoesNotRename(): void
     {
-        [$s, $events] = $this->harness(['id' => 31, 'clinic_id' => 7, 'name' => 'Original', 'is_active' => 0]);
-        $s->save(7, 11, 'reactivate', 31, ['untrusted']);
+        $room = ['id' => 31, 'clinic_id' => 7, 'name' => 'Original', 'is_active' => 0];
+        [$s, $events] = $this->harness($room);
+        $s->save(7, 11, 'reactivate', 31, ['untrusted'], revision: ClinicSettingsReview::room(7, $room));
         $payload = $events[5]['update'];
         self::assertSame(1, $payload['is_active']);
         self::assertArrayNotHasKey('name', $payload);
+    }
+
+    public function testStaleRoomNameOrStatusRollsBackBeforeWriteAndAudit(): void
+    {
+        $room = ['id' => 31, 'clinic_id' => 7, 'name' => 'Current', 'is_active' => 0];
+        foreach ([null, [], ClinicSettingsReview::room(8, $room), ClinicSettingsReview::room(7, ['name' => 'Old'] + $room),
+            ClinicSettingsReview::room(7, ['is_active' => 1] + $room), ClinicSettingsReview::room(7, ['id' => 32] + $room)] as $revision) {
+            foreach (['rename', 'reactivate'] as $action) {
+                [$s, $events] = $this->harness($room);
+                try {
+                    $s->save(7, 11, $action, 31, 'New name', revision: $revision);
+                    self::fail('Stale room accepted');
+                } catch (RecordChanged) {
+                    self::assertSame(['begin', ['lock' => [7, 11]], 'authorize', ['clinic_id' => 7, 'id' => 31], 'rollback'], $events->getArrayCopy());
+                }
+            }
+        }
     }
 
     public function testMissingForeignRoomRollsBack(): void

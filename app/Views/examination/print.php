@@ -26,7 +26,7 @@ $health = [];
 foreach (['medical_changes','medication_changes','allergies_reactions','pregnancy','current_symptoms'] as $key) {
     $value = $note['health_update_' . $key];
     $health['Examination.health_q_' . $key] = match ($value) {
-        1, '1' => $tr('yes'), 0, '0' => $tr('no'), default => $value,
+        1, '1' => $tr('yes'), 0, '0' => $tr('health_unchecked'), default => $value,
     };
 }
 $health['Examination.health_update_details'] = $note['health_update_details'];
@@ -58,14 +58,8 @@ if ($contract || $chart || $treatments) {
     $sections[] = [$tr('supplementary'), []];
 }
 foreach ($chart as $tooth) {
-    $condition = $tooth['condition_type'];
-    $label = 'UI.patientCondition' . str_replace(' ', '', ucwords(str_replace('_', ' ', $condition)));
-    $translated = lang($label);
-    $sections[] = [$tr($tooth['inherited_from_baseline'] ? 'patient_chart' : 'visit_chart'), [
-        'Examination.tooth' => $tooth['tooth_number'],
-        'UI.patientConditionType' => $translated === $label ? $condition : $translated,
-        'UI.patientConditionDescription' => $tooth['condition_description'],
-    ]];
+    $source = $tr($tooth['inherited_from_baseline'] ? 'patient_chart' : 'visit_chart');
+    $sections[] = [$tr('chart_scope') . ' · ' . $source, \App\Services\ChartEvidence::examinationFinding($tooth)];
 }
 foreach ($treatments as $treatment) {
     $sections[] = [$tr('associated_treatments'), [

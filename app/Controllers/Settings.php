@@ -2,7 +2,13 @@
 
 namespace App\Controllers;
 
+use App\Libraries\BookingDraft;
+use App\Libraries\ClinicSettingsReview;
+use App\Libraries\FormRetry;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use App\Models\ClinicModel;
+use App\Models\ClinicNotificationChannelModel;
 use App\Models\ClinicUserModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\PlatformSecretModel;
@@ -20,6 +26,24 @@ use App\Services\WhatsAppCallQuota;
 
 class Settings extends BaseController
 {
+    private const ALERTS_PATH = 'settings?tab=alerts';
+    private const SECTIONS = [
+        'clinic' => 'UI.settingsClinicProfile',
+        'hours' => 'UI.settingsOperations',
+        'kiosk' => 'Studio.settingsKioskName',
+        'communications' => 'UI.settingsCommunications',
+        'system' => 'Studio.settingsLanguageTime',
+        'subscription' => 'UI.settingsSubscription',
+        'backup' => 'Studio.settingsBackups',
+    ];
+    private const COMMUNICATIONS = [
+        'channels' => 'Studio.settingsDelivery',
+        'whatsapp' => 'UI.settingsWhatsApp',
+        'email' => 'UI.settingsEmailSettings',
+        'sms' => 'UI.settingsSmsGateway',
+        'alerts' => 'UI.settingsPersonalAlerts',
+    ];
+
     protected $settingsModel;
     protected $profileDb;
     protected $settingsService;
@@ -70,15 +94,21 @@ class Settings extends BaseController
             $this->request->getGet('tab') ?? $activeTab,
             $this->request->getGet('subtab')
         );
+        $resume = $tab === 'hours' ? $this->request->getGet('resume_booking') : null;
+        if ($resume !== null && !$this->roomBookingKey($resume)) {
+            return $this->settingsResult('hours', ['message'=>'DoctorScheduleSettings.bookingExpired']);
+        }
         $settings = $this->getSettings();
         $data = match ($tab) {
             'clinic' => ['currentLogo' => $this->currentLogo((int) $clinicId, $settings['clinic_logo_path'] ?? '')],
             'hours' => [
-                'provider_settings' => $this->providerSettingsContext((int) $clinicId),
+                'roomResume' => $resume,
+                'provider_settings' => $resume === null ? $this->providerSettingsContext((int) $clinicId) : [],
                 'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
             ],
             'kiosk' => [
                 'clinic_uuid' => (new ClinicModel())->find($clinicId)['uuid'] ?? '',
+                'kiosk_revision' => SettingsModel::kioskRevision($clinicId, $settings),
                 'kiosk_pin_set' => !empty($settings['kiosk_pin_hash'] ?? ''),
                 'kiosk_feature_enabled' => (new PlanGuard())->isFeatureEnabled($clinicId, 'kiosk.enabled', false),
             ],
@@ -87,10 +117,36 @@ class Settings extends BaseController
             default => [],
         };
 
+        if (in_array($tab, ['clinic', 'system', 'hours'], true)) {
+            if ($tab === 'clinic') {
+                $settings['clinic_name'] ??= $this->profileDb->query('SELECT name FROM clinics WHERE id = ?', [$clinicId])->getRow('name');
+            }
+            $data['settingsRevision'] = ClinicSettingsReview::revision($tab, $clinicId, $settings);
+        }
+
+        $section = $tab === 'communications' ? $subtab : $tab;
+        $settingsRecovery = [];
+        if ($section !== 'alerts') {
+            $settingsRecovery = $this->settingsFeedback($section, $clinicId, $data, $resume) ?? [];
+            $data['languageRetry'] = $settingsRecovery['languageRetry'] ?? null;
+            if (isset($settingsRecovery['message'])) {
+                $settingsRecovery['message'] = lang($settingsRecovery['message']);
+            }
+            if (isset($settingsRecovery['errors'])) {
+                $settingsRecovery['errors'] = array_map(static fn ($key) => lang($key), $settingsRecovery['errors']);
+            }
+            if (isset($settingsRecovery['connection'])) {
+                $data['editor']['retry'] = $settingsRecovery['connection'];
+            }
+        }
+
+        $page = $tab === 'communications' ? self::COMMUNICATIONS[$subtab] : self::SECTIONS[$tab];
         return $this->view('settings/index', $data + [
-            'title' => 'System Settings',
+            'title' => lang($page) . ' · ' . lang('UI.menuSettings'),
+            'settingsNav' => self::SECTIONS,
+            'communicationLabels' => self::COMMUNICATIONS,
             'renderedClinicId' => $clinicId,
-            'settingsRecovery' => session()->getFlashdata($this->recoveryKey($tab)) ?? [],
+            'settingsRecovery' => $settingsRecovery,
             'settings' => $settings,
             'active_tab' => $tab,
             'active_subtab' => $subtab,
@@ -100,7 +156,7 @@ class Settings extends BaseController
     private static function resolveSection(mixed $tab, mixed $subtab): array
     {
         // Legacy links and the settings navigation must select the same data and partial.
-        $channels = ['channels', 'email', 'sms', 'whatsapp', 'alerts', 'notifications'];
+        $channels = [...array_keys(self::COMMUNICATIONS), 'notifications'];
         if (in_array($tab, $channels, true)) {
             $subtab = $tab;
             $tab = 'communications';
@@ -108,7 +164,7 @@ class Settings extends BaseController
         if (!in_array($subtab, $channels, true)) {
             $subtab = 'channels';
         }
-        return [is_string($tab) ? $tab : 'clinic', $subtab === 'notifications' ? 'alerts' : $subtab];
+        return [is_string($tab) && isset(self::SECTIONS[$tab]) ? $tab : 'clinic', $subtab === 'notifications' ? 'alerts' : $subtab];
     }
 
     private function subscriptionContext(int $clinicId): array
@@ -132,70 +188,121 @@ class Settings extends BaseController
     private function communicationsContext(int $clinicId, string $subtab): array
     {
         if ($subtab === 'whatsapp') {
-            $policy = $this->getWhatsAppPolicySettings($clinicId);
             $evidence = new \App\Services\WhatsAppDeliveryEvidence();
-            $setup = $this->whatsAppSetup($clinicId, $policy);
+            $setup = $this->reviewedWhatsAppSetup($clinicId);
             $request = lang($setup['inactive'] ? 'Studio.wa_request' : 'Studio.wa_reviewRequest');
             return ['wa' => $setup + [
                 'request' => $request,
                 'support' => in_array($setup['state'], ['checked', 'off'], true) ? null : $this->whatsAppSupport($request),
-                'revision' => $policy['revision'],
                 'attempt' => $evidence->latestAttempt($clinicId),
                 'test' => $evidence->latestTest($clinicId),
             ]];
         }
         if ($subtab === 'alerts') {
-            return [
-                'alerts' => $this->activeAlerts(),
-                'alertFeedback' => session()->getFlashdata($this->recoveryKey('alerts')),
-            ];
+            $alerts = $this->activeAlerts();
+            // Legacy aliases can display the form, but only the exact redirect receives its result.
+            $token = $this->request->getGet('tab') === 'alerts' && $this->request->getGet('subtab') === null
+                ? $this->request->getGet('retry') : null;
+            $alertFeedback = FormRetry::take(session(), self::ALERTS_PATH, $token,
+                review: function (array $result) use ($alerts): array {
+                    $scope = ['path'=>$result['path'], 'until'=>$result['until']];
+                    if (!$alerts || !$this->hasPermission('settings', 'edit')) {
+                        return $scope + ['message'=>'Studio.alertUnavailable'];
+                    }
+                    $matches = match ($result['message']) {
+                        'Studio.noticePreferencesSaved' => $result['values'] === $alerts['values'],
+                        'Studio.alertRetry' => RecordRevision::matches($result['revision'], $alerts['revision']),
+                        default => true,
+                    };
+                    if (!$matches || (isset($result['membership']) && $result['membership'] !== $alerts['id'])) {
+                        // Remove the old choices from the language link as well.
+                        return $scope + ['message'=>'Settings.changed'];
+                    }
+                    return $result;
+                });
+            return compact('alerts', 'alertFeedback') + ['languageRetry'=>$alertFeedback['languageRetry'] ?? null];
         }
 
-        $channelModel = new \App\Models\ClinicNotificationChannelModel();
-        if ($subtab === 'email') {
-            $config = $channelModel->getConfig($clinicId, 'email') ?? [];
-            unset($config['smtp_pass']);
-            return ['email_config' => $config];
-        }
-        if ($subtab === 'sms') {
-            return ['sms_config' => $channelModel->getConfig($clinicId, 'sms') ?? []];
+        $channelModel = new ClinicNotificationChannelModel();
+        if (in_array($subtab, ['email', 'sms'], true)) {
+            return ['editor' => $channelModel->editor($clinicId, $subtab)];
         }
 
-        $allChannels = $channelModel->where('clinic_id', $clinicId)->findAll();
-
-        // Fill gaps for UI consistency
-        $types = ['email', 'sms', 'whatsapp'];
-        $existingTypes = array_column($allChannels, 'channel_type');
-        foreach ($types as $type) {
-            if (!in_array($type, $existingTypes)) {
-                $allChannels[] = [
-                    'clinic_id' => $clinicId,
-                    'channel_type' => $type,
-                    'enabled_by_superadmin' => 0,
-                    'configured_by_clinic' => 0,
-                    'validated' => 0,
-                    'is_virtual' => true
-                ];
-            }
-        }
-
-        $clinics = [];
-        $isGlobal = (bool) session()->get('global_mode');
-        if ($isGlobal) {
-            $clinics = (new ClinicModel())->findAll();
-            foreach ($clinics as &$clinic) {
-                $clinic['channels'] = $channelModel->where('clinic_id', $clinic['id'])->findAll();
-            }
-            unset($clinic);
-        }
-        return ['channels' => $allChannels, 'clinics' => $clinics, 'is_global' => $isGlobal];
+        // Only report the platform gate and saved configuration here. Actual
+        // messaging status is resolved on the selected channel's own page.
+        $rows = $channelModel->select('channel_type, enabled_by_superadmin, configured_by_clinic, validated')
+            ->where('clinic_id', $clinicId)->findAll();
+        return ['channels' => array_column($rows, null, 'channel_type')];
     }
 
-    private function recoveryKey(string $tab): string
+    private static function settingsPath(string $section, ?string $resume): string
     {
-        $actor = ControlPlaneSubscriptionService::positiveId(session('user_id'));
-        $clinic = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
-        return "settings_{$actor}_{$clinic}_{$tab}";
+        $path = isset(self::COMMUNICATIONS[$section])
+            ? 'settings?tab=communications&subtab=' . $section
+            : 'settings?tab=' . $section;
+        return $resume === null ? $path : $path . '&resume_booking=' . $resume;
+    }
+
+    private function settingsResult(string $section, array $result, ?string $resume = null, string $fragment = '')
+    {
+        $path = self::settingsPath($section, $resume);
+        if (session('global_mode') || !ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'))
+            || !ControlPlaneSubscriptionService::positiveId(session('user_id'))) {
+            return redirect()->to(base_url($path));
+        }
+        $token = FormRetry::issue(session(), $path, $result);
+        return redirect()->to(base_url($path . '&retry=' . $token . $fragment));
+    }
+
+    private function settingsFeedback(string $section, int $clinic, array $data, ?string $resume): ?array
+    {
+        $token = $this->request->getGet('retry');
+        if ($token === null) return null;
+
+        // A deep-link alias can open the form, but cannot claim a different redirect or booking.
+        $path = self::settingsPath($section, $resume);
+        parse_str(parse_url($path, PHP_URL_QUERY), $expected);
+        $query = $this->request->getGet();
+        unset($query['retry'], $query['lang']);
+        ksort($query);
+        ksort($expected);
+        if (uri_string() !== 'settings' || $query !== $expected) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+
+        return FormRetry::take(session(), $path, $token,
+            review: function (array $result) use ($section, $clinic, $data, $resume): array {
+                // Rotate only the notice when access or the reviewed values have changed.
+                $scope = ['path'=>$result['path'], 'until'=>$result['until']];
+                if (!has_permission('settings', 'edit')) {
+                    return $scope + ['message'=>'Studio.channelNoAccess'];
+                }
+                if ($section === 'hours' && !$this->scheduleImpactSessionAllowed()) {
+                    return $scope + ['message'=>'DoctorScheduleSettings.forbidden'];
+                }
+                if ($section === 'kiosk' && !$data['kiosk_feature_enabled']) {
+                    return $scope + ['message'=>'UI.settingsKioskDisabledByPlan'];
+                }
+                if (isset($result['connection'])) {
+                    if (!$data['editor']['readable'] || !RecordRevision::matches(
+                        $result['connection']['revision'], $data['editor']['revision']
+                    )) {
+                        return $scope + ['message'=>'Studio.channelChanged'];
+                    }
+                } elseif (isset($result['enabled'])) {
+                    if (!RecordRevision::matches($result['revision'], $data['kiosk_revision'])) {
+                        return $scope + ['message'=>'Studio.kioskChanged'];
+                    }
+                } elseif (isset($result['draft']) || isset($result['room_action'])) {
+                    $rooms = $data['room_settings']['rooms'] ?? [];
+                    if (!ClinicSettingsReview::canRestore($result, $data['settingsRevision'], $clinic, $rooms)
+                        || (isset($result['room_action']) && empty($data['room_settings']['ready']))
+                        || ($resume !== null && array_filter($rooms, static fn ($room) => (int) $room['is_active'] === 1))) {
+                        return $scope + ['message'=>'Settings.changed'];
+                    }
+                }
+                return $result;
+            });
     }
 
     private function staleForm(string $tab)
@@ -205,17 +312,43 @@ class Settings extends BaseController
         if ($clinic > 0 && $rendered === (string) $clinic) {
             return null;
         }
-        return redirect()->to('/settings?tab=' . $tab)->with('error', lang('UI.settingsClinicChanged'));
+        if ($tab === 'alerts') {
+            return $this->alertResult('UI.settingsClinicChanged');
+        }
+        if ($tab === 'subscription') {
+            return redirect()->to('/settings?tab=' . $tab)->with('error', lang('UI.settingsClinicChanged'));
+        }
+        return $this->settingsResult($tab, ['message'=>'UI.settingsClinicChanged']);
+    }
+
+    private function submittedRevision(): string
+    {
+        $revision = $this->request->getPost('settings_revision');
+        return is_string($revision) && preg_match('/^[a-f0-9]{64}$/D', $revision) ? $revision : '';
     }
 
     private function recoverForm(string $tab, array $errors, ?string $message = null)
     {
-        $fields = $tab === 'clinic'
-            ? ['clinic_name', 'clinic_address', 'clinic_phone', 'clinic_email', 'clinic_website', 'clinic_tagline']
-            : ['timezone', 'date_format', 'time_format', 'ui_language'];
-        $draft = array_filter($this->request->getPost($fields), 'is_string');
-        return redirect()->to('/settings?tab=' . $tab)
-            ->with($this->recoveryKey($tab), compact('draft', 'errors', 'message'));
+        $fields = match ($tab) {
+            'clinic' => array_diff_key(ClinicSettingsReview::PROFILE, ['clinic_logo_path' => true]),
+            'system' => ClinicSettingsReview::SYSTEM,
+            'hours' => ClinicSettingsReview::HOURS,
+        };
+        $revision = $this->submittedRevision();
+        $draft = FormRetry::fields($this->request, array_keys($fields));
+        if ($tab === 'hours') {
+            $draft['working_days'] = array_values(array_filter((array) $this->request->getPost('working_days'), 'is_string'));
+        }
+        // Never retain raw validator text (including upload details). Link to the localized field.
+        $errors = array_intersect_key([
+            'clinic_name'=>'UI.settingsClinicName', 'clinic_phone'=>'UI.settingsClinicPhone',
+            'clinic_email'=>'UI.settingsClinicEmail', 'clinic_address'=>'UI.settingsClinicAddress',
+            'clinic_website'=>'UI.settingsClinicWebsite', 'clinic_tagline'=>'UI.settingsClinicTagline',
+            'clinic_logo'=>'UI.settingsClinicLogoHelp', 'clinic_logo_path'=>'UI.settingsClinicLogoHelp',
+            'timezone'=>'TenantMisc.timezone', 'date_format'=>'TenantMisc.dateFormat',
+            'time_format'=>'TenantMisc.timeFormat', 'ui_language'=>'Studio.interfaceLanguage',
+        ], $errors);
+        return $this->settingsResult($tab, compact('draft', 'errors', 'message', 'revision'));
     }
 
     public function requestPlan()
@@ -280,18 +413,20 @@ class Settings extends BaseController
 
         try {
             $profile = new \App\Services\ClinicProfileSave($this->profileDb, $this->settingsModel, new \App\Services\StorageService($this->profileDb));
-            $saved = $profile->save((int) $clinicId, $settingsData, $upload, (bool) $this->request->getPost('clinic_logo_remove'));
+            $saved = $profile->save((int) $clinicId, $settingsData, $upload, (bool) $this->request->getPost('clinic_logo_remove'), $this->submittedRevision());
             if ($saved) {
                 $this->settingsService->reloadSettings();
-                return redirect()->to('/settings')->with('success', lang('Studio.noticeClinicSaved'));
+                return $this->settingsResult('clinic', ['success'=>'Studio.noticeClinicSaved']);
             }
+        } catch (RecordChanged) {
+            return $this->settingsResult('clinic', ['message'=>'Settings.changed']);
         } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
             throw $denied;
         } catch (\Throwable) {
             // A failed acknowledgement or reload cannot establish whether the save committed.
         }
         log_message('error', 'event=SETTINGS_CLINIC_UNCONFIRMED clinic_id={clinic_id}', ['clinic_id' => (int) $clinicId]);
-        return redirect()->to('/settings')->with('error', lang('Studio.noticeClinicUnconfirmed'));
+        return $this->settingsResult('clinic', ['message'=>'Studio.noticeClinicUnconfirmed']);
     }
 
     public function updateSystem()
@@ -299,16 +434,11 @@ class Settings extends BaseController
         if ($redirect = $this->staleForm('system')) {
             return $redirect;
         }
-        $currentSettings = $this->getSettings();
-
         $rules = [
             'timezone' => 'required',
             'date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
             'time_format' => 'required|in_list[24,12]',
             'ui_language' => 'required|in_list[en,ar]',
-            'currency' => 'permit_empty|in_list[ILS,USD,JOD,EUR,GBP]',
-            'currency_position' => 'permit_empty|in_list[before,after]',
-            'finance_auto_post_inventory_cogs' => 'permit_empty|in_list[0,1]',
         ];
 
         if (!$this->validate($rules)) {
@@ -320,15 +450,10 @@ class Settings extends BaseController
             'date_format' => $this->request->getPost('date_format'),
             'time_format' => $this->request->getPost('time_format'),
             'ui_language' => $this->request->getPost('ui_language'),
-            'currency' => (string) ($this->request->getPost('currency') ?: ($currentSettings['currency'] ?? 'ILS')),
-            'currency_position' => (string) ($this->request->getPost('currency_position') ?: ($currentSettings['currency_position'] ?? 'before')),
-            'finance_auto_post_inventory_cogs' => $this->request->getPost('finance_auto_post_inventory_cogs') !== null
-                ? ($this->request->getPost('finance_auto_post_inventory_cogs') ? 1 : 0)
-                : (int) ($currentSettings['finance_auto_post_inventory_cogs'] ?? 0),
         ];
 
         $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureSystem(
-            (int) (session()->get('active_clinic_id') ?? 0), $settingsData, (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0)
+            (int) (session()->get('active_clinic_id') ?? 0), $settingsData, (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0), $this->submittedRevision()
         );
         if ($result['success']) {
             $this->settingsService->reloadSettings();
@@ -339,11 +464,13 @@ class Settings extends BaseController
             if (!in_array($redirectTab, $allowedTabs, true)) {
                 $redirectTab = 'system';
             }
-            return redirect()->to('/settings?tab=' . rawurlencode($redirectTab))->with('success', lang('Studio.noticeSystemSaved'));
-        } else {
-            log_message('error', 'Failed to save system settings');
-            return $this->recoverForm('system', [], $result['message']);
+            return $this->settingsResult($redirectTab === 'communications' ? 'channels' : $redirectTab, ['success'=>'Studio.noticeSystemSaved']);
         }
+        if (!empty($result['changed'])) {
+            return $this->settingsResult('system', ['message'=>'Settings.changed']);
+        }
+        log_message('error', 'Failed to save system settings');
+        return $this->recoverForm('system', [], $this->scheduleImpactError($result['message']));
     }
 
     /**
@@ -357,7 +484,7 @@ class Settings extends BaseController
             return redirect()->to(service('navigation')->localReturnUrl(null, 'settings'))->with('error', 'Invalid language selection.');
         }
 
-        session()->set('ui_locale', $locale);
+        session()->set(session('is_impersonating') === true ? 'cp_ui_locale' : 'ui_locale', $locale);
 
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
         if ($clinicId > 0 && strtolower($this->request->getMethod()) === 'post'
@@ -374,7 +501,12 @@ class Settings extends BaseController
 
     public function updateWorkingHours()
     {
+        if ($redirect = $this->staleForm('hours')) {
+            return $redirect;
+        }
         $input = (array) $this->request->getPost();
+        $revision = $this->submittedRevision();
+        unset($input['rendered_clinic_id'], $input['settings_revision']);
         $token = $input['impact_proof_token'] ?? null;
         $impactProof = $token !== null ? [
             'token' => $token,
@@ -383,13 +515,15 @@ class Settings extends BaseController
         ] : null;
 
         $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours(
-            (int) (session()->get('active_clinic_id') ?? 0), $input, (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0), $impactProof
+            (int) (session()->get('active_clinic_id') ?? 0), $input, (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0), $impactProof, $revision
         );
         if (!$result['success']) {
-            return redirect()->back()->withInput()->with('error', $result['message']);
+            return !empty($result['changed'])
+                ? $this->settingsResult('hours', ['message'=>'Settings.changed'])
+                : $this->recoverForm('hours', [], $this->scheduleImpactError($result['message']));
         }
         $this->settingsService->reloadSettings();
-        return redirect()->to(base_url('settings?tab=hours'))->with('success', $result['message']);
+        return $this->settingsResult('hours', ['success'=>'DoctorScheduleSettings.saved']);
     }
 
     protected function persistSchedulingSettings(array $input): array
@@ -416,11 +550,17 @@ class Settings extends BaseController
 
     private function reviewSchedule(bool $saveIfClear)
     {
+        if ($redirect = $this->staleForm('hours')) {
+            return $redirect;
+        }
         $clinicId = (int) session('active_clinic_id');
         $actorId = (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0);
         $input = (array) $this->request->getPost();
+        $revision = $this->submittedRevision();
+        unset($input['rendered_clinic_id'], $input['settings_revision']);
         $targetType = $input['target_type'] ?? null;
         $impact = new \App\Services\ScheduleImpactService();
+        $ownsPreview = false;
         try {
             if (!$this->scheduleImpactSessionAllowed() || !is_string($targetType)
                 || !in_array($targetType, ['clinic_hours', 'room_retirement'], true)) throw new \DomainException('invalidInput');
@@ -446,34 +586,51 @@ class Settings extends BaseController
             }
             $db=\Config\Database::connect();
             if ($db->transDepth!==0 || !$db->transBegin()) throw new \RuntimeException('Preview transaction failed.');
-            $report = $impact->generateReport($db, $clinicId, $targetType, $dto, $targetId, true);
+            $ownsPreview = true;
+            $impact->lockState($clinicId);
+            if ($targetType === 'clinic_hours') {
+                RecordRevision::check($revision, ClinicSettingsReview::revision('hours', $clinicId, $this->currentScheduleHours($clinicId)));
+            }
+            $report = $impact->generateReport($db, $clinicId, $targetType, $dto, $targetId);
             if (!$db->transStatus() || !$db->transCommit()) throw new \RuntimeException('Preview transaction failed.');
+            $ownsPreview = false;
             // The preview route never writes. For a normal save, both writers check again
             // under the clinic lock. A new conflict cannot be saved without its proof.
             if ($saveIfClear && $targetType === 'clinic_hours' && $report['after_conflicts_count'] === 0) {
-                $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId);
-                $back = base_url('settings?tab=hours' . ($targetId ? '&provider_user_id=' . $targetId . '#provider-' . $targetId : ''));
+                $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId, null, $revision);
                 if (empty($result['success'])) {
-                    return redirect()->to($back)->withInput()->with('error', $result['message'] ?? lang('DoctorScheduleSettings.saveFailed'));
+                    return !empty($result['changed'])
+                        ? $this->settingsResult('hours', ['message'=>'Settings.changed'])
+                        : $this->recoverForm('hours', [], $this->scheduleImpactError($result['message']));
                 }
                 $this->settingsService->reloadSettings();
-                return redirect()->to($back)->with('success', lang('DoctorScheduleSettings.saved'));
+                return $this->settingsResult('hours', ['success'=>'DoctorScheduleSettings.saved']);
             }
             $token = $impact->issueProof($clinicId, $actorId, $targetType, $dto, $report, $targetId);
             return $this->view('settings/schedule_impact_preview', [
                 'title' => lang('DoctorScheduleSettings.impactReport'), 'report' => $report,
+                'settingsRevision' => $revision,
                 'proof_token' => $token, 'target_type' => $targetType, 'target_id' => $targetId,
                 'target_label' => $targetLabel, 'proposed_dto_json' => json_encode($dto, JSON_THROW_ON_ERROR),
                 'is_rtl' => service('request')->getLocale() === 'ar',
             ]);
         } catch (\Throwable $e) {
-            if (isset($db) && $db->transDepth>0) $db->transRollback();
-            return redirect()->to(base_url('settings?tab=hours'))->withInput()->with('error', $this->scheduleImpactError($e));
+            if ($ownsPreview && $db->transDepth > 0) $db->transRollback();
+            if ($e instanceof RecordChanged) {
+                return $this->settingsResult('hours', ['message'=>'Settings.changed']);
+            }
+            if ($targetType === 'clinic_hours' && $this->request->getPost('refresh_preview') !== '1' && $this->scheduleImpactSessionAllowed()) {
+                return $this->recoverForm('hours', [], $this->scheduleImpactError($e));
+            }
+            return $this->settingsResult('hours', ['message'=>$this->scheduleImpactError($e)]);
         }
     }
 
     public function applyScheduleImpact()
     {
+        if ($redirect = $this->staleForm('hours')) {
+            return $redirect;
+        }
         $clinicId = (int) session('active_clinic_id');
         $actorId = (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0);
         $input = (array) $this->request->getPost();
@@ -494,7 +651,7 @@ class Settings extends BaseController
             if (!is_array($dispositions)) throw new \DomainException('invalidInput');
             $proof = ['token' => $token, 'acknowledged' => ($input['acknowledged'] ?? null) === '1', 'dispositions' => $dispositions];
             if ($targetType === 'clinic_hours') {
-                $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId, $proof);
+                $result = (new \App\Services\ClinicSchedulingConfigurationService())->configureHours($clinicId, $dto, $actorId, $proof, $this->submittedRevision());
             } elseif ($targetType === 'room_retirement') {
                 $targetId = \App\Services\ClinicSchedulingSettings::positiveInt($input['target_id'] ?? null);
                 if ($targetId === null || $targetId !== \App\Services\ClinicSchedulingSettings::positiveInt($dto['room_id'] ?? null)) throw new \DomainException('invalidInput');
@@ -502,11 +659,14 @@ class Settings extends BaseController
             } else {
                 throw new \DomainException('invalidInput');
             }
-            if (empty($result['success'])) return redirect()->to(base_url('settings?tab=hours'))->with('error', $result['message'] ?? lang('DoctorScheduleSettings.saveFailed'));
+            if (empty($result['success'])) {
+                return $this->settingsResult('hours', ['message'=>!empty($result['changed'])
+                    ? 'Settings.changed' : $this->scheduleImpactError($result['message'] ?? 'saveFailed')]);
+            }
             $this->settingsService->reloadSettings();
             return redirect()->to(base_url('settings/schedule-impact-recheck'))->with('success', lang('DoctorScheduleSettings.saved'));
         } catch (\Throwable $e) {
-            return redirect()->to(base_url('settings?tab=hours'))->with('error', $this->scheduleImpactError($e));
+            return $this->settingsResult('hours', ['message'=>$this->scheduleImpactError($e)]);
         }
     }
 
@@ -523,10 +683,11 @@ class Settings extends BaseController
                 'report' => $impact->generateReport($db, $clinicId, 'clinic_hours', $dto),
                 'latest_audit' => $impact->getLatestAuditRecord($clinicId),
                 'retained_exceptions' => $impact->getRetainedExceptions($clinicId),
+                'settingsRevision' => ClinicSettingsReview::revision('hours', $clinicId, $dto),
                 'current_dto' => $dto, 'is_rtl' => service('request')->getLocale() === 'ar',
             ]);
         } catch (\Throwable $e) {
-            return redirect()->to(base_url('settings?tab=hours'))->with('error', $this->scheduleImpactError($e));
+            return $this->settingsResult('hours', ['message'=>$this->scheduleImpactError($e)]);
         }
     }
 
@@ -545,42 +706,87 @@ class Settings extends BaseController
             && \App\Libraries\ApiRuntimeContext::getUserId() === null && \App\Libraries\ApiRuntimeContext::getClinicId() === null;
     }
 
-    private function scheduleImpactError(\Throwable $error): string
+    private function scheduleImpactError(\Throwable|string $error): string
     {
-        foreach (['forbidden', 'invalidInput', 'schemaMissing', 'doctorsMissing', 'roomsMissing', 'cannotDisable', 'saveFailed', 'missingProof', 'staleProof',
+        // Scheduling services return localized messages. Keep only a known key across a language switch.
+        $reason = $error instanceof \DomainException ? $error->getMessage() : $error;
+        foreach (['timezoneHasVisits', 'forbidden', 'invalidInput', 'schemaMissing', 'doctorsMissing', 'roomsMissing', 'cannotDisable', 'saveFailed', 'missingProof', 'staleProof',
             'missingDisposition', 'foreignDisposition', 'invalidDisposition', 'reasonRequired', 'unacknowledgedImpact'] as $key) {
             $text = lang('DoctorScheduleSettings.' . $key);
-            if ($error instanceof \DomainException && in_array($error->getMessage(), [$key, $text], true)) return $text;
+            if ($reason === $key || $reason === $text) return 'DoctorScheduleSettings.' . $key;
         }
         log_message('error', 'Schedule impact workflow failed.');
-        return lang('DoctorScheduleSettings.saveFailed');
+        return 'DoctorScheduleSettings.saveFailed';
+    }
+
+    private function roomBookingKey(mixed $token): ?string
+    {
+        return has_permission('settings', 'view') && has_permission('settings', 'edit')
+            ? BookingDraft::pendingKey($token, (int) session('user_id'))
+            : null;
     }
 
     public function updateRoom()
     {
+        if ($redirect = $this->staleForm('hours')) {
+            return $redirect;
+        }
+        $action = $this->request->getPost('room_action');
+        $resume = $this->request->getPost('resume_booking');
+        $bookingKey = $resume !== null ? $this->roomBookingKey($resume) : null;
+        if ($resume !== null && (!$bookingKey || !in_array($action, ['create', 'reactivate'], true))) {
+            return $this->settingsResult('hours', ['message'=>'DoctorScheduleSettings.bookingExpired']);
+        }
+
+        $actor = (int) (new \App\Libraries\IonAuth())->getUserId();
         try {
             (new \App\Services\ClinicRoomLifecycleService())->save(
-                (int) session('active_clinic_id'), (int) ((new \App\Libraries\IonAuth())->getUserId() ?: 0),
-                $this->request->getPost('room_action'), $this->request->getPost('room_id'), $this->request->getPost('room_name')
+                (int) session('active_clinic_id'), $actor, $action,
+                $this->request->getPost('room_id'), $this->request->getPost('room_name'),
+                firstRoomOnly: $bookingKey !== null, revision: $this->submittedRevision()
             );
-            return redirect()->to(base_url('settings?tab=hours#treatment-rooms'))->with('success', lang('ClinicRooms.saved'));
         } catch (\Throwable $e) {
+            if ($bookingKey && $e instanceof \DomainException && $e->getMessage() === 'roomAlreadyReady') {
+                return redirect()->to(base_url('appointment/create?resume_booking=' . $resume))
+                    ->with('error', lang('Studio.roomAlreadyReady'));
+            }
             $key = $e instanceof \DomainException && in_array($e->getMessage(), ['invalidName', 'invalidInput', 'retirementUnavailable', 'schemaMissing', 'forbidden'], true)
                 ? $e->getMessage() : 'saveFailed';
             $errors = [];
             if ($key === 'invalidName') {
                 $id = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('room_id'));
-                $errors['room-name-' . ($id ?? 'new')] = lang('ClinicRooms.invalidName');
+                $errors['room-name-' . ($id ?? 'new')] = 'ClinicRooms.invalidName';
             }
-            return redirect()->to(base_url('settings?tab=hours#treatment-rooms'))->withInput()
-                ->with('errors', $errors)->with('error', lang('ClinicRooms.' . $key));
+            if ($e instanceof RecordChanged) {
+                return $this->settingsResult('hours', ['message'=>'Settings.changed'], $resume);
+            }
+            $fragment = $resume === null ? '#treatment-rooms' : '#setting-room-name-new';
+            $name = $this->request->getPost('room_name');
+            if ($errors && is_string($name) && in_array($action, ['create', 'rename'], true)) {
+                return $this->settingsResult('hours', [
+                    'room_action' => $action, 'room_id' => $id, 'name' => $name,
+                    'revision' => $this->submittedRevision(), 'errors' => $errors,
+                ], $resume, $fragment);
+            }
+            return $this->settingsResult('hours', ['message'=>'ClinicRooms.' . $key], $resume, $fragment);
         }
+
+        if ($bookingKey) {
+            // Retire the submitted setup form. The booking will reread availability
+            // and still require a choice when more than one room is bookable.
+            $draft = session()->getTempdata($bookingKey);
+            session()->removeTempdata($bookingKey);
+            $next = BookingDraft::issue($draft, $actor);
+            $destination = 'appointment/create' . ($next ? '?resume_booking=' . $next : '');
+            return redirect()->to(base_url($destination))->with('success', lang('ClinicRooms.saved'));
+        }
+        return $this->settingsResult('hours', ['success'=>'ClinicRooms.saved'], fragment: '#treatment-rooms');
     }
 
     public function updateProviderSchedule()
     {
         if (!$this->scheduleImpactSessionAllowed()) return $this->response->setStatusCode(403);
-        return redirect()->to(base_url('settings?tab=hours'))->with('error', lang('DoctorScheduleSettings.clinicHoursApply'));
+        return $this->settingsResult('hours', ['message'=>'DoctorScheduleSettings.clinicHoursApply']);
     }
 
     private function providerSettingsContext(int $clinicId): array
@@ -593,88 +799,66 @@ class Settings extends BaseController
 
     public function updateKiosk()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->kioskErrorResponse('Clinic context required.');
+        $clinic = (int) session('active_clinic_id');
+        if ($clinic <= 0 || session('global_mode') || $this->request->getPost('rendered_clinic_id') !== (string) $clinic) {
+            return $this->kioskErrorResponse('UI.settingsClinicChanged', 409);
         }
-
-        $planGuard = new PlanGuard();
         try {
-            $planGuard->assertFeature($clinicId, 'kiosk.enabled', ['route' => 'settings/updateKiosk']);
-        } catch (\Throwable $e) {
-            if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException || $e instanceof \DomainException) {
-                return $this->kioskErrorResponse($e->getMessage());
+            (new PlanGuard())->assertFeature($clinic, 'kiosk.enabled', ['route' => 'settings/updateKiosk']);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException | \DomainException) {
+            return $this->kioskErrorResponse('UI.settingsKioskDisabledByPlan');
+        } catch (\Throwable $error) {
+            log_message('error', 'SETTINGS_KIOSK_GUARD_FAILED {exception}', ['exception' => get_class($error)]);
+            return $this->kioskErrorResponse('Studio.kioskSaveUnknown', 503);
+        }
+
+        $pin = $this->request->getPost('kiosk_pin') ?? '';
+        $confirm = $this->request->getPost('kiosk_pin_confirm') ?? '';
+        $enable = $this->request->getPost('kiosk_enabled') ?? '0';
+        if (!is_string($pin) || !is_string($confirm) || !in_array($enable, ['0', '1'], true)) {
+            return $this->kioskErrorResponse('Studio.checkFields');
+        }
+        $pin = SettingsService::normalizeToLatinDigits($pin);
+        $confirm = SettingsService::normalizeToLatinDigits($confirm);
+        if ($pin !== $confirm) return $this->kioskErrorResponse('Studio.kioskPinMismatch', 400, $enable === '1');
+        if ($pin !== '' && !preg_match('/^[0-9]{4,8}$/D', $pin)) {
+            return $this->kioskErrorResponse('Studio.kioskPinLength', 400, $enable === '1');
+        }
+        if ($enable === '1' && $pin === '' && empty($this->getSettings()['kiosk_pin_hash'])) {
+            return $this->kioskErrorResponse('Studio.kioskPinNeeded', 400, $enable === '1');
+        }
+
+        try {
+            $revision = $this->request->getPost('kiosk_revision');
+            if (!is_string($revision) || !$this->settingsModel->saveKiosk(
+                $clinic, $revision, $enable === '1', $pin === '' ? null : password_hash($pin, PASSWORD_DEFAULT)
+            )) {
+                return $this->kioskErrorResponse('Studio.kioskChanged', 409);
             }
-            log_message('error', 'Kiosk feature check failed: event=SETTINGS_KIOSK_GUARD_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->kioskErrorResponse('Unable to verify kiosk feature availability.');
+            $this->settingsService->reloadSettings();
+        } catch (\Throwable $error) {
+            log_message('error', 'SETTINGS_KIOSK_SAVE_FAILED {exception}', ['exception' => get_class($error)]);
+            return $this->kioskErrorResponse('Studio.kioskSaveUnknown', 503);
         }
-
-        $rules = [
-            'kiosk_enabled' => 'permit_empty|in_list[0,1]',
-            'kiosk_pin' => 'permit_empty|regex_match[/^[0-9]{4,8}$/]',
-            'kiosk_pin_confirm' => 'permit_empty|regex_match[/^[0-9]{4,8}$/]',
-        ];
-
-        if (!$this->validate($rules)) {
-            $message = implode(' ', $this->validator->getErrors());
-            return $this->kioskErrorResponse($message ?: 'Invalid kiosk settings.');
-        }
-
-        $pin = trim((string) $this->request->getPost('kiosk_pin'));
-        $pinConfirm = trim((string) $this->request->getPost('kiosk_pin_confirm'));
-        if ($pin !== '' || $pinConfirm !== '') {
-            if ($pin !== $pinConfirm) {
-                return $this->kioskErrorResponse('Kiosk PIN confirmation does not match.');
-            }
-        }
-
-        $current = $this->getSettings();
-        $hasPin = !empty($current['kiosk_pin_hash'] ?? '');
-        $enableRequested = $this->request->getPost('kiosk_enabled') ? true : false;
-
-        if ($enableRequested && !$hasPin && $pin === '') {
-            return $this->kioskErrorResponse('Set a kiosk PIN before enabling the kiosk.');
-        }
-
-        $settingsData = [
-            'kiosk_enabled' => $enableRequested ? 1 : 0,
-            'kiosk_default_language' => 'ar',
-        ];
-
-        if (!$this->saveSettings($settingsData)) {
-            return $this->kioskErrorResponse('Failed to update kiosk settings.');
-        }
-
-        if ($pin !== '') {
-            $pinHash = password_hash($pin, PASSWORD_DEFAULT);
-            if (!$this->settingsModel->setSetting('kiosk_pin_hash', $pinHash, 'string')) {
-                return $this->kioskErrorResponse('Failed to update kiosk PIN.');
-            }
-        }
-
-        $this->settingsService->reloadSettings();
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON([
-                'success' => true,
-                'message' => 'Kiosk settings updated successfully.',
-            ]);
+            return $this->response->setJSON(['success' => true, 'message' => lang('Studio.noticeKioskSaved')]);
         }
-
-        return redirect()->to('/settings')->with('success', lang('Studio.noticeKioskSaved'));
+        return $this->settingsResult('kiosk', ['success'=>'Studio.noticeKioskSaved']);
     }
 
-    private function kioskErrorResponse(string $message)
+    private function kioskErrorResponse(string $message, int $status = 400, ?bool $enable = null)
     {
         if ($this->request->isAJAX()) {
-            return $this->response->setStatusCode(400)->setJSON([
-                'success' => false,
-                'message' => $message,
+            return $this->response->setStatusCode($status)->setJSON(['success' => false, 'message' => lang($message)]);
+        }
+        // Never flash a PIN or its confirmation back into the session.
+        $revision = $this->request->getPost('kiosk_revision');
+        if ($enable !== null && is_string($revision) && preg_match('/^[a-f0-9]{64}$/D', $revision)) {
+            return $this->settingsResult('kiosk', [
+                'revision'=>$revision, 'enabled'=>$enable, 'errors'=>['kiosk_pin'=>$message],
             ]);
         }
-
-        return redirect()->back()->withInput()->with('error', $message);
+        return $this->settingsResult('kiosk', ['message'=>$message]);
     }
 
     public function updateChannelStatus()
@@ -710,38 +894,64 @@ class Settings extends BaseController
 
     public function updateChannelConfig()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
-            return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'No context']);
+        $clinic = (int) session('active_clinic_id');
+        $type = $this->request->getPost('channel_type');
+        if ($clinic <= 0 || session('global_mode')) {
+            return $this->response->setStatusCode(403)->setJSON(['success' => false]);
+        }
+        if ($type === 'whatsapp') {
+            return $this->response->setJSON([
+                'success' => false,
+                'message' => 'WhatsApp template configuration is managed from control plane. Clinics can only manage trigger enable/disable settings.',
+            ]);
+        }
+        if (!in_array($type, ['email', 'sms'], true) || $this->request->getPost('action') !== 'save_config') {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+        }
+        if ($this->request->getPost('rendered_clinic_id') !== (string) $clinic) {
+            return $this->channelFeedback($type, 'UI.settingsClinicChanged', 409);
         }
 
-        $channelType = strtolower(trim((string) $this->request->getPost('channel_type')));
-        $configJson = $this->request->getPost('config_json');
-        $action = $this->request->getPost('action'); 
-
-        $channelModel = new \App\Models\ClinicNotificationChannelModel();
-        
-        if ($action === 'save_config') {
-            $config = json_decode($configJson, true);
-            if (!$config && $configJson) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Invalid JSON']);
+        try {
+            $revision = $this->request->getPost('channel_revision');
+            $json = $this->request->getPost('config_json');
+            $data = is_string($json) ? json_decode($json, true, 8, JSON_THROW_ON_ERROR) : $this->request->getPost('config');
+            if (!is_string($revision) || !is_array($data)) throw new \InvalidArgumentException();
+            $next = (new ClinicNotificationChannelModel())->saveFromEditor(
+                $clinic, $type, $data, $revision, $this->request->getPost('confirm_change') === '1'
+            );
+        } catch (\DomainException $error) {
+            [$label, $status] = match ($error->getMessage()) {
+                'address' => ['Studio.channelAddressNeeded', 422],
+                'confirm' => ['Studio.channelConfirmChange', 422],
+                'destination' => ['Studio.channelCredentialNeeded', 422],
+                'unreadable' => ['Studio.channelUnreadable', 409],
+                'revision' => ['Studio.channelChanged', 409],
+                default => ['Studio.channelSaveFailed', 503],
+            };
+            if ($status === 422 && !$this->request->isAJAX()) {
+                $draft = \App\Services\ClinicChannelSettings::draft($type, $data, $revision);
+                return $this->settingsResult($type, ['message'=>$label, 'connection'=>$draft]);
             }
-
-            if ($channelType === 'whatsapp') {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => 'WhatsApp template configuration is managed from control plane. Clinics can only manage trigger enable/disable settings.',
-                ]);
-            }
-
-            if (!in_array($channelType, ['email', 'sms'], true)) {
-                return $this->response->setStatusCode(400)->setJSON(['success' => false]);
-            }
-            $channelModel->setConfig($clinicId, $channelType, $config ?? []);
-            return $this->response->setJSON(['success' => true, 'message' => 'Configuration saved']);
+            return $this->channelFeedback($type, $label, $status);
+        } catch (\InvalidArgumentException | \JsonException) {
+            return $this->channelFeedback($type, 'Studio.checkFields', 422);
+        } catch (\Throwable $error) {
+            log_message('error', 'Channel settings write could not be confirmed: {type}', ['type' => get_class($error)]);
+            return $this->channelFeedback($type, 'Studio.channelSaveFailed', 503);
         }
+        return $this->channelFeedback($type, $next['replaced'] ? 'Studio.channelReplaced' : 'UI.toastSaved', 200, $next);
+    }
 
-        return $this->response->setJSON(['success' => false, 'message' => 'Invalid action']);
+    private function channelFeedback(string $type, string $key, int $status, array $connection = [])
+    {
+        if ($this->request->isAJAX()) {
+            return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode($status)->setJSON([
+                'success' => $status === 200, 'message' => lang($key), 'csrf_token' => csrf_hash(),
+            ] + $connection);
+        }
+        // Never flash an SMTP password, API key or raw configuration on a redirect.
+        return $this->settingsResult($type, [($status === 200 ? 'success' : 'message') => $key]);
     }
 
     public function getChannelConfig()
@@ -759,12 +969,9 @@ class Settings extends BaseController
             return $this->response->setJSON(['success' => true, 'config' => $this->whatsAppSetup($clinicId)]);
         }
 
-        $channelModel = new \App\Models\ClinicNotificationChannelModel();
-        $config = $channelModel->getConfig($clinicId, $channelType) ?? [];
-
-        if ($channelType === 'email') unset($config['smtp_pass']);
-
-        return $this->response->setJSON(['success' => true, 'config' => $config]);
+        $editor = (new ClinicNotificationChannelModel())->editor($clinicId, $channelType);
+        return $this->response->setHeader('Cache-Control', 'private, no-store')
+            ->setJSON(['success' => $editor['readable']] + $editor);
     }
 
     public function testWhatsAppChannel()
@@ -780,7 +987,14 @@ class Settings extends BaseController
             ]);
         }
 
-        $setup = $this->whatsAppSetup($clinicId);
+        $setup = $this->reviewedWhatsAppSetup($clinicId);
+        $rendered = $this->request->getPost('setup_revision');
+        // Older read-only callers request the current status without a rendered form.
+        if ($rendered !== null && !RecordRevision::matches($rendered, $setup['checkRevision'])) {
+            return $this->response->setStatusCode(409)->setJSON([
+                'success' => false, 'message' => lang('Studio.channelChanged'),
+            ]);
+        }
         return $this->response->setJSON([
             'success' => in_array($setup['state'], ['checked', 'off'], true),
             'message' => lang('Studio.wa_' . $setup['state']) . ' ' . lang('Studio.wa_local'),
@@ -839,39 +1053,50 @@ class Settings extends BaseController
             ->with('success', lang('Studio.noticeWhatsAppSaved'));
     }
 
+    private function alertResult(string $message, ?int $membership = null, array $values = [], ?string $revision = null)
+    {
+        if (session('global_mode') || !ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'))
+            || !ControlPlaneSubscriptionService::positiveId(session('user_id'))) {
+            return redirect()->to('/' . self::ALERTS_PATH);
+        }
+        $token = FormRetry::issue(session(), self::ALERTS_PATH, compact('message', 'membership', 'values', 'revision'));
+        return redirect()->to('/' . self::ALERTS_PATH . '&retry=' . $token);
+    }
+
     public function updateNotifications()
     {
         if ($redirect = $this->staleForm('alerts')) {
             return $redirect;
         }
-        $back = redirect()->to('/settings?tab=alerts');
         $user = ControlPlaneSubscriptionService::positiveId(session('user_id'));
         $clinic = ControlPlaneSubscriptionService::positiveId(session('active_clinic_id'));
         $alerts = $this->activeAlerts();
         if (!$alerts || $this->request->getPost('rendered_membership_id') !== (string) $alerts['id']
             || !$this->hasPermission('settings', 'edit')) {
-            return $back->with('error', lang('Studio.alertUnavailable'));
+            return $this->alertResult('Studio.alertUnavailable');
         }
 
         $input = $this->request->getPost('preferences');
         if (!is_array($input) || count($input) !== count(ClinicUserModel::ALERT_DEFAULTS)) {
-            return $back->with('error', lang('Studio.alertInvalid'));
+            return $this->alertResult('Studio.alertInvalid', $alerts['id']);
         }
         $values = [];
         foreach (ClinicUserModel::ALERT_DEFAULTS as $key => $default) {
             if (!in_array($input[$key] ?? null, ['0', '1'], true)) {
-                return $back->with('error', lang('Studio.alertInvalid'));
+                return $this->alertResult('Studio.alertInvalid', $alerts['id']);
             }
             $values[$key] = (int) $input[$key];
         }
+        $revision = $this->submittedRevision();
         try {
-            $saved = (new ClinicUserModel())->saveActiveAlerts($user, $clinic, $alerts['id'], $values);
+            $saved = (new ClinicUserModel())->saveActiveAlerts($user, $clinic, $alerts['id'], $values, $revision);
+        } catch (RecordChanged) {
+            return $this->alertResult('Settings.changed', $alerts['id']);
         } catch (\Throwable) {
             $saved = false;
         }
-        return $back->with($this->recoveryKey('alerts'), [
-            'membership' => $alerts['id'], 'saved' => $saved, 'values' => $values,
-        ]);
+        return $this->alertResult($saved ? 'Studio.noticePreferencesSaved' : 'Studio.alertRetry',
+            $alerts['id'], $values, $revision);
     }
 
     public function createBackup()
@@ -956,6 +1181,17 @@ class Settings extends BaseController
         return null;
     }
 
+    private function reviewedWhatsAppSetup(int $clinicId): array
+    {
+        $policy = $this->getWhatsAppPolicySettings($clinicId);
+        $setup = $this->whatsAppSetup($clinicId, $policy);
+        // Compare the saved choices and the setup shown to the clinic, independent of delivery history.
+        return $setup + [
+            'revision' => $policy['revision'],
+            'checkRevision' => RecordRevision::of('whatsapp-setup', ['policy' => $policy['revision']], $setup),
+        ];
+    }
+
     /** Local evidence only. Never return provider values, template details or policy records. */
     private function whatsAppSetup(int $clinicId, ?array $policy = null): array
     {
@@ -1019,18 +1255,10 @@ class Settings extends BaseController
 
     private function getDefaultSettings()
     {
-        return [
-            'timezone' => 'Asia/Jerusalem',
-            'date_format' => 'd/m/Y',
-            'time_format' => '12',
-            'ui_language' => 'en',
+        return ClinicSettingsReview::SYSTEM + ClinicSettingsReview::HOURS + [
             'currency' => 'ILS',
             'currency_position' => 'after',
             'finance_auto_post_inventory_cogs' => 1,
-            'appointment_duration' => 30,
-            'working_hours_start' => '09:00',
-            'working_hours_end' => '17:00',
-            'working_days' => ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
         ];
     }
 

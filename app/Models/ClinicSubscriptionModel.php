@@ -44,6 +44,32 @@ class ClinicSubscriptionModel extends TenantAwareModel
                     ->first();
     }
 
+    /** Same winner and elapsed-period projection as getNormalizedSubscription(), in one read. */
+    public function normalizedForClinics(array $clinicIds): array
+    {
+        if (!$clinicIds) return [];
+        // Match the existing single-clinic ORDER BY. Only the winner crosses the DB boundary.
+        $winner = 'clinic_subscriptions.id = (SELECT candidate.id FROM clinic_subscriptions candidate'
+            . ' WHERE candidate.clinic_id = clinic_subscriptions.clinic_id ORDER BY '
+            . self::CURRENT_END . ' DESC, candidate.id DESC LIMIT 1)';
+        $rows = $this->select('id,clinic_id,plan_id,status,start_at,end_at')
+            ->whereIn('clinic_id', $clinicIds)->where($winner, null, false)->findAll();
+        $current = [];
+        foreach ($rows as $row) {
+            $current[(int) $row['clinic_id']] = $this->markExpiredIfNeeded($row);
+        }
+        return $current;
+    }
+
+    /** Filter and sort by the same single term that normalizedForClinics will display. */
+    public static function joinDirectoryWinner(\CodeIgniter\Database\BaseBuilder $clinics): void
+    {
+        $clinics->join('clinic_subscriptions winner',
+            'winner.clinic_id = clinics.id AND winner.id = (SELECT candidate.id FROM clinic_subscriptions candidate'
+            . ' WHERE candidate.clinic_id = clinics.id ORDER BY '
+            . self::CURRENT_END . ' DESC, candidate.id DESC LIMIT 1)', 'left', false);
+    }
+
     /** Current read after the caller locks the clinic and candidate plan. */
     public function lockCurrentSubscription(int $clinicId): ?array
     {

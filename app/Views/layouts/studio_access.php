@@ -2,7 +2,7 @@
 helper(['asset','form']);include APPPATH.'Views/layouts/partials/studio_icons.php';
 $accessLocale=strtolower((string)($locale??service('request')->getLocale()));
 $otherLocale = $accessLocale === 'ar' ? 'en' : 'ar';
-// Activation credentials must never be copied into a language redirect.
+// Account recovery and activation credentials must never be copied into a language redirect.
 $languageUrl = !empty($localLanguageSwitch)
     ? '?lang=' . $otherLocale
     : base_url('auth/language/' . $otherLocale . '?return_to=' . urlencode((string) current_url(true)));
@@ -12,7 +12,7 @@ $languageUrl = !empty($localLanguageSwitch)
 <head>
 <meta charset="utf-8">
 <?php if (!empty($localLanguageSwitch)): ?>
-<!-- CI4 SecureHeaders sets same-origin. Never send the activation path as a referrer. -->
+<!-- CI4 SecureHeaders sets same-origin. Never send a credential-bearing path as a referrer. -->
 <meta name="referrer" content="strict-origin">
 <?php endif; ?>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -33,7 +33,7 @@ $languageUrl = !empty($localLanguageSwitch)
 <header class="access-toolbar">
 <a class="access-brand" href="<?= base_url('auth/login') ?>">
 <?= $studioIcon('tooth') ?>
-<span>denta+</span>
+<span dir="ltr">denta+</span>
 </a>
 <a class="access-language" href="<?= esc($languageUrl, 'attr') ?>" lang="<?= $accessLocale==='ar'?'en':'ar' ?>">
 <?= $studioIcon('globe') ?>

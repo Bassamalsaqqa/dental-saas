@@ -25,6 +25,14 @@ namespace App\Services {
     class RecoveryContext extends ClinicalAppointmentContextService {
         public function __construct() { parent::__construct(new \CodeIgniter\Database\BaseConnection()); }
         public function billed(...$args): bool { return $GLOBALS['locked']; }
+        public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array {
+            if (isset($GLOBALS['corrections'])) {
+                ++$GLOBALS['corrections'];
+                // Stop the synthetic writer before any mutation.
+                throw new \App\Libraries\RecordChanged();
+            }
+            return parent::correction($clinic, $kind, $id, $locked, $input);
+        }
         public function resolve($clinic, $patient, $id): ?array {
             if ($id === '' || $id === null) return null;
             $visit = $GLOBALS['visits'][ClinicSchedulingSettings::positiveInt($id)] ?? null;
@@ -45,6 +53,10 @@ namespace App\Services {
         public static function run($db, $write, $requireOwner) {
             if ($requireOwner !== true) throw new \Exception('Transaction ownership');
             return $write();
+        }
+        public static function lockTreatmentForReview($db, $clinic, $id) {
+            if ($clinic !== 1 || $id !== 301) throw new \Exception('Unexpected treatment lock');
+            return ($db->changes['row'] ?? []) + $db->find($id);
         }
         public static function lockParents($db, $clinic, $patient, $exam) {
             $GLOBALS['locks'][] = [$clinic, (int) $patient, $exam];
@@ -115,10 +127,14 @@ namespace {
     require __DIR__.'/../_support/fixtures/PatientWorkflowPresenter.php';
     ob_end_clean();
     require APPPATH.'Libraries/TreatmentCatalog.php';
+    require APPPATH.'Libraries/RecordRevision.php';
+    require APPPATH.'Libraries/RecordChanged.php';
+    require APPPATH.'Services/ClinicalRecordChanged.php';
     require APPPATH.'Services/ClinicalChargeLineService.php';
     require APPPATH.'Services/ClinicSchedulingSettings.php';
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
+    require_once APPPATH.'Libraries/StudioContext.php';
     require APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
@@ -173,7 +189,7 @@ namespace {
             $this->request = $this;
             $this->appointmentContextService = new App\Services\RecoveryContext();
             $this->patientModel = new App\Models\PatientModel();
-            $this->chargeLineService = $this->inventoryModel = $this->treatmentModel = $this;
+            $this->db = $this->treatmentProcedureService = $this->chargeLineService = $this->inventoryModel = $this->treatmentModel = $this;
         }
         public function insert($row) { ++$GLOBALS['inserts']; return false; }
         public function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
@@ -195,11 +211,26 @@ namespace {
         }
         public function orderBy(...$args) { return $this; }
         public function find($id) {
-            return ['id'=>301,'patient_id'=>101,'treating_user_id'=>$this->doctor,'treating_name_snapshot'=>'Historical',
+            return ['id'=>301,'clinic_id'=>1,'status'=>'active','examination_id'=>null,'patient_id'=>101,'treating_user_id'=>$this->doctor,'treating_name_snapshot'=>'Historical',
                 'treatment_type'=>'','treatment_description'=>'Saved','treatment_notes'=>'Saved notes'];
         }
         public function findAll($limit) { if ($limit !== 2) throw new Error('Stock limit'); return [['id'=>4,'item_name'=>'Demo','quantity'=>9,'unit'=>'box','unit_price'=>'3.50']]; }
-        public function treatmentChargeState(...$args) { return ['charge_protected'=>$GLOBALS['locked']]; }
+        public array $changes = [];
+        public ?array $charge = null;
+        public function treatmentChargeState(...$args) { return ['charge_protected'=>$GLOBALS['locked'], 'charge_line'=>$this->charge]; }
+        public function lockedTreatmentChargeState(...$args) { return $this->changes + $this->treatmentChargeState(); }
+        public function reviewedUsage($clinic, $id, $lock) { return $lock ? ($this->changes['usage'] ?? []) : []; }
+        public function getForTreatment(...$args) { return null; }
+        public function lockedForTreatment(...$args) { return $this->changes['procedure'] ?? null; }
+        protected function clinicalCommandFailure($path) { return $path; }
+        protected function reviewedRecordRevision() { return $this->post['record_revision'] ?? ''; }
+        public function review() {
+            $doc = new DOMDocument();
+            $doc->loadHTML($this->edit(301), LIBXML_NONET | LIBXML_NOERROR);
+            $value = (new DOMXPath($doc))->evaluate('string(//form[@id="treatment-form"]//input[@name="record_revision"]/@value)');
+            if (!preg_match('/^[a-f0-9]{64}$/D', $value)) throw new Exception('Missing treatment revision');
+            $this->post['record_revision'] = $value;
+        }
     }
 
     $short = $locale === 'ar' ? 'حشو' : 'Fill';
@@ -228,6 +259,7 @@ namespace {
         if ($case !== 'edit') $controller->post['usage_enabled'] = '1';
         if (!$edit) $controller->post['procedure_intent'] = $case === 'exam' ? 'planned' : 'start_now';
         $GLOBALS['reviewScripts'] = '';
+        if ($edit) $controller->review();
         $html = $edit ? $controller->update(301) : $controller->store();
         $doc = new DOMDocument();
         $doc->loadHTML('<meta charset="utf-8">'.$html, LIBXML_NOERROR);
@@ -346,6 +378,7 @@ namespace {
     ] as $stale) {
         $controller = new RecoveryController($stale + $edit);
         $controller->doctor = 8;
+        $controller->review();
         $readForm($controller->update(301));
         $expectDoctor('8', '8', true);
         $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/301/edit', $controller->languageRetry, false);
@@ -357,19 +390,24 @@ namespace {
     }
     $case = 'changed after validation, before language switch';
     $controller = new RecoveryController(['treating_user_id'=>'7', 'original_treating_user_id'=>'7'] + $edit);
+    $controller->review();
     $readForm($controller->update(301));
     $expectDoctor('7', '7', false);
     if (!$controller->languageRetry) throw new Exception('Missing edit retry');
     $switch = new RecoveryController([], false, ['retry'=>$controller->languageRetry]);
     $switch->doctor = 8;
     $readForm($switch->edit(301));
-    $expectDoctor('8', '8', true);
+    $check('//section[@role="alert" and @autofocus and @tabindex="-1" and contains(.,"'.lang('Studio.recordNeedsReview').'")]');
+    $check('//textarea[@name="description" and text()="Saved"]');
+    $check('//select[@name="treating_user_id"]/option[@selected and @value="8"]');
+    $check('not(//a[@href="#description"])');
 
     $case = 'unchanged legacy or unassigned doctor';
     $context = new App\Services\RecoveryContext();
     foreach ([7, 12, null] as $current) {
         $controller = new RecoveryController(['treating_user_id'=>(string)$current] + $edit);
         $controller->doctor = $current;
+        $controller->review();
         $readForm($controller->update(301));
         $expectDoctor((string)(int)$current, (string)$current, false);
         foreach ([$edit, $controller->post, ['original_treating_user_id'=>(string)(int)$current] + $controller->post] as $input) {
@@ -399,6 +437,39 @@ namespace {
     }
     $locked = false;
     if (($argv[3] ?? '') !== 'render') echo "$locale treatment edit doctor recovery and lock passed\n";
+    $case = 'stale treatment before the first write';
+    $line = ['id'=>8, 'status'=>'planned', 'currency'=>'ILS', 'unit_price'=>'10.00', 'finance_id'=>null];
+    $controller = new RecoveryController(['charge_enabled'=>'0'] + $edit);
+    $controller->review();
+    $controller->update(301);
+    $controller->query = ['retry'=>$controller->languageRetry];
+    $controller->charge = $line;
+    $readForm($controller->edit(301));
+    $check('//section[@role="alert" and @autofocus and contains(.,"'.lang('Studio.recordNeedsReview').'")]');
+    $check('//input[@data-charge-toggle and @checked]');
+    $check('//textarea[@name="description" and text()="Saved"]');
+    $corrections = 0;
+    foreach ([
+        'missing'=>[],
+        'same-second notes'=>['row'=>['treatment_notes'=>'Another edit']],
+        'later charge'=>['charge_line'=>$line],
+        'changed price'=>['charge_line'=>['unit_price'=>'12.00'] + $line],
+        'invoice history'=>['charge_protected'=>true],
+        'procedure'=>['procedure'=>['id'=>6,'status'=>'scheduled']],
+        'usage'=>['usage'=>[['id'=>7,'quantity'=>2]]],
+    ] as $reason=>$changes) {
+        $controller = new RecoveryController(['description'=>'New treatment details', 'charge_enabled'=>'0'] + $edit, true);
+        if ($reason === 'changed price') $controller->charge = $line;
+        if ($reason !== 'missing') $controller->review();
+        $controller->changes = $changes;
+        if ($controller->update(301) !== 'treatment/301/edit' || $corrections !== 0) throw new Exception("Accepted stale $reason");
+    }
+    $controller->changes = [];
+    $controller->update(301);
+    if ($corrections !== 1) throw new Exception('Fresh review did not reach the writer');
+    unset($corrections);
+    $locks = [];
+    if (($argv[3] ?? '') !== 'render') echo "$locale stale treatment before the first write passed\n";
     $case = 'attribution';
     $denied = static function (callable $request) {
         $before = count($GLOBALS['locks']);

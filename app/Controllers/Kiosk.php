@@ -9,6 +9,7 @@ use App\Models\PatientModel;
 use App\Models\SettingsModel;
 use App\Models\TreatmentContractModel;
 use App\Services\PlanGuard;
+use App\Services\SettingsService;
 use App\Services\ContractSigningService;
 use CodeIgniter\Exceptions\PageNotFoundException;
 
@@ -115,7 +116,8 @@ class Kiosk extends BaseController
             return $this->respondKioskError($clinic, $this->tr('msgTooManyAttempts'));
         }
 
-        $pin = trim((string) $this->request->getPost('kiosk_pin'));
+        $posted = $this->request->getPost('kiosk_pin');
+        $pin = is_string($posted) ? SettingsService::normalizeToLatinDigits(trim($posted)) : '';
         if ($pin === '' || !$this->verifyPin($settings, $pin)) {
             return redirect()->back()->with('error', $this->tr('msgInvalidPin'));
         }
@@ -154,7 +156,8 @@ class Kiosk extends BaseController
                 return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
             }
             $this->clearKioskSession();
-            $rawPhone = trim((string) $this->request->getPost('phone'));
+            $posted = $this->request->getPost('phone');
+            $rawPhone = is_string($posted) ? SettingsService::normalizeToLatinDigits(trim($posted)) : '';
             if ($rawPhone === '' || !preg_match('/^[0-9\s\-()+]{6,20}$/', $rawPhone)) {
                 return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'));
             }
@@ -227,24 +230,27 @@ class Kiosk extends BaseController
             }
         }
         $choices = [];
+        $ambiguous = false;
         if (!$selected) {
             $rows = $this->patientModel->kioskPhoneMatches($clinicId, $normalizedPhone, end($cursors));
             if (count($rows) > PatientModel::KIOSK_MATCH_LIMIT) {
                 array_pop($rows);
                 $cursors['next'] = (int) end($rows)['id'];
             }
-            foreach ($rows as $row) {
-                if ($this->normalizePhone((string) $row['phone']) === $normalizedPhone) {
-                    $choices[] = ['id' => (int) $row['id'],
-                        'name' => $this->patientLabel($row)];
-                }
-            }
-            if (!$choices) {
+            $rows = array_values(array_filter($rows,
+                fn(array $row): bool => $this->normalizePhone((string) $row['phone']) === $normalizedPhone));
+            if (!$rows) {
                 return $this->respondKioskError($clinic, $this->tr('msgNoPatientRecord'));
             }
-            if (count($choices) === 1 && count($cursors) === 1) {
+            if (count($rows) === 1 && count($cursors) === 1) {
                 $selected = $rows[0];
-                $choices = [];
+            } else {
+                $others = count($cursors) > 1 ? $this->patientModel->kioskOtherLabels($clinicId, $normalizedPhone, $rows) : [];
+                $choices = $this->distinctChoices($rows, $others);
+                $ambiguous = count($choices) !== count($rows);
+                if (!$choices && count($cursors) === 1) {
+                    return $this->respondKioskError($clinic, $this->tr('sameName'));
+                }
             }
         }
         $allowedPatients = $selected ? [(int) $selected['id']] : [];
@@ -301,7 +307,7 @@ class Kiosk extends BaseController
             'kiosk_allowed_appointments' => $allowedIds,
             'kiosk_allowed_patients' => array_column($choices, 'id'),
             'kiosk_selected' => $allowedPatients[0] ?? null,
-            'kiosk_cursors' => $choices ? $cursors : [],
+            'kiosk_cursors' => !$selected ? $cursors : [],
             'kiosk_draft' => (int) ($draft['id'] ?? 0),
             'kiosk_revision' => $revision,
             'kiosk_allowed_contracts' => array_column($contracts, 'id'),
@@ -320,6 +326,7 @@ class Kiosk extends BaseController
             'lookup_phone' => $this->maskPhone($normalizedPhone),
             'patients' => $allowedPatients,
             'display_name' => $selected ? $this->patientLabel($selected) : '',
+            'ambiguous' => $ambiguous,
             'choices' => $choices,
             'previous' => isset($cursors[1]),
             'next' => isset($cursors['next']),
@@ -445,26 +452,26 @@ class Kiosk extends BaseController
             throw PageNotFoundException::forPageNotFound();
         }
         if (!$this->isPinVerified((int) $clinic['id'])) {
-            return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'));
+            return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'), 'reset');
         }
 
         if (!($patient = $this->selectedPatient((int) $clinic['id']))) {
-            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
+            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'), 'reset');
         }
 
         $patientId = (int) $patient['id'];
-        $phone = trim((string) $this->request->getPost('phone'));
+        $phone = SettingsService::normalizeToLatinDigits(trim((string) $this->request->getPost('phone')));
         $email = trim((string) $this->request->getPost('email'));
         if ($phone !== '' && !preg_match('/^[0-9\s\-()+]{6,20}$/', $phone)) {
-            return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'));
+            return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'), 'correct');
         }
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            return $this->respondKioskError($clinic, $this->tr('msgInvalidEmail'));
+            return $this->respondKioskError($clinic, $this->tr('msgInvalidEmail'), 'correct');
         }
 
         $changes = array_filter(compact('phone', 'email'), static fn($value) => $value !== '');
         if (!$changes || ($phone !== '' && $this->normalizePhone($phone) === '')) {
-            return $this->respondKioskError($clinic, $this->tr('detailsHint'));
+            return $this->respondKioskError($clinic, $this->tr('detailsHint'), 'correct');
         }
         $updated = $this->patientModel->where('clinic_id', (int) $clinic['id'])
             ->where('phone', $patient['phone'])->update($patientId, $changes);
@@ -492,11 +499,11 @@ class Kiosk extends BaseController
             throw PageNotFoundException::forPageNotFound();
         }
         if (!$this->isPinVerified((int) $clinic['id'])) {
-            return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'));
+            return $this->respondKioskError($clinic, $this->tr('msgEnterPinFirst'), 'reset');
         }
 
         if (!($patient = $this->selectedPatient((int) $clinic['id']))) {
-            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
+            return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'), 'reset');
         }
 
         if (!$this->planGuard->isFeatureEnabled((int) $clinic['id'], 'contracts.enabled', false)
@@ -516,13 +523,13 @@ class Kiosk extends BaseController
         }
         $revision = session()->get('kiosk_revision');
         if (!$revision || $revision !== $this->request->getPost('revision')) {
-            return $this->respondKioskError($clinic, $this->tr('draftChanged'));
+            return $this->respondKioskError($clinic, $this->tr('draftChanged'), 'review');
         }
 
         $signatureData = trim((string) $this->request->getPost('signature_data'));
         $signerName    = trim((string) $this->request->getPost('signer_name'));
         if ($signatureData === '' || $signerName === '') {
-            return $this->respondKioskError($clinic, $this->tr('msgSignatureRequired'));
+            return $this->respondKioskError($clinic, $this->tr('msgSignatureRequired'), 'correct');
         }
 
         try {
@@ -547,10 +554,10 @@ class Kiosk extends BaseController
             $code = explode(':', $e->getMessage())[0];
 
             if (in_array($code, ['SIGN_ERR_STALE', 'SIGN_ERR_CHANGED'], true)) {
-                return $this->respondKioskError($clinic, $this->tr('draftChanged'));
+                return $this->respondKioskError($clinic, $this->tr('draftChanged'), 'review');
             }
             if ($code === 'SIGN_ERR_MISSING_INPUT') {
-                return $this->respondKioskError($clinic, $this->tr('msgSignatureRequired'));
+                return $this->respondKioskError($clinic, $this->tr('msgSignatureRequired'), 'correct');
             }
             if ($code === 'SIGN_ERR_NOT_FOUND' || $code === 'SIGN_ERR_PATIENT_MISMATCH') {
                 return $this->respondKioskError($clinic, $this->tr('msgContractNotFound'));
@@ -564,7 +571,7 @@ class Kiosk extends BaseController
             // Idempotent retry: already signed returns existing result (no error thrown)
             // All other failures: fail closed
             log_message('error', 'KIOSK_CONTRACT_SIGN_FAILED');
-            return $this->respondKioskError($clinic, $this->tr('msgContractSignFailed'));
+            return $this->respondKioskError($clinic, $this->tr('signUncertain'));
         }
 
         return $this->respondKioskSuccess($clinic, $this->tr('msgContractSigned'), [
@@ -714,13 +721,31 @@ class Kiosk extends BaseController
     private function matchedPatient(int $clinicId, int $id): ?array
     {
         $row = $this->patientModel->select('id, first_name, last_name, phone')
-            ->where('clinic_id', $clinicId)->where('id', $id)->first();
+            ->where('clinic_id', $clinicId)->where('id', $id)->where('deleted_at', null)->first();
         return $row && $this->normalizePhone((string) $row['phone']) === session()->get('kiosk_last_phone') ? $row : null;
+    }
+
+    /** Only IDs with distinguishable masked names enter the selection grant. */
+    private function distinctChoices(array $rows, array $others): array
+    {
+        $seen = [];
+        $choices = [];
+        foreach (array_merge($others, $rows) as $row) {
+            $label = $this->patientLabel($row);
+            $key = mb_strtolower((string) preg_replace('/[\s\p{M}\p{Cf}]+/u', '', $label));
+            if ($key === '' || isset($seen[$key])) {
+                unset($choices[$key]);
+            } elseif (isset($row['id'])) {
+                $choices[$key] = ['id' => (int) $row['id'], 'name' => $label];
+            }
+            $seen[$key] = true;
+        }
+        return array_values($choices);
     }
 
     private function patientLabel(array $row): string
     {
-        return trim($row['first_name'] . ' ' . $this->safeInitial((string) $row['last_name']));
+        return trim(($row['first_name'] ?? '') . ' ' . $this->safeInitial((string) ($row['last_name'] ?? '')));
     }
 
     private function deadline(): int
@@ -730,7 +755,7 @@ class Kiosk extends BaseController
 
     private function normalizePhone(string $phone): string
     {
-        $digits = preg_replace('/\D+/', '', $phone);
+        $digits = preg_replace('/\D+/', '', SettingsService::normalizeToLatinDigits($phone));
         return $digits ?? '';
     }
 
@@ -746,26 +771,20 @@ class Kiosk extends BaseController
 
     private function formatAppointmentCard(array $appointment, array $settings): array
     {
-        $firstName = trim((string) ($appointment['first_name'] ?? ''));
-        $lastName = trim((string) ($appointment['last_name'] ?? ''));
-        $lastInitial = '';
-        if ($lastName !== '') {
-            $initial = $this->safeInitial($lastName);
-            if ($initial !== '') {
-                $lastInitial = strtoupper($initial) . '.';
-            }
-        }
-
         $date = $appointment['appointment_date'] ?? '';
         $time = $appointment['appointment_time'] ?? '';
         $displayTime = $this->formatTime((string) $time, $settings['time_format'] ?? '12');
-        $displayDate = $date ? date('M j, Y', strtotime($date)) : '';
+        try {
+            $displayDate = (new \App\Services\ClinicWorkflowFormatter($settings))->date((string) $date);
+        } catch (\DomainException) {
+            $displayDate = $date;
+        }
         $isToday = $date === $this->clinicToday($settings);
         $confirmAllowed = $isToday && ($appointment['status'] ?? '') === 'scheduled';
 
         return [
             'id' => (int) $appointment['id'],
-            'patient_display' => trim($firstName . ' ' . $lastInitial),
+            'patient_display' => $this->patientLabel($appointment),
             'appointment_time' => $displayTime,
             'appointment_type' => $this->formatAppointmentType((string) ($appointment['appointment_type'] ?? '')),
             'appointment_date' => $displayDate,
@@ -832,7 +851,7 @@ class Kiosk extends BaseController
             return date('H:i', $timestamp);
         }
 
-        return date('g:i A', $timestamp);
+        return date('g:i', $timestamp) . ' ' . $this->tr(date('H', $timestamp) < 12 ? 'am' : 'pm');
     }
 
     private function safeInitial(string $value): string
@@ -842,12 +861,7 @@ class Kiosk extends BaseController
             return '';
         }
 
-        $initial = $value[0];
-        if (!preg_match('/[A-Za-z]/', $initial)) {
-            return '';
-        }
-
-        return $initial;
+        return preg_match('/^\p{L}/u', $value, $match) ? mb_strtoupper($match[0]) : '';
     }
 
     private function tr(string $key, array $params = []): string
@@ -905,11 +919,12 @@ class Kiosk extends BaseController
         return $this->planGuard->isFeatureEnabled($clinicId, 'kiosk.enabled', false);
     }
 
-    private function respondKioskError(array $clinic, string $message)
+    private function respondKioskError(array $clinic, string $message, string $recovery = 'reception')
     {
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success' => false,
+                'recovery' => $recovery,
                 'message' => $message,
                 'csrf_name' => csrf_token(),
                 'csrf_token' => csrf_hash(),

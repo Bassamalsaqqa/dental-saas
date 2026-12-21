@@ -36,8 +36,9 @@ $check((bool) $id, 'Owned draft inserted');
 $service = new App\Services\ExaminationNoteGovernanceService($db);
 $state = static fn(): array => $db->table('examinations')->where('id', $id)->get()->getRowArray();
 $before = $state();
+$reviewed = $service::revision($before);
 try {
-    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], static function () use ($exams, $id): bool {
+    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], $reviewed, static function () use ($exams, $id): bool {
         if (!$exams->update($id, ['chief_complaint'=>'This required-write failure must roll back'])) throw new RuntimeException('Fixture update');
         throw new DomainException('Injected required-work failure');
     });
@@ -45,7 +46,7 @@ try {
 } catch (DomainException $e) { $check($e->getMessage()==='Injected required-work failure', 'Required-write failure surfaced'); }
 $check($state()===$before && (int)$db->transDepth===0, 'Required-write failure preserves original row and releases transaction');
 try {
-    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], static function () use ($db, $exams, $id): bool {
+    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], $reviewed, static function () use ($db, $exams, $id): bool {
         $exams->update($id, ['chief_complaint'=>'Nested transaction must never report committed success']);
         $db->transBegin();
         return false;
@@ -54,19 +55,19 @@ try {
 } catch (DomainException $e) { $check(str_contains($e->getMessage(), 'commit'), 'Nested ownership violation fails closed'); }
 $check($state()===$before && (int)$db->transDepth===0, 'Nested write fully unwinds without row mutation');
 try {
-    $service->updateUnsignedWithLock(2, (int)$id, (int)$patient['id'], static fn(): bool => false);
+    $service->updateUnsignedWithLock(2, (int)$id, (int)$patient['id'], $reviewed, static fn(): bool => false);
     throw new RuntimeException('Cross-clinic mutation accepted');
 } catch (DomainException $e) { $check($state()===$before, 'Cross-clinic mutation preserves original row'); }
-$completed = $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], static function ($locked) use ($exams, $id): bool {
+$completed = $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], $reviewed, static function ($locked) use ($exams, $id): bool {
     if (!$exams->update($id, ['status'=>'completed', 'chief_complaint'=>'Verified synthetic complete narrative'])) throw new RuntimeException('Completion write');
     return $locked['status']!=='completed';
 });
 $check($completed && $state()['status']==='completed', 'Successful locked update commits actual state');
-$signed = $service->sign(1, (int)$id, 1, 'Synthetic SQL acceptance actor');
+$signed = $service->sign(1, (int)$id, 1, 'Synthetic SQL acceptance actor', $service::revision($state()));
 $beforeSigned = $state();
 $check(json_decode($signed['signature']['snapshot_json'],true)['chief_complaint']===$beforeSigned['chief_complaint'], 'Signed snapshot equals persisted narrative');
 try {
-    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], static fn(): bool => false);
+    $service->updateUnsignedWithLock(1, (int)$id, (int)$patient['id'], $reviewed, static fn(): bool => false);
     throw new RuntimeException('Signed edit accepted');
 } catch (DomainException $e) { $check($state()===$beforeSigned && str_contains($e->getMessage(),'signed'), 'Signed edit denied with unchanged evidence'); }
 echo json_encode(['passed'=>count($checks), 'checks'=>$checks, 'owned_fixture_retained'=>(int)$id,

@@ -1,6 +1,178 @@
 (function () {
   'use strict';
 
+  // At most one form leaves its row. Keep the node, request state and appointment
+  // together when moving it to the desktop inspector or the native phone sheet.
+  function visitInspector(config, onSelection, onRemoved) {
+    const pane = document.querySelector('[data-visit-pane]');
+    const sheet = document.getElementById('visit-sheet');
+    if (!pane || !sheet || !sheet.showModal) return null;
+
+    const dock = pane.parentElement;
+    const tools = pane.querySelector('[data-visit-tools]');
+    const title = pane.querySelector('h2');
+    const narrow = window.matchMedia('(max-width:62rem)');
+    const rows = [...document.querySelectorAll('.visit-entry')];
+    let selected = null;
+
+    function field(key, value) {
+      const node = pane.querySelector('[data-' + key + ']');
+      node.textContent = value || '';
+      node.hidden = !value;
+    }
+
+    function link(key, url) {
+      const anchor = pane.querySelector('[data-' + key + '-link]');
+      if (!anchor) return;
+      anchor.hidden = !url;
+      if (url) anchor.href = url;
+      else anchor.removeAttribute('href');
+    }
+
+    function describe() {
+      const text = selector => selected.querySelector(selector)?.textContent.trim();
+      const person = selected.querySelector('.visit-person');
+      const details = selected.querySelector('.visit-link');
+      const status = pane.querySelector('[data-status]');
+      status.className = selected.querySelector('.status-badge').className;
+      field('status', text('.status-badge-text'));
+      field('time', text('.visit-time-val'));
+      field('date', text('.visit-date-val'));
+      field('duration', text('.visit-duration-val'));
+      field('type', text('.visit-type'));
+      field('code', text('.patient-code'));
+      field('phone', text('.patient-phone'));
+      field('doctor', selected.dataset.doctor);
+      field('room', selected.dataset.room);
+      title.textContent = text('.patient-name');
+      const reviewed = selected.dataset.reviewRequired !== 'true';
+      link('file', reviewed && person.hasAttribute('data-file') ? person.href : null);
+      link('edit', reviewed ? selected.dataset.editHref : null);
+      const view = tools.querySelector('.visit-action-group a:not(.encounter-btn)');
+      if (view) view.textContent = config.dataset.visitDetails;
+      link('details', view ? null : details.href);
+      // The clinician can reopen a linked note after the desk handoff. Never offer a
+      // second draft or add another copy of an existing in-chair action.
+      const {encounterType, encounterUrl, encounterLabel} = selected.dataset;
+      const review = reviewed && ['view', 'workspace'].includes(encounterType) && !tools.querySelector('.encounter-btn');
+      link('encounter', review ? encounterUrl : null);
+      pane.querySelector('[data-encounter-link] span').textContent = review ? encounterLabel : '';
+    }
+
+    function release() {
+      if (!selected) return;
+      const row = selected;
+      selected = null;
+      row.removeAttribute('data-selected');
+      row.querySelector('.visit-person').setAttribute('aria-expanded', 'false');
+      row.querySelector('.visit-action-slot').append(tools.firstElementChild);
+      pane.hidden = true;
+      if (sheet.open) sheet.close();
+      if (pane.parentElement !== dock) dock.append(pane);
+    }
+
+    function select(row, user = false) {
+      if (user) onSelection();
+      if (selected !== row) {
+        release();
+        selected = row;
+        selected.setAttribute('data-selected', '');
+        selected.querySelector('.visit-person').setAttribute('aria-expanded', 'true');
+        tools.append(row.querySelector('.visit-action'));
+        pane.hidden = false;
+      }
+      describe();
+      if (narrow.matches && !sheet.open) {
+        sheet.append(pane);
+        sheet.showModal();
+        sheet.scrollTop = 0;
+      }
+      if (user) {
+        title.focus({preventScroll: true});
+        const bounds = title.getBoundingClientRect();
+        if (bounds.top < 0 || bounds.bottom > innerHeight) pane.scrollIntoView({block:'nearest'});
+      }
+    }
+
+    function refresh() {
+      const available = rows.filter(row => !row.hidden && !row.closest('[hidden]'));
+      if (selected && !available.includes(selected)) {
+        // File and edit links are reused for the next visit. Move away before changing their targets.
+        const removed = selected;
+        const restore = pane.contains(document.activeElement);
+        release();
+        if (restore) onRemoved(removed);
+      }
+      if (selected) describe();
+      else if (!narrow.matches && available.length) {
+        select(available.find(row => row.dataset.stage === 'ready') ||
+          available.find(row => row.dataset.stage === 'arrived') || available[0]);
+      }
+    }
+
+    function layout() {
+      const active = selected;
+      const hadFocus = pane.contains(document.activeElement);
+      release();
+      for (const row of rows) {
+        const person = row.querySelector('.visit-person');
+        person.setAttribute('aria-controls', narrow.matches ? sheet.id : 'active-visit');
+        if (narrow.matches) person.setAttribute('aria-haspopup', 'dialog');
+        else person.removeAttribute('aria-haspopup');
+      }
+      if (active && !narrow.matches) select(active);
+      else refresh();
+      if (hadFocus) active?.querySelector('.visit-person').focus({preventScroll:true});
+    }
+
+    for (const row of rows) {
+      const person = row.querySelector('.visit-person');
+      const name = row.querySelector('.patient-name').textContent.trim();
+      person.setAttribute('aria-label', [config.dataset.review, name, row.querySelector('.patient-code')?.textContent.trim(),
+        row.querySelector('.visit-time-val').textContent.trim()].filter(Boolean).join(' · '));
+      person.setAttribute('aria-expanded', 'false');
+      row.querySelector('.visit-card-meta').addEventListener('click', event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.altKey || event.target.closest('.visit-link')) return;
+        event.preventDefault();
+        select(row, true);
+      });
+    }
+    function dismiss() {
+      if (pane.parentElement !== sheet || !selected) return;
+      const opener = selected.querySelector('.visit-person');
+      onSelection();
+      release();
+      opener.focus({preventScroll:true});
+    }
+    // Release synchronously on both native cancellation and Studio Escape.
+    // A queued close event must never steal focus from the next patient's row.
+    for (const name of ['cancel', 'studio:request-close']) {
+      sheet.addEventListener(name, event => {
+        event.preventDefault();
+        dismiss();
+      });
+    }
+    sheet.addEventListener('close', () => { if (!sheet.open) dismiss(); });
+    pane.querySelector('[data-dismiss-visit]').addEventListener('click', dismiss);
+    pane.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !sheet.open) {
+        event.preventDefault();
+        selected?.querySelector('.visit-person').focus();
+      }
+    });
+    narrow.addEventListener('change', layout);
+    pane.id = 'active-visit';
+    layout();
+    dock.closest('.dashboard-workspace').classList.add('has-inspector');
+    return {
+      refresh,
+      owner: form => pane.contains(form) ? selected : null,
+      actions: row => selected === row ? tools.firstElementChild : row.querySelector('.visit-action'),
+      activate: row => { if (!narrow.matches && selected !== row) select(row); },
+    };
+  }
+
   function initTodayTransitions() {
     const configEl = document.getElementById('today-transitions-config');
     if (!configEl) return;
@@ -17,6 +189,7 @@
       actionReadyForReception: configEl.dataset.actionReadyForReception || 'Ready for reception',
       actionView: configEl.dataset.actionView || 'View',
       statusUpdating: configEl.dataset.statusUpdating || 'Updating...',
+      reviewChanged: configEl.dataset.reviewChanged || 'The appointment has changed. Open the visit to review it.',
       statusStale: configEl.dataset.statusStale || 'The appointment status has changed. Please review the updated status.',
       statusError: configEl.dataset.statusError || 'Unable to update status. Please review and refresh before trying again.',
       statusUncertain: configEl.dataset.statusUncertain || 'Cannot confirm change. Please review or refresh before another change.',
@@ -50,16 +223,17 @@
       });
     }
 
-    function getRowPatientName(row) {
+    function getRowIdentity(row) {
       if (!row) return '';
-      return (row.dataset.patientName || row.querySelector('.visit-identity strong, .patient-name')?.textContent || '').trim();
+      const name = (row.dataset.patientName || row.querySelector('.visit-identity strong, .patient-name')?.textContent || '').trim();
+      return [name, row.querySelector('.patient-code')?.textContent.trim()].filter(Boolean).join(' · ');
     }
 
     function getScopedAriaLabel(actionLabel, patientName) {
       return patientName ? (actionLabel + ' - ' + patientName) : actionLabel;
     }
 
-    function buildTransitionForm(visitId, targetStatus, expectedStatus, buttonClass, buttonText, patientName) {
+    function buildTransitionForm(visitId, targetStatus, expectedStatus, buttonClass, buttonText, patientName, revision) {
       const form = document.createElement('form');
       form.method = 'post';
       form.action = config.baseUrl + visitId + '/transition';
@@ -73,6 +247,7 @@
         { name: metaName, value: metaToken },
         { name: 'status', value: targetStatus },
         { name: 'expected_status', value: expectedStatus },
+        { name: 'record_revision', value: revision },
         { name: 'return_to', value: 'dashboard' }
       ];
 
@@ -106,6 +281,10 @@
     function createActionElement(stage, visitId, patientName, row) {
       const group = document.createElement('div');
       group.className = 'visit-action-group';
+      if (row.dataset.reviewRequired === 'true') {
+        group.appendChild(buildViewLink(visitId, patientName));
+        return group;
+      }
 
       if (stage === 'in_chair') {
         const encounterType = row?.dataset?.encounterType || '';
@@ -124,7 +303,7 @@
         }
 
         if (config.canEdit) {
-          group.appendChild(buildTransitionForm(visitId, 'checkout', 'in_chair', 'button primary transition-btn', config.actionReadyForReception, patientName));
+          group.appendChild(buildTransitionForm(visitId, 'checkout', 'in_chair', 'button primary transition-btn', config.actionReadyForReception, patientName, row.dataset.recordRevision));
         }
 
         if (!hasEncounter) {
@@ -136,15 +315,15 @@
 
       if (config.canEdit) {
         if (stage === 'scheduled' || stage === 'confirmed') {
-          group.appendChild(buildTransitionForm(visitId, 'arrived', stage, 'button primary transition-btn', config.actionArrival, patientName));
+          group.appendChild(buildTransitionForm(visitId, 'arrived', stage, 'button primary transition-btn', config.actionArrival, patientName, row.dataset.recordRevision));
           return group;
         }
         if (stage === 'arrived') {
-          group.appendChild(buildTransitionForm(visitId, 'ready', 'arrived', 'button secondary transition-btn', config.actionReady, patientName));
+          group.appendChild(buildTransitionForm(visitId, 'ready', 'arrived', 'button secondary transition-btn', config.actionReady, patientName, row.dataset.recordRevision));
           return group;
         }
         if (stage === 'ready') {
-          group.appendChild(buildTransitionForm(visitId, 'in_chair', 'ready', 'button primary transition-btn', config.actionStartVisit, patientName));
+          group.appendChild(buildTransitionForm(visitId, 'in_chair', 'ready', 'button primary transition-btn', config.actionStartVisit, patientName, row.dataset.recordRevision));
           return group;
         }
       }
@@ -169,27 +348,6 @@
       }
     }
 
-    function checkActiveFilter(row, newStage) {
-      const activeFilterBtn = document.querySelector('.visit-filters-bar .filter-btn.active');
-      const filter = document.getElementById('visit-filter');
-      const val = activeFilterBtn?.dataset.filter || filter?.value || 'all';
-      if (val !== 'all') {
-        const waitingStages = ['arrived', 'ready'];
-        if (val === 'waiting') {
-          row.hidden = !waitingStages.includes(newStage);
-        } else if (val === 'in_chair') {
-          row.hidden = (newStage !== 'in_chair');
-        } else if (val === 'other') {
-          row.hidden = waitingStages.includes(newStage) || newStage === 'in_chair';
-        } else {
-          row.hidden = (val !== newStage);
-        }
-      } else {
-        row.hidden = false;
-      }
-      return row.hidden;
-    }
-
     const handoff = document.getElementById('visit-handoff');
     let handoffVersion = 0;
 
@@ -200,11 +358,18 @@
       handoff.replaceChildren();
     }
 
+    // Temporarily disabling the submitter can leave focus on the document.
+    // A deliberate move to another patient or control supersedes that focus transfer.
+    function ownsFocus(version, button) {
+      const active = document.activeElement;
+      return version === handoffVersion && (!active || active === document.body || active === button);
+    }
+
     function showHandoff(row, actionCell) {
       // Reuse the confirmed row's resolver action, including its appointment fallback.
       const action = actionCell?.querySelector('a');
       if (!handoff || !action) return false;
-      const name = getRowPatientName(row);
+      const name = getRowIdentity(row);
       const message = document.createElement('p');
       message.id = 'visit-handoff-message';
       message.textContent = getScopedAriaLabel(configEl.dataset.visitStarted, name);
@@ -221,13 +386,18 @@
     }
 
     function moveFocusWhenRowDisappears(row) {
+      if (row.dataset.stage === 'completed' && !todayPanel.hidden) {
+        completedLink?.focus();
+        return;
+      }
       const tableBody = row.parentElement;
       const nextVisible = tableBody ? tableBody.querySelector('.visit-entry:not([hidden]) .visit-action button, .visit-entry:not([hidden]) .visit-action a, tr.visit-entry:not([hidden]) .visit-action button, tr.visit-entry:not([hidden]) .visit-action a') : null;
-      if (nextVisible) {
+      if (nextVisible && !inspector) {
         nextVisible.focus();
         return;
       }
-      const activeFilter = document.querySelector('.filter-btn.active, .filter-group button');
+      const activeFilter = document.querySelector('.filter-btn[tabindex="0"]')
+        || document.querySelector('.filter-btn[data-filter="all"]');
       if (activeFilter) {
         activeFilter.focus();
         return;
@@ -246,7 +416,7 @@
       button.disabled = true;
       button.setAttribute('aria-disabled', 'true');
 
-      row.querySelectorAll('.visit-stale-notice').forEach(function (el) { el.remove(); });
+      actionsFor(row)?.querySelectorAll('.visit-stale-notice').forEach(function (el) { el.remove(); });
 
       const notice = document.createElement('p');
       notice.className = 'visit-stale-notice visit-uncertain-notice';
@@ -254,125 +424,111 @@
       notice.textContent = config.statusUncertain;
 
       const visitId = row.dataset.visitId || form.action.match(/\/appointment\/(\d+)\//)?.[1];
-      const patientName = getRowPatientName(row);
+      const patientName = getRowIdentity(row);
       const reviewLink = buildViewLink(visitId, patientName);
 
-      const actionCell = row.querySelector('.visit-action');
+      const actionCell = actionsFor(row);
       if (actionCell) {
         actionCell.appendChild(notice);
         actionCell.appendChild(reviewLink);
-        if (version === handoffVersion) reviewLink.focus();
+        if (ownsFocus(version, button)) reviewLink.focus();
       }
     }
 
+    const todayPanel = document.getElementById('panel-today');
+    const upcomingPanel = document.getElementById('panel-upcoming');
+    const completedLink = document.getElementById('today-completed');
+    const completedCount = document.getElementById('count-completed');
+    const initialCompleted = Number(completedCount?.textContent || 0);
+    const filters = new Map();
+
     function refreshCountsAndFilter(targetValue) {
       if (targetValue) clearHandoff();
+      const activePanel = [todayPanel, upcomingPanel].find(panel => panel && !panel.hidden);
+      if (!activePanel) return;
+      const upcoming = activePanel === upcomingPanel;
       const selectFilter = document.getElementById('visit-filter');
       const filterButtons = document.querySelectorAll('.visit-filters-bar .filter-btn');
-      const activeBtn = document.querySelector('.visit-filters-bar .filter-btn.active');
-      const currentFilter = targetValue || (selectFilter && selectFilter.value ? selectFilter.value : activeBtn?.dataset.filter) || 'all';
+      // Restore each tab's own stage. Upcoming contains only scheduled and confirmed visits.
+      let currentFilter = targetValue || filters.get(activePanel) || (!filters.size && selectFilter?.value) || 'all';
+      selectFilter?.querySelectorAll('[data-today-only]').forEach(option => {
+        option.hidden = option.disabled = upcoming;
+        if (upcoming && currentFilter === option.value) currentFilter = 'all';
+      });
+      if (currentFilter === 'completed') currentFilter = 'all';
+      filters.set(activePanel, currentFilter);
 
       if (selectFilter && selectFilter.value !== currentFilter) {
         selectFilter.value = currentFilter;
       }
 
+      for (const panel of [todayPanel, upcomingPanel]) {
+        if (!panel) continue;
+        const filter = filters.get(panel) || 'all';
+        const counts = {all: 0, waiting: 0, in_chair: 0, other: 0};
+        let visible = 0;
+        let completed = initialCompleted;
+        let dateUncertain = false;
+        panel.querySelectorAll('.visit-entry').forEach(row => {
+          const stage = row.dataset.stage;
+          if (stage === 'completed') {
+            // A conflict may reveal a completed visit after the page was rendered.
+            // A changed booking may also have moved to another clinic date.
+            row.hidden = true;
+            if (row.dataset.reviewRequired === 'true') dateUncertain = true;
+            else completed++;
+            return;
+          }
+          const group = ['arrived', 'ready'].includes(stage) ? 'waiting' : stage === 'in_chair' ? 'in_chair' : 'other';
+          counts.all++;
+          counts[group]++;
+          row.hidden = filter !== 'all' && filter !== group && filter !== stage;
+          if (!row.hidden) visible++;
+        });
+
+        const emptyMsg = panel.querySelector('.filter-empty');
+        if (emptyMsg) emptyMsg.hidden = visible > 0 || counts.all === 0;
+        const badge = document.getElementById(panel === todayPanel ? 'count-tab-today' : 'count-tab-upcoming');
+        if (badge) badge.textContent = String(counts.all);
+        if (panel === todayPanel && completedLink && completedCount) {
+          completedLink.hidden = completed === 0 && !dateUncertain;
+          completedCount.hidden = dateUncertain;
+          completedCount.textContent = String(completed);
+          const finished = document.getElementById('today-finished');
+          if (finished) finished.hidden = counts.all > 0 || dateUncertain;
+          const deck = panel.querySelector('.visit-deck');
+          if (deck) deck.hidden = counts.all === 0;
+        }
+
+        if (panel !== activePanel) continue;
+        const toolbar = document.querySelector('.visit-filters-bar');
+        if (toolbar) toolbar.hidden = counts.all === 0;
+        filterButtons.forEach(btn => {
+          const key = btn.dataset.filter;
+          const count = btn.querySelector('.filter-count');
+          if (count) count.textContent = '(' + counts[key] + ')';
+          btn.hidden = (upcoming && key !== 'all') || (key === 'other' && !counts.other && filter !== 'other');
+        });
+      }
+
+      // Check responsive visibility after restoring the active tab’s quick filters.
+      const isQuickFilter = [...filterButtons].some(btn => btn.dataset.filter === currentFilter &&
+        (currentFilter === 'all' || currentFilter === 'waiting' ||
+          typeof getComputedStyle === 'undefined' || getComputedStyle(btn).display !== 'none'));
+      const stageFilter = document.querySelector('[data-stage-filter]');
+      if (stageFilter && selectFilter) {
+        const choice = selectFilter.selectedOptions[0];
+        stageFilter.hidden = isQuickFilter;
+        stageFilter.textContent = stageFilter.hidden ? '' : choice?.textContent;
+      }
       filterButtons.forEach(function (btn) {
         const isMatch = btn.dataset.filter === currentFilter;
         btn.classList.toggle('active', isMatch);
         btn.setAttribute('aria-checked', isMatch ? 'true' : 'false');
+        btn.tabIndex = (isQuickFilter ? isMatch : btn.dataset.filter === 'all') ? 0 : -1;
       });
 
-      const waitingStages = ['arrived', 'ready'];
-
-      document.querySelectorAll('[role="tabpanel"]').forEach(function (panel) {
-        const rows = panel.querySelectorAll('.visit-entry');
-        let visibleCount = 0;
-
-        rows.forEach(function (row) {
-          const stage = row.dataset.stage || '';
-          let show = true;
-          if (currentFilter === 'all') {
-            show = true;
-          } else if (currentFilter === 'waiting') {
-            show = waitingStages.includes(stage);
-          } else if (currentFilter === 'in_chair') {
-            show = (stage === 'in_chair');
-          } else if (currentFilter === 'other') {
-            show = (!waitingStages.includes(stage) && stage !== 'in_chair');
-          } else {
-            show = (stage === currentFilter);
-          }
-          row.hidden = !show;
-          if (show) visibleCount++;
-        });
-
-        const emptyMsg = panel.querySelector('.filter-empty');
-        if (emptyMsg) {
-          emptyMsg.hidden = (visibleCount > 0);
-        }
-      });
-
-      // Update count badges based on active tabpanel
-      const activePanel = document.querySelector('[role="tabpanel"]:not([hidden])') || document.querySelector('[role="tabpanel"]');
-      if (activePanel) {
-        const panelRows = activePanel.querySelectorAll('.visit-entry');
-        const countAll = panelRows.length;
-        const toolbar = document.querySelector('.visit-filters-bar');
-        if (toolbar) toolbar.hidden = countAll === 0;
-        let countWaiting = 0;
-        let countInChair = 0;
-        let countOther = 0;
-
-        panelRows.forEach(function (row) {
-          const st = row.dataset.stage || '';
-          if (waitingStages.includes(st)) {
-            countWaiting++;
-          } else if (st === 'in_chair') {
-            countInChair++;
-          } else {
-            countOther++;
-          }
-        });
-
-        const allBtn = document.querySelector('.filter-btn[data-filter="all"]');
-        if (allBtn) {
-          const cnt = allBtn.querySelector('.filter-count');
-          if (cnt) cnt.textContent = '(' + countAll + ')';
-        }
-
-        const waitBtn = document.querySelector('.filter-btn[data-filter="waiting"]');
-        if (waitBtn) {
-          const cnt = waitBtn.querySelector('.filter-count');
-          if (cnt) cnt.textContent = '(' + countWaiting + ')';
-        }
-
-        const inChairBtn = document.querySelector('.filter-btn[data-filter="in_chair"]');
-        if (inChairBtn) {
-          const cnt = inChairBtn.querySelector('.filter-count');
-          if (cnt) cnt.textContent = '(' + countInChair + ')';
-        }
-
-        const otherBtn = document.querySelector('.filter-btn[data-filter="other"]');
-        if (otherBtn) {
-          const cnt = otherBtn.querySelector('.filter-count');
-          if (cnt) cnt.textContent = '(' + countOther + ')';
-          // Make Other available when checkout or other appears after transition even if initial 0
-          otherBtn.hidden = countOther === 0 && currentFilter !== 'other';
-        }
-      }
-
-      // Update tab badge counts
-      const todayPanel = document.getElementById('panel-today');
-      if (todayPanel) {
-        const countTabToday = document.getElementById('count-tab-today') || document.querySelector('#tab-today .dashboard-tab-badge');
-        const todayRows = todayPanel.querySelectorAll('.visit-entry').length;
-        if (countTabToday && todayRows) countTabToday.textContent = String(todayRows);
-      }
-      const upcomingPanel = document.getElementById('panel-upcoming');
-      if (upcomingPanel) {
-        const countTabUpcoming = document.getElementById('count-tab-upcoming') || document.querySelector('#tab-upcoming .dashboard-tab-badge');
-        if (countTabUpcoming) countTabUpcoming.textContent = String(upcomingPanel.querySelectorAll('.visit-entry').length);
-      }
+      inspector?.refresh();
     }
 
     window.StudioFilterVisits = function (value) {
@@ -393,12 +549,13 @@
           const visibleButtons = Array.from(filterButtons).filter(b => !b.hidden && (typeof getComputedStyle === 'undefined' || getComputedStyle(b).display !== 'none'));
           const idx = visibleButtons.indexOf(btn);
           if (idx === -1) return;
-          if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          const rtl = document.documentElement?.dir === 'rtl';
+          if (e.key === (rtl ? 'ArrowLeft' : 'ArrowRight') || e.key === 'ArrowDown') {
             e.preventDefault();
             const next = visibleButtons[(idx + 1) % visibleButtons.length];
             next.focus();
             refreshCountsAndFilter(next.dataset.filter);
-          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          } else if (e.key === (rtl ? 'ArrowRight' : 'ArrowLeft') || e.key === 'ArrowUp') {
             e.preventDefault();
             const prev = visibleButtons[(idx - 1 + visibleButtons.length) % visibleButtons.length];
             prev.focus();
@@ -421,16 +578,48 @@
         });
       }
 
+      window.matchMedia?.('(max-width:95rem)').addEventListener('change', () => refreshCountsAndFilter());
       refreshCountsAndFilter();
     }
 
+    // Apply any restored filter before the inspector chooses its first visible visit.
+    let inspector = null;
     initFilterButtons();
+    inspector = visitInspector(configEl, clearHandoff, moveFocusWhenRowDisappears);
+    const actionsFor = row => inspector?.actions(row) || row.querySelector('.visit-action');
+
+    // Only the locked server read can authorize another inline step. A changed
+    // patient or schedule requires reopening the visit, even at the same stage.
+    function reconcile(row, stage, data) {
+      const revision = data.record_revision;
+      const canContinue = stage && !data.requires_review && data.error !== 'APPOINTMENT_REVIEW_CHANGED'
+        && typeof revision === 'string' && /^[a-f0-9]{64}$/.test(revision);
+      if (canContinue) {
+        row.dataset.recordRevision = revision;
+      } else {
+        delete row.dataset.recordRevision;
+        row.dataset.reviewRequired = 'true';
+        const person = row.querySelector('.visit-person');
+        if (person) {
+          person.removeAttribute('data-file');
+          person.href = config.baseUrl + row.dataset.visitId + '?return_to=dashboard';
+        }
+      }
+      if (stage) {
+        row.dataset.stage = stage;
+        updateRowBadge(row, stage);
+      }
+      const cell = actionsFor(row);
+      cell?.replaceChildren(createActionElement(stage, row.dataset.visitId, getRowIdentity(row), row));
+      refreshCountsAndFilter();
+      return cell;
+    }
 
     document.addEventListener('submit', function (event) {
       const form = event.target.closest('form[data-appointment-transition]');
       if (!form) return;
 
-      const row = form.closest('.visit-entry');
+      const row = form.closest('.visit-entry') || inspector?.owner(form);
       if (!row) return;
 
       const button = form.querySelector('button[type="submit"]');
@@ -444,9 +633,13 @@
       clearHandoff();
       const version = handoffVersion;
       const startingStage = row.dataset.stage;
+      inspector?.activate(row);
 
+      document.querySelectorAll('.visit-stale-notice--global').forEach(notice => {
+        if (notice.dataset.conflictFor === row.dataset.visitId) notice.remove();
+      });
       // Clear any prior stale notice on row
-      row.querySelectorAll('.visit-stale-notice').forEach(function (el) { el.remove(); });
+      actionsFor(row)?.querySelectorAll('.visit-stale-notice').forEach(function (el) { el.remove(); });
 
       // Set pending state
       button.disabled = true;
@@ -465,7 +658,9 @@
       fetch(form.action, {
         method: 'POST',
         body: formData,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
         headers: {
+          ...window.StudioHeaders,
           'X-Requested-With': 'XMLHttpRequest',
           [csrfHeader]: metaToken
         }
@@ -482,24 +677,14 @@
             updateCsrfTokens(data.csrf_token);
           }
 
-          if (response.ok && data && data.success) {
+          const follow = ownsFocus(version, button);
+          if (response.ok && data?.success && Object.hasOwn(config.labels, data.status)) {
             // SERVER-CONFIRMED STAGE RENDERING ONLY
             const confirmedStatus = data.status;
-            row.dataset.stage = confirmedStatus;
-            updateRowBadge(row, confirmedStatus);
+            const actionCell = reconcile(row, confirmedStatus, data);
 
-            const actionCell = row.querySelector('.visit-action');
-            if (actionCell) {
-              const visitId = row.dataset.visitId || form.action.match(/\/appointment\/(\d+)\//)?.[1];
-              const patientName = getRowPatientName(row);
-              actionCell.replaceChildren(createActionElement(confirmedStatus, visitId, patientName, row));
-            }
-
-            refreshCountsAndFilter();
-
-            const isHidden = checkActiveFilter(row, confirmedStatus);
-            if (version !== handoffVersion) return;
-            if (isHidden) {
+            if (!follow) return;
+            if (row.hidden) {
               if (startingStage === 'ready' && confirmedStatus === 'in_chair' && showHandoff(row, actionCell)) return;
               moveFocusWhenRowDisappears(row);
             } else if (actionCell) {
@@ -509,55 +694,45 @@
               }
             }
           } else if (response.status === 409 && data) {
-            // 409 Conflict / Stale: use localized message, never override with server English
-            button.disabled = false;
-            button.removeAttribute('aria-busy');
-            if (button.dataset.originalText) {
-              button.textContent = button.dataset.originalText;
-            }
+            const currentStatus = Object.hasOwn(config.labels, data.current_status) ? data.current_status : null;
+            const actionCell = reconcile(row, currentStatus, data);
 
-            const currentStatus = data.current_status;
-            let actionCell = row.querySelector('.visit-action');
-            if (currentStatus) {
-              row.dataset.stage = currentStatus;
-              updateRowBadge(row, currentStatus);
-              if (actionCell) {
-                const visitId = row.dataset.visitId || form.action.match(/\/appointment\/(\d+)\//)?.[1];
-                const patientName = getRowPatientName(row);
-                actionCell.replaceChildren(createActionElement(currentStatus, visitId, patientName, row));
-              }
-              refreshCountsAndFilter();
-            }
-
-            const isHidden = currentStatus ? checkActiveFilter(row, currentStatus) : row.hidden;
+            const isHidden = row.hidden;
 
             const staleNotice = document.createElement('p');
             staleNotice.className = 'visit-stale-notice';
             staleNotice.setAttribute('role', 'alert');
-            staleNotice.textContent = config.statusStale;
+            const reason = row.dataset.reviewRequired === 'true' ? config.reviewChanged : config.statusStale;
+            staleNotice.textContent = [getRowIdentity(row), config.labels[currentStatus], reason]
+              .filter(Boolean).join(' · ');
+            const existing = actionCell?.querySelector('a');
+            if (isHidden || !existing || existing.classList.contains('encounter-btn')) {
+              staleNotice.appendChild(buildViewLink(row.dataset.visitId, getRowIdentity(row)));
+            }
 
             if (isHidden) {
               const container = row.closest('.visit-table-scroll') || row.closest('.visit-deck') || row.closest('table') || row.parentElement;
               if (container && container.parentElement) {
-                container.parentElement.querySelectorAll('.visit-stale-notice--global').forEach(function (el) { el.remove(); });
+                // A late conflict for another visit must not replace the current review link.
+                staleNotice.dataset.conflictFor = row.dataset.visitId;
                 staleNotice.classList.add('visit-stale-notice--global');
                 container.parentElement.insertBefore(staleNotice, container);
                 staleNotice.setAttribute('tabindex', '-1');
-                if (version === handoffVersion) staleNotice.focus();
+                if (follow) staleNotice.focus();
               } else {
-                if (version === handoffVersion) moveFocusWhenRowDisappears(row);
+                if (follow) moveFocusWhenRowDisappears(row);
               }
             } else if (actionCell) {
               actionCell.appendChild(staleNotice);
               const activeInteractive = actionCell.querySelector('button, a');
               if (activeInteractive) {
-                if (version === handoffVersion) activeInteractive.focus();
+                if (follow) activeInteractive.focus();
               } else {
                 staleNotice.setAttribute('tabindex', '-1');
-                if (version === handoffVersion) staleNotice.focus();
+                if (follow) staleNotice.focus();
               }
             }
-          } else if (data) {
+          } else if (data && (data.success === false || (response.status >= 400 && response.status < 500))) {
             // Handled non-200 response with parsed JSON (e.g. 422 validation)
             button.disabled = false;
             button.removeAttribute('aria-busy');
@@ -570,11 +745,11 @@
             errorNotice.setAttribute('role', 'alert');
             errorNotice.textContent = (response.status === 422 && data.message) ? data.message : config.statusError;
 
-            const actionCell = row.querySelector('.visit-action');
+            const actionCell = actionsFor(row);
             if (actionCell) {
               actionCell.appendChild(errorNotice);
               errorNotice.setAttribute('tabindex', '-1');
-              if (version === handoffVersion) errorNotice.focus();
+              if (follow) errorNotice.focus();
             }
           } else {
             // Uncertain outcome (e.g. non-JSON error or invalid response): no silent retry, require review/refresh

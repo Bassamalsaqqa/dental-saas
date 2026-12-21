@@ -4,6 +4,8 @@ declare(strict_types=1);
 // Fresh CLI process. Exercise the actual review view and its unwrapped permission checker.
 if (PHP_SAPI !== 'cli') exit(1);
 define('APPPATH', __DIR__ . '/../../app/');
+require APPPATH . 'Services/ContractPresentation.php';
+require APPPATH . 'Services/ChartEvidence.php';
 function has_permission($module, $action): bool
 {
     if ([$module, $action] !== ['patients', 'edit']) throw new LogicException('Unexpected permission');

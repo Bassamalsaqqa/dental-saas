@@ -83,6 +83,11 @@ class MockNode {
   setAttribute(k, v) { this.attrs[k] = String(v); }
   hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
   removeAttribute(k) { delete this.attrs[k]; }
+  toggleAttribute(k, force = !this.hasAttribute(k)) {
+    if (force) this.setAttribute(k, '');
+    else this.removeAttribute(k);
+    return force;
+  }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   dispatchEvent(ev) {
     ev.target = ev.target || this;
@@ -799,9 +804,23 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   });
   okHarness.doc.fire('click', { button: 0, target: okHarness.trigger });
   okHarness.dateInput.value = '2026-12-07';
+  const review = new MockNode('p', {'data-booking-review': ''});
+  review.dataset.appointmentIdLabel = 'رقم الموعد:';
+  const lines = ['ريم · F-006', 'متابعة · Doctor · Room one', '7 ديسمبر 2026 · 10:00'];
+  review.childNodes = lines.map(textContent => ({
+    cloneNode: deep => {
+      assert.equal(deep, true);
+      return Object.assign(new MockNode('span'), {textContent});
+    },
+  }));
+  review.childElementCount = lines.length;
+  okHarness.form.append(review);
   okHarness.form.fire('submit');
   await new Promise(setImmediate);
   assert.equal(okHarness.success.hidden, false);
+  const saved = okHarness.success.querySelector('[data-intake-saved-name]');
+  assert.deepEqual(saved.children.map(node => node.textContent), [...lines, '#247']);
+  assert.equal(saved.children.at(-1).dir, 'ltr');
   assert.equal(okHarness.recordLink.href, 'https://example.test/appointment/247?return_to=appointments%3Fdate%3D2026-12-08');
   assert.equal(okHarness.events.at(-1).type, 'studio:appointment-created');
   okHarness.anotherBtn.fire('click');

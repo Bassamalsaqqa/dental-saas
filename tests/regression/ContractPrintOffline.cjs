@@ -35,7 +35,7 @@ function links(locale) {
         for (const locale of ['en', 'ar']) {
             const html = execFileSync('php', ['tests/standalone/ContractPrint.php', locale], {encoding:'utf8'});
             const controls = links(locale);
-            for (const width of [390, 768, 1280]) {
+            for (const width of [320, 390, 768, 1280]) {
                 const page = await browser.newPage({viewport:{width, height:900}, offline:true, serviceWorkers:'block'});
                 const unexpected = [];
                 await page.route('**/*', route => {
@@ -62,11 +62,15 @@ function links(locale) {
                         locale === 'ar' ? 'rtl' : 'ltr');
                     assert.equal(await page.locator('h1').evaluate(e => getComputedStyle(e).fontSize), '30px');
                     assert((await page.locator('body').innerText()).includes('Terms & شروط'));
+                    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+                    await page.emulateMedia({media:'print'});
+                    assert.equal(await page.locator('h1').evaluate(e => getComputedStyle(e).fontSize), '22px');
+                    await page.emulateMedia({media:'screen'});
                 }
                 assert.deepEqual(unexpected, []);
                 await page.close();
             }
         }
-        console.log('Contract links and local styles passed in six offline pages');
+        console.log('Contract links and local styles passed in eight offline pages');
     } finally { await browser.close(); }
 })();

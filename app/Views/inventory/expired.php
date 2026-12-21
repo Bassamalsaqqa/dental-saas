@@ -20,6 +20,7 @@ $historyDates = ['expiry_date'=>'itemExpiry', 'batch_expiry'=>'batchExpiry', 're
                href="<?= esc(base_url($view === $scope ? $returnTo : $target($view, 1)), 'attr') ?>"><?= esc($tr($label)) ?></a>
         <?php endforeach ?>
     </nav>
+    <p><?= esc($tr('expiryCutoff')) ?> <bdi><?= esc(formatDate($clinicToday)) ?></bdi></p>
     <p><?= esc($tr($titles[$scope].'Subtitle')) ?></p>
 </section>
 <section class="form-section records-surface">
@@ -40,7 +41,8 @@ $historyDates = ['expiry_date'=>'itemExpiry', 'batch_expiry'=>'batchExpiry', 're
     <button class="button secondary" type="button" data-records-print <?= $items ? '' : 'disabled' ?>><?= esc($tr('printExpiryPage')) ?></button>
 </form>
 <?php if ($items): ?>
-<table data-grid-widths="21,22,13,10,8,8,10,8" class="studio-grid directory-table records-nav-table" aria-label="<?= esc($tr($titles[$scope]), 'attr') ?>">
+<div class="records-table-scroll" role="region" tabindex="0" aria-label="<?= esc($tr($titles[$scope]), 'attr') ?>">
+<table data-stack-records data-grid-widths="21,22,13,10,8,8,10,8" class="studio-grid directory-table records-nav-table" aria-label="<?= esc($tr($titles[$scope]), 'attr') ?>">
 <thead><tr><?php foreach (['item','expiryDate','recordedStock','category','minimum','unitPrice','supplier','actions'] as $label): ?><th scope="col"><?= esc($tr($label)) ?></th><?php endforeach ?></tr></thead>
 <tbody>
 <?php foreach ($items as $row):
@@ -61,10 +63,10 @@ $historyDates = ['expiry_date'=>'itemExpiry', 'batch_expiry'=>'batchExpiry', 're
         <td><?= (int)$row['min_quantity'] ?></td>
         <td><?= esc(formatCurrency($row['unit_price'])) ?></td>
         <td><?= esc($row['supplier'] ?? '—') ?></td>
-        <td><a class="button secondary" href="<?= esc($href, 'attr') ?>"><?= esc($tr('viewDetails')) ?></a></td>
+        <td><a class="button secondary" aria-label="<?= esc($tr('viewDetails').' · '.$row['item_name'], 'attr') ?>" href="<?= esc($href, 'attr') ?>"><?= esc($tr('viewDetails')) ?></a></td>
     </tr>
 <?php endforeach ?>
-</tbody></table>
+</tbody></table></div>
 <footer class="directory-table-footer">
     <p><?= esc(lang($search !== '' ? 'Studio.stockFilteredCount' : 'Studio.stockListCount', [
         'from'=>($page - 1) * $size + 1, 'to'=>min($page * $size, $total), 'total'=>$total,

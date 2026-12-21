@@ -5,6 +5,14 @@ namespace App\Services;
 /** Read-only presentation of recorded amounts. Never infer a unit from the current clinic. */
 final class FinanceDocumentSummary
 {
+    public static function monthLabel(string $period, string $locale): string
+    {
+        $month = new \DateTimeImmutable(substr($period, 0, 7) . '-01');
+        if ($locale !== 'ar') return $month->format('M Y');
+        if (!class_exists(\IntlDateFormatter::class)) return $month->format('Y-m');
+        return \IntlDateFormatter::formatObject($month, 'MMMM y', 'ar_PS@numbers=latn') ?: $month->format('Y-m');
+    }
+
     public static function totals(array $rows, string $amount, string $currency): string
     {
         return self::nativeTotals($rows, $amount, $currency)['display'];
@@ -33,6 +41,104 @@ final class FinanceDocumentSummary
             'display' => $rows ? implode(' · ', array_merge($parts, $unknown)) : '—',
             'amount' => !$rows ? 0.0 : (!$unknown && count($cents) === 1 ? reset($cents) / 100.0 : null),
         ];
+    }
+
+    private static function verifiedPosition(int $id, ?array $position, int $count, ?string $unit): bool
+    {
+        return $id > 0 && (int) ($position['id'] ?? 0) === $id && !($position['history_unknown'] ?? true)
+            && is_numeric($position['remaining'] ?? null) && (float) $position['remaining'] >= 0
+            && (int) ($position['payment_count'] ?? -1) === $count
+            && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN' && ($position['currency'] ?? null) === $unit;
+    }
+
+    /** Same position as the patient file, separate from the original document used for receipt evidence. */
+    public static function invoicePosition(array $row, ?array $position, int $count, string $unit, string $baseCurrency, string $today): array
+    {
+        if (!self::verifiedPosition((int) $row['id'], $position, $count, $unit)) {
+            return ['due' => null, 'eligible' => false, 'status' => 'unknown'];
+        }
+        $due = (float) $position['remaining'];
+        $status = $row['payment_status'] ?? 'pending';
+        if ($status !== 'cancelled' && (empty($row['correction_position']) || ($due > 0 && $status === 'paid'))) {
+            $status = match (true) {
+                $due <= 0 => 'paid',
+                !empty($row['due_date']) && $row['due_date'] < $today => 'overdue',
+                $due < (float) $row['total_amount'] => 'partial',
+                default => 'pending',
+            };
+        }
+        $eligible = $status !== 'cancelled'
+            && (bool) FinanceStatementReadService::settlementAmounts([$position], 'patient', $baseCurrency);
+        return compact('due', 'eligible', 'status');
+    }
+
+    /** Use statement positions even when older documents have a cached balance. */
+    public static function patientAccount(array $documents, array $settlements, array $positions, string $baseCurrency, string $today): array
+    {
+        $invoices = $received = $returned = $current = $details = [];
+        $counts = array_count_values(array_column($settlements, 'finance_id'));
+        $incomplete = false;
+        $open = 0;
+        foreach ($documents as $row) {
+            if (($row['payment_status'] ?? '') === 'cancelled') continue;
+            $entry = ['value' => $row['total_amount'] ?? null, 'unit' => $row['booked_currency'] ?? null];
+            switch ($row['transaction_type'] ?? '') {
+                case 'invoice':
+                    $id = (int) ($row['id'] ?? 0);
+                    $position = $positions[$id] ?? null;
+                    // The ledger, timeline, activity trail and destination all describe the same current position.
+                    $detail = self::invoicePosition($row, $position, $counts[$id] ?? 0, (string) $entry['unit'], $baseCurrency, $today);
+                    $detail['settled'] = $detail['due'] !== null && is_numeric($position['ledger_settled'] ?? null)
+                        ? (float) $position['ledger_settled'] : null;
+                    $details[$id] = $detail;
+                    if ($detail['due'] === null) {
+                        $incomplete = true;
+                    } else {
+                        $current[] = $position;
+                        if ((float) $position['remaining'] > 0) $open++;
+                    }
+                    $invoices[] = $entry + ['due' => $position['remaining'] ?? null];
+                    break;
+                case 'payment': $received[] = $entry; break;
+                case 'refund': $returned[] = $entry; break;
+            }
+        }
+        foreach ($settlements as $row) {
+            if (($row['transaction_type'] ?? '') !== 'invoice') continue;
+            $entry = ['value' => $row['amount'] ?? null, 'unit' => $row['booked_unit'] ?? null];
+            if ($row['type'] === 'payment') $received[] = $entry;
+            if (in_array($row['type'], ['refund','void'], true)) $returned[] = $entry;
+        }
+        // Do not turn two unknown units into a combined balance or present an incomplete subtotal.
+        $total = static function (array $entries, string $column = 'value'): string {
+            foreach ($entries as $entry) {
+                if (ProviderCurrencySummary::currency($entry['unit']) === 'UNKNOWN' || !is_numeric($entry[$column])) {
+                    return lang('Finance.historicalBalanceUnavailable');
+                }
+            }
+            return self::totals($entries, $column, 'unit');
+        };
+        $unknown = lang('Finance.historicalBalanceUnavailable');
+        return [
+            'invoices' => $details,
+            'open' => $incomplete ? null : $open,
+            // Each verified invoice remains actionable even if a different one prevents a reliable account total.
+            'eligible' => $current ? FinanceStatementReadService::settlementAmounts($current, 'patient', $baseCurrency) : [],
+            'amounts' => [
+                'Finance.balanceDue' => $incomplete ? $unknown : $total($invoices, 'due'),
+                'UI.patientTotalBilled' => $total($invoices),
+                'Finance.moneyReceived' => $incomplete ? $unknown : $total($received),
+                'Finance.refundsAndVoids' => $incomplete ? $unknown : $total($returned),
+            ],
+        ];
+    }
+
+    public static function method(?string $method): string
+    {
+        $key = strtolower(trim((string) $method));
+        if ($key === '') return '—';
+        $label = preg_match('/^[a-z_]+$/D', $key) ? lang('Finance.' . $key) : '';
+        return $label !== '' && $label !== 'Finance.' . $key ? $label : lang('Finance.unknown');
     }
 
     public static function receipt(string $type, bool $expense): array
@@ -94,24 +200,25 @@ final class FinanceDocumentSummary
         $position = $finance['correction_position'] ?? null;
         // A projected paid status can come entirely from credits.
         $legacy = !$payments && ($recorded > 0 || (!$position && ($finance['payment_status'] ?? '') === 'paid'));
-        $verified = !$legacy && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
+        $unitsMatch = ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
         $adjustments = [];
         foreach ($payments as $payment) {
             if (($payment['booked_unit'] ?? null) !== $unit) {
-                $verified = false;
+                $unitsMatch = false;
             }
             if ($payment['type'] === 'adjustment') {
                 $adjustments[] = $payment;
             }
         }
-        $rows = ['netCashReceived' => $verified && $cash !== null
+        $rows = ['netCashReceived' => $unitsMatch && !$legacy && $cash !== null
             ? ProviderCurrencySummary::native($cash, $unit) : lang('Finance.unknown')];
         if ($adjustments) {
             $rows['noncashWriteOff'] = self::totals($adjustments, 'amount', 'booked_unit');
         }
-        $rows['totalSettled'] = ProviderCurrencySummary::native(
-            $position['ledger_settled'] ?? ($verified && $payments && $settled !== null ? $settled : $recorded), $unit
-        );
+        // The document cache is evidence only when there are no receipt rows to reconcile.
+        $totalSettled = $position['ledger_settled'] ?? ($payments ? $settled : $recorded);
+        $rows['totalSettled'] = $unitsMatch && $totalSettled !== null
+            ? ProviderCurrencySummary::native($totalSettled, $unit) : lang('Finance.unknown');
         if ($position) {
             foreach ([
                 'invoiceCredits' => 'credited_base',

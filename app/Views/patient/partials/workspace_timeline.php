@@ -7,7 +7,13 @@ $timeline = $workspaceHistoryPages['timeline']['items'] ?? \App\Services\Patient
 <header><div><h3><?= esc(lang('UI.patientTabTimeline')) ?></h3><p><?= esc(lang('UI.patientHistory')) ?></p></div></header>
 <ul class="patient-timeline-list">
 <?php foreach ($timeline as $item):
-    $linked = !empty($item['url']);
+    $module = match ($item['type'] ?? '') {
+        'appointment' => 'appointments', 'examination' => 'examinations', 'prescription' => 'prescriptions',
+        'treatment','inventory_usage' => 'treatments',
+        'finance','finance_payment','provider_payout' => 'finance',
+        default => 'patients',
+    };
+    $linked = !empty($item['url']) && $v4Can($module, 'view');
     $facts = [];
     foreach ($item['meta'] ?? [] as $fact) {
         // The examination title already has its type and the description has the full complaint.

@@ -6,6 +6,8 @@ namespace {
     define('APPPATH', __DIR__ . '/../../app/');
     require __DIR__ . '/../../app/Services/WhatsAppOptOutText.php';
     require APPPATH . 'Controllers/ControlPlane/WhatsApp.php';
+    require APPPATH . 'Services/WhatsAppCallQuota.php';
+    require APPPATH . 'Services/PlatformWhatsAppActivity.php';
     $class = new ReflectionClass(App\Controllers\ControlPlane\WhatsApp::class);
     $controller = $class->newInstanceWithoutConstructor();
     $rows = [];
@@ -37,7 +39,26 @@ namespace {
         throw new RuntimeException('Global mode contract');
     }
     function helper($key) {}
-    function session($key) {}
+    function session($key = null) {
+        if ($key !== null) return $GLOBALS['state'][$key] ?? null;
+        return new class {
+            public function set($key, $data) { $GLOBALS['state'][$key] = $data; }
+        };
+    }
+    $take = $class->getMethod('takeReview');
+    $one = ['user'=>14, 'revision'=>str_repeat('a', 64)];
+    $state = ['user_id'=>14, 'platform_whatsapp_reviews'=>[
+        'first'=>$one, 'second'=>$one, 'other'=>['user'=>15]+$one, 'bad'=>['user'=>14],
+    ]];
+    if ($take->invoke($controller, 'first') !== $one
+        || $take->invoke($controller, 'first') !== null
+        || $take->invoke($controller, 'expired') !== null
+        || $take->invoke($controller, 'other') !== null
+        || $take->invoke($controller, 'bad') !== null
+        || $take->invoke($controller, ['second']) !== null
+        || $take->invoke($controller, 'second') !== $one) {
+        throw new RuntimeException('Signing off, editing and changing language must consume a review once.');
+    }
     function old($key, $default = null) { return $default; }
     function asset_version($key) { return 'fixture'; }
     function esc($value, $context = null) { return htmlspecialchars((string) $value, ENT_QUOTES); }
@@ -48,10 +69,24 @@ namespace {
         function extend($layout) {}
         function section($section) {}
         function endSection() {}
-        function render($recent_events) { require APPPATH . 'Views/control_plane/whatsapp.php'; }
+        function render($rows) { $active_tab = 'webhooks'; require APPPATH . 'Views/control_plane/whatsapp.php'; }
     }
     foreach (['en','ar'] as $locale) {
         $strings = require APPPATH . "Language/$locale/Studio.php";
+        $same = ['clinic_id'=>12, 'notification_id'=>1, 'notification_status'=>'delivered', 'payload_json'=>'{}'];
+        $summary = \App\Services\PlatformWhatsAppActivity::summarize([
+            ['id'=>3,'status'=>'delivered','error_code'=>'131047'] + $same,
+            ['id'=>2,'status'=>'failed','error_code'=>'131047'] + $same,
+            ['id'=>1,'status'=>'failed_permanent','error_code'=>'WA_CLINIC_QUOTA_EXCEEDED', 'notification_status'=>'blocked'] + $same,
+        ]);
+        if ($summary['counts'] !== ['delivered'=>1,'failed'=>1,'failed_permanent'=>1]
+            || $summary['rows'][0]['failure'] !== '' || $summary['rows'][0]['code'] !== '131047'
+            || array_column($summary['issues'], 'failure') !== ['Outside','Quota']
+            || $summary['rows'][1]['current'] !== 'delivered' || $summary['rows'][1]['status'] !== 'failed'
+            || $summary['rows'][2]['current'] !== 'blocked'
+            || \App\Services\PlatformWhatsAppActivity::summarize([])['counts'] !== []) {
+            throw new RuntimeException('Attempt and parent evidence mixed');
+        }
         ob_start();
         (new FixtureView())->render($result['rows']);
         $html = ob_get_clean();

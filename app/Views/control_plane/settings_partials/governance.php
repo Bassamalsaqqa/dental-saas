@@ -1,4 +1,4 @@
-<section id="tab-governance" class="settings-content" hidden aria-labelledby="nav-governance">
+<section id="tab-governance" class="settings-content" aria-labelledby="nav-governance">
 <?php $settingOpen('controlplane/settings/retention','Exports');$retentionMode=$settings['retention_mode']??'latest'; ?>
 <p class="settings-context">
 <?= $st('RetentionNote') ?>
@@ -9,7 +9,7 @@
 </legend>
 <?php foreach(['latest'=>'Latest','keep_last_n'=>'LastN','keep_x_days'=>'LastDays'] as $value=>$key): ?>
 <label>
-<input type="radio" name="retention_mode" value="<?= esc($value) ?>" <?= $retentionMode===$value?'checked':'' ?>>
+<input type="radio" <?= $value === 'latest' ? 'id="setting-retention_mode"' : '' ?> name="retention_mode" value="<?= esc($value) ?>" <?= $retentionMode===$value?'checked':'' ?>>
 <span>
 <?= $st($key) ?>
 </span>
@@ -17,10 +17,10 @@
 <?php endforeach; ?>
 </fieldset>
 <div class="settings-fields">
-<div id="retention-last-n" <?= $retentionMode!=='keep_last_n'?'hidden':'' ?>>
+<div id="retention-last-n">
 <?php $settingField('retention_last_n','Count','number','min="1" max="100"'); ?>
 </div>
-<div id="retention-days" <?= $retentionMode!=='keep_x_days'?'hidden':'' ?>>
+<div id="retention-days">
 <?php $settingField('retention_days','DayCount','number','min="1" max="3650"'); ?>
 </div>
 </div>

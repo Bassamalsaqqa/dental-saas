@@ -9,8 +9,12 @@ use App\Models\InventoryUsageModel;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
 use App\Libraries\ClinicalFormRetry;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use App\Services\ActivityLogger;
 use App\Services\ClinicalWriteTransaction;
+use App\Services\ClinicalActionRevision;
+use App\Services\ClinicalRecordChanged;
 use App\Services\ClinicalChargeLineService;
 use App\Services\ClinicalAppointmentContextService;
 use App\Services\ClinicSchedulingSettings;
@@ -192,7 +196,8 @@ class Treatment extends BaseController
                     'patient_name' => trim(($treatment['first_name'] ?? '') . ' ' . ($treatment['last_name'] ?? '')),
                     'gender' => $treatment['gender'] ?? 'other',
                     'phone' => $treatment['phone'] ?? '',
-                    'treatment_name' => TreatmentCatalog::displayName($treatment['treatment_type'] ?? ''),
+                    'treatment_name' => TreatmentCatalog::recordName($treatment)
+                        ?: TreatmentCatalog::displayName($treatment['treatment_type'] ?? ''),
                     'treatment_type' => $treatment['treatment_type'] ?? '',
                     'tooth_number' => $treatment['tooth_number'] ?? '',
                     'description' => $treatment['treatment_description'] ?? '',
@@ -240,11 +245,7 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['results' => []]);
         }
 
-        $stock = \App\Services\TreatmentStock::available($clinicId, $this->inventoryModel);
-        if (trim($query) !== '') {
-            $stock->like('item_name', trim($query));
-        }
-        $items = $stock->orderBy('item_name', 'ASC')->orderBy('id', 'ASC')->findAll(6, ($page - 1) * 5);
+        $items = \App\Services\TreatmentStock::page($clinicId, $this->inventoryModel, $query, $page);
         $results = [];
         foreach (array_slice($items, 0, 5) as $item) {
             $results[] = [
@@ -253,7 +254,7 @@ class Treatment extends BaseController
                 'price' => $item['unit_price'],
             ];
         }
-        return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
+        return $this->response->setCache(['no-store', 'private'])->setJSON([
             'results' => $results,
             'pagination' => ['more' => count($items) > 5],
         ]);
@@ -597,10 +598,6 @@ class Treatment extends BaseController
             ->where('treatment_id', $id)
             ->orderBy('usage_date', 'DESC')
             ->findAll();
-        $totalUsageCost = 0.0;
-        foreach ($usageRecords as $usage) {
-            $totalUsageCost += (float) ($usage['total_cost'] ?? 0);
-        }
 
         $canViewFinance = has_permission('finance', 'view');
         $patientId = (int) $treatment['patient_id'];
@@ -609,24 +606,16 @@ class Treatment extends BaseController
         $examTarget = $examId && has_permission('examinations', 'view')
             ? $this->resolveReturnTo($patientId, $examId, "examination/$examId", null) : null;
         $requested = $this->request->getGet('return_to');
+        $procedure = $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id);
         $data = [
-            'title' => 'Treatment Details',
+            'title' => lang('Treatment.treatment_details'),
+            'command_revision' => ClinicalActionRevision::forRecord('treatment', $treatment, $procedure, $usageRecords),
             'examination_target' => $examTarget,
-            'loadSelect2' => true,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
-            'usage_total_cost' => $totalUsageCost,
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
-            'procedure_lifecycle' => $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id),
+            'procedure_lifecycle' => $procedure,
             'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
-            'clinic_providers' => $this->getClinicProviders((int) $clinicId),
-            'treatment_finance_base_currency' => settings()->get('currency', 'ILS'),
-            'treatment_finance_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
-            'treatment_finance_liquidity_options' => [
-                'safe_cash' => lang('Finance.liquidityAccount.safe_cash') !== 'Finance.liquidityAccount.safe_cash' ? lang('Finance.liquidityAccount.safe_cash') : 'Safe Cash',
-                'bank' => lang('Finance.liquidityAccount.bank') !== 'Finance.liquidityAccount.bank' ? lang('Finance.liquidityAccount.bank') : 'Bank',
-                'undeposited_checks' => lang('Finance.liquidityAccount.undeposited_checks') !== 'Finance.liquidityAccount.undeposited_checks' ? lang('Finance.liquidityAccount.undeposited_checks') : 'Checks on Hand',
-            ],
             'return_to' => $requested === $examTarget ? $examTarget
                 : (\App\Services\DoctorWorkspace::returnTarget($requested, 'treatments')
                     ?? $this->resolveReturnTo($patientId, null, $requested, null)),
@@ -666,11 +655,12 @@ class Treatment extends BaseController
             return null;
         }
 
-        if (preg_match('#^(patients|treatment|treatments)(\?|$)#', $returnTo)) {
+        if (preg_match('#^(treatment|treatments)(\?|$)#', $returnTo)) {
             return $returnTo;
         }
-        if (\App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
-            return $returnTo;
+        if (preg_match('#^patients(?:\?|$)#', $returnTo)
+            || \App\Libraries\PatientHistoryReturn::isDestination($patientId, $returnTo)) {
+            return has_permission('patients', 'view') ? $returnTo : null;
         }
         if ($examinationId && $returnTo === 'examination/' . $examinationId) {
             // An unsigned examination can move after the treatment was recorded.
@@ -699,7 +689,7 @@ class Treatment extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to edit treatments.');
         }
 
-        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
+        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$treatment) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
@@ -718,32 +708,59 @@ class Treatment extends BaseController
         $returnTo = $this->request->getPost('return_to');
         return ClinicalFormRetry::doctorRetry($treatment, $this->request->getPost(), [
             'record_patient_id' => (int) $treatment['patient_id'],
+            'record_revision' => $this->reviewedRecordRevision(),
             'patient_id' => ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id')),
             'return_to' => is_string($returnTo) ? $returnTo : null,
             'draft' => $this->validationDraft(),
         ] + $problem);
     }
 
+    /** Use the same charge and billing reads for both the controls and their revision. */
+    private function editState(int $clinicId, array $treatment, bool $lock): array
+    {
+        $id = (int) $treatment['id'];
+        $procedure = $lock ? $this->treatmentProcedureService->lockedForTreatment($clinicId, $id)
+            : $this->treatmentProcedureService->getForTreatment($clinicId, $id);
+        $usage = $this->treatmentModel->reviewedUsage($clinicId, $id, $lock);
+        $charge = $lock ? $this->chargeLineService->lockedTreatmentChargeState($clinicId, $id)
+            : $this->chargeLineService->treatmentChargeState($clinicId, $id);
+        $billed = $this->appointmentContextService->billed($clinicId, 'treatment', $id, $lock);
+        // An unchecked charge toggle explicitly voids an open line. Absence is a reviewed value too.
+        $revision = RecordRevision::of('treatment-edit', $treatment, $procedure ?? [], $charge['charge_line'] ?? [],
+            ['protected'=>$charge['charge_protected'], 'billed'=>$billed], ...$usage);
+        return ['record_revision'=>$revision, 'doctorLocked'=>$billed] + $charge;
+    }
+
     private function editForm(int $clinicId, array $treatment, ?array $retry)
     {
         $id = (int) $treatment['id'];
         $patientId = (int) $treatment['patient_id'];
-        $returnTo = $this->request->getGet('return_to');
+        $returnTo = $retry ? $retry['return_to'] : $this->request->getGet('return_to');
         $path = "treatment/$id/edit";
-        if ($retry !== null) {
-            if ($retry['record_patient_id'] !== $patientId) {
-                throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
-            }
+        if ($retry && $retry['record_patient_id'] !== $patientId) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
+        }
+        $state = $this->editState($clinicId, $treatment, false);
+        $reviewRequired = $retry && !RecordRevision::matches($retry['record_revision'] ?? null, $state['record_revision']);
+        $languageRetry = $retry['languageRetry'] ?? null;
+        if ($reviewRequired) {
+            // Inline validation is rendered at POST /update. Switch languages via GET /edit
+            // with the patient and return destination only, never the rejected fields.
+            $languageRetry ??= ClinicalFormRetry::issue(session(), $path, [
+                'record_patient_id' => $patientId, 'return_to' => $returnTo, 'draft' => [],
+            ]);
+            $retry = null;
+        } elseif ($retry !== null) {
+            $languageRetry ??= ClinicalFormRetry::issue(session(), $path, $retry);
             // Never render one patient's draft under a different patient's name.
             if ($retry['patient_id'] !== $patientId) {
                 $patientId = null;
             }
-            $returnTo = $retry['return_to'];
         }
         $patient = $patientId ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId) : null;
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId),
-            'doctorLocked' => $this->appointmentContextService->billed($clinicId, 'treatment', $id),
+            'reviewRequired' => $reviewRequired,
             'title' => 'Edit Treatment',
             'treatment' => $treatment,
             'patients' => $patient ? [$patient] : [],
@@ -751,11 +768,11 @@ class Treatment extends BaseController
             'validation' => $this->formErrors($retry),
             'treatmentDraft' => $retry['draft'] ?? null,
             'languageRetryPath' => $path,
-            'languageRetry' => $retry ? ($retry['languageRetry'] ?? ClinicalFormRetry::issue(session(), $path, $retry)) : null,
+            'languageRetry' => $languageRetry,
             'loadSelect2' => true,
             'inventory_items' => $this->selectedStock($clinicId, $retry['draft']['usage_items'] ?? []),
             'clinic_providers' => $this->getClinicProviders($clinicId),
-            ...$this->chargeLineService->treatmentChargeState($clinicId, $id),
+            ...$state,
             'return_to' => $this->editDestination($id, (int) $treatment['patient_id'], $treatment, $returnTo),
         ];
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
@@ -768,12 +785,13 @@ class Treatment extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
+        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         
         if (!$treatment) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
         ClinicalFormRetry::checkPatient($treatment, $this->request->getPost());
+        $revision = $this->reviewedRecordRevision();
 
         $keepUnknown = ($treatment['treatment_type'] ?? null) === ''
             && $this->request->getPost('treatment_type') === TreatmentCatalog::KEEP_UNKNOWN;
@@ -817,8 +835,9 @@ class Treatment extends BaseController
         }
 
         try {
-            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment) {
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment, $revision) {
                 $lockedTreatment = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatmentData['patient_id']);
+                RecordRevision::check($revision, $this->editState((int) $clinicId, $lockedTreatment, true)['record_revision']);
                 if ((int) $lockedTreatment['patient_id'] !== (int) $treatmentData['patient_id']) {
                     $this->appointmentContextService->assertTreatmentPatientChange((int) $clinicId, (int) $id);
                 }
@@ -832,7 +851,7 @@ class Treatment extends BaseController
                     throw new RuntimeException((string) $usageResult['message']);
                 }
 
-                $treatmentForCharge = array_merge($treatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
+                $treatmentForCharge = array_merge($lockedTreatment, $treatmentData, ['id' => (int) $id, 'clinic_id' => (int) $clinicId]);
                 $chargeResult = $this->chargeLineService->syncTreatmentChargeLine(
                     (int) $clinicId,
                     $treatmentForCharge,
@@ -855,6 +874,9 @@ class Treatment extends BaseController
                     $currentUserId
                 );
             }, true);
+        } catch (RecordChanged|ClinicalRecordChanged) {
+            $target = $this->editDestination((int) $id, (int) $treatment['patient_id'], $treatment, $this->request->getPost('return_to'));
+            return $this->clinicalCommandFailure('treatment/' . (int) $id . '/edit' . ($target ? '?' . http_build_query(['return_to'=>$target]) : ''));
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_UPDATE_FAILED');
             $path = 'treatment/' . (int) $id . '/edit';
@@ -878,7 +900,7 @@ class Treatment extends BaseController
 
     public function delete($id)
     {
-        $clinicId = session()->get('active_clinic_id');
+        $clinicId = (int) session()->get('active_clinic_id');
         if (!$clinicId) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
@@ -886,55 +908,56 @@ class Treatment extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
-        
+        $id = (int) $id;
+        $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->where('deleted_at', null)->find($id);
         if (!$treatment) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Treatment not found']);
-            } else {
-                return redirect()->back()->with('error', 'Treatment not found');
-            }
+            return $this->clinicalCommandFailure('treatments', 200, 'recordUnavailable');
         }
+        $revision = $this->reviewedRecordRevision();
+        try {
+            $deleted = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $revision, $treatment) {
+                $locked = $this->lockTreatment($clinicId, $id, $treatment, $treatment['patient_id']);
+                $procedure = $this->treatmentProcedureService->lockedForTreatment($clinicId, $id);
+                $this->verifyTreatmentReview($revision, $locked, $procedure);
+                if ($procedure) return false;
 
-        if ($this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id)) {
-            $message = 'This treatment has a clinical procedure history and cannot be deleted. A reasoned cancellation workflow is required.';
-            if ($this->request->isAJAX()) {
-                return $this->response->setStatusCode(422)->setJSON(['success' => false, 'message' => $message]);
-            }
-            return redirect()->back()->with('error', $message);
-        }
-
-        if ($this->treatmentModel->delete($id)) {
-            // Get patient name for the activity log (scoped)
-            $patient = $this->patientModel->where('clinic_id', $clinicId)->find($treatment['patient_id']);
-            $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
-            
-            // Log the treatment deletion activity
-            $this->activityLogger->logTreatmentActivity(
-                'delete',
-                $id,
-                "Treatment deleted for {$patientName} - {$treatment['treatment_type']}"
-            );
-            
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.deleted')]);
-            } else {
-                $returnTo = $this->sanitizeInternalReturnTo(
-                    (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
-                    ['patient', 'patients', 'examination', 'treatment', 'treatments']
-                );
-                if ($returnTo) {
-                    return redirect()->to(base_url($returnTo))->with('success', lang('Treatment.deleted'));
+                $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
+                $name = trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? ''));
+                if (!$this->treatmentModel->where('clinic_id', $clinicId)->delete($id)
+                    || !$this->activityLogger->logTreatmentActivity('delete', $id,
+                        "Treatment deleted for {$name} - {$locked['treatment_type']}")) {
+                    throw new RuntimeException('Treatment removal not recorded.');
                 }
-                return redirect()->back()->with('success', lang('Treatment.deleted'));
-            }
-        } else {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to delete treatment. Please try again.']);
-            } else {
-                return redirect()->back()->with('error', 'Failed to delete treatment. Please try again.');
-            }
+                return true;
+            }, true);
+        } catch (ClinicalRecordChanged) {
+            return $this->clinicalCommandFailure('treatment/'.$id);
+        } catch (\App\Services\PatientWriteUnconfirmed) {
+            return $this->clinicalCommandFailure('treatments', 503, 'commandUnknown');
+        } catch (Throwable $e) {
+            log_message('error', 'Treatment deletion failed: {exception}', ['exception'=>get_class($e)]);
+            return $this->clinicalCommandFailure('treatment/'.$id, 422, 'deleteFailed');
         }
+        if (!$deleted) {
+            return $this->clinicalCommandFailure('treatment/'.$id, 422, 'procedureCannotDelete');
+        }
+
+        $message = lang('Treatment.deleted');
+        if ($this->request->isAJAX()) {
+            return $this->response->setJSON(['success' => true, 'message' => $message]);
+        }
+        $returnTo = $this->sanitizeInternalReturnTo(
+            (string) ($this->request->getPost('return_to') ?: $this->request->getGet('return_to')),
+            ['patient', 'patients', 'examination', 'treatment', 'treatments']
+        );
+        return redirect()->to(base_url($returnTo ?: 'treatments'))->with('success', $message);
+    }
+
+    /** Called while the same clinic, treatment and procedure locks as the usage writer are held. */
+    private function verifyTreatmentReview(string $revision, array $locked, ?array $procedure): void
+    {
+        $usage = $this->treatmentModel->reviewedUsage((int) $locked['clinic_id'], (int) $locked['id'], true);
+        ClinicalActionRevision::check($revision, 'treatment', $locked, $procedure, $usage);
     }
 
     private function lockTreatment(int $clinicId, int $id, array $treatment, mixed $patient): array
@@ -943,17 +966,13 @@ class Treatment extends BaseController
             $this->db, (int) $clinicId, $patient,
             $treatment['examination_id'], (int) $treatment['patient_id']
         );
-        $lockedQuery = $this->db->query(
-            'SELECT id, patient_id, examination_id, treatment_type, treating_user_id, status, completion_date, end_date FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('treatments'))
-            . ' WHERE clinic_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE NOWAIT', [(int) $clinicId, (int) $id]
-        );
-        $lockedTreatment = $lockedQuery === false ? null : $lockedQuery->getRowArray();
+        $lockedTreatment = ClinicalWriteTransaction::lockTreatmentForReview($this->db, $clinicId, $id);
         if (!$lockedTreatment || (int) $lockedTreatment['patient_id'] !== (int) $treatment['patient_id']
             || (int) ($lockedTreatment['examination_id'] ?? 0) !== (int) ($treatment['examination_id'] ?? 0)
             || (int) $lockedTreatment['treating_user_id'] !== (int) $treatment['treating_user_id']
             || $lockedTreatment['status'] !== $treatment['status']
             || $lockedTreatment['treatment_type'] !== $treatment['treatment_type']) {
-            throw new RuntimeException('Treatment changed or is busy. Refresh and retry.');
+            throw new ClinicalRecordChanged(lang('Studio.recordNeedsReview'));
         }
         return $lockedTreatment;
     }
@@ -968,7 +987,7 @@ class Treatment extends BaseController
         $treatment = $this->treatmentModel->where('clinic_id', $clinicId)->find($id);
         
         if (!$treatment) {
-            return $this->response->setJSON(['success' => false, 'message' => 'Treatment not found']);
+            return $this->clinicalCommandFailure('treatments', 200, 'recordUnavailable');
         }
 
         $currentUser = $this->getCurrentUser();
@@ -978,10 +997,16 @@ class Treatment extends BaseController
         }
 
         try {
-            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment) {
+            $revision = $this->reviewedRecordRevision();
+            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $revision) {
                 $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
                 $completed = $locked['status'] === 'completed';
-                $procedure = $this->treatmentProcedureService->completeForTreatment((int) $clinicId, (int) $id, $currentUserId, $completed);
+                $procedure = $this->treatmentProcedureService->completeForTreatment(
+                    (int) $clinicId, (int) $id, $currentUserId, $completed,
+                    function (?array $procedure) use ($revision, $locked): void {
+                        $this->verifyTreatmentReview($revision, $locked, $procedure);
+                    }
+                );
                 if ($procedure && ((int) $procedure['patient_id'] !== (int) $locked['patient_id']
                     || (int) $procedure['treatment_id'] !== (int) $id || $procedure['status'] !== 'completed')) {
                     throw new RuntimeException('Treatment procedure mismatch.');
@@ -1015,6 +1040,8 @@ class Treatment extends BaseController
                     throw new RuntimeException('Treatment activity failed.');
                 }
             }, true);
+        } catch (ClinicalRecordChanged) {
+            return $this->clinicalCommandFailure('treatment/'.(int) $id);
         } catch (Throwable $e) {
             $uncertain = $e instanceof \App\Services\PatientWriteUnconfirmed;
             log_message('error', 'Treatment completion failed: {exception}', ['exception'=>get_class($e)]);

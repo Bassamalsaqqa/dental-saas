@@ -1,89 +1,33 @@
-# DentaCare SaaS
+# DENTA+
 
 <!-- proprietary-license-notice: Bassamalsaqqa -->
 > **License:** Proprietary. Copyright (c) 2026 Bassamalsaqqa. All rights reserved for the original application code. Third-party components retain their own licenses. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Multi-tenant dental clinic management built with CodeIgniter 4, PHP views, Tailwind CSS, jQuery/Select2, and MySQL.
+DENTA+ supports bilingual clinic operations from booking through care, payment and reporting. CodeIgniter 4 serves native Studio views and APIs. Each clinic has its own records and permissions. Platform operators manage clinics, plans and services in a separate Control Plane.
 
-## Product Surface
-
-- Tenant app: patients, appointments, examinations, odontogram, treatments, prescriptions, finance, inventory, providers, users/roles, reports, settings, and activity.
-- Control plane: clinics, plans/entitlements, onboarding, operations, WhatsApp governance, settings, and audit activity.
-- APIs:
-  - `/api/v1/*`: public/stateless Bearer API with `X-Clinic-Id`.
-  - `/app-api/v1/*`: first-party session/CSRF JSON API for the React app.
-- React/Lovable frontend is maintained in a separate repository. This repository owns the CI4 backend and generated `public/app` deployment assets.
-
-## Architecture Rules
-
-- Tenant and control planes are isolated and fail closed.
-- Tenant records are scoped by server-owned `active_clinic_id`.
-- IonAuth authenticates; RBAC permissions authorize.
-- Cross-tenant records are concealed with 404 where appropriate.
-- Tenant files are private and served through authorized streaming routes.
-- Finance, permissions, tenant authority, and clinical truth remain backend-owned.
-
-Binding contracts are indexed in [docs/START_HERE.md](docs/START_HERE.md).
+[Product workflows](PRODUCT.md) · [Contract index](docs/START_HERE.md) · [Open work](docs/WORK_PROGRAM.md) · [Installed release](docs/PROJECT_STATE.md)
 
 ## Local setup and continuing on another machine
 
-For the complete incoming engineer onboarding guide, architecture boundaries, and synthetic test tiers, read [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
+For an authorized new checkout, use Git Bash or a POSIX shell, PHP 8.2+ with `intl`, `mbstring`, MySQLi and XML support, Composer 2.2+ and Node/npm. Keep the lockfiles unchanged.
 
-Use the GitHub default branch `main`. Check [installed source and activation](docs/PROJECT_STATE.md) and [open work](docs/WORK_PROGRAM.md) before starting. Both histories are preserved.
-
-Local prerequisites include PHP 8.2+ with the extensions required by `composer.lock` (including `intl`, `mysqli` and XML), Composer, Node/npm, MySQL/MariaDB and a web server. See [runtime versions](docs/PROJECT_STATE.md). Docker is optional. There is no authoritative Docker/Compose stack.
-
-```powershell
-git clone --branch main https://github.com/Bassamalsaqqa/dental-saas.git
-Set-Location dental-saas
-composer install --no-interaction --no-scripts --no-plugins
-npm.cmd ci --ignore-scripts --no-fund
-Copy-Item .env.example .env
+```sh
+git clone --branch main https://github.com/Bassamalsaqqa/dental-saas.git &&
+cd dental-saas &&
+composer install --no-interaction --no-scripts --no-plugins &&
+composer check-platform-reqs &&
+npm ci --ignore-scripts --no-fund &&
+if [ ! -e .env ] && [ ! -L .env ]; then cp .env.example .env; fi
 ```
 
-Copy `.env.example` only in a new checkout where `.env` does not already exist. Configure that file privately for a new, isolated local database, development URLs and a fresh development-only encryption key. The example defaults are not ready-to-run development settings. Keep email/WhatsApp dispatch and optional features OFF. Never connect development to production or reuse production integration credentials.
+On an existing checkout, [inspect local changes first](docs/START_HERE.md#fresh-thread). Preserve private configuration. In your private `.env`, set development URLs, a fresh development encryption key and explicit credentials for an [isolated synthetic MySQL or MariaDB database](docs/DEVELOPER_ONBOARDING.md#database-isolation). Keep optional features and outbound delivery off. Never reuse production credentials, customer backups or an existing business database. A clone supplies no compatible database. Do not migrate or seed during setup.
 
-GitHub contains source and locked dependencies, not a ready-made business database, customer uploads, encryption secrets, sessions or recovery keys. Transfer any needed synthetic fixture/approved schema separately and securely. Do not restore a customer backup merely to obtain development fixtures. Do not run blanket migrations or seeders against an existing database; migration inventory and bootstrap compatibility require explicit review for the chosen disposable target. The canonical local dump filename is not proof that its schema matches the current release.
-
-Existing local business data remains at `democa_dental_saas`, `127.0.0.1:3306`; `.env` is authoritative. Its MySQL service was stopped during cleanup, so database-backed local workflow readiness has not been certified. Do not overwrite it to make a new setup pass. After a compatible isolated database is prepared, use a web document root at `public/` or a local-only development server; never expose a disposable fixture server publicly.
+Serve only on loopback with `public/` as document root. Protect dotfiles, application source, configuration, dependencies, storage, scripts, tests, docs, logs and dumps from HTTP access. Check web PHP extensions separately, including GD for signatures. Follow the [verification guide](docs/DEVELOPER_ONBOARDING.md#verification).
 
 ### Asset preservation
 
-The committed `public/assets/css/tailwind.css` is a verified prebuilt artifact, SHA256 `3a51d2fffb54ae89fbb4188e3b1ddfc2bce09c7e81148adba78ce750b7fd801a`. Keep it unchanged during setup. A routine `npm run build` produces different scanner-derived output and must not overwrite this reviewed asset. For a future authorized CSS change, build to a temporary output, verify all runtime/print consumers, and review the resulting artifact separately. No dependency update is implied by installation from the existing locks.
-
-Prefer an Apache/Nginx document root at `public/`. If the repository root is served, web-server rules must block dotfiles, `app`, `system`, `tests`, `writable`, `scripts`, `docs`, `vendor`, `node_modules`, source/config files, dumps, logs and browser-accessible maintenance scripts.
-
-## Common verification
-
-```powershell
-composer validate --no-check-publish
-composer check-platform-reqs
-php spark routes
-bash scripts/ci/saas_guardrails.sh
-git status -sb
-```
-
-These commands check source/platform/routes; they do not certify successful clinical or financial persistence. Run SQL/browser mutation suites only after proving the target is isolated and synthetic. Keep GitHub Actions OFF. See [current state](docs/PROJECT_STATE.md) for measured evidence and genuine remaining limitations.
+Keep `public/assets/css/tailwind.css` at SHA-256 `3a51d2fffb54ae89fbb4188e3b1ddfc2bce09c7e81148adba78ce750b7fd801a`. The [build scripts](package.json) overwrite it. For authorized CSS work, build to a temporary path, compare bytes, verify runtime and print consumers and review the artifact separately.
 
 ## Deployment
 
-Production is pinned to an approved commit and tree. See [current state](docs/PROJECT_STATE.md) and obtain separate Owner release authorization.
-
-1. Verify the exact installed SHA/tree and approved candidate, independent review and recoverable checkpoint.
-2. Compare against [installed migrations](docs/PROJECT_STATE.md). Apply only authorized versions. Never run blanket migrations or infer clinic resources.
-3. Preserve production `.env`, both rewrite files, writable storage and uploads. Never import a local dump over customer data.
-4. Verify source, protected hashes, essential HTTP assets and data integrity. Keep maintenance active on failure and fix forward with compatible source. Pre-expansion source recovery is unsafe.
-
-Operational commands and the canonical dump command are in [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
-
-## Documentation
-
-- Start with [docs/START_HERE.md](docs/START_HERE.md) and [docs/DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md).
-- Current implementation: docs/PROJECT_STATE.md plus module current-state files.
-- Durable decisions: docs/DECISIONS.md.
-- Component & journey contracts: [docs/UI_STUDIO_COMPONENTS.md](docs/UI_STUDIO_COMPONENTS.md).
-- Operations & runbook: [docs/OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md).
-- Recent changes: docs/CHANGELOG.md.
-- Historical modernization & acceptance pointers: [docs/refactor/README.md](docs/refactor/README.md) and Git history.
-
-Do not treat removed historical plans from Git history as current requirements.
+`main` can advance independently of production. Publication, deployment, migrations and activation each require explicit Owner approval. Keep GitHub Actions off. Use the [controlled release procedure](docs/OPERATIONS_RUNBOOK.md#controlled-production-release) and [recovery constraints](docs/DEVELOPER_ONBOARDING.md#release-and-recovery).

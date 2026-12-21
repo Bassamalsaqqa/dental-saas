@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Libraries\RecordRevision;
+
 class ClinicUserModel extends TenantAwareModel
 {
     protected $table = 'clinic_users';
@@ -23,7 +25,11 @@ class ClinicUserModel extends TenantAwareModel
         if ($user <= 0 || $clinic <= 0) {
             return null;
         }
-        $row = $this->getMembership($user, $clinic);
+        return self::alertSnapshot($user, $clinic, $this->getMembership($user, $clinic), $requireStored);
+    }
+
+    private static function alertSnapshot(int $user, int $clinic, ?array $row, bool $requireStored): ?array
+    {
         if (!$row || !array_key_exists('preferences', $row)) {
             return null;
         }
@@ -44,10 +50,12 @@ class ClinicUserModel extends TenantAwareModel
             }
             $values[$key] = (int) $stored->$key;
         }
-        return ['id' => (int) $row['id'], 'values' => $values];
+        $id = (int) $row['id'];
+        $revision = RecordRevision::of('membership-alerts', compact('user', 'clinic', 'id'), $values);
+        return compact('id', 'values', 'revision');
     }
 
-    public function saveActiveAlerts(int $user, int $clinic, int $membership, array $values): bool
+    public function saveActiveAlerts(int $user, int $clinic, int $membership, array $values, string $revision): bool
     {
         if ($user <= 0 || $clinic <= 0 || $membership <= 0 || count($values) !== count(self::ALERT_DEFAULTS)) {
             return false;
@@ -61,17 +69,38 @@ class ClinicUserModel extends TenantAwareModel
             $paths[] = "'$." . $key . "', " . $values[$key];
         }
         $expression = 'JSON_SET(COALESCE(preferences, JSON_OBJECT()), ' . implode(', ', $paths) . ')';
-        $ok = $this->builder()
-            ->where('id', $membership)->where('user_id', $user)->where('clinic_id', $clinic)
-            ->where('status', 'active')
-            ->where("EXISTS (SELECT 1 FROM clinics WHERE clinics.id = clinic_users.clinic_id AND clinics.status = 'active')", null, false)
-            ->where("(preferences IS NULL OR JSON_TYPE(preferences) = 'OBJECT')", null, false)
-            ->set('preferences', $expression, false)->update();
-        if (!$ok) {
+        $db = $this->db;
+        if ($db->transDepth !== 0 || !$db->transBegin()) {
             return false;
         }
-        $saved = $this->activeAlerts($user, $clinic, true);
-        return $saved && $saved['id'] === $membership && $saved['values'] === $values;
+        try {
+            if (!$db->query("SELECT id FROM clinics WHERE id = ? AND status = 'active' FOR UPDATE", [$clinic])->getRowArray()) {
+                throw new \RuntimeException('Clinic unavailable.');
+            }
+            $row = $db->query("SELECT id, preferences FROM clinic_users
+                WHERE id = ? AND user_id = ? AND clinic_id = ? AND status = 'active' FOR UPDATE",
+                [$membership, $user, $clinic])->getRowArray();
+            $current = self::alertSnapshot($user, $clinic, $row, false);
+            if (!$current || $current['id'] !== $membership) {
+                throw new \RuntimeException('Membership unavailable.');
+            }
+            RecordRevision::check($revision, $current['revision']);
+            $ok = $this->builder()
+                ->where('id', $membership)->where('user_id', $user)->where('clinic_id', $clinic)
+                ->where('status', 'active')
+                ->where("EXISTS (SELECT 1 FROM clinics WHERE clinics.id = clinic_users.clinic_id AND clinics.status = 'active')", null, false)
+                ->where("(preferences IS NULL OR JSON_TYPE(preferences) = 'OBJECT')", null, false)
+                ->set('preferences', $expression, false)->update();
+            $saved = $ok ? $this->activeAlerts($user, $clinic, true) : null;
+            if (!$saved || $saved['id'] !== $membership || $saved['values'] !== $values
+                || $db->transDepth !== 1 || !$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Alert preference save unconfirmed.');
+            }
+            return true;
+        } catch (\Throwable $e) {
+            if ($db->transDepth > 0) $db->transRollback();
+            throw $e;
+        }
     }
 
     /**

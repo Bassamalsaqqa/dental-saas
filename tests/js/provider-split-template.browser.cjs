@@ -2,7 +2,13 @@
  * Browser acceptance for the actual PHP partial. Pass EN/AR baseline/current/attack
  * HTML rendered by ProviderSplitTemplateFixture.php. No application or DB writes.
  */
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+
 module.exports = async function verifyProviderSplitTemplate(page, fixtures) {
+    // The isolated fixture only inlines the drawer presenter. Supply its normal page dependency.
+    const calculator = readFileSync(join(__dirname, '../../public/assets/js/finance-calc.js'), 'utf8');
+    const withCalculator = html => html.replace('</head>', () => `<script>${calculator}</script></head>`);
     const results = [];
     const errors = [];
     const onError = (error) => errors.push(error.message);
@@ -13,13 +19,14 @@ module.exports = async function verifyProviderSplitTemplate(page, fixtures) {
                 await page.setViewportSize({ width, height: 1000 });
                 let baseline;
                 for (const kind of ['baseline', 'current']) {
-                    await page.setContent(fixtures[`${locale}-${kind}`], { waitUntil: 'load' });
+                    const html = fixtures[`${locale}-${kind}`];
+                    await page.setContent(kind === 'current' ? withCalculator(html) : html, { waitUntil: 'load' });
                     const payload = () => page.evaluate(() => Array.from(new FormData(document.querySelector('form')).entries()));
                     const initial = await payload();
                     await page.locator('[id$="addProviderAllocationBtn"]').click();
                     const rows = page.locator('.provider-allocation-row');
-                    await rows.last().locator('[name="provider_split_value[]"]').fill('15.25');
-                    await rows.last().locator('[name="provider_user_id[]"]').selectOption('42');
+                    await rows.last().locator('.provider-split-value').fill('15.25');
+                    await rows.last().locator('.provider-user-select').selectOption('42');
                     await rows.last().locator('.provider-paid-toggle').check({ force: true });
                     const added = await payload();
                     await rows.last().locator('.provider-remove-row').click();
@@ -37,13 +44,13 @@ module.exports = async function verifyProviderSplitTemplate(page, fixtures) {
                             overflow: await page.evaluate(() => document.documentElement.scrollWidth - innerWidth) });
                     }
                 }
-                await page.setContent(fixtures[`${locale}-attack`], { waitUntil: 'load' });
+                await page.setContent(withCalculator(fixtures[`${locale}-attack`]), { waitUntil: 'load' });
                 const security = await page.evaluate(() => ({
                     executed: window.syntheticInjection || 0,
                     images: document.querySelectorAll('img').length,
-                    notes: document.querySelector('[name="provider_split_notes[]"]').value,
-                    guest: document.querySelectorAll('[name="provider_name_snapshot[]"]')[1].value,
-                    option: document.querySelector('[name="provider_user_id[]"] option[value="41"]').textContent,
+                    notes: document.querySelector('[name^="provider_split_notes["]').value,
+                    guest: document.querySelectorAll('.provider-guest-input')[1].value,
+                    option: document.querySelector('.provider-user-select option[value="41"]').textContent,
                 }));
                 if (security.executed || security.images
                     || !security.notes.includes('</script>') || !security.guest.includes('</script>') || !security.option.includes('</script>')) {

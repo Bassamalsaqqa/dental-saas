@@ -47,9 +47,8 @@ class FinancialParentDeletionGuard
         $this->begin();
 
         try {
-            $this->assertPatientCanBeDeleted($clinicId, $patientId);
-
-            $result = $operation();
+            $patient = $this->assertPatientCanBeDeleted($clinicId, $patientId);
+            $result = $operation($patient);
             if ($result === false) {
                 throw new \RuntimeException('Patient deletion operation failed.');
             }
@@ -77,9 +76,8 @@ class FinancialParentDeletionGuard
         $this->begin();
 
         try {
-            $this->assertExaminationCanBeDeleted($clinicId, $examinationId);
-
-            $result = $operation();
+            $examination = $this->assertExaminationCanBeDeleted($clinicId, $examinationId);
+            $result = $operation($examination);
             if ($result === false) {
                 throw new \RuntimeException('Examination deletion operation failed.');
             }
@@ -107,7 +105,7 @@ class FinancialParentDeletionGuard
      * Reject physical removal of a patient with retained history.
      * Lock ordering: clinic row FOR UPDATE -> target patient FOR UPDATE -> first nonlocking financial-history probe.
      */
-    public function assertPatientCanBeDeleted(int $clinicId, int $patientId): void
+    public function assertPatientCanBeDeleted(int $clinicId, int $patientId): array
     {
         $this->requireOwnedTransaction();
         if ($clinicId <= 0 || $patientId <= 0) {
@@ -126,7 +124,7 @@ class FinancialParentDeletionGuard
 
         // 2. Lock target patient with clinic_id
         $patient = $this->db->query(
-            'SELECT id, clinic_id FROM ' . $this->table('patients') . ' WHERE id = ? AND clinic_id = ? FOR UPDATE',
+            'SELECT * FROM ' . $this->table('patients') . ' WHERE id = ? AND clinic_id = ? FOR UPDATE',
             [$patientId, $clinicId]
         )->getRowArray();
 
@@ -144,6 +142,23 @@ class FinancialParentDeletionGuard
             throw new FinancialParentHasHistoryException("Cannot delete patient {$patientId} with linked financial records.");
         }
 
+        foreach ($this->patientHistoryPredicates() as $table => $predicate) {
+            $probe = $this->db->query(
+                'SELECT 1 FROM ' . $this->table($table) . " WHERE clinic_id = ? AND {$predicate} LIMIT 1",
+                [$clinicId, $patientId]
+            );
+            if (!$probe || !$this->db->transStatus()) {
+                throw new \RuntimeException('Unable to verify patient history.');
+            }
+            if ($probe->getRowArray() !== null) {
+                throw new FinancialParentHasHistoryException('Patient has linked records.');
+            }
+        }
+        return $patient;
+    }
+
+    private function patientHistoryPredicates(): iterable
+    {
         // Probe retained rows regardless of status, billing or soft deletion.
         // Exam/signature and contract roots also retain addenda and frozen consent.
         foreach ([
@@ -156,21 +171,11 @@ class FinancialParentDeletionGuard
             'invoice_credit_applications', 'invoice_replacement_links', 'provider_payouts',
             'file_attachments', 'activity_logs',
         ] as $table) {
-            $predicate = match ($table) {
+            yield $table => match ($table) {
                 'file_attachments' => "entity_id = ? AND entity_type = 'patient'",
                 'activity_logs' => "entity_id = ? AND entity_type = 'patient' AND action <> 'create'",
                 default => 'patient_id = ?',
             };
-            $probe = $this->db->query(
-                'SELECT 1 FROM ' . $this->table($table) . " WHERE clinic_id = ? AND {$predicate} LIMIT 1",
-                [$clinicId, $patientId]
-            );
-            if (!$probe || !$this->db->transStatus()) {
-                throw new \RuntimeException('Unable to verify patient history.');
-            }
-            if ($probe->getRowArray() !== null) {
-                throw new FinancialParentHasHistoryException('Patient has linked records.');
-            }
         }
     }
 
@@ -178,7 +183,7 @@ class FinancialParentDeletionGuard
      * Asserts that an examination can be physically deleted without violating financial history constraints.
      * Lock ordering: clinic row FOR UPDATE -> target examination FOR UPDATE -> first nonlocking financial-history probe.
      */
-    public function assertExaminationCanBeDeleted(int $clinicId, int $examinationId): void
+    public function assertExaminationCanBeDeleted(int $clinicId, int $examinationId): array
     {
         $this->requireOwnedTransaction();
         if ($clinicId <= 0 || $examinationId <= 0) {
@@ -197,7 +202,7 @@ class FinancialParentDeletionGuard
 
         // 2. Lock target examination with clinic_id
         $examination = $this->db->query(
-            'SELECT id, clinic_id FROM ' . $this->table('examinations') . ' WHERE id = ? AND clinic_id = ? FOR UPDATE',
+            'SELECT * FROM ' . $this->table('examinations') . ' WHERE id = ? AND clinic_id = ? FOR UPDATE',
             [$examinationId, $clinicId]
         )->getRowArray();
 
@@ -216,9 +221,9 @@ class FinancialParentDeletionGuard
         }
 
         // 4. clinical_charge_lines.examination_id where finance_id IS NOT NULL (multi-exam invoice parent may have NULL examination_id)
-        if ($this->hasTable('clinical_charge_lines')) {
+        foreach ($this->examinationHistoryPredicates() as $table => $predicate) {
             $linkedCharge = $this->db->query(
-                'SELECT id FROM ' . $this->table('clinical_charge_lines') . ' WHERE clinic_id = ? AND examination_id = ? AND finance_id IS NOT NULL ORDER BY id LIMIT 1',
+                'SELECT id FROM ' . $this->table($table) . " WHERE clinic_id = ? AND {$predicate} ORDER BY id LIMIT 1",
                 [$clinicId, $examinationId]
             )->getRowArray();
 
@@ -226,6 +231,36 @@ class FinancialParentDeletionGuard
                 throw new FinancialParentHasHistoryException("Cannot delete examination {$examinationId} with clinical charge lines linked to financial records.");
             }
         }
+        return $examination;
+    }
+
+    private function examinationHistoryPredicates(): iterable
+    {
+        if ($this->hasTable('clinical_charge_lines')) {
+            yield 'clinical_charge_lines' => 'examination_id = ? AND finance_id IS NOT NULL';
+        }
+    }
+
+    /** Read-only hint for Details. Always repeat the authoritative probes under lock on DELETE. */
+    public function canReviewRemoval(string $module, int $clinicId, int $id): bool
+    {
+        if ($clinicId <= 0 || $id <= 0) {
+            return false;
+        }
+        $predicates = match ($module) {
+            'patients' => ['finances' => 'patient_id = ?', ...$this->patientHistoryPredicates()],
+            'examinations' => ['finances' => 'examination_id = ?', ...$this->examinationHistoryPredicates()],
+        };
+        // Use one round trip even when a patient has no history at all.
+        $conditions = [];
+        $binds = [];
+        foreach ($predicates as $table => $predicate) {
+            $conditions[] = 'NOT EXISTS (SELECT 1 FROM ' . $this->table($table) . " WHERE clinic_id = ? AND {$predicate})";
+            $binds[] = $clinicId;
+            $binds[] = $id;
+        }
+        $result = $this->db->query('SELECT 1 AS eligible WHERE ' . implode(' AND ', $conditions), $binds);
+        return $result && (int) ($result->getRowArray()['eligible'] ?? 0) === 1;
     }
 
     private function begin(): void

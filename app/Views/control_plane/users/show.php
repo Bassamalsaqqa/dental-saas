@@ -3,13 +3,15 @@
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-account.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-account.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-directory.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php $accountId=(int)$userProfile['id'];$accountName=trim(($userProfile['first_name']??'').' '.($userProfile['last_name']??''))?:($userProfile['email']??('#'.$accountId));$accountActive=(int)($userProfile['active']??0)===1;$memberships=is_array($memberships??null)?$memberships:[];$roleOptions=is_array($rolesByClinic??null)?$rolesByClinic:[];$adminStateLabel=static function(array $info){if(($info['state_label']??'')==='User Missing')return lang('UI.clinicAdminStateUserMissing');$keys=['healthy'=>'clinicAdminStateHealthy','disabled_user'=>'clinicAdminStateDisabled','inactive_membership'=>'clinicAdminStateInactiveMembership','missing_authority'=>'clinicAdminStateMissingAuthority','unassigned'=>'clinicAdminStateUnassigned'];return isset($keys[$info['state']??''])?lang('UI.'.$keys[$info['state']]):($info['state_label']??lang('ActivityLog.notAvailable'));}; ?>
-<?php $restoreForm=static function(int $clinicId) use ($accountId):void { ?>
+<?php $adminReviews = $adminReviews ?? [];
+$restoreForm=static function(int $clinicId) use ($accountId, $adminReviews):void { ?>
 <p>
 <?= esc(lang('UI.clinicAdminRestoreHelp')) ?>
 </p>
 <form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/restore') ?>" method="dialog" data-account-confirm="<?= esc(lang('UI.clinicAdminConfirmRestore'),'attr') ?>">
 <?= csrf_field() ?>
 <input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
+<input type="hidden" name="record_revision" value="<?= esc($adminReviews[$clinicId][$accountId] ?? '', 'attr') ?>">
 <input type="hidden" name="expected_designated_admin_id" value="<?= $accountId ?>">
 <div class="form-field">
 <label for="restore-reason-<?= $clinicId ?>">
@@ -31,11 +33,22 @@
 <?= esc(lang('Studio.back')) ?>
 </a>
 </header>
-<?php foreach(['error'=>'alert','success'=>'status'] as $key=>$role):if(session($key)): ?>
-<p class="form-notice <?= $key==='error'?'form-notice--error':'' ?>" role="<?= $role ?>">
-<?= esc(session($key)) ?>
-</p>
-<?php endif;endforeach; ?>
+<?php if (!empty($platformOutcome['error'])): ?>
+    <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc($platformOutcome['error']) ?></p>
+    <?php if (!empty($platformOutcome['reviewClinic'])):
+        $reviewClinic = (int) $platformOutcome['reviewClinic'];
+        $currentLink = array_column($memberships, 'id', 'clinic_id')[$reviewClinic] ?? null;
+        $canAdd = in_array($reviewClinic, array_map('intval', array_column($assignableClinics ?? [], 'id')), true);
+        if ($currentLink || $canAdd): ?>
+        <button class="button secondary" type="button" data-dialog="<?= $currentLink ? 'membership-'.(int) $currentLink : 'platform-membership-add' ?>">
+            <?= esc(lang('Studio.recordReviewNow')) ?>
+        </button>
+    <?php endif; endif ?>
+<?php elseif (!isset($platformOutcome) && (session('error') || session('info'))): ?>
+    <p class="form-notice <?= session('error') ? 'form-notice--error' : '' ?>" role="<?= session('error') ? 'alert' : 'status' ?>">
+        <?= esc(session('error') ?: session('info')) ?>
+    </p>
+<?php endif ?>
 <div class="platform-account-layout">
 <section class="form-section platform-account-identity">
 <header>
@@ -43,7 +56,7 @@
 <?= esc(lang('Studio.platformAccountIdentity')) ?>
 </h2>
 <span class="platform-directory-status platform-directory-status--<?= $accountActive?'active':'inactive' ?>">
-<?= esc(lang('Studio.platformStatus_'.($accountActive?'active':'inactive'))) ?>
+<?= esc(lang(($accountReviews['has_login'] ?? true) ? ($accountActive ? 'Studio.platformLoginActive' : 'Studio.platformLoginInactive') : 'DoctorScheduleSettings.noLogin')) ?>
 </span>
 </header>
 <dl>
@@ -62,12 +75,12 @@
 <?= esc(lang('Studio.platformGlobalRoles')) ?>
 </h3>
 <div class="platform-account-global-roles">
-<?php foreach(($globalRoles??[]) as $role): ?>
+<?php foreach(($accountReviews['global_roles'] ?? []) as $roleName): ?>
 <span>
-<?= esc($role['name']) ?>
+<?= esc($roleName) ?>
 </span>
 <?php endforeach; ?>
-<?php if(empty($globalRoles)): ?>
+<?php if(empty($accountReviews['global_roles'])): ?>
 <p>
 <?= esc(lang('Studio.platformNoGlobalRoles')) ?>
 </p>
@@ -84,7 +97,7 @@
 <?= esc(lang('Studio.platformMemberships')) ?>
 </h2>
 <p>
-<?= count($memberships) ?> <?= esc(lang('Studio.platformLinkedClinics')) ?>
+<?= count($memberships) + count($unavailableClinics ?? []) ?> <?= esc(lang('Studio.platformLinkedClinics')) ?>
 </p>
 </div>
 <button class="button primary" type="button" data-dialog="platform-membership-add">
@@ -114,7 +127,8 @@
 </div>
 </dialog>
 <?php endforeach; ?>
-<table class="studio-grid" data-grid-widths="28,19,20,21,12" aria-label="<?= esc(lang('Studio.platformMemberships'),'attr') ?>">
+<?php if ($memberships): ?>
+<table class="studio-grid" data-stack-records data-grid-widths="28,19,20,21,12" aria-label="<?= esc(lang('Studio.platformMemberships'),'attr') ?>">
 <thead>
 <tr>
 <?php foreach(['platformClinic','platformJoinedAt','platformClinicRole','platformAdministrator','actions'] as $label): ?>
@@ -154,35 +168,58 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php endforeach; ?>
 </tbody>
 </table>
-<?php if(!$memberships): ?>
+<?php endif ?>
+<?php if (!empty($unavailableClinics)): ?>
+<h3><?= esc(lang('UserRole.unavailableClinics')) ?></h3>
+<ul>
+<?php foreach ($unavailableClinics as $clinic): ?>
+<li>
+<a href="<?= base_url('controlplane/clinics/'.(int) $clinic['id']) ?>"><?= esc(clinic_review_label((int) $clinic['id'], $clinic['name'])) ?></a>
+ · <?= esc(lang($clinic['status'] === 'suspended' ? 'Studio.platformStatus_suspended' : 'Studio.platformStatus_inactive')) ?>
+</li>
+<?php endforeach ?>
+</ul>
+<?php elseif (!$memberships): ?>
 <p class="platform-account-empty">
 <?= esc(lang('Studio.platformNoMemberships')) ?>
 </p>
 <?php endif; ?>
 </section>
 </div>
-<section class="form-section platform-account-access">
+<section id="account-access" class="form-section platform-account-access" tabindex="-1" aria-labelledby="account-access-title">
 <header>
-<h2>
+<h2 id="account-access-title">
 <?= esc(lang('Studio.platformAccountAccess')) ?>
 </h2>
 </header>
 <div class="platform-account-access-actions">
-<form action="<?= base_url('controlplane/users/'.$accountId.'/toggle-status') ?>" method="post" data-account-confirm="<?= esc(lang('Studio.platformToggleUser'),'attr') ?>">
+<?php if (!empty($accountReviews['toggle']) && $accountId !== (int) session('user_id')):
+    $accessLabel = lang(!empty($userProfile['active']) ? 'Studio.platformDisableAccount' : 'Studio.platformEnableAccount');
+    $effect = lang($accountActive ? 'Studio.platformDisableHelp' : 'Studio.platformEnableHelp');
+    if (!empty($accountReviews['restores_platform_access'])) $effect .= ' ' . lang('PlatformAccount.restoreAccess');
+    if (!empty($accountReviews['platform_access'])) $effect .= ' ' . lang('PlatformAccount.disableAccess');
+?>
+<form data-account-effect="<?= esc($effect, 'attr') ?>"
+      action="<?= base_url('controlplane/users/'.$accountId.'/toggle-status') ?>" method="post" data-account-confirm="<?= esc($accessLabel, 'attr') ?>">
 <?= csrf_field() ?>
+<input type="hidden" name="account_review" value="<?= esc($accountReviews['toggle'] ?? '', 'attr') ?>">
+<input name="expected_active" type="hidden" value="<?= (int) $userProfile['active'] ?>">
 <button class="button secondary" type="submit">
-<?= esc(lang('Studio.platformToggleUser')) ?>
+<?= esc($accessLabel) ?>
 </button>
 </form>
+<?php endif ?>
+<?php if (!empty($accountReviews['password'])): ?>
 <button class="button secondary" type="button" data-dialog="passwordResetModal">
 <?= esc(lang('Studio.platformResetPassword')) ?>
 </button>
+<?php endif ?>
 <span>
 <?= esc(lang('IonAuth.delete_disabled_label')) ?>
 </span>
 </div>
 <p>
-<?= esc(lang('IonAuth.delete_history_protected')) ?>
+<?= esc(lang(($accountReviews['has_login'] ?? true) ? 'IonAuth.delete_history_protected' : 'PlatformAccount.noLoginHelp')) ?>
 </p>
 </section>
 <?php foreach($memberships as $membership):$membershipId=(int)$membership['id'];$clinicId=(int)$membership['clinic_id'];$adminInfo=$membership['admin_info']??[];$designated=!empty($membership['is_designated_admin']);$healthy=!empty($membership['admin_is_healthy']);$fallback=!empty($membership['is_fallback_candidate']);$currentAdmin=(int)($adminInfo['admin_user']['id']??0);$replacement=!$fallback&&!empty($adminInfo['has_admin'])&&$currentAdmin>0;$available=$roleOptions[$clinicId]??[];$currentRoleAvailable=in_array((int)$membership['role_id'],array_map(static fn($role)=>(int)$role['id'],$available),true); ?>
@@ -208,12 +245,19 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?= esc(lang('Studio.platformClinicRole')) ?>
 </h3>
 <form class="studio-form" method="post" action="<?= base_url('controlplane/users/'.$accountId.'/memberships/'.$membershipId.'/update-role') ?>" data-account-confirm="<?= esc(lang('Studio.platformUpdateMembershipRole'),'attr') ?>">
+<input type="hidden" name="record_revision" value="<?= esc($membership['revision'] ?? '', 'attr') ?>">
 <?= csrf_field() ?>
 <div class="form-field">
+<input type="hidden" name="role_reviews" value="<?= esc(json_encode(array_intersect_key(
+    $roleReviews ?? [], array_column($available, null, 'id')
+), JSON_THROW_ON_ERROR), 'attr') ?>">
 <label for="membership-role-<?= $membershipId ?>">
 <?= esc(lang('Studio.platformClinicRole')) ?>
 </label>
-<select id="membership-role-<?= $membershipId ?>" name="role_id" required>
+<select id="membership-role-<?= $membershipId ?>" name="role_id" required
+        <?= count($available) > 8 ? 'data-studio-local-picker data-page-size="12"' : '' ?>
+        data-placeholder="<?= esc(lang('UserRole.selectRole'),'attr') ?>"
+        data-clear-label="<?= esc(lang('Studio.clear'),'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>">
 <?php if(!$currentRoleAvailable): ?>
 <option value="" selected disabled>
 <?= esc($membership['role_name']??lang('ActivityLog.notAvailable')) ?> · <?= esc(lang('Studio.platformRoleUnavailable')) ?>
@@ -226,6 +270,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php endforeach; ?>
 </select>
 </div>
+<p><?= esc(lang('Studio.platformAccountConfirmHelp')) ?></p>
 <button class="button primary" type="submit" <?= !$available?'disabled':'' ?>>
 <?= esc(lang('Studio.platformUpdateMembershipRole')) ?>
 </button>
@@ -238,7 +283,9 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <p>
 <?= esc($adminStateLabel($adminInfo)) ?>
 </p>
-<?php if($designated&&$healthy): ?>
+<?php if(!empty($adminInfo['account_missing'])): ?>
+<p class="platform-account-notice"><?= esc(lang('UI.clinicAdminIssueUserMissing')) ?></p>
+<?php elseif($designated&&$healthy): ?>
 <p class="platform-account-notice">
 <?= esc(lang('UI.primaryAdmin')) ?>
 </p>
@@ -252,6 +299,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <form class="studio-form" action="<?= base_url('controlplane/users/'.$accountId.'/admin/designate') ?>" method="dialog" data-fallback="<?= (int)$fallback ?>" data-account-confirm="<?= esc(lang($fallback?'UI.confirmDesignation':($replacement?'UI.clinicAdminConfirmReplace':'UI.clinicAdminConfirmAssign')),'attr') ?>">
 <?= csrf_field() ?>
 <input type="hidden" name="clinic_id" value="<?= $clinicId ?>">
+<input type="hidden" name="record_revision" value="<?= esc($adminReviews[$clinicId][$accountId] ?? '', 'attr') ?>">
 <input type="hidden" name="expected_admin_id" value="<?= $replacement?$currentAdmin:'' ?>">
 <?php if($replacement): ?>
 <div class="platform-account-notice">
@@ -269,17 +317,18 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php $previousActions = empty($adminInfo['membership'])
     ? ['keep_role' => 'clinicAdminKeepAbsent']
     : ['demote_to_staff'=>'clinicAdminDemotePrevious','keep_role'=>'clinicAdminKeepRolePrevious','deactivate_membership'=>'clinicAdminDeactivateMembershipPrevious'];
-foreach ($previousActions as $value=>$key): ?>
+if (!empty($adminInfo['roster_only']) && !empty($adminInfo['membership'])):
+    unset($previousActions['demote_to_staff']); ?>
+<p class="platform-account-notice"><?= esc(lang('UI.clinicAdminCode_roster_only_demotion')) ?></p>
+<?php endif; foreach ($previousActions as $value=>$key): ?>
 <label>
-<input type="radio" name="previous_admin_action" value="<?= $value ?>" <?= $value===array_key_first($previousActions)?'checked':'' ?>>
+<input type="radio" name="previous_admin_action" value="<?= $value ?>" required <?= count($previousActions) === 1 ? 'checked' : '' ?>>
 <span>
 <?= esc(lang('UI.'.$key)) ?>
 </span>
 </label>
 <?php endforeach; ?>
 </fieldset>
-<?php else: ?>
-<input type="hidden" name="previous_admin_action" value="demote_to_staff">
 <?php endif; ?>
 <div class="form-field">
 <label for="designate-reason-<?= $membershipId ?>">
@@ -301,7 +350,9 @@ foreach ($previousActions as $value=>$key): ?>
 <p>
 <?= esc(lang('Studio.platformRemoveMembershipHelp')) ?>
 </p>
-<form method="post" action="<?= base_url('controlplane/users/'.$accountId.'/memberships/'.$membershipId.'/remove') ?>" data-account-confirm="<?= esc(lang('Studio.platformRemoveMembership'),'attr') ?>">
+<form method="post" action="<?= base_url('controlplane/users/'.$accountId.'/memberships/'.$membershipId.'/remove') ?>" data-account-confirm="<?= esc(lang('Studio.platformRemoveMembership'),'attr') ?>"
+      data-account-effect="<?= esc(lang('Studio.platformRemoveMembershipHelp'), 'attr') ?>">
+<input type="hidden" name="record_revision" value="<?= esc($membership['revision'] ?? '', 'attr') ?>">
 <?= csrf_field() ?>
 <button class="button destructive" type="submit">
 <?= esc(lang('Studio.platformRemoveMembership')) ?>
@@ -323,15 +374,24 @@ foreach ($previousActions as $value=>$key): ?>
 <form class="studio-form platform-account-dialog-form" method="post" action="<?= base_url('controlplane/users/'.$accountId.'/memberships/add') ?>" data-account-confirm="<?= esc(lang('Studio.platformAddMembership'),'attr') ?>">
 <?= csrf_field() ?>
 <div class="form-field">
+<input type="hidden" name="record_revision" value="">
+<input type="hidden" name="role_reviews" value="<?= esc(json_encode(array_intersect_key(
+    $roleReviews ?? [], array_column($assignableRoles ?? [], null, 'id')
+), JSON_THROW_ON_ERROR), 'attr') ?>">
 <label for="addMembershipClinic">
 <?= esc(lang('Studio.platformClinic')) ?>
 </label>
-<select id="addMembershipClinic" name="clinic_id" required>
+<select id="addMembershipClinic" name="clinic_id" required
+        <?= count($assignableClinics ?? []) > 8 ? 'data-studio-local-picker data-page-size="20"' : '' ?>
+        data-placeholder="<?= esc(lang('Studio.platformClinicPicker'),'attr') ?>"
+        data-clear-label="<?= esc(lang('Studio.clear'),'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>">
 <option value="">
 <?= esc(lang('Studio.chooseOption')) ?>
 </option>
 <?php foreach(($assignableClinics??[]) as $clinic): ?>
-<option value="<?= (int)$clinic['id'] ?>">#<?= (int)$clinic['id'] ?> · <?= esc($clinic['name']) ?>
+<option value="<?= (int)$clinic['id'] ?>" data-revision="<?= esc($clinic['revision'] ?? '', 'attr') ?>"
+    <?= ($platformOutcome['reviewClinic'] ?? null) === (int) $clinic['id'] ? 'selected' : '' ?>>
+<?= esc($clinic['name']) ?> · &#x2066;#<?= (int)$clinic['id'] ?>&#x2069;<?= !empty($clinic['returning']) ? ' · '.esc(lang('UserRole.inactiveMembership')) : '' ?>
 </option>
 <?php endforeach; ?>
 </select>
@@ -340,17 +400,21 @@ foreach ($previousActions as $value=>$key): ?>
 <label for="addMembershipRole">
 <?= esc(lang('Studio.platformClinicRole')) ?>
 </label>
-<select id="addMembershipRole" name="role_id" disabled required>
+<select id="addMembershipRole" name="role_id" disabled required data-studio-local-picker data-page-size="12"
+        data-placeholder="<?= esc(lang('UserRole.selectRole'),'attr') ?>"
+        data-clear-label="<?= esc(lang('Studio.clear'),'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>">
 <option value="">
 <?= esc(lang('Studio.chooseOption')) ?>
 </option>
 </select>
 </div>
+<p><?= esc(lang('Studio.platformAccountConfirmHelp')) ?></p>
 <button class="button primary" type="submit">
 <?= esc(lang('Studio.platformAddMembership')) ?>
 </button>
 </form>
 </dialog>
+<?php if (!empty($accountReviews['password'])): ?>
 <dialog class="help-dialog" id="passwordResetModal" aria-labelledby="password-reset-title">
 <header>
 <h2 id="password-reset-title">
@@ -360,11 +424,11 @@ foreach ($previousActions as $value=>$key): ?>
 <?= $studioIcon('close') ?>
 </button>
 </header>
-<form class="studio-form platform-account-dialog-form" action="<?= base_url('controlplane/users/'.$accountId.'/reset-password') ?>" method="post" data-account-confirm="<?= esc(lang('Studio.platformResetPassword'),'attr') ?>">
+<form data-account-effect="<?= esc(lang('Studio.pcPasswordScope'), 'attr') ?>" class="studio-form platform-account-dialog-form" action="<?= base_url('controlplane/users/'.$accountId.'/reset-password') ?>" method="post" data-account-confirm="<?= esc(lang('Studio.platformResetPassword'),'attr') ?>">
 <?= csrf_field() ?>
-<p>
-<?= esc($userProfile['email']??'') ?>
-</p>
+<input type="hidden" name="account_review" value="<?= esc($accountReviews['password'] ?? '', 'attr') ?>">
+<p><bdi><?= esc($accountName) ?></bdi> · <bdi dir="ltr">#<?= $accountId ?></bdi> · <bdi dir="ltr"><?= esc($userProfile['email'] ?? '') ?></bdi></p>
+<p class="form-notice"><?= esc(lang('Studio.pcPasswordScope')) ?></p>
 <div class="form-field">
 <label for="account-new-password">
 <?= esc(lang('Studio.platformNewPassword')) ?>
@@ -376,6 +440,7 @@ foreach ($previousActions as $value=>$key): ?>
 </button>
 </form>
 </dialog>
+<?php endif ?>
 <dialog class="help-dialog" id="platform-account-confirm" aria-labelledby="account-confirm-title">
 <header>
 <h2 id="account-confirm-title">
@@ -385,9 +450,6 @@ foreach ($previousActions as $value=>$key): ?>
 </button>
 </header>
 <div class="platform-account-confirm-body">
-<p>
-<?= esc(lang('Studio.platformAccountConfirmHelp')) ?>
-</p>
 <dl>
 </dl>
 </div>
@@ -402,10 +464,11 @@ foreach ($previousActions as $value=>$key): ?>
 </dialog>
 <?php $reviewAccount=clinic_review_label($accountId,$accountName); include APPPATH.'Views/control_plane/admin_review.php'; ?>
 <script id="platform-account-config" type="application/json">
-<?= json_encode(['roles'=>array_map(static fn($roles)=>array_map(static fn($role)=>['id'=>(int)$role['id'],'name'=>$role['name']],$roles),$roleOptions),'choose'=>lang('Studio.chooseOption'),'account'=>$accountName,'labels'=>['account'=>lang('Studio.platformAccountIdentity'),'clinic_id'=>lang('Studio.platformClinic'),'role_id'=>lang('Studio.platformClinicRole'),'previous_admin_action'=>lang('Studio.platformPreviousAdminAction'),'reason'=>lang('UI.clinicAdminReason')]],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
+<?= json_encode(['roles'=>$assignableRoles ?? [],'hidden'=>lang('Studio.pcHiddenPassword'),'effect'=>lang('UI.adminReviewEffect'),'choose'=>lang('Studio.chooseOption'),'account'=>$accountName . ' · #' . $accountId . ' · ' . ($userProfile['email'] ?? ''),'labels'=>['account'=>lang('Studio.platformAccountIdentity'),'clinic_id'=>lang('Studio.platformClinic'),'role_id'=>lang('Studio.platformClinicRole'),'previous_admin_action'=>lang('Studio.platformPreviousAdminAction'),'reason'=>lang('UI.clinicAdminReason')]],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
 </script>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script>
 <script src="<?= base_url('assets/js/studio-platform-account.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-account.js')) ?>" defer>
 </script>
 <?= $this->endSection() ?>

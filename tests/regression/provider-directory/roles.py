@@ -65,6 +65,8 @@ def identities(client, role, rows, clinical, scope):
     assert scope and payout(client,scope+'x',denied=True) == {'success':False}
     allocations = payout(client,scope)
     assert len(allocations) == len({r['id'] for r in allocations}) == 100
+    assert all(re.fullmatch('[a-f0-9]{64}', r['allocation_reference']) for r in allocations)
+    assert len({r['allocation_reference'] for r in allocations}) == len(allocations)
     assert [r['id'] for r in allocations] == sorted((r['id'] for r in allocations),reverse=True)
     by_invoice = {r['transaction_id']:r for r in allocations}
     assert set(by_invoice) == {f'PERF0I{i}' for i in range(100)}

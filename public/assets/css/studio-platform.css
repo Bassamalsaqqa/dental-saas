@@ -1,3 +1,37 @@
-.platform-identity{display:grid;gap:6px;background:var(--color-info);color:var(--color-on-frame);border-radius:12px;padding:16px;margin-bottom:16px}.platform-identity strong{font-size:var(--studio-font-19,19px)}.platform-identity span{font-size:var(--studio-font-14,14px);color:var(--color-surface-strong)}.platform-navigation .nav-groups{overflow-y:auto;min-height:0}.platform-navigation .nav-link{min-height:46px}.platform-exit .button{white-space:nowrap;font-size:var(--studio-font-15,15px)}.platform-search-detail{display:block;font-size:var(--studio-font-14,14px);color:var(--color-ink-muted)}.platform-navigation .nav-person{overflow-wrap:anywhere}.platform-navigation .nav-person strong{white-space:normal}.platform-exit{margin:0}@media(max-width:1000px){.platform-exit .button{font-size:var(--studio-font-14,14px);padding:8px 10px}}@media(max-width:800px){.platform-exit{margin-inline-start:auto}.platform-exit .button{font-size:var(--studio-font-14,14px);min-height:44px;white-space:normal;max-width:140px}.toolbar-actions .search-trigger{margin-inline-end:0}.platform-navigation .nav-bottom{padding-top:12px}.platform-navigation .brand-row{margin-bottom:12px}.platform-navigation .nav-link{min-height:44px}.toolbar-actions{gap:6px}}
-
+/* The platform keeps its own identity and an explicit POST exit in the common header. */
+.platform-shell .toolbar { box-shadow:inset 0 4px var(--color-frame),0 1px var(--color-line) }
+.platform-shell .brand-symbol,.platform-identity { background:var(--color-frame); color:var(--color-on-frame) }
+.platform-identity { padding:4px 10px; border-radius:8px; font-size:var(--text-caption) }
+.platform-exit { margin:0; min-inline-size:0; inline-size:12rem; max-inline-size:100% }
+.platform-exit .button {
+    display:grid; grid-template-columns:minmax(0,1fr); gap:0;
+    padding:5px 10px; font-size:var(--studio-font-15,15px); white-space:normal
+}
+.platform-exit small {
+    display:flex; justify-content:center; align-items:baseline; gap:4px;
+    font-size:var(--text-caption); font-weight:600
+}
+.platform-exit bdi[dir=ltr] { flex:none; white-space:nowrap }
+.platform-exit-name { min-inline-size:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.platform-search-detail { display:block; font-size:var(--text-caption); color:var(--color-ink-muted) }
+@media (max-width:1200px) {
+    .platform-shell .brand-row { flex-direction:column; align-items:flex-start; gap:2px }
+    .platform-identity { padding:0; background:none; color:var(--color-frame); line-height:1.4 }
+}
+@media (max-width:480px) {
+    .platform-shell .brand>span:last-child { display:none }
+    .platform-shell .brand-row { align-items:center; flex:0 1 auto }
+    .platform-shell .toolbar-actions { flex:1 1 10rem; margin-inline-start:0 }
+    .platform-exit { flex:1 1 7.5rem }
+    .platform-exit .button { inline-size:100%; padding-inline:6px }
+}
 .platform-search-recent{width:100%;border:0;background:var(--color-surface-tonal);color:var(--color-frame);text-align:start;font:inherit;margin-top:8px;cursor:pointer}.platform-search-recent-title{font-size:var(--studio-font-16,16px);margin-top:20px;color:var(--color-ink-muted)}.command-result:focus-visible{outline:3px solid var(--color-focus);outline-offset:-3px}
+.platform-page-links {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-start: 16px;
+}
+.platform-page-links bdi { margin-inline-end: auto; font-variant-numeric: tabular-nums; }
+@media print { .platform-page-links { display: none; } }

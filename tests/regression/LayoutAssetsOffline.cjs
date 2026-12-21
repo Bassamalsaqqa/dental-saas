@@ -139,7 +139,7 @@ async function check(browser, layout, mode, locale, width) {
     await page.evaluate(value => {
         window.print = () => window.printed = true;
         window.rows = [{ patient_name: value, supplier_name: value }];
-        window.c = { mode: document.documentElement.lang === 'ar' ? 'payables' : 'index' };
+        window.c = { mode: document.documentElement.lang === 'ar' ? 'payables' : 'ledger', permissions: { export: true } };
     }, name);
     await page.evaluate(money.slice(start, end));
     await page.locator('[data-money-print]').press('Enter');

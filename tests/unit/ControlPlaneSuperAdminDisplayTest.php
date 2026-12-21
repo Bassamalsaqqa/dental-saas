@@ -26,6 +26,16 @@ final class ControlPlaneSuperAdminDisplayTest extends CIUnitTestCase
         session()->remove('global_mode');
         parent::tearDown();
     }
+    public function testPlatformProjectionPreservesDurationRules(): void
+    {
+        foreach ([
+            [[], 0.0], [['price'=>9.02], 9.02], [['price'=>'120.00','duration'=>'yearly'], 10.0],
+            [['price'=>-120,'duration'=>'yearly'], 0.0], [['price'=>700,'duration'=>'lifetime'], 0.0],
+        ] as [$values, $expected]) {
+            $this->assertSame($expected, \App\Models\PlanModel::monthlyProjection(['limits_json'=>json_encode($values)]));
+        }
+    }
+
     public function testDirectoryLabelUsesCanonicalPlatformAuthority(): void
     {
         $prefix='p2-display-'.bin2hex(random_bytes(5));

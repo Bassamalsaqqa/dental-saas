@@ -5,6 +5,13 @@ declare(strict_types=1);
 use App\Services\StudioThemeCatalog as Catalog;
 $root = dirname(__DIR__, 2);
 require $root.'/app/Services/StudioThemeCatalog.php';
+require $root.'/app/Libraries/StudioContext.php';
+function view(string $name): string {
+    check($name === 'components/studio_context', 'Unexpected view');
+    ob_start();
+    require dirname(__DIR__, 2).'/app/Views/components/studio_context.php';
+    return ob_get_clean();
+}
 function helper($name) {}
 function esc($value, $context = '') { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function config($name) { return (object)['CSPEnabled'=>false]; }
@@ -47,6 +54,7 @@ foreach (['en','ar'] as $locale) {
         $html = (new AppearanceFixture())->render($mode !== 'reader', $mode === 'platform');
         check(str_contains($html, esc($messages['invalidOverride'])), 'Invalid customization label');
         check(str_contains($html, 'History evidence'), 'History retained');
+        check(substr_count($html, 'name="rendered_context"') === (int) ($mode === 'editor'), 'Tenant editor marker');
         if ($mode === 'platform') {
             check(str_contains($html,'value="publish"') && str_contains($html,'value="revert"'), 'Platform controls retained');
         } else {

@@ -99,6 +99,38 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         self::assertFalse($this->permissions->hasPermission(1, 'users', 'edit'));
     }
 
+    public function testAdministratorChecksFreshAccountAndAssignmentTogether(): void
+    {
+        $db = $this->memoryDb;
+        $db->query('CREATE TABLE user_roles (user_id INTEGER, role_id INTEGER, is_active INTEGER, expires_at TEXT)');
+        $db->query('INSERT INTO user_roles VALUES (1,6,1,NULL),(2,6,1,NULL)');
+        $queries = [];
+        $listener = static function ($query) use (&$queries): void { $queries[] = (string) $query; };
+        \CodeIgniter\Events\Events::on('DBQuery', $listener);
+        try {
+            self::assertTrue($this->permissions->isSuperAdmin(1));
+            self::assertCount(1, $queries);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+        }
+        foreach ([
+            "UPDATE users SET active=0 WHERE id=1",
+            "UPDATE user_roles SET is_active=0 WHERE user_id=1",
+            "UPDATE user_roles SET expires_at='2001-01-01 00:00:00' WHERE user_id=1",
+            'DELETE FROM users WHERE id=1',
+            'UPDATE roles SET clinic_id=10 WHERE id=6',
+            'UPDATE roles SET is_active=0 WHERE id=6',
+            "UPDATE roles SET slug='admin' WHERE id=6",
+        ] as $change) {
+            $db->transBegin();
+            $db->query($change);
+            self::assertFalse($this->permissions->isSuperAdmin(1));
+            self::assertNotContains(1, $this->permissions->platformAdministratorIds([1,2]));
+            $db->transRollback();
+            self::assertTrue($this->permissions->isSuperAdmin(1));
+        }
+    }
+
     public function testValidationUsesOneFreshReadPerInvocation(): void
     {
         $queries = [];

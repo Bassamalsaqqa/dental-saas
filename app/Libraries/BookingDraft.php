@@ -14,7 +14,15 @@ final class BookingDraft
             || !has_permission('appointments', 'create')) {
             return null;
         }
-        return "appointment_doctor_{$clinic}_{$actor}_{$token}";
+        return 'appointment_doctor_' . StudioContext::marker() . '_' . $token;
+    }
+
+    /** Validate a previously issued link without extending its expiry. */
+    public static function pendingKey(mixed $token, int $actor, ?string $step = null): ?string
+    {
+        $key = self::key($token, $actor);
+        $saved = $key ? (session()->getTempdata($key)['step'] ?? null) : null;
+        return in_array($saved, ['doctor', 'return'], true) && ($step === null || $step === $saved) ? $key : null;
     }
 
     public static function issue(array $fields, int $actor): ?string

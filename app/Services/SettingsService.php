@@ -205,9 +205,9 @@ class SettingsService
         
         // Apply user's currency position preference
         if ($position === 'after') {
-            return $this->normalizeToLatinDigits($formattedAmount . ' ' . $symbol);
+            return self::normalizeToLatinDigits($formattedAmount . ' ' . $symbol);
         } else {
-            return $this->normalizeToLatinDigits($symbol . $formattedAmount);
+            return self::normalizeToLatinDigits($symbol . $formattedAmount);
         }
     }
 
@@ -234,7 +234,7 @@ class SettingsService
                 $date = new \DateTime($date);
             }
 
-            return $this->normalizeToLatinDigits($date->format($format));
+            return self::normalizeToLatinDigits($date->format($format));
         } catch (\Exception $e) {
             log_message('error', 'SETTINGS_DATE_FORMAT_FAILED');
             return $date; // Return original value if formatting fails
@@ -270,7 +270,7 @@ class SettingsService
                 $time = new \DateTime($time);
             }
 
-            return $this->normalizeToLatinDigits($time->format($formatToUse));
+            return self::normalizeToLatinDigits($time->format($formatToUse));
         } catch (\Exception $e) {
             log_message('error', 'SETTINGS_TIME_FORMAT_FAILED');
             return $time; // Return original value if formatting fails
@@ -290,7 +290,7 @@ class SettingsService
             $dateFormatted = $this->formatDate($datetime, $dateFormat);
             $timeFormatted = $this->formatTime($datetime, $timeFormat);
 
-            return $this->normalizeToLatinDigits($dateFormatted . ' ' . $timeFormatted);
+            return self::normalizeToLatinDigits($dateFormatted . ' ' . $timeFormatted);
         } catch (\Exception $e) {
             log_message('error', 'SETTINGS_DATETIME_FORMAT_FAILED');
             return $datetime; // Return original value if formatting fails
@@ -300,7 +300,7 @@ class SettingsService
     /**
      * Force Western numerals (0-9) even in Arabic UI.
      */
-    private function normalizeToLatinDigits(string $value): string
+    public static function normalizeToLatinDigits(string $value): string
     {
         return strtr($value, [
             '٠' => '0', '١' => '1', '٢' => '2', '٣' => '3', '٤' => '4',

@@ -22,7 +22,10 @@ function old($key, $default = null) {
     return $default;
 }
 function getAppointmentDuration() { return 30; }
-function has_permission($module, $action) { return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
+function has_permission($module, $action) {
+    if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
+    if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;
+    return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
 function session($key) { return null; }
 function site_url($path) { return base_url($path); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
@@ -99,6 +102,7 @@ if (in_array($scenario, ['hours', 'hours-clinic', 'hours-advanced'], true)) {
     exit(0);
 }
 require APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/AppointmentLabels.php';
 require APPPATH.'Libraries/AppointmentRoomLabel.php';
 if ($scenario === 'room-record') {
     $visit = ['id'=>9, 'first_name'=>'Synthetic', 'last_name'=>'Patient', 'appointment_time'=>'09:00', 'duration'=>30, 'appointment_type'=>'consultation', 'status'=>'scheduled', 'provider_user_id'=>11, 'chair_name'=>'Doctor snapshot', 'room_id'=>4, 'room_name_snapshot'=>'Recorded <room>'];
@@ -144,7 +148,7 @@ if ($scenario === 'edit') {
     $booking_context = ['enabled'=>false,'schema_ready'=>true,'providers'=>[],'chair_options'=>['Column A','Column B']];
     $slot_edit_context = str_repeat('d', 64);
     $is_reschedulable = true;
-} elseif ($scenario === 'create-dynamic') {
+} elseif (in_array($scenario, ['create-dynamic','create-only'], true)) {
     $requested_date = '2026-12-07';
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
 } elseif ($scenario === 'create-procedure') {

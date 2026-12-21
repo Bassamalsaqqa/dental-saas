@@ -6,13 +6,33 @@ namespace App\Models {
     class UserModel { public function find($id): ?array { return $id === 999 ? null : ['id'=>$id,'email'=>'synthetic@example.invalid']; } }
 }
 namespace {
+require __DIR__.'/../../app/Libraries/FormRetry.php';
+require __DIR__.'/../../app/Libraries/PlatformFormResult.php';
+require __DIR__.'/../../app/Services/PlatformAccountResult.php';
 require __DIR__.'/../../app/Models/IonAuthModel.php';
 require __DIR__.'/../../app/Controllers/ControlPlane/Users.php';
 $locale='en';$messages=[];
 foreach(['en','ar'] as $code)$messages[$code]=require __DIR__.'/../../app/Language/'.$code.'/IonAuth.php';
 function lang(string $key): string { global $locale,$messages;return $messages[$locale][substr($key,8)]??$key; }
-function session(): object { return new class { public function get(string$key){if($key!=='user_id')throw new \RuntimeException('Unexpected session lookup');return 5;} }; }
-function redirect(): object { return new class { public function back(): self{return$this;}public function with(string$key,string$value):array{return[$key=>$value];} }; }
+function session(): object {
+    static $session;
+    return $session ??= new class {
+        private array $temporary = [];
+        public function get($key) { return ['user_id'=>5, 'global_mode'=>true][$key] ?? null; }
+        public function getTempKeys() { return array_keys($this->temporary); }
+        public function setTempdata($key, $value, $ttl) { $this->temporary[$key] = $value; }
+        public function getTempdata($key) { return $this->temporary[$key] ?? null; }
+        public function removeTempdata($key) { unset($this->temporary[$key]); }
+    };
+}
+function base_url(string $path): string { return '/'.$path; }
+function redirect(): object { return new class { public function to(string $url): string { return $url; } }; }
+function denial(string $url, int $id): string {
+    $path = 'controlplane/users'.($id === 999 ? '' : '/'.$id);
+    ck(parse_url($url, PHP_URL_PATH) === '/'.$path, 'Denial returns to the intended account or missing-user directory');
+    parse_str(parse_url($url, PHP_URL_QUERY), $query);
+    return App\Services\PlatformAccountResult::take($path, $query['result'])['error'];
+}
 final class DeletionTrap extends \App\Models\IonAuthModel {
     public function __construct() { $this->db=new class {public function __call($name,$args){throw new \RuntimeException('Unexpected database operation '.$name);}}; }
     public function triggerEvents($events):void {throw new \RuntimeException('Deletion hooks must not run');}
@@ -32,8 +52,8 @@ foreach(['en','ar'] as $locale){
         foreach(['request'=>new class($ajax){public function __construct(private bool$ajax){}public function isAJAX():bool{return$this->ajax;}},'response'=>$response,'ionAuth'=>new AuthFixture($model),'auditService'=>new class {public function __call($name,$args){throw new \RuntimeException('Successful deletion audit must not run');}}]as$name=>$value)(new \ReflectionProperty($controller,$name))->setValue($controller,$value);
         $result=$controller->delete(42);
         if($ajax){ck($result===$response&&$response->status===409&&$response->data===['success'=>false,'message'=>$message],'Actual controller denies forged direct AJAX request with plain localized 409');}
-        else ck($result===['error'=>$message],'Actual controller browser path flashes plain localized reason');
-        foreach([1,5,999] as$id){$result=$controller->delete($id);ck($ajax ? $result->data['success']===false : isset($result['error']),'Primary-admin, self and missing account safeguards preserved');}
+        else ck(denial($result,42)===$message,'Actual controller browser path returns a scoped localized reason');
+        foreach([1,5,999] as$id){$result=$controller->delete($id);ck($ajax ? $result->data['success']===false : denial($result,$id)!=='','Primary-admin, self and missing account safeguards preserved');}
     }
 }
 $root = dirname(__DIR__, 2);
@@ -47,8 +67,10 @@ foreach ([$index, $detail, $directory, $script] as $source) {
     ck(!str_contains($source, '/delete') && !str_contains($source, 'deleteModal'), 'No permanent deletion action');
 }
 ck(str_contains($directory, 'IonAuth.delete_disabled_label'), 'Directory explains deletion is unavailable');
-ck(str_contains($script, 'action(L.toggleUser') && str_contains($script, '/toggle-status')
-    && str_contains($directory, 'Studio.platformToggleUserHelp'), 'Directory account status and guidance');
+ck(str_contains($script, 'Number(row.id) !== config.actorId') && str_contains($script, '/toggle-status')
+    && str_contains($script, 'expected_active') && str_contains($script, "body.set('account_review', row.account_review)")
+    && str_contains($directory, 'Studio.platformDisableHelp')
+    && str_contains($directory, 'Studio.platformEnableHelp'), 'Separate account status guidance, stale guard and self-protection');
 ck(str_contains($detail, '/toggle-status') && str_contains($detail, 'IonAuth.delete_disabled_label')
     && str_contains($detail, 'IonAuth.delete_history_protected'), 'Account status and history guidance');
 echo json_encode(['status'=>'PASS','checks'=>$n,'scope'=>'Actual IonAuthModel and ControlPlane controller with database/hooks/group/audit/identity traps; EN/AR messages; no database writes'],JSON_PRETTY_PRINT),PHP_EOL;

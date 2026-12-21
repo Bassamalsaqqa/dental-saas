@@ -22,7 +22,7 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 </a>
 </header>
 <?php $managementErrors=is_array(session('errors'))?session('errors'):[];$managementValidation=session('validation');if($managementValidation instanceof \CodeIgniter\Validation\Validation)$managementErrors=array_merge($managementErrors,$managementValidation->getErrors());if(session('error')||$managementErrors): ?>
-<section class="form-notice form-notice--error" role="alert">
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
 <h2>
 <?= esc(lang('Studio.checkFields')) ?>
 </h2>
@@ -45,10 +45,14 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 
 <form action="<?= base_url($userEditing?'users/'.(int)$edited_user->id.'/update':'users/store') ?>" method="POST" class="studio-form" <?= $userEditing?'':'data-user-create-form' ?>>
 <?= csrf_field() ?>
+<?= view('components/studio_context') ?>
+<?php if ($userEditing): ?>
+<input type="hidden" name="record_revision" value="<?= esc($edited_user->membership_revision ?? '', 'attr') ?>">
+<?php endif ?>
 <?php if(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['userEditing'=>$userEditing,'editedUser'=>$userEditing?$edited_user:null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($backUrl) ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>
@@ -68,7 +72,13 @@ $loginDisabled = !empty($is_globally_disabled) && empty($credentiallessDoctor);
 <?php if ($loginDisabled): ?>
 <p id="login-prerequisite"><?= esc(lang($membershipActive ? 'UserRole.globallyDisabled' : (!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.globallyDisabledWarning'))) ?></p>
 <?php endif; ?>
-<button type="button" class="button secondary" data-management-action data-url="<?= base_url('users/'.(int)$edited_user->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $membershipActive ? 0 : 1 ?>" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $loginDisabled && !$membershipActive ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>><?= esc(lang(!empty($rosterReturn) ? 'UserRole.returnDoctor' : 'UserRole.'.($membershipActive?'deactivate':'activate'))) ?></button>
+<?= view('users/partials/membership_action', [
+    'member' => $edited_user,
+    'change' => $membershipActive ? 'deactivate' : 'activate',
+    'blocked' => $loginDisabled && !$membershipActive,
+    'withPrerequisite' => $loginDisabled && !$membershipActive,
+    'returnToRoster' => !empty($rosterReturn),
+]) ?>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>

@@ -104,9 +104,13 @@
 <?php if ($blockedReturn): ?>
 <p id="login-prerequisite"><?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.globallyDisabledWarning')) ?></p>
 <?php endif; ?>
-<button class="button secondary" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id.'/toggle-status') ?>" data-method="POST" data-status="<?= $membershipActive ? 0 : 1 ?>" data-confirm="<?= esc(lang(!empty($rosterReturn) ? 'UserRole.rosterReturn' : 'UserRole.confirmToggleUserStatus'),'attr') ?>" <?= $blockedReturn ? (empty($rosterReturn) ? 'disabled ' : '').'aria-describedby="login-prerequisite"' : '' ?>>
-<?= esc(lang(!empty($rosterReturn) ? 'UserRole.returnDoctor' : 'UserRole.'.($membershipActive?'deactivate':'activate'))) ?>
-</button>
+<?= view('users/partials/membership_action', [
+    'member' => $viewedUser,
+    'change' => $membershipActive ? 'deactivate' : 'activate',
+    'blocked' => $blockedReturn,
+    'withPrerequisite' => $blockedReturn,
+    'returnToRoster' => !empty($rosterReturn),
+]) ?>
 <?php else: ?>
 <a class="button secondary" href="<?= esc(workflow_context_url('users/'.(int)$viewedUser->id.'/change-password')) ?>">
 <?= esc(lang('UserRole.changePassword')) ?>
@@ -119,9 +123,7 @@
 <?php endif; ?>
 <?php endif; ?>
 <?php if($canDeleteUsers && !$isSelf): ?>
-<button class="button destructive" type="button" data-management-action data-url="<?= base_url('users/'.(int)$viewedUser->id) ?>" data-method="DELETE" data-confirm="<?= esc(lang('UserRole.confirmRemoveClinicAccess'),'attr') ?>">
-<?= esc(lang('UserRole.removeClinicAccess')) ?>
-</button>
+<?= view('users/partials/membership_action', ['member' => $viewedUser, 'change' => 'remove']) ?>
 <?php endif; ?>
 </div>
 </section>
@@ -153,11 +155,13 @@
 <?php elseif (isset($payroll['available']) && !empty($schedule_provider)): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
         <?= csrf_field() ?>
+        <?= view('components/studio_context') ?>
         <button type="submit" name="create_employee" value="1" class="button primary"><?= esc(lang('DoctorScheduleSettings.createSalary')) ?></button>
     </form>
     <?php if ($payroll['available']): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
         <?= csrf_field() ?>
+        <?= view('components/studio_context') ?>
         <div class="form-field">
             <label for="employee_id"><?= esc(lang('DoctorScheduleSettings.salaryRecord')) ?></label>
             <select id="employee_id" name="employee_id" class="select2" required>
@@ -216,7 +220,7 @@
 <?= esc(lang('Studio.recentProviderAllocations')) ?>
 </h3>
 <div class="platform-table-scroll">
-<table class="studio-grid platform-table staff-allocation-grid" data-grid-widths="20,22,13,18,12,15">
+<table data-stack-records class="studio-grid platform-table staff-allocation-grid" data-grid-widths="20,22,13,18,12,15">
 <thead>
 <tr>
 <?php foreach(['transactionId','patient','date','paidBalance','lastPaymentDate','status'] as $key): ?>
@@ -227,11 +231,20 @@
 </tr>
 </thead>
 <tbody>
-<?php foreach($providerRows as $row):$rowStatus=strtolower((string)($row['status']??'unknown'));$canSettle=$canEditFinance&&!in_array($rowStatus,['paid','void'],true);$financeUrl=workflow_context_url('finance/'.(int)($row['finance_id']??0),'users/'.(int)$viewedUser->id); ?>
+<?php foreach ($providerRows as $row):
+    $rowStatus = strtolower((string) ($row['status'] ?? 'unknown'));
+    $balance = \App\Services\ProviderCurrencySummary::outstanding($row);
+    $canSettle = $canEditFinance && !in_array($rowStatus, ['paid','void'], true) && $balance > 0;
+    $allocationId = (int) $row['id'];
+    $allocationLabel = lang('Studio.reviewAllocation').' '.$allocationId;
+    $currency = $row['currency'] ?? null;
+    $financeUrl = workflow_context_url('finance/'.(int) ($row['finance_id'] ?? 0), 'users/'.(int) $viewedUser->id)
+        .'#provider-allocation-'.$allocationId;
+?>
 <tr data-platform-row>
 <td data-label="<?= esc(lang('Finance.transactionId'),'attr') ?>">
 <a class="platform-primary" href="<?= esc($financeUrl,'attr') ?>">
-<?= esc($row['transaction_id']??'-') ?>
+<bdi><?= esc($row['transaction_id'] ?? '—') ?></bdi> · <?= esc($allocationLabel) ?>
 </a>
 <?php if((int)($row['clinical_line_count']??0)>0): ?>
 <small>
@@ -262,7 +275,7 @@
 </small>
 <small>
 <?= esc(lang('Finance.balance')) ?> <b dir="ltr">
-<?= esc($nativeMoney($row['provider_balance_due']??0,$row['currency']??null)) ?>
+<?= esc($nativeMoney($balance, $currency)) ?>
 </b>
 </small>
 </td>
@@ -274,12 +287,29 @@
 <?= esc(lang('Finance.'.$rowStatus)) ?>
 </span>
 <div class="workspace-action-menu"><?= view('components/studio_row_menu_trigger',['rowMenuLabel'=>lang('Studio.actions').': '.($row['transaction_id']??('#'.$row['id'])),'rowMenuId'=>'allocation-actions-'.(int)$row['id']]) ?><nav id="<?= esc('allocation-actions-'.(int)$row['id'],'attr') ?>" popover="auto" data-studio-menu-panel>
-<?php if($canSettle): ?>
-<button class="button secondary" type="button" data-staff-payout data-id="<?= (int)$row['id'] ?>" data-max="<?= esc(number_format((float)($row['provider_balance_due']??0),2,'.',''),'attr') ?>" data-currency="<?= esc(\App\Services\ProviderCurrencySummary::currency($row['currency']??null),'attr') ?>" data-finance-url="<?= esc($financeUrl,'attr') ?>" data-payout-context="<?= esc(json_encode(['transaction'=>$row['transaction_id']??'','patient'=>$row['patient_name']??lang('Finance.notAvailable'),'share'=>$nativeMoney($row['provider_share_amount']??0,$row['currency']??null),'paid'=>$nativeMoney($row['provider_paid_amount']??0,$row['currency']??null),'due'=>$nativeMoney($row['provider_balance_due']??0,$row['currency']??null)],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE),'attr') ?>">
-<?= esc(lang('Finance.recordPaymentFromLedger')) ?>
+<?php if ($canSettle):
+    $reference = \App\Services\FinanceSettlementRequestService::allocationReference($row);
+    $payoutContext = [
+        'transaction'=>($row['transaction_id'] ?? '').' · '.$allocationLabel,
+        'patient'=>$row['patient_name'] ?? lang('Finance.notAvailable'),
+        'share'=>$nativeMoney($row['provider_share_amount'] ?? 0, $currency),
+        'paid'=>$nativeMoney($row['provider_paid_amount'] ?? 0, $currency),
+        'due'=>$nativeMoney($balance, $currency),
+    ];
+?>
+<button class="button secondary" type="button" data-staff-payout data-id="<?= $allocationId ?>"
+        data-max="<?= esc(number_format($balance, 2, '.', ''), 'attr') ?>"
+        data-currency="<?= esc(\App\Services\ProviderCurrencySummary::currency($currency), 'attr') ?>"
+        data-finance-url="<?= esc($financeUrl, 'attr') ?>" data-allocation-reference="<?= $reference ?>"
+        data-payout-context="<?= esc(json_encode($payoutContext, JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE), 'attr') ?>">
+    <?= esc(lang('Finance.recordPaymentFromLedger')) ?>
 </button>
-<button class="button secondary" type="button" data-management-action data-method="POST" data-encoding="form" data-payment-method="cash" data-url="<?= base_url('finance/payouts/'.(int)$row['id'].'/mark-paid') ?>" data-confirm="<?= esc(lang('Finance.confirmMarkProviderPayoutFullyPaid'),'attr') ?>">
-<?= esc(lang('Finance.markFullyPaid')) ?>
+<button class="button secondary" type="button" data-management-action data-method="POST" data-encoding="form"
+        data-payment-method="cash" data-url="<?= base_url('finance/payouts/'.$allocationId.'/mark-paid') ?>"
+        data-finance-url="<?= esc($financeUrl, 'attr') ?>" data-allocation-reference="<?= $reference ?>"
+        data-member-name="<?= esc($name, 'attr') ?>" data-member-identifier="<?= esc($allocationLabel, 'attr') ?>"
+        data-confirm="<?= esc(lang('Finance.confirmMarkProviderPayoutFullyPaid'), 'attr') ?>">
+    <?= esc(lang('Finance.recordRemainingCash')) ?>
 </button>
 <?php endif; ?>
 </nav></div>
@@ -302,11 +332,16 @@
 </h2>
 </header>
 <div class="staff-payment-history">
-<?php foreach($paymentRows as $payment): ?>
-<a href="<?= esc(workflow_context_url('finance/'.(int)($payment['finance_id']??0),'users/'.(int)$viewedUser->id),'attr') ?>">
+<?php foreach ($paymentRows as $payment):
+    $paymentAllocation = (int) ($payment['provider_payout_id'] ?? 0);
+    $paymentUrl = workflow_context_url('finance/'.(int) $payment['finance_id'], 'users/'.(int) $viewedUser->id);
+    if ($paymentAllocation > 0) $paymentUrl .= '#provider-allocation-'.$paymentAllocation;
+?>
+<a href="<?= esc($paymentUrl, 'attr') ?>">
 <span>
 <strong>
-<?= esc($payment['transaction_id']??'-') ?>
+<bdi><?= esc($payment['transaction_id'] ?? '—') ?></bdi>
+<?php if ($paymentAllocation > 0): ?> · <?= esc(lang('Studio.reviewAllocation')) ?> <?= $paymentAllocation ?><?php endif; ?>
 </strong>
 <small>
 <?= esc($payment['patient_name']??'') ?>
@@ -341,11 +376,13 @@
 </button>
 </header>
 <form class="staff-dialog-form" data-staff-role action="<?= base_url('users/'.(int)$viewedUser->id.'/inline-update-role') ?>" method="post">
+<input type="hidden" name="record_revision" value="<?= esc($viewedUser->membership_revision ?? '', 'attr') ?>">
 <?= csrf_field() ?>
 <div class="form-field">
 <label for="inlineRoleSelect">
 <?= esc(lang('UserRole.roleRequired')) ?>
 </label>
+<input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
 <select id="inlineRoleSelect" name="role_id" required>
 <option value="">
 <?= esc(lang('UserRole.selectRole')) ?>
@@ -357,8 +394,8 @@
 <?php endforeach; ?>
 </select>
 </div>
-<p class="field-error" role="alert" data-staff-error hidden>
-</p>
+<p class="field-error" role="alert" data-staff-error tabindex="-1" hidden></p>
+<button class="button secondary" type="button" data-staff-review hidden><?= esc(lang('Studio.recordReviewNow')) ?></button>
 <button class="button primary" type="submit">
 <?= esc(lang('UI.settingsSave')) ?>
 </button>

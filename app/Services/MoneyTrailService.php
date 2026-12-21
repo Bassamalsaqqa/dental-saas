@@ -144,6 +144,7 @@ class MoneyTrailService
     {
         $builder = $this->db->table('finances f')
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
+            ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
             ->join('examinations e', 'e.id = f.examination_id AND e.clinic_id = f.clinic_id', 'left')
             ->where('f.clinic_id', $clinicId);
@@ -168,6 +169,7 @@ class MoneyTrailService
 
         return $this->db->table('finances f')
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
+            ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
             ->join('examinations e', 'e.id = f.examination_id AND e.clinic_id = f.clinic_id', 'left')
             ->where('f.clinic_id', $clinicId)
@@ -235,6 +237,7 @@ class MoneyTrailService
                 ->join('users u', 'u.id = fp.created_by', 'left');
         }
         return $payments->select('fp.*, f.transaction_id, f.transaction_type')
+            ->select((new FinanceBookedCurrency($this->db))->receipt($clinicId, 'fp') . ' AS booked_unit', false)
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
             ->whereIn('fp.finance_id', $financeIds)

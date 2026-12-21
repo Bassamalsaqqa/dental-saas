@@ -34,14 +34,15 @@ namespace {
     const APPPATH = __DIR__ . '/../../app/';
     require APPPATH . 'Controllers/ActivityLog.php';
     $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
+    require APPPATH . 'Libraries/ActivityPresentation.php';
     $labels = [];
-    foreach (['ActivityLog', 'Studio'] as $file) {
+    foreach (['ActivityLog', 'Studio', 'UI'] as $file) {
         $labels[$file] = require APPPATH . "Language/$locale/$file.php";
     }
     function lang($key): string
     {
         [$file, $name] = explode('.', $key);
-        return $GLOBALS['labels'][$file][$name];
+        return $GLOBALS['labels'][$file][$name] ?? $key;
     }
     function base_url($path = ''): string { return 'https://fixture.invalid/' . $path; }
     function esc($text): string { return htmlspecialchars($text); }
@@ -65,6 +66,7 @@ namespace {
         private array $conditions = [];
         private array $likes = [];
         private bool $group = false;
+        private array $order = [];
         public function select($fields): self { return $this; }
         public function join($table, $on, $type): self
         {
@@ -78,7 +80,7 @@ namespace {
         }
         public function orderBy($key, $direction): self
         {
-            check([$key, $direction] === ['activity_logs.created_at', 'DESC'], 'order');
+            $this->order[] = [$key, $direction];
             return $this;
         }
         public function groupStart(): self { $this->group = true; return $this; }
@@ -93,6 +95,7 @@ namespace {
         public function get(): self { return $this; }
         public function getResultArray(): array
         {
+            check($this->order === [['activity_logs.created_at', 'DESC'], ['activity_logs.id', 'DESC']], 'stable audit order');
             check(!$this->group && ($this->conditions['activity_logs.clinic_id'] ?? null) === 17, 'session clinic');
             $base = [
                 'clinic_id'=>17, 'user_id'=>9, 'first_name'=>'Test', 'last_name'=>'تجربة',

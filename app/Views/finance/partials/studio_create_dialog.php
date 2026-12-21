@@ -1,5 +1,6 @@
 <?php include APPPATH.'Views/layouts/partials/view_permissions.php'; include APPPATH.'Views/layouts/partials/studio_icons.php'; if($v4Can('finance','create')):
-$financeReopen=(string)old('source_modal');$financeModes=['studio_finance_transaction'=>'transaction','studio_finance_transaction_reselect'=>'transaction','studio_finance_expense'=>'expense'];
+$financeReopen = $financeRetry['draft']['source_modal'] ?? '';
+$financeModes=['studio_finance_transaction'=>'transaction','studio_finance_transaction_reselect'=>'transaction','studio_finance_expense'=>'expense'];
 $canEdit = $v4Can('finance', 'edit');
 $composeData = array_merge($this->getData(), [
     'studioEditing' => false,
@@ -11,7 +12,7 @@ $composeData = array_merge($this->getData(), [
 ]);
 // Only the full expense page receives the employee directory and request key.
 // Keep any salary draft that was already submitted before this change.
-$salaryRetry = $financeReopen === 'studio_finance_expense' && old('expense_category') === 'salaries';
+$salaryRetry = $financeReopen === 'studio_finance_expense' && ($financeRetry['draft']['expense_category'] ?? '') === 'salaries';
 if (!$salaryRetry && empty($composeData['employee_request_key']) && isset($composeData['expense_category_options']['salaries'])) {
     unset($composeData['expense_category_options']['salaries']);
     $composeData['salaryFullPage'] = workflow_context_url('finance/expenses/create?category=salaries', 'finance');
@@ -22,8 +23,12 @@ if (!$salaryRetry && empty($composeData['employee_request_key']) && isset($compo
 <div class="studio-create-dialog-body" data-native-body></div>
 <section class="studio-create-discard" data-native-discard hidden><h3><?= esc(lang('Studio.discardTitle')) ?></h3><p><?= esc(lang('Studio.discardHelp')) ?></p><div><button type="button" class="button secondary" data-native-keep><?= esc(lang('Studio.keepEditing')) ?></button><button type="button" class="button destructive" data-native-confirm-discard><?= esc(lang('Studio.discardChanges')) ?></button></div></section>
 <footer><a class="button secondary" data-native-fullpage href="<?= base_url('finance/create?return_to=finance') ?>"><?= esc(lang('UI.openFullPage')) ?></a><div><button class="button secondary" type="button" data-native-close><?= esc(lang('Studio.cancel')) ?></button><button class="button primary" type="submit" form="finance-create-form" data-native-submit><?= esc(lang('Finance.createTransaction')) ?></button></div></footer>
-<template data-native-template="transaction"><?= view('finance/partials/studio_transaction_form',array_merge($composeData,['studioExpense'=>false])) ?></template>
-<template data-native-template="expense"><?= view('finance/partials/studio_transaction_form',array_merge($composeData,['studioExpense'=>true])) ?></template>
+<template data-native-template="transaction"><?= view('finance/partials/studio_transaction_form',array_merge($composeData, [
+    'studioExpense' => false, 'financeRetry' => ($financeModes[$financeReopen] ?? '') === 'transaction' ? $financeRetry : null,
+])) ?></template>
+<template data-native-template="expense"><?= view('finance/partials/studio_transaction_form',array_merge($composeData, [
+    'studioExpense' => true, 'financeRetry' => $financeReopen === 'studio_finance_expense' ? $financeRetry : null,
+])) ?></template>
 </dialog>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-finance-entry.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-entry.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-provider-allocations.js') ?>?v=<?= esc(asset_version('assets/js/studio-provider-allocations.js')) ?>" defer></script><script src="<?= base_url('assets/js/studio-native-create.js') ?>?v=<?= esc(asset_version('assets/js/studio-native-create.js')) ?>" defer></script>
 <?php endif ?>

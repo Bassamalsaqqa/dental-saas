@@ -7,6 +7,26 @@ use App\Libraries\ApiRuntimeContext;
 
 class FinanceModel extends TenantAwareModel
 {
+    public function linkedHistoryIds(
+        int $clinicId,
+        int $financeId,
+        FinancePaymentModel|ClinicalChargeLineModel|FinanceLiquidityTransferModel|FileAttachmentModel $model,
+        bool $lock
+    ): array {
+        $column = match (true) {
+            $model instanceof FinanceLiquidityTransferModel => 'related_finance_id',
+            $model instanceof FileAttachmentModel => 'entity_id',
+            default => 'finance_id',
+        };
+        $query = $model->forClinic($clinicId)->builder()->select('id')->where($column, $financeId)->orderBy('id');
+        if ($model instanceof FileAttachmentModel) {
+            // Retained attachments also count toward the reviewed history.
+            $query->where('entity_type', 'finance');
+        }
+        return ($lock ? $this->db->query($query->getCompiledSelect() . ' FOR UPDATE') : $query->get())
+            ->getResultArray();
+    }
+
     public function stockReceiptBills(int $clinicId, int $receiptId, bool $lock = false): array
     {
         $query = $this->db->table('finances')->select('id, transaction_id')

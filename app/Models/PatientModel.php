@@ -8,6 +8,13 @@ class PatientModel extends TenantAwareModel
 {
     public const KIOSK_MATCH_LIMIT = 20;
 
+    public function lockLivePatient(int $clinicId, int $patientId): ?array
+    {
+        $query = $this->forClinic($clinicId)->builder()->where('id', $patientId)
+            ->where('deleted_at', null)->getCompiledSelect();
+        return $this->db->query($query . ' FOR UPDATE')->getRowArray();
+    }
+
     /** Fetch one extra match so a large collision set is never silently truncated. */
     public function kioskPhoneMatches(int $clinicId, string $digits, int $after = 0): array
     {
@@ -17,10 +24,27 @@ class PatientModel extends TenantAwareModel
 
         return $this->select('id, first_name, last_name, phone')
             ->where('clinic_id', $clinicId)
+            ->where('deleted_at', null)
             ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
             ->where('id >', $after)
             ->orderBy('id', 'ASC')
             ->findAll(self::KIOSK_MATCH_LIMIT + 1);
+    }
+
+    /** Only on shared numbers with multiple pages. Never grant a choice based on a partial list. */
+    public function kioskOtherLabels(int $clinicId, string $digits, array $page): array
+    {
+        if ($clinicId <= 0 || !preg_match('/^[0-9]+$/D', $digits) || !$page || count($page) > self::KIOSK_MATCH_LIMIT) {
+            throw new \DomainException('Clinic, normalized phone and current page required.');
+        }
+        // The masking comparison also removes marks and internal whitespace. A SQL
+        // first-name filter or collation-based DISTINCT can omit an ambiguous choice.
+        return $this->select('first_name, last_name')
+            ->where('clinic_id', $clinicId)
+            ->where('deleted_at', null)
+            ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
+            ->whereNotIn('id', array_column($page, 'id'))
+            ->findAll();
     }
 
     /** Explicit clinic lookup; equality follows the database email collation. */
@@ -145,22 +169,19 @@ class PatientModel extends TenantAwareModel
     public function getPatientStatsByClinic($clinicId)
     {
         try {
-            $base = $this->db->table($this->table)
-                ->where('clinic_id', $clinicId);
+            $currentMonth = $this->db->escape(date('Y-m'));
+            $result = $this->db->table($this->table)
+                ->where('clinic_id', $clinicId)
+                ->select("COUNT(*) AS total_patients,
+                    COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_patients,
+                    COUNT(CASE WHEN DATE_FORMAT(created_at, '%Y-%m') = {$currentMonth} THEN 1 END) AS new_patients", false)
+                ->get();
+            $row = $result ? $result->getRowArray() : null;
+            $newPatients = (int) ($row['new_patients'] ?? 0);
 
-            // Get total patients
-            $totalPatients = (clone $base)->countAllResults();
-
-            // Get active patients
-            $activePatients = (clone $base)->where('status', 'active')->countAllResults();
-
-            // Get new patients this month
-            $currentMonth = date('Y-m');
-            $newPatients = (clone $base)->where('DATE_FORMAT(created_at, "%Y-%m")', $currentMonth)->countAllResults();
-            
             return [
-                'total_patients' => $totalPatients,
-                'active_patients' => $activePatients,
+                'total_patients' => (int) ($row['total_patients'] ?? 0),
+                'active_patients' => (int) ($row['active_patients'] ?? 0),
                 'new_patients' => $newPatients,
                 'monthly_patients' => $newPatients
             ];

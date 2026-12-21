@@ -1,47 +1,391 @@
-/* Two existing platform directory contracts; all access/subscription changes stay server-owned. */
-(()=>{'use strict';const source=document.getElementById('platform-directory-config');if(!source)return;const c=JSON.parse(source.textContent),L=c.labels,clinic=c.mode==='clinics',root=document.getElementById('platform-directory'),form=document.getElementById('platform-directory-filters'),table=document.getElementById('platform-directory-table'),tbody=table.tBodies[0],order=document.getElementById('platform-directory-order'),length=document.getElementById('platform-directory-length'),drawer=document.getElementById('platform-directory-review'),confirm=document.getElementById('platform-directory-confirm'),proceed=confirm.querySelector('[data-directory-proceed]'),typed=document.getElementById('platform-terminate-name'),feedback=root.querySelector('[data-directory-feedback]'),retry=root.querySelector('[data-directory-retry]');let rows=[],total=0,page=0,version=0,opener,confirmOpener,pending,working=false;const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined&&text!==null)e.textContent=String(text);if(cls)e.className=cls;return e;};const field=(key)=>document.querySelector('meta[name='+key+']')?.content||'';function updateToken(data){if(typeof data.csrf_token!=='string')return;document.querySelector('meta[name=csrf-token]').content=data.csrf_token;document.querySelectorAll('input[type=hidden]').forEach(e=>{if(e.name===field('csrf-name'))e.value=data.csrf_token;});}async function request(url,body){body.set(field('csrf-name'),field('csrf-token'));const response=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest',[field('csrf-header')]:field('csrf-token')},body});let data;try{data=await response.json();}catch{throw Error(L.failed);}updateToken(data);if(!response.ok||data.error)throw Error(data.message||L.failed);return data;}
-function td(...children){const e=el('td');e.append(...children);return e;}function badge(status){return el('span',c.statuses[status]||status,'platform-directory-status platform-directory-status--'+(['active','inactive','suspended'].includes(status)?status:'unknown'));}function identity(row){const a=el('a',row.name||row.email||'#'+row.id,'platform-directory-identity');a.href=c.url+'/'+Number(row.id);a.addEventListener('click',e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||String(getSelection()).length)return;e.preventDefault();review(row,a);});return a;}function render(){tbody.replaceChildren();rows.forEach(row=>{const tr=el('tr'),a=identity(row);tr.append(td(a,el('small','#'+row.id+(clinic?' · '+(row.slug||''):' · '+(row.email||'')))));if(clinic){tr.append(td(badge(row.status)),td(el('strong',row.plan_name||'—')),td(el('strong',row.admin_name||'—'),el('small',row.admin_email||''),el('small',row.admin_state_label||'')),td(el('strong','$'+Number(row.mrr||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}))));}else tr.append(td(el('span',row.role||'—')),td(el('strong',String(row.clinic_count??0)),el('small',Array.isArray(row.clinic_names)?row.clinic_names.join(' · '):'')),td(badge(row.status)),td(el('span',row.created_on||'—')));const button=el('button',L.review,'button secondary');button.type='button';button.addEventListener('click',()=>review(row,button));tr.append(td(button));tr.addEventListener('click',e=>{if(e.defaultPrevented||e.button!==0||e.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;if(e.ctrlKey||e.metaKey)window.open(a.href,'_blank','noopener');else review(row,a);});tbody.append(tr);});if(!rows.length){const tr=el('tr'),cell=el('td',L.empty);cell.colSpan=6;tr.append(cell);tbody.append(tr);}root.querySelector('[data-directory-range]').textContent=L.showing+' '+(total?page*Number(length.value)+1:0)+'–'+Math.min((page+1)*Number(length.value),total)+' '+L.of+' '+total;root.querySelector('[data-directory-page]').textContent=String(page+1);root.querySelector('[data-directory-prev]').disabled=page===0;root.querySelector('[data-directory-next]').disabled=(page+1)*Number(length.value)>=total;}
-async function load(){const current=++version,[column,direction]=order.value.split(':'),body=new URLSearchParams(new FormData(form));body.set('draw',String(current));body.set('start',String(page*Number(length.value)));body.set('length',length.value);body.set('order[0][column]',column);body.set('order[0][dir]',direction);c.columns.forEach((value,index)=>body.set('columns['+index+'][data]',value));feedback.hidden=false;feedback.textContent=L.loading;retry.hidden=true;table.setAttribute('aria-busy','true');try{const data=await request(c.url,body);if(current!==version)return;if(!Array.isArray(data.data))throw Error(L.failed);rows=data.data;total=Number(data.recordsFiltered)||0;if(page>0&&page*Number(length.value)>=total){page=Math.max(0,Math.ceil(total/Number(length.value))-1);load();return;}render();feedback.hidden=true;}catch(e){if(current!==version)return;feedback.textContent=e.message||L.failed;retry.hidden=false;}finally{if(current===version)table.removeAttribute('aria-busy');}}
-function fact(list,label,value){if(value===undefined||value===null||value==='')return;const group=el('div'),dt=el('dt',label),dd=el('dd',value);group.append(dt,dd);list.append(group);}function action(title,callback,kind='secondary'){const b=el('button',title,'button '+kind);b.type='button';b.addEventListener('click',e=>callback(e.currentTarget));return b;}
-const entryUnavailable = document.currentScript?.dataset.entryUnavailable;
-function review(row, trigger) {
-    opener = trigger;
-    drawer.querySelector('h2').textContent = row.name || row.email || '#' + row.id;
-    drawer.querySelector('[data-directory-reference]').textContent = '#' + row.id;
-    const list = drawer.querySelector('dl');
-    list.replaceChildren();
-    fact(list, L.status, c.statuses[row.status] || row.status);
-    if (clinic) {
-        fact(list, L.plan, row.plan_name);
-        fact(list, L.mrr, '$' + Number(row.mrr || 0).toFixed(2));
-        fact(list, L.admin, row.admin_name);
-        fact(list, L.email, row.admin_email);
-        fact(list, L.adminState, row.admin_state_label);
-        fact(list, L.adminSource, row.admin_source_label);
-    } else {
-        fact(list, L.email, row.email);
-        fact(list, L.role, row.role);
-        fact(list, L.clinics, Array.isArray(row.clinic_names) ? row.clinic_names.join('\n') : '');
-        fact(list, L.created, row.created_on);
+/* Server-owned permissions and status, with one client for both platform directories. */
+(() => {
+    'use strict';
+    const byId = name => document.getElementById('platform-directory' + (name ? '-' + name : ''));
+    if (!byId('config')) return;
+    const config = JSON.parse(byId('config').textContent);
+    const L = config.labels;
+    const clinics = config.mode === 'clinics';
+    const unavailable = document.currentScript?.dataset.entryUnavailable;
+    const root = byId();
+    const part = name => root.querySelector('[data-directory-' + name + ']');
+    const form = byId('filters');
+    const table = byId('table');
+    const tbody = table.tBodies[0];
+    const order = byId('order');
+    const size = byId('length');
+    const feedback = part('feedback');
+    const drawer = byId('review');
+    const confirm = byId('confirm');
+    const proceed = confirm.querySelector('[data-directory-proceed]');
+    const typed = document.getElementById('platform-terminate-name');
+    const error = confirm.querySelector('[data-directory-confirm-error]');
+    const language = document.querySelector('.language-switch');
+    let rows = [], total = 0, page = 0, version = 0, filters, currentRequest;
+    let opener, confirmOpener, pending, working = false, uncertain = false;
+
+    const meta = key => document.querySelector('meta[name=csrf-' + key + ']')?.content || '';
+    const recordURL = row => config.url + '/' + Number(row.id);
+    const name = row => row.name || row.email || '#' + row.id;
+    const plan = row => row.has_plan === false ? L.noPlan : row.plan_name;
+    const role = row => L[row.role] || row.role;
+    const statusLabel = row => !clinics && row.has_login === false ? L.noLogin : config.statuses[row.status] || row.status;
+    const memberships = row => Array.isArray(row.clinic_names) ? row.clinic_names : [];
+    const canEnter = row => clinics && row.status === 'active' && row.can_impersonate === true;
+    const adminState = row => row.admin_state_label === 'User Missing' ? L.missing : L[row.admin_state] || row.admin_state_label;
+    const monthly = new Intl.NumberFormat('en-US', {style:'currency', currency:'USD'});
+
+    function element(tag, text, style) {
+        const node = document.createElement(tag);
+        if (text != null) node.textContent = String(text);
+        if (style) node.className = style;
+        return node;
     }
-    const actions = drawer.querySelector('nav');
-    actions.replaceChildren();
-    const link = el('a', L.open, 'button primary');
-    link.href = c.url + '/' + Number(row.id);
-    actions.append(link);
-    if (clinic) {
-        const kind = row.status === 'active' ? 'suspend' : 'reactivate';
-        actions.append(action(L[kind], button => ask(row, kind, button)));
-        if (row.status === 'active' && row.can_impersonate === true) {
-            actions.append(action(L.impersonate, button => ask(row, 'impersonate', button)));
+
+    function line(tag, text, dir = 'auto') {
+        const node = element(tag, text);
+        node.dir = dir;
+        return node;
+    }
+
+    function cell(...children) {
+        const td = element('td');
+        td.append(...children);
+        return td;
+    }
+
+    function action(title, callback, kind = 'secondary') {
+        const button = element('button', title, 'button ' + kind);
+        button.type = 'button';
+        button.addEventListener('click', event => callback(event.currentTarget));
+        return button;
+    }
+
+    function renderRow(row) {
+        const tr = element('tr');
+        const identity = line('a', name(row));
+        identity.href = recordURL(row);
+        identity.className = 'platform-directory-identity';
+        const detail = clinics ? row.slug : row.email;
+        tr.append(cell(identity, line('small', '#' + row.id + (detail ? ' · ' + detail : ''), 'ltr')));
+        const status = cell(element('span', statusLabel(row),
+            'platform-directory-status platform-directory-status--' + row.status));
+        if (clinics) {
+            const administrator = cell();
+            if (row.admin_state !== 'unassigned') {
+                administrator.append(line('strong', row.admin_name), line('small', row.admin_email, 'ltr'));
+            }
+            if (row.admin_is_fallback) administrator.append(element('small', L.fallback));
+            administrator.append(element('small', adminState(row)));
+            tr.append(status, cell(line('span', plan(row))), administrator,
+                cell(line('span', monthly.format(row.mrr), 'ltr')));
         } else {
-            fact(list, L.impersonate, entryUnavailable);
+            tr.append(cell(element('span', role(row))),
+                cell(element('strong', row.clinic_count), line('small', memberships(row).join(' · '))),
+                status, cell(line('span', row.created_on, 'ltr')));
         }
-        actions.append(action(L.terminate, button => ask(row, 'terminate', button), 'destructive'));
-    } else {
-        actions.append(action(L.toggleUser, button => ask(row, 'toggleUser', button)));
+
+        const reviewButton = action(L.review, button => review(row, button));
+        reviewButton.setAttribute('aria-label', L.review + ' · ' + name(row) + ' #' + row.id);
+        const buttons = cell(reviewButton);
+        if (canEnter(row)) {
+            const support = action(L.enter, button => ask(row, 'impersonate', button));
+            support.setAttribute('aria-label', L.enter + ' · ' + name(row) + ' #' + row.id);
+            buttons.append(support);
+        }
+        tr.append(buttons);
+        return tr;
     }
-    drawer.showModal();
-}
-drawer.addEventListener('close',()=>opener?.isConnected&&opener.focus());confirm.addEventListener('close',()=>{if(!working)confirmOpener?.focus();});function ask(row,kind,trigger){pending={row,kind};confirmOpener=trigger;confirm.querySelector('h2').textContent=L[kind];confirm.querySelector('[data-directory-confirm-help]').textContent=L[kind+'Help'];confirm.querySelector('[data-directory-confirm-name]').textContent=row.name||row.email||'#'+row.id;confirm.querySelector('[data-directory-confirm-error]').hidden=true;confirm.querySelector('[data-terminate-field]').hidden=kind!=='terminate';typed.value='';proceed.disabled=kind==='terminate';confirm.showModal();}typed.addEventListener('input',()=>{if(pending?.kind==='terminate')proceed.disabled=typed.value.trim().toLocaleLowerCase()!==String(pending.row.name||'').trim().toLocaleLowerCase();});proceed.addEventListener('click',async()=>{if(!pending||working)return;if(pending.kind==='terminate'&&typed.value.trim().toLocaleLowerCase()!==String(pending.row.name||'').trim().toLocaleLowerCase())return;working=true;proceed.disabled=true;const {row,kind}=pending;try{if(kind==='impersonate'){const f=el('form');f.method='post';f.action=c.base+'/impersonate';for(const [name,value]of[[field('csrf-name'),field('csrf-token')],['clinic_id',row.id]]){const i=el('input');i.type='hidden';i.name=name;i.value=value;f.append(i);}document.body.append(f);f.requestSubmit();return;}const url=kind==='toggleUser'?c.url+'/'+Number(row.id)+'/toggle-status':c.url+'/'+Number(row.id)+'/'+kind;const data=await request(url,new URLSearchParams());if(!data.success)throw Error(data.message||L.failed);location.reload();}catch(e){const error=confirm.querySelector('[data-directory-confirm-error]');error.textContent=e.message||L.failed;error.hidden=false;working=false;proceed.disabled=pending.kind==='terminate'&&typed.value.trim().toLocaleLowerCase()!==String(pending.row.name||'').trim().toLocaleLowerCase();}});
-form.addEventListener('submit',e=>{e.preventDefault();page=0;const query=new URLSearchParams(new FormData(form));const lang=new URLSearchParams(location.search).get('lang');if(lang)query.set('lang',lang);history.replaceState(null,'',location.pathname+'?'+query);load();});root.querySelector('[data-directory-reset]').addEventListener('click',()=>{for(const input of form.elements)if(input.name)input.value='';page=0;load();});root.querySelector('[data-directory-prev]').addEventListener('click',()=>{if(page){page--;load();}});root.querySelector('[data-directory-next]').addEventListener('click',()=>{if((page+1)*Number(length.value)<total){page++;load();}});[length,order].forEach(e=>e.addEventListener('change',()=>{page=0;load();}));[retry,root.querySelector('[data-directory-refresh]')].forEach(e=>e.addEventListener('click',load));root.querySelector('[data-directory-print]').addEventListener('click',()=>print());root.querySelector('[data-directory-csv]').addEventListener('click',()=>{const quote=value=>'"'+String(value??'').replace(/^(\s*[=+@-])/u,"'$1").replaceAll('"','""')+'"',records=rows.map(r=>clinic?[r.name,r.slug,r.status,r.plan_name,r.admin_name,r.admin_email,r.admin_state_label,r.mrr]:[r.name,r.email,r.role,(r.clinic_names||[]).join(' · '),r.status,r.created_on]),headers=clinic?[L.name,'Slug',L.status,L.plan,L.admin,L.email,L.adminState,L.mrr]:[L.name,L.email,L.role,L.clinics,L.status,L.created];const blob=new Blob(['﻿'+[headers,...records].map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),a=el('a');a.href=URL.createObjectURL(blob);a.download='platform-'+c.mode+'-current-page.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);});load();})();
+
+    function render() {
+        tbody.replaceChildren(...rows.map(renderRow));
+        const start = page * Number(size.value);
+        feedback.textContent = total ? L.showing + ' ' + (start + 1) + '–' + (start + rows.length) + ' ' + L.of + ' ' + total : L.empty;
+        part('page').textContent = total ? String(page + 1) : '';
+        part('prev').disabled = !page;
+        part('next').disabled = start + rows.length >= total;
+        part('csv').disabled = part('print').disabled = !rows.length;
+    }
+
+    // Ignore late reads, including their CSRF metadata. Never retry a write automatically.
+    async function request(url, body, controller = new AbortController()) {
+        const token = meta('token');
+        body.set(meta('name'), token);
+        const timer = setTimeout(() => controller.abort(), 20000);
+        try {
+            const response = await fetch(url, {
+                method: 'POST', credentials: 'same-origin', signal: controller.signal, body,
+                headers: {'X-Requested-With':'XMLHttpRequest', [meta('header')]:token}
+            });
+            const data = await response.json();
+            if (controller.signal.aborted || (!response.ok && response.status !== 409) || data.error) throw Error();
+            if (typeof data.csrf_token === 'string') {
+                document.querySelector('meta[name=csrf-token]').content = data.csrf_token;
+                document.querySelectorAll('input[type=hidden]').forEach(input => {
+                    if (input.name === meta('name')) input.value = data.csrf_token;
+                });
+            }
+            return data;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    function updateLocation(push) {
+        const query = new URLSearchParams(filters);
+        const lang = new URLSearchParams(location.search).get('lang');
+        if (lang) query.set('lang', lang);
+        if (order.value !== '0:asc') query.set('sort', order.value);
+        if (size.value !== '100') query.set('size', size.value);
+        if (page) query.set('page', page + 1);
+        const url = location.pathname + (query.size ? '?' + query : '');
+        if (push && url !== location.pathname + location.search) history.pushState(null, '', url);
+        else history.replaceState(null, '', url);
+        if (language) {
+            query.set('lang', language.lang);
+            language.href = location.pathname + '?' + query;
+        }
+    }
+
+    async function load({push = false, focus = false} = {}) {
+        currentRequest?.abort();
+        currentRequest = new AbortController();
+        const current = ++version;
+        const [column, direction] = order.value.split(':');
+        const body = new URLSearchParams(filters);
+        body.set('draw', current);
+        body.set('start', page * Number(size.value));
+        body.set('length', size.value);
+        body.set('order[0][column]', column);
+        body.set('order[0][dir]', direction);
+        config.columns.forEach((value, index) => body.set('columns[' + index + '][data]', value));
+        updateLocation(push);
+        rows = [];
+        tbody.replaceChildren();
+        part('page').textContent = '';
+        part('prev').disabled = part('next').disabled = part('csv').disabled = part('print').disabled = true;
+        part('retry').hidden = true;
+        feedback.textContent = L.loading;
+        table.setAttribute('aria-busy', 'true');
+        try {
+            const data = await request(config.url, body, currentRequest);
+            if (current !== version) return;
+            if (!Array.isArray(data.data) || Number(data.draw) !== current) throw Error();
+            rows = data.data;
+            total = Number(data.recordsFiltered) || 0;
+            if (page && page * Number(size.value) >= total) {
+                page = Math.max(0, Math.ceil(total / Number(size.value)) - 1);
+                return load({focus});
+            }
+            render();
+            if (focus) feedback.focus();
+        } catch {
+            if (current !== version) return;
+            feedback.textContent = L.failed;
+            part('retry').hidden = false;
+            if (focus) part('retry').focus();
+        } finally {
+            if (current === version) table.removeAttribute('aria-busy');
+        }
+    }
+
+    function applyFilters(push, focus) {
+        filters = new URLSearchParams(new FormData(form));
+        for (const [key, value] of [...filters]) if (value === '') filters.delete(key);
+        load({push, focus});
+    }
+
+    function restore() {
+        const query = new URLSearchParams(location.search);
+        for (const input of form.elements) if (input.name) input.value = query.get(input.name) || '';
+        order.value = query.get('sort') || '0:asc';
+        if (!order.value) order.value = '0:asc';
+        size.value = query.get('size') || '100';
+        if (!size.value) size.value = '100';
+        const number = Number(query.get('page'));
+        page = Number.isSafeInteger(number) && number > 0 && number <= 10000000 ? number - 1 : 0;
+        applyFilters(false, false);
+    }
+
+    function review(row, trigger) {
+        opener = trigger;
+        drawer.querySelector('h2').textContent = name(row);
+        drawer.querySelector('[data-directory-reference]').textContent = '#' + row.id;
+        const list = drawer.querySelector('dl');
+        list.replaceChildren();
+        function fact(label, value) {
+            if (!value) return;
+            const group = element('div');
+            group.append(element('dt', label), line('dd', value));
+            list.append(group);
+        }
+        fact(L.status, statusLabel(row));
+        if (clinics) {
+            fact(L.plan, plan(row));
+            fact(L.mrr, monthly.format(row.mrr));
+            if (row.admin_state !== 'unassigned') {
+                fact(L.admin, row.admin_name);
+                fact(L.email, row.admin_email);
+            }
+            fact(L.adminState, adminState(row));
+            fact(L.adminSource, row.admin_is_designated ? L.designated : row.admin_is_fallback ? L.fallback : '');
+        } else {
+            fact(L.email, row.email);
+            fact(L.role, role(row));
+            fact(L.clinics, memberships(row).join('\n'));
+            fact(L.created, row.created_on);
+        }
+        const actions = drawer.querySelector('nav');
+        const link = element('a', L.open, 'button primary');
+        link.href = recordURL(row);
+        actions.replaceChildren(link);
+        if (clinics) {
+            const kind = row.status === 'active' ? 'suspend' : 'reactivate';
+            const reviewed = key => /^[a-f0-9]{64}$/.test(row.status_reviews?.[key]);
+            if (reviewed(kind)) actions.append(action(L[kind], button => ask(row, kind, button)));
+            if (canEnter(row)) actions.append(action(L.impersonate, button => ask(row, 'impersonate', button)));
+            else fact(L.impersonate, unavailable);
+            if (reviewed('terminate')) actions.append(action(L.terminate, button => ask(row, 'terminate', button), 'destructive'));
+        } else if (row.has_login === true && Number(row.id) !== config.actorId && /^[a-f0-9]{48}$/.test(row.account_review)) {
+            const kind = row.status === 'active' ? 'disable' : 'enable';
+            actions.append(action(L[kind], button => ask(row, kind, button)));
+        }
+        drawer.showModal();
+    }
+
+    function ask(row, kind, trigger) {
+        if (working || uncertain) return;
+        pending = {row, kind};
+        confirmOpener = trigger;
+        confirm.querySelector('h2').textContent = proceed.textContent = L[kind];
+        let effect = L[kind + 'Help'];
+        if (clinics && kind !== 'impersonate') {
+            effect = [statusLabel(row), plan(row), row.subscription_summary].filter(Boolean).join(' · ') + '. ' + effect;
+        }
+        if (kind === 'enable' && row.restores_platform_access === true) effect += ' ' + L.restoreAccess;
+        if (kind === 'disable' && row.platform_access === true) effect += ' ' + L.disableAccess;
+        confirm.querySelector('[data-directory-confirm-help]').textContent = effect;
+        const secondary = clinics ? row.slug : row.email;
+        confirm.querySelector('[data-directory-confirm-name]').textContent =
+            [name(row), secondary, '#' + row.id].filter(Boolean).join(' · ');
+        error.hidden = true;
+        confirm.querySelector('[data-terminate-field]').hidden = kind !== 'terminate';
+        typed.value = '';
+        proceed.disabled = kind === 'terminate';
+        confirm.showModal();
+        if (kind === 'terminate') typed.focus();
+    }
+
+    function enterClinic(row) {
+        const visit = element('form');
+        visit.method = 'post';
+        visit.action = config.base + '/impersonate';
+        for (const [key,value] of [[meta('name'), meta('token')], ['clinic_id', row.id]]) {
+            const field = element('input');
+            field.type = 'hidden';
+            field.name = key;
+            field.value = value;
+            visit.append(field);
+        }
+        document.body.append(visit);
+        visit.requestSubmit();
+    }
+
+    function nameMatches() {
+        const normalize = value => String(value || '').trim().toLocaleLowerCase();
+        return pending?.kind !== 'terminate' || (typed.value.trim() && normalize(typed.value) === normalize(pending.row.name));
+    }
+    typed.addEventListener('input', () => { proceed.disabled = working || uncertain || !nameMatches(); });
+    proceed.addEventListener('click', async () => {
+        if (!pending || working || uncertain || !nameMatches()) return;
+        working = proceed.disabled = true;
+        const {row,kind} = pending;
+        let message = L.unconfirmed;
+        try {
+            if (kind === 'impersonate') return enterClinic(row);
+            const url = recordURL(row) + (clinics ? '/' + kind : '/toggle-status');
+            const body = new URLSearchParams();
+            if (clinics) {
+                body.set('expected_clinic_review', row.status_reviews[kind]);
+            } else {
+                body.set('expected_active', row.status === 'active' ? '1' : '0');
+                body.set('account_review', row.account_review);
+            }
+            const result = await request(url, body);
+            if (result.success === true && /^[a-f0-9]{32}$/.test(result.result)) {
+                return location.assign(recordURL(row) + (clinics ? '?retry=' : '?result=') + result.result);
+            }
+            if (result.message) message = result.message;
+        } catch {
+            // A lost response may follow a committed action. Refresh before offering it again.
+        }
+        working = false;
+        uncertain = true;
+        pending = null;
+        error.textContent = message;
+        error.hidden = false;
+        error.focus();
+    });
+
+    function blockWhileSending(event) {
+        if (working) event.preventDefault();
+    }
+    confirm.addEventListener('cancel', blockWhileSending);
+    confirm.addEventListener('studio:request-close', blockWhileSending);
+    drawer.addEventListener('close', () => { if (opener?.isConnected) opener.focus(); });
+    confirm.addEventListener('close', () => {
+        pending = null;
+        if (uncertain) {
+            if (drawer.open) drawer.close();
+            uncertain = false;
+            load({focus:true});
+        } else if (confirmOpener?.isConnected) confirmOpener.focus();
+    });
+
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        page = 0;
+        applyFilters(true, true);
+    });
+    part('reset').addEventListener('click', () => {
+        for (const input of form.elements) if (input.name) input.value = '';
+        page = 0;
+        applyFilters(true, false);
+        byId('search').focus();
+    });
+    part('prev').addEventListener('click', () => { if (page) { page--; load({push:true, focus:true}); } });
+    part('next').addEventListener('click', () => {
+        if ((page + 1) * Number(size.value) < total) { page++; load({push:true, focus:true}); }
+    });
+    for (const select of [size,order]) select.addEventListener('change', () => {
+        page = 0;
+        applyFilters(true, false);
+    });
+    part('retry').addEventListener('click', () => load({focus:true}));
+    part('refresh').addEventListener('click', () => applyFilters(false, true));
+    part('print').addEventListener('click', () => { if (rows.length) print(); });
+    part('csv').addEventListener('click', () => {
+        if (!rows.length) return;
+        const quote = value => '"' + String(value ?? '').replace(/^(\s*[=+@-])/u, "'$1").replaceAll('"','""') + '"';
+        const headers = clinics
+            ? [L.name, L.slug, L.status, L.plan, L.admin, L.email, L.adminState, L.mrr]
+            : [L.name, L.email, L.role, L.clinics, L.status, L.created];
+        const data = rows.map(row => clinics
+            ? [row.name,row.slug,row.status,row.plan_name,row.admin_name,row.admin_email,row.admin_state_label,row.mrr]
+            : [row.name,row.email,row.role,memberships(row).join(' · '),row.status,row.created_on]);
+        const content = [headers,...data].map(row => row.map(quote).join(',')).join('\r\n');
+        const link = element('a');
+        link.href = URL.createObjectURL(new Blob(['\uFEFF' + content], {type:'text/csv;charset=utf-8'}));
+        link.download = 'platform-' + config.mode + '-current-page.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    window.addEventListener('popstate', () => {
+        if (working) return;
+        if (confirm.open) confirm.close();
+        if (drawer.open) drawer.close();
+        restore();
+    });
+    window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+    restore();
+})();

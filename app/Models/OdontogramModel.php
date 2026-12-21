@@ -2,7 +2,11 @@
 
 namespace App\Models;
 
+use App\Libraries\RecordChanged;
 use App\Services\ChartEvidence;
+use App\Services\ExaminationNoteGovernanceService;
+use App\Services\OdontogramReview;
+use App\Services\PatientWriteLock;
 
 class OdontogramModel extends TenantAwareModel
 {
@@ -132,44 +136,61 @@ class OdontogramModel extends TenantAwareModel
 
     public function updateToothCondition($patientId, $toothNumber, $conditionData)
     {
+        return $this->changeTeeth((int) $patientId, isset($conditionData['examination_id'])
+            ? (int) $conditionData['examination_id'] : null,
+            [$toothNumber => $conditionData['tooth_revision'] ?? null], $conditionData);
+    }
+
+    /** A null change removes only the reviewed layer. Check the full selection before writing. */
+    public function changeTeeth(int $patient, ?int $visit, array $selection, ?array $changes): bool
+    {
         $clinic = (int) session('active_clinic_id');
         try {
-            return \App\Services\PatientWriteLock::run($this->db, $clinic, (int) $patientId,
-                function () use ($clinic, $patientId, $toothNumber, $conditionData) {
-                    $exam = $conditionData['examination_id'] ?? null;
-                    if ($exam && !$this->db->query('SELECT id FROM examinations
-                        WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
-                        [$clinic, $patientId, $exam])->getRowArray()) {
-                        return false;
+            return PatientWriteLock::run($this->db, $clinic, $patient,
+                function () use ($clinic, $patient, $visit, $selection, $changes) {
+                    if ($visit !== null) {
+                        if (!$this->db->query('SELECT id FROM examinations
+                            WHERE clinic_id = ? AND patient_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE',
+                            [$clinic, $patient, $visit])->getRowArray()) {
+                            return false;
+                        }
+                        (new ExaminationNoteGovernanceService($this->db))->assertUnsignedInTransaction($clinic, $visit);
                     }
-                    return $this->writeTooth($patientId, $toothNumber, $conditionData);
+
+                    // First snapshot read in the owned transaction, after all writer locks.
+                    $rows = $visit === null ? $this->getOdontogramByPatient($patient)
+                        : $this->getEffectiveOdontogramForExamination($patient, $visit);
+                    OdontogramReview::check($selection, OdontogramReview::revisions($clinic, $patient, $visit, $rows));
+                    $byTooth = array_column($rows, null, 'tooth_number');
+                    foreach ($selection as $tooth => $_) {
+                        $existing = $byTooth[$tooth] ?? null;
+                        if (!empty($existing['inherited_from_baseline'])) {
+                            $existing = null;
+                        }
+                        if ($changes === null) {
+                            if ($existing && !$this->delete($existing['id'])) {
+                                return false;
+                            }
+                        } elseif (!$this->writeTooth($patient, $tooth, $visit, $changes, $existing)) {
+                            return false;
+                        }
+                    }
+                    return true;
                 }
             );
-        } catch (\DomainException $e) {
+        } catch (RecordChanged $error) {
+            throw $error;
+        } catch (\DomainException $error) {
             return false;
         }
     }
 
-    private function writeTooth($patientId, $toothNumber, $conditionData)
+    private function writeTooth(int $patientId, int $toothNumber, ?int $visit, array $conditionData, ?array $existing)
     {
-        $examinationId = $conditionData['examination_id'] ?? null;
-        $query = $this->where('patient_id', $patientId)
-            ->where('tooth_number', $toothNumber);
-        if (!empty($examinationId)) {
-            $query->where('examination_id', $examinationId);
-        } else {
-            $query->where('examination_id', null);
-        }
-        $matches = $query->findAll(2);
-        if (count($matches) > 1) {
-            return false;
-        }
-        $existing = $matches[0] ?? null;
-
         // Map the incoming data to match database fields
         $mappedData = [
             'patient_id' => $patientId,
-            'examination_id' => $conditionData['examination_id'] ?? null,
+            'examination_id' => $visit,
             'tooth_number' => $toothNumber,
             'tooth_position' => $this->getToothPosition($toothNumber),
             'condition_type' => $conditionData['condition_type'] ?? null,
@@ -252,22 +273,5 @@ class OdontogramModel extends TenantAwareModel
             return 'lower_right';
         }
         return 'upper_right'; // Default fallback
-    }
-
-    public function getConditionTypes()
-    {
-        return [
-            'healthy' => 'Healthy',
-            'cavity' => 'Cavity',
-            'filling' => 'Filling',
-            'crown' => 'Crown',
-            'root_canal' => 'Root Canal',
-            'extracted' => 'Extracted',
-            'implant' => 'Implant',
-            'bridge' => 'Bridge',
-            'partial_denture' => 'Partial Denture',
-            'full_denture' => 'Full Denture',
-            'other' => 'Other'
-        ];
     }
 }

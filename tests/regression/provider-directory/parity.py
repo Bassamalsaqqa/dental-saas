@@ -20,8 +20,8 @@ def history(timeline, invoice):
     payout, bill = timeline.split('class="patient-timeline-node"')[1:3]
     for node in (payout, bill):
         assert re.findall(r'href="[^"]*/finance/(\d+)(?=[?"])', node) == [str(invoice)]
-    assert 'class="patient-timeline-title">Payment - invoice</div>' in bill
-    assert 'Payment - invoice</div>' not in payout
+    assert 'class="patient-timeline-title">Invoice · PERF0I0</div>' in bill
+    assert 'Invoice · PERF0I0</div>' not in payout
 
 
 def labels(rows):
@@ -35,7 +35,7 @@ class Controls(unittest.TestCase):
     def test_invoice(self):
         node = 'class="patient-timeline-node" href="/finance/7" '
         payout = node+'Partner00000 Clinical PERF0I0'
-        bill = node+'class="patient-timeline-title">Payment - invoice</div>'
+        bill = node+'class="patient-timeline-title">Invoice · PERF0I0</div>'
         history(payout+bill, 7)
         for bad in (payout, bill.replace('/7', '/8')):
             with self.assertRaises(AssertionError):
@@ -52,11 +52,25 @@ def run():
         signal.signal(sig, isolate.cancel)
     baseline = json.loads((isolate.here/'mixed-v1-baseline/100-verified.json').read_bytes())
     assert isolate.fingerprint(Path.home()/'.denta-dec12-perf-profile-cSjbt1dM/data') == baseline['donor']
+    # These checks compare content only. Historical timing runs still require the original server.
+    identity = dict(baseline['before']['identity'])
+    if sys.argv[1:] == ['--mariadb-11.8']:
+        source = Path.home()/'.denta-dec12-perf-profile-cSjbt1dM'
+        isolate.donor(source)
+        version = (source/'data/mariadb_upgrade_info').read_text().strip()
+        base = Path(os.environ['MARIADB_BASE']).resolve(strict=True)
+        binary = subprocess.check_output([base/'sbin/mariadbd', '--no-defaults', '--version'],
+            env={'LD_LIBRARY_PATH':str(base/'lib/x86_64-linux-gnu')}, text=True, timeout=5)
+        if version != '11.8.6-MariaDB' or f' Ver {version}-' not in binary:
+            raise SystemExit('Require the matching 11.8.6 MariaDB runtime and stopped donor')
+        identity['database'] = '11.8.6-MariaDB-0+deb13u1 from Debian'
+    elif sys.argv[1:]:
+        raise SystemExit('Usage: parity.py [--mariadb-11.8]')
     with isolate.profile(100, 'mixed-v1') as (directory, env, donor):
         assert donor == baseline['donor']
         client = collect.Client(directory, env)
         client.setup()
-        assert client.fixture['identity'] == baseline['before']['identity']
+        assert client.fixture['identity'] == identity
         client.check()
         isolate.identity(isolate.db_port)
         result = subprocess.run(['php', Path(__file__).resolve().with_name('money.php')],

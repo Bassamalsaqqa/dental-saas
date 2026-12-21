@@ -374,6 +374,25 @@ class ExaminationModel extends TenantAwareModel
         }
     }
 
+    /** Calendar rows need the note lock, never clinical narrative or a second lookup per examination. */
+    public function getCalendarExaminationsByClinic(int $clinicId, string $startDate, string $endDate): array
+    {
+        return $this->select('examinations.id, examinations.examination_id, examinations.patient_id, examinations.examination_date,
+                examinations.examination_type, examinations.status, patients.first_name, patients.last_name,
+                patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
+            ->join('patients', 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id')
+            ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id
+                AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')
+            ->where('examinations.clinic_id', $clinicId)
+            ->where('examinations.deleted_at', null)
+            ->where('patients.deleted_at', null)
+            ->where('examinations.examination_date >=', $startDate)
+            ->where('examinations.examination_date <=', $endDate)
+            ->orderBy('examinations.examination_date', 'ASC')
+            ->orderBy('examinations.id', 'ASC')
+            ->findAll();
+    }
+
     public function getExaminationsByDateRange($clinicId, $startDate, $endDate)
     {
         return $this->select(

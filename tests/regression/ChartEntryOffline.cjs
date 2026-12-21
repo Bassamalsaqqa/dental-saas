@@ -73,6 +73,7 @@ async function checkRecovery(page, fixture, reset) {
     } else if (!data.examination_id) {
         data.odontogram = [];
     }
+    data.tooth_revisions[9] = 'b'.repeat(64);
     await recover();
     assert.notEqual(await page.locator('#chartReadResult').textContent(), failedRead);
     assert.equal(await page.locator('#teethTableBody tr[data-tooth="9"]').count(), data.odontogram.length);
@@ -85,6 +86,7 @@ async function checkRecovery(page, fixture, reset) {
     await control('toothForm').press('Enter');
     await page.locator('#chartReload:focus:enabled').waitFor();
     await outcome({unknown:'#9'});
+    assert.equal(posts[2].tooth_revision, data.tooth_revisions[9]);
     await recover();
     await outcome({unknown:'#9'});
 
@@ -94,33 +96,56 @@ async function checkRecovery(page, fixture, reset) {
     await apply.press('Enter');
     await page.locator('#batch_condition_type').selectOption('filling');
     await page.locator('#batch_condition_description').fill('batch draft');
-    replies.push({json:{success:true, csrf_token:'batch-next'}}, {json:{success:false}},
-        reset ? {status:500, json:{success:false}} : {body:'invalid'});
+    const review = page.locator('#batchForm [data-chart-review]');
+    replies.push({status:409, json:{success:false, review_required:true, csrf_token:'batch-next'}});
+    fixture.nextRead = {status:503, body:''};
+    await control('batchForm').press('Enter');
+    await review.locator('button').waitFor();
+    assert.ok(await control('batchForm').isDisabled());
+    assert.equal(posts.length, 4);
+    assert.equal(posts[3].tooth_count, '4');
+    assert.equal(posts[3]['tooth_revision[0]'], data.tooth_revisions[9]);
+    assert.equal(posts[3]['tooth_revision[1]'], data.tooth_revisions[10]);
+    data.tooth_revisions[10] = 'c'.repeat(64);
+    data.odontogram.push({tooth_number:10, condition_type:'crown', treatment_notes:'new <b>finding</b>'});
+    await review.locator('button').press('Enter');
+    await review.getByText('new <b>finding</b>', {exact:false}).waitFor();
+    assert.equal(await review.locator('b').count(), 0);
+    assert.equal(await page.locator('#batch_condition_description').inputValue(),'batch draft');
+    assert.ok(await control('batchForm').isDisabled());
+    await review.locator('button').press('Enter');
+    assert.equal(posts.length, 4);
+    assert.ok(await control('batchForm').isEnabled());
+    replies.push(reset ? {status:500, json:{success:false}} : {body:'invalid'});
     await control('batchForm').press('Enter');
     await page.locator('#chartReload:focus:enabled').waitFor();
-    await outcome({[confirmed]:'#9', rejected:'#10', unknown:'#11', unsent:'#12'});
+    await outcome({unknown:'#9, #10, #11, #12'});
     assert.equal(posts[4].csrf_test_name,'batch-next');
-    assert.equal(posts.length,6);
+    assert.equal(posts[4]['tooth_revision[1]'], data.tooth_revisions[10]);
+    assert.equal(posts.length,5);
     await recover();
     assert.ok(await apply.isDisabled());
     assert.ok(await page.locator('#chartReviewSelection').isVisible());
     for (const tooth of [9,10,11,12]) {
-        assert.equal(await hit(tooth).getAttribute('aria-pressed'), String(tooth !== 9));
+        assert.equal(await hit(tooth).getAttribute('aria-pressed'), 'true');
+        await hit(tooth).press('Space');
+        assert.ok(await apply.isDisabled());
     }
-    await hit(11).press('Space');
+    for (const tooth of [10,12]) await hit(tooth).press('Space');
     await apply.press('Enter');
     assert.equal(await page.locator('#batchModalCount').textContent(),'2');
     assert.equal(await page.locator('#batch_condition_description').inputValue(),'batch draft');
-    replies.push({json:{success:true}}, {status:400, json:{success:false}});
+    replies.push({json:{success:true}});
     fixture.nextRead = {status:503, body:''};
     await control('batchForm').press('Enter');
     await page.locator('#chartReload:focus:enabled').waitFor();
-    await outcome({[confirmed]:'#10', rejected:'#12'});
+    await outcome({[confirmed]:'#10, #12'});
     await recover();
-    assert.ok(await apply.isEnabled());
+    assert.ok(await apply.isDisabled());
     assert.equal(await hit(10).getAttribute('aria-pressed'),'false');
-    assert.equal(await hit(12).getAttribute('aria-pressed'),'true');
-    assert.deepEqual(posts.map(p => p.tooth_number), ['9','9','9','9','10','11','10','12']);
+    assert.equal(await hit(12).getAttribute('aria-pressed'),'false');
+    assert.deepEqual(posts.slice(0,3).map(p => p.tooth_number), ['9','9','9']);
+    assert.deepEqual(posts.slice(3).map(p => p.tooth_count), ['4','4','2']);
     assert.ok(posts.every(p => p.action === action && p.patient_id === '101'
         && p.examination_id === String(data.examination_id ?? '') && p.csrf_test_name));
     if (!reset) {
@@ -130,8 +155,8 @@ async function checkRecovery(page, fixture, reset) {
     assert.deepEqual(replies, []);
 }
 
-async function check(browser, locale, mode, width) {
-    const html = execFileSync('php', ['tests/_support/fixtures/PatientWorkflowPresenter.php', locale, mode],
+async function check(browser, locale, mode, width, viewOnly = false) {
+    const html = execFileSync('php', ['tests/_support/fixtures/PatientWorkflowPresenter.php', locale, mode, viewOnly ? 'history-view' : 'all'],
         {encoding:'utf8', maxBuffer:8*1024*1024});
     const origin = 'http://127.0.0.1:57526';
     const exam = mode === 'chart-exam';
@@ -140,6 +165,7 @@ async function check(browser, locale, mode, width) {
     const errors = [];
     const fixture = {posts:[], replies:[], reads:[], data:{
         clinic_id:1, patient:{id:101}, examination_id:exam ? 42 : null, scope:exam ? 'current_visit' : 'current_baseline',
+        tooth_revisions:Object.fromEntries(Array.from({length:32}, (_,i) => [i+1,(i+1).toString(16).padStart(64,'0')])),
         odontogram:[{tooth_number:9, condition_type:'healthy', inherited_from_baseline:true}]
     }};
     page.on('pageerror', e => errors.push(e.message));
@@ -181,9 +207,23 @@ async function check(browser, locale, mode, width) {
         const secondary = key + 10 + 2*Math.floor((key-1)/8);
         assert.ok(labels.get(key)?.startsWith(tooth+' '+key+' (FDI '+secondary+') · '), String(key));
     }
-    const dialog = page.getByRole('dialog', {name:tooth+' 9',exact:true});
+    const dialog = page.getByRole('dialog', {name:tooth+' 9 (FDI 21)',exact:true});
     const hit = page.locator('#tooth-9 .tooth-hit');
     const edit = page.locator('#teethTableBody button');
+    if (viewOnly) {
+        assert.equal(await page.locator('#batchModeToggleBtn, #batchModal, #toothForm [type=submit], #toothForm [onclick*="reset"]').count(),0);
+        await hit.press('Enter');
+        await dialog.waitFor();
+        assert.equal(await dialog.locator('select:enabled, textarea:not([readonly])').count(),0);
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({state:'hidden'});
+        assert.ok(await hit.evaluate(el => el === document.activeElement));
+        assert.deepEqual(fixture.posts, []);
+        assert.deepEqual(errors, []);
+        await page.close();
+        console.log(locale, mode, width, 'read only passed');
+        return;
+    }
     for (const [trigger,key] of [[hit,'Enter'],[hit,'Space'],[edit,'Enter']]) {
         await trigger.focus();
         if (trigger === hit) assert.ok(await page.evaluate(label => tooltipEl.textContent.startsWith(label), tooth+" 9 (FDI 21) - "));
@@ -225,5 +265,6 @@ async function check(browser, locale, mode, width) {
     try {
         for (const locale of ['ar','en']) for (const mode of ['chart','chart-exam'])
             for (const width of [390,1366]) await check(browser,locale,mode,width);
+        for (const locale of ['ar','en']) await check(browser,locale,'chart-exam',320,true);
     } finally { await browser.close(); }
 })();

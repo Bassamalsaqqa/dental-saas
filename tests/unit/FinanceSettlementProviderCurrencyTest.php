@@ -58,6 +58,15 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
         helper('settings');
     }
 
+    public function testExpenseParentVersionIncludesSameSecondCategoryChange(): void
+    {
+        $row = ['id'=>7, 'clinic_id'=>2, 'transaction_type'=>'expense', 'updated_at'=>'2026-12-20 10:00:00'];
+        self::assertNotSame(
+            FinanceSettlementRequestService::parentVersion($row + ['expense_category'=>'rent']),
+            FinanceSettlementRequestService::parentVersion($row + ['expense_category'=>'salaries'])
+        );
+    }
+
     public static function providerCurrencies(): iterable
     {
         foreach (['provider_payment', 'provider_mark_paid'] as $operation) {
@@ -73,13 +82,15 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
             ] as $label => [$stored, $expected]) {
                 yield $operation . ': ' . $label => [$operation, $stored, $expected, false];
             }
+            yield $operation . ': newer receipts' => [$operation, 'ILS', 'ILS', false, '16.20'];
+            yield $operation . ': legacy balance ahead of receipts' => [$operation, 'USD', 'USD', false, '1.10'];
             yield $operation . ': missing' => [$operation, null, 'UNKNOWN', true];
         }
     }
 
     #[DataProvider('providerCurrencies')]
     public function testDisclosesTargetPayoutCurrencyWithoutGuessing(
-        string $operation, ?string $storedCurrency, string $expectedCurrency, bool $missing
+        string $operation, ?string $storedCurrency, string $expectedCurrency, bool $missing, string $posted = '0.00'
     ): void {
         $parent = [
             'id' => 10, 'clinic_id' => 1, 'transaction_id' => 'SYNTHETIC-001',
@@ -88,6 +99,7 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
         ];
         $payout = [
             'id' => 42, 'clinic_id' => 1, 'finance_id' => 10, 'currency' => $storedCurrency,
+            'provider_type'=>'user', 'provider_user_id'=>19, 'provider_name_snapshot'=>'Same Name', 'patient_id'=>8,
             'provider_share_amount' => '30.00', 'provider_paid_amount' => '5.00',
             'provider_balance_due' => '25.00', 'status' => 'partial',
         ];
@@ -110,7 +122,7 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
         $lookup->method('getRowArray')->willReturn($payout);
         $builder->method('get')->willReturn($lookup);
         $db->builder = $builder;
-        $db->queryCallback = function (string $sql, array $binds) use ($parent, $payout, $otherPayout): BaseResult {
+        $db->queryCallback = function (string $sql, array $binds) use ($parent, $payout, $otherPayout, $posted): BaseResult {
             $result = $this->createMock(BaseResult::class);
             if (str_contains($sql, 'FROM `finances`')) {
                 $this->assertStringContainsString('FOR UPDATE', $sql);
@@ -122,7 +134,9 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
                 $result->method('getResultArray')->willReturn([$otherPayout, $payout]);
             } elseif (str_contains($sql, 'FROM `provider_payout_payments`')) {
                 $this->assertContains($binds, [[1, 41], [1, 42]]);
-                $result->method('getResultArray')->willReturn([]);
+                $result->method('getResultArray')->willReturn([[
+                    'id'=>100 + $binds[1], 'provider_payout_id'=>$binds[1], 'amount'=>$binds[1] === 41 ? '65.00' : $posted,
+                ]]);
             } elseif (str_contains($sql, 'FROM `finance_payments`')) {
                 $this->assertSame([1, 10], $binds);
                 $result->method('getResultArray')->willReturn([]);
@@ -137,7 +151,18 @@ final class FinanceSettlementProviderCurrencyTest extends CIUnitTestCase
         $context = $service->issue(1, 99, $operation, [42]);
 
         $this->assertSame($expectedCurrency, $context['currency']);
-        $this->assertSame(['paid' => '5.00', 'due' => '25.00', 'total' => '30.00'], $context['facts']);
+        $this->assertSame(FinanceSettlementRequestService::allocationReference($payout), $context['allocation_reference']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $context['allocation_reference']);
+        foreach (['provider_user_id'=>20, 'provider_type'=>'guest', 'provider_name_snapshot'=>'Reassigned', 'patient_id'=>14,
+                  'finance_id'=>11, 'status'=>'void', 'provider_balance_due'=>'20.00', 'id'=>99, 'currency'=>'JOD'] as $key=>$change) {
+            $this->assertNotSame($context['allocation_reference'],
+                FinanceSettlementRequestService::allocationReference([$key=>$change] + $payout), $key);
+        }
+        $this->assertSame($context['allocation_reference'], FinanceSettlementRequestService::allocationReference([
+            'provider_user_id'=>'19', 'payments'=>[], 'last_paid_date'=>'2026-01-01', 'provider_first_name'=>'Operator',
+        ] + $payout));
+        $expected = $posted === '16.20' ? ['paid'=>'16.20', 'due'=>'13.80'] : ['paid'=>'5.00', 'due'=>'25.00'];
+        $this->assertSame($expected + ['total'=>'30.00'], $context['facts']);
         $this->assertSame(10, $context['finance_id']);
         $this->assertSame(FinanceSettlementRequestService::parentVersion($parent), $context['parent_version']);
         $this->assertSame(0, $db->transDepth);

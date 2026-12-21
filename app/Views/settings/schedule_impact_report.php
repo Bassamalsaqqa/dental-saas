@@ -1,23 +1,107 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$preview=false;$retained_exceptions=$retained_exceptions??[]; ?>
+<?php
+helper('asset');
+$retained_exceptions = $retained_exceptions ?? [];
+$unresolvedIds = array_diff($report['affected_appointment_ids'], array_keys($retained_exceptions));
+?>
 <?= $this->extend('layouts/studio') ?>
-<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-settings.css') ?>?v=<?= esc(asset_version('assets/css/studio-settings.css')) ?>"><?= $this->endSection() ?>
-<?= $this->section('content') ?>
-<div class="impact-workspace"><header class="record-heading"><div><h1><?= esc(lang($preview?'DoctorScheduleSettings.impactReport':'DoctorScheduleSettings.recheckReport')) ?></h1><p><?= esc(lang($preview?'DoctorScheduleSettings.impactReportHelp':'DoctorScheduleSettings.currentReportHelp')) ?></p></div><a class="button secondary" href="<?= base_url('settings?tab=hours') ?>"><?= esc(lang('DoctorScheduleSettings.backToHours')) ?></a></header>
-<?php if($preview): ?><section class="settings-information" role="status"><h2><?= esc(lang('DoctorScheduleSettings.pendingPreview')) ?></h2><p><?= esc(lang('DoctorScheduleSettings.previewHelp')) ?></p><p><?= esc(lang('DoctorScheduleSettings.previewExpiryHelp')) ?></p></section><?php $proposal=json_decode($proposed_dto_json,true,512,JSON_THROW_ON_ERROR); ?><?= view('settings/partials/studio_proposed_schedule',array_merge($this->getData(),['proposal'=>$proposal])) ?>
-<?php else:$unresolvedIds=array_diff($report['affected_appointment_ids'],array_keys($retained_exceptions));if($unresolvedIds): ?><p class="settings-warning" data-unresolved-impact><?= esc(lang('DoctorScheduleSettings.unresolvedVisit')) ?> · <?= count($unresolvedIds) ?></p><?php endif; ?>
-<section class="form-section"><header><h2><?= esc(lang('DoctorScheduleSettings.lastAuditTitle')) ?></h2></header><?php if(!empty($latest_audit)):
-    $auditLabel = match ($latest_audit['target_type'] ?? '') {
-        'room_retirement' => 'ClinicRooms.retirement',
-        'provider_profile' => 'DoctorScheduleSettings.doctorAvailability',
-        default => 'DoctorScheduleSettings.clinicHours',
-    };
-?><dl class="settings-summary"><?php foreach(['applied_at'=>'DoctorScheduleSettings.date','actor_user_id'=>'DoctorScheduleSettings.actor','affected_count'=>'DoctorScheduleSettings.affectedVisits','state_digest'=>'DoctorScheduleSettings.auditReference'] as $key=>$label): ?><div><dt><?= esc(lang($label)) ?></dt><dd><?= esc($latest_audit[$key]??'—') ?></dd></div><?php endforeach; ?><div><dt><?= esc(lang('DoctorScheduleSettings.changedSetting')) ?></dt><dd><?= esc(lang($auditLabel)) ?> <?= !empty($latest_audit['target_id'])?'#'.(int)$latest_audit['target_id']:'' ?></dd></div></dl><?php else: ?><p><?= esc(lang('DoctorScheduleSettings.auditUnavailable')) ?></p><?php endif; ?></section><?php endif; ?>
-<dl class="workspace-counts operational-counts"><?php foreach(['totalFutureVisits'=>(int)$report['total_future_visits'],'beforeStatus'=>(int)$report['before_conflicts_count'],'afterStatus'=>(int)$report['after_conflicts_count']] as $key=>$count): ?><div><dt><?= esc(lang('DoctorScheduleSettings.'.$key)) ?></dt><dd><?= $count ?></dd></div><?php endforeach; ?></dl>
-<?php if($preview): ?><form id="schedule-impact-apply" class="studio-form" method="post" action="<?= base_url('settings/apply-schedule-impact') ?>"><?= csrf_field() ?><input type="hidden" name="proof_token" value="<?= esc($proof_token,'attr') ?>"><input type="hidden" name="target_type" value="<?= esc($target_type,'attr') ?>"><?php if($target_id!==null): ?><input type="hidden" name="target_id" value="<?= (int)$target_id ?>"><?php endif; ?><input type="hidden" name="proposed_dto_json" value="<?= esc($proposed_dto_json,'attr') ?>"><?php endif; ?>
-<?= view('settings/partials/studio_impact_rows',array_merge($this->getData(),['preview'=>$preview,'retained_exceptions'=>$retained_exceptions])) ?>
-<?php foreach($report['items'] as $item):$id=(int)$item['appointment_id'];if(!empty($item['after_outcome']['compliant']))continue;if($preview): ?><section class="form-section impact-resolution" id="impact-resolution-<?= $id ?>"><header><h2><?= esc(lang('DoctorScheduleSettings.visit')) ?> #<?= $id ?></h2><p><?= esc($item['appointment_date'].' · '.$item['appointment_time'].' · '.($item['provider_name']??$item['chair_name']??'')) ?></p></header><p class="settings-warning"><?= esc((($item['after_outcome']['code']??'')==='ROOM_NOT_AVAILABLE'?lang('ClinicRooms.unavailableReason'):($item['after_outcome']['localized_reason']??$item['after_outcome']['reason']??''))) ?></p><input type="hidden" name="dispositions[<?= $id ?>][action]" value="retain"><div class="form-field"><label for="impact-reason-<?= $id ?>"><?= esc(lang('DoctorScheduleSettings.retainReason')) ?></label><textarea id="impact-reason-<?= $id ?>" name="dispositions[<?= $id ?>][reason]" rows="3" minlength="3" maxlength="500" required placeholder="<?= esc(lang('DoctorScheduleSettings.reasonRequired'),'attr') ?>"></textarea></div><?php if(!empty($item['edit_url'])): ?><a class="button secondary" href="<?= esc($item['edit_url'],'attr') ?>" target="_blank" rel="noopener noreferrer"><?= esc(lang('DoctorScheduleSettings.rescheduleLink')) ?></a><?php endif; ?></section>
-<?php elseif(isset($retained_exceptions[$id])): ?><section class="form-section" id="impact-retained-<?= $id ?>"><header><h2><?= esc(lang('DoctorScheduleSettings.retainException')) ?> · #<?= $id ?></h2></header><p class="care-preserve-lines"><?= esc($retained_exceptions[$id]['reason']) ?></p><?php if(!empty($item['edit_url'])): ?><a class="button secondary" href="<?= esc($item['edit_url'],'attr') ?>" target="_blank" rel="noopener noreferrer"><?= esc(lang('DoctorScheduleSettings.rescheduleLink')) ?></a><?php endif; ?></section><?php endif;endforeach; ?>
-<?php if($preview): ?><section class="form-section"><label class="settings-switch"><span><?= esc(lang('DoctorScheduleSettings.acknowledgePrompt')) ?></span><input type="checkbox" name="acknowledged" value="1" required></label><p><?= esc(lang('DoctorScheduleSettings.communicationGate')) ?></p><footer class="settings-save"><button type="submit" class="button secondary" name="refresh_preview" value="1" formnovalidate formaction="<?= base_url('settings/preview-schedule-impact') ?>"><?= esc(lang('DoctorScheduleSettings.refreshReport')) ?></button><button type="submit" class="button primary"><?= esc(lang('DoctorScheduleSettings.applyChanges')) ?></button></footer></section></form>
-<?php elseif(has_permission('settings','edit')): ?><form method="post" action="<?= base_url('settings/preview-schedule-impact') ?>" class="form-section"><?= csrf_field() ?><input type="hidden" name="target_type" value="clinic_hours"><input type="hidden" name="refresh_preview" value="1"><input type="hidden" name="proposed_dto_json" value="<?= esc(json_encode($current_dto,JSON_THROW_ON_ERROR),'attr') ?>"><button class="button primary" type="submit"><?= esc(lang('DoctorScheduleSettings.reviewCurrent')) ?></button></form><?php endif; ?></div>
+<?= $this->section('styles') ?>
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-settings.css') ?>?v=<?= esc(asset_version('assets/css/studio-settings.css')) ?>">
 <?= $this->endSection() ?>
-<?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-schedule-impact.js') ?>?v=<?= esc(asset_version('assets/js/studio-schedule-impact.js')) ?>" defer></script><?= $this->endSection() ?>
+
+<?= $this->section('content') ?>
+<div class="impact-workspace">
+    <header class="record-heading">
+        <div>
+            <h1><?= esc(lang('DoctorScheduleSettings.recheckReport')) ?></h1>
+            <p><?= esc(lang('DoctorScheduleSettings.currentReportHelp')) ?></p>
+        </div>
+        <a class="button secondary" href="<?= base_url('settings?tab=hours') ?>">
+            <?= esc(lang('DoctorScheduleSettings.backToHours')) ?>
+        </a>
+    </header>
+
+    <?php if ($unresolvedIds): ?>
+        <p class="settings-warning" data-unresolved-impact>
+            <?= esc(lang('DoctorScheduleSettings.unresolvedVisit')) ?> · <?= count($unresolvedIds) ?>
+        </p>
+    <?php endif ?>
+
+    <section class="form-section">
+        <header><h2><?= esc(lang('DoctorScheduleSettings.lastAuditTitle')) ?></h2></header>
+        <?php if (!empty($latest_audit)): ?>
+            <?php
+            $auditLabel = match ($latest_audit['target_type'] ?? '') {
+                'room_retirement' => 'ClinicRooms.retirement',
+                'provider_profile' => 'DoctorScheduleSettings.doctorAvailability',
+                default => 'DoctorScheduleSettings.clinicHours',
+            };
+            $auditTargetId = !empty($latest_audit['target_id']) ? '#' . (int) $latest_audit['target_id'] : '';
+            $auditFields = [
+                'applied_at' => 'DoctorScheduleSettings.date',
+                'actor_user_id' => 'DoctorScheduleSettings.actor',
+                'affected_count' => 'DoctorScheduleSettings.affectedVisits',
+                'state_digest' => 'DoctorScheduleSettings.auditReference',
+            ];
+            ?>
+            <dl class="settings-summary">
+                <?php foreach ($auditFields as $key => $label): ?>
+                    <div>
+                        <dt><?= esc(lang($label)) ?></dt>
+                        <dd dir="ltr"><?= esc($latest_audit[$key] ?? '—') ?></dd>
+                    </div>
+                <?php endforeach ?>
+                <div>
+                    <dt><?= esc(lang('DoctorScheduleSettings.changedSetting')) ?></dt>
+                    <dd><?= esc(lang($auditLabel)) ?> <bdi dir="ltr"><?= esc($auditTargetId) ?></bdi></dd>
+                </div>
+            </dl>
+        <?php else: ?>
+            <p><?= esc(lang('DoctorScheduleSettings.auditUnavailable')) ?></p>
+        <?php endif ?>
+    </section>
+
+    <?= view('settings/partials/studio_impact_counts', ['report' => $report], ['saveData' => false]) ?>
+    <?= view('settings/partials/studio_impact_rows', [
+        'report' => $report,
+        'preview' => false,
+        'retained_exceptions' => $retained_exceptions,
+    ], ['saveData' => false]) ?>
+
+    <?php foreach ($report['items'] as $item): ?>
+        <?php
+        $id = (int) $item['appointment_id'];
+        if (!empty($item['after_outcome']['compliant']) || !isset($retained_exceptions[$id])) {
+            continue;
+        }
+        ?>
+        <section class="form-section" id="impact-retained-<?= $id ?>">
+            <header>
+                <h2><?= esc(lang('DoctorScheduleSettings.retainException')) ?> · <bdi dir="ltr">#<?= $id ?></bdi></h2>
+            </header>
+            <p class="care-preserve-lines"><?= esc($retained_exceptions[$id]['reason']) ?></p>
+            <?php if (!empty($item['edit_url'])): ?>
+                <a class="button secondary" href="<?= esc($item['edit_url'], 'attr') ?>" target="_blank" rel="noopener noreferrer">
+                    <?= esc(lang('DoctorScheduleSettings.rescheduleLink')) ?>
+                </a>
+            <?php endif ?>
+        </section>
+    <?php endforeach ?>
+
+    <?php if (has_permission('settings', 'edit')): ?>
+        <form method="post" action="<?= base_url('settings/preview-schedule-impact') ?>" class="form-section">
+            <?= csrf_field() ?>
+            <input type="hidden" name="rendered_clinic_id" value="<?= (int) session('active_clinic_id') ?>">
+            <input type="hidden" name="target_type" value="clinic_hours">
+            <input type="hidden" name="settings_revision" value="<?= esc($settingsRevision ?? '', 'attr') ?>">
+            <input type="hidden" name="refresh_preview" value="1">
+            <input type="hidden" name="proposed_dto_json" value="<?= esc(json_encode($current_dto, JSON_THROW_ON_ERROR), 'attr') ?>">
+            <button class="button primary" type="submit"><?= esc(lang('DoctorScheduleSettings.reviewCurrent')) ?></button>
+        </form>
+    <?php endif ?>
+</div>
+<?= $this->endSection() ?>
+
+<?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/studio-schedule-impact.js') ?>?v=<?= esc(asset_version('assets/js/studio-schedule-impact.js')) ?>" defer></script>
+<?= $this->endSection() ?>

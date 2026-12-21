@@ -302,7 +302,7 @@ class PlanGuard
         }
     }
 
-    private static function whatsAppLimit(mixed $limit): ?int
+    public static function whatsAppLimit(mixed $limit): ?int
     {
         return is_int($limit) || (is_string($limit) && preg_match('/^(-1|[0-9]+)$/D', $limit))
             ? (int) $limit : null;
@@ -505,6 +505,17 @@ class PlanGuard
         $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
         return [
             'finance' => $this->explicitReportGrant($features),
+            'export' => ($features['exports']['enabled'] ?? null) === true,
+        ];
+    }
+
+    /** Keep legacy report visibility and the strict export grant independent on money pages. */
+    public function financePageGrants(int $clinicId): array
+    {
+        $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
+        return [
+            'finance' => $this->featureEnabled($features, 'finance_reports.enabled')
+                || $this->featureEnabled($features, 'reports'),
             'export' => ($features['exports']['enabled'] ?? null) === true,
         ];
     }

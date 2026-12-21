@@ -132,6 +132,12 @@ class TenantFilter implements FilterInterface
             $permissionService = new \App\Services\PermissionService();
         }
 
+        if (\App\Libraries\StudioContext::stale($request)) {
+            return service('response')->setStatusCode(403)->setJSON([
+                'error' => ['code' => 'tenant_context_changed', 'message' => lang('Studio.contextChanged')],
+            ]);
+        }
+
         $isImpersonating = $session->get('is_impersonating') === true;
         $impersonatedClinicId = (int) ($session->get('impersonated_clinic_id') ?? 0);
         if ($isImpersonating && $impersonatedClinicId > 0 && $impersonatedClinicId === $activeClinicId && $session->get('global_mode') !== true) {

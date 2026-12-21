@@ -13,6 +13,24 @@ final class ValidationRedirectSerializationTest extends TestCase
             self::assertSame($scenario!=='password',$result['input']);
         }
     }
+    public function testFailureUsesLocalizedTextAndRestoresOnlyContactFields(): void
+    {
+        foreach (['en','ar'] as $locale) {
+            foreach (['profile-fail'=>'profileNotSaved', 'password-wrong-fail'=>'passwordIncorrect',
+                'password-save-fail'=>'passwordNotSaved'] as $case=>$label) {
+                $raw = shell_exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(dirname(__DIR__).'/_support/fixtures/ValidationRedirect.php')
+                    .' '.escapeshellarg($case).' '.$locale);
+                self::assertIsString($raw);
+                self::assertStringNotContainsString('private-diagnostic', $raw);
+                $response = json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+                $message = lang('CredentialForm.'.$label, [], $locale);
+                self::assertSame($case==='password-wrong-fail' ? ['errors'=>['current_password'=>$message]] : ['error'=>$message],
+                    $response['flash']);
+                self::assertSame($case==='profile-fail' ? ['first_name','last_name','email','phone'] : [], $response['retained']);
+            }
+        }
+    }
+
     public function testActualValidatorCannotBeJsonConsumedAsPublicErrors(): void
     {
         $validation=\Config\Services::validation(null,false);

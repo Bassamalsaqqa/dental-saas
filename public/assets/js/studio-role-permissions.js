@@ -52,7 +52,7 @@ document.querySelectorAll('[data-role-form] [data-permission-tools]').forEach(to
         reviewing = !reviewing;
         refresh();
     });
-    for (const {group, edit} of groups) {
+    for (const {group, edit, inputs} of groups) {
         edit.addEventListener('click', () => {
             reviewing = false;
             category.value = group.dataset.permissionModule;
@@ -60,17 +60,15 @@ document.querySelectorAll('[data-role-form] [data-permission-tools]').forEach(to
             category.focus();
         });
         group.addEventListener('change', refresh);
-        // Studio management applies a category action without dispatching checkbox changes.
         group.addEventListener('click', event => {
-            if (event.target.closest('[data-permission-select]')) refresh();
+            const action = event.target.closest('[data-permission-select]');
+            if (!action) return;
+            for (const input of inputs) {
+                if (!input.disabled) input.checked = action.dataset.permissionSelect === '1';
+            }
+            refresh();
         });
     }
-    // After Studio validates, its usual first checkbox may be in a filtered-out category.
-    form.parentElement.addEventListener('submit', event => {
-        if (event.target === form && !error.hidden && category.value) {
-            form.querySelector('[data-permission-module]:not([hidden]) .permission-checkbox')?.focus();
-        }
-    });
     function resetView() {
         reviewing = false;
         category.value = '';
@@ -79,7 +77,10 @@ document.querySelectorAll('[data-role-form] [data-permission-tools]').forEach(to
     }
     form.addEventListener('reset', () => queueMicrotask(resetView));
     form.closest('dialog')?.addEventListener('close', resetView);
-    window.addEventListener('pageshow', refresh);
+    // Ordinary navigation already initialized below. Reload and history may restore native choices.
+    window.addEventListener('pageshow', event => {
+        if (event.persisted || performance.getEntriesByType('navigation')[0]?.type !== 'navigate') refresh();
+    });
     refresh();
     tools.hidden = false;
 });

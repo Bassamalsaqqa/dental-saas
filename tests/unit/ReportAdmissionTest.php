@@ -249,28 +249,46 @@ final class ReportAdmissionTest extends \Tests\Support\PhaseBFixture
         $path = $this->root.'/oversized.png';
         $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
         file_put_contents($path,str_pad($png,524289,"\0"));
-        try {
+        $submit = function (int $clinic, array $review = []) use ($path, $prior): \DOMXPath {
             service('superglobals')->setFilesArray(['clinic_logo'=>['name'=>'logo.png','type'=>'image/png','size'=>filesize($path),
                 'tmp_name'=>$path,'error'=>UPLOAD_ERR_OK]]);
             $security = config('Security');
             $hash = service('security')->getHash();
-            $this->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic',[
-                'rendered_clinic_id' => (string) $this->otherClinic,
+            $response = $this->withSession()->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic', $review + [
+                'rendered_clinic_id' => (string) $clinic,
                 $security->tokenName=>$hash,'clinic_name'=>'Synthetic','clinic_address'=>'Clinic street',
                 'clinic_email'=>'clinic@example.test','clinic_phone'=>'1234567890','clinic_website'=>'',
                 'clinic_tagline'=>'','clinic_logo_remove'=>'1',
-            ])->assertRedirectTo('/settings?tab=clinic');
-            self::assertSame(lang('UI.settingsClinicChanged'), session()->getFlashdata('error'));
+            ]);
+            $response->assertRedirect();
             self::assertNull(session()->getFlashdata('settings_'.session('user_id').'_'.$this->clinic.'_clinic'));
-            $hash = service('security')->getHash();
-            $this->withHeaders(['Cookie'=>$security->cookieName.'='.$hash])->post('/settings/updateClinic',[
-                'rendered_clinic_id' => (string) $this->clinic,
-                $security->tokenName=>$hash,'clinic_name'=>'Synthetic','clinic_address'=>'Clinic street',
-                'clinic_email'=>'clinic@example.test','clinic_phone'=>'1234567890','clinic_website'=>'',
-                'clinic_tagline'=>'','clinic_logo_remove'=>'1',
-            ])->assertRedirect();
-            self::assertArrayHasKey('clinic_logo',session()->getFlashdata('settings_'.session('user_id').'_'.$this->clinic.'_clinic')['errors'] ?? []);
+            $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^tab=clinic&retry=[a-f0-9]{32}$/D', $query);
+            $response->assertRedirectTo(base_url('settings?' . $query));
+            service('superglobals')->setFilesArray($prior);
+            service('superglobals')->setGlobalArray('post', []);
+            $page = $this->withSession()->withHeaders([])->get('/settings?' . $query);
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->response()->getBody(), LIBXML_NOERROR | LIBXML_NONET);
+            $dom = new \DOMXPath($doc);
+            self::assertSame((string) $this->clinic, $dom->evaluate('string(//form[@data-settings-form]//input[@name="rendered_clinic_id"]/@value)'));
             self::assertSame('file/download/123',(new \App\Models\SettingsModel($this->db))->getSetting('clinic_logo_path'));
+            return $dom;
+        };
+        try {
+            $alert = '//*[@data-settings-errors and @role="alert" and @tabindex="-1"]';
+            $stale = $submit($this->otherClinic);
+            self::assertSame(lang('UI.settingsClinicChanged'), $stale->evaluate("string($alert/p)"));
+            self::assertSame(0, $stale->query('//form[@data-recovered]')->length);
+            $revision = $stale->evaluate('string(//form[@data-settings-form]//input[@name="settings_revision"]/@value)');
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+            $invalid = $submit($this->clinic, ['settings_revision' => $revision]);
+            self::assertSame(lang('UI.settingsClinicLogoHelp'), $invalid->evaluate('string(' . $alert . '//a[@href="#setting-clinic_logo"])'));
+            $form = '//form[@data-recovered and @data-settings-form]';
+            self::assertSame('Synthetic', $invalid->evaluate('string(' . $form . '//input[@name="clinic_name"]/@value)'));
+            self::assertSame(1, $invalid->query($form . '//input[@id="setting-clinic_logo" and @type="file" and not(@disabled) and not(@value)]')->length);
+            self::assertSame(1, $invalid->query($form . '//input[@name="clinic_logo_remove" and not(@checked)]')->length);
         } finally {
             service('superglobals')->setFilesArray($prior);
         }

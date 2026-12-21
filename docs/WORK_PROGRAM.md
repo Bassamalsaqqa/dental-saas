@@ -1,68 +1,44 @@
 # DENTA+ work register
 
-[Revision C](DENTA_FINAL_MILESTONE.md) contains the full acceptance brief and the earlier task appendix. [Installed state](PROJECT_STATE.md) and the [runbook](OPERATIONS_RUNBOOK.md) govern releases. See the [dated evidence](https://github.com/Bassamalsaqqa/dental-saas/blob/34745821fb3e9e921345bc422f6cad1038067879/docs/WORK_PROGRAM.md) for reproductions, test commands, measurements, historical decisions and handoffs.
+[Revision C](DENTA_FINAL_MILESTONE.md) defines acceptance. [Installed state](PROJECT_STATE.md) and [operations](OPERATIONS_RUNBOOK.md) govern release. The [PR 32 register](https://github.com/Bassamalsaqqa/dental-saas/blob/c11a95fe32f973d2d3100ef601ea410a072aa1d1/docs/WORK_PROGRAM.md) preserves earlier reproductions, timings and decisions. The indexes below retain those evidence boundaries.
 
 <a id="candidate-since-29d91adc"></a>
 
-## Clinic workflows released in PR 32
-
-[PR 32](https://github.com/Bassamalsaqqa/dental-saas/pull/32) started at `a58e321e` with 273 templates. At `67bd888f`, reviewers traced all 280, covering 93 clinical and patient files, 89 financial, stock and settings files and 98 shared, platform and access files. See the [test-by-test record at merge](https://github.com/Bassamalsaqqa/dental-saas/blob/d10afd1b2cef8c43ae1443edf703b31a16328044/docs/WORK_PROGRAM.md#verification-scope) for reproductions and limits.
+## Clinic day • local candidate on c11a95fe
 
 ### Verification scope
 
-The [administrator runner](../tests/regression/administrator/run.py) used fresh, ownership-checked copies of synthetic MariaDB 11.8.6 with private runtime storage. At `20fb3ff6` the 11 selections below passed 288 test executions and 21,743 assertions. Each run stopped its services and retired its scratch directory. The separate `--routes` check resolved 691 route targets, including 15 HEAD mappings. This establishes handler coverage only. The [Control Plane cases](../tests/unit/TenantDashboardSubscriptionTimezoneTest.php) passed another 4 tests and 98 assertions. No production data, real dispatch or schema changes were needed.
+This working tree has no release approval. Use [the isolated runner](../tests/regression/administrator/run.py) only after its synthetic database preflight. Check both languages and role boundaries. Run `python3 -B scripts/verify_milestone.py --details` for index coverage only.
 
-| Selection | Tests / assertions | Selection | Tests / assertions |
-|---|---:|---|---:|
-| `--workflows` | 109 / 3,369 | `--journeys` | 29 / 4,500 |
-| `--history` | 7 / 786 | `--clinical-browser` | 46 / 2,180 |
-| `--finance-boundary` | 34 / 3,597 | `--finance-csv` | 3 / 3,785 |
-| `--registration` | 10 / 217 | `--booking-race` | 2 / 65 |
-| `--whatsapp` | 3 / 105 | `--dispatch` | 1 / 2,959 |
-| `--api` | 44 / 180 | | |
-
-A separate rehearsal on the same source checked all 17 release page markers in English and Arabic on a temporary editor with financial report access. VERIFIED in the journey table applies only to the stated automated cases. The user trials, physical hardware, clinician review and activation decisions below remain separate.
+On 21 December 2026 the local review paired 112 screens in English and Arabic at two widths. Traces reached 262 of 317 view files in both languages. The other 55 have source review only in that inventory. The signed-in reflow run found zero overflows across 360 layouts. The SaaS guardrails passed. The [frontend source guard](../scripts/ci/frontend_rebuild_guard.php) now checks the PR 32 baseline, exact clinic day source `a6fce016` and [317 view registrations](UI_CLINIC_DAY_COVERAGE.csv). Its offline regression rejects staged drift. The original PR 22 comparison remains available with `--pr22`. Human acceptance remains pending for 284 entries under `--final`.
 
 ### Booking evidence
 
-- [Setup](../tests/unit/DoctorIdentityWorkflowTest.php) covered hours, a sole room and no-login doctor, language recovery, availability, saved calendars and retiring a booked room. [Parallel capacity](../tests/unit/PhaseBUpdatePreservationTest.php), [membership](../tests/unit/P0MembershipMutationReviewTest.php) and [stale advice](../tests/unit/PR3SameClinicSchedulingRaceTest.php) checked distinct identities and retained history.
-- [Registration](../tests/unit/PatientRegistrationNavigationRouteTest.php) checked shared-phone review and both searches by Arabic name, partial English name and phone. [Scripted reception](../tests/regression/ReceptionOffline.cjs) took three decisions after a supplied slot with sole resources. Responses were simulated. Separate routes verified persistence. Wider phone formats and human timing remain open.
-- [Ordinary visits](../tests/unit/Issue29PostCommitAndSlotAdviceTest.php) kept past and ongoing times separate from audit time. [Concurrent bookings](../tests/unit/PhaseBConcurrencyTest.php) had one winner. [Corrections](../tests/unit/AppointmentScheduleAmendmentSqlTest.php) preserved original records through replay. [Transitions](../tests/unit/AppointmentTransitionRoutingHttpTest.php) covered recovery, same-day booking and checkout with one editor. Role boundaries ran separately.
+[Reception](../tests/regression/ReceptionOffline.cjs) and [registration](../tests/unit/PatientRegistrationNavigationRouteTest.php) cover phone-first lookup, intentional sharing and booking recovery. [Setup](../tests/unit/DoctorIdentityWorkflowTest.php) includes missing providers and rooms. Selecting a visit leaves its stage unchanged. Transfer to reception, completion and payment remain separate.
 
 ### Clinical evidence
 
-- [Handoffs](../tests/unit/ClinicalHandoffWorkflowHttpTest.php) and [prescriptions](../tests/unit/PrescriptionWorkflowTest.php) retained attribution, patient and visit across retries. The treatment regression reproduced a link to a reassigned examination and passed all 26 assertions after correction. A finance-restricted clinician updated contact details without changing history or seeing invoices.
-- [Earlier narrative loss](https://github.com/Bassamalsaqqa/dental-saas/issues/29#issuecomment-7865372989) was reproduced on unsigned notes. [Visit through addendum](../tests/unit/PatientWorkflowRoutingHttpTest.php) verified unchanged bytes after changed and cleared answers, signing authority, repeat refusal, original hash, correction and bilingual print after a rename. [Alerts](../tests/regression/ClinicalAlertsOffline.cjs) cleared on search and ignored stale results.
-- One planned procedure reached acceptance, booking, queue removal, doctor correction and completion with one stock use and charge. Completion includes start. Replay preserved the ledger. [Separate roles](../tests/unit/FinanceSalaryWorkflowHttpTest.php) exercised immediate start. [Chart recovery](../tests/regression/ChartEntryOffline.cjs) distinguished saved changes from failed refreshes.
-- [Staff signing](../tests/unit/ContractConsentWorkflowTest.php) checked viewer denial, blank ink, exact bytes, conflicting retries and journal recovery. [PNG/PDF checks](../tests/unit/ClinicalFileAuthorizationTest.php) covered multipart upload, lost confirmation, rollback, quota, private preview and download, and tenant denial. Physical kiosk and wider imaging acceptance remain open.
+[Handoff](../tests/unit/ClinicalHandoffWorkflowHttpTest.php) uses linked examinations. Preserve stored chart and costs on unrelated draft edits. Reject a changed record before confirmation. Signed records and prior narratives stay intact. Check [clinical scope](CLINICAL_CURRENT_STATE.md) before changing governance.
 
 ### Finance and stock evidence
 
-- Checkout used no-charge visits and seeded invoices. [Actual posting](../tests/unit/FinanceSalaryWorkflowHttpTest.php) reconciled 123.45 ILS less 6.78, receipts of 37.89 cash and 54.32 by transfer, and 24.46 outstanding across both prints. A 0.30 receipt, −0.10 refund and −0.20 void netted zero. [Contending payments](../tests/unit/FinanceSettlementConcurrencyTest.php) verified one receipt, replay and stale refusal.
-- Screen, print and CSV reconciled 502 documents and events, 3,514 ILS closing, USD filters and unknown units. One employee had 250 paid and 550 due in ILS, 62.50 USD due and a separate 20 ILS share paid. [Treasury](../tests/unit/ClinicTreasuryReconciliationTest.php) matched independent balances and five owner figures at three cutoffs. [Report checks](../tests/standalone/ReportWorkspace.php) enforced applied filters and separate financial and export grants.
-- [Stock](../tests/unit/InventoryMovementLedgerTest.php) reconciled units, quantities, denial, shortage and rollback. Two withdrawals of two from five left one in the item and lot. Reorder changed only the preferred supplier draft. A 24 ILS bill less 10 paid left 14 in supplier history and statement. [Lot checks](../tests/standalone/InventoryBatchBalances.php) separated active expiry, uncertain allocation and history without re-costing.
+[Settlement](../tests/unit/FinanceSalaryWorkflowHttpTest.php) covers stale requests, retry, receipt history and currency. Show a historical remainder only when provable. First full FX void uses original cents. [Daily inflow](../app/Services/FinanceCashReadService.php) separates physical cash from all methods. Combined checkout stays disabled. [Platform billing](../tests/regression/PlatformBillingOffline.cjs) has a separate partial payment workflow.
 
 ### Workspace and performance
 
-- [Signed-in reflow](../tests/regression/administrator/WorkspaceReflow.cjs) passed 360 checks across both languages at 1366, 768, 390 and 320 px, including doubled root text at 320. At 390 × 844 in Arabic, Receive payment moved from 1,138 to 252 px. The first action moved from 2,677 to 782 for finance, 2,146 to 730 for examination, 1,346 to 782 for treatment and 1,344 to 782 for prescription. WhatsApp **status** reached 381 px. These offsets exclude scrolling and do not prove physical usability.
-- [Paired browser timings](../tests/regression/perf-http/README.md#signed-in-browser-comparison) at `f31d7616` used 3,120 observations. Median first-open times across four profiles fell from 471 to 267 ms for the directory and 366 to 291 for the timeline. Examination rose from 142 to 150 with fresh alert checks. [HTML timings](../tests/regression/perf-http/README.md#pr-32-follow-up) were nearly flat over 2,400 requests. With [100,000 stock movements](../tests/regression/perf-http/README.md#inventory-catalogue-and-alerts), catalogue and alert medians fell from 332 to 86 ms and 2,819 to 116 ms.
-- [Registry extraction](../app/Views/components/studio_clinical_registry.php) reduced combined source from 22,472 to 14,742 bytes. All 48 normalized renders agreed. A 100-entry timeline fell from 1,999 to 600 descendants. Keep legacy consumers, public paths and pinned Tailwind.
+Synthetic EN/AR comparisons include mobile, keyboard, doubled text and clinic/platform switching. Compare usable time and query count on matched fixtures. Directory batching reduced queries from 967 to 30 for clinics and 1,965 to 30 for users during development. Browser timings vary and cannot predict production capacity.
 
 ### Communications and administration
 
-[Isolated dispatch](../tests/regression/administrator/OfflineDispatchSql.php) checked signed intake, deferred authorization and 100 ILS physical cash versus 300 gross including card. [Clinic setup](../tests/regression/WhatsAppClinicSettings.cjs) covered saved choices, pause, opt-out and keyboard. Platform tests separated rejected drafts from readiness, allowed all switches off, required an explicit plan term and checked standing before clinic entry. [Staff activation](WHATSAPP_CURRENT_STATE.md#staff-assistant-pilot-checklist) still requires separate approval, verified identity, consent and observed delivery.
+[WhatsApp](WHATSAPP_CURRENT_STATE.md) keeps staff access, patient preferences and provider setup separate. Preserve withdrawals on number changes. Staff activation, dispatch and provider testing require separate approval. [API](APP_API_CONTRACT.md) clients can opt into version checks. Old clients without versions cannot detect a stale read.
 
-## Release status
+### Release status
 
-[Project state](PROJECT_STATE.md) owns the installed commit, verification and checkpoint. PR 32 went live at `d10afd1b` on December 19. The 2,504 tracked files total 42,677,176 bytes, up from 2,439 files and 41,548,568 bytes at `5b69670e`. Changes cover 158 application paths, 39 public assets, 123 test paths, 14 documents and three scripts. Tests account for 919,632 of the 1,128,608 added bytes. The shared clinical registry shrank. The release changed source only. Staff messaging and combined checkout stayed disabled. No migration or historical rewrite ran. [Recovery after reopening](OPERATIONS_RUNBOOK.md#pr-32-source-recovery) must preserve earlier narratives and access to stored reports. The [previous register](https://github.com/Bassamalsaqqa/dental-saas/blob/5d7ebac97678b236c6fcc09e6dd1105caac7df23/docs/WORK_PROGRAM.md) retains the original release checks and intermediate measurements.
+[Role name uniqueness](../app/Database/Migrations/2026-12-20-000001_ScopeRoleNamesToClinic.php) requires a separate database operation. Only the isolated test was authorized. The existing global index still blocks duplicate names across clinics until rollout. Rollback refuses conflicts. Never rename existing roles to force it.
 
-## Local verification of the release
+### Issue 29 verification
 
-Run `python3 -B scripts/verify_milestone.py --details` for the 136 tasks, 27 findings, 40 journeys and 12 controls. Use `--files` for the Git inventory. A valid index proves that the rows are accounted for. It cannot establish release readiness.
-
-### December 19 checks
-
-[Guarded database and workflow results](#verification-scope) apply to the application code in this release. The sandbox dry run previously identified 77 included and 13 excluded definitions for baseline mode. Only that baseline has physical bootstrap evidence. Keep all-source mode and staged definitions out of ordinary verification.
+[Historical baseline proof](https://github.com/Bassamalsaqqa/dental-saas/blob/c11a95fe32f973d2d3100ef601ea410a072aa1d1/docs/WORK_PROGRAM.md#issue-29-verification) covers 77 applied definitions, 69 tables and 37 foreign keys. Check relationships as well as counts. Keep all-source and staged definitions out of routine verification.
 
 ### Remaining product evidence
 
@@ -71,12 +47,6 @@ Run `python3 -B scripts/verify_milestone.py --details` for the 136 tasks, 27 fin
 - **DX-07.** Review covered nine Spark commands, three tenant jobs and 46 scripts. [Recording tests](../tests/standalone/NotificationCommands.php) covered 35 subprocess cases. Invalid clinic arguments now fail. Omission still selects all clinics. Authorize the full eligible backlog before dispatch. No live jobs or provider calls ran.
 
 Next, observe an older Arabic-speaking manager handling a synthetic shared-phone family, a moved visit, check-in, partial payment, balance explanation and messaging status. Have a clinician check history, drafts, treatment, tooth orientation, surfaces, medicines and paper output. Repeat with an English speaker and separate cashier on real phones and workstations. Record time, help, wrong turns, identity or money errors and duplicate effects. Stop on serious error and retest coached tasks.
-
-## Issue 29 verification
-
-[Issue 29](https://github.com/Bassamalsaqqa/dental-saas/issues/29) closed after the [executor](../scripts/DeveloperSandboxExecutor.php) cleared stale column metadata and restored the missing roles constraint. Counts alone had missed 11 relationships. At `c8acde8b` eight stages verified 90 pinned sources, 77 applied migrations, 69 tables, 37 foreign keys including all 12 required clinic relationships, zero orphans, RBAC, settings, login, outbound lockdown and router isolation. Offline checks passed 40 tests and 171 assertions.
-
-A separate role copy handled 30 requests including seven CSRF-protected submissions. Rejected switching preserved the clinic. Global transitions rotated sessions and retained audit events. Three API requests with cookies alone returned JSON 401. The `df39cd35` regression verified rotation after 301 seconds. Both listeners stopped and donor bytes remained unchanged. See the [bootstrap and ownership record](https://github.com/Bassamalsaqqa/dental-saas/blob/d10afd1b2cef8c43ae1443edf703b31a16328044/docs/WORK_PROGRAM.md#issue-29-verification). This trial excludes impersonation, all-source mode and live parity.
 
 ## Task index
 

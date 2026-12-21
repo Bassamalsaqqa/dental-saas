@@ -305,7 +305,8 @@ class DispatchService
             ->where('channel_type', $channelType)
             ->first();
 
-        $config = $this->channelModel->getConfig($clinicId, $channelType);
+        // The connection and its validation must come from the same read.
+        $config = $channelRow ? $this->channelModel->decodeConfigRow($channelRow) : null;
 
         $channelReady = false;
         if ($channelRow) {

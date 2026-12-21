@@ -187,45 +187,57 @@ class WhatsAppTriggerCatalog
 
     public function validateTriggerTemplateConfig(string $triggerKey, array $config): array
     {
-        $catalog = $this->all();
-        $meta = $catalog[$triggerKey] ?? null;
+        $errors = $this->templateFieldErrors($triggerKey, $config);
+        return array_merge([], ...array_values($errors));
+    }
+
+    /** Keep errors attached to the submitted fields, before applying any stored defaults. */
+    public function templateFieldErrors(string $triggerKey, array $config): array
+    {
+        $meta = $this->all()[$triggerKey] ?? null;
         if ($meta === null) {
-            return ['Unknown trigger key.'];
+            return ['name'=>['Unknown trigger key.']];
         }
 
         $errors = [];
         $availableVarKeys = array_keys((array) ($meta['available_vars'] ?? []));
         $name = trim((string) ($config['name'] ?? ''));
         if ($name === '') {
-            $errors[] = 'Approved Meta template name is required.';
+            $errors['name'][] = lang('Studio.psMetaNameRequired');
         }
 
         $headerKey = trim((string) ($config['header_param_key'] ?? ''));
         if ($headerKey !== '' && !in_array($headerKey, $availableVarKeys, true)) {
-            $errors[] = sprintf('Header variable "%s" is not allowed for this trigger.', $headerKey);
+            $errors['header_param_key'][] = lang('Studio.psMetaHeaderUnknown', [$headerKey]);
         }
 
         $bodyKeys = $config['body_param_keys'] ?? [];
         if (!is_array($bodyKeys) || $bodyKeys === []) {
-            $errors[] = 'At least one body variable is required.';
+            $errors['body_param_keys'][] = lang('Studio.psMetaBodyRequired');
         } else {
             foreach ($bodyKeys as $bodyKey) {
                 $cleanKey = trim((string) $bodyKey);
                 if ($cleanKey === '' || !in_array($cleanKey, $availableVarKeys, true)) {
-                    $errors[] = sprintf('Body variable "%s" is not allowed for this trigger.', $cleanKey);
+                    $errors['body_param_keys'][] = lang('Studio.psMetaBodyUnknown', [$cleanKey]);
                 }
             }
         }
 
         $buttonType = trim((string) ($config['button_type'] ?? ''));
         $buttonParamKey = trim((string) ($config['button_param_key'] ?? ''));
-        if ($buttonType !== '' && $buttonParamKey === '') {
-            $errors[] = 'Button variable is required when button type is enabled.';
+        if (!in_array($buttonType, ['', 'quick_reply', 'url'], true)) {
+            $errors['button_type'][] = lang('Studio.psMetaButtonType');
+        }
+        if (!ctype_digit((string) ($config['button_index'] ?? '0'))) {
+            $errors['button_index'][] = lang('Studio.psMetaButtonIndex');
+        }
+        if (in_array($buttonType, ['quick_reply', 'url'], true) && $buttonParamKey === '') {
+            $errors['button_param_key'][] = lang('Studio.psMetaButtonRequired');
         }
         if ($buttonParamKey !== '' && !in_array($buttonParamKey, $availableVarKeys, true)) {
-            $errors[] = sprintf('Button variable "%s" is not allowed for this trigger.', $buttonParamKey);
+            $errors['button_param_key'][] = lang('Studio.psMetaButtonUnknown', [$buttonParamKey]);
         }
 
-        return array_values(array_unique($errors));
+        return array_map('array_unique', $errors);
     }
 }

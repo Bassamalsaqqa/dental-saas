@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\RecordRevision;
 use App\Models\ClinicModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\ControlPlaneAuditModel;
@@ -69,23 +70,45 @@ class ControlPlaneSubscriptionService
         $this->auditService = $auditService ?? new ControlPlaneAuditService(new ControlPlaneAuditModel($this->db));
     }
 
-    /**
-     * Start a new subscription for a clinic, superseding any existing active/paused subscriptions.
-     */
+    /** The displayed winner may be closed, and more than one term may be superseded. */
+    public function replacementReview(int $clinic): array
+    {
+        return SubscriptionReplacementReview::fromRows(
+            $this->subscriptionModel,
+            $clinic,
+            $this->subscriptionModel->getCurrentSubscription($clinic),
+            $this->replacementRows($clinic, false)
+        );
+    }
+
+    /** Direct changes require the operator's review. Approval has its own request preconditions. */
     public function startSubscription(
         int $clinicId,
         int $planId,
         string $duration,
         int $actorUserId,
-        ?string $route = '/controlplane/clinics/subscription/start'
+        ?string $route = '/controlplane/clinics/subscription/start',
+        mixed $expectedReview = null
     ): array {
         // Pre-validation (outside transaction, zero writes)
         if ($clinicId <= 0 || $planId <= 0 || $actorUserId <= 0) {
             return ['success' => false, 'code' => 'invalid_plan'];
         }
 
-        return $this->requestTransaction($actorUserId, true, function () use ($clinicId, $planId, $duration, $actorUserId, $route) {
-            $activeSubs = $this->lockReplacement($clinicId, $planId, $duration, $actorUserId);
+        return $this->requestTransaction($actorUserId, true, function () use (
+            $clinicId, $planId, $duration, $actorUserId, $route, $expectedReview
+        ) {
+            $this->lockRequestTarget($planId, $clinicId, $duration);
+            $activeSubs = $this->replacementRows($clinicId, true);
+            $current = $this->subscriptionModel->lockCurrentSubscription($clinicId);
+            $this->authorizeLocked($clinicId, $actorUserId, true);
+            if (!is_string($expectedReview) || !preg_match('/^[a-f0-9]{64}$/D', $expectedReview)) {
+                throw new \RuntimeException('MISSING_CONCURRENCY_TOKEN');
+            }
+            $review = SubscriptionReplacementReview::fromRows($this->subscriptionModel, $clinicId, $current, $activeSubs);
+            if (!RecordRevision::matches($expectedReview, $review['revision'])) {
+                throw new \RuntimeException('STALE_STATE');
+            }
             $startAt = ClinicSubscriptionModel::nowUtc();
             $endAt = ClinicSubscriptionModel::resolveEndAt($duration, $startAt);
             if ($endAt === false) {
@@ -282,14 +305,84 @@ class ControlPlaneSubscriptionService
         });
     }
 
-    public function terminateClinic(int $clinic, int $actor): array
+    /** Reuse the directory's selected winner. Fetch all other open terms only for the displayed page. */
+    public function directoryStatusReviews(array $page): array
     {
-        return $this->requestTransaction($actor, true, function () use ($clinic, $actor) {
-            $this->lockClinic($clinic);
-            $this->lockSubscriptionHistory($clinic);
-            $this->authorizeLocked($clinic, $actor, true);
-            // Retain termination's current-row and projected status eligibility.
-            $current = $this->subscriptionModel->getNormalizedSubscription($clinic);
+        if (!$page) return [];
+        $ids = array_keys($page);
+        $events = $this->latestClinicEvents($ids);
+        $terms = [];
+        foreach ($this->replacementRows($ids, false) as $row) {
+            $terms[(int) $row['clinic_id']][] = $row;
+        }
+        $reviews = [];
+        foreach ($page as $id => [$clinic, $winner]) {
+            if ($winner) {
+                $winner['status'] = $winner['stored_status'];
+            }
+            $review = SubscriptionReplacementReview::fromRows($this->subscriptionModel, $id, $winner, $terms[$id] ?? []);
+            $reviews[$id] = self::statusActions($clinic, $review, $events[$id] ?? 0);
+        }
+        return $reviews;
+    }
+
+    public function clinicStatusReview(array $clinic, array $review): array
+    {
+        $id = (int) $clinic['id'];
+        return self::statusActions($clinic, $review, $this->latestClinicEvents([$id])[$id] ?? 0);
+    }
+
+    /** Even a same-second reversal without a subscription leaves a distinct committed event. */
+    private function latestClinicEvents(array $ids): array
+    {
+        $routes = [];
+        foreach ($ids as $id) {
+            foreach (['suspend', 'reactivate', 'terminate', 'subscription/update-dates', 'subscription/extend'] as $path) {
+                $routes["/controlplane/clinics/$id/$path"] = $id;
+            }
+        }
+        $rows = $this->db->table('control_plane_audits')->select('route, MAX(id) AS event_id')
+            ->whereIn('route', array_keys($routes))
+            ->whereIn('event_type', ['clinic_suspend', 'clinic_reactivate', 'clinic_terminate',
+                'subscription_dates_update', 'subscription_extend'])
+            ->groupBy('route')->get()->getResultArray();
+        $events = [];
+        foreach ($rows as $row) {
+            $id = $routes[$row['route']];
+            $events[$id] = max($events[$id] ?? 0, (int) $row['event_id']);
+        }
+        return $events;
+    }
+
+    private static function statusActions(array $clinic, array $review, int $event): array
+    {
+        $actions = [];
+        foreach ([$clinic['status'] === 'active' ? 'suspend' : 'reactivate', 'terminate'] as $action) {
+            $actions[$action] = RecordRevision::of('clinic_status', [
+                $action, (int) $clinic['id'], $clinic['uuid'], $clinic['name'], $clinic['slug'],
+                $clinic['status'], $review['revision'], $event,
+            ]);
+        }
+        return $actions;
+    }
+
+    private function reviewedStatusTarget(int $clinic, int $actor, string $action, mixed $expected): ?array
+    {
+        $this->lockClinic($clinic);
+        $this->lockSubscriptionHistory($clinic);
+        $this->authorizeLocked($clinic, $actor, true);
+        $review = $this->replacementReview($clinic);
+        $actions = $this->clinicStatusReview($this->clinicModel->find($clinic), $review);
+        if (!isset($actions[$action]) || !RecordRevision::matches($expected, $actions[$action])) {
+            throw new \RuntimeException('STALE_STATE');
+        }
+        return $review['current'];
+    }
+
+    public function terminateClinic(int $clinic, int $actor, mixed $expectedReview): array
+    {
+        return $this->requestTransaction($actor, true, function () use ($clinic, $actor, $expectedReview) {
+            $current = $this->reviewedStatusTarget($clinic, $actor, 'terminate', $expectedReview);
             if ($current && in_array($current['status'], ['active', 'paused'], true)) {
                 $now = ClinicSubscriptionModel::nowUtc();
                 if (!$this->subscriptionModel->update($current['id'], [
@@ -314,23 +407,21 @@ class ControlPlaneSubscriptionService
         });
     }
 
-    public function suspendClinic(int $clinic, int $actor): array
+    public function suspendClinic(int $clinic, int $actor, mixed $expectedReview): array
     {
-        return $this->changeSuspension($clinic, $actor, true);
+        return $this->changeSuspension($clinic, $actor, true, $expectedReview);
     }
 
-    public function reactivateClinic(int $clinic, int $actor): array
+    public function reactivateClinic(int $clinic, int $actor, mixed $expectedReview): array
     {
-        return $this->changeSuspension($clinic, $actor, false);
+        return $this->changeSuspension($clinic, $actor, false, $expectedReview);
     }
 
-    private function changeSuspension(int $clinic, int $actor, bool $suspend): array
+    private function changeSuspension(int $clinic, int $actor, bool $suspend, mixed $expectedReview): array
     {
-        return $this->requestTransaction($actor, true, function () use ($clinic, $actor, $suspend) {
-            $this->lockClinic($clinic);
-            $this->lockSubscriptionHistory($clinic);
-            $this->authorizeLocked($clinic, $actor, true);
-            $current = $this->subscriptionModel->getNormalizedSubscription($clinic);
+        return $this->requestTransaction($actor, true, function () use ($clinic, $actor, $suspend, $expectedReview) {
+            $action = $suspend ? 'suspend' : 'reactivate';
+            $current = $this->reviewedStatusTarget($clinic, $actor, $action, $expectedReview);
             if ($current && $current['status'] === ($suspend ? 'active' : 'paused')) {
                 if (!$this->subscriptionModel->update($current['id'], [
                     'status' => $suspend ? 'paused' : 'active',
@@ -340,7 +431,6 @@ class ControlPlaneSubscriptionService
                     throw new \RuntimeException('SUBSCRIPTION_UPDATE_FAILED');
                 }
             }
-            $action = $suspend ? 'suspend' : 'reactivate';
             $metadata = ['clinic_id' => $clinic];
             if ($suspend) {
                 $metadata['reason'] = 'clinic_suspended';
@@ -700,12 +790,19 @@ class ControlPlaneSubscriptionService
     private function lockReplacement(int $clinic, int $plan, string $duration, int $actor): array
     {
         $this->lockRequestTarget($plan, $clinic, $duration);
-        $rows = $this->db->query(
-            "SELECT id, end_at FROM clinic_subscriptions WHERE clinic_id = ? AND status IN ('active', 'paused') ORDER BY id FOR UPDATE",
-            [$clinic]
-        )->getResultArray();
+        $rows = $this->replacementRows($clinic, true);
         $this->authorizeLocked($clinic, $actor, true);
         return $rows;
+    }
+
+    private function replacementRows(int|array $clinic, bool $lock): array
+    {
+        return $this->db->query(
+            "SELECT id, clinic_id, plan_id, status, start_at, end_at, updated_at
+             FROM clinic_subscriptions WHERE clinic_id IN ? AND status IN ('active', 'paused') ORDER BY id"
+            . ($lock ? ' FOR UPDATE' : ''),
+            [(array) $clinic]
+        )->getResultArray();
     }
 
     private function authorizeLocked(int $clinic, int $actor, bool $global): void

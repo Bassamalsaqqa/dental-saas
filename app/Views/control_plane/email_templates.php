@@ -316,6 +316,9 @@
         <div class="overflow-y-auto p-6">
             <form action="<?= $templateAction ?>" method="post" class="space-y-6" id="templateForm">
                 <?= csrf_field() ?>
+                <?php if ($activeTemplate): ?>
+                    <input type="hidden" name="record_revision" value="<?= esc(\App\Libraries\PlatformSettingsReview::email($activeTemplate), 'attr') ?>">
+                <?php endif ?>
                 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>

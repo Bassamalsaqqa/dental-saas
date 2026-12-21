@@ -155,7 +155,7 @@ namespace {
         $empty = view('dashboard/index', $data);
         check(str_contains($empty, lang('Studio.todayNoBookings')) && str_contains($empty, lang('Studio.noUpcoming'))
             && str_contains($empty, lang('Studio.noPatients')) && !str_contains($empty, 'role="alert"')
-            && substr_count($empty, '/treatments?accepted_page=1#accepted-treatments') === 2
+            && substr_count($empty, '/treatments?accepted_page=1#accepted-treatments') === 1
             && !str_contains($empty, 'attention-queue-link--notes'), 'Real empty messages and permitted destinations');
         $failed = view('dashboard/index', ['dashboard_unavailable'=>true]);
         check(!str_contains($failed, 'attention-queue-count') && !str_contains($failed, 'empty-agenda')
@@ -164,7 +164,7 @@ namespace {
             'accepted_treatment_queue'=>['count'=>null]] + $data);
         check(!str_contains($partial, lang('Studio.noPatients')) && !str_contains($partial, lang('Studio.noUpcoming'))
             && !str_contains($partial, 'id="count-tab-upcoming"') && str_contains($partial, lang('Studio.todayNoBookings'))
-            && substr_count($partial, 'class="attention-queue-count" dir="ltr">—') === 2
+            && substr_count($partial, 'class="attention-queue-count" dir="ltr">—') === 1
             && str_contains($partial, 'href="/dashboard"'), 'No invented empty states on partial failure');
     }
     echo "Clinical queue views passed in English and Arabic.\n";

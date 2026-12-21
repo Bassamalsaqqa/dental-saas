@@ -26,6 +26,9 @@ class ClinicSelector extends BaseController
             return redirect()->to('/auth/login');
         }
 
+        if (session('global_mode') === true) {
+            return redirect()->to('/controlplane/dashboard');
+        }
         if (session('is_impersonating') === true) {
             return redirect()->to('/dashboard');
         }
@@ -43,7 +46,7 @@ class ClinicSelector extends BaseController
 
         // Render selection view
         $data = [
-            'title' => 'Select Clinic',
+            'title' => lang('Studio.chooseClinic'),
             'clinics' => $memberships
         ];
         
@@ -60,21 +63,21 @@ class ClinicSelector extends BaseController
             return redirect()->to('/auth/login');
         }
 
-        if (!$this->isSameOriginPost() || session('is_impersonating') === true) {
+        if (!$this->isSameOriginPost() || session('is_impersonating') === true || session('global_mode') === true) {
             return $this->response->setStatusCode(403);
         }
         $clinicId = $this->request->getPost('clinic_id');
         $userId = $this->ionAuth->getUserId();
 
         if (!is_string($clinicId) || !ctype_digit($clinicId)) {
-            return redirect()->back()->with('error', 'Please select a clinic.');
+            return redirect()->to('/clinic/select')->with('error', lang('Studio.chooseClinic'));
         }
 
         // Validate membership
         $membership = $this->clinicService->getMembership($userId, $clinicId);
 
         if (!$membership) {
-            return redirect()->back()->with('error', 'Invalid clinic selection.');
+            return redirect()->to('/clinic/select')->with('error', lang('Studio.chooseClinicAgain'));
         }
 
         session()->remove('user_permissions');
@@ -94,7 +97,7 @@ class ClinicSelector extends BaseController
             return redirect()->to('/auth/login');
         }
 
-        if (!$this->isSameOriginPost() || session('is_impersonating') === true) {
+        if (!$this->isSameOriginPost() || session('is_impersonating') === true || session('global_mode') === true) {
             return $this->response->setStatusCode(403);
         }
         $clinicId = $routeId ?? $this->request->getPost('clinic_id');
@@ -118,6 +121,9 @@ class ClinicSelector extends BaseController
             return redirect()->to('/auth/login');
         }
         
-        return view('clinic/no_clinic', ['title' => 'No Clinic Assigned']);
+        if (session('global_mode') === true || session('is_impersonating') === true) {
+            return redirect()->to('/controlplane');
+        }
+        return view('clinic/no_clinic', ['title' => lang('Studio.noClinicTitle')]);
     }
 }

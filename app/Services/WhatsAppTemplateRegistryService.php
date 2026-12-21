@@ -31,6 +31,65 @@ class WhatsAppTemplateRegistryService
         ];
     }
 
+    private const SECTIONS = [
+        'rollout'=>[self::SETTINGS_KEY_TRIGGER_TOGGLES],
+        'templates'=>[self::SETTINGS_KEY_TRIGGER_TEMPLATES, self::SETTINGS_KEY_FALLBACK_TEMPLATE],
+    ];
+
+    private static function revision(string $section, array $values): string
+    {
+        $state = [];
+        foreach (self::SECTIONS[$section] as $key) {
+            if (array_key_exists($key, $values)) {
+                if (!is_array($values[$key])) return '';
+                $state[$key] = $values[$key];
+            }
+        }
+        return hash('sha256', serialize([$section, $state]));
+    }
+
+    /** Pair the form with the exact stored values from one read. */
+    public function editor(): array
+    {
+        $values = $this->settingsModel->globalValues(array_merge(...array_values(self::SECTIONS)));
+        return [
+            'config'=>[
+                'trigger_templates'=>$this->templates($values[self::SETTINGS_KEY_TRIGGER_TEMPLATES] ?? []),
+                'fallback_template'=>$this->fallback($values[self::SETTINGS_KEY_FALLBACK_TEMPLATE] ?? []),
+                'trigger_toggles'=>$this->toggles($values[self::SETTINGS_KEY_TRIGGER_TOGGLES] ?? []),
+            ],
+            'templates'=>self::revision('templates', $values),
+            'rollout'=>self::revision('rollout', $values),
+        ];
+    }
+
+    /** Null indicates a stale form. Both template settings commit together or neither does. */
+    public function saveEditor(string $section, string $revision, array $changes): ?bool
+    {
+        if (!isset(self::SECTIONS[$section]) || $revision === '') return null;
+        $db = \Config\Database::connect();
+        if (!$this->settingsModel->usesConnection($db) || !$db->transStatus() || !$db->transBegin()) return false;
+        try {
+            $values = $this->settingsModel->globalValues(self::SECTIONS[$section], true);
+            if (!hash_equals(self::revision($section, $values), $revision)) {
+                $db->transRollback();
+                return null;
+            }
+            if ($section === 'rollout') {
+                $ok = $this->saveGlobalTriggerToggles($changes, $values[self::SETTINGS_KEY_TRIGGER_TOGGLES] ?? []);
+            } else {
+                $fallback = array_intersect_key($changes['fallback_template'], ['name'=>1, 'reference_body_text'=>1])
+                    + ($values[self::SETTINGS_KEY_FALLBACK_TEMPLATE] ?? []);
+                $ok = $this->storeTemplates($changes['trigger_templates'], $fallback, $values);
+            }
+            if ($ok && $db->transStatus() && $db->transCommit()) return true;
+        } catch (\Throwable $error) {
+            log_message('error', 'PLATFORM_TEMPLATE_SAVE_FAILED {type}', ['type'=>get_class($error)]);
+        }
+        $db->transRollback();
+        return false;
+    }
+
     public function getTriggerReadiness(?array $config = null): array
     {
         $config = $config ?? $this->getGlobalConfig();
@@ -55,13 +114,12 @@ class WhatsAppTemplateRegistryService
 
     public function validateTriggerTemplates(array $triggerTemplates): array
     {
-        $normalized = $this->triggerCatalog->normalizeTriggerTemplateConfig($triggerTemplates);
         $errors = [];
 
         foreach ($this->triggerCatalog->all() as $triggerKey => $meta) {
             $validationErrors = $this->triggerCatalog->validateTriggerTemplateConfig(
                 $triggerKey,
-                is_array($normalized[$triggerKey] ?? null) ? $normalized[$triggerKey] : []
+                is_array($triggerTemplates[$triggerKey] ?? null) ? $triggerTemplates[$triggerKey] : []
             );
 
             if ($validationErrors === []) {
@@ -69,7 +127,8 @@ class WhatsAppTemplateRegistryService
             }
 
             foreach ($validationErrors as $message) {
-                $errors[] = sprintf('%s: %s', $meta['label'] ?? $triggerKey, $message);
+                $label = service('request')->getLocale() === 'ar' ? lang('Studio.psTrigger_' . $triggerKey) : $meta['label'];
+                $errors[] = sprintf('%s: %s', $label, $message);
             }
         }
 
@@ -78,7 +137,11 @@ class WhatsAppTemplateRegistryService
 
     public function getGlobalTriggerToggles(): array
     {
-        $stored = $this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_TRIGGER_TOGGLES, []);
+        return $this->toggles($this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_TRIGGER_TOGGLES, []));
+    }
+
+    private function toggles(mixed $stored): array
+    {
         $defaults = $this->triggerCatalog->defaultTriggerToggles();
         $stored = is_array($stored) ? $stored : [];
 
@@ -102,10 +165,14 @@ class WhatsAppTemplateRegistryService
 
     public function getGlobalTriggerTemplates(): array
     {
-        $stored = $this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_TRIGGER_TEMPLATES, []);
+        return $this->templates($this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_TRIGGER_TEMPLATES, []));
+    }
+
+    private function templates(mixed $stored): array
+    {
         $normalized = $this->triggerCatalog->normalizeTriggerTemplateConfig(is_array($stored) ? $stored : []);
 
-        foreach ($normalized as $triggerKey => $config) {
+        foreach ($this->triggerCatalog->all() as $triggerKey => $_) {
             $normalized[$triggerKey]['language'] = self::FORCED_LANGUAGE;
         }
 
@@ -114,7 +181,11 @@ class WhatsAppTemplateRegistryService
 
     public function getGlobalFallbackTemplate(): array
     {
-        $stored = $this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_FALLBACK_TEMPLATE, []);
+        return $this->fallback($this->settingsModel->getGlobalSetting(self::SETTINGS_KEY_FALLBACK_TEMPLATE, []));
+    }
+
+    private function fallback(mixed $stored): array
+    {
         $stored = is_array($stored) ? $stored : [];
 
         return [
@@ -151,19 +222,23 @@ class WhatsAppTemplateRegistryService
         return false;
     }
 
-    private function storeTemplates(array $triggerTemplates, array $fallbackTemplate): bool
+    private function storeTemplates(array $triggerTemplates, array $fallbackTemplate, array $existing = []): bool
     {
-        $normalizedTriggers = $this->triggerCatalog->normalizeTriggerTemplateConfig($triggerTemplates);
-        foreach ($normalizedTriggers as $triggerKey => $config) {
-            $normalizedTriggers[$triggerKey]['language'] = self::FORCED_LANGUAGE;
-        }
-
+        $normalizedTriggers = $this->templates($triggerTemplates);
         $normalizedFallback = [
             'name' => trim((string) ($fallbackTemplate['name'] ?? '')),
             'language' => self::FORCED_LANGUAGE,
             'components' => is_array($fallbackTemplate['components'] ?? null) ? $fallbackTemplate['components'] : [],
             'reference_body_text' => trim((string) ($fallbackTemplate['reference_body_text'] ?? self::SUGGESTED_FALLBACK_BODY)),
         ];
+
+        // The editor only owns the catalog fields it renders. Retain additional keys and provider components.
+        $prior = $existing[self::SETTINGS_KEY_TRIGGER_TEMPLATES] ?? [];
+        foreach ($this->triggerCatalog->all() as $key=>$_) {
+            if (is_array($prior[$key] ?? null)) $normalizedTriggers[$key] += $prior[$key];
+        }
+        $normalizedTriggers += $prior;
+        $normalizedFallback += $existing[self::SETTINGS_KEY_FALLBACK_TEMPLATE] ?? [];
 
         return $this->settingsModel->setGlobalSetting(
             self::SETTINGS_KEY_TRIGGER_TEMPLATES,
@@ -178,7 +253,7 @@ class WhatsAppTemplateRegistryService
         );
     }
 
-    public function saveGlobalTriggerToggles(array $triggerToggles): bool
+    public function saveGlobalTriggerToggles(array $triggerToggles, array $existing = []): bool
     {
         $normalizedToggles = [];
         foreach ($this->triggerCatalog->defaultTriggerToggles() as $triggerKey => $default) {
@@ -187,7 +262,7 @@ class WhatsAppTemplateRegistryService
 
         return $this->settingsModel->setGlobalSetting(
             self::SETTINGS_KEY_TRIGGER_TOGGLES,
-            $normalizedToggles,
+            $normalizedToggles + $existing,
             'json',
             'Global WhatsApp trigger master switches managed by control plane.'
         );

@@ -248,9 +248,13 @@ class ClinicalChargeLineService
         });
     }
 
-    private function syncLocked(int $clinicId, int $treatmentId, array $treatment, array $payload, ?int $userId, int $previousPatient): array
+    /** The treatment lock serializes new charges even when there is no current line. */
+    public function lockedTreatmentChargeState(int $clinicId, int $treatmentId): array
     {
         $db = $this->chargeLineModel->db;
+        if (!$db->transDepth || $clinicId <= 0 || $treatmentId <= 0) {
+            throw new \DomainException('A treatment transaction is required.');
+        }
         $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
         $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND treatment_id = ?
             AND source_entity_type = 'treatment' ORDER BY id DESC FOR UPDATE NOWAIT",
@@ -258,7 +262,13 @@ class ClinicalChargeLineService
         if (!$query) {
             throw new \RuntimeException('Could not lock treatment charge.');
         }
-        $state = self::historyState($query->getResultArray());
+        return self::historyState($query->getResultArray());
+    }
+
+    private function syncLocked(int $clinicId, int $treatmentId, array $treatment, array $payload, ?int $userId, int $previousPatient): array
+    {
+        $db = $this->chargeLineModel->db;
+        $state = $this->lockedTreatmentChargeState($clinicId, $treatmentId);
         $existing = $state['charge_line'];
         $enabled = $this->truthy($payload['charge_enabled'] ?? null);
 

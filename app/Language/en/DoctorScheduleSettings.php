@@ -1,5 +1,7 @@
 <?php
 return [
+    'bookableNoLogin' => 'Doctor added without a login. You can now book appointments.',
+    'doctorAndReturn' => 'Add doctor and return to booking',
     'salaryStatement' => 'Salary statement',
     'shareStatement' => 'Share statement',
     'loginOff' => 'Login disabled',
@@ -44,7 +46,8 @@ return [
     'backToBooking' => 'Back to booking',
     'bookingExpired' => 'This booking could not be restored. Start a new booking.',
     'timeUnavailable' => 'The requested time is unavailable. Choose another time or day.',
-    'setupRoomTab' => 'Add a room in the new tab, then come back here and check again.',
+    'setupRoomReturn' => 'Save a room to return to this booking.',
+    'roomAndReturn' => 'Add room and return to booking',
     'checkAgain' => 'Check again',
     'paused' => 'Booking paused',
     'notDoctor' => 'Staff member',

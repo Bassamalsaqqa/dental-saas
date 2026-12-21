@@ -43,6 +43,13 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
     private int $patientAId = 0;
     private int $patientBId = 0;
 
+    private static function resetRoutingServices(): void
+    {
+        // The shared router retains its original collection and that collection's last HTTP verb.
+        Services::resetSingle('router');
+        Services::resetSingle('routes');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -53,7 +60,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         Services::resetSingle('validation');
         Services::resetSingle('settings');
         Services::resetSingle('navigation');
-        Services::resetSingle('routes');
+        self::resetRoutingServices();
 
         $mockSettings = $this->createMock(SettingsService::class);
         $mockSettings->method('getTimezone')->willReturn('UTC');
@@ -95,7 +102,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         Services::resetSingle('validation');
         Services::resetSingle('settings');
         Services::resetSingle('navigation');
-        Services::resetSingle('routes');
+        self::resetRoutingServices();
         if ($this->sqlite !== null) {
             $this->sqlite->close();
             $this->sqlite = null;
@@ -659,7 +666,7 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         $location = $response->getHeaderLine('Location');
         self::assertMatchesRegularExpression('#^'.preg_quote(base_url($path), '#').'\?retry=([a-f0-9]{32})$#D', $location);
         parse_str(parse_url($location, PHP_URL_QUERY), $query);
-        $retry = session()->getTempdata("clinical_retry_{$this->clinicA}_42_own_{$query['retry']}");
+        $retry = \App\Libraries\ClinicalFormRetry::take(session(), $path, $query['retry'], false);
         self::assertSame($path, $retry['path']);
         self::assertSame('Selected patient does not belong to the active clinic.', $retry['error']);
         self::assertNull(session()->getFlashdata('error'));
@@ -701,6 +708,9 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         foreach (["prescription/{$ownRxId}/update", "prescriptions/{$ownRxId}/update"] as $idx => $path) {
             $badPatientId = $idx === 0 ? $this->patientBId : 999999;
             $this->attachRequest($controller, $path, [
+                'record_revision' => PrescriptionModel::editRevision(
+                    $this->sqlite->table('prescriptions')->where('id', $ownRxId)->get()->getRowArray()
+                ),
                 'original_patient_id' => (string) $this->patientAId,
                 'patient_id' => (string) $badPatientId,
                 'medicines' => $validMedicines,
@@ -733,16 +743,19 @@ final class PrescriptionIsolationTest extends CIUnitTestCase
         }
 
         // Locked success case covered by PrescriptionWorkflowTest on MariaDB.
-        // 6. delete()/remove() denies cross-clinic deletion and deletes own row only
+        // Neither cross-clinic requests nor same-clinic requests missing confirmation can delete.
         $this->attachRequest($controller, "prescriptions/{$foreignRxId}", [], [], true);
         $foreignDelJson = json_decode((string) $controller->delete($foreignRxId)->getBody(), true, 512, JSON_THROW_ON_ERROR);
         self::assertFalse($foreignDelJson['success']);
         self::assertNotNull($this->sqlite->table('prescriptions')->where('id', $foreignRxId)->get()->getRowArray());
 
         $this->attachRequest($controller, "prescription/remove/{$ownRxId}", [], [], true);
-        $ownDelJson = json_decode((string) $controller->remove($ownRxId)->getBody(), true, 512, JSON_THROW_ON_ERROR);
-        self::assertTrue($ownDelJson['success']);
-        self::assertNull($this->sqlite->table('prescriptions')->where('id', $ownRxId)->get()->getRowArray());
+        $own = $controller->remove($ownRxId);
+        self::assertSame(409, $own->getStatusCode());
+        $ownDelJson = json_decode((string) $own->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertFalse($ownDelJson['success']);
+        self::assertTrue($ownDelJson['requires_review']);
+        self::assertSame($afterRejectedUpd, $this->sqlite->table('prescriptions')->where('id', $ownRxId)->get()->getRowArray());
     }
 
     public function testControllerMissingTenantContextPreservesDenialSemantics(): void

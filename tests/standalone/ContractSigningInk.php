@@ -34,7 +34,7 @@ namespace {
     use CodeIgniter\Database\BaseConnection;
 
     if (PHP_SAPI !== 'cli') exit(1);
-    foreach (['ContractSigningService', 'ContractDocumentJournal', 'OdontogramSvgSnapshotService'] as $file) {
+    foreach (['ContractSigningService', 'ContractPresentation', 'ContractDocumentJournal', 'OdontogramSvgSnapshotService'] as $file) {
         require __DIR__ . '/../../app/Services/' . $file . '.php';
     }
 

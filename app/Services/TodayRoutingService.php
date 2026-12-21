@@ -23,6 +23,11 @@ final class TodayRoutingService
         'checkout' => 'completed',
     ];
 
+    public static function primaryNextStage(string $status): ?string
+    {
+        return self::PRIMARY_NEXT_STAGE[$status] ?? null;
+    }
+
     public function build(array $appointments, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
@@ -47,7 +52,7 @@ final class TodayRoutingService
                 && $scheduledAt < $now;
 
             $appointment['routing_group'] = $group;
-            $appointment['primary_next_stage'] = self::PRIMARY_NEXT_STAGE[$status] ?? null;
+            $appointment['primary_next_stage'] = self::primaryNextStage($status);
             $appointment['is_late'] = $isLate;
             $appointment['late_minutes'] = $isLate
                 ? max(1, (int) floor(($now->getTimestamp() - $scheduledAt->getTimestamp()) / 60))

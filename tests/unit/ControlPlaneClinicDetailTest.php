@@ -8,8 +8,10 @@ use App\Models\RoleModel;
 use App\Models\SettingsModel;
 use App\Models\UserModel;
 use App\Services\ClinicAdminLifecycleService;
+use App\Services\PermissionService;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
+use CodeIgniter\Test\TestResponse;
 use Config\Database;
 
 final class ControlPlaneClinicDetailTest extends CIUnitTestCase
@@ -22,6 +24,33 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
     private UserModel $userModel;
     private RoleModel $roleModel;
     private SettingsModel $settingsModel;
+
+    private array $fixtureClinics = [];
+    private array $fixtureUsers = [];
+    private ?int $fixturePlan = null;
+
+    // The administrator service rejects nested transactions. End the empty
+    // wrapper before creating fixtures only for tests that need its writer.
+    private function startAdministratorFixture(): void
+    {
+        $this->assertSame(1, $this->db->transDepth);
+        $this->assertTrue($this->db->transRollback());
+    }
+
+    private function provideRestoreSeat(array $clinic): void
+    {
+        $this->assertTrue($this->db->table('plans')->insert([
+            'name' => $clinic['slug'], 'status' => 'active', 'limits_json' => '{"users_max":1}', 'features_json' => '{}',
+        ]));
+        $planId = (int) $this->db->insertID();
+        if ($this->db->transDepth === 0) {
+            $this->fixturePlan = $planId;
+        }
+        $this->assertTrue($this->db->table('clinic_subscriptions')->insert([
+            'clinic_id' => $clinic['id'], 'plan_id' => $planId,
+            'status' => 'active', 'start_at' => gmdate('Y-m-d H:i:s', time() - 60),
+        ]));
+    }
 
     protected function setUp(): void
     {
@@ -42,6 +71,20 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             $this->db->transRollback();
         }
         $this->db?->resetTransStatus();
+        if ($this->fixtureClinics) {
+            foreach (['clinic_subscriptions', 'settings', 'clinic_users'] as $table) {
+                $this->db->table($table)->whereIn('clinic_id', $this->fixtureClinics)->delete();
+            }
+            $this->db->table('clinics')->whereIn('id', $this->fixtureClinics)->delete();
+        }
+        if ($this->fixtureUsers) {
+            $this->db->table('control_plane_audits')->whereIn('actor_user_id', $this->fixtureUsers)->delete();
+            $this->db->table('user_roles')->whereIn('user_id', $this->fixtureUsers)->delete();
+            $this->db->table('users')->whereIn('id', $this->fixtureUsers)->delete();
+        }
+        if ($this->fixturePlan) {
+            $this->db->table('plans')->where('id', $this->fixturePlan)->delete();
+        }
         parent::tearDown();
     }
 
@@ -56,14 +99,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             mt_rand(0, 0x3fff) | 0x8000,
             mt_rand(0, 0xffff), mt_rand(0, 0xffff), mt_rand(0, 0xffff)
         );
-        $this->db->table('clinics')->insert([
+        $this->assertTrue($this->db->table('clinics')->insert([
             'name' => $name,
             'slug' => $slug,
             'uuid' => $uuid,
             'status' => 'active',
             'created_at' => date('Y-m-d H:i:s'),
-        ]);
+        ]));
         $clinicId = (int) $this->db->insertID();
+        if ($this->db->transDepth === 0) {
+            $this->fixtureClinics[] = $clinicId;
+        }
 
         return $this->clinicModel->find($clinicId);
     }
@@ -73,7 +119,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $shortPrefix = substr(preg_replace('/[^a-z0-9]/', '', strtolower($prefix)), 0, 10);
         $token = bin2hex(random_bytes(4));
         $username = $shortPrefix . '_' . $token;
-        $this->db->table('users')->insert([
+        $this->assertTrue($this->db->table('users')->insert([
             'ip_address' => '127.0.0.1',
             'username' => $username,
             'password' => 'secret_12345678',
@@ -82,8 +128,11 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'last_name' => ucfirst($shortPrefix),
             'active' => $active,
             'created_on' => time(),
-        ]);
+        ]));
         $userId = (int) $this->db->insertID();
+        if ($this->db->transDepth === 0) {
+            $this->fixtureUsers[] = $userId;
+        }
 
         return $this->userModel->find($userId);
     }
@@ -100,49 +149,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         return (int) $role['id'];
     }
 
-    private function getOrCreateSuperAdmin(): array
+    private function getControlPlaneSession(string $locale = 'en'): array
     {
-        $superAdminRole = $this->roleModel->getBySlug('super_admin');
-        if (!$superAdminRole) {
-            $ok = $this->db->table('roles')->insert([
-                'name' => 'Super Administrator',
-                'slug' => 'super_admin',
-                'description' => 'Global control plane super administrator',
-                'created_at' => date('Y-m-d H:i:s'),
-            ]);
-            $this->assertTrue($ok, 'Fixture: super_admin role insert must succeed');
-            $roleId = (int) $this->db->insertID();
-            $superAdminRole = $this->roleModel->find($roleId);
-        }
-
-        $superAdminRoleId = (int) $superAdminRole['id'];
-
-        $existing = $this->db->table('user_roles')
-            ->select('users.*')
-            ->join('users', 'users.id = user_roles.user_id')
-            ->where('user_roles.role_id', $superAdminRoleId)
-            ->where('users.active', 1)
-            ->get()
-            ->getRowArray();
-
-        if ($existing) {
-            return $existing;
-        }
-
-        $user = $this->createUser('superadmin_fix', 1);
-        $this->db->table('user_roles')->insert([
-            'user_id' => $user['id'],
-            'role_id' => $superAdminRoleId,
-            'created_at' => date('Y-m-d H:i:s'),
-        ]);
-
-        return $user;
-    }
-
-    private function getControlPlaneSession(): array
-    {
-        $superAdmin = $this->getOrCreateSuperAdmin();
+        $role = $this->roleModel->getBySlug('super_admin');
+        $this->assertSame(1, (int) ($role['is_active'] ?? 0), 'The synthetic target requires an active platform role.');
+        $superAdmin = $this->createUser('operator');
+        $this->assertTrue($this->db->table('user_roles')->insert([
+            'user_id' => $superAdmin['id'], 'role_id' => $role['id'],
+            'is_active' => 1, 'assigned_by' => $superAdmin['id'],
+        ]));
         return [
+            'cp_ui_locale' => $locale,
             'identity' => $superAdmin['email'],
             'email' => $superAdmin['email'],
             'user_id' => (int) $superAdmin['id'],
@@ -203,6 +220,59 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $result->assertSee(lang('UI.clinicAdminTitle'));
         $result->assertSee(lang('UI.clinicAdminUnassigned'));
         $result->assertSee(lang('UI.clinicAdminAssignBtn'));
+
+        $this->assertVerifiedReturnClinic($sessionData, '/controlplane/clinics/' . $clinic['id']);
+    }
+
+    private function assertVerifiedReturnClinic(array $operator, string $detailPath): void
+    {
+        // The operator belongs to a different clinic from the one being inspected.
+        $returnClinic = $this->createClinic('Return <b>Clinic</b> & "Team"');
+        $clinicId = (int) $returnClinic['id'];
+        $roleId = $this->getStaffRoleId();
+        $membership = ['clinic_id' => $clinicId, 'user_id' => $operator['user_id']];
+        $this->assertTrue($this->db->table('clinic_users')->insert($membership + [
+            'role_id' => $roleId, 'status' => 'active', 'created_at' => date('Y-m-d H:i:s'),
+        ]));
+        $operator['controlplane_return_membership_id'] = (int) $this->db->insertID();
+        $operator['controlplane_return_clinic_id'] = $clinicId;
+        $operator['controlplane_return_clinic_role_id'] = $roleId;
+        $operator['controlplane_return_clinic_name'] = 'Stale session name';
+
+        $permissions = new PermissionService($this->db);
+        $this->assertTrue($permissions->isSuperAdmin($operator['user_id']));
+        $this->assertSame($roleId, $permissions->getTenantRoleId($operator['user_id'], $clinicId));
+
+        $exit = "//form[@method='post' and @action='" . base_url('controlplane/exit') . "']";
+        $target = "$exit//button[@type='submit' and @aria-describedby='platform-exit-target']/*[@id='platform-exit-target']";
+        $page = $this->pageDom($this->withSession($operator)->get($detailPath));
+        $this->assertSame(lang('Studio.platformClinicUnavailable'), $page->evaluate("normalize-space($target)"));
+
+        // Only the subscription changes. The same session should now show the verified destination.
+        $this->provideRestoreSeat($returnClinic);
+        $page = $this->pageDom($this->withSession($operator)->get($detailPath));
+        $this->assertSame(1, $page->query($target)->length);
+        $this->assertSame(0, $page->query("$exit//*[@name='clinic_id']")->length);
+        $this->assertSame("#$clinicId", $page->evaluate("string($target/bdi[1])"));
+        $this->assertSame($returnClinic['name'], $page->evaluate("string($target/bdi[2])"));
+        $this->assertSame($returnClinic['name'], $page->evaluate("string($target/bdi[2]/@title)"));
+        $this->assertStringNotContainsString('Stale session name', $page->evaluate("string($target)"));
+
+        $marker = $page->evaluate("string($exit/input[@type='hidden' and @name='rendered_context']/@value)");
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $marker);
+        $changed = $operator;
+        unset($changed['controlplane_return_clinic_id']);
+        $reply = $this->postWithCsrf('/controlplane/exit', ['rendered_context' => $marker], $changed);
+        $reply->assertRedirectTo('/controlplane/dashboard');
+        $reply->assertSessionHas('platformSwitchChanged', true);
+        $this->assertTrue(session('global_mode'));
+        $this->assertNull(session('active_clinic_id'));
+
+        $this->assertTrue($this->db->table('clinic_users')->where($membership)->update(['status' => 'inactive']));
+        $this->assertSame(1, $this->db->affectedRows());
+        $this->assertNull($permissions->getTenantRoleId($operator['user_id'], $clinicId));
+        $page = $this->pageDom($this->withSession($operator)->get($detailPath));
+        $this->assertSame(lang('Studio.platformClinicSelection'), $page->evaluate("normalize-space($target)"));
     }
 
     /**
@@ -247,39 +317,103 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
     {
         $clinic = $this->createClinic('Filter Test Clinic');
 
-        // Session without global_mode = true
-        $sessionData = [
-            'identity' => 'user@example.test',
-            'user_id' => 999,
-            'global_mode' => false,
-            'logged_in' => true,
-        ];
-        $_SESSION = $sessionData;
-        session()->set($sessionData);
+        $operator = $this->getControlPlaneSession();
+        $operator['global_mode'] = false;
+        $path = '/controlplane/clinics/' . $clinic['id'];
+        $result = $this->withSession($operator)->get($path);
+        $result->assertStatus(302);
+        $result->assertRedirectTo('/controlplane');
 
-        $result = $this->withSession($sessionData)->get('/controlplane/clinics/' . $clinic['id']);
-        // ControlPlaneFilter redirects or 404s
-        $this->assertTrue(in_array($result->response()->getStatusCode(), [302, 403, 404], true));
+        $staff = $this->createUser('nonoperator');
+        $operator['global_mode'] = true;
+        $operator['user_id'] = (int) $staff['id'];
+        $operator['identity'] = $operator['email'] = $staff['email'];
+        $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
+        $this->expectExceptionCode(404);
+        $this->withSession($operator)->get($path);
     }
 
-    private function postWithCsrf(string $path, array $data, array $session = [], array $headers = [])
+    private function pageDom(TestResponse $page): \DOMXPath
     {
-        $security = service('security');
-        $securityConfig = config('Security');
-        $tokenName = (string) $securityConfig->tokenName;
-        $tokenHash = (string) $security->getHash();
-        $cookieName = (string) $securityConfig->cookieName;
+        $page->assertStatus(200);
+        $dom = new \DOMDocument();
+        $this->assertTrue(@$dom->loadHTML('<?xml encoding="UTF-8">' . $page->response()->getBody()));
+        return new \DOMXPath($dom);
+    }
 
-        $mergedData = array_merge($data, [$tokenName => $tokenHash]);
-        $mergedHeaders = array_merge($headers, [
-            'Cookie' => $cookieName . '=' . $tokenHash,
-            'X-CSRF-TOKEN' => $tokenHash,
-        ]);
+    /** Read only the chosen dialog. Profile pages can repeat an action for several clinics. */
+    private function administratorForm(array $session, array $clinic, array $user, string $action, bool $profile = false): array
+    {
+        $clinicId = (int) $clinic['id'];
+        $userId = (int) $user['id'];
+        $path = $profile ? "/controlplane/users/$userId" : "/controlplane/clinics/$clinicId";
+        $route = "$path/admin/$action";
+        $page = $this->pageDom($this->withSession($session)->withHeaders([])->get($path));
+        $form = "//form[@action='" . base_url($route) . "']";
+        if ($profile) {
+            $form .= "[.//input[@name='clinic_id' and @value='$clinicId']]";
+        }
+        $this->assertSame(1, $page->query($form)->length, $route);
+        if (!$profile) {
+            $this->assertSame(1, $page->query("//button[@data-dialog='clinic-admin-$action' and not(@disabled)]")->length);
+        }
+        $this->assertSame(1, $page->query("$form//button[@type='submit' and @data-review-enable]")->length);
+        $fields = [];
+        foreach ($page->query("$form//input[@type='hidden' and @name]") as $input) {
+            $name = $input->getAttribute('name');
+            $this->assertArrayNotHasKey($name, $fields);
+            $fields[$name] = $input->getAttribute('value');
+        }
+        $this->assertNotEmpty($fields[csrf_token()]);
+        if ($profile || $action === 'restore') {
+            $this->assertNotEmpty($fields['record_revision']);
+        } else {
+            $this->assertSame(1, $page->query("$form//select[@name='user_id']/option[@value='$userId']")->length);
+            $reviews = json_decode($fields['candidate_reviews'], true, 3, JSON_THROW_ON_ERROR);
+            $this->assertNotEmpty($reviews[$userId]);
+            $fields['user_id'] = (string) $userId;
+        }
+        if ($action === 'restore') {
+            $this->assertSame((string) $userId, $fields['expected_designated_admin_id']);
+            if (!$profile) {
+                $this->assertSame((string) $userId, $fields['user_id']);
+            }
+        }
+        return [$route, $fields];
+    }
 
-        return $this
-            ->withSession($session)
-            ->withHeaders($mergedHeaders)
-            ->post($path, $mergedData);
+    private function postWithCsrf(string $path, array $data, array $session): TestResponse
+    {
+        $data[csrf_token()] ??= csrf_hash();
+        return $this->withSession($session)->withHeaders([
+            'Cookie' => config('Security')->cookieName . '=' . $data[csrf_token()],
+            'X-CSRF-TOKEN' => $data[csrf_token()],
+        ])->post($path, $data);
+    }
+
+    private function assertAdminResult(TestResponse $reply, string $route, array $clinic, array $user,
+        string $key, bool $success = false): void
+    {
+        $reply->assertStatus(302);
+        $path = dirname($route, 2);
+        $query = (string) parse_url($reply->getRedirectUrl(), PHP_URL_QUERY);
+        $this->assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        $reply->assertRedirectTo(base_url($path . '?' . $query));
+        $reply->assertSessionMissing('success');
+        $reply->assertSessionMissing('error');
+
+        $locale = session('cp_ui_locale');
+        $page = $this->pageDom($this->withSession()->withHeaders([])->get($path . '?' . $query));
+        $this->assertSame($locale, $page->evaluate('string(/html/@lang)'));
+        $label = lang("UI.$key", [], $locale);
+        $this->assertNotSame("UI.$key", $label);
+        $expected = lang('Studio.platformClinic', [], $locale) . " \u{2066}#{$clinic['id']}\u{2069} · "
+            . lang('Studio.platformAccountId', [], $locale) . " \u{2066}#{$user['id']}\u{2069} · " . $label;
+        $notice = $success ? "//main/div[@role='status' and @class='studio-flash']" : "//main//*[@role='alert' and @autofocus]";
+        $this->assertSame(1, $page->query($notice)->length);
+        $opposite = $success ? "//main//*[@role='alert' and @autofocus]" : "//main/div[@class='studio-flash']";
+        $this->assertSame(0, $page->query($opposite)->length);
+        $this->assertSame($expected, trim($page->evaluate("string($notice)")));
     }
 
     /**
@@ -287,6 +421,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostAssignAdminSucceeds(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Assign Controller Clinic');
         $user = $this->createUser('assign_ctrl_user', 1);
         $staffRoleId = $this->getStaffRoleId();
@@ -304,12 +439,9 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/assign', [
-            'user_id' => $user['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertRedirectTo(base_url('controlplane/clinics/' . $clinic['id']));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'assign');
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_assigned', success: true);
 
         // Verify setting and role updated
         $setting = $this->settingsModel
@@ -331,6 +463,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostReplaceAdminWithDemote(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Replace Ctrl Demote Clinic');
         $user1 = $this->createUser('ctrl_prev_admin', 1);
         $user2 = $this->createUser('ctrl_new_admin', 1);
@@ -363,14 +496,11 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $user2['id'],
-            'expected_admin_id' => $user1['id'],
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertRedirectTo(base_url('controlplane/clinics/' . $clinic['id']));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user2, 'replace');
+        $this->assertSame((string) $user1['id'], $fields['expected_admin_id']);
+        $fields['previous_admin_action'] = 'demote_to_staff';
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user2, 'clinicAdminCode_admin_replaced', success: true);
 
         // Verify user 2 is now admin
         $setting = $this->settingsModel
@@ -389,6 +519,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostReplaceAdminWithKeepRole(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Replace Ctrl Keep Clinic');
         $user1 = $this->createUser('ctrl_keep_prev', 1);
         $user2 = $this->createUser('ctrl_keep_new', 1);
@@ -421,18 +552,20 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $user2['id'],
-            'expected_admin_id' => $user1['id'],
-            'previous_admin_action' => 'keep_role',
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertRedirectTo(base_url('controlplane/clinics/' . $clinic['id']));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user2, 'replace');
+        $this->assertSame((string) $user1['id'], $fields['expected_admin_id']);
+        $fields['previous_admin_action'] = 'keep_role';
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user2, 'clinicAdminCode_admin_replaced', success: true);
 
         // Verify user 1 role kept as admin
         $m1 = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user1['id'])->first();
         $this->assertSame($adminRoleId, (int) $m1['role_id']);
+        $m2 = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user2['id'])->first();
+        $this->assertSame($adminRoleId, (int) $m2['role_id']);
+        $setting = $this->settingsModel->where('clinic_id', $clinic['id'])
+            ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)->first();
+        $this->assertSame((string) $user2['id'], $setting['setting_value']);
     }
 
     /**
@@ -440,6 +573,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostRestoreAdminSucceeds(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Restore Ctrl Clinic');
         $user = $this->createUser('ctrl_restore_user', 1);
         $adminRoleId = $this->getAdminRoleId();
@@ -460,17 +594,14 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'setting_type' => 'number',
         ]);
 
+        $this->provideRestoreSeat($clinic);
         $sessionData = $this->getControlPlaneSession();
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/restore', [
-            'user_id' => $user['id'],
-            'expected_designated_admin_id' => $user['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertRedirectTo(base_url('controlplane/clinics/' . $clinic['id']));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore');
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_restored', success: true);
 
         // Membership should now be active with admin role
         $m = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user['id'])->first();
@@ -519,7 +650,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
     /**
      * Blocking Finding 2: When invoice query fails, page renders successfully,
-     * surfaces unavailable warning, renders dashes for stats, and does NOT render "No invoices found."
+     * surfaces the warning and suppresses both totals and the empty state.
      */
     public function testShowRecoversGracefullyFromInvoiceQueryFailure(): void
     {
@@ -537,7 +668,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
         // Inject an invoice model that simulates query failure
         $failingInvoiceModel = new class extends \App\Models\ControlPlaneInvoiceModel {
-            public function where($key, $value = null, ?bool $escape = null)
+            public function getInvoicesWithClinic(array $filters = []): array
             {
                 throw new \Error('Call to a member function getResult() on bool');
             }
@@ -548,13 +679,14 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $this->assertIsString($output);
         $this->assertStringContainsString($clinic['name'], $output);
         $this->assertStringContainsString(lang('UI.billingDataUnavailable'), $output);
-        $this->assertStringNotContainsString('No invoices found.', $output);
-        $this->assertStringContainsString('--', $output);
+        $this->assertStringNotContainsString(lang('Studio.pcNoInvoices'), $output);
+        $this->assertStringNotContainsString('platform-invoice-metrics', $output);
+        $this->assertStringNotContainsString('data-clinic-invoice', $output);
     }
 
     /**
      * Blocking Finding 2: When query succeeds and is genuinely empty,
-     * page renders normal empty state "No invoices found." without unavailable warning.
+     * page renders the localized empty state and empty totals without a warning.
      */
     public function testShowWithEmptyInvoicesRendersNormalEmptyState(): void
     {
@@ -572,7 +704,9 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
         $output = $controller->show((int) $clinic['id']);
         $this->assertIsString($output);
-        $this->assertStringContainsString('No invoices found.', $output);
+        $this->assertStringContainsString(lang('Studio.pcNoInvoices'), $output);
+        $this->assertStringContainsString('platform-invoice-metrics', $output);
+        $this->assertStringContainsString('<dd>—</dd>', $output);
         $this->assertStringNotContainsString(lang('UI.billingDataUnavailable'), $output);
     }
 
@@ -742,6 +876,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testUserDetailContextualDesignateAdminSucceeds(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('User Detail Assign Clinic');
         $user = $this->createUser('user_ctx_assign', 1);
         $staffRoleId = $this->getStaffRoleId();
@@ -758,13 +893,11 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-            'reason' => 'Designating from user profile',
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertRedirectTo(base_url('controlplane/users/' . $user['id']));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'designate', profile: true);
+        $this->assertSame('', $fields['expected_admin_id']);
+        $fields['reason'] = 'Designating from user profile';
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_assigned', success: true);
 
         $setting = $this->settingsModel
             ->where('clinic_id', $clinic['id'])
@@ -779,6 +912,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testUserDetailContextualDesignateAdminReplacesExistingAdminWithDemote(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('User Detail Replace Clinic');
         $adminA = $this->createUser('user_ctx_admin_a', 1);
         $userB = $this->createUser('user_ctx_admin_b', 1);
@@ -810,14 +944,12 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $userB['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-            'previous_admin_action' => 'demote_to_staff',
-            'expected_admin_id' => $adminA['id'],
-            'reason' => 'Replacing administrator from user profile',
-        ], $sessionData);
-
-        $result->assertStatus(302);
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $userB, 'designate', profile: true);
+        $this->assertSame((string) $adminA['id'], $fields['expected_admin_id']);
+        $fields['previous_admin_action'] = 'demote_to_staff';
+        $fields['reason'] = 'Replacing administrator from user profile';
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $userB, 'clinicAdminCode_admin_replaced', success: true);
 
         $setting = $this->settingsModel
             ->where('clinic_id', $clinic['id'])
@@ -837,23 +969,29 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
     {
         $clinic = $this->createClinic('User Detail Cross Clinic');
         $user = $this->createUser('user_ctx_nonmember', 1);
-        // User is NOT added to clinic_users
+        $other = $this->createClinic('Actual Membership Clinic');
+        $this->db->table('clinic_users')->insert([
+            'clinic_id' => $other['id'], 'user_id' => $user['id'], 'role_id' => $this->getStaffRoleId(),
+            'status' => 'active', 'created_at' => date('Y-m-d H:i:s'),
+        ]);
 
         $sessionData = $this->getControlPlaneSession();
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
+        [$route, $fields] = $this->administratorForm($sessionData, $other, $user, 'designate', profile: true);
+        $fields['clinic_id'] = (string) $clinic['id'];
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCrossClinicForbidden');
         // Setting must remain absent
         $setting = $this->settingsModel
             ->where('clinic_id', $clinic['id'])
             ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
             ->first();
         $this->assertNull($setting);
+        $this->assertSame(0, $this->db->table('clinic_users')->where('clinic_id', $clinic['id'])->countAllResults());
+        $this->assertSame(0, $this->db->table('settings')->where('clinic_id', $other['id'])
+            ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)->countAllResults());
     }
 
     /**
@@ -862,7 +1000,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
     public function testUserDetailContextualDesignateAdminRejectsDisabledUser(): void
     {
         $clinic = $this->createClinic('User Detail Disabled Clinic');
-        $user = $this->createUser('user_ctx_disabled', 0);
+        $user = $this->createUser('user_ctx_disabled', 1);
         $staffRoleId = $this->getStaffRoleId();
 
         $this->db->table('clinic_users')->insert([
@@ -877,16 +1015,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'designate', profile: true);
+        $this->db->table('users')->where('id', $user['id'])->update(['active' => 0]);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminAccountDeactivatedHelp');
         $setting = $this->settingsModel
             ->where('clinic_id', $clinic['id'])
             ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
             ->first();
         $this->assertNull($setting);
+        $this->assertSame(0, (int) $this->userModel->find($user['id'])['active']);
+        $this->assertSame($staffRoleId, (int) $this->clinicUserModel->where('clinic_id', $clinic['id'])->first()['role_id']);
     }
 
     /**
@@ -894,6 +1033,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testUserDetailContextualRestoreAdminSucceeds(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('User Detail Restore Clinic');
         $user = $this->createUser('user_ctx_restore', 1);
         $adminRoleId = $this->getAdminRoleId();
@@ -913,16 +1053,14 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'setting_type' => 'number',
         ]);
 
-        $sessionData = $this->getControlPlaneSession();
+        $this->provideRestoreSeat($clinic);
+        $sessionData = $this->getControlPlaneSession('ar');
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/restore', [
-            'clinic_id' => $clinic['id'],
-            'expected_designated_admin_id' => $user['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore', profile: true);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_restored', success: true);
 
         $m = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user['id'])->first();
         $this->assertSame('active', $m['status']);
@@ -1019,6 +1157,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testPostingConfirmDesignationPersistsSettingAndAuditWithoutDuplicatingMembership(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Confirm Fallback Clinic');
         $user = $this->createUser('confirm_candidate', 1);
         $adminRoleId = $this->getAdminRoleId();
@@ -1035,12 +1174,25 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-        ], $sessionData);
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'designate', profile: true);
+        $this->assertSame('', $fields['expected_admin_id']);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $issued = $_SESSION;
+        $query = parse_url($result->getRedirectUrl(), PHP_URL_QUERY);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_admin_assigned', success: true);
 
-        $result->assertStatus(302);
-        $result->assertSessionHas('success');
+        // A replay, another operator and a different record cannot display this confirmation.
+        $profile = dirname($route, 2);
+        $other = $this->getControlPlaneSession();
+        foreach ([
+            [$_SESSION, $profile],
+            [$other + $issued, $profile],
+            [$issued, '/controlplane/users/' . $other['user_id']],
+        ] as [$session, $path]) {
+            $page = $this->pageDom($this->withSession($session)->get("$path?$query"));
+            $this->assertSame(lang('PlatformAccount.resultUnavailable'), trim($page->evaluate("string(//main//*[@role='alert' and @autofocus])")));
+            $this->assertSame(0, $page->query("//main/div[@class='studio-flash']")->length);
+        }
 
         // 1. Persisted in settings table
         $setting = $this->settingsModel
@@ -1053,11 +1205,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         // 2. Audit log entry recorded
         $audit = $this->db->table('control_plane_audits')
             ->where('event_type', 'clinic_admin_assigned')
+            ->where('actor_user_id', $sessionData['user_id'])
+            ->where('route', $route)
             ->orderBy('id', 'DESC')
             ->get()
             ->getRowArray();
         $this->assertNotNull($audit);
         $this->assertSame((int) $sessionData['user_id'], (int) $audit['actor_user_id']);
+
+        $metadata = json_decode($audit['metadata_json'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame((int) $clinic['id'], $metadata['clinic_id']);
+        $this->assertSame((int) $user['id'], $metadata['target_user_id']);
 
         // 3. Exactly 1 membership row exists (no duplication)
         $memberships = $this->clinicUserModel
@@ -1133,6 +1291,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testInactiveMembershipFallbackCandidateCannotBeDesignated(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Inactive Candidate Clinic');
         $user = $this->createUser('inactive_candidate', 1);
         $adminRoleId = $this->getAdminRoleId();
@@ -1141,7 +1300,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'clinic_id' => $clinic['id'],
             'user_id' => $user['id'],
             'role_id' => $adminRoleId,
-            'status' => 'inactive', // Inactive membership
+            'status' => 'active',
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
@@ -1149,16 +1308,17 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'designate', profile: true);
+        $this->db->table('clinic_users')->where(['clinic_id' => $clinic['id'], 'user_id' => $user['id']])
+            ->update(['status' => 'inactive']);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminCode_inactive_membership_forbidden');
         $setting = $this->settingsModel
             ->where('clinic_id', $clinic['id'])
             ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
             ->first();
         $this->assertNull($setting);
+        $this->assertSame('inactive', $this->clinicUserModel->where('clinic_id', $clinic['id'])->first()['status']);
     }
 
     /**
@@ -1166,6 +1326,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testReplaceAdminFailsClosedOnOmittedEmptyZeroOrStaleExpectedAdminId(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Stale Concurrency Replace Clinic');
         $adminA = $this->createUser('admin_cur', 1);
         $adminB = $this->createUser('admin_rep', 1);
@@ -1199,40 +1360,32 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
         $initialAuditCount = $this->db->table('activity_logs')->countAllResults();
 
-        // 1. Omitted expected_admin_id
-        $res1 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-        $res1->assertStatus(302);
-        $res1->assertSessionHas('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
+        foreach ([null, '', '0', (string) $adminB['id']] as $expected) {
+            [$route, $fields] = $this->administratorForm($sessionData, $clinic, $adminB, 'replace');
+            $this->assertSame((string) $adminA['id'], $fields['expected_admin_id']);
+            $fields['previous_admin_action'] = 'demote_to_staff';
+            if ($expected === null) {
+                unset($fields['expected_admin_id']);
+            } else {
+                $fields['expected_admin_id'] = $expected;
+            }
+            $result = $this->postWithCsrf($route, $fields, $sessionData);
+            $this->assertAdminResult($result, $route, $clinic, $adminB,
+                $expected === (string) $adminB['id'] ? 'adminReviewChanged' : 'clinicAdminErrorExpectedAdminRequired');
+        }
 
-        // 2. Empty string expected_admin_id
-        $res2 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'expected_admin_id' => '',
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-        $res2->assertStatus(302);
-        $res2->assertSessionHas('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $adminB, 'replace');
+        $fields['previous_admin_action'] = 'demote_to_staff';
+        unset($fields['candidate_reviews']);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $adminB, 'adminReviewChanged');
 
-        // 3. Zero expected_admin_id
-        $res3 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'expected_admin_id' => '0',
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-        $res3->assertStatus(302);
-        $res3->assertSessionHas('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-
-        // 4. Stale / wrong expected_admin_id
-        $res4 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'expected_admin_id' => '999999',
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-        $res4->assertStatus(302);
-        $res4->assertSessionHas('error');
+        // Even an unchanged incumbent ID cannot authorize a changed candidate.
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $adminB, 'replace');
+        $fields['previous_admin_action'] = 'demote_to_staff';
+        $this->db->table('users')->where('id', $adminB['id'])->update(['first_name' => 'Updated']);
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $adminB, 'adminReviewChanged');
 
         // Zero mutation assertions
         $setting = $this->settingsModel
@@ -1244,6 +1397,10 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $mA = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $adminA['id'])->first();
         $this->assertSame($adminRoleId, (int) $mA['role_id'], 'Admin A must still have admin role');
 
+        $mB = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $adminB['id'])->first();
+        $this->assertSame($staffRoleId, (int) $mB['role_id']);
+        $this->assertSame(0, $this->db->table('control_plane_audits')->where('actor_user_id', $sessionData['user_id'])
+            ->where('event_type', 'clinic_admin_replaced')->countAllResults());
         $this->assertSame($initialAuditCount, $this->db->table('activity_logs')->countAllResults(), 'No audit logs written');
     }
 
@@ -1279,26 +1436,18 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
-        $sessionData = $this->getControlPlaneSession();
-        $_SESSION = $sessionData;
-        session()->set($sessionData);
+        $sessionData = $this->getControlPlaneSession('ar');
 
-        // 1. Missing previous_admin_action
-        $res1 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'expected_admin_id' => $adminA['id'],
-        ], $sessionData);
-        $res1->assertStatus(302);
-        $res1->assertSessionHas('error', lang('UI.clinicAdminErrorInvalidPreviousAdminAction'));
-
-        // 2. Invalid previous_admin_action
-        $res2 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $adminB['id'],
-            'expected_admin_id' => $adminA['id'],
-            'previous_admin_action' => 'delete_account_hack',
-        ], $sessionData);
-        $res2->assertStatus(302);
-        $res2->assertSessionHas('error', lang('UI.clinicAdminErrorInvalidPreviousAdminAction'));
+        foreach ([null, 'delete_account_hack'] as $choice) {
+            [$route, $fields] = $this->administratorForm($sessionData, $clinic, $adminB, 'replace');
+            $this->assertSame((string) $adminA['id'], $fields['expected_admin_id']);
+            $this->assertArrayNotHasKey('previous_admin_action', $fields);
+            if ($choice !== null) {
+                $fields['previous_admin_action'] = $choice;
+            }
+            $result = $this->postWithCsrf($route, $fields, $sessionData);
+            $this->assertAdminResult($result, $route, $clinic, $adminB, 'clinicAdminErrorInvalidPreviousAdminAction');
+        }
 
         // Zero mutation
         $setting = $this->settingsModel
@@ -1336,20 +1485,21 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        // 1. Omitted expected_designated_admin_id on clinic admin restore
-        $res1 = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/restore', [
-            'user_id' => $user['id'],
-        ], $sessionData);
-        $res1->assertStatus(302);
-        $res1->assertSessionHas('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
+        foreach ([null, ''] as $expected) {
+            [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore');
+            if ($expected === null) {
+                unset($fields['expected_designated_admin_id']);
+            } else {
+                $fields['expected_designated_admin_id'] = $expected;
+            }
+            $result = $this->postWithCsrf($route, $fields, $sessionData);
+            $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminErrorExpectedAdminRequired');
+        }
 
-        // 2. Mismatched expected_designated_admin_id on user admin restore
-        $res2 = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/restore', [
-            'clinic_id' => $clinic['id'],
-            'expected_designated_admin_id' => '999999',
-        ], $sessionData);
-        $res2->assertStatus(302);
-        $res2->assertSessionHas('error', lang('UI.clinicAdminErrorTargetMismatch'));
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $user, 'restore', profile: true);
+        $fields['expected_designated_admin_id'] = (string) $sessionData['user_id'];
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminErrorTargetMismatch');
 
         // Zero mutation: membership remains inactive staff
         $m = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user['id'])->first();
@@ -1374,45 +1524,30 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             'created_at' => date('Y-m-d H:i:s'),
         ]);
 
+        $membership = (int) $this->db->insertID();
         $sessionData = $this->getControlPlaneSession();
-        $_SESSION = $sessionData;
-        session()->set($sessionData);
+        $path = '/controlplane/users/' . $user['id'];
+        foreach (['en' => 'ltr', 'ar' => 'rtl'] as $locale => $direction) {
+            $page = $this->pageDom($this->withSession($sessionData)->get("$path?lang=$locale"));
+            $this->assertSame($locale, $page->evaluate('string(/html/@lang)'));
+            $this->assertSame($direction, $page->evaluate('string(/html/@dir)'));
+            $candidate = $locale === 'ar' ? 'مرشح مسؤول غير مؤكد' : lang('UI.legacyAdminCandidate', [], 'en');
+            $confirm = $locale === 'ar' ? 'تأكيد التعيين كمسؤول' : lang('UI.confirmDesignation', [], 'en');
+            $row = "//tr[@data-membership-dialog='membership-$membership']";
+            $this->assertStringContainsString($candidate, $page->evaluate("string($row)"));
+            $this->assertSame(1, $page->query("$row//button[@data-dialog='membership-$membership']")->length);
 
-        // 1. English rendering
-        service('request')->setLocale('en');
-        $enRes = $this->withSession($sessionData)->get('/controlplane/users/' . $user['id']);
-        $enRes->assertStatus(200);
-        $this->assertStringContainsString('role="dialog"', $enRes->getBody());
-        $this->assertStringContainsString('aria-modal="true"', $enRes->getBody());
-        $this->assertStringContainsString('aria-labelledby="designateModalTitle"', $enRes->getBody());
-        $this->assertStringContainsString(lang('UI.legacyAdminCandidate'), $enRes->getBody());
-        $this->assertStringContainsString(lang('UI.confirmDesignation'), $enRes->getBody());
-
-        // 2. Arabic rendering
-        service('request')->setLocale('ar');
-        service('language')->setLocale('ar');
-        $sessionData['cp_ui_locale'] = 'ar';
-        $sessionData['ui_locale'] = 'ar';
-        $_SESSION['cp_ui_locale'] = 'ar';
-        $_SESSION['ui_locale'] = 'ar';
-        $_GET['lang'] = 'ar';
-        session()->set('cp_ui_locale', 'ar');
-        session()->set('ui_locale', 'ar');
-
-        $arRes = $this->withSession($sessionData)->get('/controlplane/users/' . $user['id'] . '?lang=ar');
-        $arRes->assertStatus(200);
-        $this->assertStringContainsString('role="dialog"', $arRes->getBody());
-        $this->assertStringContainsString('aria-modal="true"', $arRes->getBody());
-        $this->assertStringContainsString('aria-labelledby="designateModalTitle"', $arRes->getBody());
-        $this->assertStringContainsString('مرشح مسؤول غير مؤكد', $arRes->response()->getBody());
-        $this->assertStringContainsString('تأكيد التعيين كمسؤول', $arRes->response()->getBody());
-
-        // Reset locale back to en
-        unset($_GET['lang']);
-        service('request')->setLocale('en');
-        service('language')->setLocale('en');
-        session()->set('cp_ui_locale', 'en');
-        session()->set('ui_locale', 'en');
+            // Native dialogs opened with showModal() supply the dialog role and modal semantics.
+            $dialog = "//dialog[@id='membership-$membership' and @aria-labelledby='membership-title-$membership']";
+            $title = "$dialog//h2[@id='membership-title-$membership']";
+            $this->assertStringContainsString($clinic['name'], $page->evaluate("string($title)"));
+            $form = "$dialog//form[@action='" . base_url("$path/admin/designate") . "' and @data-fallback='1']";
+            $this->assertSame($confirm, trim($page->evaluate("string($form//button[@type='submit'])")));
+            $this->assertSame($confirm, $page->evaluate("string($form/@data-account-confirm)"));
+            $review = "//dialog[@id='platform-account-confirm' and @aria-labelledby='account-confirm-title']";
+            $this->assertSame(1, $page->query("$review//h2[@id='account-confirm-title']")->length);
+            $this->assertSame(1, $page->query("$review//button[@data-account-proceed]")->length);
+        }
     }
 
     /**
@@ -1448,13 +1583,12 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
         $initialAuditCount = $this->db->table('activity_logs')->countAllResults();
 
-        // POST /controlplane/users/{id}/admin/designate with only clinic_id (no expected state / not a restore request)
-        $result = $this->postWithCsrf('/controlplane/users/' . $user['id'] . '/admin/designate', [
-            'clinic_id' => $clinic['id'],
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertSessionHas('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
+        // Only restore is offered. A direct designation without expected state must still fail.
+        $route = '/controlplane/users/' . $user['id'] . '/admin/designate';
+        $page = $this->pageDom($this->withSession($sessionData)->get(dirname($route, 2)));
+        $this->assertSame(0, $page->query("//form[@action='" . base_url($route) . "']")->length);
+        $result = $this->postWithCsrf($route, ['clinic_id' => $clinic['id']], $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $user, 'clinicAdminAlreadyDesignatedDegraded');
 
         // Assert membership remains inactive
         $m = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $user['id'])->first();
@@ -1468,7 +1602,9 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
             ->first();
         $this->assertSame((string) $user['id'], $setting['setting_value'], 'Designation setting must remain unchanged');
 
-        // Assert zero audit log mutation
+        // GETs are audited separately from administrator mutation attempts.
+        $this->assertSame(0, $this->db->table('control_plane_audits')->where('actor_user_id', $sessionData['user_id'])
+            ->whereIn('event_type', ['clinic_admin_assigned', 'clinic_admin_replaced', 'clinic_admin_restored'])->countAllResults());
         $this->assertSame($initialAuditCount, $this->db->table('activity_logs')->countAllResults(), 'Zero audit events logged');
     }
 
@@ -1477,6 +1613,7 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
      */
     public function testReplaceAdminDemoteToStaffPreservesInactiveMembershipStatusViaController(): void
     {
+        $this->startAdministratorFixture();
         $clinic = $this->createClinic('Demote Inactive Admin Clinic');
         $prevAdmin = $this->createUser('prev_inactive_admin', 1);
         $newAdmin = $this->createUser('new_active_admin', 1);
@@ -1511,14 +1648,11 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
         $_SESSION = $sessionData;
         session()->set($sessionData);
 
-        $result = $this->postWithCsrf('/controlplane/clinics/' . $clinic['id'] . '/admin/replace', [
-            'user_id' => $newAdmin['id'],
-            'expected_admin_id' => $prevAdmin['id'],
-            'previous_admin_action' => 'demote_to_staff',
-        ], $sessionData);
-
-        $result->assertStatus(302);
-        $result->assertSessionHas('success');
+        [$route, $fields] = $this->administratorForm($sessionData, $clinic, $newAdmin, 'replace');
+        $this->assertSame((string) $prevAdmin['id'], $fields['expected_admin_id']);
+        $fields['previous_admin_action'] = 'demote_to_staff';
+        $result = $this->postWithCsrf($route, $fields, $sessionData);
+        $this->assertAdminResult($result, $route, $clinic, $newAdmin, 'clinicAdminCode_admin_replaced', success: true);
 
         // Previous admin role changed to staff, BUT status remains inactive!
         $prevM = $this->clinicUserModel->where('clinic_id', $clinic['id'])->where('user_id', $prevAdmin['id'])->first();
@@ -1645,32 +1779,45 @@ final class ControlPlaneClinicDetailTest extends CIUnitTestCase
 
     private function assertJavaScriptParsesWithoutErrors(string $html, string $contextName): void
     {
-        preg_match_all('/<script(?![^>]*\bsrc=)[^>]*>(.*?)<\/script>/is', $html, $matches);
-        $this->assertNotEmpty($matches[1], "No inline script blocks found in {$contextName}");
-
-        $tempFile = WRITEPATH . 'temp_js_check_' . bin2hex(random_bytes(4)) . '.js';
-
-        foreach ($matches[1] as $idx => $scriptContent) {
-            $trimmed = trim($scriptContent);
-            if ($trimmed === '') {
+        $dom = new \DOMDocument();
+        $this->assertTrue(@$dom->loadHTML('<?xml encoding="UTF-8">' . $html));
+        $checked = [];
+        $inline = 0;
+        foreach ($dom->getElementsByTagName('script') as $script) {
+            if ($script->getAttribute('type') === 'application/json') {
+                $this->assertIsArray(json_decode($script->textContent, true, 512, JSON_THROW_ON_ERROR));
                 continue;
             }
-
-            file_put_contents($tempFile, $trimmed);
-
-            $command = 'node --check ' . escapeshellarg($tempFile) . ' 2>&1';
-            $output = [];
-            $exitCode = 0;
-            exec($command, $output, $exitCode);
-
-            $outputStr = implode("\n", $output);
-            @unlink($tempFile);
-
-            $this->assertSame(
-                0,
-                $exitCode,
-                "JavaScript syntax error in {$contextName} (script #{$idx}):\n{$outputStr}"
-            );
+            if ($script->hasAttribute('src')) {
+                $src = explode('?', $script->getAttribute('src'), 2)[0];
+                $name = basename($src);
+                $this->assertMatchesRegularExpression('/^[a-z0-9.-]+\.js$/D', $name);
+                $this->assertSame(base_url("assets/js/$name"), $src);
+                $path = FCPATH . "assets/js/$name";
+                $this->assertFileExists($path);
+                $checked[] = $name;
+            } else {
+                if (trim($script->textContent) === '') {
+                    continue;
+                }
+                $name = 'inline script ' . ++$inline;
+                $path = WRITEPATH . 'temp_js_check_' . bin2hex(random_bytes(4)) . '.js';
+                $this->assertNotFalse(file_put_contents($path, $script->textContent));
+            }
+            try {
+                $output = [];
+                exec('node --check ' . escapeshellarg($path) . ' 2>&1', $output, $exitCode);
+                $this->assertSame(0, $exitCode, "JavaScript syntax error in $contextName ($name):\n" . implode("\n", $output));
+            } finally {
+                if (!$script->hasAttribute('src')) {
+                    unlink($path);
+                }
+            }
+        }
+        $this->assertTrue($inline > 0 || $checked !== [], "No JavaScript found in $contextName");
+        if ($checked) {
+            $this->assertContains('studio-admin-review.js', $checked);
+            $this->assertContains('studio-platform-confirm.js', $checked);
         }
     }
 }

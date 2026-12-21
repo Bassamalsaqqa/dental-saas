@@ -66,22 +66,25 @@ final class ScheduleImpactIndependentReviewTest extends ScheduleImpactFixture
         $id=$this->book();$before=$this->db->table('appointments')->where('id',$id)->get()->getRowArray();
         foreach(['en','ar'] as $locale){
             $this->setting('working_hours_end','17:00');$this->login($locale);
-            $preview=$this->postImpact('/settings/preview-schedule-impact',$this->hours(['working_hours_end'=>'10:15'])+['target_type'=>'clinic_hours']);
+            $review = ['settings_revision' => \App\Libraries\ClinicSettingsReview::revision('hours', $this->clinic, $this->hours())];
+            $preview=$this->postImpact('/settings/preview-schedule-impact',$review + $this->hours(['working_hours_end'=>'10:15'])+['target_type'=>'clinic_hours']);
             $this->assertSame(200,$preview->response()->getStatusCode(),json_encode(['location'=>$preview->response()->getHeaderLine('Location'),'error'=>session()->getFlashdata('error')]));
             $doc=new \DOMDocument();@$doc->loadHTML('<?xml encoding="UTF-8">'.$preview->response()->getBody());$xpath=new \DOMXPath($doc);
             $proof=$xpath->query('//input[@name="proof_token"]')->item(0)?->getAttribute('value');
             $json=$xpath->query('//input[@name="proposed_dto_json"]')->item(0)?->getAttribute('value');
             $this->assertIsString($proof);$this->assertIsString($json);
-            $apply=$this->postImpact('/settings/apply-schedule-impact',['target_type'=>'clinic_hours','proof_token'=>$proof,'proposed_dto_json'=>$json,
+            $apply=$this->postImpact('/settings/apply-schedule-impact',$review + ['target_type'=>'clinic_hours','proof_token'=>$proof,'proposed_dto_json'=>$json,
                 'acknowledged'=>'1','dispositions_json'=>json_encode([$id=>['action'=>'retain','reason'=>'Reviewed ??????? <script>literal()</script>']],JSON_THROW_ON_ERROR)]);
             $apply->assertRedirectTo(base_url('settings/schedule-impact-recheck'));
             $this->assertSame('10:15',$this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'working_hours_end'])->get()->getRow('setting_value'));
             $this->assertSame($before,$this->db->table('appointments')->where('id',$id)->get()->getRowArray());
             $health=$this->withSession(session()->get())->withHeaders([])->get('/settings/schedule-impact-recheck');$health->assertStatus(200);
             $this->assertStringContainsString('Reviewed ??????? &lt;script&gt;literal()&lt;/script&gt;',$health->response()->getBody());
-            $replay=$this->postImpact('/settings/apply-schedule-impact',['target_type'=>'clinic_hours','proof_token'=>$proof,'proposed_dto_json'=>$json,'acknowledged'=>'1',
+            $replay=$this->postImpact('/settings/apply-schedule-impact',$review + ['target_type'=>'clinic_hours','proof_token'=>$proof,'proposed_dto_json'=>$json,'acknowledged'=>'1',
                 'dispositions_json'=>json_encode([$id=>['action'=>'retain','reason'=>'Replayed exception']])]);
-            $replay->assertRedirectTo(base_url('settings?tab=hours'));
+            $page = $this->hoursError($replay, 'Settings.changed', $locale);
+            self::assertSame('10:15', $page->evaluate('string(//input[@name="working_hours_end"]/@value)'));
+            self::assertSame($before, $this->db->table('appointments')->where('id', $id)->get()->getRowArray());
         }
     }
     public function testRetiredProfileAndMalformedInputCannotChangeClinic():void
@@ -91,15 +94,34 @@ final class ScheduleImpactIndependentReviewTest extends ScheduleImpactFixture
             $this->login($locale);
             $preview=$this->postImpact('/settings/preview-schedule-impact',['target_type'=>'provider_profile','provider_user_id'=>(string)$this->providers[0],
                 'is_bookable'=>'0','is_clinician'=>'0']);
-            $preview->assertRedirectTo(base_url('settings?tab=hours'));
+            $this->hoursError($preview, 'DoctorScheduleSettings.invalidInput', $locale);
             $this->assertSame(0, $this->db->table('clinic_provider_profiles')->where('clinic_id', $this->clinic)->countAllResults());
             $this->assertSame($before,$this->db->table('appointments')->where('id',$id)->get()->getRowArray());
         }
         foreach([['target_type'=>['clinic_hours']],['target_type'=>'provider_profile','provider_user_id'=>'99999999'],
             ['target_type'=>'provider_profile','provider_user_id'=>[$this->providers[0]]]] as $input){
-            $result=$this->postImpact('/settings/preview-schedule-impact',$input);$result->assertRedirectTo(base_url('settings?tab=hours'));
+            $result=$this->postImpact('/settings/preview-schedule-impact',$input);
+            $page = $this->hoursError($result, 'DoctorScheduleSettings.invalidInput', session('ui_locale'));
             $this->assertStringNotContainsString('99999999',$result->response()->getBody());
+            self::assertStringNotContainsString('99999999', $page->document->saveHTML());
         }
+    }
+    private function hoursError($response, string $message, string $locale): \DOMXPath
+    {
+        $response->assertRedirect();
+        $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^tab=hours&retry=[a-f0-9]{32}$/D', $query);
+        $response->assertRedirectTo(base_url('settings?' . $query));
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get('/settings?' . $query);
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML('<?xml encoding="UTF-8">' . $page->response()->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $dom = new \DOMXPath($doc);
+        self::assertSame(lang($message, [], $locale), $dom->evaluate('string(//*[@data-settings-errors and @role="alert" and @tabindex="-1"]/p)'));
+        self::assertSame((string) $this->clinic, $dom->evaluate('string(//form[@data-settings-form]//input[@name="rendered_clinic_id"]/@value)'));
+        self::assertSame(0, $dom->query('//form[@data-recovered]')->length);
+        return $dom;
     }
     public function testObsoleteProfileCannotRestrictClinicHours():void
     {
@@ -114,7 +136,7 @@ final class ScheduleImpactIndependentReviewTest extends ScheduleImpactFixture
     {
         $security=service('security');$config=config('Security');$hash=$security->getHash();
         return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash])
-            ->call('post',$path,$data+[$config->tokenName=>$hash]);
+            ->call('post',$path,$data+['rendered_clinic_id'=>(string)$this->clinic,$config->tokenName=>$hash]);
     }
     protected function tearDown():void
     {

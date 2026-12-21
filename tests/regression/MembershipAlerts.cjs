@@ -17,10 +17,10 @@ async function run(browser, locale, width) {
         if(request.method()==='POST'){
             assert.equal(url.pathname,'/settings/notifications/update');
             posts.push(request.postData());
-            mode=posts.length===1?'false':'save';
+            mode='submit';
         }
         const form=execFileSync('php',['tests/standalone/MembershipAlerts.php',locale,mode],
-            {input:posts.at(-1)||'',encoding:'utf8'});
+            {input:JSON.stringify(posts),encoding:'utf8'});
         const css=['studio','studio-theme','studio-workspace','studio-scale','studio-controls','studio-forms','studio-settings'];
         return route.fulfill({contentType:'text/html;charset=utf-8', body:`<!doctype html>
           <html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
@@ -41,23 +41,29 @@ async function run(browser, locale, width) {
         assert(await switches.nth(i).evaluate(el=>el===document.activeElement));
         if(i!==1) await page.keyboard.press('Space');
     }
-    const submit=async role=>{
+    const submit=async (role,expected)=>{
         await Promise.all([page.waitForNavigation(),save.press('Enter')]);
-        await page.getByRole(role).waitFor();
-        assert.deepEqual(await values(),[false,false,false,false]);
+        await page.locator(`[role="${role}"]:focus`).waitFor();
+        assert.deepEqual(await values(),expected);
     };
-    await submit('alert');
-    await submit('status');
+    const off=[false,false,false,false], smsOnly=[false,true,false,false];
+    await submit('alert',off);
+    await submit('status',off);
     assert.equal(posts.length,2);
     assert.equal(posts[0],posts[1]);
     await switches.nth(1).press('Space');
-    await Promise.all([page.waitForNavigation(),save.press('Enter')]);
-    assert.deepEqual(new URLSearchParams(posts[2]).getAll('preferences[sms_notifications]'),['0','1']);
+    await submit('status',smsOnly);
+    assert.equal(posts.length,3);
+    const edit=new URLSearchParams(posts[2]);
+    assert.notEqual(edit.get('settings_revision'),new URLSearchParams(posts[1]).get('settings_revision'));
+    assert.deepEqual(edit.getAll('preferences[sms_notifications]'),['0','1']);
     await page.goto(origin+'/?mode=reopen');
-    assert.deepEqual(await values(),[false,true,false,false]);
+    assert.deepEqual(await values(),smsOnly);
+    assert.equal(await page.locator('.form-notice').count(),0);
     await page.goto(origin+'/?mode=viewer');
     assert.equal(await save.count(),0);
     assert.equal(await page.locator('[role=switch]:disabled').count(),4);
+    assert.deepEqual(await values(),smsOnly);
     assert.deepEqual(errors,[]);
     await page.close();
     console.log('PASS',locale,width);

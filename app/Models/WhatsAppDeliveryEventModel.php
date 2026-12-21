@@ -42,6 +42,34 @@ class WhatsAppDeliveryEventModel extends Model
         throw new \RuntimeException('WHATSAPP_WEBHOOK_JOURNAL_FAILED');
     }
 
+    /** A failed STOP must not leave a journal key that suppresses the provider's retry. */
+    public function acceptWithdrawal(callable $insert, callable $process): bool
+    {
+        $duplicate = null;
+        $started = false;
+        try {
+            return \App\Services\ClinicalWriteTransaction::run($this->db,
+                static function () use ($insert, $process, &$duplicate, &$started): bool {
+                    $started = true;
+                    if (!$insert()) {
+                        // insertOnce reserves false for duplicate keys. Roll back the failed statement.
+                        $duplicate = new \RuntimeException('Existing withdrawal event.');
+                        throw $duplicate;
+                    }
+                    $process();
+                    return true;
+                }, true);
+        } catch (\Throwable $error) {
+            if ($started && $this->db->transDepth === 0 && !$this->db->transStatus()) {
+                $this->db->resetTransStatus();
+            }
+            if ($error === $duplicate) {
+                return false;
+            }
+            throw $error;
+        }
+    }
+
     public function getRecentEvents(int $limit = 50): array
     {
         $limit = max(1, min($limit, 200));

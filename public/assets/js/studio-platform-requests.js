@@ -1,2 +1,142 @@
-/* Native request review. All financial/subscription decisions remain server-authoritative. */
-(()=>{'use strict';const source=document.getElementById('platform-requests-config');if(!source)return;const config=JSON.parse(source.textContent),review=document.getElementById('platform-request-review'),confirm=document.getElementById('platform-request-confirm'),queue=document.getElementById('platform-request-queue');let reviewTrigger,confirmationForm;const closeFocus=(dialog,trigger)=>dialog.addEventListener('close',()=>trigger()?.focus());closeFocus(review,()=>reviewTrigger);let queueTrigger;closeFocus(queue,()=>queueTrigger);document.querySelector('[data-queue-request]').addEventListener('click',e=>{queueTrigger=e.currentTarget;queue.showModal();});function show(id,trigger){const row=config.rows.find(x=>String(x.id)===String(id));if(!row)return;reviewTrigger=trigger;review.querySelector('h2').textContent=row.clinic_name||'#'+id;const facts=document.getElementById('request-review-facts');facts.replaceChildren();for(const key of ['current_plan_name','requested_plan_name','requested_duration','created_at','status','decision_reason']){const value=row[key];if(value===undefined||value===null||value==='')continue;const box=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=config.labels[key];dd.textContent=key==='status'?(config.status[value]||value):key==='requested_duration'?(config[value]||value):String(value);box.append(dt,dd);facts.append(box);}review.querySelectorAll('[data-request-actions]').forEach(x=>x.hidden=x.dataset.requestActions!==String(id));review.showModal();}document.querySelectorAll('[data-review-request]').forEach(button=>button.addEventListener('click',()=>show(button.dataset.reviewRequest,button)));document.querySelectorAll('[data-request-row]').forEach(row=>row.addEventListener('click',e=>{if(e.defaultPrevented||e.button!==0||e.target.closest('a,button,input,select,textarea,label,summary,[popover]')||String(getSelection()).length)return;const button=row.querySelector('[data-review-request]');show(button.dataset.reviewRequest,button);}));function ask(form,kind){confirmationForm=form;document.getElementById('request-confirm-title').textContent=config[kind];document.getElementById('request-confirm-help').textContent=config[kind+'Help'];confirm.showModal();}document.querySelectorAll('[data-approve-button]').forEach(button=>button.addEventListener('click',()=>ask(button.closest('form'),'approve')));document.querySelectorAll('[data-delete-button]').forEach(button=>button.addEventListener('click',()=>ask(button.closest('form'),'delete')));document.querySelector('[data-confirm-request]').addEventListener('click',()=>{if(confirmationForm)confirmationForm.requestSubmit();});})();
+/* One server-defined set of actions. Opening a row makes no request. */
+(() => {
+    'use strict';
+    const source = document.getElementById('platform-requests-config');
+    if (!source) return;
+    const rows = JSON.parse(source.textContent);
+    const review = document.getElementById('platform-request-review');
+    const confirm = document.getElementById('platform-request-confirm');
+    const queue = document.getElementById('platform-request-queue');
+    const queueTrigger = document.querySelector('[data-queue-request]');
+    const reason = document.getElementById('request-reason');
+    const confirmation = confirm.querySelector('[data-confirm-request]');
+    const forms = [...review.querySelectorAll('[data-request-action]')];
+    const outcome = review.querySelector('[data-request-outcome]');
+    const drafts = new Map();
+    const selected = review.dataset.selected;
+    if (reason.value) drafts.set(selected, reason.value);
+    let current, opener, pending, approved, submitting;
+
+    function describe(panel, row) {
+        panel.querySelector('[data-request-clinic]').textContent = row.clinic;
+        panel.querySelector('[data-request-number]').textContent = '#' + row.id;
+        for (const node of panel.querySelectorAll('[data-fact]')) {
+            const text = row[node.dataset.fact];
+            node.textContent = text || '';
+            const field = node.closest('dd');
+            if (field) field.parentElement.hidden = !text;
+        }
+    }
+
+    function show(id, link, initial = false) {
+        const row = rows[id];
+        if (!row || review.open || submitting) return;
+        current = id;
+        opener = link || document.getElementById('requests-heading');
+        describe(review, row);
+        const blocked = review.querySelector('[data-request-blocked]');
+        blocked.hidden = !row.unavailable;
+        blocked.textContent = row.unavailable;
+        for (const form of forms) {
+            const action = row.actions?.[form.dataset.requestAction];
+            form.hidden = !action;
+            form.querySelector('button').disabled = !action;
+            if (action) form.action = action;
+            else form.removeAttribute('action');
+        }
+        review.querySelector('[name=expected_requested_plan_id]').value = row.planId;
+        review.querySelector('[name=expected_requested_duration]').value = row.duration || '';
+        reason.value = drafts.get(id) || '';
+        outcome.hidden = !initial;
+        if (initial) {
+            const saved = document.querySelector('main > .studio-flash');
+            if (saved) outcome.append(saved);
+        }
+        review.showModal();
+        review.scrollTop = 0;
+        if (initial && outcome.childElementCount) {
+            outcome.tabIndex = -1;
+            outcome.focus();
+        } else review.querySelector('h2').focus({preventScroll:true});
+    }
+
+    document.querySelector('.platform-request-table')?.addEventListener('click', event => {
+        const row = event.target.closest('[data-request-row]');
+        if (!row || event.defaultPrevented || event.button || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
+            || event.target.closest('button,input,select,textarea,summary') || String(getSelection()).length) return;
+        const link = row.querySelector('[data-review-request]');
+        event.preventDefault();
+        show(link.dataset.reviewRequest, link);
+    });
+    review.addEventListener('close', () => {
+        drafts.set(current, reason.value);
+        if (selected === current) history.replaceState(history.state, '', review.dataset.list);
+        opener.focus();
+    });
+    function openQueue() {
+        queue.showModal();
+        const trouble = queue.querySelector('[role=alert]');
+        if (trouble) trouble.focus();
+        else queue.querySelector('input:not([type=hidden]),select:not([hidden])')?.focus();
+    }
+    queueTrigger?.addEventListener('click', openQueue);
+    queue?.addEventListener('close', () => queueTrigger.focus());
+
+    function lock(event, panel, button) {
+        if (submitting) {
+            event.preventDefault();
+            return;
+        }
+        submitting = true;
+        panel.setAttribute('aria-busy','true');
+        button.textContent = confirmation.dataset.progress;
+        panel.querySelectorAll('button').forEach(control => control.disabled = true);
+    }
+    for (const dialog of [queue,review,confirm].filter(Boolean)) {
+        for (const type of ['cancel','studio:request-close']) {
+            dialog.addEventListener(type, event => {
+                if (submitting) event.preventDefault();
+            });
+        }
+    }
+    queue?.querySelector('form').addEventListener('submit', event => {
+        if (!event.defaultPrevented) lock(event, queue, event.submitter || queue.querySelector('button[type=submit]'));
+    });
+    for (const form of forms) {
+        form.addEventListener('submit', event => {
+            if (event.defaultPrevented) return;
+            if (!form.hidden && approved === form) {
+                lock(event, confirm, confirmation);
+                return;
+            }
+            event.preventDefault();
+            if (submitting || form.hidden || confirm.open) return;
+            pending = form;
+            const button = form.querySelector('button');
+            describe(confirm, rows[current]);
+            confirm.querySelector('h2').textContent = button.textContent;
+            confirm.querySelector('#request-confirm-help').textContent = form.dataset.help;
+            const note = confirm.querySelector('[data-decision-reason]');
+            note.hidden = form.dataset.requestAction !== 'reject';
+            note.textContent = note.hidden ? '' : reason.value;
+            confirmation.textContent = button.textContent;
+            confirmation.className = button.className;
+            confirm.showModal();
+        });
+    }
+    confirm.addEventListener('close', () => {
+        pending?.querySelector('button').focus();
+        pending = null;
+    });
+    confirmation.addEventListener('click', () => {
+        if (!pending || submitting) return;
+        approved = pending;
+        pending.requestSubmit();
+        approved = null;
+    });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted && submitting) location.reload();
+    });
+    if (queue?.hasAttribute('data-reopen')) openQueue();
+    else if (rows[selected]) show(selected, document.querySelector('[data-review-request="' + selected + '"]'), true);
+})();

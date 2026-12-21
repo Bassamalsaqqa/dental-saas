@@ -23,7 +23,12 @@ final class BookingResourcePresenterTest extends TestCase
                 self::assertSame($doctor, $xp->query('//a[contains(@href,"users/create")]')->length);
                 self::assertSame($room, $xp->query('//a[contains(@href,"setting-room-name-new")]')->length);
                 self::assertSame(0, $xp->query('//*[@name="patient_id"]')->length);
-                self::assertSame((int) ($scenario === 'reader'), $xp->query('//section[@role="status"]/p')->length);
+                $messages = array_map(static fn($node) => trim($node->textContent),
+                    iterator_to_array($xp->query('//section[@role="status"]//p')));
+                $schedule = require dirname(__DIR__, 2)."/app/Language/$locale/DoctorScheduling.php";
+                $studio = require dirname(__DIR__, 2)."/app/Language/$locale/Studio.php";
+                self::assertSame($scenario === 'reader', in_array($schedule['askManager'], $messages, true));
+                self::assertSame((bool) $doctor, in_array($studio['deskNewDoctor'], $messages, true));
             }
         }
     }

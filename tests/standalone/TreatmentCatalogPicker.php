@@ -87,7 +87,13 @@ foreach (['en', 'ar'] as $locale) {
     }
     foreach (TreatmentCatalog::legacy() as $key => $name) {
         $edit = renderCatalog('studio', $types + [$key => $name], '', $key);
-        checkCatalog($edit[$key]['group'] === '' && $edit[$key]['label'] === $name, "legacy $key");
+        checkCatalog(!isset($types[$key]) && $edit[$key]['group'] === '', "legacy edit only $key");
+        checkCatalog($edit[$key]['label'] === TreatmentCatalog::displayName($key), "legacy label $key");
+        checkCatalog($locale === 'ar' ? str_contains($edit[$key]['label'], 'سابق') : $edit[$key]['label'] === $name,
+            "legacy locale $key");
+        checkCatalog(str_contains($edit[$key]['alias'], $name), "legacy search $key");
+        checkCatalog(TreatmentCatalog::recordName(['treatment_name'=>'Custom name', 'treatment_type'=>$key]) === 'Custom name',
+            "custom name preserved $key");
     }
     $unknown = [TreatmentCatalog::KEEP_UNKNOWN => TreatmentCatalog::nameFor('')] + $types;
     renderCatalog('studio', $unknown, '', '');

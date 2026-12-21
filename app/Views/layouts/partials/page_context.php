@@ -54,9 +54,9 @@
         'users' => lang('UI.menuUserManagement'),
         'roles' => lang('UI.menuRoleManagement'),
         'activity-log' => lang('UI.menuActivityLog'),
-        'settings' => lang('UI.menuSettings'),
+        'settings' => isset($settingsNav) ? $rawPageTitle : lang('UI.menuSettings'),
         'notifications' => lang('UI.notifications'),
-        'profile' => lang('UI.profileMenu'),
+        'profile' => lang('Studio.profile'),
     ];
 
     $resolvedPageTitle = $explicitTitleMap[$rawPageTitle] ?? ($routeTitleMap[$segment1] ?? $rawPageTitle);

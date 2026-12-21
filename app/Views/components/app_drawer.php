@@ -1,10 +1,8 @@
 <?php
+include APPPATH . 'Views/layouts/partials/studio_icons.php';
 $drawerId = (string) ($id ?? '');
 $drawerTitle = (string) ($title ?? '');
-$drawerDescription = (string) ($description ?? '');
-$drawerIcon = (string) ($icon ?? 'fas fa-pen');
 $drawerSize = in_array(($size ?? 'form'), ['compact', 'form', 'wide', 'full'], true) ? (string) $size : 'form';
-$drawerTone = (string) ($tone ?? 'bg-sky-600');
 $drawerBody = (string) ($body ?? '');
 $drawerFooter = (string) ($footer ?? '');
 $closeLabel = (string) ($close_label ?? lang('UI.closeDrawer'));
@@ -14,22 +12,14 @@ $closeLabel = (string) ($close_label ?? lang('UI.closeDrawer'));
     <div class="app-drawer__shell">
         <section class="app-drawer__panel app-drawer__panel--<?= esc($drawerSize) ?>" tabindex="-1">
             <header class="app-drawer__header">
-                <div>
-                    <div>
-                        <span >
-
-                        </span>
-                        <div>
-                            <h2 id="<?= esc($drawerId) ?>Title" ><?= esc($drawerTitle) ?></h2>
-                            <?php if ($drawerDescription !== ''): ?>
-                                <p ><?= esc($drawerDescription) ?></p>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                    <button type="button"  data-app-drawer-close="<?= esc($drawerId) ?>" aria-label="<?= esc($closeLabel) ?>">
-                        <?= esc(lang('Studio.close')) ?>
-                    </button>
-                </div>
+                <h2 id="<?= esc($drawerId) ?>Title"><?= esc($drawerTitle) ?></h2>
+                <button class="icon-button" type="button" data-app-drawer-close="<?= esc($drawerId) ?>"
+                        aria-label="<?= esc($closeLabel, 'attr') ?>" title="<?= esc($closeLabel, 'attr') ?>">
+                    <?= $studioIcon('close') ?>
+                </button>
+                <?php if (!empty($recordPatient)): ?>
+                    <?= view('patient/partials/context_patient_badge', ['context_patient' => $recordPatient]) ?>
+                <?php endif ?>
             </header>
             <div class="app-drawer__body">
                 <?= $drawerBody ?>

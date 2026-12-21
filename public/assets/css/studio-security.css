@@ -1,6 +1,38 @@
 /* Security identity is deliberately outside tenant theme overrides. */
-.studio-security-banner{position:sticky;inset-block-start:0;z-index:45;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 24px;background:#3b2814;color:#fff6e6;font:600 1rem/1.5 Manrope,"Noto Sans Arabic",sans-serif;box-sizing:border-box}
-.studio-security-identity{display:flex;align-items:center;gap:12px;min-width:0}.studio-security-identity svg{flex:none}.studio-security-identity strong,.studio-security-identity span{display:block}.studio-security-identity span{font-size:.9375rem;font-weight:500;overflow-wrap:anywhere}.studio-security-banner form{margin:0;flex:none}.studio-security-return{display:inline-flex;align-items:center;justify-content:center;min-block-size:44px;padding:9px 15px;border:0;border-radius:9px;background:#fff6e6;color:#3b2814;font:inherit;font-weight:750;cursor:pointer;white-space:normal}.studio-security-return:hover{background:#f5dfba}.studio-security-return:focus-visible{outline:3px solid #fff6e6;outline-offset:4px}
-@media(max-width:600px){.studio-security-banner{align-items:stretch;flex-direction:column;gap:10px;padding:12px 16px}.studio-security-banner form,.studio-security-return{inline-size:100%}}
+.studio-security-banner {
+    position:sticky; inset-block-start:0; z-index:45; box-sizing:border-box;
+    display:flex; align-items:center; justify-content:space-between; gap:16px;
+    padding:12px 24px; background:#3b2814; color:#fff6e6;
+    font:600 1rem/1.5 Manrope,"Noto Sans Arabic",sans-serif; overflow-wrap:anywhere
+}
+.studio-security-identity { display:flex; align-items:center; gap:12px; min-inline-size:0 }
+.studio-security-identity svg,.studio-security-clinic [dir=ltr] { flex:none }
+.studio-security-details { min-inline-size:0 }
+.studio-security-compact { display:none }
+.studio-security-clinic { display:flex; align-items:baseline; gap:6px; font-size:.9375rem }
+.studio-security-name { min-inline-size:0; font-weight:500; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.studio-security-banner form { margin:0; flex:none; max-inline-size:45% }
+.studio-security-return {
+    display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box;
+    min-block-size:44px; max-inline-size:100%; padding:9px 15px; border:0; border-radius:9px;
+    background:#fff6e6; color:#3b2814; font:inherit; font-weight:750; cursor:pointer;
+    white-space:normal; overflow-wrap:anywhere
+}
+.studio-security-return:hover { background:#f5dfba }
+.studio-security-return:focus-visible { outline:3px solid #fff6e6; outline-offset:4px }
+@media (max-width:600px) and (height > 27rem) {
+    .studio-security-banner { align-items:stretch; flex-direction:column; gap:8px; padding:10px 16px }
+    .studio-security-banner form,.studio-security-return { inline-size:100%; max-inline-size:100% }
+}
+/* Keep exit and the clinic number in view without stacking over the workspace at high zoom. */
+@media (max-height:27rem) {
+    .studio-security-banner { gap:8px; padding:8px 10px; font-size:.9375rem }
+    .studio-security-return { padding:4px 8px }
+}
+@media (max-height:27rem) and (max-width:600px) {
+    .studio-security-identity svg,.studio-security-label { display:none }
+    .studio-security-compact { display:inline }
+    .studio-security-banner form { max-inline-size:50% }
+}
 @media(forced-colors:active){.studio-security-banner{background:Canvas;color:CanvasText;border:2px solid CanvasText}.studio-security-return{background:ButtonFace;color:ButtonText;border:1px solid ButtonText}}
 @media print{.studio-security-banner{display:none!important}}

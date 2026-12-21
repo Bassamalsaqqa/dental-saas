@@ -8,7 +8,6 @@ use App\Models\ClinicUserModel;
 use App\Models\UserRoleModel;
 use App\Models\RoleModel;
 use App\Models\ClinicSubscriptionModel;
-use App\Models\PlanModel;
 use App\Models\PlanAuditModel;
 use App\Models\SettingsModel;
 use App\Services\ClinicAdminLifecycleService;
@@ -22,7 +21,6 @@ class OnboardingService
     protected $userRoleModel;
     protected $roleModel;
     protected $subscriptionModel;
-    protected $planModel;
     protected $auditModel;
     protected $settingsModel;
     protected $permissionService;
@@ -37,11 +35,23 @@ class OnboardingService
         $this->userRoleModel      = new UserRoleModel();
         $this->roleModel          = new RoleModel();
         $this->subscriptionModel  = (new ClinicSubscriptionModel())->withoutTenantScope();
-        $this->planModel          = new PlanModel();
         $this->auditModel         = (new PlanAuditModel())->withoutTenantScope();
         $this->settingsModel      = (new SettingsModel())->withoutTenantScope();
         $this->permissionService  = new PermissionService();
         $this->controlPlaneAuditService = new ControlPlaneAuditService();
+    }
+
+    /** Shared by account preview and the authoritative creation path. */
+    public function administratorIssue(array $user): ?string
+    {
+        if ($this->permissionService->isSuperAdmin((int) $user['id'])) return 'SUPERADMIN_FORBIDDEN';
+        return (int) ($user['active'] ?? 0) === 1 ? null : 'USER_INACTIVE';
+    }
+
+    private function checkAdministrator(array $user): void
+    {
+        $issue = $this->administratorIssue($user);
+        if ($issue !== null) throw new \RuntimeException($issue . ': Administrator unavailable.');
     }
 
     /**
@@ -78,29 +88,27 @@ class OnboardingService
             throw new \RuntimeException('VALIDATION_FAILED: Invalid onboarding details.');
         }
 
-        // 2. Validate plan
-        $plan = $this->planModel->find((int) ($dto['plan_id'] ?? 0));
-        if (!$plan || $plan['status'] !== 'active') {
+        $planId = (int) ($dto['plan_id'] ?? 0);
+        if ($planId < 1) {
             throw new \RuntimeException('INVALID_PLAN: Selected plan is missing or inactive.');
         }
 
-        // 3. Pre-validate admin user if they already exist
+        // 2. Validate the intended account.
         $adminEmail   = trim((string) ($dto['admin_email'] ?? ''));
         $existingUser = $this->userModel->where('email', $adminEmail)->first();
+        // The web preview is advisory. Reject a different account instead of linking it silently.
+        $reviewed = $dto['reviewed_admin'] ?? null;
+        if ($reviewed !== null && $reviewed !== ($existingUser ? (string) $existingUser['id'] : 'new')) {
+            throw new \RuntimeException('ACCOUNT_CHANGED: Review the administrator again.');
+        }
         if (!$existingUser && strlen((string) ($dto['admin_password'] ?? '')) < 8) {
             throw new \RuntimeException('VALIDATION_FAILED: A password of at least eight characters is required.');
         }
         if ($existingUser) {
-            $existingUserId = (int) $existingUser['id'];
-            if ($this->permissionService->isSuperAdmin($existingUserId)) {
-                throw new \RuntimeException('SUPERADMIN_FORBIDDEN: Super Admin accounts cannot be assigned as clinic administrators.');
-            }
-            if ((int) ($existingUser['active'] ?? 0) !== 1) {
-                throw new \RuntimeException('USER_INACTIVE: Cannot assign a deactivated user. Activate the user account first.');
-            }
+            $this->checkAdministrator($existingUser);
         }
 
-        // 4. Resolve the manager role (mirrors ClinicAdminLifecycleService priority)
+        // 3. Resolve the manager role (mirrors ClinicAdminLifecycleService priority)
         $role = $this->resolveOnboardingRole();
 
         helper('text');
@@ -110,14 +118,21 @@ class OnboardingService
         }
 
         try {
+            // Use the same row lock as plan retirement and subscription assignment.
+            $plan = $db->query('SELECT id, name, status, limits_json, features_json FROM plans WHERE id = ? FOR UPDATE', [$planId])->getRowArray();
+            if (($plan['status'] ?? null) !== 'active') {
+                throw new \RuntimeException('INVALID_PLAN: Selected plan is missing or inactive.');
+            }
+            // The web flow always supplies the revision of the selected plan, including on a JS-free submit.
+            if (array_key_exists('reviewed_plan', $dto) && (!is_string($dto['reviewed_plan'])
+                || !hash_equals(PlatformPlanEditor::revision($plan), $dto['reviewed_plan']))) {
+                throw new \RuntimeException('PLAN_CHANGED: Review the current plan details.');
+            }
             if ($existingUser) {
-                $existingUser = $db->query('SELECT * FROM users WHERE id = ? FOR UPDATE', [$existingUser['id']])->getRowArray();
-                if (!$existingUser || (int) $existingUser['active'] !== 1) {
-                    throw new \RuntimeException('USER_INACTIVE: Administrator account is no longer active.');
-                }
-                if ($this->permissionService->isSuperAdmin((int) $existingUser['id'])) {
-                    throw new \RuntimeException('SUPERADMIN_FORBIDDEN: Super Admin accounts cannot be clinic administrators.');
-                }
+                $existingUser = $db->query('SELECT id, active FROM users WHERE id = ? AND email = ? FOR UPDATE',
+                    [$existingUser['id'], $adminEmail])->getRowArray();
+                if (!$existingUser) throw new \RuntimeException('ACCOUNT_CHANGED: Review the administrator again.');
+                $this->checkAdministrator($existingUser);
             }
             // A. Create clinic
             $clinicData = [
@@ -208,7 +223,7 @@ class OnboardingService
             // E. Create subscription with explicit clinic_id.
             $subId = $this->subscriptionModel->insert([
                 'clinic_id' => $clinicId,
-                'plan_id'   => $plan['id'],
+                'plan_id'   => $planId,
                 'status'    => 'active',
                 // Subscription start_at must be UTC so SubscriptionFilter's strtotime()
                 // (runs before BaseController::applyRuntimeTimezone) compares the correct instant.
@@ -257,7 +272,7 @@ class OnboardingService
                 'reason_code'  => 'MANUAL_ONBOARDING',
                 'meta_json'    => json_encode([
                     'admin_user_id' => $userId,
-                    'plan_id'       => $plan['id'],
+                    'plan_id'       => $planId,
                     'clinic_name'   => $clinicData['name'],
                     'timestamp'     => time(),
                 ]),
@@ -269,7 +284,7 @@ class OnboardingService
             if (!$this->controlPlaneAuditService->logEvent('onboarding_success', [
                 'actor_user_id' => $actorUserId,
                 'route' => '/controlplane/onboarding/clinic/create',
-                'metadata' => ['clinic_id' => $clinicId, 'admin_user_id' => $userId, 'plan_id' => (int) $plan['id']],
+                'metadata' => ['clinic_id' => $clinicId, 'admin_user_id' => $userId, 'plan_id' => $planId],
             ], true)) {
                 throw new \RuntimeException('AUDIT_CREATE_FAILED: Could not record control-plane success audit.');
             }

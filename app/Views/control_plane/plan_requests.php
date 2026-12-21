@@ -1,255 +1,202 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$requestFilters=is_array($requestFilters??null)?$requestFilters:[];$requestStats=is_array($requestStats??null)?$requestStats:[];$planRequests=is_array($planRequests??null)?$planRequests:[];$requestStatus=static function($value){$key='Studio.platformStatus_'.(string)$value;$label=lang($key);return $label===$key?(string)$value:$label;}; ?>
+<?php
+use App\Libraries\PlatformPage;
+
+helper('asset');
+include APPPATH . 'Views/layouts/partials/studio_icons.php';
+$caption = static fn(string $key) => esc(lang('Studio.' . $key));
+$terms = \App\Services\PlatformPlanEditor::TERMS;
+$states = ['pending','approved','rejected'];
+$period = static fn($value) => in_array($value, $terms, true) ? lang('Studio.' . $value) : lang('Studio.unknown');
+$state = static fn($value) => in_array($value, $states, true) ? lang('Studio.platformStatus_' . $value) : lang('Studio.unknown');
+$filters = $requestFilters + ['page'=>$paging->number > 1 ? $paging->number : null];
+$base = static fn(string $path, array $query) => base_url(PlatformPage::path('plan-requests' . $path, $query));
+$listUrl = $base('', $filters);
+$canQueue = $requestPlans && $requestClinics;
+$queueError = $canQueue && session('queue_request_error') === true;
+$selected = $requestDetails[$selectedRequest] ?? null;
+// Isolate each immutable number in mixed Arabic and Latin labels, including native text options.
+$identified = static fn(?string $name, ?int $id) => ($name ?? lang('ActivityLog.notAvailable'))
+    . ($id ? " · \u{2066}#" . $id . "\u{2069}" : '');
+$reviewRows = [];
+foreach ($requestDetails as $key=>$row) {
+    $unavailable = '';
+    if ($row['status'] === 'pending') {
+        if ($row['requested_status'] !== 'active' || $row['requested_plan_name'] === null) {
+            $unavailable = lang('Studio.platformPlanUnavailable');
+        } elseif (!in_array($row['requested_duration'], $terms, true)) {
+            $unavailable = lang('Studio.platformTermUnavailable');
+        }
+    }
+    $reviewRows[$key] = [
+        'id'=>(int) $key, 'clinic'=>$identified($row['clinic_name'] ?? lang('UI.cpClinicFallback'), (int) $row['clinic_id']),
+        'from'=>$identified($row['current_plan_name'], (int) $row['current_plan_id']),
+        'plan'=>$identified($row['requested_plan_name'], (int) $row['requested_plan_id']),
+        'unavailable'=>$unavailable,
+        'planId'=>(int) $row['requested_plan_id'], 'duration'=>$row['requested_duration'],
+        'period'=>$period($row['requested_duration']), 'created'=>$row['created_at'] ?? '',
+        'status'=>$state($row['status']), 'reason'=>$row['decision_reason'] ?? '',
+    ];
+    $actions = match ($row['status']) {
+        'pending'=>$unavailable === '' ? ['approve','reject'] : ['reject'],
+        'approved','rejected'=>['delete'],
+        default=>[],
+    };
+    foreach ($actions as $action) $reviewRows[$key]['actions'][$action] = $base('/' . (int) $key . '/' . $action, $filters);
+}
+?>
 <?= $this->extend('layouts/studio_control_plane') ?>
 <?= $this->section('styles') ?>
-<link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
-<link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-operations.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-operations.css')) ?>">
+<?php foreach (['forms','platform-operations'] as $sheet):
+    $src = 'assets/css/studio-' . $sheet . '.css'; ?>
+    <link rel="stylesheet" href="<?= base_url($src) ?>?v=<?= esc(asset_version($src)) ?>">
+<?php endforeach ?>
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <header class="page-title-row">
-<h1>
-<?= esc(lang('UI.cpRequests')) ?>
-</h1>
-<nav class="platform-task-actions">
-<a class="button secondary" href="<?= base_url('controlplane/plans') ?>">
-<?= esc(lang('UI.cpPlans')) ?>
-</a>
-<button class="button primary" type="button" data-queue-request>
-<?= $studioIcon('plus') ?>
-<?= esc(lang('Studio.platformQueueRequest')) ?>
-</button>
+    <h1 id="requests-heading" tabindex="-1"><?= esc(lang('UI.cpRequests')) ?></h1>
+    <nav class="platform-task-actions">
+        <a class="button secondary" href="<?= base_url('controlplane/plans') ?>"><?= esc(lang('UI.cpPlans')) ?></a>
+        <?php if ($canQueue): ?>
+            <button class="button primary" type="button" data-queue-request>
+                <?= $studioIcon('plus') ?> <?= $caption('platformQueueRequest') ?>
+            </button>
+        <?php else: ?>
+            <a class="button primary" href="<?= base_url($requestClinics ? 'controlplane/plans/create' : 'controlplane/onboarding/clinic/create') ?>">
+                <?= $caption($requestClinics ? 'planCreate' : 'platformCreateClinic') ?>
+            </a>
+        <?php endif ?>
+    </nav>
+</header>
+<?php if (session('error') && !$queueError && !$selected): ?>
+    <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(session('error')) ?></p>
+<?php elseif ($selectedRequest && !$selected && !session('error')): ?>
+    <p class="form-notice" role="status"><?= $caption('platformRequestGone') ?></p>
+<?php endif ?>
+<nav class="platform-request-counts" aria-label="<?= esc(lang('UI.cpRequests'), 'attr') ?>">
+    <?php foreach (['total', ...$states] as $key):
+        $filter = $key === 'total' ? '' : $key;
+        $current = $requestFilters['request_status'] === $filter && $requestFilters['request_q'] === '';
+    ?>
+        <a href="<?= esc($base('', ['request_status'=>$filter]), 'attr') ?>" <?= $current ? 'aria-current="page"' : '' ?>>
+            <?= $caption($filter ? 'platformStatus_' . $key : 'platformAllRequests') ?>
+            <bdi><?= number_format((int) ($requestStats[$key] ?? 0)) ?></bdi>
+        </a>
+    <?php endforeach ?>
 </nav>
-</header>
-<?php if(session('error')): ?>
-<p class="form-notice form-notice--error" role="alert">
-<?= esc(session('error')) ?>
-</p>
-<?php endif; ?>
-<?php if(session('success')): ?>
-<p class="form-notice" role="status">
-<?= esc(session('success')) ?>
-</p>
-<?php endif; ?>
-<section class="platform-task-counts" aria-label="<?= esc(lang('UI.cpRequests'),'attr') ?>">
-<?php foreach(['total'=>'platformCount','pending'=>'platformStatus_pending','approved'=>'platformStatus_approved','rejected'=>'platformStatus_rejected'] as $key=>$label): ?>
-<div>
-<span>
-<?= esc(lang('Studio.'.$label)) ?>
-</span>
-<strong>
-<?= isset($requestStats[$key])?number_format((int)$requestStats[$key]):'—' ?>
-</strong>
-</div>
-<?php endforeach; ?>
-</section>
 <section class="form-section platform-request-workspace">
-<form class="platform-request-filters" method="get" action="<?= base_url('controlplane/plan-requests') ?>">
-<div class="form-field">
-<label for="request-search">
-<?= esc(lang('Studio.platformFindRequests')) ?>
-</label>
-<input id="request-search" type="search" name="request_q" value="<?= esc($requestFilters['q']??'','attr') ?>">
-</div>
-<div class="form-field">
-<label for="request-status">
-<?= esc(lang('Studio.status')) ?>
-</label>
-<select id="request-status" name="request_status">
-<option value="">
-<?= esc(lang('Studio.all')) ?>
-</option>
-<?php foreach(['pending','approved','rejected'] as $status): ?>
-<option value="<?= $status ?>" <?= ($requestFilters['status']??'')===$status?'selected':'' ?>>
-<?= esc($requestStatus($status)) ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
-<button class="button primary">
-<?= esc(lang('Inventory.filter')) ?>
-</button>
-<a class="button secondary" href="<?= base_url('controlplane/plan-requests') ?>">
-<?= esc(lang('Studio.reset')) ?>
-</a>
-</form>
-<table class="studio-grid platform-request-table" data-grid-widths="23,13,28,18,18" aria-label="<?= esc(lang('UI.cpRequests'),'attr') ?>">
-<thead>
-<tr>
-<?php foreach(['platformClinic','status','platformRequestedChange','platformRequestedAt','actions'] as $label): ?>
-<th scope="col">
-<?= esc(lang('Studio.'.$label)) ?>
-</th>
-<?php endforeach; ?>
-</tr>
-</thead>
-<tbody>
-<?php foreach($planRequests as $row):$status=(string)($row['status']??'pending'); ?>
-<tr data-request-row>
-<td>
-<button type="button" class="platform-read-request" data-review-request="<?= (int)$row['id'] ?>">
-<?= esc($row['clinic_name']??'') ?>
-</button>
-<small>#<?= (int)$row['id'] ?>
-</small>
-</td>
-<td>
-<span class="platform-request-status <?= $status==='pending'?'platform-request-status--pending':'' ?>">
-<?= esc($requestStatus($status)) ?>
-</span>
-</td>
-<td>
-<strong>
-<?= esc($row['requested_plan_name']??lang('ActivityLog.notAvailable')) ?>
-</strong>
-<small>
-<?= esc(lang('Studio.platformFromPlan')) ?>: <?= esc($row['current_plan_name']??lang('ActivityLog.notAvailable')) ?> · <?= esc(lang('Studio.'.(in_array($row['requested_duration']??null,['yearly','lifetime'],true)?$row['requested_duration']:'monthly'))) ?>
-</small>
-</td>
-<td>
-<?= esc($row['created_at']??'') ?>
-</td>
-<td>
-<button type="button" class="button secondary" data-review-request="<?= (int)$row['id'] ?>">
-<?= esc(lang('Studio.actions')) ?>
-</button>
-</td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<?php if(!$planRequests): ?>
-<p class="records-note">
-<?= esc(lang('Studio.emptyList')) ?>
-</p>
-<?php endif; ?>
+    <form class="platform-request-filters" method="get" action="<?= base_url('controlplane/plan-requests') ?>">
+        <div class="form-field">
+            <label for="request-search"><?= $caption('platformFindRequests') ?></label>
+            <input id="request-search" type="search" name="request_q" dir="auto" value="<?= esc($requestFilters['request_q'],'attr') ?>">
+        </div>
+        <div class="form-field">
+            <label for="request-status"><?= $caption('status') ?></label>
+            <select id="request-status" name="request_status">
+                <option value=""><?= $caption('all') ?></option>
+                <?php foreach ($states as $status): ?>
+                    <option value="<?= $status ?>" <?= $requestFilters['request_status'] === $status ? 'selected' : '' ?>>
+                        <?= esc($state($status)) ?>
+                    </option>
+                <?php endforeach ?>
+            </select>
+        </div>
+        <button class="button primary" type="submit"><?= $caption('filter') ?></button>
+        <?php if ($requestFilters['request_status'] !== '' || $requestFilters['request_q'] !== ''): ?>
+            <a class="button secondary" href="<?= base_url('controlplane/plan-requests') ?>"><?= $caption('reset') ?></a>
+        <?php endif ?>
+    </form>
+    <?php if (!$planRequests): ?>
+        <p class="records-note"><?= $caption('emptyList') ?></p>
+    <?php else: ?>
+        <table class="studio-grid platform-request-table" data-stack-records data-grid-widths="25,26,16,18,15"
+               aria-label="<?= esc(lang('UI.cpRequests'), 'attr') ?>">
+            <thead><tr>
+                <?php foreach (['platformClinic','platformRequestedChange','status','platformRequestedAt','actions'] as $label): ?>
+                    <th scope="col"><?= $caption($label) ?></th>
+                <?php endforeach ?>
+            </tr></thead>
+            <tbody>
+            <?php foreach ($planRequests as $row):
+                $id = (int) $row['id'];
+                $record = $reviewRows[$id];
+                $url = $base('', ['request_id'=>$id] + $filters);
+            ?>
+                <tr id="request-<?= $id ?>" data-request-row>
+                    <td>
+                        <bdi><?= esc($record['clinic']) ?></bdi>
+                        <small><?= $caption('platformRequestNumber') ?> <bdi dir="ltr">#<?= $id ?></bdi></small>
+                    </td>
+                    <td>
+                        <strong><bdi><?= esc($record['plan']) ?></bdi> · <?= esc($record['period']) ?></strong>
+                        <?php if ($record['unavailable']): ?>
+                            <small class="platform-request-blocked"><?= esc($record['unavailable']) ?></small>
+                        <?php endif ?>
+                        <small><?= $caption('platformFromPlan') ?> · <bdi><?= esc($record['from']) ?></bdi></small>
+                    </td>
+                    <td>
+                        <span class="platform-request-status <?= $row['status'] === 'pending' ? 'platform-request-status--pending' : '' ?>">
+                            <?= esc($record['status']) ?>
+                        </span>
+                    </td>
+                    <td><bdi dir="ltr"><?= esc($record['created']) ?></bdi></td>
+                    <td>
+                        <a class="button secondary" data-review-request="<?= $id ?>" href="<?= esc($url, 'attr') ?>">
+                            <?= $caption('platformReviewRequest') ?><span class="sr-only"> #<?= $id ?></span>
+                        </a>
+                    </td>
+                </tr>
+            <?php endforeach ?>
+            </tbody>
+        </table>
+        <?= view('control_plane/partials/page_links', [
+            'paging'=>$paging, 'sectionTitle'=>lang('UI.cpRequests'), 'sectionPath'=>'plan-requests', 'pageFilters'=>$requestFilters,
+        ]) ?>
+    <?php endif ?>
 </section>
-<dialog id="platform-request-review" class="platform-request-review" aria-labelledby="request-review-title">
-<header>
-<h2 id="request-review-title">
-</h2>
-<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
-<?= $studioIcon('close') ?>
-</button>
-</header>
-<dl id="request-review-facts">
-</dl>
-<div class="platform-request-forms">
-<?php foreach($planRequests as $row):$status=(string)($row['status']??'pending'); ?>
-<section data-request-actions="<?= (int)$row['id'] ?>" hidden>
-<?php if($status==='pending'): ?>
-<form action="<?= base_url('controlplane/plan-requests/'.(int)$row['id'].'/approve') ?>" method="post" data-approve-form>
-<?= csrf_field() ?>
-<input type="hidden" name="expected_requested_plan_id" value="<?= esc($row['requested_plan_id'],'attr') ?>">
-<input type="hidden" name="expected_requested_duration" value="<?= esc($row['requested_duration']??'monthly','attr') ?>">
-<button class="button primary" type="button" data-approve-button>
-<?= esc(lang('Studio.platformApproveRequest')) ?>
-</button>
-</form>
-<form action="<?= base_url('controlplane/plan-requests/'.(int)$row['id'].'/reject') ?>" method="post" class="studio-form">
-<?= csrf_field() ?>
-<div class="form-field">
-<label for="request-reason-<?= (int)$row['id'] ?>">
-<?= esc(lang('Studio.platformDecisionReason')) ?>
-</label>
-<textarea id="request-reason-<?= (int)$row['id'] ?>" name="decision_reason" maxlength="255" required rows="3">
-</textarea>
-</div>
-<button class="button destructive" type="submit">
-<?= esc(lang('Studio.platformRejectRequest')) ?>
-</button>
-</form>
-<?php else: ?>
-<form action="<?= base_url('controlplane/plan-requests/'.(int)$row['id'].'/delete') ?>" method="post" data-delete-request>
-<?= csrf_field() ?>
-<button class="button destructive" type="button" data-delete-button>
-<?= esc(lang('Studio.platformDeleteRequest')) ?>
-</button>
-</form>
-<?php endif; ?>
-</section>
-<?php endforeach; ?>
-</div>
-</dialog>
-<dialog id="platform-request-confirm" class="help-dialog" aria-labelledby="request-confirm-title">
-<header>
-<h2 id="request-confirm-title">
-</h2>
-<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
-<?= $studioIcon('close') ?>
-</button>
-</header>
-<p id="request-confirm-help">
-</p>
-<footer class="platform-task-actions">
-<button class="button secondary" type="button" data-close>
-<?= esc(lang('Studio.cancel')) ?>
-</button>
-<button class="button primary" type="button" data-confirm-request>
-<?= esc(lang('Studio.confirm')) ?>
-</button>
-</footer>
-</dialog>
-<dialog id="platform-request-queue" class="help-dialog" aria-labelledby="queue-request-title">
-<header>
-<h2 id="queue-request-title">
-<?= esc(lang('Studio.platformQueueRequest')) ?>
-</h2>
-<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
-<?= $studioIcon('close') ?>
-</button>
-</header>
-<form class="studio-form platform-queue-form" action="<?= base_url('controlplane/plan-requests') ?>" method="post">
-<?= csrf_field() ?>
-<div class="form-field">
-<label for="queue-clinic">
-<?= esc(lang('Studio.platformClinic')) ?>
-</label>
-<select id="queue-clinic" name="clinic_id" required>
-<option value="">
-<?= esc(lang('Studio.chooseOption')) ?>
-</option>
-<?php foreach(($requestClinics??[]) as $clinic): ?>
-<option value="<?= (int)$clinic['id'] ?>">#<?= (int)$clinic['id'] ?> · <?= esc($clinic['name']) ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
-<div class="form-field">
-<label for="queue-plan">
-<?= esc(lang('Studio.platformTargetPlan')) ?>
-</label>
-<select id="queue-plan" name="requested_plan_id" required>
-<option value="">
-<?= esc(lang('Studio.chooseOption')) ?>
-</option>
-<?php foreach(($requestPlans??[]) as $plan): ?>
-<option value="<?= (int)$plan['id'] ?>">#<?= (int)$plan['id'] ?> · <?= esc($plan['name']) ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
-<div class="form-field">
-<label for="queue-duration">
-<?= esc(lang('Studio.platformDuration')) ?>
-</label>
-<select id="queue-duration" name="requested_duration">
-<option value="monthly">
-<?= esc(lang('Studio.monthly')) ?>
-</option>
-<option value="yearly">
-<?= esc(lang('Studio.yearly')) ?>
-</option>
-</select>
-</div>
-<button class="button primary" type="submit">
-<?= esc(lang('Studio.platformQueueRequest')) ?>
-</button>
-</form>
-</dialog>
-<script id="platform-requests-config" type="application/json">
-<?= json_encode(['rows'=>array_map(static fn($row)=>array_intersect_key($row,array_flip(['id','clinic_name','current_plan_name','requested_plan_name','requested_duration','created_at','status','decision_reason'])),$planRequests),'labels'=>['clinic'=>lang('Studio.platformClinic'),'current_plan_name'=>lang('Studio.platformFromPlan'),'requested_plan_name'=>lang('Studio.platformTargetPlan'),'requested_duration'=>lang('Studio.platformDuration'),'created_at'=>lang('Studio.platformRequestedAt'),'status'=>lang('Studio.status'),'decision_reason'=>lang('Studio.platformDecisionReason')],'status'=>array_combine(['pending','approved','rejected'],array_map($requestStatus,['pending','approved','rejected'])),'monthly'=>lang('Studio.monthly'),'yearly'=>lang('Studio.yearly'),'lifetime'=>lang('Studio.lifetime'),'approve'=>lang('Studio.platformApproveRequest'),'approveHelp'=>lang('Studio.platformApproveHelp'),'delete'=>lang('Studio.platformDeleteRequest'),'deleteHelp'=>lang('Studio.platformDeleteHelp')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
-</script>
+<?php require __DIR__ . '/partials/request_review.php' ?>
+<?php if ($canQueue): ?>
+    <dialog id="platform-request-queue" class="help-dialog" aria-labelledby="queue-request-title" <?= $queueError ? 'data-reopen' : '' ?>>
+        <header>
+            <h2 id="queue-request-title"><?= $caption('platformQueueRequest') ?></h2>
+            <button class="icon-button" type="button" data-close aria-label="<?= $caption('close') ?>"><?= $studioIcon('close') ?></button>
+        </header>
+        <form class="studio-form platform-queue-form" action="<?= esc($listUrl, 'attr') ?>" method="post">
+            <?= csrf_field() ?>
+            <?php if ($queueError): ?>
+                <p class="form-notice form-notice--error" role="alert" tabindex="-1"><?= esc(session('error')) ?></p>
+            <?php endif ?>
+            <?php foreach ([
+                'clinic'=>['clinic_id','platformClinic',$requestClinics,'platformClinicPicker'],
+                'plan'=>['requested_plan_id','platformTargetPlan',$requestPlans,'platformPlanPicker'],
+            ] as $field=>[$name,$text,$choices,$picker]): ?>
+                <div class="form-field">
+                    <label for="queue-<?= $field ?>"><?= $caption($text) ?></label>
+                    <?= view('control_plane/partials/directory_select', [
+                        'fieldId'=>'queue-' . $field, 'fieldName'=>$name, 'choices'=>$choices,
+                        'selectedId'=>$queueError ? (int) old($name) : 0, 'required'=>true,
+                        'emptyLabel'=>lang('Studio.chooseOption'), 'pickerLabel'=>'Studio.' . $picker,
+                    ]) ?>
+                </div>
+            <?php endforeach ?>
+            <div class="form-field">
+                <label for="queue-duration"><?= $caption('platformDuration') ?></label>
+                <select id="queue-duration" name="requested_duration" required>
+                    <option value=""><?= $caption('chooseOption') ?></option>
+                    <?php foreach ($terms as $term): ?>
+                        <option value="<?= $term ?>" <?= $queueError && old('requested_duration') === $term ? 'selected' : '' ?>>
+                            <?= $caption($term) ?>
+                        </option>
+                    <?php endforeach ?>
+                </select>
+            </div>
+            <button class="button primary" type="submit"><?= $caption('platformQueueRequest') ?></button>
+        </form>
+    </dialog>
+<?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<script src="<?= base_url('assets/js/studio-platform-requests.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-requests.js')) ?>" defer>
-</script>
+<?php foreach (['studio-patient-picker','studio-platform-requests'] as $script):
+    $src = 'assets/js/' . $script . '.js'; ?>
+    <script src="<?= base_url($src) ?>?v=<?= esc(asset_version($src)) ?>" defer></script>
+<?php endforeach ?>
 <?= $this->endSection() ?>

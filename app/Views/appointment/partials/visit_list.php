@@ -8,7 +8,7 @@ $listTitle = lang($recent ? 'Studio.recentMissed' : 'Studio.allVisits');
         <p class="records-note"><?= esc(lang('Studio.emptyList')) ?></p>
     <?php else: ?>
         <div class="grid-scroll" tabindex="0" role="region" aria-label="<?= esc($listTitle, 'attr') ?>">
-            <table class="studio-grid directory-table records-nav-table" data-grid-widths="25,13,14,16,12,20">
+            <table data-stack-records class="studio-grid directory-table records-nav-table" data-grid-widths="25,13,14,16,12,20">
                 <thead><tr>
                     <?php foreach (['name','time','type','resource','status','actions'] as $label): ?>
                         <th scope="col"><?= esc(lang('Studio.visit_'.$label)) ?></th>

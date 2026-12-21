@@ -66,6 +66,10 @@ class SessionSearchFilter implements FilterInterface
             return $this->error('tenant_context_forbidden', 'Clinic is inactive or not found.', 403);
         }
 
+        if (\App\Libraries\StudioContext::stale($request)) {
+            return $this->error('tenant_context_changed', lang('Studio.contextChanged'), 403);
+        }
+
         // 5. Authorization: Genuine platform assignment with explicit matching WEB impersonation OR active membership with eligible role
         $isImpersonating = $session->get('is_impersonating') === true;
         $impersonatedClinicId = (int) ($session->get('impersonated_clinic_id') ?? 0);

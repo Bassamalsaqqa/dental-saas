@@ -5,6 +5,15 @@ namespace App\Services;
 /** One presenter shared by the legacy workspace and bounded history candidates. */
 final class PatientWorkspaceTimelinePresenter
 {
+    public static function examType(string $type): string
+    {
+        return match (strtolower($type)) {
+            '' => lang('UI.patientGeneral'),
+            'initial', 'periodic', 'emergency', 'follow_up' => lang('Examination.type_' . strtolower($type)),
+            default => $type,
+        };
+    }
+
     /** Keep stored and legacy labels available for unrecognized states. */
     public static function displayStatus(array $item): string
     {
@@ -16,11 +25,7 @@ final class PatientWorkspaceTimelinePresenter
                 ? 'Prescription.status_' . $status : null,
             'treatment' => in_array($status, ['active','completed','cancelled','on_hold'], true)
                 ? 'Treatment.status_values.' . $status : null,
-            'appointment' => match ($status) {
-                'booked','confirmed','arrived','ready','in_chair','checkout','scheduled','cancelled','no_show' => 'Studio.' . $status,
-                'completed' => 'UI.patientTreatmentStatusCompleted',
-                default => null,
-            },
+            'appointment' => $status === 'booked' ? 'Studio.booked' : \App\Libraries\AppointmentLabels::stageKey((string) $status),
             'contract' => match ($status) {
                 'draft' => 'Studio.crDraft', 'signed' => 'Studio.crSigned', default => null,
             },
@@ -49,7 +54,7 @@ final class PatientWorkspaceTimelinePresenter
             $examMeta = [];
             $examMeta[] = [
                 'icon' => 'fas fa-stethoscope',
-                'text' => ucfirst((string) ($exam['examination_type'] ?? lang('UI.patientGeneral'))),
+                'text' => self::examType((string) ($exam['examination_type'] ?? '')),
             ];
             if (!empty($exam['chief_complaint'])) {
                 $examComplaintPreview = function_exists('mb_strimwidth')
@@ -60,20 +65,17 @@ final class PatientWorkspaceTimelinePresenter
                     'text' => $examComplaintPreview,
                 ];
             }
-            $examInventoryCost = 0.0;
-            foreach (($inventoryUsageByExaminationId[$examId] ?? []) as $usageRow) {
-                $examInventoryCost += max(0, (float) ($usageRow['total_cost'] ?? 0));
-            }
-            if ($examInventoryCost > 0.009) {
+            $materials = $inventoryUsageByExaminationId[$examId] ?? [];
+            if ($materials && array_filter($materials, static fn($row) => ($row['total_cost'] ?? 0) > 0)) {
                 $examMeta[] = [
                     'icon' => 'fas fa-boxes-stacked',
-                    'text' => lang('UI.moneyTrailInventoryCost') . ': ' . formatCurrency($examInventoryCost),
+                    'text' => lang('UI.moneyTrailInventoryCost') . ': ' . FinanceDocumentSummary::totals($materials, 'total_cost', 'cost_unit'),
                 ];
             }
             $timeline[] = [
                 'type' => 'examination',
                 'date' => $exam['examination_date'],
-                'title' => lang('UI.patientTimelineExamTitle', ['type' => ($exam['examination_type'] ?? lang('UI.patientGeneral'))]),
+                'title' => lang('UI.patientTimelineExamTitle', ['type' => self::examType((string) ($exam['examination_type'] ?? ''))]),
                 'description' => $exam['chief_complaint'] ?? lang('UI.patientNoComplaintRecorded'),
                 'status' => $exam['status'],
                 'status_label' => $examStatus,
@@ -131,7 +133,7 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'appointment',
                 'date' => $appt['appointment_date'],
-                'title' => lang('UI.patientTimelineAppointmentTitle', ['type' => ($appt['appointment_type'] ?? lang('UI.patientGeneral'))]),
+                'title' => lang('UI.patientTimelineAppointmentTitle', ['type' => \App\Libraries\AppointmentLabels::type((string) ($appt['appointment_type'] ?? ''))]),
                 'description' => $appt['notes'] ?? lang('UI.patientNoNotes'),
                 'status' => $appt['status'],
                 'status_label' => $apptStatus,
@@ -185,14 +187,11 @@ final class PatientWorkspaceTimelinePresenter
                     ];
                 }
             }
-            $treatmentInventoryCost = 0.0;
-            foreach (($inventoryUsageByTreatmentId[$treatmentId] ?? []) as $usageRow) {
-                $treatmentInventoryCost += max(0, (float) ($usageRow['total_cost'] ?? 0));
-            }
-            if ($treatmentInventoryCost > 0.009) {
+            $materials = $inventoryUsageByTreatmentId[$treatmentId] ?? [];
+            if ($materials && array_filter($materials, static fn($row) => ($row['total_cost'] ?? 0) > 0)) {
                 $treatmentMeta[] = [
                     'icon' => 'fas fa-boxes-stacked',
-                    'text' => lang('UI.moneyTrailInventoryCost') . ': ' . formatCurrency($treatmentInventoryCost),
+                    'text' => lang('UI.moneyTrailInventoryCost') . ': ' . FinanceDocumentSummary::totals($materials, 'total_cost', 'cost_unit'),
                 ];
             }
             $timeline[] = [
@@ -213,24 +212,11 @@ final class PatientWorkspaceTimelinePresenter
 
         // Add prescriptions
         foreach ($prescriptions as $prescription) {
-            // Parse medication JSON data
-            $medicationName = lang('UI.patientUnknown');
-            try {
-                $medicines = json_decode($prescription['medication_name'], true);
-                if (is_array($medicines) && !empty($medicines)) {
-                    $medicineNames = [];
-                    foreach ($medicines as $medicine) {
-                        if (isset($medicine['name'])) {
-                            $medicineNames[] = $medicine['name'];
-                        }
-                    }
-                    $medicationName = implode(', ', $medicineNames);
-                } else {
-                    $medicationName = $prescription['medication_name'] ?? lang('UI.patientUnknown');
-                }
-            } catch (Exception $e) {
-                $medicationName = $prescription['medication_name'] ?? lang('UI.patientUnknown');
+            $names = [];
+            foreach (PrescriptionMedicines::rows($prescription) as $medicine) {
+                $names[] = PrescriptionMedicines::display($medicine, 'name');
             }
+            $medicationName = $names ? implode(', ', $names) : lang('UI.patientUnknown');
             $prescriptionStatus = ucfirst((string) ($prescription['status'] ?? lang('UI.patientUnknown')));
             $prescriptionPreviewName = function_exists('mb_strimwidth')
                 ? mb_strimwidth((string) $medicationName, 0, 70, '...')
@@ -270,10 +256,10 @@ final class PatientWorkspaceTimelinePresenter
             if (isset($contract['total_cost'])) {
                 $contractMeta[] = [
                     'icon' => 'fas fa-file-signature',
-                    'text' => formatCurrency((float) $contract['total_cost']),
+                    'text' => ProviderCurrencySummary::native($contract['total_cost'], $contract['currency'] ?? null),
                 ];
             }
-            if (!empty($contract['currency'])) {
+            if (!isset($contract['total_cost']) && !empty($contract['currency'])) {
                 $contractMeta[] = [
                     'icon' => 'fas fa-coins',
                     'text' => (string) $contract['currency'],
@@ -304,14 +290,17 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'imaging',
                 'date' => $attachment['created_at'] ?? null,
-                'title' => lang('UI.patientTimelineImagingTitle', ['name' => ($attachmentCategory !== '' ? $attachmentCategory : lang('UI.patientLatestImagingTitle'))]),
+                'title' => lang('UI.patientTimelineImagingTitle', ['name' => ($attachmentCategory !== '' ? \App\Libraries\PatientAttachmentCatalog::label($attachmentCategory) : lang('UI.patientLatestImagingTitle'))]),
                 'description' => $attachment['notes'] ?? ($attachment['original_name'] ?? lang('UI.patientAttachmentFallback')),
                 'status' => null,
                 'status_label' => lang('UI.patientRecorded'),
                 'id' => $attachment['id'],
                 'icon' => 'fas fa-x-ray',
                 'color' => 'slate',
-                'url' => base_url('patient/' . $patient['id'] . '?tab=attachments'),
+                'url' => workflow_context_url(
+                    'patient/'.(int) $patient['id'].'?tab=attachments&attachment_id='.(int) $attachment['id'],
+                    $patientContextReturnTo
+                ),
                 'meta' => [
                     [
                         'icon' => 'fas fa-file-image',
@@ -323,17 +312,19 @@ final class PatientWorkspaceTimelinePresenter
 
         // Add financial transactions
         foreach ($finances as $finance) {
-            $financeStatus = ucfirst((string) ($finance['payment_status'] ?? lang('UI.patientUnknown')));
+            $paymentStatus = $patient_account['invoices'][$finance['id']]['status'] ?? $finance['payment_status'] ?? 'unknown';
+            $financeStatus = lang('Finance.' . $paymentStatus);
+            if ($financeStatus === 'Finance.' . $paymentStatus) $financeStatus = ucfirst((string) $paymentStatus);
             $financeAmount = $finance['total_amount'] ?? (($finance['amount'] ?? 0) - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0));
             $financeMeta = [];
             $financeMeta[] = [
                 'icon' => 'fas fa-dollar-sign',
-                'text' => formatCurrency((float) $financeAmount),
+                'text' => ProviderCurrencySummary::native($financeAmount, $finance['booked_currency'] ?? null),
             ];
             if (!empty($finance['payment_method'])) {
                 $financeMeta[] = [
                     'icon' => 'fas fa-wallet',
-                    'text' => ucfirst(str_replace('_', ' ', (string) $finance['payment_method'])),
+                    'text' => FinanceDocumentSummary::method($finance['payment_method']),
                 ];
             }
             foreach (($clinicalSourcesByFinanceId[(int) ($finance['id'] ?? 0)] ?? []) as $clinicalSource) {
@@ -351,9 +342,9 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'finance',
                 'date' => $finance['created_at'],
-                'title' => lang('UI.patientTimelinePaymentTitle', ['type' => ($finance['transaction_type'] ?? lang('UI.patientUnknown'))]),
+                'title' => lang('Finance.' . ($finance['transaction_type'] ?? 'unknown')) . ' · ' . ($finance['transaction_id'] ?? '#' . $finance['id']),
                 'description' => $finance['description'] ?? lang('UI.patientNoDescription'),
-                'status' => $finance['payment_status'],
+                'status' => $paymentStatus,
                 'status_label' => $financeStatus,
                 'id' => $finance['id'],
                 'icon' => 'fas fa-dollar-sign',
@@ -371,19 +362,20 @@ final class PatientWorkspaceTimelinePresenter
             }
 
             $paymentType = strtolower((string) ($paymentRow['type'] ?? 'payment'));
+            [$prefix, $paymentLabel] = FinanceDocumentSummary::receipt($paymentType, ($paymentRow['transaction_type'] ?? '') === 'expense');
             $paymentAmount = max(0, (float) ($paymentRow['amount'] ?? 0));
             $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? ('#' . $paymentFinanceId)));
             $paymentMeta = [
                 [
                     'icon' => 'fas fa-dollar-sign',
-                    'text' => formatCurrency($paymentAmount),
+                    'text' => $prefix . ProviderCurrencySummary::native($paymentAmount, $paymentRow['booked_unit'] ?? null),
                 ],
                 [
                     'icon' => 'fas fa-file-invoice-dollar',
                     'text' => $paymentReference,
                 ],
             ];
-            if (!empty($paymentRow['payment_method'])) {
+            if ($paymentType !== 'adjustment' && !empty($paymentRow['payment_method'])) {
                 $paymentMeta[] = [
                     'icon' => 'fas fa-wallet',
                     'text' => $financeMethodLabel((string) $paymentRow['payment_method']),
@@ -399,10 +391,10 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'finance_payment',
                 'date' => $paymentRow['payment_date'] ?? $paymentRow['created_at'] ?? null,
-                'title' => lang('UI.patientTimelinePaymentTitle', ['type' => $financeTypeLabel($paymentType)]),
+                'title' => lang('Finance.' . $paymentLabel),
                 'description' => $paymentRow['notes'] ?? $paymentReference,
                 'status' => $paymentType,
-                'status_label' => $financeTypeLabel($paymentType),
+                'status_label' => lang('Finance.' . $paymentLabel),
                 'id' => $paymentRow['id'] ?? null,
                 'icon' => 'fas fa-hand-holding-dollar',
                 'color' => in_array($paymentType, ['refund', 'void'], true) ? 'orange' : 'green',
@@ -429,15 +421,15 @@ final class PatientWorkspaceTimelinePresenter
                 ],
                 [
                     'icon' => 'fas fa-scale-balanced',
-                    'text' => lang('UI.moneyTrailProviderShare') . ': ' . formatCurrency($providerShare),
+                    'text' => lang('UI.moneyTrailProviderShare') . ': ' . ProviderCurrencySummary::native($providerShare, $providerRow['currency'] ?? null),
                 ],
                 [
                     'icon' => 'fas fa-hand-holding-dollar',
-                    'text' => lang('UI.moneyTrailPaid') . ': ' . formatCurrency($providerPaid),
+                    'text' => lang('UI.moneyTrailPaid') . ': ' . ProviderCurrencySummary::native($providerPaid, $providerRow['currency'] ?? null),
                 ],
                 [
                     'icon' => 'fas fa-wallet',
-                    'text' => lang('UI.moneyTrailProviderRemaining') . ': ' . formatCurrency($providerBalance),
+                    'text' => lang('UI.moneyTrailProviderRemaining') . ': ' . ProviderCurrencySummary::native($providerBalance, $providerRow['currency'] ?? null),
                 ],
             ];
 
@@ -468,7 +460,7 @@ final class PatientWorkspaceTimelinePresenter
                 ],
                 [
                     'icon' => 'fas fa-dollar-sign',
-                    'text' => formatCurrency($usageCost),
+                    'text' => ProviderCurrencySummary::native($usageCost, $usageRow['cost_unit'] ?? null),
                 ],
             ];
             if ($usageTreatmentLabel !== '') {

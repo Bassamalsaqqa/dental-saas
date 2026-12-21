@@ -6,6 +6,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 }
 $patientId = (int) ($patient['id'] ?? 0);
 $returnTo = 'patient/' . $patientId;
+$drawerIdentity = ['recordPatient' => $patient];
 $isRtl = !empty($is_rtl);
 $attachmentsEnabled = !empty($attachments_enabled);
 $baseCurrency = (string) ($patient_command_base_currency ?? settings()->get('currency', 'ILS'));
@@ -39,11 +40,12 @@ $footer = static function (string $drawerId, string $submitLabel, string $fullPa
     <?php
     return (string) ob_get_clean();
 };
-$formWrap = static function (string $formId, string $action, string $body, ?string $returnTo = null, bool $multipart = false, string $attrs = ''): string {
+$formWrap = static function (string $formId, string $action, string $body, ?string $returnTo = null, bool $multipart = false, string $attrs = '', bool $withContext = true): string {
     ob_start();
     ?>
     <form id="<?= esc($formId) ?>" action="<?= esc($action) ?>" method="post" <?= $multipart ? 'enctype="multipart/form-data"' : '' ?>  <?= $attrs ?>>
         <?= csrf_field() ?>
+        <?php if ($withContext): ?><?= view('components/studio_context') ?><?php endif ?>
         <?php if ($returnTo): ?><input type="hidden" name="return_to" data-patient-return value="<?= esc($returnTo) ?>"><?php endif; ?>
         <?= $body ?>
     </form>
@@ -59,18 +61,18 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         'setupPatient' => $patient, 'reviewDoctorDraft' => !$treatingDoctors && $hasDraft,
     ]);
     if (!$treatingDoctors && !$hasDraft) return $doctor;
-    $body = view($kind . '/partials/form_fields', $fields + ['reviewDoctorDraft' => !$treatingDoctors]);
+    $body = view($kind . '/partials/form_fields', $fields + ['inPatientDrawer' => true, 'reviewDoctorDraft' => !$treatingDoctors]);
     if (!$treatingDoctors) return $doctor . '<fieldset disabled>' . $body . '</fieldset>';
     $clinicalSummary ??= view('components/clinical_alerts', ['alertPatientId' => $patient['id'], 'alertPicker' => false]);
     return $formWrap($formId, base_url($kind . '/store'), $doctor . $clinicalSummary . $body, $returnTo);
 };
 ?>
 
-<section class="patient-command-workspace">
-    <div >
-        <div >
-            <h2 ><?= esc(lang('UI.patientCommandActions')) ?></h2>
-        </div>
+<?php if ($v4Can('examinations', 'create') || $v4Can('treatments', 'create') || $v4Can('appointments', 'create')
+    || !empty($patientPaymentUrl) || $v4Can('finance', 'create') || ($attachmentsEnabled && $v4Can('patients', 'edit'))): ?>
+<section class="patient-command-workspace" aria-label="<?= esc(lang('UI.patientCommandActions'), 'attr') ?>">
+    <div>
+        <h2><?= esc(lang('UI.patientCommandActions')) ?></h2>
         <div>
             <?php if ($v4Can('examinations', 'create')): ?>
                 <button type="button" class="<?= esc($primaryButtonClass) ?>" data-app-drawer-open="patientExamDrawer">
@@ -110,6 +112,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         </div>
     </div>
 </section>
+<?php endif ?>
 
 <?php if ($v4Can('examinations', 'create')): ?>
     <?php
@@ -123,11 +126,9 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         'is_rtl' => $isRtl,
     ], $examDraft);
     ?>
-    <?= view('components/app_drawer', [
+    <?= view('components/app_drawer', $drawerIdentity + [
         'id' => 'patientExamDrawer',
         'title' => lang('UI.addExamination'),
-        'icon' => 'fas fa-stethoscope',
-        'tone' => 'bg-sky-600',
         'size' => 'form',
         'body' => $body,
         'footer' => $treatingDoctors ? $footer('patientExamDrawer', lang('Examination.create_examination'), $fullUrl('examination/create'), $examFormId) : '',
@@ -141,6 +142,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
     $canBookVisit = !empty($bookingContext['providers']) && !empty($bookingContext['rooms'])
         && empty($bookingContext['unavailable']) && ($bookingContext['schema_ready'] ?? true);
     $body = view('appointment/partials/form_fields', [
+        'inPatientDrawer' => true,
         'contextual' => true,
         'booking_context' => $bookingContext,
         'bookingReturn' => $returnTo,
@@ -155,11 +157,9 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         $body = $formWrap($appointmentFormId, base_url('appointment/store'), $body, $returnTo);
     }
     ?>
-    <?= view('components/app_drawer', [
+    <?= view('components/app_drawer', $drawerIdentity + [
         'id' => 'patientAppointmentDrawer',
         'title' => lang('UI.newAppointment'),
-        'icon' => 'fas fa-calendar-plus',
-        'tone' => 'bg-emerald-600',
         'size' => 'form',
         'body' => $body,
         'footer' => $canBookVisit ? $footer('patientAppointmentDrawer', lang('UI.appointmentSchedule'), $fullUrl('appointment/create'), $appointmentFormId) : '',
@@ -185,11 +185,9 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         'recoveredTreatingUserId' => $patient_treatment_draft['treating_user_id'] ?? null,
     ]);
     ?>
-    <?= view('components/app_drawer', [
+    <?= view('components/app_drawer', $drawerIdentity + [
         'id' => 'patientTreatmentDrawer',
         'title' => lang('UI.addTreatment'),
-        'icon' => 'fas fa-tooth',
-        'tone' => 'bg-purple-600',
         'size' => 'form',
         'body' => $body,
         'footer' => $treatingDoctors ? $footer('patientTreatmentDrawer', lang('Treatment.create_treatment'), $fullUrl('treatment/create'), $treatmentFormId) : '',
@@ -206,7 +204,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         $financeFormId = $drawerId . 'Form';
         $lines = $type === 'invoice' ? $clinicalChargeLines : [];
         $drawerPicker = \App\Services\InvoicePickerState::resolve(
-            $drawerId, $patientId, $type, $lines, [], session('_ci_old_input')['post'] ?? []
+            $drawerId, $patientId, $type, $lines, [], $financeRetry['draft'] ?? []
         );
         if ($drawerPicker['blocked']): ?>
             <p class="booking-warning" role="alert">
@@ -217,6 +215,8 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         <?php endif;
 
         $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
+            'inPatientDrawer' => true,
+            'financeRetry' => $drawerPicker['restore'] ? $financeRetry : null,
             'contextual' => true,
             'id_prefix' => $drawerId,
             'selected_patient' => $patient,
@@ -232,11 +232,9 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'is_rtl' => $isRtl,
         ]), $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
         ?>
-        <?= view('components/app_drawer', [
+        <?= view('components/app_drawer', $drawerIdentity + [
             'id' => $drawerId,
             'title' => $title,
-            'icon' => 'fas fa-file-invoice-dollar',
-            'tone' => 'bg-amber-600',
             'size' => 'wide',
             'body' => ($type === 'payment' ? '<p class="form-help">' . esc(lang('Finance.otherMoneyReceivedHelp')) . '</p>' : '') . $body,
             'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
@@ -253,13 +251,12 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         'patient' => $patient,
         'attachment_category_options' => $attachmentCategoryOptions,
         'max_file_mb' => $maxFileMb,
-    ]), $returnTo, true);
+        'inline_upload' => false,
+    ]), $returnTo, true, withContext: false);
     ?>
-    <?= view('components/app_drawer', [
+    <?= view('components/app_drawer', $drawerIdentity + [
         'id' => 'patientDocumentDrawer',
         'title' => lang('UI.addDocument'),
-        'icon' => 'fas fa-paperclip',
-        'tone' => 'bg-cyan-600',
         'size' => 'form',
         'body' => $body,
         'footer' => $footer('patientDocumentDrawer', lang('UI.patientUploadFiles'), base_url('patient/' . $patientId . '?tab=attachments'), $documentFormId),

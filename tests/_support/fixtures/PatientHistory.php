@@ -41,7 +41,7 @@ if ($path !== '') {
 $permissionMode = ($argv[3] ?? '') === 'restricted' ? 'none' : 'history-view';
 $reviewScripts = '';
 $contracts = ($argv[3] ?? '') === 'contracts';
-$agreements = new DocumentRows([['id'=>5, 'patient_id'=>101, 'examination_id'=>4, 'created_at'=>'2023-11-14',
+$agreements = new DocumentRows([['id'=>5, 'clinic_id'=>1, 'patient_id'=>101, 'examination_id'=>4, 'created_at'=>'2023-11-14',
     'notes'=>'rare موعد', 'currency'=>'ILS', 'total_cost'=>'120', 'status'=>'draft']]);
 $controller = new DocumentController(new DocumentRows([]), $agreements, $contracts);
 $history = new App\Services\PatientWorkspaceHistoryService();
@@ -75,9 +75,11 @@ if ($path === '/examination/4' || $path === '/contracts/5') {
     class HistoryContract extends App\Controllers\TreatmentContracts {
         use RecordFixture;
         function __construct() {
-            $this->request = $this->contractModel = $this->planGuard = $this->patientModel = $this->itemModel =
+            $this->request = $this->contractModel = $this->planGuard = $this->examinationModel = $this->patientModel = $this->itemModel =
                 $this->snapshotModel = $this->signatureModel = $this->contractSigningService = $this->odontogramModel = $this;
         }
+        function withCreator($clinic, $id) { return $this->findByClinic($clinic, $id); }
+        function find($id) { return $id === 4 ? ['id'=>4, 'patient_id'=>101] : null; }
         function findByClinic($clinic, $id) {
             return $id === 101 ? $GLOBALS['patient'] : ['id'=>5,'patient_id'=>101,'status'=>'draft','examination_id'=>4];
         }

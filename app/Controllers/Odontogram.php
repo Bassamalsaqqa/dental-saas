@@ -2,7 +2,10 @@
 
 namespace App\Controllers;
 
+use App\Libraries\RecordChanged;
 use App\Models\OdontogramModel;
+use App\Services\ExaminationNoteGovernanceService;
+use App\Services\OdontogramReview;
 use App\Services\ChartEvidence;
 use App\Services\ClinicalHtmlArchive;
 use App\Models\PatientModel;
@@ -167,51 +170,75 @@ class Odontogram extends BaseController
             return $data;
         }
         $patient = $data['patient'];
+        $data['chart_signed'] = $this->signedVisit($data);
+        $data['tooth_revisions'] = $this->toothRevisions($data);
         $data['title'] = lang('Studio.chart') . ' · ' . $patient['first_name'] . ' ' . $patient['last_name'];
         $data['return_to'] = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'),
             ['patient', 'patients', 'examination', 'odontogram']);
         return $this->view('odontogram/index', $data);
     }
 
-    private function writeContext()
+    private function signedVisit(array $data): bool
     {
-        $visit = $this->request->getPost('examination_id');
-        $tooth = $this->request->getPost('tooth_number');
-        if (!is_string($tooth) || !preg_match('/^[1-9][0-9]?$/D', $tooth) || $tooth > 32 || !session('user_id')) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
-        }
-        return $this->chart($this->request->getPost('patient_id'), $visit === '' ? null : $visit);
+        return $data['examination_id'] !== null && (new ExaminationNoteGovernanceService())
+            ->isSigned($data['clinic_id'], $data['examination_id']);
+    }
+
+    private function toothRevisions(array $data): array
+    {
+        return OdontogramReview::revisions($data['clinic_id'], (int) $data['patient']['id'],
+            $data['examination_id'], $data['odontogram']);
     }
 
     public function updateTooth()
     {
-        $data = $this->writeContext();
-        if (!is_array($data)) {
-            return $data;
-        }
-        $values = $this->request->getPost(['condition_type', 'condition_description', 'treatment_notes', 'treatment_status']);
-        $values['examination_id'] = $data['examination_id'];
-        $values['created_by'] = (int) session('user_id');
-        if (($values['treatment_status'] ?? '') === '') {
-            $values['treatment_status'] = null;
-        }
-        $tooth = $this->request->getPost('tooth_number');
-        if (!ChartEvidence::valid([['tooth_number' => $tooth] + $values])) {
-            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
-        }
-        $saved = $this->odontogramModel->updateToothCondition($data['patient']['id'], $tooth, $values);
-        return $this->response->setJSON(['success' => (bool) $saved]);
+        return $this->changeTeeth(false);
     }
 
     public function resetTooth()
     {
-        $data = $this->writeContext();
+        return $this->changeTeeth(true);
+    }
+
+    private function changeTeeth(bool $reset)
+    {
+        $visit = $this->request->getPost('examination_id');
+        $numbers = $this->request->getPost('tooth_number');
+        if (!session('user_id') || (!is_array($numbers) && (!is_string($numbers)
+            || !preg_match('/^[1-9][0-9]?$/D', $numbers) || $numbers > 32))) {
+            return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+        }
+        $data = $this->chart($this->request->getPost('patient_id'), $visit === '' ? null : $visit);
         if (!is_array($data)) {
             return $data;
         }
-        $row = $this->odontogramModel->getToothCondition($data['patient']['id'],
-            $this->request->getPost('tooth_number'), $data['examination_id']);
-        return $this->response->setJSON(['success' => !$row || $this->odontogramModel->delete($row['id'])]);
+        if ($this->signedVisit($data)) {
+            return $this->response->noCache()->setStatusCode(409)->setJSON([
+                'success' => false, 'error' => lang('Odontogram.signed'), 'signed' => true,
+            ]);
+        }
+        try {
+            $selection = OdontogramReview::selection($numbers, $this->request->getPost('tooth_revision'),
+                $this->request->getPost('tooth_count'));
+            $values = null;
+            if (!$reset) {
+                $values = $this->request->getPost(['condition_type', 'condition_description', 'treatment_notes', 'treatment_status']);
+                $values['created_by'] = (int) session('user_id');
+                if (($values['treatment_status'] ?? '') === '') {
+                    $values['treatment_status'] = null;
+                }
+                if (!ChartEvidence::valid([['tooth_number' => array_key_first($selection)] + $values])) {
+                    return $this->response->setStatusCode(400)->setJSON(['success' => false]);
+                }
+            }
+            $saved = $this->odontogramModel->changeTeeth((int) $data['patient']['id'], $data['examination_id'],
+                $selection, $values);
+        } catch (RecordChanged) {
+            return $this->response->noCache()->setStatusCode(409)->setJSON([
+                'success' => false, 'error' => lang('Odontogram.stale'), 'review_required' => true,
+            ]);
+        }
+        return $this->response->noCache()->setJSON(['success' => $saved]);
     }
 
     public function getToothCondition()
@@ -234,6 +261,7 @@ class Odontogram extends BaseController
             return $data;
         }
         $patient = $data['patient'];
+        $data['tooth_revisions'] = $this->toothRevisions($data);
         unset($data['examination'], $data['condition_types']);
         $data['patient'] = ['id' => (int) $patientId, 'name' => trim($patient['first_name'].' '.$patient['last_name']),
             'patient_id' => $patient['patient_id']];

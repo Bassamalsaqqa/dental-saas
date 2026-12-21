@@ -1,4 +1,53 @@
-(()=>{'use strict';const csrf=()=>({header:document.querySelector('meta[name="csrf-header"]').content,token:document.querySelector('meta[name="csrf-token"]')}),errorText=document.getElementById('management-confirm')?.dataset.error||'Request failed';async function submit(form,url,body){const button=form.querySelector('[type=submit]'),error=form.querySelector('[data-staff-error]');if(button.disabled)return;button.disabled=true;error.hidden=true;try{const security=csrf();const response=await fetch(url,{method:'POST',headers:{'X-Requested-With':'XMLHttpRequest',[security.header]:security.token.content},body});const data=await response.json();if(data.csrf_token)security.token.content=data.csrf_token;if(!response.ok||!data.success)throw Error(data.message||errorText);location.reload();}catch(e){error.textContent=e instanceof SyntaxError||e.message==='Failed to fetch'?errorText:e.message;error.hidden=false;button.disabled=false;}}document.querySelector('[data-staff-role]')?.addEventListener('submit',event=>{event.preventDefault();submit(event.currentTarget,event.currentTarget.action,new FormData(event.currentTarget));});const boundPayouts = new WeakSet();
+(() => {
+'use strict';
+
+const roleForm = document.querySelector('[data-staff-role]');
+if (roleForm) {
+    const review = roleForm.querySelector('[data-staff-review]');
+    const message = roleForm.querySelector('[data-staff-error]');
+    const save = roleForm.querySelector('[type=submit]');
+    const prompts = document.getElementById('management-confirm').dataset;
+    function showFailure(text, needsReview) {
+        message.textContent = text;
+        message.hidden = false;
+        save.hidden = save.disabled = needsReview;
+        review.hidden = !needsReview;
+        message.focus();
+    }
+    review.addEventListener('click', () => window.StudioCommand.review());
+    roleForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        roleForm.setAttribute('aria-busy', 'true');
+        message.hidden = true;
+        try {
+            const header = document.querySelector('meta[name="csrf-header"]').content;
+            const token = document.querySelector('meta[name="csrf-token"]').content;
+            const response = await fetch(roleForm.action, {
+                method: 'POST',
+                headers: {...window.StudioHeaders, 'X-Requested-With': 'XMLHttpRequest', [header]: token},
+                body: new FormData(roleForm),
+                credentials: 'same-origin',
+                redirect: 'error',
+                signal: AbortSignal.timeout(20000),
+            });
+            const data = await response.json();
+            if (data.csrf_token) window.refreshCsrfToken?.(data.csrf_token);
+            const denied = window.StudioAccessMessage(document.getElementById('management-confirm'), response.status, data);
+            if (denied) return showFailure(denied, true);
+            if (typeof data?.success !== 'boolean') throw Error();
+            if (response.ok && data.success) window.StudioCommand.review();
+            else showFailure(data.message || prompts.error, !!data.requires_review);
+        } catch {
+            showFailure(prompts.unknown, true);
+        } finally {
+            roleForm.removeAttribute('aria-busy');
+        }
+    });
+}
+
+const boundPayouts = new WeakSet();
 function bindPayout(root) {
 const dialog=document.getElementById('staff-payout-dialog');if(!dialog || boundPayouts.has(dialog))return;
 boundPayouts.add(dialog);
@@ -6,6 +55,7 @@ const form=dialog.querySelector('form'),amount=form.elements.amount,method=form.
 const sync=()=>{const check=method.value==='check';document.getElementById('payoutLiquidityAccountField').hidden=!check;liquidity.disabled=!check;};
 {
 const bindDoctorControls = root => root.querySelectorAll('[data-staff-payout]').forEach(button=>button.addEventListener('click',()=>{
+ form.dataset.allocationReference = button.dataset.allocationReference;
  payoutId=button.dataset.id;form.dataset.settlementUrl=dialog.dataset.base.replace(/\/$/,'')+'/'+payoutId+'/payments';form.reset();amount.max=button.dataset.max;amount.value=button.dataset.max;
  document.getElementById('payoutAmountHelp').textContent=dialog.dataset.maxLabel+': '+button.dataset.max+' '+button.dataset.currency;
  form.elements.paid_date.value=dialog.dataset.today;

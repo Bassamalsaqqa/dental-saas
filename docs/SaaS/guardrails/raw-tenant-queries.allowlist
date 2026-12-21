@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:162:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:168:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:227:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:233:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -16,19 +16,18 @@ app/Controllers/FileController.php:361:            $setting = $db->table('settin
 app/Controllers/FileController.php:430:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:1976:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:2058:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:3605:        return $this->db->query(
-app/Controllers/Finance.php:3872:            $finance = $this->db->query(
-app/Controllers/Finance.php:4041:            $finance = $this->db->query(
-app/Controllers/Finance.php:4382:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:2057:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2149:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3859:        return $this->db->query(
+app/Controllers/Finance.php:4126:            $finance = $this->db->query(
+app/Controllers/Finance.php:4295:            $finance = $this->db->query(
+app/Controllers/Finance.php:4644:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:528:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:534:                $history = $this->db->query(
-app/Controllers/Inventory.php:704:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:628:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:634:                $history = $this->db->query(
+app/Controllers/Inventory.php:821:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
-app/Controllers/Treatment.php:946:        $lockedQuery = $this->db->query(

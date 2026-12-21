@@ -1,6 +1,9 @@
 <?php helper(['asset', 'clinic_label']);$cl=static fn($key)=>esc(lang('Studio.pc'.$key));$clinicState=static function($value){$key='Studio.pcState_'.$value;$label=lang($key);return esc($label===$key?$value:$label);};
-$admin_info=$admin_info??[];$subscription=$subscription??null;$clinicRoute='controlplane/clinics/'.(int)$clinic['id'];$waPolicy=is_array($wa_policy??null)?$wa_policy:[];$waPolicyToggles=is_array($wa_policy_toggles??null)?$wa_policy_toggles:[];$waTriggerCatalog=is_array($wa_trigger_catalog??null)?$wa_trigger_catalog:[];$waGlobalTemplates=is_array($wa_global_templates??null)?$wa_global_templates:[];$waGlobalTriggerTemplates=is_array($waGlobalTemplates['trigger_templates']??null)?$waGlobalTemplates['trigger_templates']:[];$waGlobalTriggerToggles=is_array($waGlobalTemplates['trigger_toggles']??null)?$waGlobalTemplates['trigger_toggles']:[];$clinicSettingsSnapshot=is_array($clinic_settings_snapshot??null)?$clinic_settings_snapshot:[];
+$admin_info=$admin_info??[];$subscription=$subscription??null;$clinicRoute='controlplane/clinics/'.(int)$clinic['id'];
+
 $adminStateLabel=!empty($admin_info['is_fallback'])?lang('UI.legacyAdminCandidate'):lang('UI.'.(['healthy'=>'clinicAdminHealthy','disabled_user'=>'clinicAdminDisabledUser','inactive_membership'=>'clinicAdminInactiveMembership','missing_authority'=>'clinicAdminMissingAuthority'][$admin_info['status']??'']??'clinicAdminUnassigned'));
+$missingAdminAccount = !empty($admin_info['account_missing']);
+if ($missingAdminAccount) $adminStateLabel = lang('UI.clinicAdminStateUserMissing');
 $restoreLabel = esc(clinic_review_label((int) $clinic['id'], $clinic['name']));
 $clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="'.(str_contains($action, '/admin/') ? 'dialog' : 'post').'" data-clinic-review>
 <h3>'.$title.'</h3>'.csrf_field();};
@@ -19,69 +22,39 @@ echo '<footer>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-clinic.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-clinic.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<header class="page-title-row">
-<h1>
-<?= esc($clinic['name']) ?>
-</h1>
-<a class="button secondary" href="<?= base_url('controlplane/clinics') ?>">
-<?= $cl('Clinics') ?>
-</a>
+<header class="page-title-row clinic-heading">
+    <div>
+        <a class="clinic-back" href="<?= base_url('controlplane/clinics') ?>"><?= $cl('Clinics') ?></a>
+        <h1><bdi><?= esc($clinic['name']) ?></bdi></h1>
+        <p>
+            <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
+            · <?= $clinicState($clinic['status'] ?? 'inactive') ?>
+            <?php if (!empty($clinic['slug'])): ?> · <bdi dir="ltr"><?= esc($clinic['slug']) ?></bdi><?php endif ?>
+        </p>
+    </div>
+    <?php if (($can_impersonate ?? false) === true): ?>
+        <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
+        <input type="hidden" name="clinic_id" value="<?= (int) $clinic['id'] ?>">
+        <p data-review-note><?= $cl('SupportHelp') ?></p>
+        <?php $clinicEnd($cl('EnterClinic')); ?>
+    <?php else: ?>
+        <a class="button secondary" href="#clinic-<?= ($clinic['status'] ?? '') === 'active' ? 'subscription' : 'lifecycle' ?>">
+            <?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?>
+        </a>
+    <?php endif ?>
 </header>
-<?php if(session('error')): ?>
-<div class="form-notice form-notice--error" role="alert">
-<?= esc(session('error')) ?>
-</div>
-<?php endif; ?>
+<?php if (!empty($platformOutcome['error'])): ?>
+    <div class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc($platformOutcome['error']) ?></div>
+<?php elseif (!isset($platformOutcome) && session('error')): ?>
+    <div class="form-notice form-notice--error" role="alert" tabindex="-1"><?= esc(session('error')) ?></div>
+<?php endif ?>
 <nav class="clinic-sections" aria-label="<?= $cl('Areas') ?>">
-<?php foreach(['access'=>'Access','subscription'=>'Subscription','billing'=>'Billing','whatsapp'=>'WhatsApp','lifecycle'=>'Lifecycle'] as $id=>$label): ?>
-<a class="button secondary" href="#clinic-<?= $id ?>">
-<?= $cl($label) ?>
-</a>
-<?php endforeach; ?>
+    <?php foreach (['access'=>'JumpAdmin', 'subscription'=>'Subscription', 'billing'=>'JumpBilling', 'whatsapp'=>'WhatsApp', 'lifecycle'=>'JumpSettings'] as $id=>$label): ?>
+        <a class="button secondary" href="#clinic-<?= $id ?>"><?= $id === 'whatsapp' ? 'WhatsApp' : $cl($label) ?></a>
+    <?php endforeach ?>
 </nav>
-<div class="platform-clinic-layout">
-<aside class="clinic-identity form-section">
-<h2>
-<?= $cl('Identity') ?>
-</h2>
-<dl>
-<dt>
-<?= $cl('Status') ?>
-</dt>
-<dd>
-<?= $clinicState($clinic['status']??'inactive') ?>
-</dd>
-<dt>
-<?= $cl('Slug') ?>
-</dt>
-<dd>
-<?= esc($clinic['slug']??'—') ?>
-</dd>
-<dt>
-<?= $cl('Created') ?>
-</dt>
-<dd>
-<?= esc($clinic['created_at']??'—') ?>
-</dd>
-</dl>
-<?php if (($can_impersonate ?? false) === true): ?>
-<?php $clinicForm('controlplane/impersonate',$cl('EnterClinic')); ?>
-<input type="hidden" name="clinic_id" value="<?= esc($clinic['id']) ?>">
-<p>
-<?= $cl('EnterNote') ?>
-</p>
-<?php $clinicEnd($cl('EnterClinic')); ?>
-<?php else: ?>
-<p class="form-notice"><?= $cl('EnterClinic') ?> · <?= esc(lang('UI.settingsUnavailable')) ?></p>
-<?php if (($clinic['status'] ?? null) === 'active'): ?>
-<a class="button secondary" href="#clinic-subscription"><?= $cl('Subscription') ?></a>
-<?php else: ?>
-<a class="button secondary" href="#clinic-lifecycle"><?= $cl('Lifecycle') ?></a>
-<?php endif; ?>
-<?php endif; ?>
-</aside>
 <div class="clinic-main">
-<section id="clinic-access" class="form-section">
+<section id="clinic-access" class="form-section" tabindex="-1">
 <header>
 <h2>
 <?= esc(lang('UI.clinicAdminTitle')) ?>
@@ -121,6 +94,8 @@ echo '<footer>
 </span>
 <?php endif; ?>
 </div>
+<details class="clinic-advanced" <?= empty($admin_info['is_healthy']) ? 'open' : '' ?>>
+<summary><?= $cl('Access') ?></summary>
 <dl class="clinic-authority-facts">
 <?php foreach(['account_active'=>'clinicAdminAccountActive','membership_active'=>'clinicAdminMembershipActive','has_admin_authority'=>'clinicAdminAuthorityActive'] as $flag=>$label): ?>
 <div>
@@ -137,7 +112,7 @@ echo '<footer>
 <?= esc(lang('UI.clinicAdminAssignedSince')) ?>
 </dt>
 <dd>
-<?= !empty($admin_info['assigned_since'])?esc(date('M j, Y',strtotime($admin_info['assigned_since']))):'—' ?>
+<bdi dir="ltr"><?= !empty($admin_info['assigned_since']) ? esc(substr($admin_info['assigned_since'], 0, 10)) : '—' ?></bdi>
 </dd>
 </div>
 <div>
@@ -149,6 +124,7 @@ echo '<footer>
 </dd>
 </div>
 </dl>
+</details>
 <div class="clinic-actions">
 <?php if(!empty($admin_info['is_fallback'])): ?>
 <button class="button primary" type="button" data-dialog="clinic-admin-assign">
@@ -162,128 +138,23 @@ echo '<footer>
 <button class="button secondary" type="button" data-dialog="clinic-admin-replace">
 <?= esc(lang('UI.clinicAdminReplaceBtn')) ?>
 </button>
+<?php if (!empty($adminPasswordReview)): ?>
 <button class="button secondary" type="button" data-dialog="clinic-admin-password">
 <?= esc(lang('UI.clinicAdminResetPassword')) ?>
 </button>
+<?php endif ?>
 </div>
-<?php else: ?>
-<p class="form-notice">
-<?= esc(lang('UI.clinicAdminWarningUnassigned')) ?>
-</p>
+<?php elseif (!$missingAdminAccount): ?>
+<?php if (empty($admin_info['issues'])): ?>
+    <p class="form-notice"><?= esc(lang('UI.clinicAdminWarningUnassigned')) ?></p>
+<?php endif ?>
 <button class="button primary" type="button" data-dialog="clinic-admin-assign">
 <?= esc(lang('UI.clinicAdminAssignBtn')) ?>
 </button>
 <?php endif; ?>
 </section>
-<section id="clinic-subscription" class="form-section">
-<header>
-<h2>
-<?= $cl('Subscription') ?>
-</h2>
-<span class="clinic-state">
-<?= $clinicState($subscription['status']??'—') ?>
-</span>
-</header>
-<dl class="clinic-subscription-facts">
-<div>
-<dt>
-<?= $cl('Plan') ?>
-</dt>
-<dd>
-<?= esc($plan_name??'—') ?>
-</dd>
-</div>
-<?php foreach(['start_at'=>'Start','end_at'=>'End'] as $field=>$label): ?>
-<div>
-<dt>
-<?= $cl($label) ?>
-</dt>
-<dd>
-<?= esc(\App\Models\ClinicSubscriptionModel::formatDisplay($subscription[$field]??null)) ?>
-</dd>
-</div>
-<?php endforeach; ?>
-</dl>
-<div class="clinic-subscription-actions">
-<?php $clinicForm($clinicRoute.'/subscription/start',$cl('ChangePlan')); ?>
-<div class="form-field">
-<label for="clinic-plan">
-<?= $cl('Plan') ?>
-</label>
-<select id="clinic-plan" name="plan_id" required>
-<option value="">
-<?= $cl('SelectPlan') ?>
-</option>
-<?php foreach($plans??[] as $plan): ?>
-<option value="<?= esc($plan['id']) ?>">
-<?= esc($plan['name']) ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
-<div class="form-field">
-<label for="clinic-start-duration">
-<?= $cl('NewTerm') ?>
-</label>
-<select id="clinic-start-duration" name="duration" required>
-<option value=""><?= $cl('ChooseTerm') ?></option>
-<option value="monthly"><?= $cl('Month') ?></option>
-<option value="yearly"><?= $cl('Year') ?></option>
-<option value="lifetime"><?= $cl('Lifetime') ?></option>
-</select>
-</div>
-<label class="clinic-pause">
-<input type="checkbox" required>
-<span><?= $cl('ConfirmReplacement') ?></span>
-</label>
-<?php $clinicEnd($cl('StartSubscription')); ?>
-<?php $clinicForm($clinicRoute.'/subscription/extend',$cl('Extend')); ?>
-<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
-<input type="hidden" name="expected_end_at" value="<?= ($subscription&&$subscription['end_at']!==null)?esc($subscription['end_at']):'__NULL__' ?>">
-<input type="hidden" name="expected_updated_at" value="<?= ($subscription&&$subscription['updated_at']!==null)?esc($subscription['updated_at']):'__NULL__' ?>">
-<div class="form-field">
-<label for="clinic-duration">
-<?= $cl('Duration') ?>
-</label>
-<select id="clinic-duration" name="duration">
-<option value="monthly">
-<?= $cl('Month') ?>
-</option>
-<option value="yearly">
-<?= $cl('Year') ?>
-</option>
-</select>
-</div>
-<?php $clinicEnd($cl('Extend')); ?>
-</div>
-<section class="clinic-advanced">
-<h3 class="section-heading">
-<?= $cl('AdvancedSubscription') ?>
-</h3>
-<?php $clinicForm($clinicRoute.'/subscription/update-dates',$cl('ChangeDates')); ?>
-<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
-<?php foreach(['start_at','end_at','updated_at'] as $field): ?>
-<input type="hidden" name="expected_<?= $field ?>" value="<?= ($subscription&&$subscription[$field]!==null)?esc($subscription[$field]):'__NULL__' ?>">
-<?php endforeach; ?>
-<div class="clinic-field-pair">
-<?php foreach(['start_at'=>'Start','end_at'=>'End'] as $field=>$label): ?>
-<div class="form-field">
-<label for="clinic-<?= $field ?>">
-<?= $cl($label) ?>
-</label>
-<input id="clinic-<?= $field ?>" type="text" name="<?= $field ?>" value="<?= esc($subscription[$field]??'','attr') ?>" placeholder="YYYY-MM-DD HH:MM:SS">
-</div>
-<?php endforeach; ?>
-</div>
-<?php $clinicEnd($cl('ChangeDates')); ?>
-<?php $clinicForm($clinicRoute.'/subscription/cancel',$cl('CancelSubscription')); ?>
-<input type="hidden" name="expected_subscription_id" value="<?= (int) ($subscription['id'] ?? 0) ?>">
-<input type="hidden" name="expected_updated_at" value="<?= ($subscription&&$subscription['updated_at']!==null)?esc($subscription['updated_at']):'__NULL__' ?>">
-<input type="hidden" name="canceled_reason" value="manual_cancel">
-<?php $clinicEnd($cl('CancelSubscription')); ?>
-</section>
-</section>
-<section id="clinic-billing" class="form-section">
+<?php require __DIR__ . '/partials/clinic_subscription.php' ?>
+<section id="clinic-billing" class="form-section" tabindex="-1">
 <header>
 <h2>
 <?= $cl('Billing') ?>
@@ -304,41 +175,13 @@ echo '<footer>
 <p>
 <?= $cl('BillingProjectionNote') ?>
 </p>
-<?php
-$invoiceAmount = static function (int $cents): string {
-    // Group whole digits without converting a potentially large aggregate to a float.
-    $whole = preg_replace('/\B(?=(?:[0-9]{3})+$)/', ',', (string) abs(intdiv($cents, 100)));
-    return ($cents < 0 ? '-' : '') . $whole . '.' . str_pad((string) abs($cents % 100), 2, '0', STR_PAD_LEFT);
-};
-?>
-<?php if (!empty($invoiceStats['unknown_currency'])): ?>
-<p class="form-notice">
-<?= $cl('UnclassifiedInvoices') ?> · <bdi><?= (int) $invoiceStats['unknown_currency'] ?></bdi>
-</p>
-<?php endif; ?>
-<dl class="clinic-subscription-facts">
-<?php foreach (['outstanding' => 'Outstanding', 'revenue_month' => 'MonthPaid'] as $metric => $label): ?>
-<div>
-<dt><?= $cl($label) ?></dt>
-<?php foreach ($invoiceStats['by_currency'] as $unit => $totals): ?>
-<dd><bdi dir="ltr"><?= esc($unit) ?> <?= esc($invoiceAmount($totals[$metric])) ?></bdi></dd>
-<?php endforeach; ?>
-<?php if (!$invoiceStats['by_currency']): ?>
-<dd>—</dd>
-<?php endif; ?>
-</div>
-<?php endforeach; ?>
-<div>
-<dt><?= $cl('Overdue') ?></dt>
-<dd><?= (int) $invoiceStats['overdue'] ?></dd>
-</div>
-</dl>
+<?php require __DIR__ . '/invoices/partials/totals.php' ?>
 </section>
 <?php if(!empty($invoices)): ?>
-<table class="studio-grid" data-grid-widths="30,24,24,22" aria-label="<?= $cl('LatestInvoices') ?>">
+<table class="studio-grid" data-stack-records data-grid-widths="20,14,16,16,16,18" aria-label="<?= $cl('LatestInvoices') ?>">
 <thead>
 <tr>
-<?php foreach(['Invoice','IssueDate','Total','Status'] as $key): ?>
+<?php foreach(['Invoice','IssueDate','Total','InvoiceRecorded','InvoiceRemaining','Status'] as $key): ?>
 <th scope="col">
 <?= $cl($key) ?>
 </th>
@@ -358,13 +201,19 @@ $invoiceAmount = static function (int $cents): string {
 </td>
 <td>
 <?php if ($inv['display_currency'] === 'UNKNOWN'): ?>
-<bdi dir="ltr"><?= esc($invoiceAmount($inv['total_cents'])) ?></bdi> <?= $cl('UnknownCurrency') ?>
+<bdi dir="ltr"><?= esc(\App\Services\PlatformInvoiceOverview::amount($inv['total_cents'])) ?></bdi> <?= $cl('UnknownCurrency') ?>
 <?php else: ?>
-<bdi dir="ltr"><?= esc($inv['display_currency']) ?> <?= esc($invoiceAmount($inv['total_cents'])) ?></bdi>
+<bdi dir="ltr"><?= esc($inv['display_currency']) ?> <?= esc(\App\Services\PlatformInvoiceOverview::amount($inv['total_cents'])) ?></bdi>
 <?php endif; ?>
 </td>
+<?php
+    $balance = $inv['position'];
+    require __DIR__ . '/invoices/partials/balances.php';
+?>
 <td>
-<?= $clinicState($inv['status']??'') ?>
+    <?php if ($inv['position']['partial']): ?><strong><?= $cl('InvoicePartial') ?></strong><?php endif ?>
+    <?php if ($inv['position']['review']): ?><strong><?= $cl('InvoiceReview') ?></strong><?php endif ?>
+    <span><?= esc(lang('Studio.platformInvoiceStatus_' . $inv['status'])) ?></span>
 </td>
 </tr>
 <?php endforeach; ?>
@@ -376,99 +225,46 @@ $invoiceAmount = static function (int $cents): string {
 </p>
 <?php endif;endif; ?>
 </section>
-<section id="clinic-whatsapp" class="form-section">
-<header>
-<h2>
-<?= $cl('WhatsApp') ?>
-</h2>
-<span class="clinic-state">
-<?= $cl(!empty($wa_feature_enabled)?'PlanEnabled':'PlanDisabled') ?>
-</span>
-</header>
-<div class="clinic-contact-facts">
-<?php foreach(['clinic_name'=>'SenderName','clinic_phone'=>'Phone','clinic_address'=>'Address'] as $field=>$label): ?>
-<div>
-<strong>
-<?= $cl($label) ?>
-</strong>
-<span>
-<?= esc(($clinicSettingsSnapshot[$field]??'')!==''?$clinicSettingsSnapshot[$field]:($field==='clinic_name'?($clinic['name']??'—'):'—')) ?>
-</span>
-</div>
-<?php endforeach; ?>
-</div>
-<a class="button secondary" href="<?= base_url('controlplane/settings?tab=whatsapp-templates') ?>">
-<?= $cl('SharedTemplates') ?>
-</a>
-<?php $clinicForm('controlplane/whatsapp/policy',$cl('ClinicPolicy')); ?>
-<input type="hidden" name="clinic_id" value="<?= (int)$clinic['id'] ?>">
-<div class="clinic-policy-limits">
-<?php foreach(['daily_limit'=>['Daily',50],'monthly_limit'=>['Monthly',1000],'per_hour_limit'=>['Hourly',20],'reminder_lead_time_minutes'=>['LeadTime',1440]] as $field=>[$label,$fallback]): ?>
-<div class="form-field">
-<label for="policy-<?= $field ?>">
-<?= $cl($label) ?>
-</label>
-<input id="policy-<?= $field ?>" type="number" name="<?= $field ?>" value="<?= (int)($waPolicy[$field]??$fallback) ?>">
-</div>
-<?php endforeach; ?>
-</div>
-<p class="clinic-note">
-<?= $cl('LockedSwitches') ?>
-</p>
-<div class="clinic-trigger-list">
-<?php foreach($waTriggerCatalog as $triggerKey=>$triggerMeta):$platformEnabled=(int)($waGlobalTriggerToggles[$triggerKey]??($triggerMeta['default_enabled']??1))===1;$clinicEnabled=(int)($waPolicyToggles[$triggerKey]??($triggerMeta['default_enabled']??1))===1;$triggerConfig=is_array($waGlobalTriggerTemplates[$triggerKey]??null)?$waGlobalTriggerTemplates[$triggerKey]:[];$displayTemplateName=trim((string)($triggerConfig['name']??''))!==''?(string)$triggerConfig['name']:(string)($triggerMeta['suggested_template_name']??($triggerKey.'_ar_v1')); ?>
-<label>
-<input type="checkbox" role="switch" class="studio-switch-input" name="trigger_toggles[<?= esc($triggerKey) ?>]" value="1" <?= $clinicEnabled?'checked':'' ?> <?= !$platformEnabled||empty($wa_feature_enabled)?'disabled':'' ?>>
-<span>
-<strong>
-<?= esc(lang('Studio.psTrigger_'.$triggerKey)==='Studio.psTrigger_'.$triggerKey?($triggerMeta['label']??$triggerKey):lang('Studio.psTrigger_'.$triggerKey)) ?>
-</strong>
-<code>
-<?= esc($displayTemplateName) ?>
-</code>
-<small>
-<?= $cl($platformEnabled?'PlatformEnabled':'PlatformDisabled') ?>
-</small>
-</span>
-</label>
-<?php if((!$platformEnabled||empty($wa_feature_enabled))&&$clinicEnabled): ?>
-<input type="hidden" name="trigger_toggles[<?= esc($triggerKey) ?>]" value="1">
-<?php endif;endforeach; ?>
-</div>
-<div class="clinic-field-pair">
-<label class="clinic-pause">
-<input type="checkbox" role="switch" class="studio-switch-input" name="suspended" value="1" <?= !empty($waPolicy['suspended'])?'checked':'' ?>>
-<span>
-<?= $cl('EmergencyPause') ?>
-</span>
-</label>
-<div class="form-field">
-<label for="clinic-pause-reason">
-<?= $cl('PauseReason') ?>
-</label>
-<input id="clinic-pause-reason" name="suspended_reason" value="<?= esc($waPolicy['suspended_reason']??'','attr') ?>">
-</div>
-</div>
-<?php $clinicEnd($cl('SavePolicy')); ?>
-</section>
-<section id="clinic-lifecycle" class="form-section clinic-danger">
+<?php require __DIR__ . '/partials/clinic_whatsapp.php' ?>
+<section id="clinic-lifecycle" class="form-section clinic-danger" tabindex="-1">
 <header>
 <h2>
 <?= $cl('Lifecycle') ?>
 </h2>
 </header>
+<p><?= $cl('Created') ?> · <bdi dir="ltr"><?= esc($clinic['created_at'] ?? '—') ?></bdi></p>
 <p>
 <?= esc(lang('IonAuth.clinic_delete_history_protected')) ?>
 </p>
 <div class="clinic-actions">
-<?php $active=($clinic['status']??'inactive')==='active';$clinicForm($clinicRoute.($active?'/suspend':'/reactivate'),$cl($active?'Suspend':'Reactivate'));$clinicEnd($cl($active?'Suspend':'Reactivate')); ?>
-<button class="button secondary" type="button" data-dialog="clinic-terminate">
+<?php
+$statusAction = ($clinic['status'] ?? '') === 'active' ? 'suspend' : 'reactivate';
+$clinic_status_reviews ??= [];
+$subscription_summary ??= '';
+$plan_name ??= '—';
+$statusFields = static function (string $action) use ($clinic_status_reviews, $subscription_summary, $clinic, $clinicState, $plan_name) {
+    $effect = $action === 'terminate' ? 'ClinicStatus.terminateEffect' : 'Studio.platform' . ucfirst($action) . 'Help';
+?>
+    <input type="hidden" name="expected_clinic_review" value="<?= esc($clinic_status_reviews[$action] ?? '', 'attr') ?>">
+    <p data-review-note>
+        <?= $clinicState($clinic['status']) ?> · <bdi><?= esc($plan_name) ?></bdi> · <?= esc($subscription_summary) ?>.
+        <?= esc(lang($effect)) ?>
+    </p>
+<?php };
+$clinicForm($clinicRoute . '/' . $statusAction, $cl(ucfirst($statusAction)));
+$statusFields($statusAction);
+$clinicEnd($cl(ucfirst($statusAction)), empty($clinic_status_reviews[$statusAction]));
+?>
+<button class="button secondary" type="button" data-dialog="clinic-terminate" <?= empty($clinic_status_reviews['terminate']) ? 'disabled' : '' ?>>
 <?= $cl('Terminate') ?>
 </button>
 </div>
 </section>
 </div>
-</div>
+<?php if (!empty($adminPasswordReview) && !empty($admin_info['admin_user']['id'])):
+    $target = $admin_info['admin_user'];
+    $email = (string) ($target['email'] ?? $admin_info['admin_email'] ?? '');
+?>
 <dialog id="clinic-admin-password" class="clinic-dialog" aria-labelledby="clinic-admin-password-title">
 <header>
 <h2 id="clinic-admin-password-title">
@@ -478,7 +274,12 @@ $invoiceAmount = static function (int $cents): string {
 <?= $cl('Close') ?>
 </button>
 </header>
-<?php $clinicForm($clinicRoute.'/reset-admin-password',$cl('NewPassword')); ?>
+<?php $clinicForm($clinicRoute.'/reset-admin-password',esc(lang('UI.clinicAdminResetPassword'))); ?>
+<input type="hidden" name="expected_admin_id" value="<?= (int) $target['id'] ?>">
+<input type="hidden" name="account_review" value="<?= esc($adminPasswordReview ?? '', 'attr') ?>">
+<input type="hidden" name="expected_email" value="<?= esc($email, 'attr') ?>">
+<p data-review-admin="<?= $cl('JumpAdmin') ?>"><bdi><?= esc($admin_info['admin_name'] ?? '') ?></bdi> · <bdi dir="ltr">#<?= (int) $target['id'] ?></bdi> · <bdi dir="ltr"><?= esc($email) ?></bdi></p>
+<p class="form-notice" data-review-note><?= $cl('PasswordScope') ?></p>
 <div class="form-field">
 <label for="clinic-new-password">
 <?= $cl('NewPassword') ?>
@@ -487,6 +288,8 @@ $invoiceAmount = static function (int $cents): string {
 </div>
 <?php $clinicEnd($cl('ResetPassword')); ?>
 </dialog>
+<?php endif ?>
+<?php if (!$missingAdminAccount): ?>
 <dialog id="clinic-admin-assign" class="clinic-dialog" aria-labelledby="clinic-admin-assign-title">
 <header>
 <h2 id="clinic-admin-assign-title">
@@ -506,6 +309,7 @@ if ($fallbackId) {
 ?>
 <?php if(!empty($candidates)): ?>
 <div class="form-field">
+<input type="hidden" name="candidate_reviews" value="<?= esc(json_encode(array_intersect_key($adminReviews ?? [], array_column($candidates, null, 'id')), JSON_THROW_ON_ERROR), 'attr') ?>">
 <label for="clinic-admin-assign-user">
 <?= esc(lang('UI.clinicAdminSelectUser')) ?>
 </label>
@@ -543,6 +347,7 @@ if ($fallbackId) {
 <?php $currentAdminId=(int)($admin_info['admin_user']['id']??0);$candidates=array_filter($eligible_admin_users??[],static fn($eu)=>(int)$eu['id']!==$currentAdminId); ?>
 <?php if(!empty($candidates)): ?>
 <div class="form-field">
+<input type="hidden" name="candidate_reviews" value="<?= esc(json_encode(array_intersect_key($adminReviews ?? [], array_column($candidates, null, 'id')), JSON_THROW_ON_ERROR), 'attr') ?>">
 <label for="clinic-admin-replace-user">
 <?= esc(lang('UI.clinicAdminSelectUser')) ?>
 </label>
@@ -570,9 +375,12 @@ if ($fallbackId) {
 <?php $previousActions = empty($admin_info['membership'])
     ? ['keep_role' => 'clinicAdminKeepAbsent']
     : ['demote_to_staff'=>'clinicAdminDemotePrevious','keep_role'=>'clinicAdminKeepRolePrevious','deactivate_membership'=>'clinicAdminDeactivateMembershipPrevious'];
-foreach ($previousActions as $value=>$key): ?>
+if (!empty($admin_info['roster_only']) && !empty($admin_info['membership'])):
+    unset($previousActions['demote_to_staff']); ?>
+<p class="form-notice"><?= esc(lang('UI.clinicAdminCode_roster_only_demotion')) ?></p>
+<?php endif; foreach ($previousActions as $value=>$key): ?>
 <label>
-<input type="radio" name="previous_admin_action" value="<?= esc($value) ?>" <?= $value===array_key_first($previousActions)?'checked':'' ?>>
+<input type="radio" name="previous_admin_action" value="<?= esc($value) ?>" required <?= count($previousActions) === 1 ? 'checked' : '' ?>>
 <span>
 <?= esc(lang('UI.'.$key)) ?>
 </span>
@@ -592,6 +400,7 @@ foreach ($previousActions as $value=>$key): ?>
 </header>
 <?php $clinicForm($clinicRoute.'/admin/restore',$restoreLabel); ?>
 <input type="hidden" name="user_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
+<input type="hidden" name="record_revision" value="<?= esc($adminReviews[$admin_info['admin_user']['id'] ?? 0] ?? '', 'attr') ?>">
 <input type="hidden" name="expected_designated_admin_id" value="<?= (int)($admin_info['admin_user']['id']??0) ?>">
 <p>
 <?= esc(lang('UI.clinicAdminRestoreHelp')) ?>
@@ -609,6 +418,7 @@ foreach ($previousActions as $value=>$key): ?>
 </p>
 <?php $clinicEnd(esc(lang('UI.clinicAdminConfirmRestore')),!($admin_info['account_active']??true),true); ?>
 </dialog>
+<?php endif; ?>
 <dialog id="clinic-terminate" class="clinic-dialog" aria-labelledby="clinic-terminate-title">
 <header>
 <h2 id="clinic-terminate-title">
@@ -619,7 +429,7 @@ foreach ($previousActions as $value=>$key): ?>
 </button>
 </header>
 <p>
-<?= $cl('TerminateNote') ?>
+<?= esc(lang('Studio.platformTypeClinicName')) ?>
 </p>
 <div class="form-field">
 <label for="clinic-terminate-name">
@@ -627,14 +437,16 @@ foreach ($previousActions as $value=>$key): ?>
 </label>
 <input id="clinic-terminate-name" autocomplete="off" data-clinic-name="<?= esc($clinic['name'],'attr') ?>">
 </div>
-<?php $clinicForm($clinicRoute.'/terminate',esc($clinic['name']));$clinicEnd($cl('Terminate'),true); ?>
+<?php $clinicForm($clinicRoute . '/terminate', $cl('Terminate'));
+$statusFields('terminate');
+$clinicEnd($cl('Terminate'), true); ?>
 </dialog>
 <dialog id="clinic-final-review" class="clinic-dialog" aria-labelledby="clinic-final-title">
 <h2 id="clinic-final-title">
 <?= $cl('Review') ?>
 </h2>
 <p>
-<?= esc($clinic['name']) ?>
+<bdi><?= esc($clinic['name']) ?></bdi> <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
 </p>
 <dl data-clinic-review-values>
 </dl>
@@ -647,9 +459,9 @@ foreach ($previousActions as $value=>$key): ?>
 </button>
 </footer>
 </dialog>
-<?php $reviewFallback=$fallbackId; include APPPATH.'Views/control_plane/admin_review.php'; ?>
+<?php $reviewFallback=$fallbackId ?? 0; include APPPATH.'Views/control_plane/admin_review.php'; ?>
 <script id="clinic-ui" type="application/json">
-<?= json_encode(['hidden'=>lang('Studio.pcHiddenPassword'),'yes'=>lang('Studio.pcYes'),'no'=>lang('Studio.pcNo')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
+<?= json_encode(['effect'=>lang('UI.adminReviewEffect'),'unchanged'=>lang('Studio.pcKeepDate'),'hidden'=>lang('Studio.pcHiddenPassword'),'yes'=>lang('Studio.pcYes'),'no'=>lang('Studio.pcNo')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
 </script>
 <script src="<?= base_url('assets/js/studio-platform-clinic.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-clinic.js')) ?>" defer>
 </script>

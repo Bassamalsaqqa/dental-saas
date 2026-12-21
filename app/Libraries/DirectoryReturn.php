@@ -9,16 +9,20 @@ final class DirectoryReturn
     {
         [$path, $query] = array_pad(explode('?', $target, 2), 2, '');
         $keys = match ($path) {
+            'roles', 'controlplane/roles' => ['search', 'status', 'page', 'record'],
             'users' => ['search', 'role', 'status', 'page'],
-            'appointment', 'appointments' => ['search', 'view', 'date', 'status', 'page'],
+            'appointment', 'appointments' => ['search', 'search_ref', 'view', 'date', 'status', 'page'],
+            'appointment/calendar', 'appointments/calendar' => ['date', 'mode', 'search', 'search_ref', 'status', 'type'],
             'prescriptions' => ['search', 'size', 'page'],
             'inventory' => ['search', 'size', 'page', 'sort'],
             'inventory/expired' => ['scope', 'search', 'size', 'page'],
             'inventory/low-stock' => ['search', 'size', 'page'],
+            'inventory/movements' => ['movement_type', 'inventory_id', 'date_from', 'date_to', 'q', 'limit', 'page'],
             default => [],
         };
-        $stockList = in_array($path, ['inventory/expired', 'inventory/low-stock'], true);
-        $section = $stockList ? 'inventory' : $path;
+        $stockList = in_array($path, ['inventory/expired', 'inventory/low-stock', 'inventory/movements'], true);
+        $roleList = in_array($path, ['roles', 'controlplane/roles'], true);
+        $section = $roleList ? $path : explode('/', $path, 2)[0];
         if (!$keys || !in_array($section, $allowed, true)) {
             return null;
         }
@@ -33,7 +37,16 @@ final class DirectoryReturn
                 return null;
             }
             $value = urldecode($value);
+            if ($roleList && (
+                ($key === 'status' && !in_array($value, ['', 'active', 'inactive'], true))
+                || (in_array($key, ['record', 'page'], true) && !preg_match('/^[1-9][0-9]{0,9}$/D', $value))
+            )) {
+                return null;
+            }
             if ($key === 'lang' && !in_array($value, ['en', 'ar'], true)) {
+                return null;
+            }
+            if ($key === 'search_ref' && !preg_match('/^[a-f0-9]{32}$/D', $value)) {
                 return null;
             }
             if ($key === 'scope' && !in_array($value, ['expired', 'review', 'history'], true)) {
@@ -41,8 +54,8 @@ final class DirectoryReturn
             }
             // Only search accepts apostrophes, Arabic commas and embedded single slashes.
             $pattern = match (true) {
-                $key !== 'search' => '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD',
-                $stockList => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N}\p{Sc} (),·._@%+\x27’،/\-]*$~uD',
+                !in_array($key, ['search', 'q'], true) => '~^[\p{L}\p{M}\p{N} ._@%+\-]*$~uD',
+                $stockList || $roleList => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N}\p{Sc} (),·._@%+\x27’،/\-]*$~uD',
                 default => '~^(?!/)(?!.*//)[\p{L}\p{M}\p{N} ._@%+\x27’،/\-]*$~uD',
             };
             if (!preg_match($pattern, $value)

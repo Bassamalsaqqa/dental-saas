@@ -503,9 +503,13 @@ final class TenantBackupContainmentTest extends CIUnitTestCase
 
         $this->assertManagedBackupTab('en');
 
-        // Verify normal settings update remains functional
+        // The active clinic's normal profile editor remains functional.
+        $page = $this->get('/settings?tab=clinic');
+        $page->assertStatus(200);
+        self::assertSame(1, preg_match('/name="settings_revision" value="([a-f0-9]{64})"/', $page->response()->getBody(), $revision));
         $clinicData = [
             'rendered_clinic_id' => (string) $clinic,
+            'settings_revision' => $revision[1],
             'clinic_name' => 'Renamed Test Clinic EN',
             'clinic_address' => '123 Test Ave',
             'clinic_phone' => '0599000000',
@@ -516,7 +520,17 @@ final class TenantBackupContainmentTest extends CIUnitTestCase
 
         $updateResponse = $this->postWithCsrf('/settings/updateClinic', $clinicData);
         $this->assertTrue($updateResponse->isRedirect(), 'POST /settings/updateClinic must redirect on success');
-        $updateResponse->assertRedirectTo('/settings');
+        $target = $updateResponse->getRedirectUrl();
+        self::assertSame('/settings', parse_url($target, PHP_URL_PATH));
+        $query = parse_url($target, PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^tab=clinic&retry=[a-f0-9]{32}$/D', $query);
+        service('superglobals')->setGlobalArray('post', []);
+        $saved = $this->withHeaders([])->withSession()->get('/settings?' . $query);
+        $saved->assertOK();
+        $page = new \DOMDocument();
+        $page->loadHTML($saved->getBody(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $status = (new \DOMXPath($page))->evaluate('normalize-space(//p[@autofocus and @role="status"])');
+        self::assertSame(lang('Studio.noticeClinicSaved', [], 'en'), $status);
 
         // Verify database value updated
         $settingsModel = new SettingsModel();

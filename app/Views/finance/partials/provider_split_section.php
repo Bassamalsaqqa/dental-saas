@@ -131,7 +131,7 @@ foreach (($clinic_providers ?? []) as $provider) {
                         <select name="provider_user_id[]" data-force-select2 data-allow-clear="false" class="provider-user-select">
                             <option value=""><?= esc(lang('Finance.selectUser')) ?></option>
                             <?php foreach ($providerOptions as $providerOption): ?>
-                                <option value="<?= esc((string) $providerOption['id']) ?>"><?= esc($providerOption['label']) ?></option>
+                                <option value="<?= esc((string) $providerOption['id']) ?>"><?= esc($providerOption['label'] . ' · #' . $providerOption['id']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -151,7 +151,7 @@ foreach (($clinic_providers ?? []) as $provider) {
                     </div>
                     <div >
                         <label ><?= lang('Finance.splitValue') ?></label>
-                        <input type="number" name="provider_split_value[]" value="" step="0.01" min="0" class="provider-split-value">
+                        <input type="number" name="provider_split_value[]" value="" step="0.01" min="0" class="provider-split-value" aria-label="<?= esc(lang('Finance.splitValue'), 'attr') ?>">
                     </div>
                 </div>
 

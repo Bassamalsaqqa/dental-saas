@@ -101,35 +101,64 @@ class InventoryModel extends TenantAwareModel
     protected $beforeDelete = [];
     protected $afterDelete = [];
 
-    public function countInventoryByClinic($clinicId, $searchValue = null)
+    public static function categoryLabels(?string $locale = null): array
+    {
+        $labels = [];
+        foreach (['medication', 'equipment', 'supplies', 'consumables', 'other'] as $key) {
+            $labels[$key] = lang('Inventory.category'.ucfirst($key), [], $locale);
+        }
+        return $labels;
+    }
+
+    public static function matchingCategories(string $term): array
+    {
+        $matches = [];
+        foreach (['en', 'ar'] as $locale) {
+            foreach (self::categoryLabels($locale) as $key => $label) {
+                if ($term !== '' && mb_stripos($label, $term) !== false) {
+                    $matches[$key] = true;
+                }
+            }
+        }
+        return array_keys($matches);
+    }
+
+    /** Read the item and latest movement ID together, even when two movements cancel out. */
+    public function forReview(int $clinicId, int $id): ?array
+    {
+        $latest = $this->db->table('inventory_stock_movements')->selectMax('id')
+            ->where('clinic_id', $clinicId)->where('inventory_id', $id);
+        return $this->select('inventory.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
+            ->selectSubquery($latest, 'latest_movement_id')
+            ->join('users', 'users.id = inventory.created_by', 'left')
+            ->where('inventory.clinic_id', $clinicId)->where('inventory.id', $id)->first();
+    }
+
+    private function catalogueQuery($clinicId, $searchValue)
     {
         $builder = $this->where('clinic_id', $clinicId);
-
         if ($searchValue !== null && $searchValue !== '') {
             $builder->groupStart()
                 ->like('item_name', $searchValue)
                 ->orLike('category', $searchValue)
                 ->orLike('supplier', $searchValue)
-                ->orLike('description', $searchValue)
-                ->groupEnd();
+                ->orLike('description', $searchValue);
+            if ($categories = self::matchingCategories($searchValue)) {
+                $builder->orWhereIn('category', $categories);
+            }
+            $builder->groupEnd();
         }
+        return $builder;
+    }
 
-        return $builder->countAllResults();
+    public function countInventoryByClinic($clinicId, $searchValue = null)
+    {
+        return $this->catalogueQuery($clinicId, $searchValue)->countAllResults();
     }
 
     public function getInventoryByClinic($clinicId, $limit = 10, $offset = 0, $searchValue = null, $orderColumn = 'id', $orderDir = 'asc')
     {
-        $builder = $this->where('clinic_id', $clinicId);
-
-        if ($searchValue !== null && $searchValue !== '') {
-            $builder->groupStart()
-                ->like('item_name', $searchValue)
-                ->orLike('category', $searchValue)
-                ->orLike('supplier', $searchValue)
-                ->orLike('description', $searchValue)
-                ->groupEnd();
-        }
-
+        $builder = $this->catalogueQuery($clinicId, $searchValue);
         $builder->orderBy($orderColumn, $orderDir);
         if ($orderColumn !== 'id') {
             $builder->orderBy('id', $orderDir);
@@ -176,7 +205,7 @@ class InventoryModel extends TenantAwareModel
 
     public function getLowStockItems()
     {
-        return $this->where('quantity <=', 'min_quantity')
+        return $this->where('quantity <= min_quantity', null, false)
                     ->where('status', 'active')
                     ->orderBy('quantity', 'ASC')
                     ->findAll();
@@ -214,8 +243,8 @@ class InventoryModel extends TenantAwareModel
         if ($clinicId <= 0) { throw new \DomainException('Active clinic required.'); }
         $row = $this->db->table($this->table)->select("COUNT(*) AS total_items,
             COALESCE(SUM(status='active' AND quantity>0),0) AS in_stock_items,
-            COALESCE(SUM(quantity<=min_quantity),0) AS low_stock_items,
-            COALESCE(SUM(quantity=0),0) AS out_of_stock_items", false)
+            COALESCE(SUM(status='active' AND quantity<=min_quantity),0) AS low_stock_items,
+            COALESCE(SUM(status='active' AND quantity=0),0) AS out_of_stock_items", false)
             ->where('clinic_id', $clinicId)->get()->getRowArray();
         return array_map('intval', $row);
     }
@@ -225,7 +254,7 @@ class InventoryModel extends TenantAwareModel
         return [
             'total_items' => $this->countAllResults(),
             'active_items' => $this->where('status', 'active')->countAllResults(),
-            'low_stock_items' => $this->where('quantity <=', 'min_quantity')->where('status', 'active')->countAllResults(),
+            'low_stock_items' => $this->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
             'out_of_stock_items' => $this->where('quantity', 0)->where('status', 'active')->countAllResults(),
             'expired_items' => $this->where('expiry_date <', date('Y-m-d'))->where('status', 'active')->countAllResults(),
             'total_value' => $this->selectSum('quantity * unit_price')->where('status', 'active')->first()['quantity * unit_price'] ?? 0,
@@ -321,7 +350,7 @@ class InventoryModel extends TenantAwareModel
         $alerts = [];
 
         // Low stock alerts
-        $lowStock = $this->where('quantity <=', 'min_quantity')
+        $lowStock = $this->where('quantity <= min_quantity', null, false)
                          ->where('status', 'active')
                          ->findAll();
         

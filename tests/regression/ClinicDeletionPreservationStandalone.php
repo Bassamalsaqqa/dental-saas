@@ -29,7 +29,7 @@ foreach ([$index, $detail, $directory, $script] as $source) {
     ck(!str_contains($source, '/delete') && !str_contains($source, 'deleteModal'), 'No permanent deletion action');
 }
 ck(str_contains($directory, 'IonAuth.delete_disabled_label'), 'Directory explains deletion is unavailable');
-ck(str_contains($script, "?'suspend':'reactivate'") && str_contains($directory, 'Studio.platformSuspendHelp')
+ck(preg_match("/[?]\s*'suspend'\s*:\s*'reactivate'/", $script) === 1 && str_contains($directory, 'Studio.platformSuspendHelp')
     && str_contains($directory, 'Studio.platformReactivateHelp'), 'Explicit clinic status controls and guidance');
 ck(str_contains($detail, 'IonAuth.clinic_delete_history_protected'), 'Clinic history guidance');
 echo json_encode(['status'=>'PASS','checks'=>$n,'scope'=>'Actual clinic model, service and controller with DB/callback/audit traps; no database or production writes'],JSON_PRETTY_PRINT),PHP_EOL;

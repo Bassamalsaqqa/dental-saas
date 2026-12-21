@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Libraries\RecordRevision;
 use App\Models\ClinicModel;
 use App\Models\ClinicUserModel;
 use App\Models\RoleModel;
@@ -249,6 +250,12 @@ class ClinicMembershipService
 
     private function localizeResult(array $result): array
     {
+        $result['message'] = lang(self::resultLabel($result));
+        return $result;
+    }
+
+    public static function resultLabel(array $result): string
+    {
         $keys = [
             'existing_account_restricted' => 'existingAccountRestricted',
             'cannot_mutate_platform_account' => 'cannotMutatePlatformAccount',
@@ -262,10 +269,10 @@ class ClinicMembershipService
             'plan_quota_exceeded' => 'membershipQuotaExceeded',
             'invalid_role' => 'membershipInvalidRole',
             'membership_inactive' => 'membershipInactiveHelp',
+            'membership_changed' => 'membershipChanged',
         ];
         $key = $keys[$result['code'] ?? ''] ?? (!empty($result['success']) ? 'membershipSaved' : 'membershipOperationDenied');
-        $result['message'] = lang('UserRole.' . $key);
-        return $result;
+        return 'UserRole.' . $key;
     }
 
     protected function assertUserSeatAvailable(int $clinicId, string $action): void
@@ -327,11 +334,15 @@ class ClinicMembershipService
             if (!$db->query("SELECT id FROM clinics WHERE id=? AND status='active' FOR UPDATE", [$clinic])->getRowArray()
                 || !$this->revalidateActorUnderLock($db, $clinic, $actor, 'tenant', 'edit')
                 || ($action !== 'details' && !$this->revalidateActorUnderLock($db, $clinic, $actor, 'tenant', 'create'))) return $denied;
-            $target = $db->query('SELECT email, password, active, activation_code, activation_selector FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
+            $target = $db->query('SELECT id, first_name, last_name, phone, email, password, active, activation_code, activation_selector
+                FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
             if (!$target || !$this->localDoctor($clinic, $user, true)
                 || !(new ProviderDirectoryService($db))->findBookable($clinic, $user, true)) return $denied;
 
             if ($action === 'details') {
+                if (!RecordRevision::matches($input['record_revision'] ?? null, UserModel::contactRevision($clinic, $target))) {
+                    return ['success'=>false, 'message'=>lang('CredentialForm.contactChanged')];
+                }
                 $values = [];
                 foreach (['first_name','last_name','phone'] as $field) {
                     $value = $input[$field] ?? null;
@@ -575,7 +586,7 @@ class ClinicMembershipService
             }
 
             // Revalidate role under lock
-            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id, is_doctor FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
             if (!$lockedRole || (($withoutLogin || !empty($userData['doctor_only'])) && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
                 || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin') {
                 return [
@@ -590,6 +601,9 @@ class ClinicMembershipService
                     'code' => 'invalid_role_clinic',
                     'message' => 'Role belongs to another clinic.',
                 ];
+            }
+            if (!RecordRevision::matches($userData['role_revision'] ?? null, $this->lockedRoleRevision($lockedRole))) {
+                return self::changed();
             }
 
             // Revalidate quota under clinic serialization
@@ -699,20 +713,32 @@ class ClinicMembershipService
         });
     }
 
+    /** The same person can have unrelated assignments at several clinics. */
+    /** Caller has locked and scoped the full role row on this transaction connection. */
+    private function lockedRoleRevision(array $role): string
+    {
+        return RoleModel::revision($role, $this->roleModel->decisions((int) $role['id'], true));
+    }
+
+    private static function changed(): array
+    {
+        return ['success' => false, 'requires_review' => true, 'code' => 'membership_changed'];
+    }
+
     /**
      * Replace a member's role in clinic_users.
      * Protects last active clinic manager and designated administrator (SEC03).
      * Never mutates global user_roles.
      */
-    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId): array
+    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId));
+        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId, $revision, $roleRevision));
     }
 
-    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId): array
+    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision): array
     {
         // 1. Authorize actor
         $auth = $this->authorizeActor($clinicId, $actorUserId, 'edit');
@@ -743,7 +769,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $role) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision) {
             // Lock clinic row first
             $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
             if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
@@ -768,7 +794,7 @@ class ClinicMembershipService
             }
 
             // Revalidate new role under lock
-            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id, is_doctor FROM roles WHERE id = ? FOR UPDATE', [$newRoleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$newRoleId])->getRowArray();
             $target = $db->query('SELECT email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
             if (!$target || !$lockedRole || ($target['email'] === null && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
                 || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
@@ -804,6 +830,11 @@ class ClinicMembershipService
                 return $currentRoleId === $newRoleId
                     ? ['success' => true, 'code' => 'role_unchanged']
                     : ['success' => false, 'code' => 'cannot_change_own_role'];
+            }
+
+            if (!MembershipReview::matches($db, $membership, $revision)
+                || !RecordRevision::matches($roleRevision, $this->lockedRoleRevision($lockedRole))) {
+                return self::changed();
             }
 
             $isCurrentManager = $this->isManagerRole($currentRoleId);
@@ -883,20 +914,15 @@ class ClinicMembershipService
      * Update membership status ('active' or 'inactive').
      * Protects last active clinic manager, designated administrator, and last active user.
      */
-    public function updateStatus(int $clinicId, int $targetUserId, string $newStatus, int $actorUserId): array
+    public function updateStatus(int $clinicId, int $targetUserId, string $newStatus, int $actorUserId, string $revision): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performUpdateStatus($clinicId, $targetUserId, $newStatus, $actorUserId));
+        return $this->localizeResult($this->mutateMembershipStatus($clinicId, $targetUserId, $newStatus, $actorUserId, 'edit', $revision));
     }
 
-    protected function performUpdateStatus(int $clinicId, int $targetUserId, string $newStatus, int $actorUserId): array
-    {
-        return $this->mutateMembershipStatus($clinicId, $targetUserId, $newStatus, $actorUserId, 'edit');
-    }
-
-    protected function mutateMembershipStatus(int $clinicId, int $targetUserId, string $newStatus, int $actorUserId, string $requiredAction): array
+    private function mutateMembershipStatus(int $clinicId, int $targetUserId, string $newStatus, int $actorUserId, string $requiredAction, string $revision): array
     {
         if (!in_array($newStatus, ['active', 'inactive'], true)) {
             return [
@@ -929,7 +955,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newStatus, $actorUserId, $auth, $requiredAction) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newStatus, $actorUserId, $auth, $requiredAction, $revision) {
             // Lock clinic row first
             $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
             if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
@@ -963,7 +989,13 @@ class ClinicMembershipService
                 ];
             }
 
-            if (($membership['status'] ?? '') === $newStatus) {
+            $unchanged = ($membership['status'] ?? '') === $newStatus;
+            if (($unchanged || $newStatus === 'inactive')
+                && !MembershipReview::matches($db, $membership, $revision, $unchanged ? $actorUserId : null)) {
+                return self::changed();
+            }
+
+            if ($unchanged) {
                 return ['success' => true, 'code' => 'membership_unchanged', 'status' => $newStatus, 'message' => 'Clinic access is unchanged.'];
             }
 
@@ -1014,11 +1046,15 @@ class ClinicMembershipService
                     ];
                 }
 
-                $targetRole = $db->query('SELECT id, slug, clinic_id, is_active, is_doctor FROM roles WHERE id = ? FOR UPDATE', [(int) $membership['role_id']])->getRowArray();
+                $targetRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [(int) $membership['role_id']])->getRowArray();
                 if (!$targetRole || ($targetUser['email'] === null && !ProviderDirectoryService::isDoctorRole($targetRole['slug'], (int) $targetRole['is_doctor']))
                     || (int) $targetRole['is_active'] !== 1 || $targetRole['slug'] === 'super_admin'
                     || ($targetRole['clinic_id'] !== null && (int) $targetRole['clinic_id'] !== $clinicId)) {
                     return ['success' => false, 'code' => 'invalid_role', 'message' => 'Membership role must be active and valid for this clinic.'];
+                }
+
+                if (!MembershipReview::matches($db, $membership, $revision, activationRole: $this->lockedRoleRevision($targetRole))) {
+                    return self::changed();
                 }
 
                 // Check quota
@@ -1055,6 +1091,9 @@ class ClinicMembershipService
                 'metadata' => [
                     'target_user_id' => $targetUserId,
                     'clinic_id' => $clinicId,
+                    'membership_id' => (int) $membership['id'],
+                    'role_id' => (int) $membership['role_id'],
+                    'previous_revision' => $revision,
                     'new_status' => $newStatus,
                 ],
             ], true);
@@ -1079,32 +1118,27 @@ class ClinicMembershipService
      * Remove membership from clinic (sets status = 'inactive').
      * Fail closed: immediate revocation of tenant authority.
      */
-    public function removeMembership(int $clinicId, int $targetUserId, int $actorUserId): array
+    public function removeMembership(int $clinicId, int $targetUserId, int $actorUserId, string $revision): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performRemoveMembership($clinicId, $targetUserId, $actorUserId));
-    }
-
-    protected function performRemoveMembership(int $clinicId, int $targetUserId, int $actorUserId): array
-    {
-        return $this->mutateMembershipStatus($clinicId, $targetUserId, 'inactive', $actorUserId, 'delete');
+        return $this->localizeResult($this->mutateMembershipStatus($clinicId, $targetUserId, 'inactive', $actorUserId, 'delete', $revision));
     }
 
     /**
      * Canonical checked CP method to link/add an existing user to a clinic.
      * Restricted to Control Plane mode (global_mode=true, platform superadmin).
      */
-    public function addExistingUserMembership(int $clinicId, int $targetUserId, int $roleId, int $actorUserId): array
+    public function addExistingUserMembership(int $clinicId, int $targetUserId, int $roleId, int $actorUserId, string $revision, string $roleRevision): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performAddExistingUserMembership($clinicId, $targetUserId, $roleId, $actorUserId));
+        return $this->localizeResult($this->performAddExistingUserMembership($clinicId, $targetUserId, $roleId, $actorUserId, $revision, $roleRevision));
     }
 
-    protected function performAddExistingUserMembership(int $clinicId, int $targetUserId, int $roleId, int $actorUserId): array
+    protected function performAddExistingUserMembership(int $clinicId, int $targetUserId, int $roleId, int $actorUserId, string $revision, string $roleRevision): array
     {
         // 1. Authorize actor: must be platform superadmin in CP mode
         $auth = $this->authorizeActor($clinicId, $actorUserId, 'create');
@@ -1135,7 +1169,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $roleId, $actorUserId, $auth, $role) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $roleId, $actorUserId, $auth, $revision, $roleRevision) {
             // Lock clinic row
             $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
             if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
@@ -1170,7 +1204,7 @@ class ClinicMembershipService
             }
 
             // Lock role
-            $lockedRole = $db->query('SELECT id, slug, is_active, clinic_id FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
             if (!$lockedRole || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
                 || ($lockedRole['clinic_id'] !== null && (int) $lockedRole['clinic_id'] !== $clinicId)) {
                 return [
@@ -1192,13 +1226,20 @@ class ClinicMembershipService
             }
 
             // Check existing membership under lock
-            $existing = $db->query('SELECT id, status FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE', [$clinicId, $targetUserId])->getRowArray();
+            $existing = $db->query('SELECT id, clinic_id, user_id, status, role_id, updated_at FROM clinic_users WHERE clinic_id = ? AND user_id = ? FOR UPDATE', [$clinicId, $targetUserId])->getRowArray();
             if ($existing && ($existing['status'] ?? '') === 'active') {
                 return [
                     'success' => false,
                     'code' => 'already_active_member',
                     'message' => 'User is already an active member of this clinic.',
                 ];
+            }
+
+            $reviewed = $existing
+                ? MembershipReview::matches($db, $existing, $revision)
+                : RecordRevision::matches($revision, MembershipReview::absent($clinicId, $targetUserId));
+            if (!$reviewed || !RecordRevision::matches($roleRevision, $this->lockedRoleRevision($lockedRole))) {
+                return self::changed();
             }
 
             if ($existing) {

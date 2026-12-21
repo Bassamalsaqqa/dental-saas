@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Libraries\FormRetry;
+use App\Libraries\StudioContext;
 use App\Models\IonAuthModel;
 use CodeIgniter\Test\CIUnitTestCase;
 use CodeIgniter\Test\FeatureTestTrait;
@@ -70,6 +72,81 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         parent::tearDown();
     }
 
+    private function retryToken($response, string $path = 'patient/create'): string
+    {
+        $response->assertStatus(302);
+        $url = (string) $response->getRedirectUrl();
+        $this->assertMatchesRegularExpression('#^' . preg_quote(base_url($path), '#') . '\?retry=([a-f0-9]{32})$#D', $url);
+        $this->assertNull(session('error'));
+        $this->assertNull(session('errors'));
+        $this->assertNull(session('_ci_old_input'));
+        $this->assertNull(session('patient_intake_retry'));
+        return substr($url, -32);
+    }
+
+    private function assertRegistrationRetryUnavailable(string $token): void
+    {
+        try {
+            $this->withSession()->withHeaders([])->get('/patient/create?retry=' . $token)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            $this->assertSame(404, $e->getCode());
+        }
+    }
+
+    public function testIntakeCannotFollowTheOperatorToAnotherClinic(): void
+    {
+        [$user, $first, $role] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, [
+            'active_clinic_id' => $first, 'active_clinic_membership_id' => $this->createdMemberships[0],
+        ]);
+        $original = StudioContext::marker();
+        $second = $this->createClinic('active');
+        $membership = $this->createMembership($user['id'], $second, $role);
+        $this->createSubscription($second, $this->createPlan(), 'active');
+        $active = ['active_clinic_id' => $second, 'active_clinic_membership_id' => $membership];
+        $this->withLoggedInSession($user, $active);
+        $current = StudioContext::marker();
+        $this->assertNotSame($original, $current);
+        $fields = [
+            'first_name' => 'ForeignIntake', 'last_name' => 'Synthetic', 'phone' => '0598123456',
+            'date_of_birth' => '1991-03-22', 'gender' => 'female', 'review_phone' => '1',
+            'confirm_shared_phone' => '0598123456', 'return_to' => 'appointment/create',
+        ];
+        $ajax = ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'];
+        $header = ['X-Studio-Context' => $current];
+        $stale = ['rendered_context' => $original];
+        $before = $this->db->table('activity_logs')->where('user_id', $user['id'])->countAllResults();
+        foreach ([
+            ['/patient/store', $stale, [], 'save_only'],
+            ['/patients/store', $stale, [], 'save_and_book'],
+            ['/patient/store', [], $header, 'save_only'],
+            ['/patient/store', [], $ajax, 'save_only'],
+            ['/patient/store', $stale, $ajax + $header, 'save_and_book'],
+            ['/patient/store', ['rendered_context' => [$current]], $ajax + $header, 'save_only'],
+        ] as [$path, $context, $headers, $action]) {
+            $this->withLoggedInSession($user, $active);
+            $response = $this->postWithCsrf($path, $fields + $context + ['post_submit_action' => $action], $headers);
+            if (isset($headers['X-Requested-With'])) {
+                $response->assertStatus(403);
+                $json = json_decode((string) $response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                $this->assertFalse($json['success']);
+                $this->assertSame('tenant_context_changed', $json['code']);
+                $this->assertArrayNotHasKey('patient_id', $json);
+            } else {
+                $retry = FormRetry::take(session(), 'patient/create', $this->retryToken($response), false);
+                $this->assertSame('Studio.patientIntakeDenied', $retry['message']);
+                $this->assertArrayNotHasKey('draft', $retry);
+                $this->assertArrayNotHasKey('returnTo', $retry);
+            }
+            $this->assertNull(session('_ci_old_input'));
+            $this->assertNull(session('patient_intake_retry'));
+            $this->assertNull(session('errors'));
+            $this->assertNull(session('success'));
+        }
+        $this->assertSame(0, $this->db->table('patients')->whereIn('clinic_id', [$first, $second])->countAllResults());
+        $this->assertSame($before, $this->db->table('activity_logs')->where('user_id', $user['id'])->countAllResults());
+    }
+
     public function testInvalidNativeSubmissionReturnsRedirectAndInsertsZeroRows(): void
     {
         [$user, $clinicId] = $this->createTenantFixture();
@@ -82,6 +159,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
         // Submit form with missing required fields (empty first_name, last_name, phone)
         $invalidPayload = [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => '',
             'last_name' => '',
             'phone' => 'invalid-phone',
@@ -92,13 +170,9 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
         $response = $this->postWithCsrf('/patient/store', $invalidPayload);
 
-        // Native submission failure returns 302 redirect back
-        $this->assertTrue($response->isRedirect(), 'Invalid native submission must redirect back');
-        $response->assertStatus(302);
-        $response->assertSessionHas('errors');
-        $response->assertSessionHas('error');
-
-        $errors = session('errors');
+        $retry = FormRetry::take(session(), 'patient/create', $this->retryToken($response), false);
+        $this->assertSame('UI.validationReviewHighlightedFields', $retry['message']);
+        $errors = $retry['errors'];
         $this->assertIsArray($errors);
         $this->assertArrayHasKey('first_name', $errors);
         $this->assertArrayHasKey('last_name', $errors);
@@ -107,6 +181,93 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         // Must insert ZERO patient rows
         $afterCount = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
         $this->assertSame($beforeCount, $afterCount, 'Zero patient rows must be inserted on validation failure');
+    }
+
+    public function testNativeAndQuickRegistrationRetriesStayInTheirOwnTabs(): void
+    {
+        [$user, $clinic] = $this->createTenantFixture();
+        $this->withLoggedInSession($user, [
+            'active_clinic_id' => $clinic, 'active_clinic_membership_id' => $this->createdMemberships[0],
+        ]);
+        $fields = [
+            'rendered_context' => StudioContext::marker(), 'last_name' => 'Synthetic',
+            'date_of_birth' => '1993-06-20', 'gender' => 'female', 'review_phone' => '1',
+        ];
+        $first = $fields + [
+            'first_name' => 'FirstTab', 'phone' => 'bad', 'post_submit_action' => 'save_and_book',
+            'return_to' => 'appointment/create?date=2027-01-05', 'alert_diabetes' => '1',
+            'alert_diabetes_details' => 'FirstDetails', 'confirm_shared_phone' => '0598000000',
+        ];
+        $second = ['date_of_birth' => '1993-02-30'] + $fields + [
+            'source_modal' => 'patient_quick_create', 'first_name' => 'SecondTab',
+            'phone' => '0598000000', 'email' => 'invalid-email', 'insurance_number' => 'SecondPolicy',
+            'return_to' => 'dashboard', 'post_submit_action' => 'save_only',
+        ];
+        $one = $this->retryToken($this->postWithCsrf('/patient/store', $first));
+        $this->withSession();
+        $two = $this->retryToken($this->postWithCsrf('/patients/store', $second, ['Referer' => base_url('finance')]));
+        $this->assertNotSame($one, $two);
+
+        // Keep the entire session, including tempdata, across each simulated tab.
+        session()->set([
+            'error' => 'OtherFailure', 'errors' => ['phone' => 'OtherPhoneError'],
+            '_ci_old_input' => ['post' => ['first_name' => 'OtherDraft']],
+        ]);
+        $open = function (string $query = ''): string {
+            $page = $this->withSession()->withHeaders([])->get('/patient/create' . $query);
+            $page->assertOK();
+            $body = html_entity_decode((string) $page->getBody(), ENT_QUOTES | ENT_HTML5);
+            foreach (['OtherFailure', 'OtherPhoneError', 'OtherDraft'] as $other) {
+                $this->assertStringNotContainsString($other, $body);
+            }
+            return $body;
+        };
+        $clean = $open();
+        $this->assertStringNotContainsString('FirstTab', $clean);
+        $this->assertStringNotContainsString('SecondTab', $clean);
+        $this->assertStringNotContainsString('id="form-error-title"', $clean);
+
+        $quick = $open('?retry=' . $two . '&return_to=patients');
+        foreach (['SecondTab', 'SecondPolicy', '1993-02-30', 'invalid-email', 'id="email-error"', 'name="return_to" value="dashboard"'] as $value) {
+            $this->assertStringContainsString($value, $quick);
+        }
+        $this->assertStringNotContainsString('FirstTab', $quick);
+        $this->assertStringNotContainsString('id="phone-error"', $quick);
+
+        $native = $open('?retry=' . $one . '&return_to=dashboard&first_name=Override');
+        foreach (['FirstTab', 'FirstDetails', '1993-06-20', 'id="phone-error"', 'name="return_to" value="appointment/create?date=2027-01-05"',
+            'class="button primary" type="submit" name="post_submit_action" value="save_and_book"'] as $value) {
+            $this->assertStringContainsString($value, $native);
+        }
+        $this->assertStringContainsString('href="' . base_url($first['return_to']) . '" data-form-cancel', $native);
+        foreach (['SecondTab', 'SecondPolicy', '0598000000', 'id="email-error"'] as $other) {
+            $this->assertStringNotContainsString($other, $native);
+        }
+        $this->assertSame(0, $this->db->table('patients')->where('clinic_id', $clinic)->countAllResults());
+        $this->assertRegistrationRetryUnavailable($one);
+        $this->assertRegistrationRetryUnavailable($two);
+    }
+
+    public function testRegistrationRetryCannotBeOpenedInAnotherClinic(): void
+    {
+        [$user, $first, $role] = $this->createTenantFixture();
+        $second = $this->createClinic('active');
+        $membership = $this->createMembership($user['id'], $second, $role);
+        $this->createSubscription($second, $this->createPlan(), 'active');
+        $this->withLoggedInSession($user, [
+            'active_clinic_id' => $first, 'active_clinic_membership_id' => $this->createdMemberships[0],
+        ]);
+        $token = $this->retryToken($this->postWithCsrf('/patient/store', [
+            'rendered_context' => StudioContext::marker(), 'first_name' => 'OriginalClinic',
+            'return_to' => 'https://invalid.example', 'source_modal' => 'patient_quick_create',
+        ]));
+        $original = $_SESSION;
+        session()->set(['active_clinic_id' => $second, 'active_clinic_membership_id' => $membership]);
+        $this->assertRegistrationRetryUnavailable($token);
+        $_SESSION = $original;
+        $retry = FormRetry::take(session(), 'patient/create', $token, false);
+        $this->assertSame('OriginalClinic', $retry['draft']['first_name']);
+        $this->assertNull($retry['returnTo']);
     }
 
     public function testValidSaveOnlyCreatesExactlyOnePatientAndRedirects(): void
@@ -120,6 +281,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $beforeCount = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
         $suffix = bin2hex(random_bytes(3));
         $validPayload = [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => 'Synthetic' . $suffix,
             'last_name' => 'SaveOnly' . $suffix,
             'email' => 'saveonly-' . $suffix . '@example.test',
@@ -165,6 +327,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $beforeCount = $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
         $suffix = bin2hex(random_bytes(3));
         $validPayload = [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => 'Synthetic' . $suffix,
             'last_name' => 'SaveBook' . $suffix,
             'email' => 'savebook-' . $suffix . '@example.test',
@@ -204,17 +367,20 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         // A rejected second step must preserve the original registration and its booking draft.
         $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
         $draft = [
+            'rendered_context' => StudioContext::marker(),
             'patient_id' => (string) $created['id'], 'appointment_date' => date('Y-m-d', strtotime('+1 day')),
             'appointment_time' => '10:00', 'duration' => '30', 'appointment_type' => 'consultation',
             'provider_user_id' => (string) $user['id'], 'room_id' => '',
             'source_modal' => 'appointment_quick_create', 'return_to' => 'appointment',
         ];
         $rejected = $this->postWithCsrf('/appointment/store', $draft);
-        $rejected->assertStatus(302);
-        $rejected->assertSessionHas('error', lang('UI.validationReviewHighlightedFields'));
-        $this->assertSame(['room_id'], array_keys(session('errors')));
-        foreach ($draft as $field => $value) {
-            $this->assertSame($value, old($field, null, false), $field);
+        $token = $this->retryToken($rejected, 'appointment/create');
+        $booking = FormRetry::take(session(), 'appointment/create', $token, false);
+        $this->assertSame('UI.validationReviewHighlightedFields', $booking['message']);
+        $this->assertSame(['room_id'], array_keys($booking['errors']));
+        $this->assertSame('appointment', $booking['context']['return_to']);
+        foreach (['patient_id', 'appointment_date', 'appointment_time', 'duration', 'appointment_type', 'provider_user_id', 'room_id'] as $field) {
+            $this->assertSame($draft[$field], $booking['draft'][$field], $field);
         }
         $this->assertSame(0, $this->db->table('appointments')->where('clinic_id', $clinicId)
             ->where('patient_id', $created['id'])->countAllResults());
@@ -229,6 +395,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $submit = function (string $name, string $confirmation = '', string $action = 'save_only') use ($user, $clinicId, $phone) {
             $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId, 'logged_in' => true]);
             return $this->postWithCsrf('/patient/store', [
+                'rendered_context' => StudioContext::marker(),
                 'first_name' => $name, 'last_name' => 'Family', 'phone' => $phone,
                 'date_of_birth' => '1990-05-15', 'gender' => 'female',
                 'review_phone' => '1', 'confirm_shared_phone' => $confirmation,
@@ -240,10 +407,18 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $submit('Hana')->assertSessionHas('success');
         $foreign = $this->createClinic('active');
         $this->assertFalse((new \App\Models\PatientModel())->activePhoneInClinic($foreign, $phone));
-        $submit('ليان')->assertSessionHas('errors');
-        $this->assertSame(['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')], session('errors'));
-        $this->assertSame('ليان', old('first_name'));
-        $submit('ليان', '0590000000')->assertSessionHas('errors');
+        foreach (['', '0590000000'] as $confirmation) {
+            $token = $this->retryToken($submit('ليان', $confirmation));
+            $retry = FormRetry::take(session(), 'patient/create', $token);
+            $this->assertSame(['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')], $retry['errors']);
+            $this->assertSame('ليان', $retry['draft']['first_name']);
+            $this->assertArrayNotHasKey('confirm_shared_phone', $retry['draft']);
+            $page = $this->withSession()->withHeaders([])->get('/patient/create?retry=' . $retry['languageRetry']);
+            $page->assertOK();
+            $html = html_entity_decode((string) $page->getBody(), ENT_QUOTES | ENT_HTML5);
+            $this->assertStringContainsString('href="#confirm_shared_phone"', $html);
+            $this->assertStringContainsString('name="confirm_shared_phone" value="' . $phone . '">', $html);
+        }
         $this->assertSame(1, $count());
         $saved = $submit('ليان', $phone, 'save_and_book');
         $saved->assertSessionHas('success');
@@ -294,9 +469,14 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             }
         }
 
+        $pending = $this->retryToken($submit('Third'));
         $this->db->table('role_permissions')->where('role_id', $role)
             ->where('permission_id', $this->permissionId('patients', 'view'))->delete();
         $this->assertSame(1, $this->db->affectedRows());
+        $page = $this->withSession()->withHeaders([])->get('/patient/create?retry=' . $pending);
+        $page->assertOK();
+        $this->assertStringNotContainsString('name="confirm_shared_phone"', (string) $page->getBody());
+        $this->assertStringNotContainsString('href="#confirm_shared_phone"', (string) $page->getBody());
         $submit('Third')->assertSessionHas('success');
         $this->assertSame(3, $count());
     }
@@ -336,7 +516,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
         $submit = function (array $row) use ($user, $clinicId): array {
             $this->withLoggedInSession($user, ['active_clinic_id' => $clinicId]);
-            $response = $this->postWithCsrf('/patient/store', $row + ['review_phone' => '1'], [
+            $response = $this->postWithCsrf('/patient/store', $row + ['review_phone' => '1', 'rendered_context' => StudioContext::marker()], [
                 'X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json',
             ]);
             $response->assertStatus(200);
@@ -408,6 +588,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             $this->assertSame(1, $this->db->affectedRows());
         }
         $response = $this->postWithCsrf('/patient/store', [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => 'Synthetic', 'last_name' => 'Reception',
             'phone' => '0598' . random_int(100000, 999999),
             'date_of_birth' => '1988-10-20', 'gender' => 'female',
@@ -436,9 +617,10 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $tokenHash = (string) $security->getHash();
         $cookieName = (string) $securityConfig->cookieName;
 
-        // AJAX POST to /patient/store with missing required fields
+        // Existing AJAX clients can supply the current header alone.
         $response = $this
             ->withHeaders([
+                'X-Studio-Context' => StudioContext::marker(),
                 'X-Requested-With' => 'XMLHttpRequest',
                 'Accept' => 'application/json',
                 'Cookie' => $cookieName . '=' . $tokenHash,
@@ -488,6 +670,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
         $triggerName = 'trg_test_fail_audit_insert_' . bin2hex(random_bytes(3));
         $suffix = bin2hex(random_bytes(3));
         $payload = [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => 'AuditFail' . $suffix,
             'last_name' => 'Rollback' . $suffix,
             'email' => 'auditfail-' . $suffix . '@example.test',
@@ -508,7 +691,9 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             $redirectUrl = (string) $response->getRedirectUrl();
             $this->assertStringNotContainsString('appointment/create', $redirectUrl);
             $this->assertNull(session('success'));
-            $this->assertSame(lang('UI.patientSaveFailed'), session('error'));
+            $retry = FormRetry::take(session(), 'patient/create', $this->retryToken($response), false);
+            $this->assertSame('UI.patientSaveFailed', $retry['message']);
+            $this->assertSame($payload['first_name'], $retry['draft']['first_name']);
 
             // 2. AJAX quick-intake submission: must return 500 JSON failure without patient_id
             $security = service('security');
@@ -572,6 +757,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
 
         $suffix = bin2hex(random_bytes(3));
         $payload = [
+            'rendered_context' => StudioContext::marker(),
             'first_name' => 'FalseCommit' . $suffix,
             'last_name' => 'Routed' . $suffix,
             'email' => 'falsecommit-' . $suffix . '@example.test',
@@ -590,7 +776,9 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             $redirectRes->assertRedirect();
             $this->assertStringNotContainsString('appointment/create', (string) $redirectRes->getRedirectUrl());
             $this->assertNull(session('success'));
-            $this->assertSame(lang('Studio.createUnconfirmed'), session('error'));
+            $retry = FormRetry::take(session(), 'patient/create', $this->retryToken($redirectRes), false);
+            $this->assertSame('Studio.createUnconfirmed', $retry['message']);
+            $this->assertArrayNotHasKey('draft', $retry);
             $this->assertSame([], (session('_ci_old_input')['post'] ?? []));
             $this->assertSame(1, $faultyDb1->commitAttempts);
             $this->assertSame(1, $faultyDb1->rollbackAttempts);

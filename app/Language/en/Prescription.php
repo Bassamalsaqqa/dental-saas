@@ -21,7 +21,7 @@ return [
     'view_details' => 'View Details',
 
     'patient_required' => 'Patient *',
-    'search_patients_placeholder' => 'Search patients by name, phone, or ID...',
+    'search_patients_placeholder' => 'Name, phone or ID',
     'select_patient' => 'Select a patient',
     'medicines' => 'Medicines',
     'add_medicine' => 'Add Medicine',

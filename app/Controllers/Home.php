@@ -5,6 +5,7 @@ namespace App\Controllers;
 use CodeIgniter\Exceptions\PageNotFoundException;
 use App\Models\ClinicSubscriptionModel;
 use App\Services\PermissionService;
+use App\Services\PlanGuard;
 
 class Home extends BaseController
 {
@@ -53,12 +54,19 @@ class Home extends BaseController
                 ['module' => 'inventory', 'action' => 'view', 'route' => '/inventory'],
                 ['module' => 'users', 'action' => 'view', 'route' => '/users'],
                 ['module' => 'settings', 'action' => 'view', 'route' => '/settings'],
+                ['module' => 'activity_log', 'action' => 'view', 'route' => '/activity-log'],
             ];
 
             foreach ($fallbacks as $fallback) {
                 if ($permissionService->hasPermission($userId, $fallback['module'], $fallback['action'])) {
                     return redirect()->to($fallback['route']);
                 }
+            }
+
+            // Finance::reports requires both the report permission and the clinic plan.
+            if ($permissionService->hasPermission($userId, 'finance', 'reports')
+                && (new PlanGuard())->canAccessFinanceReports((int) $clinicId)) {
+                return redirect()->to('/finance/reports');
             }
 
             throw PageNotFoundException::forPageNotFound("Access Denied: Dashboard permission required.");

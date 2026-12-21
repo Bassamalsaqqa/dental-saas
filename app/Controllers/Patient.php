@@ -2,6 +2,12 @@
 
 namespace App\Controllers;
 
+use App\Libraries\FormRetry;
+use App\Libraries\PatientAttachmentCatalog;
+use App\Libraries\PatientProfileReview;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
+use App\Libraries\StudioContext;
 use App\Models\PatientModel;
 use App\Models\PatientWhatsAppModel;
 use App\Models\WhatsAppOptoutModel;
@@ -19,7 +25,10 @@ use App\Libraries\PatientHistoryReturn;
 use App\Libraries\TreatmentCatalog;
 use App\Services\ActivityLogger;
 use App\Services\MoneyTrailService;
+use App\Services\ParentRemovalReview;
+use App\Services\PatientWhatsAppContact;
 use App\Services\PlanGuard;
+use App\Services\SettingsService;
 
 class Patient extends BaseController
 {
@@ -58,68 +67,6 @@ class Patient extends BaseController
         $this->whatsAppOptoutModel = new WhatsAppOptoutModel();
     }
 
-    private function getAttachmentCategoryOptions(): array
-    {
-        return [
-            'Dental Imaging' => [
-                'CBCT (3D) Imaging',
-                'Panoramic X-Ray (OPG)',
-                'Cephalometric X-Ray',
-                'Periapical X-Ray',
-                'Bitewing X-Ray',
-                'Occlusal X-Ray',
-                'TMJ CT',
-                'TMJ X-Ray',
-                'Sinus CT',
-            ],
-            'Clinical Records' => [
-                'Intraoral Photos',
-                'Extraoral Photos',
-                'Intraoral Scan',
-                'STL Model File',
-            ],
-            'Lab and Reports' => [
-                'Lab Prescription',
-                'Lab Case Sheet',
-                'Pathology / Biopsy Report',
-                'Blood Test / Lab Work',
-                'Referral Letter',
-            ],
-            'Other' => [
-                'Insurance Document',
-                'Consent or External Record',
-                'Other Dental Record',
-            ],
-        ];
-    }
-
-    private function getAttachmentCategoryCodeMap(): array
-    {
-        return [
-            'CBCT (3D) Imaging' => 'CBCT3D',
-            'Panoramic X-Ray (OPG)' => 'PANORAMIC',
-            'Cephalometric X-Ray' => 'CEPH',
-            'Periapical X-Ray' => 'PERIAPICAL',
-            'Bitewing X-Ray' => 'BITEWING',
-            'Occlusal X-Ray' => 'OCCLUSAL',
-            'TMJ CT' => 'TMJ_CT',
-            'TMJ X-Ray' => 'TMJ_XRAY',
-            'Sinus CT' => 'SINUS_CT',
-            'Intraoral Photos' => 'INTRAORAL_PHOTO',
-            'Extraoral Photos' => 'EXTRAORAL_PHOTO',
-            'Intraoral Scan' => 'INTRAORAL_SCAN',
-            'STL Model File' => 'STL',
-            'Lab Prescription' => 'LAB_RX',
-            'Lab Case Sheet' => 'LAB_CASE',
-            'Pathology / Biopsy Report' => 'PATHOLOGY',
-            'Blood Test / Lab Work' => 'LAB_WORK',
-            'Referral Letter' => 'REFERRAL',
-            'Insurance Document' => 'INSURANCE',
-            'Consent or External Record' => 'CONSENT',
-            'Other Dental Record' => 'DENTAL_RECORD',
-        ];
-    }
-
     private function getPatientCommandLiquidityAccountOptions(): array
     {
         $options = [
@@ -136,24 +83,6 @@ class Patient extends BaseController
         }
 
         return $options;
-    }
-
-    private function getImagingCategories(): array
-    {
-        return [
-            'CBCT (3D) Imaging',
-            'Panoramic X-Ray (OPG)',
-            'Cephalometric X-Ray',
-            'Periapical X-Ray',
-            'Bitewing X-Ray',
-            'Occlusal X-Ray',
-            'TMJ CT',
-            'TMJ X-Ray',
-            'Sinus CT',
-            'Intraoral Photos',
-            'Extraoral Photos',
-            'Intraoral Scan',
-        ];
     }
 
     private function buildPatientOdontogramSnapshots(int $clinicId, int $patientId, ?int $limit = 6): array
@@ -204,17 +133,16 @@ class Patient extends BaseController
         return $rows;
     }
 
-    private function getLatestPatientImagingAttachment(int $clinicId, int $patientId): ?array
+    private function imagePreviewUrl(?array $file): ?string
     {
-        return $this->attachmentModel
-            ->select('id, created_at, mime_type, original_name, category')
-            ->where('file_attachments.clinic_id', $clinicId)
-            ->where('file_attachments.entity_type', 'patient')
-            ->where('file_attachments.entity_id', $patientId)
-            ->where('file_attachments.purpose', 'attachment')
-            ->whereIn('file_attachments.category', $this->getImagingCategories())
-            ->orderBy('file_attachments.created_at', 'DESC')
-            ->first();
+        if (empty($file['id']) || !PatientAttachmentCatalog::canPreview($file)) {
+            return null;
+        }
+        $id = (int) $file['id'];
+        if (config('MediaDerivatives')->enabled && strtolower(trim($file['mime_type'])) !== 'image/gif') {
+            return base_url('file/preview/'.$id.'/preview');
+        }
+        return base_url('file/inline/'.$id);
     }
 
     private function buildPatientOdontogramSnapshotSourceUrl(int $patientId, array $snapshot): ?string
@@ -238,8 +166,7 @@ class Patient extends BaseController
         $patientCode = preg_replace('/[^A-Z0-9]+/', '', $patientCode) ?: ('PATIENT' . (int) $patient['id']);
 
         $datePart = date('Ymd');
-        $categoryCodeMap = $this->getAttachmentCategoryCodeMap();
-        $categoryCode = $categoryCodeMap[$category ?? ''] ?? 'GENERAL';
+        $categoryCode = PatientAttachmentCatalog::archiveCode($category ?? '');
 
         $todayStart = date('Y-m-d 00:00:00');
         $todayEnd = date('Y-m-d 23:59:59');
@@ -271,15 +198,14 @@ class Patient extends BaseController
             return $this->getData();
         }
 
-        $data = [
-            'title' => 'Patient Management',
-            'pageTitle' => 'Patients',
-            'patients' => [],
-            'pager' => null,
-            'loadSelect2' => true,
-        ];
-
-        return $this->view('patient/index', $data); 
+        $ref = $this->request->getGet('list_ref');
+        $selection = PatientHistoryReturn::restoreDirectory(session(), $ref);
+        return $this->view('patient/index', [
+            'title' => lang('UI.patientPatientRegistry'),
+            'directory_selection' => $selection,
+            'directory_focus' => $selection ? filter_var($this->request->getGet('row'), FILTER_VALIDATE_INT) : null,
+            'directory_expired' => $ref !== null && !$selection,
+        ]);
     }
 
     /**
@@ -357,6 +283,7 @@ class Patient extends BaseController
                 $page->groupStart()
                     ->like('first_name', $searchValue)
                     ->orLike('last_name', $searchValue)
+                    ->orLike('CONCAT(first_name, " ", last_name)', $searchValue)
                     ->orLike('email', $searchValue)
                     ->orLike('phone', $searchValue)
                     ->orLike('patient_id', $searchValue)
@@ -377,7 +304,11 @@ class Patient extends BaseController
                 ]);
             }
 
-            $patients = $page->select('id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at')
+            // Use the same snapshot for visible identity and review, including same-second edits.
+            $canDelete = $this->isLoggedIn() && has_permission('patients', 'delete');
+            $fields = $canDelete ? 'patients.*'
+                : 'id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at';
+            $patients = $page->select($fields)
                 ->orderBy('created_at', $orderDir)->orderBy('id', $orderDir)
                 ->limit($length, $start)
                 ->get()
@@ -388,6 +319,8 @@ class Patient extends BaseController
             $examinationCounts = $this->examinationModel->countByPatientIdsForClinic(
                 (int) $clinicId, array_column($patients, 'id')
             );
+            $revisions = $canDelete
+                ? (new ParentRemovalReview($this->patientModel->db))->patientDirectory($patients) : [];
             // Format data without per-patient queries or retained builder predicates.
             $data = [];
             foreach ($patients as $patient) {
@@ -397,7 +330,7 @@ class Patient extends BaseController
                 $createdAt = $patient['created_at'] ?? '';
                 $dateOfBirth = $patient['date_of_birth'] ?? '';
                 
-                $data[] = [
+                $row = [
                     'id' => intval($patient['id'] ?? 0),
                     'patient_id' => $patient['patient_id'] ?? '',
                     'name' => trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')),
@@ -409,6 +342,10 @@ class Patient extends BaseController
                     'date_of_birth' => $dateOfBirth && $dateOfBirth !== '0000-00-00' ? formatDate($dateOfBirth) : '',
                     'created_at' => $createdAt ? formatDateTime($createdAt) : ''
                 ];
+                if (isset($revisions[$row['id']])) {
+                    $row['removal_revision'] = $revisions[$row['id']];
+                }
+                $data[] = $row;
             }
             
             $response = [
@@ -423,6 +360,10 @@ class Patient extends BaseController
                 'filtered' => $filteredRecords,
             ]);
 
+            if (strtoupper($request->getMethod()) === 'POST' && $request->getHeaderLine('X-Directory-Return') === '1') {
+                $ref = PatientHistoryReturn::rememberDirectory(session(), $searchValue, $start, $length, $orderDir);
+                if ($ref) $this->response->setHeader('X-Directory-Return', $ref);
+            }
             return $this->response->setJSON($response);
 
         } catch (\Throwable $e) {
@@ -442,30 +383,78 @@ class Patient extends BaseController
         }
     }
 
+    private const REGISTRATION_RETURNS = [
+        'dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations',
+    ];
+
+    private function registrationReturnTo(mixed $target): ?string
+    {
+        return is_string($target) ? $this->sanitizeInternalReturnTo($target, self::REGISTRATION_RETURNS) : null;
+    }
+
     public function create()
     {
-        $returnTo = $this->sanitizeInternalReturnTo(
-            $this->request->getGet('return_to'),
-            ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations']
-        );
-
-        $validation = session('validation');
-        if (!$validation instanceof \CodeIgniter\Validation\Validation) {
-            $validation = \Config\Services::validation();
+        $retry = FormRetry::take(session(), 'patient/create', $this->request->getGet('retry'));
+        $returnTo = $retry === null
+            ? $this->registrationReturnTo($this->request->getGet('return_to'))
+            : ($retry['returnTo'] ?? null);
+        $message = $retry['message'] ?? null;
+        $errors = $retry['errors'] ?? [];
+        if (isset($errors['confirm_shared_phone'])) {
+            // A warning about an existing file requires current access, even on a language switch.
+            $errors = $this->hasPermission('patients', 'view')
+                ? ['confirm_shared_phone' => lang('Studio.phoneAlreadyUsed')] : [];
+        } elseif ($message === 'UI.patientEmailInClinic') {
+            $errors = ['email' => lang($message)];
+        } elseif ($message === 'UI.validationReviewHighlightedFields' && $retry['locale'] !== $this->request->getLocale()) {
+            $input = $retry['draft'];
+            $input['email'] = trim($input['email'] ?? '');
+            $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+            $errors = $this->validator->getErrors();
         }
 
-        $data = [
+        return $this->view('patient/create', [
             'title' => 'Add New Patient',
-            'validation' => $validation,
+            'intakeDraft' => $retry['draft'] ?? [],
+            'intakeErrors' => $errors,
+            'intakeError' => $message ? lang($message) : null,
+            'intakeUnconfirmed' => $message === 'Studio.createUnconfirmed',
+            'languageRetry' => $retry['languageRetry'] ?? null,
+            'languageRetryPath' => 'patient/create',
             'return_to' => $returnTo,
             'loadSelect2' => true,
-        ];
+        ]);
+    }
 
-        return $this->view('patient/create', $data);
+    /** Native quick-create hosts do not own a Studio retry route. Recover on the full form. */
+    private function retryRegistration(?string $message, array $errors = [])
+    {
+        $data = compact('message', 'errors');
+        // Never offer a stale submission or an unconfirmed insert for resubmission.
+        if (!in_array($message, ['Studio.patientIntakeDenied', 'Studio.createUnconfirmed'], true)) {
+            $data['draft'] = FormRetry::fields($this->request, [
+                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                'insurance_provider', 'insurance_number', 'post_submit_action',
+            ]);
+            $data['returnTo'] = $this->registrationReturnTo($this->request->getPost('return_to'));
+            $data['locale'] = $this->request->getLocale();
+        }
+        $token = FormRetry::issue(session(), 'patient/create', $data);
+        return redirect()->to(base_url('patient/create?retry=' . $token));
     }
 
     public function store()
     {
+        if (!StudioContext::matchesSubmission($this->request)) {
+            $message = lang('Studio.patientIntakeDenied');
+            if ($this->request->isAJAX()) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'success' => false, 'code' => 'tenant_context_changed', 'message' => $message,
+                ]);
+            }
+            return $this->retryRegistration('Studio.patientIntakeDenied');
+        }
+
         $clinicId = session()->get('active_clinic_id');
 
         if ($this->request->isAJAX()) {
@@ -511,10 +500,7 @@ class Patient extends BaseController
                         'errors' => $this->validator->getErrors()
                     ]);
                 }
-                return redirect()->back()
-                    ->withInput()
-                    ->with('errors', $this->validator->getErrors())
-                    ->with('error', lang('UI.validationReviewHighlightedFields'));
+                return $this->retryRegistration('UI.validationReviewHighlightedFields', $this->validator->getErrors());
             }
 
             $email = trim((string) $this->request->getPost('email'));
@@ -541,8 +527,7 @@ class Patient extends BaseController
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON(['success' => false, 'message' => 'Validation failed', 'errors' => $errors]);
                 }
-                $back = redirect()->back()->withInput()->with('errors', $errors);
-                return isset($errors['email']) ? $back->with('error', $errors['email']) : $back;
+                return $this->retryRegistration(isset($errors['email']) ? 'UI.patientEmailInClinic' : null, $errors);
             }
 
             $currentUser = $this->getCurrentUser();
@@ -665,17 +650,15 @@ class Patient extends BaseController
                     ]);
                 }
 
-                $returnTo = $this->sanitizeInternalReturnTo(
-                    $this->request->getPost('return_to'),
-                    ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations']
-                );
+                $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
 
                 $postSubmitAction = (string) $this->request->getPost('post_submit_action');
                 if ($postSubmitAction === 'save_and_book') {
                     if ($this->hasPermission('appointments', 'create')) {
                         return $this->redirectAfterWorkflow(
-                            'appointment/create?patient_id=' . (int) $patientId . '&return_to=patient/' . (int) $patientId,
-                            ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'],
+                            'appointment/create?patient_id=' . (int) $patientId . '&return_to='
+                                . ($this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'dashboard'),
+                            self::REGISTRATION_RETURNS,
                             null,
                             false
                         )
@@ -688,11 +671,7 @@ class Patient extends BaseController
                         ->with('success', lang('Studio.noticePatientAddedNoBooking'));
                 }
 
-                if ($returnTo) {
-                    return $this->redirectAfterWorkflow($returnTo, ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
-                        ->with('success', lang('Studio.noticePatientAdded'));
-                }
-                return $this->redirectAfterWorkflow('patient', ['dashboard', 'patient', 'patients', 'appointment', 'appointments', 'examination', 'examinations'])
+                return $this->redirectAfterWorkflow($returnTo ?? 'patient', [], null, false)
                     ->with('success', lang('Studio.noticePatientAdded'));
             } else {
                 if (!$db->transRollback() || (int) $db->transDepth !== 0) {
@@ -715,11 +694,7 @@ class Patient extends BaseController
                         'db_errors' => $safeErrors
                     ]);
                 }
-                $redirect = redirect()->back()->withInput();
-                if ($safeErrors !== []) {
-                    $redirect = $redirect->with('errors', $safeErrors);
-                }
-                return $redirect->with('error', lang('UI.patientSaveFailed'));
+                return $this->retryRegistration('UI.patientSaveFailed', $safeErrors);
             }
         } catch (\Throwable $e) {
             if ($db !== null && $transStarted) {
@@ -758,19 +733,7 @@ class Patient extends BaseController
                     'csrf_token' => csrf_hash(),
                 ]);
             }
-            if ($outcomeUncertain) {
-                $canViewPatients = false;
-                try {
-                    $canViewPatients = $this->hasPermission('patients', 'view');
-                } catch (\Throwable) {
-                    $canViewPatients = false;
-                }
-                if ($canViewPatients) {
-                    return redirect()->to(base_url('patient'))->with('error', $errorMessage);
-                }
-                return redirect()->back()->with('error', $errorMessage);
-            }
-            return redirect()->back()->withInput()->with('error', $errorMessage);
+            return $this->retryRegistration($outcomeUncertain ? 'Studio.createUnconfirmed' : 'UI.patientSaveFailed');
         }
     }
 
@@ -809,40 +772,37 @@ class Patient extends BaseController
 
         if ($attachmentsEnabled) {
             $attachments = $this->attachmentModel
-                ->select('id, created_at, mime_type, original_name, file_size, category, notes')
+                ->select(implode(', ', \App\Libraries\PatientAttachmentReview::FIELDS))
+                ->where('clinic_id', $clinicId)
                 ->where('entity_type', 'patient')
                 ->where('entity_id', $id)
                 ->where('purpose', 'attachment')
                 ->orderBy('created_at', 'DESC')
                 ->findAll();
+            $attachments = array_map(\App\Libraries\PatientAttachmentReview::forWorkspace(...), $attachments);
 
             $storageUsageBytes = $this->attachmentModel->getTotalSizeByClinic($clinicId);
         }
 
-        $latestImagingAttachment = null;
-        $latestImagingPreviewSrc = null;
-        if ($attachmentsEnabled) {
-            $latestImagingAttachment = $this->getLatestPatientImagingAttachment((int) $clinicId, (int) $id);
-        }
-
-        // Preview bytes are served only by the canonical tenant/permission-checked file endpoint.
-        $previewMime = strtolower(trim((string) ($latestImagingAttachment['mime_type'] ?? '')));
-        if ($latestImagingAttachment && !empty($latestImagingAttachment['id'])
-            && in_array($previewMime, ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'], true)) {
-            $latestImagingPreviewSrc = base_url('file/inline/' . (int) $latestImagingAttachment['id']);
-            if (config('MediaDerivatives')->enabled && in_array($previewMime, ['image/jpeg','image/jpg','image/png','image/webp'], true)) {
-                $latestImagingPreviewSrc = base_url('file/preview/' . (int)$latestImagingAttachment['id'] . '/preview');
+        // Resolve exact links against this clinic and patient's existing list. A stale selection
+        // must never fall through to another image, even if it has the same category.
+        $latestImagingAttachment = PatientAttachmentCatalog::latestImage($attachments);
+        $requestedAttachment = $attachmentsEnabled && $this->request->getGet('tab') === 'attachments'
+            ? $this->request->getGet('attachment_id') : null;
+        $selectedAttachment = null;
+        if (is_string($requestedAttachment) && ctype_digit($requestedAttachment)) {
+            foreach ($attachments as $file) {
+                if ((string) $file['id'] === $requestedAttachment) {
+                    $selectedAttachment = $file;
+                    break;
+                }
             }
         }
 
         $odontogramSnapshots = $this->buildPatientOdontogramSnapshots($clinicId, (int) $id, 6);
 
         if ($contractsEnabled) {
-            $contracts = $this->contractModel
-                ->select('id, created_at, status, examination_id, currency, total_cost, notes')
-                ->where('patient_id', $id)
-                ->orderBy('created_at', 'DESC')
-                ->findAll();
+            $contracts = $this->contractModel->patientHistory((int) $clinicId, (int) $id);
         }
 
         // Bounded candidate batches preserve explicit continuation, including sparse searches.
@@ -899,6 +859,9 @@ class Patient extends BaseController
         $historyDb = \Config\Database::connect();
         $canViewFinance = has_permission('finance', 'view');
         $canCreateFinance = has_permission('finance', 'create');
+        $financeRetry = $canCreateFinance
+            ? FormRetry::take(session(), 'patient/' . (int) $id . '/finance', $this->request->getGet('retry'))
+            : null;
         $canCreateTreatment = has_permission('treatments', 'create');
         $canChooseDoctor = $canCreateTreatment || has_permission('examinations', 'create');
         $booking = has_permission('appointments', 'create')
@@ -933,7 +896,7 @@ class Patient extends BaseController
                     (int) $clinicId, (int) $id, $historyLimit,
                     $historyQuery['tab'] === $section ? $historyQuery['before'] : null,
                     $contractsEnabled, $attachmentsEnabled,
-                    $this->getAttachmentCategoryOptions()['Dental Imaging'] ?? [], $type
+                    PatientAttachmentCatalog::options()['Dental Imaging'] ?? [], $type
                 );
             }
             $historyRows = $historyService->workspaceRows((int) $clinicId, (int) $id, $historyPages);
@@ -975,6 +938,15 @@ class Patient extends BaseController
             static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
         );
 
+        $patientAccount = null;
+        if ($canViewFinance) {
+            $positions = (new \App\Services\FinanceObligationReadService($historyDb))
+                ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
+            $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
+                $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday
+            );
+        }
+
         $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
         $chartInvalid = !\App\Services\ChartEvidence::valid($odontogram);
         if ($chartInvalid) {
@@ -985,11 +957,14 @@ class Patient extends BaseController
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
             'patient' => $patient,
+            'removal_revision' => has_permission('patients', 'delete')
+                ? (new ParentRemovalReview($this->patientModel->db))->details('patients', $patient) : null,
             'workspace_history' => ['limit' => $historyLimit, 'query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
             'examinations' => $examinations,
             'appointments' => $appointments,
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
+            'patient_account' => $patientAccount,
             'ledger_page' => $ledgerPage,
             'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,
             'ledger_dir' => $ledgerDirection,
@@ -1001,22 +976,29 @@ class Patient extends BaseController
             'prescriptions' => $this->prescriptionModel->getPrescriptionsByPatient($id),
             'attachments_enabled' => $attachmentsEnabled,
             'attachments' => $attachments,
+            'attachment_result' => $attachmentsEnabled && $historyQuery['tab'] === 'attachments'
+                ? $this->takeAttachmentResult((int) $id) : null,
             'attachments_storage_usage_bytes' => $storageUsageBytes,
             'attachments_storage_limit_gb' => $storageLimitGb,
             'attachments_max_file_mb' => $maxAttachmentMb,
-            'attachment_category_options' => $this->getAttachmentCategoryOptions(),
+            'attachment_category_options' => PatientAttachmentCatalog::options(),
             'booking_context' => $booking,
             'treatingDoctors' => $canChooseDoctor ? $doctors : [],
             'patient_command_treatment_types' => $canCreateTreatment ? TreatmentCatalog::forSelection() : [],
             'patient_command_base_currency' => settings()->get('currency', 'ILS'),
             'patient_command_currency_options' => ['ILS', 'USD', 'JOD', 'EUR', 'GBP'],
             'patient_treatment_draft' => $drawerDraft,
+            'financeRetry' => $financeRetry,
+            'languageRetry' => $financeRetry['languageRetry'] ?? null,
             'patient_command_inventory_items' => \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []),
             'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId, $doctors) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
             'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],
             'latest_imaging_attachment' => $latestImagingAttachment,
-            'latest_imaging_preview_src' => $latestImagingPreviewSrc,
+            'latest_imaging_preview_src' => $this->imagePreviewUrl($latestImagingAttachment),
+            'attachment_requested' => $requestedAttachment !== null,
+            'selected_attachment' => $selectedAttachment,
+            'selected_attachment_preview_src' => $this->imagePreviewUrl($selectedAttachment),
             'contracts_enabled' => $contractsEnabled,
             'contracts' => $contracts,
             'odontogram_snapshots' => $odontogramSnapshots,
@@ -1146,56 +1128,36 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $waNumberRaw = trim((string) $this->request->getPost('wa_number'));
-        $waNumber = $this->normalizeWhatsAppNumber($waNumberRaw);
+        $input = $this->request->getPost('wa_number');
+        $waNumber = is_string($input) ? PatientWhatsAppContact::normalize($input) : null;
 
         if ($waNumber === null) {
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Enter a valid WhatsApp number in international format (example: +970599999999).',
+                'message' => lang('UI.patientWaInvalid'),
             ]);
         }
 
-        $ok = $this->patientWhatsAppModel->upsertForPatient($clinicId, $patientId, [
-            'wa_number' => $waNumber,
-            'resolution_status' => 'pending',
-            'verified_at' => null,
-            'last_error_code' => null,
-        ]);
-
-        if (!$ok) {
+        try {
+            $saved = (new PatientWhatsAppContact(\Config\Database::connect()))->save(
+                $clinicId, $patientId, $waNumber, $this->reviewedRecordRevision()
+            );
+        } catch (\App\Services\ClinicalRecordChanged) {
+            return $this->clinicalCommandFailure('patient/'.$patientId);
+        } catch (\App\Services\PatientWriteUnconfirmed) {
+            return $this->clinicalCommandFailure('patient/'.$patientId, 503, 'commandUnknown');
+        } catch (\Throwable) {
+            log_message('error', 'Patient WhatsApp contact update failed.');
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Failed to save WhatsApp number.',
+                'message' => lang('UI.patientWaSaveError'),
             ]);
         }
 
         return $this->response->setJSON([
             'success' => true,
-            'message' => 'WhatsApp number saved. Verification status reset to pending.',
-            'wa_number' => $waNumber,
-        ]);
-    }
-
-    private function normalizeWhatsAppNumber(string $raw): ?string
-    {
-        $raw = trim($raw);
-        if ($raw === '') {
-            return null;
-        }
-
-        $hasPlus = str_starts_with($raw, '+');
-        $digits = preg_replace('/\D+/', '', $raw);
-        if (!is_string($digits) || $digits === '') {
-            return null;
-        }
-
-        if (strlen($digits) < 8 || strlen($digits) > 15) {
-            return null;
-        }
-
-        // Keep a consistent E.164-like representation in UI/storage.
-        return ($hasPlus ? '+' : '+') . $digits;
+            'message' => lang('UI.patientWaSaved'),
+        ] + $saved);
     }
 
     public function uploadAttachment($patientId)
@@ -1222,17 +1184,18 @@ class Patient extends BaseController
         }
 
         if (empty($files)) {
-            return $this->failAttachmentUpload('No valid file uploaded.');
+            return $this->attachmentResult($patientId, lang('UI.patientUploadMissing'), 400);
         }
 
         $totalSize = 0;
         foreach ($files as $file) {
             if (!$file || !$file->isValid()) {
-                return $this->failAttachmentUpload('One or more files are invalid.');
+                $missing = !$file || $file->getError() === UPLOAD_ERR_NO_FILE;
+                return $this->attachmentResult($patientId, lang($missing ? 'UI.patientUploadMissing' : 'UI.patientUploadInvalid'), 400);
             }
             $validation = $this->validateAttachmentFile($file, $clinicId);
             if (!$validation['ok']) {
-                return $this->failAttachmentUpload($validation['message']);
+                return $this->attachmentResult($patientId, $validation['message'], 400);
             }
             $totalSize += (int) $file->getSize();
         }
@@ -1277,15 +1240,12 @@ class Patient extends BaseController
                     }
                 }
             );
-            $message = $count === 1 ? lang('UI.patientUploadSucceeded') : lang('UI.patientUploadsSucceeded', [$count]);
-
-            return $this->handleAttachmentSuccess($message);
         } catch (\App\Services\PatientWriteUnconfirmed $e) {
             $reference = bin2hex(random_bytes(12));
             log_message('error', 'PATIENT_UPLOAD_UNCONFIRMED reference={reference} attachments={attachments}', [
                 'reference' => $reference, 'attachments' => implode(',', $attachmentIds),
             ]);
-            return $this->failAttachmentUpload(lang('UI.patientUploadUnconfirmed', [$reference]), 409);
+            return $this->attachmentResult($patientId, lang('UI.patientUploadUnconfirmed', [$reference]), 409);
         } catch (\Throwable $e) {
             if ($e instanceof \CodeIgniter\Exceptions\PageNotFoundException) {
                 throw $e;
@@ -1294,8 +1254,11 @@ class Patient extends BaseController
             log_message('error', 'Patient attachment upload failed: event=PATIENT_ATTACHMENT_UPLOAD_FAILED exception={exception}', [
                 'exception' => get_class($e),
             ]);
-            return $this->failAttachmentUpload(lang('UI.patientUploadFailed'));
+            return $this->attachmentResult($patientId, lang('UI.patientUploadFailed'), 400);
         }
+
+        $message = $count === 1 ? lang('UI.patientUploadSucceeded') : lang('UI.patientUploadsSucceeded', [$count]);
+        return $this->attachmentResult($patientId, $message);
     }
 
     public function deleteAttachment($patientId, $attachmentId)
@@ -1315,25 +1278,29 @@ class Patient extends BaseController
             'entity_id' => $patientId
         ]);
 
-        $attachment = $this->attachmentModel
-            ->where('entity_type', 'patient')
-            ->where('entity_id', $patientId)
-            ->where('purpose', 'attachment')
-            ->find($attachmentId);
-
-        if (!$attachment) {
-            throw new \CodeIgniter\Exceptions\PageNotFoundException('Attachment not found');
+        $reviewed = $this->reviewedRecordRevision();
+        $db = $this->patientModel->db;
+        try {
+            \App\Services\PatientWriteLock::run($db, $clinicId, $patientId,
+                function () use ($db, $clinicId, $patientId, $attachmentId, $reviewed) {
+                    $name = $this->storageService->retirePatientAttachment(
+                        $db, $clinicId, $patientId, $attachmentId, $reviewed
+                    );
+                    return $this->activityLogger->logPatientActivity(
+                        'attachment_delete', $patientId, "Attachment '{$name}' deleted"
+                    );
+                }
+            );
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            throw $e;
+        } catch (RecordChanged) {
+            return $this->attachmentResult($patientId, lang('Studio.recordNeedsReview'), 409);
+        } catch (\Throwable $e) {
+            log_message('error', 'Patient attachment removal unconfirmed: {exception}', ['exception' => get_class($e)]);
+            return $this->attachmentResult($patientId, lang('UI.attachmentCheckFiles'), 409);
         }
 
-        $this->storageService->delete($attachmentId, $clinicId);
-
-        $this->activityLogger->logPatientActivity(
-            'attachment_delete',
-            $patientId,
-            "Attachment '{$attachment['original_name']}' deleted"
-        );
-
-        return $this->handleAttachmentSuccess('Attachment deleted.');
+        return $this->attachmentResult($patientId, lang('UI.attachmentDeleted'));
     }
 
     private function validateAttachmentFile($file, int $clinicId): array
@@ -1351,14 +1318,14 @@ class Patient extends BaseController
 
         $extension = strtolower((string) $file->getExtension());
         if (!in_array($extension, $allowedExts, true)) {
-            return ['ok' => false, 'message' => 'Unsupported file type.'];
+            return ['ok' => false, 'message' => lang('UI.patientUploadType')];
         }
 
         $mime = (string) $file->getMimeType();
         if (!in_array($mime, $allowedMimes, true)) {
             // Allow docx/xlsx that present as zip
             if (!in_array($extension, ['docx', 'xlsx', 'zip'], true) || !in_array($mime, ['application/zip', 'application/x-zip-compressed'], true)) {
-                return ['ok' => false, 'message' => 'Unsupported file format.'];
+                return ['ok' => false, 'message' => lang('UI.patientUploadType')];
             }
         }
 
@@ -1374,32 +1341,45 @@ class Patient extends BaseController
         $maxBytes = (int) $limitMb * 1024 * 1024;
         $size = (int) $file->getSize();
         if ($size > $maxBytes) {
-            return ['ok' => false, 'message' => 'File exceeds the maximum allowed size.'];
+            return ['ok' => false, 'message' => lang('UI.patientUploadTooLarge', [(int) $limitMb])];
         }
 
         return ['ok' => true];
     }
 
-    private function handleAttachmentSuccess(string $message)
+    private function attachmentResult(int $patientId, string $message, int $status = 200)
     {
+        $result = ['success' => $status === 200, 'message' => $message];
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => $message]);
+            return $this->response->setStatusCode($status)->setJSON($result);
         }
-
-        return redirect()->back()
-            ->with('success', $message)
-            ->with('attachments_flash', '1');
+        // Only a confirmed rejection is safe to retry. Never keep the file or suggest a replay
+        // when commit acknowledgement is missing. Bound metadata to the stored column sizes.
+        if ($status === 400) {
+            $category = $this->request->getPost('category');
+            $notes = $this->request->getPost('notes');
+            $result['draft'] = [
+                'category' => is_string($category) && mb_strlen($category) <= 50 ? $category : '',
+                'notes' => is_string($notes) && strlen($notes) <= 65535 ? $notes : '',
+            ];
+        }
+        $path = 'patient/'.$patientId;
+        $token = FormRetry::issue(session(), $path.'/attachments', $result);
+        return redirect()->to(base_url($path.'?tab=attachments&file_result='.$token));
     }
 
-    private function failAttachmentUpload(string $message, int $status = 400)
+    private function takeAttachmentResult(int $patientId): ?array
     {
-        if ($this->request->isAJAX()) {
-            return $this->response->setStatusCode($status)->setJSON(['success' => false, 'message' => $message]);
+        $token = $this->request->getGet('file_result');
+        if ($token === null || !has_permission('patients', 'edit')) {
+            return null;
         }
-
-        return redirect()->back()
-            ->with('error', $message)
-            ->with('attachments_flash', '1');
+        try {
+            return FormRetry::take(session(), 'patient/'.$patientId.'/attachments', $token, false);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            // Expired, consumed or intended for a different record. Never display that result here.
+            return ['success'=>false, 'message'=>lang('UI.attachmentCheckFiles')];
+        }
     }
 
     private function getPatientValidationRules(): array
@@ -1476,16 +1456,28 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $recovery = session()->getFlashdata($this->editRecoveryKey((int) $clinicId, (int) $id));
-        if (is_array($recovery)) {
-            session()->remove($this->editRecoveryKey((int) $clinicId, (int) $id));
+        $revision = PatientProfileReview::revision($patient);
+        $alertRevision = $this->alertRevision($patient);
+        $retry = FormRetry::take(session(), 'patient/' . (int) $id . '/edit', $this->request->getGet('retry'),
+            review: static fn(array $retry) => PatientProfileReview::recover($retry, $revision, $alertRevision));
+        if (!empty($retry['errors']) && $retry['locale'] !== $this->request->getLocale()) {
+            // Rebuild field messages in the new language without repeating a lookup or a save.
+            if ($retry['duplicateEmail']) {
+                $retry['errors'] = ['email' => lang('UI.patientEmailInClinic')];
+            } else {
+                $input = $retry['draft'];
+                $input['email'] = trim($input['email'] ?? '');
+                $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+                $retry['errors'] = $this->validator->getErrors();
+            }
         }
         $data = [
-            'alert_revision' => $this->alertRevision($patient),
-            'recovery' => $recovery,
+            'record_revision' => $revision,
+            'alert_revision' => $alertRevision,
+            'retry' => $retry,
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'title' => 'Edit Patient - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'patient' => $patient,
-            'validation' => \Config\Services::validation(),
             'return_to' => $this->sanitizeInternalReturnTo(
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
@@ -1508,53 +1500,65 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
         }
 
-        $rules = $this->getPatientValidationRules();
-
-        $validationMessages = $this->getPatientValidationMessages();
-
         $validationData = $this->request->getPost();
-        $validationData['email'] = trim((string) ($validationData['email'] ?? ''));
-        if (!$this->validateData($validationData, $rules, $validationMessages)) {
-            return redirect()->back()
-                ->withInput()
-                ->with('errors', $this->validator->getErrors())
-                ->with('error', lang('UI.validationReviewHighlightedFields'));
+        if (is_string($validationData['phone'] ?? null)) {
+            $validationData['phone'] = SettingsService::normalizeToLatinDigits($validationData['phone']);
         }
-
-        $email = trim((string) $this->request->getPost('email'));
-        if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId, (int) $id)) {
-            return redirect()->back()
-                ->withInput()
-                ->with('errors', ['email' => lang('UI.patientEmailInClinic')])
-                ->with('error', lang('UI.patientEmailInClinic'));
-        }
-
-        if ($email === '') {
-            $email = null;
-        }
-
-        $patientData = [
-            'first_name' => $this->request->getPost('first_name'),
-            'last_name' => $this->request->getPost('last_name'),
-            'email' => $email,
-            'phone' => $this->request->getPost('phone'),
-            'date_of_birth' => $this->normalizePostedDateOnly('date_of_birth'),
-            'gender' => $this->request->getPost('gender'),
-            'city' => $this->request->getPost('city'),
-            'notes' => $this->request->getPost('notes')
-        ];
-
+        $reviewed = $this->reviewedRecordRevision();
         $destination = $validationData['return_to'] ?? null;
         $returnTo = $this->sanitizeInternalReturnTo(
             is_string($destination) ? $destination : null,
             ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
         );
-        $edit = 'patient/' . (int) $id . '/edit' . ($returnTo ? '?return_to=' . rawurlencode($returnTo) : '');
+        $path = 'patient/' . (int) $id . '/edit';
+        $edit = $path . ($returnTo ? '?return_to=' . rawurlencode($returnTo) : '');
+        $retry = function (string $message, array $errors = [], bool $keepAlerts = true) use ($path, $edit, $returnTo, $reviewed, $validationData) {
+            $fields = PatientProfileReview::FIELDS;
+            $reviewedAlerts = null;
+            if ($keepAlerts && ($validationData['edit_alerts'] ?? null) === '1') {
+                $reviewedAlerts = is_string($validationData['alert_revision'] ?? null) ? $validationData['alert_revision'] : '';
+                $fields = array_merge($fields, array_keys(self::ALERT_FIELDS), array_values(self::ALERT_FIELDS));
+            }
+            $draft = FormRetry::fields($this->request, $fields);
+            if (isset($draft['phone'])) {
+                $draft['phone'] = $validationData['phone'];
+            }
+            $token = FormRetry::issue(session(), $path, compact('draft', 'errors', 'message', 'reviewed', 'reviewedAlerts') + [
+                'locale' => $this->request->getLocale(),
+                'duplicateEmail' => $message === 'UI.patientEmailInClinic',
+            ]);
+            return redirect()->to($edit . ($returnTo ? '&' : '?') . 'retry=' . $token);
+        };
+
+        $patientData = array_intersect_key($validationData, array_flip(PatientProfileReview::FIELDS));
+        if (array_filter($patientData, 'is_string') !== $patientData) {
+            return $retry('UI.patientSaveFailed');
+        }
+        if (isset($patientData['email'])) {
+            $patientData['email'] = trim($patientData['email']);
+        }
+        if (!$this->validateData($patientData, $this->getPatientValidationRules(), $this->getPatientValidationMessages())) {
+            return $retry('UI.validationReviewHighlightedFields', $this->validator->getErrors());
+        }
+        if ($this->patientModel->emailExistsInClinic($patientData['email'] ?? '', (int) $clinicId, (int) $id)) {
+            return $retry('UI.patientEmailInClinic', ['email' => lang('UI.patientEmailInClinic')]);
+        }
+        if (($patientData['email'] ?? null) === '') {
+            $patientData['email'] = null;
+        }
+        $patientData['date_of_birth'] = $this->normalizePostedDateOnly('date_of_birth');
+
         try {
             \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $id,
-                function () use ($clinicId, $id, $patientData, $validationData) {
+                function () use ($clinicId, $id, $patientData, $validationData, $reviewed) {
+                    $current = $this->patientModel->findByClinic($clinicId, $id);
+                    RecordRevision::check($reviewed, PatientProfileReview::revision($current));
+                    // Textareas submit CRLF even for LF storage. Keep unchanged bytes and NULL intact.
+                    $lines = static fn(string $text): string => str_replace(["\r\n", "\r"], "\n", $text);
+                    if (isset($patientData['notes']) && $lines($patientData['notes']) === $lines($current['notes'] ?? '')) {
+                        unset($patientData['notes']);
+                    }
                     if (($validationData['edit_alerts'] ?? null) === '1') {
-                        $current = $this->patientModel->findByClinic($clinicId, $id);
                         $revision = $validationData['alert_revision'] ?? null;
                         if (!is_string($revision) || !hash_equals($this->alertRevision($current), $revision)) {
                             throw new \App\Services\PatientAlertsChanged();
@@ -1570,12 +1574,10 @@ class Patient extends BaseController
 
             return $this->redirectAfterWorkflow($returnTo ?: 'patient/' . $id, [], null, false)
                 ->with('success', lang('Studio.noticePatientUpdated'));
+        } catch (RecordChanged $e) {
+            return redirect()->to($edit)->with('error', lang('PatientProfile.changed'));
         } catch (\App\Services\PatientAlertsChanged $e) {
-            // Recover only the demographic fields for this actor and record. Reload every clinical field.
-            $fields = array_filter(array_intersect_key($validationData, $patientData), 'is_string');
-            return redirect()->to($edit)
-                ->with($this->editRecoveryKey((int) $clinicId, (int) $id), $fields)
-                ->with('error', lang('UI.patientAlertsChanged'));
+            return $retry('UI.patientAlertsChanged', keepAlerts: false);
         } catch (\App\Services\PatientWriteUnconfirmed $e) {
             return redirect()->to($edit)->with('error', lang('UI.patientWriteUnconfirmed'));
         } catch (\Throwable $e) {
@@ -1585,13 +1587,8 @@ class Patient extends BaseController
             log_message('error', 'Patient update failed: event=PATIENT_UPDATE_FAILED fields={fields}', [
                 'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
             ]);
-            return redirect()->back()->withInput()->with('error', lang('UI.patientSaveFailed'));
+            return $retry('UI.patientSaveFailed');
         }
-    }
-
-    private function editRecoveryKey(int $clinic, int $id): string
-    {
-        return 'patient_edit_' . $clinic . '_' . (int) session('user_id') . '_' . $id;
     }
 
     private function alertRevision(array $patient): string
@@ -1607,19 +1604,21 @@ class Patient extends BaseController
         return hash_hmac('sha256', serialize($state), $key);
     }
 
+    private const ALERT_FIELDS = [
+        'alert_has_allergies' => 'alert_allergies_details',
+        'alert_taking_medications' => 'alert_medications_details',
+        'alert_blood_thinners' => 'alert_blood_thinners_details',
+        'alert_diabetes' => 'alert_diabetes_details',
+        'alert_high_blood_pressure' => 'alert_blood_pressure_details',
+        'alert_heart_condition' => 'alert_heart_condition_details',
+        'alert_pregnant' => 'alert_pregnancy_details',
+        'alert_anesthesia_problem' => 'alert_anesthesia_problem_details',
+    ];
+
     private function alertChanges(array $current, array $post): array
     {
         $changes = [];
-        foreach ([
-            'alert_has_allergies' => 'alert_allergies_details',
-            'alert_taking_medications' => 'alert_medications_details',
-            'alert_blood_thinners' => 'alert_blood_thinners_details',
-            'alert_diabetes' => 'alert_diabetes_details',
-            'alert_high_blood_pressure' => 'alert_blood_pressure_details',
-            'alert_heart_condition' => 'alert_heart_condition_details',
-            'alert_pregnant' => 'alert_pregnancy_details',
-            'alert_anesthesia_problem' => 'alert_anesthesia_problem_details',
-        ] as $flag => $detail) {
+        foreach (self::ALERT_FIELDS as $flag => $detail) {
             if (!isset($post[$flag])) {
                 continue;
             }
@@ -1670,7 +1669,9 @@ class Patient extends BaseController
         $guard = new \App\Services\FinancialParentDeletionGuard($this->patientModel->db);
 
         try {
-            $guard->deletePatient((int) $clinicId, (int) $id, function () use ($clinicId, $id, $patient) {
+            $reviewed = $this->reviewedRecordRevision();
+            $guard->deletePatient((int) $clinicId, (int) $id, function (array $patient) use ($clinicId, $id, $reviewed) {
+                (new ParentRemovalReview($this->patientModel->db))->check('patients', $patient, $reviewed);
                 $deleted = $this->patientModel->where('clinic_id', $clinicId)->delete($id);
                 if (!$deleted || $this->patientModel->db->affectedRows() !== 1) {
                     return false;
@@ -1693,6 +1694,12 @@ class Patient extends BaseController
                 return $this->response->setJSON(['success' => true]);
             }
             return redirect()->to('/patient')->with('success', lang('Studio.noticePatientDeleted'));
+        } catch (RecordChanged $e) {
+            $message = lang('Studio.recordNeedsReview');
+            if ($this->request->isAJAX()) {
+                return $this->response->setStatusCode(409)->setJSON(['error' => $message, 'requires_review' => true]);
+            }
+            return redirect()->to('/patient/' . (int) $id)->with('error', $message);
         } catch (\App\Services\FinancialParentDeletionException $e) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(409)->setJSON(['error' => lang('UI.patientLinkedRecords')]);

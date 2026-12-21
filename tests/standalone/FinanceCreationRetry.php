@@ -1,0 +1,86 @@
+<?php
+// php -n tests/standalone/FinanceCreationRetry.php — memory only, no application bootstrap.
+declare(strict_types=1);
+
+namespace CodeIgniter\Exceptions {
+    class PageNotFoundException extends \RuntimeException {}
+}
+
+namespace {
+    use App\Libraries\{FinanceCreateRetry, FormRetry, StudioContext};
+    use App\Services\ProviderAllocationInput;
+
+    if (PHP_SAPI !== 'cli') exit(2);
+    foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
+        'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
+        require dirname(__DIR__, 2) . '/app/' . $file . '.php';
+    }
+    function expect(bool $ok, string $case): void {
+        if (!$ok) throw new RuntimeException($case);
+    }
+    function config(string $name): object { return (object) ['expiration'=>3600]; }
+    function session(?string $name=null): mixed {
+        return $name === null ? $GLOBALS['fixture'] : $GLOBALS['fixture']->get($name);
+    }
+    $fixture = new class {
+        public array $values = ['active_clinic_id'=>12, 'user_id'=>7, 'active_clinic_membership_id'=>17,
+            'is_impersonating'=>true, 'impersonated_clinic_id'=>12, 'impersonation_visit'=>['id'=>'one']];
+        public array $post = [];
+        private array $temporary = [];
+        public function getPost(?string $key=null): mixed { return $key === null ? $this->post : ($this->post[$key] ?? null); }
+        public function getGet(string $key): mixed { return null; }
+        public function get(string $key): mixed { return $this->values[$key] ?? null; }
+        public function getTempKeys(): array { return array_keys($this->temporary); }
+        public function setTempdata(string $key, array $value, int $ttl): void { $this->temporary[$key] = $value; }
+        public function getTempdata(string $key): ?array { return $this->temporary[$key] ?? null; }
+        public function removeTempdata(string $key): void { unset($this->temporary[$key]); }
+    };
+    $key = str_repeat('a', 32);
+    $fixture->post = ['employee_id'=>'87', 'employee_request_key'=>$key, 'expense_category'=>'salaries',
+        'notes'=>'Pay & review', 'amount_original'=>'', 'description'=>['bad'], 'attachment'=>'file',
+        'source_modal'=>'studio_finance_expense', 'rendered_context'=>'old', 'password'=>'private'];
+    $expense = FinanceCreateRetry::expense($fixture, null);
+    expect($expense['path'] === 'finance/expenses/create' && $expense['draft'] === [
+        'amount_original'=>'', 'notes'=>'Pay & review', 'expense_category'=>'salaries',
+        'employee_request_key'=>$key, 'employee_id'=>'87',
+    ], 'Only the full salary form can restore the employee identity');
+    $receipt = FinanceCreateRetry::expense($fixture, ['id'=>90]);
+    expect($receipt['receipt'] === '90' && !isset($receipt['draft']['employee_request_key']), 'Receipt stays distinct');
+    $fixture->post = ['source_modal'=>'patientChargeDrawer', 'transaction_type'=>'invoice', 'patient_id'=>'85',
+        'clinical_charge_line_ids'=>['2','4'], 'currency'=>'USD', 'exchange_rate'=>'3.40',
+        'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_name_snapshot'=>['Guest'],
+        'provider_split_mode'=>['fixed'], 'provider_split_value'=>['5'], 'provider_mark_paid_now'=>['0'],
+        'notes'=>'one', 'rendered_context'=>'old', 'check_scan'=>'file', 'is_admin'=>'ignored'];
+    $invoice = FinanceCreateRetry::income($fixture, 12, 7);
+    expect($invoice['path'] === 'patient/85/finance' && $invoice['draft']['clinical_charge_line_ids'] === ['2','4']
+        && !array_intersect(['rendered_context','check_scan','is_admin'], array_keys($invoice['draft'])), 'Drawer fields');
+    $path = $invoice['path'];
+    $one = FormRetry::issue($fixture, $path, $invoice);
+    $fixture->post['notes'] = 'two';
+    $two = FormRetry::issue($fixture, $path, FinanceCreateRetry::income($fixture, 12, 7));
+    expect(FormRetry::take($fixture, $path, $two)['draft']['notes'] === 'two', 'Second tab');
+    $first = FormRetry::take($fixture, $path, $one);
+    $language = FormRetry::take($fixture, $path, $first['languageRetry']);
+    expect($language['draft']['notes'] === 'one', 'First tab language change');
+    $fields = ProviderAllocationInput::restoredCreateDraft(['restore'=>true, 'source'=>'patientChargeDrawer_reselect'], $language);
+    $fixture->post['source_modal'] = 'patientChargeDrawer_reselect';
+    $fixture->post['provider_recovery_pending'] = $fields['provider_recovery'];
+    $fixture->post['provider_name_snapshot'] = ['Incomplete'];
+    expect(FinanceCreateRetry::income($fixture, 12, 7)['draft']['provider_name_snapshot'] === ['Guest'], 'Interrupted rows');
+    $original = $fixture->values;
+    foreach (['active_clinic_id'=>2, 'user_id'=>3, 'active_clinic_membership_id'=>4, 'impersonation_visit'=>['id'=>'two']] as $name=>$value) {
+        $fixture->values = [$name=>$value] + $original;
+        expect(!ProviderAllocationInput::pendingDraft($fixture->post, 12, 7), 'Provider scope ' . $name);
+        try {
+            FormRetry::take($fixture, $path, $language['languageRetry']);
+            throw new RuntimeException('Unexpected retry ' . $name);
+        } catch (CodeIgniter\Exceptions\PageNotFoundException) {}
+    }
+    $fixture->values = $original;
+    $fixture->post = ['transaction_type'=>'invoice', 'checkout_request_key'=>str_repeat('9', 48),
+        'initial_payment_amount'=>'5.25', 'initial_receipt'=>'1', 'source_modal'=>'finance_create'];
+    $income = FinanceCreateRetry::income($fixture, 12, 7);
+    expect($income['draft']['checkout_request_key'] === $fixture->post['checkout_request_key']
+        && $income['draft']['initial_payment_amount'] === '5.25', 'Checkout retry identity');
+    echo "Finance creation fields, draft separation, language and provider recovery passed.\n";
+}

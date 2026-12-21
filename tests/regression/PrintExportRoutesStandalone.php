@@ -68,7 +68,12 @@ foreach ($cases as $template => [$verbs, $handler, $permission]) {
     if ($permission !== null) {
         $chain[] = 'permission:' . $permission;
     }
+    $authorization = $chain;
     foreach ($all as $verb) {
+        $chain = $authorization;
+        if ($verb === 'POST' && in_array($template, ['reports/export','finance/export'], true)) {
+            $chain[] = 'studioform';
+        }
         $expected = in_array($verb, $verbs, true);
         $router = new Router($routes, (new Request())->withMethod($verb));
         try {

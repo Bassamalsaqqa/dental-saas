@@ -336,6 +336,57 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
             hash('sha256',implode('|',$shapes)));
     }
 
+    private function chartRevisions(bool $visit): array
+    {
+        $url = "/odontogram/$this->patient/data" . ($visit ? "?examination_id=$this->id" : '');
+        $data = json_decode($this->get($url)->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertCount(32, $data['tooth_revisions']);
+        return $data['tooth_revisions'];
+    }
+
+    public function testReviewedBatchAndExaminationWrites(): void
+    {
+        foreach (['patients','examinations'] as $module) {
+            $permission = $this->db->table('permissions')->where(['module'=>$module,'action'=>'edit'])->get()->getRow('id');
+            $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        }
+        $empty = $this->chartRevisions(false);
+        $visit = $this->chartRevisions(true);
+        $fields = ['patient_id'=>(string)$this->patient, 'condition_type'=>'cavity'];
+        $batch = ['tooth_number'=>['2','6'], 'tooth_count'=>'2', 'tooth_revision'=>[$empty[2],$empty[6]]] + $fields;
+        $single = ['tooth_number'=>'6', 'examination_id'=>(string)$this->id] + $fields;
+        $update = '/odontogram/update-tooth';
+        $reset = '/odontogram/reset-tooth';
+        $exam = '/examination/update-tooth-condition';
+        $this->submit($update, '', ['tooth_number'=>'6'] + $fields)->assertStatus(409);
+        $this->submit($update, '', $batch)->assertJSONFragment(['success'=>true]);
+        $this->submit($exam, '', ['tooth_revision'=>$visit[6]] + $single)->assertStatus(409);
+        $inherited = $this->chartRevisions(true);
+        $recorded = $this->chartRevisions(false);
+        $batch['tooth_revision'] = [$recorded[2],$recorded[6]];
+        $this->submit($update, '', ['tooth_number'=>'6', 'tooth_revision'=>$recorded[6],
+            'condition_type'=>'crown'] + $fields)->assertJSONFragment(['success'=>true]);
+        $current = $this->chartRevisions(false);
+        $this->submit($update, '', ['condition_type'=>'filling'] + $batch)->assertStatus(409);
+        $this->submit($reset, '', $batch)->assertStatus(409);
+        self::assertSame($current, $this->chartRevisions(false));
+        $this->submit($exam, '', ['tooth_revision'=>$inherited[6]] + $single)->assertStatus(409);
+        $single['tooth_revision'] = $this->chartRevisions(true)[6];
+        $this->submit($exam, '', $single)->assertJSONFragment(['success'=>true]);
+        $this->submit('/examinations/update-tooth-condition', '', $single)->assertStatus(409);
+        $override = $this->chartRevisions(true);
+        self::assertNotSame($override[6], $single['tooth_revision']);
+        self::assertSame($current, $this->chartRevisions(false));
+
+        $governance = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $row = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic, 'id'=>$this->id])->get()->getRowArray();
+        $governance->sign($this->clinic, $this->id, $this->actor, 'Operator', $governance::revision($row));
+        $single['tooth_revision'] = $override[6];
+        $this->submit($reset, '', $single)->assertStatus(409);
+        $this->submit($exam, '', ['condition_type'=>'filling'] + $single)->assertJSONFragment(['success'=>false]);
+        self::assertSame($override, $this->chartRevisions(true));
+    }
+
     public function testVisitResetRestoresInheritanceAndRejectsForeignVisit(): void
     {
         $permission = $this->db->table('permissions')->where(['module'=>'patients','action'=>'edit'])->get()->getRow('id');
@@ -343,12 +394,16 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         $this->tooth(6,'cavity');
         $fields = ['patient_id'=>(string)$this->patient,'examination_id'=>(string)$this->id,
             'tooth_number'=>'6','condition_type'=>'healthy','treatment_status'=>'','treatment_notes'=>'0'];
+        $fields['tooth_revision'] = $this->chartRevisions(true)[6];
         $this->submit('/odontogram/update-tooth','',$fields)->assertJSONFragment(['success'=>true]);
         $row = $this->db->table('odontograms')->where('examination_id',$this->id)->get()->getRowArray();
         self::assertSame('healthy',$row['condition_type']);
         self::assertNull($row['treatment_status']);
         self::assertNull($row['treatment_date']);
+        $this->submit('/odontogram/reset-tooth','',$fields)->assertStatus(409);
+        $fields['tooth_revision'] = $this->chartRevisions(true)[6];
         $this->submit('/odontogram/reset-tooth','',$fields)->assertJSONFragment(['success'=>true]);
+        $this->submit('/odontogram/update-tooth','',$fields)->assertStatus(409);
         $restored = $this->get("/odontogram/$this->patient/data?examination_id=$this->id");
         $rows = json_decode($restored->response()->getBody(),true)['odontogram'];
         self::assertSame('cavity',$rows[0]['condition_type']);

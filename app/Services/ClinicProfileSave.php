@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Libraries\ClinicSettingsReview;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use App\Models\SettingsModel;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -15,7 +18,7 @@ final class ClinicProfileSave
     ) {}
 
     /** False means the caller must verify the outcome before retrying. */
-    public function save(int $clinic, array $fields, ?object $upload, bool $remove): bool
+    public function save(int $clinic, array $fields, ?object $upload, bool $remove, ?string $revision = null): bool
     {
         $db = $this->db;
         unset($fields['clinic_logo_path']);
@@ -28,7 +31,19 @@ final class ClinicProfileSave
         try {
             $this->storage->lockUploadClinic($db, $clinic);
             $this->checkOwner($clinic);
-            $prior = ($upload || $remove) ? $this->settings->getSetting('clinic_logo_path') : null;
+            // Direct storage operations may have no form. The settings route always
+            // supplies a revision, including an empty string for a missing field.
+            if ($revision !== null) {
+                $db->query('SELECT id FROM settings WHERE clinic_id = ? AND setting_key IN ? ORDER BY id FOR UPDATE',
+                    [$clinic, array_keys(ClinicSettingsReview::PROFILE)])->getResultArray();
+                $current = $this->settings->getAllSettings();
+                $current['clinic_name'] ??= $db->query('SELECT name FROM clinics WHERE id = ?', [$clinic])->getRow('name');
+                RecordRevision::check($revision, ClinicSettingsReview::revision('clinic', $clinic, $current));
+            }
+            $prior = $current['clinic_logo_path'] ?? null;
+            if ($revision === null && ($upload || $remove)) {
+                $prior = $this->settings->getSetting('clinic_logo_path');
+            }
             if ($upload) {
                 try {
                     $logo = $this->storage->storeInTransaction($db, $upload, $clinic, 'logo', null, null, [
@@ -75,7 +90,7 @@ final class ClinicProfileSave
             if ($db->transDepth === 1 && $db->transRollback() && $db->transDepth === 0 && !$committing && $undo) {
                 $undo();
             }
-            if ($error === $denial) {
+            if ($error === $denial || $error instanceof RecordChanged) {
                 throw $error;
             }
             return false;

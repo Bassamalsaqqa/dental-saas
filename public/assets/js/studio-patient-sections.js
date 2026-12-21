@@ -14,7 +14,11 @@ function rememberContext(tab){
  function contextual(value){
   try{const url=new URL(value,location.href);if(url.origin!==location.origin)return value;const previous=url.searchParams.get('return_to');if(previous!==returnBase&&!previous?.startsWith(returnBase+'?tab='))return value;url.searchParams.set('return_to',target);return url.href;}catch(_){return value;}
  }
- for(const link of contextLinks)link.href=contextual(link.href);
+ for (const link of contextLinks) {
+  // Keep in-page targets relative when switching tabs through history.replaceState().
+  const href = link.getAttribute('href');
+  if (href && !href.startsWith('#') && href.includes('return_to=')) link.href = contextual(href);
+ }
  for(const row of contextRows)row.dataset.href=contextual(row.dataset.href);
 }
 function sync(){

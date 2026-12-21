@@ -3,7 +3,9 @@
 namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
+use App\Libraries\ImpersonationVisit;
 use App\Services\ControlPlaneAuditService;
+use App\Services\PlatformClinicPreview;
 
 class Entry extends BaseController
 {
@@ -40,21 +42,22 @@ class Entry extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
-        // 3. Global Mode Redirect
+        $this->auditService->logEvent('surface_get', ['route' => '/controlplane']);
         if (session()->get('global_mode') === true) {
-            $this->auditService->logEvent('surface_get', [
-                'route' => '/controlplane'
-            ]);
             return redirect()->to('/controlplane/dashboard');
         }
 
-        $this->auditService->logEvent('surface_get', [
-            'route' => '/controlplane'
-        ]);
-
-        // 4. Render Entry Page
+        $visiting = session()->get('is_impersonating') === true;
+        if ($visiting && session()->get('active_clinic_id') === null) {
+            return \App\Filters\AuthFilter::impersonationExitPage($this->request)
+                ?? throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        // Bind older visits before any optional clinic lookup.
+        $visitId = $visiting ? ImpersonationVisit::forForm() : null;
         return view('control_plane/entry', [
-            'title' => 'Entry',
+            'title' => lang($visiting ? 'Studio.returnControlPlane' : 'Studio.platformEnterTitle'),
+            'returnFromClinic' => $visiting,
+            'switchClinic' => PlatformClinicPreview::forSession($visitId),
             'localLanguageSwitch' => true,
             'hide_nav' => true
         ]);

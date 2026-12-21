@@ -16,7 +16,9 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
     <input type="hidden" name="source_modal" value="patient_treatment_drawer">
     <input type="hidden" name="examination_id" value="<?= esc($selected_examination_id ?? '') ?>">
     <?php if ($contextual && !empty($selectedPatient['id'])): ?>
-        <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
+        <?php if (empty($inPatientDrawer)): ?>
+            <?= view('patient/partials/context_patient_badge', ['context_patient' => $selectedPatient]) ?>
+        <?php endif ?>
         <input type="hidden" name="patient_id" value="<?= (int) $selectedPatient['id'] ?>">
     <?php else: ?>
         <div>
@@ -28,7 +30,7 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
         </div>
     <?php endif; ?>
     <?php include __DIR__ . '/procedure_intent.php' ?>
-    <span class="visit-action-group" role="group" aria-labelledby="treatment-browse" data-treatment-shortcuts hidden>
+    <span role="group" aria-labelledby="treatment-browse" data-treatment-shortcuts hidden>
         <span id="treatment-browse"><?= esc($tr('browse_procedures')) ?></span>
     </span>
     <div class="context-field-grid">

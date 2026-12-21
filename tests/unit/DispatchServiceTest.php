@@ -125,7 +125,7 @@ final class DispatchServiceTest extends CIUnitTestCase
                     ];
                 }
 
-                public function getConfig(int $clinicId, string $channelType)
+                public function decodeConfigRow(array $row): ?array
                 {
                     return [
                         'smtp_host' => 'smtp.test.local',

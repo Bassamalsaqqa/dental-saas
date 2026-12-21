@@ -183,7 +183,7 @@ try {
         $attachment=$result['attachment']; $path=WRITEPATH.'uploads/'.$attachment['file_path']; $html=file_get_contents($path);
         $check($attachment['mime_type']==='text/html' && filesize($path)===(int)$attachment['file_size']
             && hash_file('sha256',$path)===$attachment['file_hash'] && $service->verifyAttachment($attachment)
-            && str_contains($html,M2NAME) && str_contains($html,'<svg'), 'Actual EN/AR print evidence has HTML MIME, exact file identity, SHA-256, size and frozen SVG');
+            && str_contains($html,M2NAME) && str_contains($html,'data:image/svg+xml;base64,'.base64_encode($svg)), 'Actual EN/AR print evidence has HTML MIME, exact file identity, SHA-256, size and frozen SVG');
     }
     // Deliberately corrupt only this run's signed fixture, prove rejection, restore exact owned row.
     foreach ([['treatment_contracts',$arabic,'terms_conditions','Tampered terms'],

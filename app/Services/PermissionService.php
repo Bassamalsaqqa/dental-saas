@@ -2,22 +2,14 @@
 
 namespace App\Services;
 
-use App\Models\PermissionModel;
 use App\Models\RoleModel;
-use App\Models\UserRoleModel;
-use App\Models\UserModel;
-use App\Models\ClinicUserModel;
 
 use CodeIgniter\Database\BaseConnection;
 
 class PermissionService
 {
     protected ?BaseConnection $db = null;
-    protected $permissionModel;
     protected $roleModel;
-    protected $userRoleModel;
-    protected $userModel;
-    protected $clinicUserModel;
     protected array $actionAliases = [
         'view' => ['read'],
         'read' => ['view'],
@@ -28,11 +20,7 @@ class PermissionService
     public function __construct(?BaseConnection $db = null)
     {
         $this->db = $db ?? \Config\Database::connect();
-        $this->permissionModel = new PermissionModel($this->db);
         $this->roleModel = new RoleModel($this->db);
-        $this->userRoleModel = new UserRoleModel($this->db);
-        $this->userModel = new UserModel($this->db);
-        $this->clinicUserModel = new ClinicUserModel($this->db);
     }
 
     /**
@@ -145,17 +133,6 @@ class PermissionService
         return false;
     }
 
-    /**
-     * Check user-specific permission override.
-     * NOTE: Retained for documentation. Legacy user_permissions table lacks clinic_id
-     * and is denied as tenant authority.
-     */
-    protected function hasUserPermission($userId, $module, $action)
-    {
-        // Legacy user_permissions has no clinic_id: deny use as tenant authority
-        return false;
-    }
-
     protected function hasPermissionForAction($userId, $module, $action)
     {
         foreach ($this->getEffectiveRoleIds($userId) as $roleId) {
@@ -175,16 +152,6 @@ class PermissionService
         }
 
         return array_unique($candidates);
-    }
-
-    protected function getActiveClinicRoleId($userId)
-    {
-        $clinicId = $this->resolveCurrentClinicId();
-        if (!$clinicId) {
-            return null;
-        }
-
-        return $this->getTenantRoleId((int) $userId, $clinicId);
     }
 
     public function getEffectiveRoleIds($userId)
@@ -331,16 +298,6 @@ class PermissionService
     }
 
     /**
-     * Get user-specific permission overrides.
-     * NOTE: Retained for documentation. Legacy user_permissions table lacks clinic_id
-     * and is denied as tenant authority.
-     */
-    protected function getUserSpecificPermissions($userId)
-    {
-        return [];
-    }
-
-    /**
      * Get user roles with permissions for effective authority.
      */
     public function getUserRolesWithPermissions($userId)
@@ -442,22 +399,46 @@ class PermissionService
             return false;
         }
 
-        $user = $this->userModel->find($userId);
-        if (!$user || (int) ($user['active'] ?? 0) !== 1) {
-            return false;
-        }
+        return $this->activePlatformAssignments()->where('ur.user_id', $userId)->countAllResults() > 0;
+    }
 
+    /** Display labels for the platform directory. Always authorize actions via isSuperAdmin(). */
+    public function platformAdministratorIds(array $userIds): array
+    {
+        if (!$userIds) return [];
+        $rows = $this->activePlatformAssignments()
+            ->select('ur.user_id')->distinct()
+            ->whereIn('ur.user_id', $userIds)
+            ->get()->getResultArray();
+        return array_map('intval', array_column($rows, 'user_id'));
+    }
+
+    private function activePlatformAssignments()
+    {
+        return $this->platformAssignments()->where('u.active', 1);
+    }
+
+    /** Review only. Includes disabled accounts whose existing grant would take effect on activation. */
+    public function platformAdministratorGrantIds(array $userIds): array
+    {
+        if (!$userIds) return [];
+        $rows = $this->platformAssignments()->select('ur.user_id')->distinct()
+            ->whereIn('ur.user_id', $userIds)->get()->getResultArray();
+        return array_map('intval', array_column($rows, 'user_id'));
+    }
+
+    private function platformAssignments()
+    {
         $db = $this->db ?? \Config\Database::connect();
-        $builder = $db->table('user_roles ur')
+        // Check the account and its assignment in the same fresh read.
+        return $db->table('user_roles ur')
+            ->join('users u', 'u.id = ur.user_id')
             ->join('roles r', 'r.id = ur.role_id')
-            ->where('ur.user_id', $userId)
             ->where('ur.is_active', 1)
             ->where('r.slug', 'super_admin')
             ->where('r.clinic_id IS NULL', null, false)
             ->where('r.is_active', 1)
-            ->where('(ur.expires_at IS NULL OR ur.expires_at > NOW())');
-
-        return $builder->countAllResults() > 0;
+            ->where('(ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP)', null, false);
     }
 
     /**

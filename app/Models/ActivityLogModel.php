@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use CodeIgniter\Model;
+use App\Libraries\ActivityPresentation;
 
 class ActivityLogModel extends TenantAwareModel
 {
@@ -177,6 +177,7 @@ class ActivityLogModel extends TenantAwareModel
         $entityTypes = $this->db->table('activity_logs')
             ->select('entity_type')
             ->where('clinic_id', $clinicId)
+            ->orderBy('entity_type')
             ->distinct()
             ->get()
             ->getResultArray();
@@ -184,6 +185,7 @@ class ActivityLogModel extends TenantAwareModel
         $actions = $this->db->table('activity_logs')
             ->select('action')
             ->where('clinic_id', $clinicId)
+            ->orderBy('action')
             ->distinct()
             ->get()
             ->getResultArray();
@@ -194,51 +196,73 @@ class ActivityLogModel extends TenantAwareModel
         ];
     }
 
-    /**
-     * Get recent activities for notifications
-     */
-    public function getRecentActivities($limit = 20, $userId = null, $clinicId = null)
+    /** Resolve only the visible records, in one query for each kind on this page. */
+    public function getRecentActivities(int $clinicId, callable $can, int $limit = 20): array
     {
-        if (!$clinicId) {
+        if ($clinicId <= 0) {
             return [];
         }
 
-        $builder = $this->db->table('activity_logs al')
-            ->select('al.*, u.first_name, u.last_name, u.email')
+        $activities = $this->db->table('activity_logs al')
+            ->select('al.id, al.entity_type, al.entity_id, al.action, al.created_at, al.description, u.first_name, u.last_name')
             ->join('users u', 'u.id = al.user_id', 'left')
             ->where('al.clinic_id', $clinicId)
             ->orderBy('al.created_at', 'DESC')
-            ->limit($limit);
+            ->orderBy('al.id', 'DESC')
+            ->limit($limit)
+            ->get()->getResultArray();
 
-        if ($userId) {
-            $builder->where('al.user_id', $userId);
+        $links = ActivityPresentation::links($can, array_column($activities, 'entity_type'));
+        $canAudit = null;
+        $byType = [];
+        $visible = [];
+        foreach ($activities as $row) {
+            $type = $row['entity_type'];
+            $id = (int) $row['entity_id'];
+            if (!isset($links[$type]) && !($canAudit ??= $can('activity_log', 'view'))) {
+                continue;
+            }
+            $visible[] = $row;
+            if ($id > 0 && isset(self::DETAIL_MESSAGES[$type][$row['action']])) {
+                $byType[$type][$id] = $id;
+            }
         }
 
-        $activities = $builder->get()->getResultArray();
-
-        // Format activities for notifications
-        return array_map([$this, 'formatActivityForNotification'], $activities);
+        $related = [];
+        foreach ($byType as $type => $ids) {
+            $related[$type] = $this->relatedNotificationRecords($clinicId, $type, array_values($ids));
+        }
+        $result = [];
+        foreach ($visible as $row) {
+            $type = $row['entity_type'];
+            $id = (int) $row['entity_id'];
+            $record = $related[$type][$id] ?? null;
+            $url = isset($links[$type]) && $id > 0 && $row['action'] !== 'delete'
+                && (!isset(self::DETAIL_MESSAGES[$type][$row['action']]) || $record)
+                ? rtrim($links[$type], '/') . '/' . $id : '';
+            $result[] = $this->formatActivityForNotification($row, $record, $url);
+        }
+        return $result;
     }
 
     /**
      * Format activity for notification display
      */
-    private function formatActivityForNotification($activity)
+    private function formatActivityForNotification(array $activity, ?array $record, string $url): array
     {
-        $actionConfig = $this->getActionConfig($activity['action'], $activity['entity_type']);
-        
-        $isRead = $this->isActivityRead($activity['id']);
+        $actionConfig = ActivityPresentation::describe($activity['entity_type'], $activity['action'], true);
+        $isRead = $this->isActivityRead($activity);
         $userName = trim(((string) ($activity['first_name'] ?? '')) . ' ' . ((string) ($activity['last_name'] ?? '')));
-        
+
         return [
             'id' => $activity['id'],
             'title' => $actionConfig['title'],
-            'message' => $this->buildMessage($activity, $actionConfig),
+            'message' => $this->buildMessage($activity, $record),
             'type' => $activity['entity_type'],
-            'type_label' => $this->getEntityTypeLabel((string) ($activity['entity_type'] ?? '')),
+            'type_label' => ActivityPresentation::entity((string) $activity['entity_type']),
             'entity_type' => $activity['entity_type'],
             'entity_id' => $activity['entity_id'],
-            'entity_url' => $this->resolveNotificationUrl((string) ($activity['entity_type'] ?? ''), $activity['entity_id'] ?? null),
+            'entity_url' => $url,
             'is_read' => $isRead,
             'created_at' => $activity['created_at'],
             'icon' => $actionConfig['icon'],
@@ -250,7 +274,7 @@ class ActivityLogModel extends TenantAwareModel
     /**
      * Check if an activity has been read by the current user
      */
-    private function isActivityRead($activityId)
+    private function isActivityRead(array $activity): bool
     {
         $userId = session()->get('user_id');
         if (!$userId) {
@@ -258,7 +282,7 @@ class ActivityLogModel extends TenantAwareModel
         }
 
         $readNotifications = session()->get('read_notifications') ?? [];
-        if (in_array((int) $activityId, $readNotifications, true)) {
+        if (in_array((int) $activity['id'], $readNotifications, true)) {
             return true;
         }
 
@@ -267,147 +291,11 @@ class ActivityLogModel extends TenantAwareModel
             return false;
         }
 
-        $activity = $this->find($activityId);
-        if (!$activity) {
-            return false;
-        }
-
-        $activityTime = strtotime($activity['created_at']);
-        return $activityTime <= (int) $lastReadTime;
+        $created = strtotime((string) ($activity['created_at'] ?? ''));
+        return $created !== false && $created <= (int) $lastReadTime;
     }
 
-    /**
-     * Get action configuration
-     */
-    private function getActionConfig($action, $entityType)
-    {
-        $configs = [
-            'patient' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitlePatientCreate'),
-                    'icon' => 'fas fa-user-plus',
-                    'color' => 'green'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitlePatientUpdate'),
-                    'icon' => 'fas fa-user-edit',
-                    'color' => 'blue'
-                ],
-                'delete' => [
-                    'title' => lang('UI.notificationTitlePatientDelete'),
-                    'icon' => 'fas fa-user-times',
-                    'color' => 'red'
-                ]
-            ],
-            'appointment' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitleAppointmentCreate'),
-                    'icon' => 'fas fa-calendar-plus',
-                    'color' => 'blue'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitleAppointmentUpdate'),
-                    'icon' => 'fas fa-calendar-check',
-                    'color' => 'purple'
-                ],
-                'delete' => [
-                    'title' => lang('UI.notificationTitleAppointmentDelete'),
-                    'icon' => 'fas fa-calendar-times',
-                    'color' => 'red'
-                ],
-                'cancel' => [
-                    'title' => lang('UI.notificationTitleAppointmentCancel'),
-                    'icon' => 'fas fa-calendar-times',
-                    'color' => 'red'
-                ]
-            ],
-            'examination' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitleExaminationCreate'),
-                    'icon' => 'fas fa-stethoscope',
-                    'color' => 'green'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitleExaminationUpdate'),
-                    'icon' => 'fas fa-clipboard-check',
-                    'color' => 'blue'
-                ]
-            ],
-            'treatment' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitleTreatmentCreate'),
-                    'icon' => 'fas fa-tooth',
-                    'color' => 'green'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitleTreatmentUpdate'),
-                    'icon' => 'fas fa-edit',
-                    'color' => 'blue'
-                ],
-                'complete' => [
-                    'title' => lang('UI.notificationTitleTreatmentComplete'),
-                    'icon' => 'fas fa-check-circle',
-                    'color' => 'green'
-                ]
-            ],
-            'inventory' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitleInventoryCreate'),
-                    'icon' => 'fas fa-box',
-                    'color' => 'green'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitleInventoryUpdate'),
-                    'icon' => 'fas fa-edit',
-                    'color' => 'blue'
-                ],
-                'low_stock' => [
-                    'title' => lang('UI.notificationTitleInventoryLowStock'),
-                    'icon' => 'fas fa-exclamation-triangle',
-                    'color' => 'yellow'
-                ]
-            ],
-            'finance' => [
-                'create' => [
-                    'title' => lang('UI.notificationTitleFinanceCreate'),
-                    'icon' => 'fas fa-dollar-sign',
-                    'color' => 'green'
-                ],
-                'update' => [
-                    'title' => lang('UI.notificationTitleFinanceUpdate'),
-                    'icon' => 'fas fa-edit',
-                    'color' => 'blue'
-                ],
-                'delete' => [
-                    'title' => lang('UI.notificationTitleFinanceDelete'),
-                    'icon' => 'fas fa-trash-alt',
-                    'color' => 'red'
-                ]
-            ],
-            'auth' => [
-                'password_reset_failed' => [
-                    'title' => lang('UI.notificationTitleAuthPasswordResetFailed'),
-                    'icon' => 'fas fa-unlock-alt',
-                    'color' => 'red'
-                ]
-            ]
-        ];
-
-        if ($entityType === 'appointment' && $action === 'status') {
-            return $configs['appointment']['update'];
-        }
-
-        return $configs[$entityType][$action] ?? [
-            'title' => lang('UI.notificationTitleSystemActivity'),
-            'icon' => 'fas fa-cog',
-            'color' => 'gray'
-        ];
-    }
-
-    /**
-     * Build notification message
-     */
-    private function buildMessage($activity, $actionConfig)
+    private function buildMessage(array $activity, ?array $record): string
     {
         $userName = trim(((string) ($activity['first_name'] ?? '')) . ' ' . ((string) ($activity['last_name'] ?? '')));
         $displayName = $userName !== '' ? $userName : lang('UI.notificationUnknownUser');
@@ -442,7 +330,7 @@ class ActivityLogModel extends TenantAwareModel
         $messageKey = $messageKeys[$activity['entity_type'] . '.' . $activity['action']] ?? 'notificationMessageSystemActivity';
         $fallbackMessage = lang('UI.' . $messageKey, ['name' => $displayName]);
         $description = trim((string) ($activity['description'] ?? ''));
-        $structuredMessage = $this->buildStructuredMessage($activity, $displayName);
+        $structuredMessage = $this->buildStructuredMessage($activity, $displayName, $record);
 
         if ($structuredMessage !== null) {
             return $structuredMessage;
@@ -455,274 +343,65 @@ class ActivityLogModel extends TenantAwareModel
         return $fallbackMessage;
     }
 
-    private function buildStructuredMessage(array $activity, string $displayName): ?string
+    private const DETAIL_MESSAGES = [
+        'patient' => ['create'=>'Create', 'update'=>'Update', 'delete'=>'Delete'],
+        'appointment' => ['create'=>'Create', 'update'=>'Update', 'delete'=>'Delete', 'cancel'=>'Cancel', 'reschedule'=>'Update'],
+        'examination' => ['create'=>'Create', 'update'=>'Update'],
+        'treatment' => ['create'=>'Create', 'update'=>'Update', 'delete'=>'Delete', 'complete'=>'Complete'],
+        'finance' => ['create'=>'Create', 'update'=>'Update', 'delete'=>'Delete', 'refund'=>'Update'],
+    ];
+
+    private function relatedNotificationRecords(int $clinicId, string $type, array $ids): array
     {
-        $entityType = (string) ($activity['entity_type'] ?? '');
-        $action = (string) ($activity['action'] ?? '');
-
-        if ($entityType === 'appointment') {
-            return $this->buildAppointmentNotificationMessage($activity, $displayName, $action);
+        if ($ids === [] || $clinicId <= 0) {
+            return [];
         }
-
-        if ($entityType === 'patient') {
-            return $this->buildPatientNotificationMessage($activity, $displayName, $action);
+        if ($type === 'patient') {
+            $query = $this->db->table('patients r')->select('r.id, r.first_name, r.last_name');
+        } else {
+            [$table, $fields] = match ($type) {
+                'appointment' => ['appointments', 'r.appointment_type'],
+                'examination' => ['examinations', 'r.examination_type'],
+                'treatment' => ['treatments', 'r.treatment_name, r.treatment_type'],
+                'finance' => ['finances', 'r.transaction_type, r.counterparty_name'],
+            };
+            $query = $this->db->table($table . ' r')
+                ->select('r.id, p.first_name, p.last_name, ' . $fields)
+                ->join('patients p', 'p.id = r.patient_id AND p.clinic_id = r.clinic_id', 'left');
         }
-
-        if ($entityType === 'examination') {
-            return $this->buildExaminationNotificationMessage($activity, $displayName, $action);
-        }
-
-        if ($entityType === 'treatment') {
-            return $this->buildTreatmentNotificationMessage($activity, $displayName, $action);
-        }
-
-        if ($entityType === 'finance') {
-            return $this->buildFinanceNotificationMessage($activity, $displayName, $action);
-        }
-
-        return null;
+        $records = $query->where('r.clinic_id', $clinicId)->whereIn('r.id', $ids)->get()->getResultArray();
+        return array_column($records, null, 'id');
     }
 
-    private function buildAppointmentNotificationMessage(array $activity, string $displayName, string $action): ?string
+    private function buildStructuredMessage(array $activity, string $displayName, ?array $record): ?string
     {
-        $appointmentId = (int) ($activity['entity_id'] ?? 0);
-        $clinicId = (int) ($activity['clinic_id'] ?? 0);
-        if ($appointmentId <= 0 || $clinicId <= 0) {
+        $type = $activity['entity_type'];
+        $suffix = self::DETAIL_MESSAGES[$type][$activity['action']] ?? null;
+        if (!$record || !$suffix) {
             return null;
         }
-
-        $appointment = $this->db->table('appointments a')
-            ->select('a.appointment_type, p.first_name, p.last_name')
-            ->join('patients p', 'p.id = a.patient_id', 'left')
-            ->where('a.clinic_id', $clinicId)
-            ->where('a.id', $appointmentId)
-            ->get()
-            ->getRowArray();
-
-        if (!$appointment) {
-            return null;
+        $patient = trim(($record['first_name'] ?? '') . ' ' . ($record['last_name'] ?? ''));
+        $args = ['name' => $displayName, 'patient' => $patient !== '' ? $patient : lang('UI.notificationUnknownPatient')];
+        switch ($type) {
+            case 'appointment':
+                $args['type'] = $this->getAppointmentTypeLabel((string) ($record['appointment_type'] ?? ''));
+                break;
+            case 'examination':
+                $args['type'] = $this->getExaminationTypeLabel((string) ($record['examination_type'] ?? ''));
+                break;
+            case 'treatment':
+                $args['type'] = trim((string) ($record['treatment_name'] ?? ''));
+                if ($args['type'] === '') {
+                    $args['type'] = ucwords(str_replace('_', ' ', (string) ($record['treatment_type'] ?? 'treatment')));
+                }
+                break;
+            case 'finance':
+                $args['transaction'] = $this->getFinanceTransactionLabel((string) ($record['transaction_type'] ?? ''));
+                $target = $patient !== '' ? $patient : trim((string) ($record['counterparty_name'] ?? ''));
+                $args['target'] = $target !== '' ? $target : lang('UI.notificationUnknownRecordTarget');
+                break;
         }
-
-        $appointmentType = $this->getAppointmentTypeLabel((string) ($appointment['appointment_type'] ?? ''));
-        $patientName = trim(((string) ($appointment['first_name'] ?? '')) . ' ' . ((string) ($appointment['last_name'] ?? '')));
-        if ($patientName === '') {
-            $patientName = lang('UI.notificationUnknownPatient');
-        }
-
-        $messageKeys = [
-            'create' => 'notificationMessageAppointmentCreateDetailed',
-            'update' => 'notificationMessageAppointmentUpdateDetailed',
-            'delete' => 'notificationMessageAppointmentDeleteDetailed',
-            'cancel' => 'notificationMessageAppointmentCancelDetailed',
-            'reschedule' => 'notificationMessageAppointmentUpdateDetailed',
-        ];
-
-        $messageKey = $messageKeys[$action] ?? null;
-        if ($messageKey === null) {
-            return null;
-        }
-
-        return lang('UI.' . $messageKey, [
-            'name' => $displayName,
-            'type' => $appointmentType,
-            'patient' => $patientName,
-        ]);
-    }
-
-    private function buildPatientNotificationMessage(array $activity, string $displayName, string $action): ?string
-    {
-        $patientId = (int) ($activity['entity_id'] ?? 0);
-        $clinicId = (int) ($activity['clinic_id'] ?? 0);
-        if ($patientId <= 0 || $clinicId <= 0) {
-            return null;
-        }
-
-        $patient = $this->db->table('patients')
-            ->select('first_name, last_name')
-            ->where('clinic_id', $clinicId)
-            ->where('id', $patientId)
-            ->get()
-            ->getRowArray();
-
-        if (!$patient) {
-            return null;
-        }
-
-        $patientName = trim(((string) ($patient['first_name'] ?? '')) . ' ' . ((string) ($patient['last_name'] ?? '')));
-        if ($patientName === '') {
-            $patientName = lang('UI.notificationUnknownPatient');
-        }
-
-        $messageKeys = [
-            'create' => 'notificationMessagePatientCreateDetailed',
-            'update' => 'notificationMessagePatientUpdateDetailed',
-            'delete' => 'notificationMessagePatientDeleteDetailed',
-        ];
-
-        $messageKey = $messageKeys[$action] ?? null;
-        if ($messageKey === null) {
-            return null;
-        }
-
-        return lang('UI.' . $messageKey, [
-            'name' => $displayName,
-            'patient' => $patientName,
-        ]);
-    }
-
-    private function buildExaminationNotificationMessage(array $activity, string $displayName, string $action): ?string
-    {
-        $examinationId = (int) ($activity['entity_id'] ?? 0);
-        $clinicId = (int) ($activity['clinic_id'] ?? 0);
-        if ($examinationId <= 0 || $clinicId <= 0) {
-            return null;
-        }
-
-        $examination = $this->db->table('examinations e')
-            ->select('e.examination_type, p.first_name, p.last_name')
-            ->join('patients p', 'p.id = e.patient_id', 'left')
-            ->where('e.clinic_id', $clinicId)
-            ->where('e.id', $examinationId)
-            ->get()
-            ->getRowArray();
-
-        if (!$examination) {
-            return null;
-        }
-
-        $examinationType = $this->getExaminationTypeLabel((string) ($examination['examination_type'] ?? ''));
-        $patientName = trim(((string) ($examination['first_name'] ?? '')) . ' ' . ((string) ($examination['last_name'] ?? '')));
-        if ($patientName === '') {
-            $patientName = lang('UI.notificationUnknownPatient');
-        }
-
-        $messageKeys = [
-            'create' => 'notificationMessageExaminationCreateDetailed',
-            'update' => 'notificationMessageExaminationUpdateDetailed',
-        ];
-
-        $messageKey = $messageKeys[$action] ?? null;
-        if ($messageKey === null) {
-            return null;
-        }
-
-        return lang('UI.' . $messageKey, [
-            'name' => $displayName,
-            'type' => $examinationType,
-            'patient' => $patientName,
-        ]);
-    }
-
-    private function buildTreatmentNotificationMessage(array $activity, string $displayName, string $action): ?string
-    {
-        $treatmentId = (int) ($activity['entity_id'] ?? 0);
-        $clinicId = (int) ($activity['clinic_id'] ?? 0);
-        if ($treatmentId <= 0 || $clinicId <= 0) {
-            return null;
-        }
-
-        $treatment = $this->db->table('treatments t')
-            ->select('t.treatment_name, t.treatment_type, p.first_name, p.last_name')
-            ->join('patients p', 'p.id = t.patient_id AND p.clinic_id = t.clinic_id', 'left')
-            ->where('t.clinic_id', $clinicId)
-            ->where('t.id', $treatmentId)
-            ->get()
-            ->getRowArray();
-
-        if (!$treatment) {
-            return null;
-        }
-
-        $treatmentLabel = trim((string) ($treatment['treatment_name'] ?? ''));
-        if ($treatmentLabel === '') {
-            $treatmentLabel = ucwords(str_replace('_', ' ', (string) ($treatment['treatment_type'] ?? 'treatment')));
-        }
-
-        $patientName = trim(((string) ($treatment['first_name'] ?? '')) . ' ' . ((string) ($treatment['last_name'] ?? '')));
-        if ($patientName === '') {
-            $patientName = lang('UI.notificationUnknownPatient');
-        }
-
-        $messageKeys = [
-            'create' => 'notificationMessageTreatmentCreateDetailed',
-            'update' => 'notificationMessageTreatmentUpdateDetailed',
-            'delete' => 'notificationMessageTreatmentDeleteDetailed',
-            'complete' => 'notificationMessageTreatmentCompleteDetailed',
-        ];
-
-        $messageKey = $messageKeys[$action] ?? null;
-        if ($messageKey === null) {
-            return null;
-        }
-
-        return lang('UI.' . $messageKey, [
-            'name' => $displayName,
-            'type' => $treatmentLabel,
-            'patient' => $patientName,
-        ]);
-    }
-
-    private function buildFinanceNotificationMessage(array $activity, string $displayName, string $action): ?string
-    {
-        $financeId = (int) ($activity['entity_id'] ?? 0);
-        $clinicId = (int) ($activity['clinic_id'] ?? 0);
-        if ($financeId <= 0 || $clinicId <= 0) {
-            return null;
-        }
-
-        $finance = $this->db->table('finances f')
-            ->select('f.transaction_type, f.counterparty_name, p.first_name, p.last_name')
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->where('f.id', $financeId)
-            ->get()
-            ->getRowArray();
-
-        if (!$finance) {
-            return null;
-        }
-
-        $transactionLabel = $this->getFinanceTransactionLabel((string) ($finance['transaction_type'] ?? ''));
-        $targetName = trim(((string) ($finance['first_name'] ?? '')) . ' ' . ((string) ($finance['last_name'] ?? '')));
-        if ($targetName === '') {
-            $targetName = trim((string) ($finance['counterparty_name'] ?? ''));
-        }
-        if ($targetName === '') {
-            $targetName = lang('UI.notificationUnknownRecordTarget');
-        }
-
-        $messageKeys = [
-            'create' => 'notificationMessageFinanceCreateDetailed',
-            'update' => 'notificationMessageFinanceUpdateDetailed',
-            'delete' => 'notificationMessageFinanceDeleteDetailed',
-            'refund' => 'notificationMessageFinanceUpdateDetailed',
-        ];
-
-        $messageKey = $messageKeys[$action] ?? null;
-        if ($messageKey === null) {
-            return null;
-        }
-
-        return lang('UI.' . $messageKey, [
-            'name' => $displayName,
-            'transaction' => $transactionLabel,
-            'target' => $targetName,
-        ]);
-    }
-
-    private function getEntityTypeLabel(string $entityType): string
-    {
-        $keyMap = [
-            'patient' => 'notificationTypePatient',
-            'appointment' => 'notificationTypeAppointment',
-            'examination' => 'notificationTypeExamination',
-            'treatment' => 'notificationTypeTreatment',
-            'inventory' => 'notificationTypeInventory',
-            'finance' => 'notificationTypeFinance',
-            'auth' => 'notificationTypeSystem',
-        ];
-
-        return lang('UI.' . ($keyMap[$entityType] ?? 'notificationTypeSystem'));
+        return lang('UI.notificationMessage' . ucfirst($type) . $suffix . 'Detailed', $args);
     }
 
     private function getAppointmentTypeLabel(string $appointmentType): string
@@ -762,25 +441,6 @@ class ActivityLogModel extends TenantAwareModel
         }
 
         return ucwords(str_replace('_', ' ', $examinationType));
-    }
-
-    private function resolveNotificationUrl(string $entityType, $entityId): string
-    {
-        $id = (int) $entityId;
-        if ($id <= 0) {
-            return base_url('notifications');
-        }
-
-        return match ($entityType) {
-            'patient' => base_url('patient/' . $id),
-            'appointment' => base_url('appointment/' . $id),
-            'treatment' => base_url('treatment/' . $id),
-            'examination' => base_url('examination/' . $id),
-            'prescription' => base_url('prescription/' . $id),
-            'finance' => base_url('finance/' . $id),
-            'inventory' => base_url('inventory/' . $id),
-            default => base_url('notifications'),
-        };
     }
 
     private function shouldUseActivityDescriptionForLocale(string $description): bool

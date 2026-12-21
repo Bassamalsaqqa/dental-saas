@@ -25,13 +25,13 @@ final class ProviderAllocationInput
         ];
     }
 
-    public static function restoredCreateDraft(array $picker): array
+    public static function restoredCreateDraft(array $picker, ?array $retry = null): array
     {
         if (!$picker['restore']) {
             return [];
         }
-        $draft = session()->getFlashdata('finance_create_providers');
-        $expected = self::createDraft(session('_ci_old_input')['post'] ?? [],
+        $draft = $retry['providers'] ?? null;
+        $expected = self::createDraft($retry['draft'] ?? [],
             (int) session('active_clinic_id'), (int) session('user_id'));
         if (!$expected || $draft !== $expected) {
             return [];
@@ -44,6 +44,7 @@ final class ProviderAllocationInput
             // Each rendered retry owns its own evidence, including across tabs.
             $token = bin2hex(random_bytes(24));
             $draft['scope'][3] = $picker['source'] ?? $draft['scope'][3];
+            $draft['context'] = \App\Libraries\StudioContext::marker();
             session()->setTempdata('finance_pending_' . $token, $draft, (int) config('Session')->expiration);
             $fields['provider_recovery'] = $token;
         }
@@ -57,6 +58,10 @@ final class ProviderAllocationInput
             return [];
         }
         $draft = session()->getTempdata('finance_pending_' . $token);
+        if (($draft['context'] ?? null) !== \App\Libraries\StudioContext::marker()) {
+            return [];
+        }
+        unset($draft['context']);
         $context = array_intersect_key($post, array_flip(['patient_id', 'source_modal', 'transaction_type']));
         $expected = self::createDraft($context, $clinic, $actor);
         return $expected && $expected['scope'] === ($draft['scope'] ?? null) ? $draft : [];

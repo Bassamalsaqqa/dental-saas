@@ -1,0 +1,118 @@
+<?php
+declare(strict_types=1);
+
+// Render the actual template with synthetic records, without CI, storage or feature activation.
+if (PHP_SAPI !== 'cli') exit(2);
+define('APPPATH', dirname(__DIR__, 2) . '/app/');
+function check(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($GLOBALS['locale'] . ' ' . $message);
+}
+function helper($name) {}
+function asset_version($path) { return 'fixture'; }
+function base_url($path) { return '/' . $path; }
+function site_url($path) { return '/' . $path; }
+function csrf_field() { return '<input type="hidden" name="csrf" value="fixture">'; }
+function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
+function lang($key)
+{
+    [$group, $name] = explode('.', $key, 2);
+    check($group === 'InvoiceCorrections' && isset($GLOBALS['labels'][$name]), "Missing $key");
+    return $GLOBALS['labels'][$name];
+}
+function session()
+{
+    return new class {
+        public function getFlashdata($key) { return $GLOBALS['flash'][$key] ?? null; }
+    };
+}
+function service($name)
+{
+    check($name === 'request', 'Unexpected service');
+    return new class {
+        public function getLocale() { return $GLOBALS['locale']; }
+    };
+}
+
+final class CorrectionDocumentView
+{
+    public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
+    public function section($name) {}
+    public function endSection() {}
+    public function render(array $document, bool $canWrite): string
+    {
+        $idempotencyKey = 'allocation-fixture-key';
+        ob_start();
+        require APPPATH . 'Views/finance/corrections/document.php';
+        return ob_get_clean();
+    }
+}
+
+$view = new CorrectionDocumentView();
+$correction = ['id'=>17, 'finance_id'=>23, 'document_number'=>'DOC-17', 'amount_original'=>'123.40',
+    'currency'=>'ILS', 'issued_at'=>'2026-12-01 10:01:00', 'created_by'=>8, 'reason'=>"سبب\n<test> & text"];
+$application = ['amount_original'=>'20.50', 'currency'=>'ILS', 'created_at'=>'2026-12-02 11:22:00', 'return_history'=>[]];
+$history = [['created_at'=>'2026-12-03 12:34:00', 'reason'=>'<returned> & إرجاع']];
+$rows = [
+    ['id'=>31, 'target_finance_id'=>101] + $application,
+    ['id'=>32, 'target_finance_id'=>102, 'return_history'=>$history] + $application,
+    ['id'=>33, 'target_finance_id'=>103] + $application,
+];
+
+foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
+    $labels = require APPPATH . "Language/$locale/InvoiceCorrections.php";
+    $flash = ['correction_success'=>'<issued>'];
+    $document = compact('correction') + ['applications'=>$rows, 'source_hash'=>'source-fixture'];
+    $html = $view->render($document, true);
+    foreach (['studio-corrections.css?v=fixture', 'dir="' . $dir . '"', 'href="/finance/23/corrections"',
+        'href="/finance/23"', 'role="status">&lt;issued&gt;', 'DOC-17', '123.40', '20.50 ILS',
+        esc($correction['reason']), $history[0]['created_at'], esc($history[0]['reason'])] as $part) {
+        check(str_contains($html, $part), "Missing $part");
+    }
+    foreach (['document','operationalNotice','preservation','noEdit','audit','returned','printHelp',
+        'separateRefund','returnConfirm','returnApplication','allocateConfirm','allocateAction','allocationHelp'] as $key) {
+        check(str_contains($html, esc($labels[$key])), "Missing $key");
+    }
+    check(!preg_match('~<(main|style|script|test|returned|issued)\b~i', $html), 'Unexpected markup');
+    $dom = new DOMDocument();
+    $dom->loadHTML('<meta charset="utf-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+    $xpath = new DOMXPath($dom);
+    check($xpath->query('//form')->length === 3, 'Only two pending returns and allocation');
+    $keys = [];
+    foreach (['applications/31/return', 'applications/33/return', 'allocate'] as $path) {
+        $form = $xpath->query("//form[@action='/finance/corrections/17/$path' and @method='post']")->item(0);
+        check($form && str_contains($form->getAttribute('class'), 'ic-noprint'), "Missing or printable $path");
+        foreach (['input[@name="csrf" and @value="fixture"]', 'input[@name="idempotency_key" and @type="hidden"]',
+            'input[@type="checkbox" and @name="confirm" and @value="1" and @required and not(@checked)]',
+            'button[@type="submit"]'] as $field) {
+            check($xpath->query('.//' . $field, $form)->length === 1, "$path $field");
+        }
+        $key = $xpath->evaluate('string(.//input[@name="idempotency_key"]/@value)', $form);
+        if ($path === 'allocate') {
+            check($key === 'allocation-fixture-key', 'Allocation identity');
+            check($xpath->evaluate('string(.//input[@name="source_hash"]/@value)', $form) === 'source-fixture', 'Source identity');
+            foreach (['target_finance_id'=>['numeric', '[0-9]+', 18], 'amount_original'=>['decimal', '[0-9]+([.][0-9]{1,2})?', 20]] as $name => [$mode, $pattern, $max]) {
+                check($xpath->query(".//input[@name='$name' and @required and @inputmode='$mode' and @pattern='$pattern' and @maxlength='$max']", $form)->length === 1, $name);
+            }
+        } else {
+            check((bool) preg_match('/^[a-f0-9]{48}$/D', $key) && !in_array($key, $keys, true), 'Unique return identity');
+            $keys[] = $key;
+            check($xpath->query('.//textarea[@name="reason" and @maxlength="2000" and @required]', $form)->length === 1, 'Required return reason');
+            $details = $form->getAttribute('aria-describedby');
+            $target = $path === 'applications/31/return' ? '101' : '103';
+            check($xpath->query("//*[@id='$details']//bdi[text()='$target']")->length === 1, "Wrong replacement for $path");
+        }
+    }
+    $flash = ['correction_error'=>'<rejected>'];
+    $viewer = $view->render($document, false);
+    check(!preg_match('~<form|source-fixture|allocation-fixture-key~', $viewer), 'Viewer received write controls');
+    check(str_contains($viewer, 'role="alert">&lt;rejected&gt;') && str_contains($viewer, esc($history[0]['reason'])), 'Viewer feedback and history');
+    unset($document['source_hash']);
+    $returns = $view->render($document, true);
+    check(substr_count($returns, '<form') === 2 && !str_contains($returns, '/allocate'), 'Missing source must only block allocation');
+    $document['applications'] = [];
+    $document['source_hash'] = 'source-fixture';
+    $empty = $view->render($document, true);
+    check(substr_count($empty, '<form') === 1 && str_contains($empty, '/allocate'), 'Empty history still allows first allocation');
+}
+echo "PASS correction document EN/AR, writer, viewer, returned, missing source and empty history\n";

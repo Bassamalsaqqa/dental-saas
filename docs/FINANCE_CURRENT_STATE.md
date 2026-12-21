@@ -1,73 +1,45 @@
-# Finance Current State
+# Clinic finance
 
-Installed release and activation authority: [PROJECT_STATE.md](PROJECT_STATE.md). Current usability findings and work: [WORK_PROGRAM.md](WORK_PROGRAM.md).
+[Installed PR 32 and activation](PROJECT_STATE.md) · [Finance and stock evidence](WORK_PROGRAM.md#finance-and-stock-evidence) · [Clinical traceability](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md#canonical-chain)
 
-## User Surfaces
+## Access and balances
 
-- `/finance`: daily clinic finance workspace.
-- `/finance/reports`: owner/accounting summaries.
-- `/finance/payables`: unpaid expenses, including salaries and supplier/vendor obligations.
-- `/finance/payouts`: provider obligations and payments.
-- `/finance/transfers`: movement between liquidity accounts.
-- `/finance/expenses/create`: expense entry, including the Salaries category; this is distinct from patient-linked provider shares.
+[Routes](../app/Config/Routes.php) enforce separate grants within the authorized clinic. No automatic grants or plan changes.
 
-## Canonical Lanes
+| Under `/finance` | Authority |
+| --- | --- |
+| Home, statements and print, payables, payouts, transfers | `finance:view`. Home shows all five figures. Transaction list spans all dates. |
+| `/reports` | `finance:reports` and report entitlement for detailed analysis |
+| Statement CSV | View plus `finance:export` and `exports.enabled` |
+| Documents, expenses and transfers | `finance:create` to create, `finance:edit` for edits and settlement, `finance:delete` for eligible removals |
 
-| Lane | Owns |
-|---|---|
-| Patient finance | Charges, invoices, payments, refunds, adjustments, balance due |
-| Payables | Unpaid expense balances (including salaries), supplier/vendor bills and settlements |
-| Provider payouts | Shares owed and paid to clinic/outside providers |
-| Treasury | Safe cash, bank, checks, and internal transfers |
-| Inventory COGS | Material cost posted as an expense with source linkage |
+Home defaults to the clinic month. Home and analysis show **received** and **paid** during the period, **recorded funds**, **patients owe** and **clinic owes** through the ending date over all history. No profit or equity headline. Reports overview and legacy Finance reports share cash evidence. Patient snapshot shares receivables.
 
-Provider payouts and supplier payables follow their own obligation and settlement records. Internal transfers only change the location of recorded funds.
+Document dates establish obligations. Dated receipts, payouts and corrections establish movement. Keep booked currency for invoices, supplier/salary bills and receipts, native provider units and historical rates regardless of later preferences. Use payment date for receipts and keep their booked units. Legacy direct entries prefer paid, document then row date. Withhold affected totals for undated expense cash or uncertain history, including funds when custody is uncertain. Transfers only move recorded funds among safe cash, bank and checks.
 
-## Dated balances and statements
+[Statements](../app/Services/FinanceStatementReadService.php) default to complete history with optional date bounds. Search authorized patients, suppliers, clinic providers, employees and unlinked salary payees. Clear obsolete actions on account-type change. One snapshot covers opening, closing, net movements and separate dated receipts. Accounts, documents and event keys default to 100 rows with independent SQL paging. Totals, print and privately staged complete CSV cover the full selected account, period and provider currency. [Measurements](WORK_PROGRAM.md#issue-29-verification).
 
-Statements default to complete history with optional date bounds. Account lists and document and event pages use 100 rows by default. The screen pages documents and event keys independently in SQL with full-scope totals. CSV stages complete output in private temporary files before delivery. Print, CSV and totals use the full selected account and period. The account picker searches the authorized directory and clears obsolete actions when account type changes. See [measurements and limits](WORK_PROGRAM.md#issue-29-verification).
+## Recording money
 
-- Finance analysis groups money received and money paid for the selected period. Recorded funds, patients owe and clinic owes show positions at the ending date. There is no profit or equity headline.
-- Dates on documents establish obligations and dated receipts, payouts and corrections establish movement. Summary queries use the full set of records. Detail pagination has no effect on totals. The Reports overview and legacy Finance report entry follow the same cash evidence. The Reports patient snapshot uses the same receivable projection.
-- Invoices and supplier/salary bill balances use the proven booked currency. Provider positions retain native units. A stored receipt uses its booked unit and payment date. Legacy direct transactions prefer the paid date, then document date and row date. A later currency preference cannot relabel historical amounts. Undated expense cash and unprovable accounting history leave affected totals unavailable, including recorded funds when custody is affected.
-- Account statements search patients, suppliers, clinic providers, employees and unlinked salary payees. Opening, closing and cash detail use one read snapshot over the dated projections. Rows show net balance movement and dated receipts separately. Print and CSV apply the selected account, date window and provider currency. Statement settlement actions open the canonical current-balance writer and its replay controls. Reports and statements use existing tenant and permission rules.
-- An expense is recorded unpaid by default. Initial payments require an explicit amount, method and date. The amount must agree with the selected payment status. The stock receipt records only quantity, movement and cost. The operator can use its reference to prepare one supplier bill against the receipt. The bill transaction locks the receipt and resolves an exact retry to the existing bill. Changed terms return a conflict. Unconfirmed commits lead to the source receipt for reconciliation. Actual settlement receipts count as cash, including receipts on COGS-category expenses. Source-linked usage without a settlement is noncash.
-- An optional tenant employee association can be recorded when creating a salary bill. Identity and display-name snapshot persist with the bill, including after deactivation. A historical free-text bill stays unlinked. The reviewed association schema and new-write flag are deployed and enabled; existing Finance authorization still applies.
+- **Patients.** Treatment can explicitly capture charges with patient, exam, procedure/treatment, visit, provider, amount, currency and source where known. Money Trail links these through invoice, receipt, provider obligation and stock cost. The backend calculates all amounts. Procedure transitions never bill. Receive payment uses current statements and an open invoice. Statements and document drawers reuse the locked writer. Standalone receipts leave invoices untouched.
+- **Bills.** `/expenses/create` defaults unpaid. Initial payment needs amount consistent with status, method and date. Stock receipt records quantity, movement and cost only. Lock its reference for one supplier bill. Exact retry returns that bill. Changed terms conflict. Reconcile uncertain saves at the receipt. Source-linked usage posts noncash COGS. Actual settlements count as cash even on COGS expenses.
+- **Salary.** Employee association is enabled. Explicitly link or create the employee from doctor profile, record a Salaries expense, settle through `/payables`. Keep identity and name snapshot after deactivation. Profile shows paid/outstanding by currency and dated statements. No automatic accrual or linkage of legacy text.
+- **Shares.** Enter fixed or percentage shares of the patient transaction total in base currency. Leave new rates blank and retain stored/rejected values. Choose active clinic members independently of scheduling or name outside providers per allocation. Statements use durable user IDs. Never merge guest names. Pay via `/payouts`, inspect transaction `#provider-payouts` or user history. Never duplicate as salary or claw back automatically.
 
-## Finance overview access and payment navigation
+## Settlement and recovery
 
-Policy selected for the Owner’s simple Finance workspace: all five overview figures are available under existing `finance:view` within the authorized clinic. Detailed Reports retain their separate report permission and plan entitlement; overview access grants no settlement, export or mutation authority. No roles, permissions or plan flags are automatically changed.
+PR 22 (`9e1f8558`) deployed [settlement protection](../app/Services/FinanceSettlementRequestService.php). Require `finance_settlement_requests`, server-issued identities and locked revisions for payments, refunds, supplier and provider settlement. Fail closed on missing prerequisites. Exact retries return original results. Reject changed terms and stale writes. Preserve original calculations, receipts and history.
 
-The Finance homepage uses the same dated owner position and undated-cash uncertainty rule as Reports, with five labelled figures: received, paid, recorded funds, patients owe and clinic owes. The overview defaults to the clinic-local current month; closing balances include all qualifying history through the ending date. The transaction list remains explicitly labelled as all dates. Receive payment uses current patient statements rather than an analytical cutoff, opens an unpaid invoice, and uses the existing locked settlement dialog. Standalone receipts are clearly separated and do not settle an invoice. Invoice/bill record drawers expose the same payment path. Named visiting-provider payouts remain separate source allocations; unified provider account statements use durable clinic-user identities and do not guess that matching guest names identify one person. No additional guest identity system or historical salary association was introduced.
+### Local candidate on `c11a95fe`
 
-## Clinical Traceability
+- [Review](../app/Libraries/SettlementReview.php) a lost acknowledgement against the same request and receipt before starting another entry. [Rejected edits](../app/Libraries/FinanceEditRetry.php) retain eligible fields only while document and allocation versions match. Reattach files. Reconcile conflicts and unknown saves before retry. [Public conditional writes](API_CONTRACT.md#optional-conditional-writes) remain optional.
+- [Receipt copies](../app/Controllers/Finance.php) use passive GET `/finance/{id}/invoice?receipt={paymentId}` for a payment on that patient invoice. Keep full invoice print and archive independent. Show [balance after payment](../app/Services/InvoiceReceiptHistory.php) only when booked unit, receipt ID order, creation and audit sequence, matching acknowledgements or detailed payment evidence, reversals, adjustments and final balances reconcile. Backdated dates cannot establish posting order. Cancellation, correction effects, partial schema or incomplete proof withhold historical balances. Never substitute current due.
+- [First full void](../app/Controllers/Finance.php) of an untouched supported foreign receipt preserves valid original cents and stored rate. After refunds, convert only the remaining reversal at the validated rate. [Daily receipts](../tests/standalone/FinanceDayReceipts.php) separate physical cash from all methods.
 
-- Treatments may explicitly capture a clinical charge line.
-- Charge lines retain patient, examination, treatment/procedure, appointment, provider, amount, currency, and source context where available.
-- Money Trail views connect clinical source -> charge -> invoice -> payment -> provider obligation -> inventory cost.
-- Procedure transitions never bill automatically.
-- Invoice/payment/provider calculations remain backend-owned.
+## Disabled features and gaps
 
-## Remaining Gaps
+**Invoice corrections stay off.** Approval requires `finance:approve_corrections`. Preserve invoices, payments and provider history. Replacement applications transfer backing at equal FX. Incoming credit cannot fund refunds. Return applications in full. After ledger activation source rollback alone is insufficient. See [policy](M2C_INVOICE_CORRECTION_POLICY.md), [evidence](M2C_IMPLEMENTATION_EVIDENCE_20261021.md) and [release procedure](M2C_RELEASE_PROCEDURE.md).
 
-- Invoice line allocation to individual clinical charges.
-- Payment allocation by line/provider and production-versus-collection reporting.
-- Opening/counting/reconciliation workflows for liquidity accounts.
-- Bounced checks, bank fees, delayed card settlement, and recurring bills.
-- Insurance claims, write-offs, denials, and responsibility split.
+**Combined checkout stays off.** `FinanceCheckout.enabled` requires separate schema and activation approval plus create and edit. Keep separate invoice and payment entry available. Use invoice currency, clinic dates and canonical liquidity/payment/FX rules (base rate 1). One checked transaction covers invoice, receipt, explicit providers, selected charges, replay identity and audit. Match clinic, actor, request, decimal inputs and uploaded check content, excluding CSRF and return navigation. Completed retries keep the original receipt even after refunds and enqueue no duplicate reminder. Roll back new DB writes on failure. Filesystem atomicity is unproven. [Historical evidence](ui-evidence/product-ux/README.md) grants no activation.
 
-Implementation sequencing is in `refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md`.
-
-## Operational boundaries
-
-- **Settlement protection is deployed** in PR #22 at `9e1f8558`, including `finance_settlement_requests`. Payment/refund/provider/supplier tasks require server-issued request identities and locked revisions; missing schema/preconditions fail closed. Matching retries return the original result; changed terms or stale state cannot silently produce another payment. Original calculations and receipts remain authoritative. [Recorded implementation evidence](ui-evidence/product-ux/README.md) contains historical pre-release status; [PROJECT_STATE.md](PROJECT_STATE.md) governs actual deployment.
-- **Invoice corrections remain OFF.** Original invoices, receipts and provider history are preserved. Incoming replacement applications transfer existing backing; refundable capacity excludes incoming amounts. Full returns, equal-FX applications and no automatic provider clawbacks remain policy limits. An activated correction ledger prevents treating source-only rollback as complete recovery. Policy, implementation evidence and rollout requirements live in [the correction policy](M2C_INVOICE_CORRECTION_POLICY.md), [its evidence](M2C_IMPLEMENTATION_EVIDENCE_20261021.md) and [its release procedure](M2C_RELEASE_PROCEDURE.md).
-- **Combined invoice/receipt checkout remains OFF.** `FinanceCheckout.enabled` requires both `finance:create` and `finance:edit`, separate schema/activation approval and no automatic permission grants. The receipt uses invoice currency and canonical payment/liquidity/FX rules (base currency requires rate 1), with clinic-local dates. Invoice, receipt, explicit provider entries, selected clinical lines, replay identity and audit share one checked transaction. Exact actor/clinic/request terms include uploaded check content, exclude CSRF/return navigation and retain decimal input identity; equivalent completed retries preserve the original receipt even after refunds and never enqueue another creation reminder. Failure rolls back new database writes, without claiming database/filesystem atomicity. Separate invoice/payment entry remains available.
-
-## Salary and provider shares
-
-From the doctor profile, link an existing employee explicitly or create the salary record there. Record a salary expense for that employee and settle any remaining balance through Bills & payables. The profile shows paid and outstanding amounts by currency and links to dated statements. Legacy text-only payees stay unlinked. No automatic accrual or matching by name.
-
-Provider shares are entered on their patient transaction as fixed amounts or percentages of its total in base currency. The financial selector lists active clinic members; named outside providers are supported separately. It is not the scheduling doctor directory. There is no verified automatic compensation agreement/default: the deployed interface leaves new rates blank and requires explicit entry, preserving stored/validation values. Pay a share through Provider balances; dated history is on transaction detail `#provider-payouts` and the existing user payout view. Do not enter the same outflow again as a salary expense. Existing no-automatic-clawback policy is unchanged.
-
-The homepage and Finance analysis share the dated owner summary. Finance analysis retains detailed cash reporting. [Release evidence](WORK_PROGRAM.md#finance-and-stock-evidence) covers receipt replay, split payment methods, dated treasury balances, statements and stock settlement.
+[Open work](WORK_PROGRAM.md) includes invoice-to-charge and payment-to-line/provider allocation, production versus collection, liquidity opening/counts/reconciliation, bounced checks, fees, card delays, recurring bills and insurance claims, write-offs, denials and responsibility splits.

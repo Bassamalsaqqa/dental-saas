@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\PatientWhatsAppModel;
+use App\Models\WhatsAppOptoutModel;
+use App\Services\NotificationDrivers\WhatsAppDriver;
 use DateTimeImmutable;
 use DateTimeZone;
 use Throwable;
@@ -12,6 +15,11 @@ final class WhatsAppCallQuota
     public const EXCEEDED = 'WA_CLINIC_QUOTA_EXCEEDED';
 
     private const LIMITS = ['per_hour_limit', 'daily_limit', 'monthly_limit', 'per_patient_daily_limit'];
+
+    /** Quota-only callers have no transport payload. The client pins one destination per send. */
+    public function __construct(private readonly ?array $recipient = null)
+    {
+    }
 
     /** Setup checks prerequisites. Admission rechecks against the locked policy and database clock. */
     public static function hasPolicy(array $policy, DateTimeImmutable $now, bool $patient = true): bool
@@ -73,9 +81,13 @@ final class WhatsAppCallQuota
                 return self::UNAVAILABLE;
             }
             $owned = true;
-            $policy = $db->query('SELECT suspended, quota_history_verified_at, per_hour_limit,
+            // Match policy editors' lock order. The identity lock joins this transaction
+            // and remains held through reservation, never through the HTTP request.
+            $lockPolicy = static fn() => $db->query('SELECT suspended, quota_history_verified_at, per_hour_limit,
                 daily_limit, monthly_limit, per_patient_daily_limit
                 FROM whatsapp_tenant_policies WHERE clinic_id = ? FOR UPDATE', [$clinicId])->getRowArray();
+            $contacts = $this->recipient === null ? null : new PatientWhatsAppModel($db);
+            $policy = $contacts ? $contacts->withIdentityLock($clinicId, $lockPolicy) : $lockPolicy();
             if (!$policy || empty($policy['quota_history_verified_at'])) {
                 return self::UNAVAILABLE;
             }
@@ -83,7 +95,25 @@ final class WhatsAppCallQuota
                 return 'WHATSAPP_TENANT_SUSPENDED';
             }
 
-            // Read the clock after any lock wait. First consistent read follows the locking read.
+            // Establish the read snapshot only after both locks, even on sender fallback.
+            if ($contacts) {
+                if ($patientId !== null) {
+                    $current = WhatsAppDriver::patientRecipient($contacts->findByPatient($clinicId, $patientId));
+                    if (!$current['ok']) {
+                        return 'WHATSAPP_RECIPIENT_CHANGED';
+                    }
+                    foreach (['wa_number', 'bsuid', 'parent_bsuid'] as $key) {
+                        if ((string) $current[$key] !== trim((string) ($this->recipient[$key] ?? ''))) {
+                            return 'WHATSAPP_RECIPIENT_CHANGED';
+                        }
+                    }
+                }
+                if ((new WhatsAppOptoutModel($db))->blocksRecipient($clinicId, $patientId, $this->recipient)) {
+                    return 'WHATSAPP_RECIPIENT_OPTOUT';
+                }
+            }
+
+            // Read the clock after any lock wait.
             $stamp = $db->query('SELECT UTC_TIMESTAMP(6) AS admitted_at')->getRowArray()['admitted_at'];
             $utc = new DateTimeZone('UTC');
             $now = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s.u', $stamp, $utc);

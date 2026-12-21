@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Libraries\PatientAttachmentReview;
+use App\Libraries\RecordRevision;
+use CodeIgniter\Exceptions\PageNotFoundException;
 use CodeIgniter\Database\BaseConnection;
 use App\Models\FileAttachmentModel;
 use App\Services\PlanGuard;
@@ -546,6 +549,31 @@ class StorageService
         if (!$this->attachmentModel->delete($id) || $db->affectedRows() !== 1) {
             throw new \RuntimeException('Logo retirement unconfirmed.');
         }
+    }
+
+    /** Caller holds the clinic and patient locks and must audit the returned name before commit. */
+    public function retirePatientAttachment(BaseConnection $db, int $clinic, int $patient, int $id, string $reviewed): string
+    {
+        $this->requireUploadOwner($db);
+        $files = $db->escapeIdentifiers($db->prefixTable('file_attachments'));
+        $contracts = $db->escapeIdentifiers($db->prefixTable('treatment_contracts'));
+        $fields = implode(', ', PatientAttachmentReview::FIELDS);
+        $row = $db->query("SELECT $fields FROM $files
+            WHERE clinic_id = ? AND id = ? AND entity_id = ? AND deleted_at IS NULL
+              AND BINARY entity_type = 'patient' AND BINARY purpose = 'attachment'
+              AND NOT EXISTS (SELECT 1 FROM $contracts WHERE clinic_id = ? AND signed_attachment_id = ?)
+            FOR UPDATE", [$clinic, $id, $patient, $clinic, $id])->getRowArray();
+        if (!$row) {
+            throw new PageNotFoundException('Attachment not found');
+        }
+        RecordRevision::check($reviewed, PatientAttachmentReview::revision($row));
+        $removed = $this->attachmentModel->where('clinic_id', $clinic)
+            ->where('entity_type', 'patient')->where('entity_id', $patient)
+            ->where('purpose', 'attachment')->delete($id);
+        if (!$removed || $db->affectedRows() !== 1) {
+            throw new \RuntimeException('Patient attachment retirement unconfirmed.');
+        }
+        return $row['original_name'];
     }
 
     /**

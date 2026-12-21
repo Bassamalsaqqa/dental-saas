@@ -220,6 +220,8 @@ class Permissions
     public static function getCategories()
     {
         $defaults = [
+            'activity_log' => 'Activity log',
+            'contracts' => 'Treatment agreements',
             'dashboard' => 'Dashboard',
             'patients' => 'Patient Management',
             'appointments' => 'Appointment Management',
@@ -250,6 +252,7 @@ class Permissions
     public static function getActionDescriptions()
     {
         $defaults = [
+            'approve_corrections' => 'Approve invoice corrections',
             'view' => 'View and read data',
             'create' => 'Create new records',
             'edit' => 'Edit existing records',
@@ -275,6 +278,7 @@ class Permissions
     public static function getActionLabels()
     {
         $defaults = [
+            'approve_corrections' => 'Approve invoice corrections',
             'view' => 'View',
             'create' => 'Create',
             'edit' => 'Edit',

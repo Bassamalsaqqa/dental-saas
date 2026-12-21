@@ -8,7 +8,10 @@ use CodeIgniter\RESTful\ResourceController;
 use Config\Database;
 use App\Models\AppointmentModel;
 use App\Services\AppointmentSchedulingService;
+use App\Libraries\ApiEntityTag;
 use App\Libraries\ApiRuntimeContext;
+use App\Services\AppointmentEffectiveSchedule;
+use App\Services\AppointmentStageReview;
 
 class Appointment extends ResourceController
 {
@@ -66,7 +69,7 @@ class Appointment extends ResourceController
             return $this->failValidationErrors(['INVALID_DATE' => 'Start date must not exceed end date.']);
         }
 
-        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+        if ((new AppointmentEffectiveSchedule($db))->ready()) {
             $fields[] = 'schedule_revision';
         }
         $rangeStart = $date ?: ($from ?: null);
@@ -136,22 +139,45 @@ class Appointment extends ResourceController
             if ($db->fieldExists($field, 'appointments')) $fields[] = $field;
         }
 
-        if ((new \App\Services\AppointmentEffectiveSchedule($db))->ready()) {
+        if ((new AppointmentEffectiveSchedule($db))->ready()) {
             $fields[] = 'schedule_revision';
         }
-        $data = $this->model->scheduleBuilder()->select(implode(', ', $fields))
+        $visit = $this->model->scheduleBuilder()
             ->where('clinic_id', $clinicId)
             ->where('id', (int) $id)->get()->getRowArray();
 
-        if (!$data) {
+        if (!$visit) {
             return $this->failNotFound('Appointment not found');
         }
 
+        $data = [];
+        foreach ($fields as $field) {
+            $data[$field] = $visit[$field];
+        }
         if (!empty($data['schedule_revision'])) {
             $original = $this->model->findByClinic($clinicId, (int) $id);
-            $data['original_schedule'] = array_intersect_key($original ?? [], array_flip(\App\Services\AppointmentEffectiveSchedule::FIELDS));
+            $data['original_schedule'] = array_intersect_key($original ?? [], array_flip(AppointmentEffectiveSchedule::FIELDS));
         }
+        $this->response->setHeader('ETag', $this->appointmentTag($visit, $data['original_schedule'] ?? []));
         return $this->respond($data);
+    }
+
+    private function appointmentTag(array $visit, array $original): string
+    {
+        $schedule = new AppointmentEffectiveSchedule($this->model->db);
+        return ApiEntityTag::of('appointment', [
+            'effective' => AppointmentStageReview::revision($visit),
+            'updated_at' => $visit['updated_at'] ?? null,
+            'encounter' => $schedule->hasEncounter((int) $visit['clinic_id'], (int) $visit['id']),
+        ], $original);
+    }
+
+    private function lockedTag(array $row): string
+    {
+        $schedule = new AppointmentEffectiveSchedule($this->model->db);
+        $head = $schedule->ready() ? $schedule->head((int) $row['clinic_id'], (int) $row['id']) : null;
+        $original = $head ? array_intersect_key($row, array_flip(AppointmentEffectiveSchedule::FIELDS)) : [];
+        return $this->appointmentTag(AppointmentStageReview::effective($row, $head), $original);
     }
 
     public function create()
@@ -227,7 +253,10 @@ class Appointment extends ResourceController
             }
         }
 
-        $result = $this->schedulingService->updateForClinic($clinicId, (int) $id, $input, $userId, 'bearer');
+        $result = $this->schedulingService->updateForClinic(
+            $clinicId, (int) $id, $input, $userId, 'bearer',
+            precondition: ApiEntityTag::condition($this->request, $this->lockedTag(...))
+        );
 
         if (!$result['success']) {
             return $this->mapServiceFailure($result);
@@ -248,6 +277,8 @@ class Appointment extends ResourceController
         $message = $result['message'] ?? 'Appointment scheduling error.';
 
         switch ($code) {
+            case 'RECORD_CHANGED':
+                return $this->fail('Reload the appointment before editing.', 412, 'PRECONDITION_FAILED');
             case 'FORBIDDEN':
             case 'SUBSCRIPTION_INACTIVE':
                 return $this->failForbidden($message);

@@ -58,6 +58,12 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         return $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
     }
 
+    private function examRevision(): string
+    {
+        $exam = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic, 'id'=>$this->id])->get()->getRowArray();
+        return \App\Services\ExaminationNoteGovernanceService::revision($exam);
+    }
+
     private function submit(string $key, string $alias = 'examination')
     {
         $hash = service('security')->getHash();
@@ -66,10 +72,93 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             ->post("/$alias/$this->id/print", ['print_request'=>$key,$config->tokenName=>$hash]);
     }
 
+    public function testEditRetryCompletionAndSigningRequireTheRenderedExamination(): void
+    {
+        $permission = $this->db->table('permissions')->where(['module'=>'examinations','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login();
+        $scope = ['clinic_id'=>$this->clinic,'id'=>$this->id];
+        $change = fn(array $patch) => $this->db->table('examinations')->where($scope)->update($patch);
+        $path = '/examination/'.$this->id;
+        $read = function (string $url): \DOMXPath {
+            service('superglobals')->setGlobalArray('post', []);
+            $page = $this->withSession()->withHeaders([])->get($url);
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            return new \DOMXPath($doc);
+        };
+        $revision = function (\DOMXPath $dom, string $action): string {
+            $field = "//form[contains(@action, '/$action')]//input[@name='record_revision']";
+            self::assertSame(1, $dom->query($field)->length);
+            $value = $dom->evaluate("string($field/@value)");
+            self::assertSame($this->examRevision(), $value);
+            return $value;
+        };
+        $post = function (string $action, array $fields) use ($path) {
+            service('validation')->reset();
+            $hash = csrf_hash();
+            $config = config('Security');
+            return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash])
+                ->post("$path/$action", $fields + [$config->tokenName=>$hash]);
+        };
+        $evidence = function () use ($scope): array {
+            return [
+                $this->db->table('examinations')->where($scope)->get()->getRowArray(),
+                $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'examination',
+                    'entity_id'=>$this->id])->whereIn('action', ['update','complete','sign_note'])->countAllResults(),
+                $this->db->table('patient_odontogram_snapshots')->where('clinic_id', $this->clinic)->countAllResults(),
+                $this->db->table('examination_note_signatures')->where('clinic_id', $this->clinic)->countAllResults(),
+            ];
+        };
+
+        $change(['status'=>'pending', 'treating_user_id'=>$this->providers[0]]);
+        $draft = $revision($read("$path/edit"), 'update');
+        self::assertSame($draft, $revision($read($path), 'complete'));
+        $edit = ['record_revision'=>$draft, 'patient_id'=>(string)$this->patient, 'examination_type'=>'initial',
+            'examination_date'=>'2026-01-01', 'original_treating_user_id'=>(string)$this->providers[0],
+            'treating_user_id'=>(string)$this->providers[1]];
+        $invalid = $post('update', ['chief_complaint'=>'Short'] + $edit);
+        $invalid->assertRedirect();
+        $query = parse_url($invalid->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertStringContainsString('retry=', $query);
+        $change(['chief_complaint'=>'Updated by another clinician']);
+        $before = $evidence();
+        $this->login('ar');
+        $retry = $read("$path/edit?$query");
+        self::assertNotSame($draft, $revision($retry, 'update'));
+        self::assertSame('Updated by another clinician', $retry->evaluate('string(//textarea[@name="chief_complaint"])'));
+        self::assertStringContainsString(lang('Studio.recordNeedsReview', [], 'ar'), $retry->evaluate('string(//*[@role="alert"])'));
+        $post('update', ['chief_complaint'=>'Stale edit submission', 'status'=>'completed'] + $edit)
+            ->assertRedirectTo(base_url("$path/edit"));
+        foreach ([[], ['record_revision'=>$draft]] as $review) {
+            $post('complete', $review)->assertSessionHas('error', lang('Studio.recordNeedsReview'));
+        }
+        self::assertSame($before, $evidence());
+
+        $change(['status'=>'completed']);
+        $old = $revision($read($path), 'clinical-note/sign');
+        $change(['diagnosis'=>'New diagnosis after review']);
+        $before = $evidence();
+        foreach ([[], ['record_revision'=>$old]] as $review) {
+            $failed = $post('clinical-note/sign', ['attest'=>'1'] + $review);
+            $failed->assertRedirect();
+            self::assertSame($path, parse_url($failed->getRedirectUrl(), PHP_URL_PATH));
+            $latest = $read($path . '?' . parse_url($failed->getRedirectUrl(), PHP_URL_QUERY));
+            self::assertSame(lang('Studio.recordNeedsReview', [], 'ar'), $latest->evaluate('string(//*[@id="note-feedback"])'));
+            self::assertSame(0, $latest->query('//input[@name="attest" and @checked]')->length);
+            self::assertSame($before, $evidence());
+        }
+        $reviewed = $revision($read($path), 'clinical-note/sign');
+        $post('clinical-note/sign', ['attest'=>'1','record_revision'=>$reviewed])->assertSessionHas('success', lang('Examination.sign_success'));
+        $signature = $this->db->table('examination_note_signatures')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        self::assertSame('New diagnosis after review', json_decode($signature['snapshot_json'], true)['diagnosis']);
+    }
+
     public function testMovedFinalCorrectionAndUnsignedNames(): void
     {
         $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
-        $service->sign($this->clinic,$this->id,$this->actor,'Signer');
+        $service->sign($this->clinic,$this->id,$this->actor,'Signer', $this->examRevision());
         $service->addAddendum($this->clinic,$this->id,$this->providers[1],'Reviewer','Correction','Private correction');
         $scope = ['clinic_id'=>$this->clinic,'examination_id'=>$this->id];
         $this->db->table('examination_note_signatures')->where($scope)->update(['signed_by_name'=>'Edited signer']);
@@ -89,7 +178,19 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $before = $this->files();
         $failure = $this->submit(bin2hex(random_bytes(16)));
         $failure->assertStatus(409);
-        self::assertStringNotContainsString('Private correction',$failure->response()->getBody());
+        $html = html_entity_decode($failure->response()->getBody(), ENT_QUOTES|ENT_HTML5, 'UTF-8');
+        self::assertStringNotContainsString('Private correction',$html);
+        self::assertStringContainsString('role="alert"', $html);
+        self::assertStringContainsString(lang('Examination.print_unavailable'), $html);
+        self::assertStringContainsString('href="'.base_url('examination/'.$this->id).'"', $html);
+        self::assertStringContainsString('dir="rtl"', $html);
+        foreach (['print_request','window.print','<form','Edited signer',$this->prefix] as $private) {
+            self::assertStringNotContainsString($private, $html);
+        }
+        self::assertStringContainsString('href="'.base_url('examination').'"', $html);
+        $this->login('ar');
+        $this->get('/examination/'.$this->id)->assertStatus(409);
+        $this->get('/examination')->assertOK();
         self::assertSame($before,$this->files());
         $this->expectExceptionMessage('Inconsistent examination evidence');
         $service->addAddendum($this->clinic,$this->id,$this->actor,'Signer','Review','New correction');
@@ -105,11 +206,14 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         } catch (\CodeIgniter\Security\Exceptions\SecurityException $expected) {
             self::assertSame([], $this->files());
         }
+        $patientView = $this->db->table('permissions')->where(['module'=>'patients','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$patientView])->delete();
         $this->login();
-        $service->sign($this->clinic,$this->id,$this->actor,'Signer');
+        $service->sign($this->clinic,$this->id,$this->actor,'Signer', $this->examRevision());
         $this->db->table('odontograms')->insert([
             'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'tooth_number'=>5,'tooth_position'=>'upper_right',
-            'condition_type'=>'cavity','condition_description'=>'Baseline finding','treatment_status'=>'pending',
+            'condition_type'=>'cavity','condition_description'=>'Baseline finding • O / سطح تجريبي',
+            'treatment_notes'=>'Follow up #5', 'treatment_status'=>'pending',
         ]);
         $service->addAddendum($this->clinic,$this->id,$this->providers[1],'Reviewer','Correction','Correction body');
         $this->db->table('examinations')->where('id',$this->id)->update([
@@ -131,10 +235,15 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $first = $this->files()[0];
         $path = WRITEPATH.'uploads/'.$first['file_path'];
         $bytes = file_get_contents($path);
-        foreach (['Signer','Treating','Reviewer','Correction body','Baseline finding',lang('Examination.supplementary'),'Signed &lt;script&gt;', 'lang="en"'] as $text) {
+        foreach (['Signer','Treating','Reviewer','Correction body','Baseline finding • O / سطح تجريبي',
+            '5 (FDI 15)', lang('Examination.chart_scope'), lang('Examination.supplementary'),'Signed &lt;script&gt;', 'lang="en"'] as $text) {
             self::assertStringContainsString($text, $bytes);
         }
         self::assertDoesNotMatchRegularExpression('/LIVE DRIFT|<script|<form|csrf|print_request|Examination\./i',$bytes);
+        foreach (['Follow up #5', lang('Studio.chartTreatmentNotes'), lang('Studio.chartTreatmentStatus'),
+            lang('Studio.chartRecordedDate')] as $privateChart) {
+            self::assertStringNotContainsString($privateChart, $bytes);
+        }
         self::assertSame('exam_print',$first['purpose']);
         self::assertSame(hash('sha256',$bytes),$first['file_hash']);
         $download = $this->withSession(session()->get())->get('/file/download/'.$first['id']);
@@ -169,7 +278,7 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
     public function testHistoricSnapshotAndInvalidEvidence(): void
     {
         $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
-        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Historic signer')['signature'];
+        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Historic signer', $this->examRevision())['signature'];
         $snapshot = json_decode($signed['snapshot_json'],true,512,JSON_THROW_ON_ERROR);
         unset($snapshot['treating_user_id'],$snapshot['treating_name_snapshot'],$snapshot['source_schedule_revision']);
         self::assertCount(24,$snapshot);
@@ -263,6 +372,46 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNotSame($a['file_path'],$b['file_path']);
         self::assertSame(file_get_contents(WRITEPATH.'uploads/'.$a['file_path']),
             file_get_contents(WRITEPATH.'uploads/'.$b['file_path']));
+    }
+
+    public function testExaminationCalendarIdentifiesOnlyReviewedRangeAndSignedRecords(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $service->sign($this->clinic, $this->id, $this->actor, 'Signer', $this->examRevision());
+        foreach (['B'=>'2026-01-01','C'=>'2026-01-02','D'=>'2026-01-01'] as $suffix => $date) {
+            $this->db->table('examinations')->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'examination_id'=>$this->prefix.$suffix,
+                'examination_date'=>$date, 'examination_type'=>'periodic', 'status'=>'completed',
+                'chief_complaint'=>'Private test text',
+                'deleted_at'=>$suffix === 'D' ? '2026-01-02 00:00:00' : null,
+            ]);
+        }
+        $headers = ['Accept'=>'application/json','X-Requested-With'=>'XMLHttpRequest'];
+        foreach (['en'=>'examination', 'ar'=>'examinations'] as $locale => $alias) {
+            $this->login($locale);
+            $feed = $this->withSession(session()->get())->withHeaders($headers)->get(
+                '/'.$alias.'/calendar-events?start=2026-01-01T00:00:00%2B02:00&end=2026-01-02T00:00:00%2B02:00'
+            );
+            $feed->assertStatus(200);
+            $data = json_decode($feed->response()->getBody(), true, 512, JSON_THROW_ON_ERROR);
+            unset($data['csrf_token']);
+            self::assertSame([$this->prefix, $this->prefix.'B'], array_column($data,'examination_id'));
+            self::assertSame([true,false],array_column($data,'signed'));
+            self::assertNotEmpty($data[0]['patient_number']);
+            foreach ($data as $event) {
+                self::assertStringNotContainsString(' - Examination',$event['title']);
+                self::assertArrayNotHasKey('chief_complaint',$event);
+                self::assertArrayNotHasKey('note_signature_id',$event);
+                self::assertSame('2026-01-01',$event['start']);
+            }
+            $return = 'examination/calendar?date=2026-01-01&view=list&record='.$this->id;
+            $record = $this->withSession(session()->get())->withHeaders([])->get(
+                '/'.$alias.'/'.$this->id.'?return_to='.rawurlencode($return)
+            );
+            $record->assertStatus(200);
+            self::assertStringContainsString(base_url($return), html_entity_decode($record->response()->getBody()));
+        }
+        self::assertSame([], $this->files());
     }
 
     public function testViewOnlyPrintControls(): void

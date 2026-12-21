@@ -82,6 +82,7 @@ async function verify(step) {
                             }
                         }
                         form.append(document.querySelector('input[name="'+csrf+'"]').cloneNode());
+                        form.append(document.querySelector('form[action*="/finance/store"] input[name="rendered_context"]').cloneNode());
                         document.body.append(form);
                         form.requestSubmit();
                     },{data,csrf})]);
@@ -104,6 +105,8 @@ async function verify(step) {
                     const matches = cookies.filter(c=>c.name===name);
                     assert(matches.length===1 && matches[0].value && wire.includes(name+'='+matches[0].value));
                 }
+                assert.match(sent.get('rendered_context'), /^[a-f0-9]{64}$/);
+                assert.equal(sent.getAll('rendered_context').length, 1);
                 const token = sent.get(csrf);
                 assert(sent.getAll(csrf).length===1 && /^[a-f0-9]{64}$/.test(token));
                 const bytes = Buffer.from(token,'hex');
@@ -115,7 +118,9 @@ async function verify(step) {
                 if (data?.provider_paid_method[1]==='car' && data.provider_mark_paid_now[1]==='1') {
                     assert.deepEqual(sent.getAll('provider_paid_method[]'),['cash','car']);
                     assert.deepEqual(sent.getAll('provider_mark_paid_now[]'),['0','1']);
-                    assert.equal(await redirect.headerValue('x-provider-conflict'),'1');
+                    assert.match(destination.searchParams.get('retry'), /^[a-f0-9]{32}$/);
+                    const conflict = locale === 'ar' ? /تغيّرت الحالة المالية/ : /The financial state changed/;
+                    await page.locator('[data-native-errors]:visible').filter({hasText:conflict}).first().waitFor();
                     assert.equal(await page.locator('[name=provider_recovery_pending]').count(),0);
                 }
                 return sent;

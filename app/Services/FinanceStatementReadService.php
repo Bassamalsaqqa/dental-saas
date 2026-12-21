@@ -182,7 +182,7 @@ final class FinanceStatementReadService
         return [$rows, $gap];
     }
 
-    private function settlementAmounts(array $rows, string $kind, string $baseCurrency): array
+    public static function settlementAmounts(array $rows, string $kind, string $baseCurrency): array
     {
         $amounts = [];
         foreach ($rows as $row) {
@@ -392,12 +392,12 @@ final class FinanceStatementReadService
             $current = array_map(static fn(array $row): array => $row + [
                 'history_unknown' => $row['closing'] === null, 'remaining' => $row['closing'],
             ], $result['rows']);
-            $result['current_settlements'] = $this->settlementAmounts($current, $kind, $baseCurrency);
+            $result['current_settlements'] = self::settlementAmounts($current, $kind, $baseCurrency);
         } elseif ($withSettlements && $result['rows']) {
             [$posted] = $end === '9999-12-31' ? [$closing] : $this->positions($clinic, $kind, $account, '9999-12-31');
             $ids = implode(',', array_column($result['rows'], 'id'));
             $current = $this->db->query("SELECT * FROM ({$posted}) posted WHERE id IN ({$ids})")->getResultArray();
-            $result['current_settlements'] = $this->settlementAmounts($current, $kind, $baseCurrency);
+            $result['current_settlements'] = self::settlementAmounts($current, $kind, $baseCurrency);
         }
         if ($result['current_settlements'] && !in_array($kind, ['provider', 'patient'], true)) {
             $actions = (new FinanceObligationReadService($this->db))->payableActions($clinic, array_keys($result['current_settlements']));

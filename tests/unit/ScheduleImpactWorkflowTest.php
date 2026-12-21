@@ -206,9 +206,63 @@ final class ScheduleImpactWorkflowTest extends ScheduleImpactFixture
         $this->assertTrue($moved['success'],json_encode($moved));$this->assertArrayNotHasKey($id,$impact->getRetainedExceptions($this->clinic));
     }
 
+    private function hoursReview(): array
+    {
+        $page = $this->withSession(session()->get())->withHeaders([])->get('/settings?tab=hours');
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        @$doc->loadHTML($page->response()->getBody());
+        $revision = (new \DOMXPath($doc))->evaluate('string(//form[contains(@action,"save-schedule")]//input[@name="settings_revision"]/@value)');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+        return ['settings_revision' => $revision];
+    }
+
+    public function testConflictFreeStaleSavePreviewAndRefreshCannotOverwriteNewHours(): void
+    {
+        $review = $this->hoursReview();
+        $dto = $this->hours(['working_hours_end' => '18:00']);
+        $this->setting('working_hours_end', '19:00');
+        foreach ([
+            ['save-schedule', $review + ['target_type'=>'clinic_hours'] + $dto],
+            ['updateWorkingHours', $review + $dto],
+            ['preview-schedule-impact', $review + ['target_type'=>'clinic_hours'] + $dto],
+            ['preview-schedule-impact', $review + ['target_type'=>'clinic_hours', 'refresh_preview'=>'1', 'proposed_dto_json'=>json_encode($dto)]],
+            ['save-schedule', ['target_type'=>'clinic_hours'] + $dto],
+        ] as [$route, $input]) {
+            $response = $this->csrfPost('/settings/' . $route, $input);
+            self::assertSame(0, $this->db->transDepth);
+            $response->assertRedirect();
+            $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^tab=hours&retry=[a-f0-9]{32}$/D', $query);
+            $response->assertRedirectTo(base_url('settings?' . $query));
+            service('superglobals')->setGlobalArray('post', []);
+            $page = $this->withSession()->withHeaders([])->get('/settings?' . $query);
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->response()->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $dom = new \DOMXPath($doc);
+            self::assertSame(lang('Settings.changed'), $dom->evaluate('string(//*[@data-settings-errors and @role="alert" and @tabindex="-1"]/p)'));
+            $form = '//form[contains(@action,"settings/save-schedule") and not(@data-recovered)]';
+            self::assertSame((string) $this->clinic, $dom->evaluate('string(' . $form . '//input[@name="rendered_clinic_id"]/@value)'));
+            self::assertSame('19:00', $dom->evaluate('string(' . $form . '//input[@name="working_hours_end"]/@value)'));
+            $current = $dom->evaluate('string(' . $form . '//input[@name="settings_revision"]/@value)');
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $current);
+            self::assertNotSame($review['settings_revision'], $current);
+        }
+        $writer = new ClinicSchedulingConfigurationService($this->db);
+        $result = $writer->configureHours($this->clinic, $dto, $this->actor, null, $review['settings_revision']);
+        self::assertFalse($result['success']);
+        self::assertTrue($result['changed']);
+        self::assertSame('19:00', (new \App\Services\ClinicSchedulingSettings($this->db))->hours($this->clinic)['end']);
+        self::assertNull((new ScheduleImpactService($this->db))->getLatestAuditRecord($this->clinic));
+        $this->csrfPost('/settings/save-schedule', $this->hoursReview() + ['target_type'=>'clinic_hours'] + $dto)->assertRedirect();
+        self::assertSame('18:00', (new \App\Services\ClinicSchedulingSettings($this->db))->hours($this->clinic)['end']);
+    }
+
     private function csrfPost(string $path,array $input)
     {
         $security=config('Security');$hash=service('security')->getHash();$input[$security->tokenName]=$hash;
+        $input['rendered_clinic_id'] ??= (string) $this->clinic;
         return $this->withSession(session()->get())->withHeaders(['Cookie'=>$security->cookieName.'='.$hash,
             'X-CSRF-TOKEN'=>$hash,'X-Requested-With'=>'XMLHttpRequest'])->post($path,$input);
     }
@@ -222,12 +276,14 @@ final class ScheduleImpactWorkflowTest extends ScheduleImpactFixture
         $this->db->table('role_permissions')->where('role_id',$this->role)->update(['granted'=>1]);
         foreach(['en','ar'] as $locale) {
             $this->login($locale);
-            $preview=$this->csrfPost('/settings/preview-schedule-impact',$dto+['target_type'=>'clinic_hours']);$preview->assertStatus(200);
+            $review = $this->hoursReview();
+            $preview=$this->csrfPost('/settings/preview-schedule-impact',$review + $dto+['target_type'=>'clinic_hours']);$preview->assertStatus(200);
             $body=$preview->response()->getBody();$this->assertStringContainsString(lang('DoctorScheduleSettings.impactReport',[],$locale),$body);
             $this->assertStringContainsString('#'.$id,$body);$this->assertStringContainsString('dir="'.($locale==='ar'?'rtl':'ltr').'"',$body);
             $this->assertSame(1,preg_match('/name="proof_token" value="([a-f0-9]{64})"/',$body,$matches));
+            self::assertStringContainsString('name="settings_revision" value="' . $review['settings_revision'] . '"', $body);
             if($locale==='ar') {
-                $apply=$this->csrfPost('/settings/apply-schedule-impact',['target_type'=>'clinic_hours','proof_token'=>$matches[1],
+                $apply=$this->csrfPost('/settings/apply-schedule-impact',$review + ['target_type'=>'clinic_hours','proof_token'=>$matches[1],
                     'proposed_dto_json'=>json_encode($dto,JSON_THROW_ON_ERROR),'acknowledged'=>'1',
                     'dispositions_json'=>json_encode([$id=>['action'=>'retain','reason'=>'Confirmed operator exception']],JSON_THROW_ON_ERROR)]);
                 $apply->assertStatus(302);$this->assertTrue(session()->has('success'));

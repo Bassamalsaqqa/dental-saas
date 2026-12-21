@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Libraries\RecordRevision;
 use CodeIgniter\Database\BaseConnection;
 use DomainException;
 
@@ -21,6 +22,13 @@ class ExaminationNoteGovernanceService
     public function __construct(private ?BaseConnection $db = null)
     {
         $this->db ??= \Config\Database::connect();
+    }
+
+    /** Details joins display names. Compare only the examination and its signed fields. */
+    public static function revision(array $exam): string
+    {
+        $fields = ['clinic_id', 'id', 'deleted_at', ...self::SNAPSHOT_FIELDS];
+        return RecordRevision::of('examination', array_intersect_key($exam, array_flip($fields)));
     }
 
     public function state(int $clinicId, int $examinationId): array
@@ -132,11 +140,14 @@ class ExaminationNoteGovernanceService
      * The callback must keep all mandatory narrative/audit/snapshot writes on this DB.
      * Notifications and filesystem operations belong outside this transaction.
      */
-    public function updateUnsignedWithLock(int $clinicId, int $examinationId, int $patientId, callable $write): bool
+    public function updateUnsignedWithLock(
+        int $clinicId, int $examinationId, int $patientId, mixed $reviewedRevision, callable $write
+    ): bool
     {
         $this->beginOwnedTransaction();
         try {
             $locked = $this->lockUnsignedExamination($clinicId, $examinationId, $patientId);
+            RecordRevision::check($reviewedRevision, self::revision($locked));
             if (!empty($locked['appointment_id']) && (int) $locked['patient_id'] !== $patientId) {
                 throw new DomainException(lang('DoctorScheduleSettings.linkedPatient'));
             }
@@ -208,11 +219,14 @@ class ExaminationNoteGovernanceService
         }
     }
 
-    public function sign(int $clinicId, int $examinationId, int $actorUserId, string $actorName): array
+    public function sign(
+        int $clinicId, int $examinationId, int $actorUserId, string $actorName, mixed $reviewedRevision
+    ): array
     {
         $this->beginOwnedTransaction();
         try {
             $examination = $this->lockUnsignedExamination($clinicId, $examinationId);
+            RecordRevision::check($reviewedRevision, self::revision($examination));
             if (($examination['status'] ?? '') !== 'completed') {
                 throw new DomainException('Complete the examination before signing the clinical note.');
             }

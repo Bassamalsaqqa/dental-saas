@@ -397,7 +397,8 @@ class ProviderPayoutModel extends TenantAwareModel
 
         $rows = $this->db->table('provider_payouts pp')
             ->select("
-                pp.id,
+                pp.id, pp.clinic_id, pp.patient_id,
+                pp.provider_type, pp.provider_user_id, pp.provider_name_snapshot,
                 pp.currency,
                 pp.finance_id,
                 pp.status,

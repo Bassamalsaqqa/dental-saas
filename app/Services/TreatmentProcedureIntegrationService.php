@@ -168,27 +168,39 @@ final class TreatmentProcedureIntegrationService
         return $saved;
     }
 
-    public function completeForTreatment(int $clinicId, int $treatmentId, int $actorId, bool $verifyOnly = false): ?array
+    /** Caller must already hold the treatment row in the same transaction. */
+    public function lockedForTreatment(int $clinicId, int $treatmentId): ?array
     {
+        if (!$this->db->transDepth || $clinicId <= 0 || $treatmentId <= 0) {
+            throw new DomainException('A treatment transaction is required.');
+        }
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_procedures'));
+        $rows = $this->db->query("SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? LIMIT 2 FOR UPDATE NOWAIT",
+            [$clinicId, $treatmentId])->getResultArray();
+        if (count($rows) > 1) {
+            throw new DomainException('Ambiguous treatment procedure.');
+        }
+        return $rows[0] ?? null;
+    }
+
+    public function completeForTreatment(
+        int $clinicId, int $treatmentId, int $actorId, bool $verifyOnly = false, ?callable $review = null
+    ): ?array {
         if ($clinicId <= 0 || $treatmentId <= 0 || $actorId <= 0) {
             throw new DomainException('Clinic, treatment, and actor are required.');
         }
 
-        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentId, $actorId, $verifyOnly) {
-            $table = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_procedures'));
-            $rows = $this->db->query("SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? LIMIT 2 FOR UPDATE NOWAIT",
-                [$clinicId, $treatmentId])->getResultArray();
-            if (count($rows) > 1) {
-                throw new DomainException('Ambiguous treatment procedure.');
-            }
+        return ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentId, $actorId, $verifyOnly, $review) {
+            $procedure = $this->lockedForTreatment($clinicId, $treatmentId);
+            if ($review) $review($procedure);
             if ($verifyOnly) {
                 // A legacy treatment may have no procedure. Never advance one on a repeated completion.
-                if ($rows && $rows[0]['status'] !== 'completed') {
+                if ($procedure && $procedure['status'] !== 'completed') {
                     throw new DomainException('Treatment completion conflicts with its procedure.');
                 }
-                return $rows[0] ?? null;
+                return $procedure;
             }
-            return $this->completeLockedProcedure($clinicId, $actorId, $rows[0] ?? null);
+            return $this->completeLockedProcedure($clinicId, $actorId, $procedure);
         });
     }
 

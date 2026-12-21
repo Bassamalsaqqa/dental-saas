@@ -1,16 +1,27 @@
 <?php helper('asset'); include APPPATH . 'Views/layouts/partials/view_permissions.php'; include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
+<?php
+$canReadVisits = $v4Can('appointments', 'view');
+$showGrid = $canReadVisits && ($calendar_mode ?? '') === 'grid';
+?>
 <?= $this->extend('layouts/studio') ?>
-<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.css"><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-calendar.css') ?>?v=<?= esc(asset_version('assets/css/studio-calendar.css')) ?>"><?= $this->endSection() ?>
+<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><?php if ($showGrid): ?><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.css"><?php endif ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-care.css') ?>?v=<?= esc(asset_version('assets/css/studio-care.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-calendar.css') ?>?v=<?= esc(asset_version('assets/css/studio-calendar.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
 $calendarWorkingHours = is_array($workingHours ?? null) ? $workingHours : [];
 $isRtl = !empty($is_rtl) || (service('request')->getLocale() === 'ar');
-$currentUri = service('request')->getUri();
-$returnToContext = ltrim($currentUri->getPath(), '/');
-$currentQuery = $currentUri->getQuery();
-if ($currentQuery !== '') {
-    $returnToContext .= '?' . $currentQuery;
-}
+$chosenDate = $selected_date ?? $clinic_today ?? date('Y-m-d');
+$day = new DateTimeImmutable($chosenDate);
+$calendarFilters = [
+    'date' => $chosenDate, 'status' => $selected_status ?? '', 'type' => $selected_type ?? '',
+    'search_ref' => $search_ref ?? '', 'mode' => $showGrid ? 'grid' : '',
+];
+$calendarTarget = static function (array $changes = [], string $path = 'appointment/calendar') use ($calendarFilters): string {
+    $filters = array_filter($changes + $calendarFilters, static fn(string $value): bool => $value !== '');
+    return $path . '?' . http_build_query($filters, '', '&', PHP_QUERY_RFC3986);
+};
+$returnToContext = $calendarTarget();
+$calendarUrl = static fn(array $changes = []): string => esc(base_url($calendarTarget($changes)), 'attr');
+$hasFilters = $calendarFilters['status'] !== '' || $calendarFilters['type'] !== '' || $calendarFilters['search_ref'] !== '';
 
 $normalizeCalendarTime = static function ($value, string $fallback): string {
     $raw = trim((string) $value);
@@ -101,16 +112,120 @@ if ($bookingContext === null && class_exists(\App\Services\ProviderDirectoryServ
     $activeClinicId = function_exists('session') ? (int) (session('active_clinic_id') ?? 0) : 0;
     $bookingContext = \App\Services\ProviderDirectoryService::bookingContextForView($activeClinicId);
 }
-$modeUnavailable = !empty($bookingContext['unavailable']);
 $dynamicMode = !empty($bookingContext['enabled']);
+// A setup token belongs to the date it was issued for. Issue it on the selected date's page.
+$quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($bookingContext['rooms'])
+    && empty($bookingContext['unavailable']) && ($bookingContext['schema_ready'] ?? true));
 ?>
-<header class="page-title-row calendar-heading"><h1><?= esc(lang('UI.appointmentCalendarTitle')) ?></h1><nav><a class="button secondary" href="<?= base_url('appointments') ?>"><?= esc(lang('Studio.dayboard')) ?></a><?php if($v4Can('appointments','create')): ?><a class="button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=appointment%2Fcalendar') ?>"><?= $studioIcon('plus') ?><?= esc(lang('Studio.book')) ?></a><?php endif; ?></nav></header>
-<section id="calendar-context-panel" class="calendar-context-disclosure"><h3 class="section-heading"><?= esc(lang('Studio.calendarWorkingHours')) ?> <span dir="ltr"><?= esc($calendarWorkHoursLabel) ?></span></h3><section class="calendar-context" aria-label="<?= esc(lang('UI.appointmentTodaySchedule'),'attr') ?>"><div><strong><?= esc(lang('UI.appointmentTodaySchedule')) ?></strong><span><?= $calendarTodayCount ?></span></div><div><span><?= esc(lang('Studio.calendarUpcomingScheduled')) ?></span><strong><?= $calendarUpcomingCount ?></strong></div><div><span><?= esc(lang('Studio.calendarCompletedAllTime')) ?></span><strong><?= $calendarCompletedCount ?></strong></div><div><span><?= esc(lang('Studio.calendarCancelledAllTime')) ?></span><strong><?= $calendarCancelledCount ?></strong></div><div class="calendar-hours"><span><?= esc(lang('Studio.calendarWorkingHours')) ?></span><strong dir="ltr"><?= esc($calendarWorkHoursLabel) ?></strong></div></section></section>
-<section class="calendar-workspace"><section id="calendar-filter-panel"><h3 class="section-heading"><?= esc(lang('Studio.calendarFilters')) ?></h3><form class="calendar-filters"><div class="form-field"><label for="calendarSearchFilter"><?= esc(lang('UI.appointmentSearch')) ?></label><input type="search" id="calendarSearchFilter" placeholder="<?= esc(lang('UI.appointmentSearchPatientHint'),'attr') ?>" autocomplete="off"></div><div class="form-field"><label for="calendarStatusFilter"><?= esc(lang('UI.appointmentStatusLabel')) ?></label><select id="calendarStatusFilter"><option value=""><?= esc(lang('UI.appointmentAllStatuses')) ?></option><?php foreach(['scheduled'=>'appointmentStatusScheduled','confirmed'=>'appointmentStatusConfirmed','completed'=>'dashboardCompleted','cancelled'=>'appointmentStatusCancelled','no_show'=>'appointmentStatusNoShow','arrived'=>'appointmentStageArrived','ready'=>'appointmentStageReady','in_chair'=>'appointmentStageInChair','checkout'=>'appointmentStageCheckout'] as $value=>$key): ?><option value="<?= $value ?>"><?= esc(lang('UI.'.$key)) ?></option><?php endforeach; ?></select></div><div class="form-field"><label for="calendarTypeFilter"><?= esc(lang('UI.appointmentTypeLabel')) ?></label><select id="calendarTypeFilter"><option value=""><?= esc(lang('UI.appointmentViewAll')) ?></option><?php foreach(['Consultation'=>'Consultation','Treatment'=>'Treatment','Follow Up'=>'FollowUp','Emergency'=>'Emergency','Cleaning'=>'Cleaning','Checkup'=>'Checkup'] as $value=>$key): ?><option value="<?= $value ?>"><?= esc(lang('UI.appointmentType'.$key)) ?></option><?php endforeach; ?></select></div><button type="button" id="calendarClearFilters" class="button secondary"><?= esc(lang('UI.appointmentClearAction')) ?></button></form></section>
-<div class="calendar-feedback"><button type="button" id="calendar-refresh" class="button secondary"><?= esc(lang('Studio.calendarRefresh')) ?></button><span id="loading-indicator" class="hidden" role="status"><?= esc(lang('UI.appointmentLoadingAppointments')) ?></span><div id="calendar-error" class="form-notice form-notice--error" role="alert" hidden><span></span><button id="calendar-retry" type="button" class="button secondary"><?= esc(lang('Studio.calendarRetry')) ?></button></div></div>
-<div id="calendar" aria-label="<?= esc(lang('UI.appointmentCalendarTitle'),'attr') ?>"></div></section>
-<dialog id="appointmentCalendarDetailsModal" class="calendar-details" aria-labelledby="appointmentCalendarDetailsTitle"><header><div><h2 id="appointmentCalendarDetailsTitle"><?= esc(lang('UI.appointmentDetails')) ?></h2><p id="appointmentCalendarDetailsSubtitle"></p></div><button class="icon-button" type="button" data-calendar-details-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="calendar-details-body"><section class="calendar-visit-time"><strong id="appointmentCalendarDetailsTime" dir="ltr"></strong><span id="appointmentCalendarDetailsDate"></span><span id="appointmentCalendarDetailsStatus"></span></section><dl class="calendar-details-facts"><?php foreach(['Patient'=>'appointmentPatientInfo','Type'=>'appointmentTypeLabel','Duration'=>'appointmentDurationLabel','Doctor'=>'appointmentDoctorLabel','BookedBy'=>'appointmentBookedByLabel'] as $key=>$label): ?><div><dt><?= esc(lang('UI.'.($key==='Doctor'&&!$dynamicMode?'appointmentChairLabel':$label))) ?></dt><dd id="appointmentCalendarDetails<?= $key ?>"></dd></div><?php endforeach; ?><div><dt><?= esc(lang('ClinicRooms.required')) ?></dt><dd id="appointmentCalendarDetailsRoom"></dd></div></dl></div><footer><a id="appointmentCalendarDetailsOpenLink" class="button primary" href="#"><?= esc(lang('UI.openFullPage')) ?></a><?php if(has_permission('patients','view')): ?><a id="appointmentCalendarDetailsPatientLink" class="button secondary" href="#"><?= esc(lang('UI.patientView')) ?></a><?php endif; ?><?php if(has_permission('appointments','edit')): ?><a id="appointmentCalendarDetailsEditLink" class="button secondary" href="#"><?= esc(lang('UI.appointmentEdit')) ?></a><?php endif; ?><button class="button secondary" type="button" data-calendar-details-close><?= esc(lang('Studio.close')) ?></button></footer></dialog>
-<?php if($dynamicMode || $modeUnavailable): ?><?= view('appointment/partials/doctor_dayboard',['appointments'=>$dayboard_appointments??$appointments??[],'selected_date'=>$selected_date??date('Y-m-d'),'booking_context'=>$bookingContext??null]) ?><?php endif; ?>
-<?= view('appointment/partials/studio_create_dialog',array_merge($this->getData(),['studioIcon'=>$studioIcon,'booking_context'=>$bookingContext])) ?>
+<header class="page-title-row calendar-heading">
+    <h1><?= esc(lang('UI.appointmentCalendarTitle')) ?></h1>
+    <nav>
+        <?php if ($canReadVisits): ?>
+            <a class="button secondary" data-calendar-list href="<?= esc(base_url($calendarTarget(['type'=>'','mode'=>''], 'appointments')), 'attr') ?>"><?= esc(lang('Studio.calendarVisitList')) ?></a>
+            <a class="button secondary" data-calendar-mode href="<?= $calendarUrl(['mode' => $showGrid ? '' : 'grid']) ?>"><?= esc(lang($showGrid ? 'Studio.calendarByDoctor' : 'Studio.calendarGrid')) ?></a>
+        <?php endif ?>
+        <?php if ($v4Can('appointments','create')): ?>
+            <a class="button primary" data-calendar-book <?= $quickBooking ? 'data-booking-create-open' : '' ?> href="<?= esc(workflow_context_url('appointment/create?date='.$chosenDate, $returnToContext), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('Studio.deskBook')) ?></a>
+        <?php endif ?>
+    </nav>
+</header>
+<section class="calendar-workspace">
+    <?php if (!empty($search_expired)): ?><p class="form-notice" role="status"><?= esc(lang('Studio.visitSearchExpired')) ?></p><?php endif ?>
+    <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif ?>
+    <form class="calendar-search" method="post" action="<?= base_url('appointment/calendar/filter') ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+        <?php if ($showGrid): ?><input type="hidden" name="mode" value="grid"><?php endif ?>
+        <div class="calendar-switch-day">
+            <a class="button secondary" data-calendar-prev href="<?= $calendarUrl(['date'=>$day->modify('-1 day')->format('Y-m-d')]) ?>"><?= esc(lang('Studio.previous')) ?></a>
+            <label class="sr-only" for="calendar-date"><?= esc(lang('Studio.calendarEditDate')) ?></label>
+            <input id="calendar-date" name="date" type="date" value="<?= esc($chosenDate,'attr') ?>" required dir="ltr">
+            <a class="button secondary" data-calendar-next href="<?= $calendarUrl(['date'=>$day->modify('+1 day')->format('Y-m-d')]) ?>"><?= esc(lang('Studio.next')) ?></a>
+            <button class="button secondary" type="submit"><?= esc(lang('Studio.calendarShowDay')) ?></button>
+            <?php if (!empty($clinic_today)): ?>
+                <a class="button secondary" href="<?= $calendarUrl(['date'=>$clinic_today]) ?>"><?= esc(lang('Studio.today')) ?></a>
+            <?php endif ?>
+        </div>
+        <details id="calendar-filter-panel" <?= $hasFilters ? 'open' : '' ?>>
+            <summary><?= $studioIcon('filter') ?><?= esc(lang('Studio.calendarFilterShort')) ?></summary>
+            <div class="calendar-filters">
+                <div class="form-field">
+                    <label for="calendarSearchFilter"><?= esc(lang($showGrid ? 'Studio.calendarGridSearch' : 'Studio.calendarSearchBy')) ?></label>
+                    <input type="search" id="calendarSearchFilter" name="search" maxlength="200" dir="auto" value="<?= esc($search_term ?? '','attr') ?>" autocomplete="off">
+                </div>
+                <div class="form-field">
+                    <label for="calendarStatusFilter"><?= esc(lang('UI.appointmentStatusLabel')) ?></label>
+                    <select id="calendarStatusFilter" name="status">
+                        <option value=""><?= esc(lang('UI.appointmentAllStatuses')) ?></option>
+                        <?php foreach (\App\Libraries\AppointmentLabels::stages() as $status => $label): ?>
+                            <option value="<?= $status ?>" <?= $calendarFilters['status'] === $status ? 'selected' : '' ?>><?= esc($label) ?></option>
+                        <?php endforeach ?>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="calendarTypeFilter"><?= esc(lang('UI.appointmentTypeLabel')) ?></label>
+                    <select id="calendarTypeFilter" name="type">
+                        <option value=""><?= esc(lang('UI.appointmentViewAll')) ?></option>
+                        <?php foreach (['consultation','treatment','follow_up','emergency','cleaning','checkup'] as $type): ?>
+                            <option value="<?= $type ?>" <?= $calendarFilters['type'] === $type ? 'selected' : '' ?>><?= esc(lang('Studio.type_'.$type)) ?></option>
+                        <?php endforeach ?>
+                    </select>
+                </div>
+                <div class="calendar-apply">
+                    <button type="submit" class="button primary"><?= esc(lang('Studio.filter')) ?></button>
+                    <a id="calendarClearFilters" class="button secondary" href="<?= $calendarUrl(['search_ref'=>'', 'status'=>'', 'type'=>'']) ?>"><?= esc(lang('UI.appointmentClearAction')) ?></a>
+                </div>
+            </div>
+        </details>
+    </form>
+    <?php if ($showGrid): ?>
+        <p id="calendar-search-warning" role="status" class="form-notice" hidden><?= esc(lang('Studio.visitSearchUnsaved')) ?></p>
+        <div id="calendar-grid" hidden>
+            <div class="calendar-feedback">
+                <button type="button" id="calendar-refresh" class="button secondary"><?= esc(lang('Studio.calendarRefresh')) ?></button>
+                <span id="loading-indicator" class="hidden" role="status"><?= esc(lang('UI.appointmentLoadingAppointments')) ?></span>
+                <div id="calendar-error" class="form-notice form-notice--error" role="alert" hidden>
+                    <span></span>
+                    <button id="calendar-retry" type="button" class="button secondary"><?= esc(lang('Studio.calendarRetry')) ?></button>
+                </div>
+            </div>
+            <div id="calendar" aria-label="<?= esc(lang('UI.appointmentCalendarTitle'),'attr') ?>"></div>
+        </div>
+        <div class="form-notice" id="calendar-fallback">
+            <?= esc(lang('Studio.calendarGridFailed')) ?>
+            <a class="button secondary" href="<?= $calendarUrl() ?>"><?= esc(lang('Studio.calendarRetry')) ?></a>
+        </div>
+    <?php endif ?>
+</section>
+<div id="calendar-daily">
+    <?= view('appointment/partials/doctor_dayboard', [
+        'appointments'=>$dayboard_appointments ?? $appointments ?? [], 'selected_date'=>$chosenDate,
+        'booking_context'=>$bookingContext, 'calendar_return'=>$returnToContext,
+        'calendar_filtered'=>$hasFilters,
+    ]) ?>
+</div>
+<details id="calendar-context-panel" class="calendar-context-disclosure">
+    <summary><?= esc(lang('Studio.calendarDaySummary')) ?><bdi dir="ltr"><?= esc($calendarWorkHoursLabel) ?></bdi></summary>
+    <div class="calendar-context">
+        <?php foreach ([
+            ['UI.appointmentTodaySchedule',$calendarTodayCount],
+            ['Studio.calendarUpcomingScheduled',$calendarUpcomingCount],
+            ['Studio.calendarCompletedAllTime',$calendarCompletedCount],
+            ['Studio.calendarCancelledAllTime',$calendarCancelledCount],
+        ] as [$key,$total]): ?>
+            <div><span><?= esc(lang($key)) ?></span><strong><?= $total ?></strong></div>
+        <?php endforeach ?>
+    </div>
+</details>
+<?php if ($showGrid): ?>
+<dialog id="appointmentCalendarDetailsModal" class="calendar-details" aria-labelledby="appointmentCalendarDetailsTitle"><header><div><h2 id="appointmentCalendarDetailsTitle"><?= esc(lang('UI.appointmentDetails')) ?></h2><p id="appointmentCalendarDetailsSubtitle"></p></div><button class="icon-button" type="button" data-calendar-details-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="calendar-details-body"><section class="calendar-visit-time"><strong id="appointmentCalendarDetailsTime" dir="ltr"></strong><span id="appointmentCalendarDetailsDate"></span><span id="appointmentCalendarDetailsStatus"></span></section><dl class="calendar-details-facts"><?php foreach(['Patient'=>'appointmentPatientInfo','Type'=>'appointmentTypeLabel','Duration'=>'appointmentDurationLabel','Doctor'=>'appointmentDoctorLabel','BookedBy'=>'appointmentBookedByLabel'] as $key=>$label): ?><div><dt><?= esc(lang('UI.'.($key==='Doctor'&&!$dynamicMode?'appointmentChairLabel':$label))) ?></dt><dd id="appointmentCalendarDetails<?= $key ?>"></dd></div><?php endforeach; ?><div><dt><?= esc(lang('ClinicRooms.required')) ?></dt><dd id="appointmentCalendarDetailsRoom"></dd></div></dl></div><footer><a id="appointmentCalendarDetailsOpenLink" class="button primary" href="#"><?= esc(lang('UI.appointmentDetails')) ?></a><?php if($v4Can('patients','view')): ?><a id="appointmentCalendarDetailsPatientLink" class="button secondary" href="#"><?= esc(lang('Studio.openPatientFile')) ?></a><?php endif; ?><?php if($v4Can('appointments','edit')): ?><a id="appointmentCalendarDetailsEditLink" class="button secondary" href="#"><?= esc(lang('UI.appointmentEdit')) ?></a><?php endif; ?><button class="button secondary" type="button" data-calendar-details-close><?= esc(lang('Studio.close')) ?></button></footer></dialog>
+<?php endif ?>
+<?php if ($quickBooking): ?>
+<?= view('appointment/partials/studio_create_dialog',array_merge($this->getData(),['studioIcon'=>$studioIcon,'booking_context'=>$bookingContext,'bookingReturnTo'=>$returnToContext])) ?>
+<?php endif ?>
 <?= $this->endSection() ?>
-<?= $this->section('scripts') ?><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/locales-all.min.js"></script><?php include APPPATH.'Views/appointment/partials/calendar_runtime.php'; ?><?= $this->endSection() ?>
+<?= $this->section('scripts') ?>
+<?php if ($showGrid): ?>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/fullcalendar@5.11.3/locales-all.min.js"></script><?php include APPPATH.'Views/appointment/partials/calendar_runtime.php'; ?>
+<?php endif ?>
+<?= $this->endSection() ?>

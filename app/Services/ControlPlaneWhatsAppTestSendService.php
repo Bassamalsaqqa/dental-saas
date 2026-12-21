@@ -38,7 +38,8 @@ class ControlPlaneWhatsAppTestSendService
         $this->settingsModel = new SettingsModel();
     }
 
-    public function send(array $input, ?int $actorUserId = null): array
+    /** Resolve the exact payload for a read-only review. No secrets, ledger entry, or driver call. */
+    public function review(array $input): array
     {
         $clinicId = (int) ($input['clinic_id'] ?? 0);
         if ($clinicId <= 0) {
@@ -71,37 +72,78 @@ class ControlPlaneWhatsAppTestSendService
             return $this->fail('The selected clinic plan does not allow WhatsApp notifications.');
         }
 
+        $recipient = $this->normalizeTargetNumber((string) ($input['target_number'] ?? ''));
+        if ($recipient === null) {
+            return $this->fail('Enter a valid WhatsApp number in international format (example: +970599999999) or a valid BSUID/parent BSUID.', 'BadNumber');
+        }
+
+        $payloadResult = $this->buildPayload($input, $clinicId);
+        if (!$payloadResult['ok']) {
+            return $payloadResult;
+        }
+
+        return [
+            'ok'=>true,
+            'clinic'=>$clinic,
+            'recipient'=>$recipient,
+            'mode'=>$payloadResult['mode'],
+            'payload'=>$payloadResult['payload'],
+            'revision'=>hash('sha256', serialize([$clinicId, $clinic['name'] ?? '', $recipient, $payloadResult['payload']])),
+        ];
+    }
+
+    public function send(array $input, ?int $actorUserId = null, ?string $reviewedRevision = null): array
+    {
+        $prepared = $this->review($input);
+        if (!$prepared['ok']) return $prepared;
+        if ($reviewedRevision !== null && !hash_equals($reviewedRevision, $prepared['revision'])) {
+            return $this->fail('The reviewed message has changed.', 'Changed');
+        }
+        $clinic = $prepared['clinic'];
+        $clinicId = (int) $clinic['id'];
+        $recipient = $prepared['recipient'];
         $secretErrors = $this->validatePlatformSecrets();
         if (!empty($secretErrors)) {
             return $this->fail(implode(' ', $secretErrors));
         }
 
-        $recipient = $this->normalizeTargetNumber((string) ($input['target_number'] ?? ''));
-        if ($recipient === null) {
-            return $this->fail('Enter a valid WhatsApp number in international format (example: +970599999999) or a valid BSUID/parent BSUID.');
+        // Even the insert acknowledgement can be lost after the ledger accepted the message.
+        $notificationId = null;
+        try {
+            $notificationId = $this->notificationModel->createLedgerEntry([
+                'clinic_id' => $clinicId,
+                'channel_type' => 'whatsapp',
+                'recipient_type' => 'external',
+                'recipient_id' => null,
+                'recipient_address' => $recipient['address'],
+                'payload_json' => json_encode($prepared['payload'] + ['control_plane_test' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                'status' => 'pending',
+                'failure_reason' => null,
+                'initiated_by_user_id' => $actorUserId,
+            ]);
+
+            if ((int) $notificationId <= 0) {
+                return $this->fail('Failed to create the WhatsApp test notification ledger entry.', 'TestUnknown');
+            }
+
+            return $this->dispatchAndVerify($clinicId, (int) $notificationId, $actorUserId, $prepared);
+        } catch (\Throwable $error) {
+            log_message('error', 'PLATFORM_WA_TEST_UNCONFIRMED {type}', ['type'=>get_class($error)]);
+            return (int) $notificationId > 0 ? $this->unconfirmed((int) $notificationId)
+                : $this->fail('The test notification could not be confirmed.', 'TestUnknown');
         }
+    }
 
-        $payloadResult = $this->buildPayload($input, $clinicId);
-        if (!$payloadResult['ok']) {
-            return $this->fail((string) $payloadResult['message']);
-        }
+    private function unconfirmed(int $notificationId): array
+    {
+        return ['notification_id'=>$notificationId] + $this->fail(
+            "Test notification #{$notificationId} has no confirmed successful dispatch. Check its status before retrying.",
+            'TestUnknown'
+        );
+    }
 
-        $notificationId = $this->notificationModel->createLedgerEntry([
-            'clinic_id' => $clinicId,
-            'channel_type' => 'whatsapp',
-            'recipient_type' => 'external',
-            'recipient_id' => null,
-            'recipient_address' => $recipient['address'],
-            'payload_json' => json_encode($payloadResult['payload'] + ['control_plane_test' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-            'status' => 'pending',
-            'failure_reason' => null,
-            'initiated_by_user_id' => $actorUserId,
-        ]);
-
-        if ((int) $notificationId <= 0) {
-            return $this->fail('Failed to create the WhatsApp test notification ledger entry.');
-        }
-
+    private function dispatchAndVerify(int $clinicId, int $notificationId, ?int $actorUserId, array $prepared): array
+    {
         $originalClinicId = ApiRuntimeContext::getClinicId();
 
         try {
@@ -120,7 +162,7 @@ class ControlPlaneWhatsAppTestSendService
         }
 
         if ($summary['claimed'] !== 1) {
-            return $this->fail("Test notification #{$notificationId} was created but not claimed by this request. Check its status before retrying.");
+            return $this->unconfirmed($notificationId);
         }
 
         $notification = $this->notificationModel
@@ -138,22 +180,22 @@ class ControlPlaneWhatsAppTestSendService
             ->first();
 
         if (!is_array($notification)) {
-            return $this->fail('Notification was created but could not be reloaded for verification.');
+            return $this->unconfirmed($notificationId);
         }
 
         $accepted = ['sent', 'delivered', 'read'];
         if ($summary['sent'] !== 1 || !in_array($notification['status'] ?? null, $accepted, true)
             || !in_array($attempt['status'] ?? null, $accepted, true)) {
-            return $this->fail("Test notification #{$notificationId} has no confirmed successful dispatch. Check its status before retrying.");
+            return $this->unconfirmed($notificationId);
         }
 
         return [
             'ok' => true,
-            'clinic' => $clinic,
-            'recipient' => $recipient,
+            'clinic' => $prepared['clinic'],
+            'recipient' => $prepared['recipient'],
             'notification' => $notification,
             'attempt' => $attempt,
-            'send_mode' => $payloadResult['mode'],
+            'send_mode' => $prepared['mode'],
         ];
     }
 
@@ -205,19 +247,13 @@ class ControlPlaneWhatsAppTestSendService
     {
         $mode = strtolower(trim((string) ($input['send_mode'] ?? 'text')));
         if (!in_array($mode, ['text', 'template'], true)) {
-            return [
-                'ok' => false,
-                'message' => 'Invalid send mode.',
-            ];
+            return $this->fail('Invalid send mode.', 'TemplateProblem');
         }
 
         if ($mode === 'text') {
             $message = trim((string) ($input['message'] ?? ''));
             if ($message === '') {
-                return [
-                    'ok' => false,
-                    'message' => 'Message body is required for text test sends.',
-                ];
+                return $this->fail('Message body is required for text test sends.', 'MessageRequired');
             }
 
             return [
@@ -231,10 +267,7 @@ class ControlPlaneWhatsAppTestSendService
 
         $templateSource = strtolower(trim((string) ($input['template_source'] ?? 'explicit')));
         if (!in_array($templateSource, ['explicit', 'fallback', 'trigger_template'], true)) {
-            return [
-                'ok' => false,
-                'message' => 'Template source is invalid.',
-            ];
+            return $this->fail('Template source is invalid.', 'TemplateProblem');
         }
 
         $templateName = trim((string) ($input['template_name'] ?? ''));
@@ -245,29 +278,20 @@ class ControlPlaneWhatsAppTestSendService
             $templateName = trim((string) ($fallback['name'] ?? ''));
             $templateLanguage = trim((string) ($fallback['language'] ?? WhatsAppTemplateRegistryService::FORCED_LANGUAGE));
             if ($templateName === '') {
-                return [
-                    'ok' => false,
-                    'message' => 'The control plane does not have a fallback template configured.',
-                ];
+                return $this->fail('The control plane does not have a fallback template configured.', 'MissingTemplate');
             }
         } elseif ($templateSource === 'trigger_template') {
             $triggerKey = trim((string) ($input['trigger_key'] ?? ''));
             $triggerTemplates = $this->templateRegistry->getGlobalTriggerTemplates();
             $triggerConfig = is_array($triggerTemplates[$triggerKey] ?? null) ? $triggerTemplates[$triggerKey] : null;
             if ($triggerConfig === null) {
-                return [
-                    'ok' => false,
-                    'message' => 'Select a valid workflow trigger template.',
-                ];
+                return $this->fail('Select a valid workflow trigger template.', 'TemplateProblem');
             }
 
             $templateName = trim((string) ($triggerConfig['name'] ?? ''));
             $templateLanguage = trim((string) ($triggerConfig['language'] ?? 'ar')) ?: 'ar';
             if ($templateName === '') {
-                return [
-                    'ok' => false,
-                    'message' => 'The control plane does not have an approved template configured for that trigger.',
-                ];
+                return $this->fail('The control plane does not have an approved template configured for that trigger.', 'MissingTemplate');
             }
 
             $templateVars = $this->buildTriggerTemplateVarsFromGuidedInput($clinicId, $triggerConfig, $input);
@@ -285,10 +309,7 @@ class ControlPlaneWhatsAppTestSendService
                 ],
             ];
         } elseif ($templateName === '') {
-            return [
-                'ok' => false,
-                'message' => 'Template name is required for template test sends.',
-            ];
+            return $this->fail('Template name is required for template test sends.', 'TemplateProblem');
         }
 
         if ($templateLanguage === '') {
@@ -301,17 +322,11 @@ class ControlPlaneWhatsAppTestSendService
             try {
                 $decoded = json_decode($componentsJson, true, 512, JSON_THROW_ON_ERROR);
             } catch (\JsonException $e) {
-                return [
-                    'ok' => false,
-                    'message' => 'Template components must be valid JSON.',
-                ];
+                return $this->fail('Template components must be valid JSON.', 'JsonInvalid');
             }
 
             if (!is_array($decoded)) {
-                return [
-                    'ok' => false,
-                    'message' => 'Template components JSON must decode to an array.',
-                ];
+                return $this->fail('Template components JSON must decode to an array.', 'JsonInvalid');
             }
 
             $components = $decoded;
@@ -510,10 +525,11 @@ class ControlPlaneWhatsAppTestSendService
         return $components;
     }
 
-    private function fail(string $message): array
+    private function fail(string $message, string $reason = 'SettingError'): array
     {
         return [
             'ok' => false,
+            'reason' => $reason,
             'message' => $message,
         ];
     }

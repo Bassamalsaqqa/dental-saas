@@ -1,12 +1,6 @@
 <?php
 $isRtl = !empty($is_rtl);
 $modalReturnTo = (string) ($return_to ?? 'patients');
-$validation = $validation ?? session()->getFlashdata('validation');
-$modalErrors = is_array($errors ?? null) ? $errors : (is_array(session('errors')) ? session('errors') : []);
-if ($validation instanceof \CodeIgniter\Validation\ValidationInterface) {
-    $modalErrors = array_merge($modalErrors, $validation->getErrors());
-}
-$shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
 ?>
 <?php if (has_permission('patients', 'create')): ?>
     <style>
@@ -74,8 +68,12 @@ $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
         <div class="patient-create-modal__shell relative z-10 flex h-full items-center justify-center p-4" data-patient-create-modal-close>
             <form id="newPatientQuickCreateForm" action="<?= base_url('patient/store') ?>" method="POST" class="patient-create-modal__panel flex w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" data-patient-create-form data-select2-dropdown-parent onclick="event.stopPropagation()">
                 <?= csrf_field() ?>
+                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                 <input type="hidden" name="return_to" value="<?= esc($modalReturnTo) ?>">
                 <input type="hidden" name="source_modal" value="patient_quick_create">
+                <?php if (has_permission('patients', 'view')): ?>
+                    <input type="hidden" name="review_phone" value="1">
+                <?php endif ?>
 
                 <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
                     <div class="flex items-center gap-3">
@@ -95,18 +93,12 @@ $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
                 </div>
 
                 <div class="min-h-0 flex-1 space-y-5 overflow-y-auto bg-slate-50/70 p-5">
-                    <?php if (session('error') && $shouldOpenPatientCreateModal): ?>
-                        <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                            <?= esc(session('error')) ?>
-                        </div>
-                    <?php endif; ?>
-
-                    <?= view('patient/partials/create_form_fields', [
-                        'validation' => $validation,
-                        'errors' => $modalErrors,
+                    <?= \App\Libraries\FormRetry::render(session(), null, static fn() => view('patient/partials/create_form_fields', [
+                        'validation' => null,
+                        'errors' => [],
                         'is_rtl' => $isRtl,
                         'sectionClass' => 'rounded-2xl border border-slate-200 bg-white p-5 md:p-6 shadow-sm',
-                    ]) ?>
+                    ])) ?>
                 </div>
 
                 <div class="flex flex-shrink-0 flex-col-reverse gap-3 border-t border-slate-200 bg-white/95 px-5 py-4 backdrop-blur sm:flex-row sm:justify-end">
@@ -117,10 +109,12 @@ $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
                         <i class="fas fa-user-plus me-2"></i>
                         <?= esc(lang('UI.settingsSave')) ?>
                     </button>
+                    <?php if (has_permission('appointments', 'create')): ?>
                     <button type="submit" name="post_submit_action" value="save_and_book" class="inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg transition hover:from-emerald-700 hover:to-teal-700 hover:shadow-xl">
                         <i class="fas fa-calendar-plus me-2"></i>
                         <?= esc(lang('UI.patientSaveAndBookAppointment')) ?>
                     </button>
+                    <?php endif ?>
                 </div>
             </form>
         </div>
@@ -267,11 +261,19 @@ $shouldOpenPatientCreateModal = old('source_modal') === 'patient_quick_create';
             }
         });
 
-        document.addEventListener('DOMContentLoaded', function () {
-            if (<?= $shouldOpenPatientCreateModal ? 'true' : 'false' ?>) {
-                openNewPatientModal(document.querySelector('[data-patient-create-modal-open]'));
+        const form = document.getElementById('newPatientQuickCreateForm');
+        form.addEventListener('submit', function (event) {
+            if (form.getAttribute('aria-busy') === 'true') {
+                event.preventDefault();
+                return;
             }
+            // Keep the submitter enabled so the selected action reaches the server.
+            form.setAttribute('aria-busy', 'true');
+            queueMicrotask(() => {
+                if (event.defaultPrevented) form.removeAttribute('aria-busy');
+            });
         });
+        window.addEventListener('pageshow', () => form.removeAttribute('aria-busy'));
     })();
     </script>
 <?php endif; ?>

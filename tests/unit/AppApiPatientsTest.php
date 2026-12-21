@@ -80,6 +80,29 @@ final class AppApiPatientsTest extends CIUnitTestCase
         $this->assertSame('tenant_plane_required', $this->decode($response)['error']['code'] ?? null);
     }
 
+    public function testClinicSwitchCannotReplaceGlobalModeOrAnImpersonationVisit(): void
+    {
+        [$user, $clinic] = $this->createTenantFixture(false);
+        $visited = $this->createClinic('active');
+        foreach ([
+            ['tenant_plane_required', ['global_mode' => true]],
+            ['tenant_context_forbidden', ['is_impersonating' => true, 'impersonated_clinic_id' => $visited,
+                'active_clinic_id' => $visited, 'impersonation_visit' => ['id' => str_repeat('a', 32)]]],
+            ['tenant_context_forbidden', ['is_impersonating' => true]],
+            ['tenant_context_forbidden', ['impersonated_clinic_id' => $visited]],
+        ] as [$code, $state]) {
+            $state += ['global_mode' => false, 'controlplane_return_clinic_id' => $clinic, 'user_permissions' => ['fixture']];
+            $response = $this->withLoggedInSession($user, $state)
+                ->postWithCsrf('/app-api/v1/clinic/switch', ['clinic_id' => $clinic]);
+            $response->assertStatus(403);
+            $this->assertFalse($response->isRedirect());
+            $this->assertSame($code, $this->decode($response)['error']['code'] ?? null);
+            foreach ($state + ['active_clinic_id' => null, 'active_clinic_membership_id' => null] as $key => $expected) {
+                $this->assertSame($expected, session($key), $key);
+            }
+        }
+    }
+
     public function testPatientsListWithoutPermissionReturns403Json(): void
     {
         [$user, $clinic] = $this->createTenantFixture(false);
@@ -404,6 +427,105 @@ final class AppApiPatientsTest extends CIUnitTestCase
         $this->assertSame('After', $row['first_name']);
         $this->assertSame('App history', $row['medical_history']);
         $this->assertSame('App allergy', $row['allergies']);
+    }
+
+    public function testPatientPatchChecksReviewedRowAndKeepsLegacyWrites(): void
+    {
+        [$user, $clinic] = $this->createTenantFixture(['view', 'edit']);
+        $id = $this->createPatient($clinic, 'Before', 'Patient');
+        $path = '/app-api/v1/patients/' . $id;
+        $client = fn () => $this->withLoggedInSession($user, ['active_clinic_id' => $clinic]);
+        $detail = $client()->get($path);
+        $detail->assertStatus(200);
+        $tag = $detail->response()->getHeaderLine('ETag');
+        self::assertMatchesRegularExpression('/^"[a-f0-9]{64}"$/D', $tag);
+
+        $client()->patchWithCsrf($path, ['medical_history' => 'Current'], $tag)->assertStatus(200);
+        $failed = $client()->patchWithCsrf($path, ['medical_history' => 'Stale'], $tag);
+        $failed->assertStatus(412);
+        self::assertSame('precondition_failed', $this->decode($failed)['error']['code']);
+        self::assertArrayNotHasKey('data', $this->decode($failed));
+        $legacy = $client()->patchWithCsrf($path, ['first_name' => 'After']);
+        $legacy->assertStatus(200);
+        self::assertSame('Current', $this->decode($legacy)['data']['patient']['medical']['medical_history']);
+    }
+
+    public function testBearerDetailValidatorsProtectPutAndFinanceDelete(): void
+    {
+        [$user, $clinic, $role] = $this->createTenantFixture(false);
+        foreach (['appointments', 'finance'] as $module) {
+            foreach (['view', 'edit', 'delete'] as $action) {
+                $this->assignPermission($role, $this->permissionId($module, $action));
+            }
+        }
+        $patient = $this->createPatient($clinic, 'Review', 'Patient');
+        $token = (new \App\Models\ApiTokenModel())->generateToken($user['id'], 'conditional-writes');
+        $headers = ['Authorization' => 'Bearer ' . $token, 'X-Clinic-Id' => (string) $clinic, 'Content-Type' => 'application/json'];
+        $suffix = bin2hex(random_bytes(5));
+        $rows = [
+            'appointments' => [
+                'appointment_id' => 'APT' . $suffix, 'patient_id' => $patient, 'status' => 'completed',
+                'appointment_date' => '2026-01-05', 'appointment_time' => '10:00:00', 'duration' => 30,
+                'appointment_type' => 'consultation', 'chair_name' => 'Test',
+            ],
+            'finances' => [
+                'transaction_id' => 'EXP' . $suffix, 'transaction_type' => 'expense',
+                'amount' => '10.00', 'total_amount' => '10.00', 'balance_due' => '10.00',
+                'amount_paid' => '0.00', 'payment_status' => 'pending', 'payment_method' => 'cash',
+                'currency' => 'ILS', 'transaction_date' => '2026-01-05', 'description' => 'Test expense',
+            ],
+        ];
+        try {
+            foreach ($rows as $table => $row) {
+                self::assertTrue($this->db->table($table)->insert($row + ['clinic_id' => $clinic, 'created_by' => $user['id']]));
+                $id = (int) $this->db->insertID();
+                $path = '/api/v1/' . $table . '/' . $id;
+                $read = $this->withHeaders($headers)->withBody('')->get($path);
+                $read->assertStatus(200);
+                self::assertArrayNotHasKey('clinic_id', $this->decode($read));
+                $tag = $read->response()->getHeaderLine('ETag');
+                self::assertMatchesRegularExpression('/^"[a-f0-9]{64}"$/D', $tag);
+                $conditional = $headers + ['If-Match' => $tag];
+                $this->withHeaders($conditional)->withBody('{"notes":"Current"}')->put($path)->assertStatus(200);
+                $audits = fn () => $this->db->table('activity_logs')->where('clinic_id', $clinic)
+                    ->where('user_id', $user['id'])->where('action', 'update')->countAllResults();
+                $before = $audits();
+                $failed = $this->withHeaders($conditional)->withBody('{"notes":"Stale"}')->put($path);
+                $failed->assertStatus(412);
+                self::assertSame('PRECONDITION_FAILED', $this->decode($failed)['error']);
+                self::assertSame($before, $audits());
+                self::assertSame('Current', $this->db->table($table)->where('id', $id)->get()->getRowArray()['notes']);
+                $this->withHeaders($headers)->withBody('{"notes":"Legacy"}')->put($path)->assertStatus(200);
+                $this->withHeaders($conditional)->withBody('')->delete($path)->assertStatus($table === 'finances' ? 412 : 405);
+                $fresh = $this->withHeaders($headers)->get($path);
+                $fresh->assertStatus(200);
+                self::assertSame('Legacy', $this->decode($fresh)['notes']);
+                if ($table === 'finances') {
+                    $current = $fresh->response()->getHeaderLine('ETag');
+                    // A new link alone must invalidate the reviewed draft, before deletion policy runs.
+                    $link = ['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $id];
+                    self::assertTrue($this->db->table('file_attachments')->insert($link + [
+                        'purpose' => 'attachment', 'file_name' => 'proof.png', 'original_name' => 'proof.png',
+                        'file_path' => "clinic_$clinic/proof.png", 'mime_type' => 'image/png',
+                        'file_size' => 1, 'file_hash' => md5('x'), 'created_by' => $user['id'],
+                    ]));
+                    $fileId = $this->db->insertID();
+                    try {
+                        $this->withHeaders($headers + ['If-Match' => $current])->delete($path)->assertStatus(412);
+                        $this->withHeaders($headers)->delete($path)->assertStatus(400);
+                    } finally {
+                        $this->db->table('file_attachments')->where($link)->where('id', $fileId)->delete();
+                    }
+                    $this->withHeaders($headers + ['If-Match' => $current])->delete($path)->assertStatus(200);
+                    $this->withHeaders($conditional)->delete($path)->assertStatus(404);
+                }
+            }
+        } finally {
+            foreach (array_keys($rows) as $table) {
+                $this->db->table($table)->where('clinic_id', $clinic)->where('created_by', $user['id'])->delete();
+            }
+            $this->db->table('api_tokens')->where('user_id', $user['id'])->delete();
+        }
     }
 
     public function testPatientPatchCrossTenantReturns404(): void
@@ -740,7 +862,7 @@ final class AppApiPatientsTest extends CIUnitTestCase
             ->post($path, array_merge($data, [$tokenName => $tokenHash]));
     }
 
-    private function patchWithCsrf(string $path, array $data)
+    private function patchWithCsrf(string $path, array $data, ?string $tag = null)
     {
         $security = service('security');
         $securityConfig = config('Security');
@@ -754,7 +876,7 @@ final class AppApiPatientsTest extends CIUnitTestCase
                 'Content-Type' => 'application/json',
                 'Cookie' => $cookieName . '=' . $tokenHash,
                 'X-CSRF-TOKEN' => $tokenHash,
-            ])
+            ] + ($tag === null ? [] : ['If-Match' => $tag]))
             ->withBody(json_encode($data))
             ->patch($path, [$tokenName => $tokenHash]);
     }

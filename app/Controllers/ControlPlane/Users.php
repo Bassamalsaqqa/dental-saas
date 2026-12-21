@@ -9,7 +9,13 @@ use App\Models\ClinicUserModel;
 use App\Models\ClinicModel;
 use App\Services\ControlPlaneAuditService;
 use App\Services\ClinicAdminLifecycleService;
+use App\Services\MembershipReview;
+use App\Services\ClinicMembershipService;
 use App\Libraries\IonAuth;
+use App\Libraries\RecordChanged;
+use App\Services\PlatformAccountActions;
+use App\Services\PlatformAccountResult;
+use App\Services\PlatformDirectory;
 
 class Users extends BaseController
 {
@@ -66,36 +72,14 @@ class Users extends BaseController
 
             $userModel = new UserModel();
             $recordsTotal = $userModel->countAllResults();
-            $rows = $this->buildUserRows($statusFilter, $search);
-
-            // Client-side sorting of the built rows (simplest for now given complex joins)
-            if ($orderColumn !== '') {
-                usort($rows, function ($a, $b) use ($orderColumn, $orderDir) {
-                    $aVal = $a[$orderColumn] ?? '';
-                    $bVal = $b[$orderColumn] ?? '';
-
-                    if ($orderColumn === 'clinic_count') {
-                        $aVal = (int) $aVal;
-                        $bVal = (int) $bVal;
-                    }
-
-                    if ($aVal === $bVal) {
-                        return 0;
-                    }
-
-                    $result = $aVal < $bVal ? -1 : 1;
-                    return $orderDir === 'asc' ? $result : -$result;
-                });
-            }
-
-            $recordsFiltered = count($rows);
-            $pageRows = array_slice($rows, $start, $length);
+            $page = new PlatformDirectory($orderColumn, $orderDir, $start, $length);
+            $pageRows = $this->buildUserRows($statusFilter, $search, $page);
 
             return $this->response->setJSON([
                 'draw' => $draw,
                 'recordsTotal' => $recordsTotal,
-                'recordsFiltered' => $recordsFiltered,
-                'data' => $pageRows,
+                'recordsFiltered' => $page->filtered,
+                'data' => (new PlatformAccountActions($this->ionAuth, $this->auditService))->directory($pageRows),
                 'csrf_token' => csrf_hash(),
             ]);
         }
@@ -106,7 +90,8 @@ class Users extends BaseController
         $newUsers = $userModel->where('created_on >=', strtotime('first day of this month'))->countAllResults();
 
         return view('control_plane/users/index', [
-            'title' => 'Users',
+            'title' => lang('UI.cpUsers'),
+            'platformOutcome' => PlatformAccountResult::take('controlplane/users', $this->request->getGet('result')),
             'stats' => [
                 'total' => $totalUsers,
                 'active' => $activeUsers,
@@ -119,12 +104,10 @@ class Users extends BaseController
         ]);
     }
 
-    private function buildUserRows(string $statusFilter, string $search): array
+    private function buildUserRows(string $statusFilter, string $search, ?PlatformDirectory $page = null): array
     {
-        $userModel = new UserModel();
-        $clinicUserModel = $this->clinicUserModel();
-
-        $builder = $userModel->orderBy('created_on', 'DESC');
+        $page ??= new PlatformDirectory('', 'desc', 0, 100);
+        $builder = (new UserModel())->builder();
 
         if ($statusFilter === 'active') {
             $builder->where('active', 1);
@@ -133,6 +116,7 @@ class Users extends BaseController
         }
 
         if ($search !== '') {
+            $search = PlatformDirectory::literalSearch($search);
             $builder->groupStart()
                 ->like('email', $search)
                 ->orLike('first_name', $search)
@@ -140,58 +124,21 @@ class Users extends BaseController
                 ->groupEnd();
         }
 
-        $users = $builder->findAll();
+        $users = $page->users($builder);
+        if (!$users) return [];
+        $userIds = array_column($users, 'id');
+        $clinicNames = PlatformDirectory::memberships($userIds);
+        $roles = PlatformDirectory::roles($userIds, array_filter($clinicNames));
         $rows = [];
-
-        // Pre-fetch clinic memberships to avoid N+1 query loop overhead in large sets
-        $clinicCounts = [];
-        $clinicNames = [];
-        $membershipRows = $clinicUserModel
-            ->select('clinic_users.user_id, clinics.name as clinic_name, clinics.slug as clinic_slug')
-            ->join('clinics', 'clinics.id = clinic_users.clinic_id', 'left')
-            ->where('clinic_users.status', 'active')
-            ->findAll();
-
-        foreach ($membershipRows as $row) {
-            $userId = (int) ($row['user_id'] ?? 0);
-            if ($userId <= 0) {
-                continue;
-            }
-
-            $clinicCounts[$userId] = ($clinicCounts[$userId] ?? 0) + 1;
-
-            if (!isset($clinicNames[$userId])) {
-                $clinicNames[$userId] = [];
-            }
-
-            $clinicLabel = trim((string) ($row['clinic_name'] ?? ''));
-            if ($clinicLabel === '') {
-                $clinicLabel = 'Clinic';
-            }
-            $clinicNames[$userId][] = $clinicLabel;
-        }
-
-        $permissionService = new \App\Services\PermissionService();
         foreach ($users as $user) {
-            $clinicCount = $clinicCounts[$user['id']] ?? 0;
-            $clinicList = $clinicNames[$user['id']] ?? [];
-            
-            // Determine primary role (Global > Clinic) - simplified
-            // We could join user_roles, but for list view, clinic count is more relevant for CP.
-            $roleLabel = 'User';
-            if ($permissionService->isSuperAdmin((int) $user['id'])) {
-                $roleLabel = 'Super Admin';
-            } elseif ($clinicCount > 0) {
-                $roleLabel = 'Clinic Staff';
-            }
-
+            $clinicList = $clinicNames[$user['id']];
             $rows[] = [
                 'id' => $user['id'],
                 'avatar' => ui_initials($user['first_name'] ?? '', $user['last_name'] ?? '', 'U'),
                 'name' => trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? '')),
                 'email' => $user['email'],
-                'role' => $roleLabel,
-                'clinic_count' => $clinicCount,
+                'role' => $roles[$user['id']],
+                'clinic_count' => count($clinicList),
                 'clinic_names' => $clinicList,
                 'status' => $user['active'] == 1 ? 'active' : 'inactive',
                 'created_on' => date('Y-m-d', $user['created_on']),
@@ -217,33 +164,37 @@ class Users extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('User not found');
         }
 
-        // Fetch Clinic Memberships
-        $clinicUserModel = $this->clinicUserModel();
-        $memberships = $clinicUserModel->getMemberships($id);
-        
-        // Fetch Global Roles
-        $userRoleModel = new \App\Models\UserRoleModel();
-        $userRoles = $userRoleModel->getUserRoles($id);
-        $globalRoles = [];
-        foreach ($userRoles as $ur) {
-            $role = $this->roleModel->find($ur['role_id']);
-            if ($role) {
-                $globalRoles[] = $role;
+        $assignments = $this->clinicUserModel()->where('user_id', $id)->findAll();
+        $events = MembershipReview::latest(array_column($assignments, 'id'));
+        $byClinic = array_column($assignments, null, 'clinic_id');
+        // The directory counts active links, including those at unavailable clinics.
+        $active = array_filter($assignments, static fn($row) => $row['status'] === 'active');
+        $query = (new ClinicModel())->select('id, name, slug, status')->where('status', 'active');
+        if ($active) $query->orWhereIn('id', array_column($active, 'clinic_id'));
+        $clinics = $unavailableClinics = [];
+        foreach ($query->orderBy('name')->orderBy('id')->findAll() as $clinic) {
+            if ($clinic['status'] === 'active') {
+                $clinics[] = $clinic;
+            } else {
+                $unavailableClinics[] = $clinic;
             }
         }
-
-        $clinics = (new ClinicModel())
-            ->where('status', 'active')
-            ->orderBy('name', 'ASC')
-            ->findAll();
-
-        // Build per-clinic role options once for both current and new memberships.
-        $rolesByClinic = [];
+        $clinicIds = array_column($clinics, 'id');
+        $roleDirectory = $this->roleModel->platformMembershipRoles($clinicIds, array_column($active, 'clinic_id'));
+        $memberships = $assignableClinics = [];
         foreach ($clinics as $clinic) {
-            $clinicId = (int) ($clinic['id'] ?? 0);
-            if ($clinicId > 0) {
-                $rolesByClinic[$clinicId] = $this->roleModel->getAssignableRolesForClinic($clinicId, true);
+            $clinicId = (int) $clinic['id'];
+            $membership = $byClinic[$clinicId] ?? null;
+            $revision = $membership
+                ? MembershipReview::of($membership, $events[$membership['id']] ?? 0)
+                : MembershipReview::absent($clinicId, $id);
+            if (($membership['status'] ?? '') !== 'active') {
+                $assignableClinics[] = $clinic + ['revision' => $revision, 'returning' => (bool) $membership];
+                continue;
             }
+            $memberships[] = $membership + [
+                'revision' => $revision, 'clinic_name' => $clinic['name'], 'clinic_slug' => $clinic['slug'],
+            ];
         }
 
         $clinicAdminService = new ClinicAdminLifecycleService();
@@ -251,7 +202,17 @@ class Users extends BaseController
         $designatedIds = (new \App\Models\SettingsModel())->withoutTenantScope()
             ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
             ->where('setting_value', (string) $id)->findColumn('clinic_id') ?? [];
-        $clinicAdmins = $clinicAdminService->getClinicAdministrators(array_merge($userClinicIds, $designatedIds));
+        $clinicStatuses = array_column($clinics, 'status', 'id');
+        $clinicAdmins = $clinicAdminService->getClinicAdministrators(
+            array_merge($userClinicIds, array_intersect($designatedIds, $clinicIds))
+        );
+        $adminCandidates = [];
+        foreach ($clinicAdmins as $clinicId => $info) {
+            if (!empty($info['account_missing'])) continue;
+            $clinicAdmins[$clinicId]['clinic_status'] = $clinicStatuses[$clinicId];
+            $adminCandidates[$clinicId][$id] = $byClinic[$clinicId] ?? null;
+        }
+        $adminReviews = $clinicAdminService->administratorReviews($clinicAdmins, $adminCandidates, [$id => $user]);
         // Degraded designations allow repair only. They are not active memberships.
         $restoreClinics = [];
         foreach ($clinics as $clinic) {
@@ -271,8 +232,11 @@ class Users extends BaseController
         // Attach role labels and administrator status for membership table.
         foreach ($memberships as &$membership) {
             $clinicId = (int) ($membership['clinic_id'] ?? 0);
-            $currentRole = $this->roleModel->find((int) ($membership['role_id'] ?? 0));
-            $membership['role_name'] = $currentRole['name'] ?? 'Unknown';
+            $currentRole = $roleDirectory['roles'][(int) $membership['role_id']] ?? null;
+            if (isset($currentRole['clinic_id']) && (int) $currentRole['clinic_id'] !== $clinicId) $currentRole = null;
+            $membership['role_name'] = $currentRole
+                ? $roleDirectory['labels']->name($currentRole, $clinicId)
+                : lang('ActivityLog.notAvailable');
             $membership['role_slug'] = $currentRole['slug'] ?? null;
 
             $adminInfo = $clinicAdmins[$clinicId] ?? null;
@@ -287,24 +251,21 @@ class Users extends BaseController
         }
         unset($membership);
 
-        // Best-practice UX: add flow only shows clinics where user is not already an active member.
-        $activeMembershipClinicIds = array_map(static function ($membership) {
-            return (int) ($membership['clinic_id'] ?? 0);
-        }, $memberships);
-        $activeMembershipClinicIds = array_values(array_unique(array_filter($activeMembershipClinicIds)));
-        $assignableClinics = array_values(array_filter($clinics, static function ($clinic) use ($activeMembershipClinicIds) {
-            return !in_array((int) ($clinic['id'] ?? 0), $activeMembershipClinicIds, true);
-        }));
-
         return view('control_plane/users/show', [
-            'title' => 'User Profile',
-            'userProfile' => $user,
+            'title' => lang('Studio.platformAccountIdentity'),
+            'accountReviews' => (new PlatformAccountActions($this->ionAuth, $this->auditService))->profile($user),
+            'userProfile' => array_intersect_key($user, array_flip(['id','first_name','last_name','email','phone','active','created_on'])),
             'memberships' => $memberships,
+            'unavailableClinics' => $unavailableClinics,
+            'roleReviews' => MembershipReview::roles(array_filter($roleDirectory['roles'],
+                static fn($role) => (int) $role['is_active'] === 1 && $role['slug'] !== 'super_admin')),
             'restoreClinics' => $restoreClinics,
-            'globalRoles' => $globalRoles,
+            'adminReviews' => $adminReviews,
+            'platformOutcome' => PlatformAccountResult::take("controlplane/users/$id", $this->request->getGet('result')),
             'clinics' => $clinics,
             'assignableClinics' => $assignableClinics,
-            'rolesByClinic' => $rolesByClinic,
+            'rolesByClinic' => $roleDirectory['choices'],
+            'assignableRoles' => $roleDirectory['assignable'],
         ]);
     }
 
@@ -314,159 +275,70 @@ class Users extends BaseController
      */
     public function designateClinicAdmin(int $id)
     {
-        $userModel = new UserModel();
-        $user = $userModel->find($id);
-        if (!$user) {
-            return redirect()->back()->with('error', lang('UI.userNotFound'));
-        }
-
-        // Account must be globally active
-        if ((int) ($user['active'] ?? 0) !== 1) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminAccountDeactivatedHelp'));
-        }
-
-        $clinicId = (int) $this->request->getPost('clinic_id');
-        if ($clinicId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminSelectClinic'));
-        }
-
-        $clinic = (new ClinicModel())->find($clinicId);
-        if (!$clinic) {
-            return redirect()->back()->with('error', lang('UI.clinicNotFound'));
-        }
-
-        // Must be an existing member of this clinic (no implicit cross-clinic membership)
-        $clinicUserModel = $this->clinicUserModel();
-        $membership = $clinicUserModel
-            ->where('clinic_id', $clinicId)
-            ->where('user_id', $id)
-            ->first();
-
-        if (!$membership) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminCrossClinicForbidden'));
-        }
-
-        $operatorId = (int) (session()->get('user_id') ?? 0);
-        if ($operatorId <= 0) {
-            return redirect()->back()->with('error', lang('UI.operatorIdentityRequired'));
-        }
-
-        $reason = trim((string) $this->request->getPost('reason'));
-        $reason = $reason !== '' ? $reason : 'Designated via user profile UI';
-
-        $lifecycleService = new ClinicAdminLifecycleService();
-        // A reviewed replacement stays a replacement even if the incumbent has since disappeared.
-        $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
-        if ($expectedAdminIdRaw !== null && $expectedAdminIdRaw !== '') {
-            $expectedAdminUserId = filter_var($expectedAdminIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            if ($expectedAdminUserId === false) {
-                return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-            }
-
-            $previousAdminAction = (string) $this->request->getPost('previous_admin_action');
-            if (!in_array($previousAdminAction, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
-                return redirect()->back()->with('error', lang('UI.clinicAdminErrorInvalidPreviousAdminAction'));
-            }
-
-            $result = $lifecycleService->replaceAdministrator(
-                $clinicId,
-                $id,
-                $operatorId,
-                $previousAdminAction,
-                reason: $reason,
-                expectedCurrentAdminUserId: $expectedAdminUserId,
-                fromUserProfile: true
-            );
-
-            $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-            if ($result['success']) {
-                return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
-            }
-            return redirect()->back()->with('error', $msg);
-        }
-
-        $currentAdmin = $lifecycleService->getClinicAdministrator($clinicId);
-
-        // User is already explicitly designated for this clinic
-        if (!empty($currentAdmin['is_designated']) && (int) ($currentAdmin['admin_user']['id'] ?? 0) === $id) {
-            if (!$currentAdmin['is_healthy']) {
-                // Explicit restore intent is strictly required (Delta Finding 1)
-                return redirect()->to(base_url('controlplane/users/' . $id))
-                    ->with('error', lang('UI.clinicAdminAlreadyDesignatedDegraded'));
-            }
-            return redirect()->to(base_url('controlplane/users/' . $id))->with('info', lang('UI.userAlreadyPrimaryAdmin'));
-        }
-
-        if ($currentAdmin['has_admin'] && (int) ($currentAdmin['admin_user']['id'] ?? 0) !== $id) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-        }
-
-        // Assignment also confirms this user's own legacy fallback.
-        $result = $lifecycleService->assignAdministrator($clinicId, $id, $operatorId, reason: $reason, fromUserProfile: true);
-        $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-        if ($result['success']) {
-            return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
-        }
-        return redirect()->back()->with('error', $msg);
+        return $this->changeClinicAdministrator($id, false);
     }
 
-    /**
-     * POST /controlplane/users/{id}/admin/restore
-     * Restores clinic administrator authority for this user in a clinic where they are designated.
-     */
     public function restoreClinicAdmin(int $id)
     {
-        $userModel = new UserModel();
-        $user = $userModel->find($id);
-        if (!$user) {
-            return redirect()->back()->with('error', lang('UI.userNotFound'));
-        }
+        return $this->changeClinicAdministrator($id, true);
+    }
 
-        if ((int) ($user['active'] ?? 0) !== 1) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminAccountDeactivatedHelp'));
-        }
-
-        $clinicId = (int) $this->request->getPost('clinic_id');
-        if ($clinicId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminSelectClinic'));
-        }
-
-        $operatorId = (int) (session()->get('user_id') ?? 0);
-        if ($operatorId <= 0) {
-            return redirect()->back()->with('error', lang('UI.operatorIdentityRequired'));
-        }
-
-        $expectedDesignatedId = $this->request->getPost('expected_designated_admin_id');
-        if ($expectedDesignatedId === null || !is_numeric($expectedDesignatedId) || (int) $expectedDesignatedId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-        }
-        $expectedDesignatedAdminUserId = (int) $expectedDesignatedId;
-        if ($expectedDesignatedAdminUserId !== $id) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorTargetMismatch'));
-        }
-
-        $reason = trim((string) $this->request->getPost('reason'));
-        $reason = $reason !== '' ? $reason : 'Restored via user profile UI';
-
-        $lifecycleService = new ClinicAdminLifecycleService();
-        $result = $lifecycleService->restoreAdministrator(
-            $clinicId,
-            $id,
-            $operatorId,
-            reason: $reason,
-            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId,
-            fromUserProfile: true
+    private function changeClinicAdministrator(int $id, bool $restore)
+    {
+        $clinicId = $this->parsePositiveInt($this->request->getPost('clinic_id')) ?? 0;
+        $finish = static fn($outcome) => PlatformAccountResult::administratorChange(
+            "controlplane/users/$id", $clinicId, $id, $outcome
         );
-        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        $user = (new UserModel())->find($id);
+        if (!$user) return $finish('UI.userNotFound');
+        if ((int) $user['active'] !== 1) return $finish('UI.clinicAdminAccountDeactivatedHelp');
+        if (!$clinicId) return $finish('UI.clinicAdminSelectClinic');
+        $operator = (int) session('user_id');
+        if (!$operator) return $finish('UI.operatorIdentityRequired');
+
+        $reason = $this->request->getPost('reason');
+        $reason = is_string($reason) ? trim($reason) : '';
+        $revision = $this->reviewedRecordRevision();
+        $service = new ClinicAdminLifecycleService();
+        if ($restore) {
+            $expected = $this->parsePositiveInt($this->request->getPost('expected_designated_admin_id'));
+            if (!$expected) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+            if ($expected !== $id) return $finish('UI.clinicAdminErrorTargetMismatch');
+            $result = $service->restoreAdministrator($clinicId, $id, $operator,
+                $reason !== '' ? $reason : 'Restored via user profile UI', $expected, fromUserProfile: true, revision: $revision);
+            if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return $finish($result);
         }
 
-        $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinicId]);
-        if ($result['success']) {
-            return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $msg);
+        if (!(new ClinicModel())->find($clinicId)) return $finish('UI.clinicNotFound');
+        if (!$this->clinicUserModel()->where(['clinic_id'=>$clinicId, 'user_id'=>$id])->first()) {
+            return $finish('UI.clinicAdminCrossClinicForbidden');
+        }
+        $reason = $reason !== '' ? $reason : 'Designated via user profile UI';
+        // A reviewed transfer cannot become an assignment if the incumbent disappears.
+        $raw = $this->request->getPost('expected_admin_id');
+        if ($raw !== null && $raw !== '') {
+            $expected = $this->parsePositiveInt($raw);
+            if (!$expected) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+            $choice = $this->request->getPost('previous_admin_action');
+            if (!in_array($choice, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
+                return $finish('UI.clinicAdminErrorInvalidPreviousAdminAction');
+            }
+            return $finish($service->replaceAdministrator($clinicId, $id, $operator, $choice, $reason, $expected,
+                fromUserProfile: true, revision: $revision));
         }
 
-        return redirect()->back()->with('error', $msg);
+        $current = $service->getClinicAdministrator($clinicId);
+        if ($current['has_admin']) {
+            if ((int) $current['admin_user']['id'] !== $id) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+            if ($current['is_designated']) {
+                return $finish($current['is_healthy'] ? 'UI.userAlreadyPrimaryAdmin' : 'UI.clinicAdminAlreadyDesignatedDegraded');
+            }
+        }
+        return $finish($service->assignAdministrator($clinicId, $id, $operator, $reason,
+            fromUserProfile: true, revision: $revision));
     }
 
     private function parsePositiveInt(mixed $value): ?int
@@ -483,109 +355,52 @@ class Users extends BaseController
      */
     public function addMembership(int $id)
     {
-        $userModel = new UserModel();
-        $user = $userModel->find($id);
-        if (!$user) {
-            return redirect()->back()->with('error', 'User not found.');
+        if (!(new UserModel())->find($id)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-
         $clinicId = $this->parsePositiveInt($this->request->getPost('clinic_id'));
         $roleId = $this->parsePositiveInt($this->request->getPost('role_id'));
         if ($clinicId === null || $roleId === null) {
-            return redirect()->back()->with('error', lang('UserRole.membershipClinicRoleRequired'));
+            return PlatformAccountResult::redirect("controlplane/users/$id", false, 'UserRole.membershipClinicRoleRequired');
         }
 
-        $actorUserId = (int) ($this->ionAuth->getUserId() ?? 0);
-        $membershipService = new \App\Services\ClinicMembershipService();
-        $result = $membershipService->addExistingUserMembership($clinicId, $id, $roleId, $actorUserId);
-
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
-        }
-
-        return redirect()->to(base_url('controlplane/users/' . $id))->with('success', $result['message']);
+        $result = (new ClinicMembershipService())->addExistingUserMembership(
+            $clinicId, $id, $roleId, (int) $this->ionAuth->getUserId(), $this->reviewedRecordRevision(),
+            MembershipReview::selected($this->request->getPost('role_reviews'), $roleId)
+        );
+        return PlatformAccountResult::membershipChange($id, $clinicId, $result);
     }
 
-    /**
-     * POST /controlplane/users/{id}/memberships/{membershipId}/update-role
-     */
     public function updateMembershipRole(int $id, int $membershipId)
     {
-        $clinicUserModel = $this->clinicUserModel();
-        $membership = $clinicUserModel->find($membershipId);
+        $membership = $this->clinicUserModel()->find($membershipId);
         if (!$membership || (int) $membership['user_id'] !== $id) {
-            return redirect()->back()->with('error', 'Membership not found.');
+            return PlatformAccountResult::redirect("controlplane/users/$id", false, 'UserRole.membershipOperationDenied');
         }
-
-        $roleId = (int) $this->request->getPost('role_id');
-        if ($roleId <= 0) {
-            return redirect()->back()->with('error', 'Role is required.');
+        $roleId = $this->parsePositiveInt($this->request->getPost('role_id'));
+        if ($roleId === null) {
+            return PlatformAccountResult::redirect("controlplane/users/$id", false, 'UserRole.membershipInvalidRole');
         }
 
         $clinicId = (int) $membership['clinic_id'];
-        $actorUserId = (int) ($this->ionAuth->getUserId() ?? 0);
-
-        $membershipService = new \App\Services\ClinicMembershipService();
-        $result = $membershipService->replaceRole($clinicId, $id, $roleId, $actorUserId);
-
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
-        }
-
-        return redirect()->to(base_url('controlplane/users/' . $id))->with('success', 'Membership role updated.');
+        $result = (new ClinicMembershipService())->replaceRole(
+            $clinicId, $id, $roleId, (int) $this->ionAuth->getUserId(), $this->reviewedRecordRevision(),
+            MembershipReview::selected($this->request->getPost('role_reviews'), $roleId)
+        );
+        return PlatformAccountResult::membershipChange($id, $clinicId, $result);
     }
 
-    /**
-     * POST /controlplane/users/{id}/memberships/{membershipId}/remove
-     */
     public function removeMembership(int $id, int $membershipId)
     {
-        $clinicUserModel = $this->clinicUserModel();
-        $membership = $clinicUserModel->find($membershipId);
+        $membership = $this->clinicUserModel()->find($membershipId);
         if (!$membership || (int) $membership['user_id'] !== $id) {
-            return redirect()->back()->with('error', 'Membership not found.');
+            return PlatformAccountResult::redirect("controlplane/users/$id", false, 'UserRole.membershipOperationDenied');
         }
-
-        $clinicId = (int) ($membership['clinic_id'] ?? 0);
-        $actorUserId = (int) ($this->ionAuth->getUserId() ?? 0);
-
-        $membershipService = new \App\Services\ClinicMembershipService();
-        $result = $membershipService->removeMembership($clinicId, $id, $actorUserId);
-
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $result['message']);
-        }
-
-        return redirect()->to(base_url('controlplane/users/' . $id))->with('success', 'Membership removed.');
-    }
-
-    private function isClinicManagerRole(int $roleId): bool
-    {
-        if ($roleId <= 0) {
-            return false;
-        }
-
-        return $this->roleModel->hasPermission($roleId, 'users', 'create')
-            || $this->roleModel->hasPermission($roleId, 'users', 'edit')
-            || $this->roleModel->hasPermission($roleId, 'users', 'delete')
-            || $this->roleModel->hasPermission($roleId, 'users', 'roles');
-    }
-
-    private function countActiveClinicManagers(int $clinicId): int
-    {
-        $memberships = $this->clinicUserModel()
-            ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->findAll();
-
-        $count = 0;
-        foreach ($memberships as $membership) {
-            if ($this->isClinicManagerRole((int) ($membership['role_id'] ?? 0))) {
-                $count++;
-            }
-        }
-
-        return $count;
+        $clinicId = (int) $membership['clinic_id'];
+        $result = (new ClinicMembershipService())->removeMembership(
+            $clinicId, $id, (int) $this->ionAuth->getUserId(), $this->reviewedRecordRevision()
+        );
+        return PlatformAccountResult::membershipChange($id, $clinicId, $result);
     }
 
     /**
@@ -594,42 +409,10 @@ class Users extends BaseController
     public function resetPassword(int $id)
     {
         $password = $this->request->getPost('password');
-        if (strlen($password) < 8) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Password must be at least 8 characters long.']);
-            }
-            return redirect()->back()->with('error', 'Password must be at least 8 characters long.');
+        if (!is_string($password) || strlen($password) < 8) {
+            return $this->accountResult($id, false, 'Studio.pcPasswordLength');
         }
-
-        $userModel = new UserModel();
-        $user = $userModel->find($id);
-        if (!$user) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'User not found.']);
-            }
-            return redirect()->back()->with('error', 'User not found.');
-        }
-
-        if ($this->ionAuth->update($id, ['password' => $password])) {
-            $this->auditService->logEvent('user_password_reset', [
-                'route' => '/controlplane/users/' . $id . '/reset-password',
-                'method' => 'POST',
-                'metadata' => [
-                    'target_user_id' => $id,
-                    'target_email' => $user['email']
-                ],
-            ]);
-            
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => "Password reset for {$user['email']}."]);
-            }
-            return redirect()->back()->with('success', "Password reset for {$user['email']}.");
-        } else {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to reset password.']);
-            }
-            return redirect()->back()->with('error', 'Failed to reset password.');
-        }
+        return $this->changeAccount($id, $password);
     }
 
     /**
@@ -637,64 +420,39 @@ class Users extends BaseController
      */
     public function toggleStatus(int $id)
     {
-        $userModel = new UserModel();
-        $user = $userModel->find($id);
-        if (!$user) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'User not found.']);
-            }
-            return redirect()->back()->with('error', 'User not found.');
+        if ($id === (int) session('user_id')) {
+            return $this->accountResult($id, false, 'Studio.platformSelfDisable');
         }
-
-        // Prevent deactivating self
-        if ($id == session()->get('user_id')) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Cannot deactivate your own account.']);
-            }
-            return redirect()->back()->with('error', 'Cannot deactivate your own account.');
-        }
-
-        $newStatus = $user['active'] == 1 ? 0 : 1;
-        
-        $statusLabel = $newStatus ? 'activated' : 'deactivated';
-        if ($this->changeLoginStatus($id, $newStatus, $statusLabel)) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => true, 'message' => "User {$statusLabel}."]);
-            }
-            return redirect()->back()->with('success', "User {$statusLabel}.");
-        } else {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to update user status.']);
-            }
-            return redirect()->back()->with('error', 'Failed to update user status.');
-        }
+        return $this->changeAccount($id);
     }
 
-    // Local suspension provenance depends on every platform override being recorded atomically.
-    private function changeLoginStatus(int $id, int $active, string $label): bool
+    private function changeAccount(int $id, ?string $password = null)
     {
-        $db = $this->auditService->getAuditModel()->db;
-        if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
-            return false;
-        }
         try {
-            if ((new UserModel($db))->builder()->where(['id'=>$id, 'active'=>1 - $active])->update(['active'=>$active])
-                && $db->affectedRows() === 1
-                && $this->auditService->logEvent('user_status_toggle', [
-                    'route' => '/controlplane/users/' . $id . '/toggle-status',
-                    'method' => 'POST',
-                    'metadata' => ['target_user_id'=>$id, 'new_status'=>$label],
-                ], true)
-                && $db->transStatus() && $db->transCommit()) {
-                return true;
-            }
-        } catch (\Throwable $e) {
-            log_message('error', 'Platform user status change failed.');
+            $actions = new PlatformAccountActions($this->ionAuth, $this->auditService);
+            $saved = $actions->apply($id, $this->request->getPost('account_review'), $password,
+                $this->request->getPost('expected_active'));
+        } catch (RecordChanged $error) {
+            return $this->accountResult($id, false, 'PlatformAccount.review', 409);
         }
-        if ($db->transDepth > 0) {
-            $db->transRollback();
+        if (!$saved) {
+            return $this->accountResult($id, false, $password === null ? 'Studio.platformLoginFailed' : 'Studio.pcPasswordFailed');
         }
-        return false;
+        if ($password !== null) {
+            return $this->accountResult($id, true, 'Studio.pcPasswordDone', args: [$saved['email']]);
+        }
+        return $this->accountResult($id, true, $saved['active'] ? 'Studio.platformAccountEnabled' : 'Studio.platformAccountDisabled');
+    }
+
+    private function accountResult(int $id, bool $success, string $label, int $status = 200, array $args = [])
+    {
+        $path = "controlplane/users/$id";
+        if ($this->request->isAJAX()) {
+            $data = ['success'=>$success, 'message'=>lang($label, $args), 'csrf_token'=>csrf_hash()];
+            if ($success) $data['result'] = PlatformAccountResult::issue($path, true, $label, $args);
+            return $this->response->setStatusCode($status)->setJSON($data);
+        }
+        return PlatformAccountResult::redirect($path, $success, $label, $args);
     }
 
     /**
@@ -708,7 +466,7 @@ class Users extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'User not found.']);
             }
-            return redirect()->back()->with('error', 'User not found.');
+            return PlatformAccountResult::redirect('controlplane/users', false, 'UI.userNotFound');
         }
 
         // Prevent deleting self
@@ -716,7 +474,7 @@ class Users extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Cannot delete your own account.']);
             }
-            return redirect()->back()->with('error', 'Cannot delete your own account.');
+            return $this->accountResult($id, false, 'PlatformAccount.deleteSelf');
         }
 
         // Prevent deleting Super Admin (ID 1)
@@ -724,7 +482,7 @@ class Users extends BaseController
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => 'Cannot delete the primary Super Admin.']);
             }
-            return redirect()->back()->with('error', 'Cannot delete the primary Super Admin.');
+            return $this->accountResult($id, false, 'PlatformAccount.deletePrimary');
         }
 
         // Preserve durable attribution even where production has no enforcing FKs.
@@ -732,6 +490,6 @@ class Users extends BaseController
         if ($this->request->isAJAX()) {
             return $this->response->setStatusCode(409)->setJSON(['success' => false, 'message' => lang('IonAuth.delete_history_protected')]);
         }
-        return redirect()->back()->with('error', lang('IonAuth.delete_history_protected'));
+        return $this->accountResult($id, false, 'IonAuth.delete_history_protected');
     }
 }

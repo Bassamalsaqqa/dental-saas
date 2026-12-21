@@ -100,7 +100,7 @@ class FinanceMutationService
     }
 
     /** All-or-nothing deletion of genuinely unused records, with a retained audit snapshot. */
-    public function deleteUnused(int $clinicId, array $ids, int $actorId): int
+    public function deleteUnused(int $clinicId, array $ids, int $actorId, ?callable $precondition = null): int
     {
         if ($clinicId <= 0 || $actorId <= 0 || $ids === [] || count($ids) > 500) {
             throw new \DomainException('Select between 1 and 500 unused financial entries.');
@@ -119,6 +119,9 @@ class FinanceMutationService
                 $row = $this->lockFinance($clinicId, $id);
                 if (!$row) {
                     throw new \DomainException('Financial entry not found in this clinic.');
+                }
+                if ($precondition !== null && !$precondition($row)) {
+                    throw new \App\Libraries\RecordChanged();
                 }
                 $rows[] = $row;
             }
@@ -163,6 +166,27 @@ class FinanceMutationService
             $this->db->transRollback();
             throw $e;
         }
+    }
+
+    /** The confirmation and the write both use this one allocation and its locked receipts. */
+    public static function providerPosition(array $payout, array $payments): array
+    {
+        $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
+        $cachedPaid = round((float) ($payout['provider_paid_amount'] ?? 0), 2);
+        $share = round((float) ($payout['provider_share_amount'] ?? 0), 2);
+
+        if (!is_finite($ledgerPaid) || !is_finite($cachedPaid) || !is_finite($share) || $ledgerPaid < 0 || $cachedPaid < 0 || $share < 0) {
+            throw new \DomainException('Provider payout history requires review.');
+        }
+
+        // Legacy payments may predate the ledger. Never pay that portion a second time.
+        $effectivePaid = round(max($ledgerPaid, $cachedPaid), 2);
+        if ($effectivePaid > $share) {
+            throw new \DomainException('Provider payout history requires review.');
+        }
+
+        $remaining = round(max(0, $share - $effectivePaid), 2);
+        return ['paid'=>$effectivePaid, 'due'=>$remaining, 'total'=>$share];
     }
 
     /** null amount means pay the current remaining balance, never a cached balance. */
@@ -251,21 +275,7 @@ class FinanceMutationService
             }
 
             $payments = $this->payoutPayments($clinicId, $payoutId);
-            $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
-            $cachedPaid = round((float) ($payout['provider_paid_amount'] ?? 0), 2);
-            $share = round((float) ($payout['provider_share_amount'] ?? 0), 2);
-
-            if (!is_finite($ledgerPaid) || !is_finite($cachedPaid) || !is_finite($share) || $ledgerPaid < 0 || $cachedPaid < 0 || $share < 0) {
-                throw new \DomainException('Provider payout history requires review.');
-            }
-
-            // Guard cached legacy paid amount exceeding ledger so cannot doublepay legacy unledgered payouts.
-            $effectivePaid = round(max($ledgerPaid, $cachedPaid), 2);
-            if ($effectivePaid > $share) {
-                throw new \DomainException('Provider payout history requires review.');
-            }
-
-            $remaining = round(max(0, $share - $effectivePaid), 2);
+            ['total'=>$share, 'paid'=>$effectivePaid, 'due'=>$remaining] = self::providerPosition($payout, $payments);
 
             if ($remaining <= 0 && $amount === null) {
                 $requestResult=$requests->complete($claim,['already_paid'=>true,'amount'=>0.0]);

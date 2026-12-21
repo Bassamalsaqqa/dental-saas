@@ -2,6 +2,7 @@
 // php -n tests/standalone/FinanceTaskEntry.php — synthetic views only, no CI bootstrap or storage.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
+require_once APPPATH.'Libraries/StudioContext.php';
 require APPPATH . 'Helpers/navigation_helper.php';
 foreach (['NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary'] as $class) {
@@ -15,6 +16,7 @@ function helper() {}
 function asset_version() { return 'fixture'; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="synthetic">'; }
 function base_url($path = '') { return '/' . $path; }
+function site_url($path) { return base_url($path); }
 function formatDate($date) { return $date; }
 function formatCurrency($amount) { return number_format($amount, 2) . ' ILS'; }
 function esc($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
@@ -24,6 +26,10 @@ function lang($key, $args = []) {
     [$group, $name] = explode('.', $key, 2);
     $labels[$locale][$group] ??= require APPPATH . "Language/$locale/$group.php";
     $text = $labels[$locale][$group][$name] ?? $key;
+    if ($text === $key && str_contains($name, '.')) {
+        [$section, $field] = explode('.', $name, 2);
+        $text = $labels[$locale][$group][$section][$field] ?? $key;
+    }
     foreach ($args as $field => $value) $text = str_replace('{' . $field . '}', (string) $value, $text);
     return $text;
 }
@@ -70,11 +76,19 @@ foreach (['en', 'ar'] as $locale) {
     $viewer = view('finance/index', $data);
     check(!str_contains($viewer, 'finance-create-dialog') && !str_contains($viewer, 'category=salaries'), 'view only');
 
-    $post = ['source_modal' => 'studio_finance_transaction', 'transaction_type' => 'payment', 'patient_id' => '73'];
+    $context = 'name="rendered_context" value="' . App\Libraries\StudioContext::marker() . '"';
+    $post = ['source_modal' => 'studio_finance_transaction', 'transaction_type' => 'payment', 'patient_id' => '73',
+        'rendered_context' => 'obsolete'];
     foreach ([['finance:view'], ['finance:edit'], ['finance:view', 'finance:edit']] as $permissions) {
         $grants = array_merge(['finance:create'], $permissions);
-        $dialog = view('finance/partials/studio_create_dialog', $data);
+        $dialog = view('finance/partials/studio_create_dialog', $data + [
+            'financeRetry'=>['draft'=>$post + ['notes'=>'Income & notes'], 'errors'=>['amount_original'=>'Income error']],
+        ]);
+        check(substr_count($dialog, 'Income &amp; notes') === 1 && substr_count($dialog, 'Income error') === 1
+            && str_contains($dialog, 'href="#amountOriginal"'), 'only the submitted dialog restores notes and errors');
         $page = view('finance/create', $data + ['patients' => [['id' => 73]], 'transaction_type_preset' => 'payment']);
+        check(substr_count($dialog, $context) === 2 && substr_count($page, $context) === 1,
+            'transaction and expense templates and full page use current context');
         foreach ([$dialog, $page] as $html) {
             check(str_contains($html, 'data-payment-only') && !str_contains($html, 'data-payment-only hidden')
                 && str_contains($html, esc(lang('Finance.otherMoneyReceivedHelp'))), 'standalone receipt explanation');
@@ -85,7 +99,7 @@ foreach (['en', 'ar'] as $locale) {
         && str_contains($dialog, 'data-patient-statement href="/finance/statements?kind=patient&amp;account=73"'),
         'retry returns to the selected patient');
     $post['patient_id'] = '';
-    check(str_contains(view('finance/partials/studio_create_dialog', $data),
+    check(str_contains(view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$post]]),
         'data-patient-statement href="/finance/statements?kind=patient"'), 'cleared patient');
 
     $post = [];
@@ -97,7 +111,10 @@ foreach (['en', 'ar'] as $locale) {
     check(str_contains($ledger, 'data-payment-only hidden') && !str_contains($ledger, 'name="checkout_request_key"'),
         'no payment preset or combined checkout');
     $post = ['source_modal' => 'studio_finance_expense', 'expense_category' => 'salaries', 'counterparty_name' => 'Staff A'];
-    $retry = view('finance/partials/studio_create_dialog', $data);
+    $fresh = view('finance/partials/studio_create_dialog', $data);
+    check(!str_contains($fresh, 'Staff A') && str_contains($fresh, 'data-open-on-load="false"'), 'ignore ambient input');
+    $retry = view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$post, 'error'=>'Check salary']]);
+    check(substr_count($retry, 'Check salary') === 1, 'only one dialog error');
     check(str_contains($retry, 'data-reopen-mode="expense"') && str_contains($retry, 'value="salaries" selected')
         && str_contains($retry, 'value="Staff A"'), 'existing salary draft');
     $post = [];
@@ -127,12 +144,69 @@ foreach (['en', 'ar'] as $locale) {
                 && str_contains($print, '+5.00 ILS'), 'receipt retains its own method and amount');
         }
     }
+    $invoice = ['transaction_type'=>'invoice', 'amount'=>100, 'discount_amount'=>0, 'amount_paid'=>60] + $record;
+    $copy = $data + ['patient'=>null, 'examination'=>null, 'clinic'=>['name'=>'Demo'],
+        'currentInvoice'=>['status'=>'unknown', 'due'=>null, 'eligible'=>false]];
+    $field = static fn($key, $value) => '<dt>' . esc(lang('Finance.' . $key)) . '</dt><dd><bdi>' . esc($value) . '</bdi>';
+    $receipt = ['type'=>'payment', 'amount'=>60, 'payment_method'=>'cash', 'booked_unit'=>'USD'];
+    $mixed = view('finance/invoice', $copy + ['finance'=>$invoice, 'booked_unit'=>'ILS',
+        'payments'=>[$receipt], 'net_cash'=>60, 'paid_total'=>60]);
+    check(str_contains($mixed, $field('totalSettled', lang('Finance.unknown')))
+        && str_contains($mixed, $field('netCashReceived', lang('Finance.unknown')))
+        && str_contains($mixed, $field('amount', '+60.00 USD')) && !str_contains($mixed, '60.00 ILS'),
+        'a receipt in another booked unit cannot confirm cached settlement');
+    $paid = ['payment_status'=>'paid', 'amount_paid'=>100] + $invoice;
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [], 0, 0, 'ILS');
+    check($summary['totalSettled'] === '100.00 ILS' && $summary['netCashReceived'] === lang('Finance.unknown'),
+        'a paid legacy invoice retains recorded settlement without claiming cash');
+    $matched = ['booked_unit'=>'ILS'] + $receipt;
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched], 60, 60, 'ILS');
+    check($summary['totalSettled'] === '60.00 ILS', 'verified receipts take precedence over the document cache');
+    $unverified = ['booked_unit'=>null, 'amount'=>40] + $receipt;
+    $summary = App\Services\FinanceDocumentSummary::settlement($paid, [$matched, $unverified], 100, 100, 'ILS');
+    check($summary['totalSettled'] === lang('Finance.unknown'), 'one missing receipt unit prevents a combined total');
+
+    $legacy = ['currency'=>'ILS', 'amount_original'=>'0.00', 'exchange_rate'=>'1.000000'] + $invoice;
+    $print = view('finance/invoice', $copy + ['finance'=>$legacy]);
+    check(str_contains($print, $field('totalAmountUpper', '100.00 ' . lang('Finance.providerCurrencyUnknown')))
+        && !str_contains($print, '<dt>' . esc(lang('Finance.originalAmount')) . '</dt>')
+        && !str_contains($print, '<dt>' . esc(lang('Finance.exchangeRate')) . '</dt>'),
+        'migration defaults do not establish an original amount or exchange rate');
+    $converted = ['amount_original'=>'25.00', 'currency'=>'USD', 'exchange_rate'=>'4.000000'] + $invoice;
+    $print = view('finance/invoice', $copy + ['finance'=>$converted, 'booked_unit'=>'ILS']);
+    check(str_contains($print, $field('originalAmount', '25.00 USD')) && str_contains($print, $field('exchangeRate', '4.00')),
+        'original conversion evidence remains printable');
+    $print = view('finance/invoice', $copy + ['finance'=>['exchange_rate'=>0] + $converted, 'booked_unit'=>'ILS']);
+    check(str_contains($print, $field('exchangeRate', lang('Finance.unknown'))), 'unusable historical rate');
+
     $transfers = view('finance/transfers', $data);
+    $transferRetry = view('finance/transfers', $data + ['financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.456'], 'errors'=>['amount'=>'Finance.creationFields.amount'],
+    ]]);
+    check(str_contains($transferRetry, 'Bank &amp; desk') && str_contains($transferRetry, 'value="13.456"')
+        && str_contains($transferRetry, 'href="#transfer-amount"') && !str_contains($transferRetry, 'Finance.creationFields.')
+        && str_contains($transferRetry, esc(lang('Finance.creationFields.amount'))), 'localized transfer recovery');
+    $employees = view('finance/employees', ['title'=>'Staff', 'employees'=>[
+        ['employee_id'=>5, 'display_name'=>'Demo', 'reference_code'=>'S5', 'is_active'=>true],
+    ]]);
+    check(substr_count($transfers, $context) === 1 && substr_count($employees, $context) === 1,
+        'transfer and new employee carry context once');
+    $grants = ['inventory:view', 'inventory:edit'];
+    check(substr_count(view('providers/index', $data), $context) === 1, 'supplier dialog context');
     check(substr_count($transfers, '<h2>' . esc(lang('Finance.recentTransfers')) . '</h2>') === 1
         && str_contains($transfers, '<h2>' . esc(lang('Finance.ownerSummaryTitle')) . '</h2>'), 'transfer headings');
-    $partners = view('providers/index', $data);
-    check(str_contains($partners, '<h1>' . esc(lang('Studio.partnerDirectory')) . '</h1>')
-        && str_contains($partners, '<h2>' . esc(lang('TenantMisc.rowsBehindReport')) . '</h2>')
-        && !str_contains($partners, '<h2>' . esc(lang('Studio.partnerDirectory')) . '</h2>'), 'directory headings');
+    foreach ([
+        [['inventory:view','finance:view'], 'Studio.partnerDirectory', true, true],
+        [['inventory:view'], 'Provider.filterSuppliers', true, false],
+        [['finance:view'], 'Provider.filterProviders', false, true],
+    ] as [$grants, $heading, $inventory, $finance]) {
+        $partners = view('providers/index', $data);
+        check(str_contains($partners, '<h1>' . esc(lang($heading)) . '</h1>')
+            && str_contains($partners, '<h2>' . esc(lang('Provider.directoryList')) . '</h2>')
+            && !str_contains($partners, '<h2>' . esc(lang($heading)) . '</h2>'), 'directory headings');
+        check(str_contains($partners, 'data-money-stat="active_suppliers"') === $inventory
+            && str_contains($partners, 'data-money-stat="total_providers"') === $finance
+            && str_contains($partners, 'data-money-type=') === ($inventory && $finance), 'directory filter and totals');
+    }
 }
 echo "Finance task entry, salary handoff, invoice print and headings passed in EN and AR.\n";

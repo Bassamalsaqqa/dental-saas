@@ -1837,6 +1837,38 @@ class IonAuthModel
 		return $this->groups();
 	}
 
+	/** Check the profile form against the same locked row used for Ion Auth's write. */
+	public function updateReviewedProfile(int $id, array $data, callable $review): bool
+	{
+		if ($this->db->transDepth !== 0 || ! $this->db->transBegin())
+		{
+			return false;
+		}
+
+		try
+		{
+			$sql = $this->db->table($this->tables['users'])->where('id', $id)->getCompiledSelect();
+			$result = $this->db->query($sql . ' FOR UPDATE');
+			if (! $result || ! ($user = $result->getRow()) || ! $user->active)
+			{
+				$this->db->transRollback();
+				return false;
+			}
+
+			$review($user);
+			$this->triggerEvents('pre_update_user');
+			return $this->completeUserUpdate($user, $data);
+		}
+		catch (\Throwable $error)
+		{
+			if ($this->db->transDepth > 0)
+			{
+				$this->db->transRollback();
+			}
+			throw $error;
+		}
+	}
+
 	/**
 	 * Update a user
 	 *
@@ -1853,7 +1885,11 @@ class IonAuthModel
 		$user = $this->user($id)->row();
 
 		$this->db->transBegin();
+		return $this->completeUserUpdate($user, $data);
+	}
 
+	private function completeUserUpdate($user, array $data): bool
+	{
 		if (array_key_exists($this->identityColumn, $data) && $this->identityCheck($data[$this->identityColumn]) && $user->{$this->identityColumn} !== $data[$this->identityColumn])
 		{
 			$this->db->transRollback();
@@ -1893,9 +1929,9 @@ class IonAuthModel
 		}
 
 		$this->triggerEvents('extra_where');
-		$this->db->table($this->tables['users'])->update($data, ['id' => $user->id]);
+		$saved = $this->db->table($this->tables['users'])->update($data, ['id' => $user->id]);
 
-		if ($this->db->transStatus() === false)
+		if (! $saved || $this->db->transStatus() === false || ! $this->db->transCommit())
 		{
 			$this->db->transRollback();
 
@@ -1903,8 +1939,6 @@ class IonAuthModel
 			$this->setError('IonAuth.update_unsuccessful');
 			return false;
 		}
-
-		$this->db->transCommit();
 
 		$this->triggerEvents(['post_update_user', 'post_update_user_successful']);
 		$this->setMessage('IonAuth.update_successful');

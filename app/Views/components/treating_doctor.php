@@ -50,7 +50,7 @@ $names = array_count_values(array_column($doctors, 'name'));
     <?php if ($canAddDoctor): ?>
         <a class="button primary" href="<?= esc(base_url('users/create?from=doctors'), 'attr') ?>" target="_blank" rel="noopener noreferrer">
             <?= esc(lang('DoctorScheduleSettings.addDoctor')) ?>
-            <span class="sr-only"><?= esc(lang('DoctorScheduling.opensNewTab')) ?></span>
+            <span class="sr-only"><?= esc(lang('Studio.opensNewTab')) ?></span>
         </a>
     <?php endif ?>
 </section>
@@ -61,9 +61,10 @@ $names = array_count_values(array_column($doctors, 'name'));
     </section>
 <?php endif ?>
 <?php return; endif ?>
+<?php $doctorRequired = !$correcting || $current; ?>
 <div class="form-field">
-    <label for="<?= esc($controlId, 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.treating')) ?></label>
-    <select name="treating_user_id" id="<?= esc($controlId, 'attr') ?>" <?= (!$correcting || $current) ? 'required' : '' ?>
+    <label for="<?= esc($controlId, 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.treating')) ?><?php if ($doctorRequired): ?> <span aria-hidden="true">*</span><?php endif ?></label>
+    <select name="treating_user_id" id="<?= esc($controlId, 'attr') ?>" <?= $doctorRequired ? 'required' : '' ?>
         data-studio-local-picker data-placeholder="<?= esc(lang('DoctorScheduleSettings.findDoctor'), 'attr') ?>"
         data-clear-label="<?= esc(lang('DoctorScheduling.clearDoctor'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>">
         <option value=""><?= esc(lang('DoctorScheduleSettings.findDoctor')) ?></option>

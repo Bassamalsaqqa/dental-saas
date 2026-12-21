@@ -49,12 +49,16 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     const labels = new Map([...options.matchAll(/<option value="([^"]+)"[^>]*data-receiving-account="([^"]+)"/g)]
         .map(([, key, label]) => [key, label]));
     Object.defineProperty(method, 'selectedOptions', {get: () => [{dataset: {receivingAccount: labels.get(method.value)}}]});
+    const left = {};
+    const preview = body.includes('data-receipt-preview') ? {querySelector: () => left} : null;
     const fields = {
+        '[data-receipt-preview]': preview,
         '[data-settlement-rate]': rate, '[data-settlement-currency]': currency, '[data-settlement-base]': base,
         '[data-settlement-fx]': fx, 'input[name="amount_original"], input[name="amount"]': amount,
         'select[name="payment_method"]': method, '[data-receiving-account-label]': body.includes('data-receiving-account-label') ? account : null,
         'input[data-clinic-date="1"]': date,
     };
+    form.id = id;
     form.querySelector = key => fields[key] || null;
     form.querySelectorAll = key => key.includes('clinic-date') ? [date] : [amount, currency, rate];
     form.reportValidity = () => date.reportValidity() && rate.reportValidity();
@@ -76,11 +80,88 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     vm.runInContext(asset('finance-calc'), context);
     vm.runInContext(html.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1], context);
     vm.runInContext(asset('studio-finance-fields'), context);
-    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body};
+    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left};
 }
 
 for (const locale of ['en', 'ar']) {
     const html = render(locale);
+    const [receive, remaining, received, equivalent, after, unavailable, unknown, unknownUnit] = locale === 'ar'
+        ? ['استلام دفعة', 'المتبقي الآن', 'المبلغ المستلم', 'ما يعادله بالعملة الأساسية', 'المتبقي بعد هذه الدفعة',
+            'الرصيد التاريخي غير متاح', 'غير معروف', 'عملة غير معروفة']
+        : ['Receive payment', 'Remaining now', 'Amount received', 'Base currency equivalent', 'Balance after this payment',
+            'Historical balance unavailable', 'Unknown', 'Unknown currency'];
+    test(locale + ' separates the current balance from the payment action and preserves outgoing payments', () => {
+        for (const mode of ['receive', 'patient', 'provider']) {
+            const choice = render(locale, mode);
+            const link = choice.match(/<a [^>]*href="\/finance\/17#(record-[^"]+)"[^>]*>([^]*?)<\/a>/);
+            assert.equal(link[1], mode === 'provider' ? 'record-provider-payment-17' : 'record-payment');
+            assert.equal(text(link[2]), mode === 'provider' ? (locale === 'ar' ? 'تسجيل دفعة' : 'Record Payment') : receive);
+            assert.ok(text(choice).includes(remaining));
+            assert.ok(choice.slice(0, link.index).includes('<bdi dir="ltr">174.50 ILS</bdi>'));
+        }
+        assert.doesNotMatch(render(locale, 'print'), /174\.50|record-payment|<a /);
+    });
+    test(locale + ' keeps the patient in the invoice heading and out of payee details', () => {
+        const record = render(locale, 'converted');
+        const heading = record.split('</header>')[0];
+        assert.match(heading, /SYN-17[^]*نور Test &amp; Co[^]*F-42[^]*href="\/patient\/42"/);
+        assert.equal(record.match(/href="\/patient\/42"/g).length, 1);
+        for (const id of ['paymentModal', 'refundModal']) {
+            const dialog = record.split('<dialog id="' + id + '"')[1].split('</dialog>')[0];
+            assert.match(dialog, /finance-task-identity[^]*نور Test &amp; Co[^]*F-42[^]*SYN-17/);
+            assert.ok(dialog.includes('data-settlement-fact="' + (id === 'paymentModal' ? 'due' : 'refundable') + '"'));
+            if (id === 'paymentModal') assert.ok(text(dialog).includes(remaining + ' 80.00 ILS'));
+        }
+        const expense = render(locale, 'expense');
+        assert.doesNotMatch(expense.split('</header>')[0], /F-42|نور Test/);
+        const identity = expense.match(/class="finance-task-identity">([^]*?)<\/div>/)[1];
+        assert.match(identity, /Supplier/);
+        assert.doesNotMatch(identity, /F-42|نور Test/);
+    });
+    test(locale + ' confirmation and prior payment separate received, booked, historical and current amounts', () => {
+        for (const mode of ['converted', 'same-unit', 'legacy', 'unknown-unit']) {
+            const record = render(locale, mode);
+            const confirmation = record.split('id="settlement-result"')[1].split('</section>')[0];
+            const review = record.split('data-review-entry')[1].split('</button>')[0];
+            for (const summary of [text(confirmation), text(review)]) {
+                assert.ok(summary.includes('F-42') && summary.includes('SYN-17'));
+                assert.ok(summary.includes(remaining + ' 80.00 ILS'));
+                assert.ok(summary.includes(after + ' ' + (mode === 'converted' ? '90.00 ILS' : unavailable)));
+                if (mode === 'same-unit') {
+                    assert.ok(summary.includes(received + ' 10.00 ILS') && !summary.includes(equivalent));
+                } else {
+                    const original = mode === 'legacy' ? unknown : '2.75 ' + (mode === 'converted' ? 'USD' : unknownUnit);
+                    const booked = '10.00 ' + (mode === 'unknown-unit' ? unknownUnit : 'ILS');
+                    assert.ok(summary.includes(received + ' ' + original));
+                    assert.ok(summary.indexOf(equivalent + ' ' + booked) > summary.indexOf(received));
+                }
+            }
+        }
+    });
+    test(locale + ' shows the remaining invoice amount only from current, cent-exact receipt facts', () => {
+        const {form, amount, preview, left, currency, rate} = fixture(html, locale);
+        assert.ok(preview.hidden);
+        assert.equal(fixture(html, locale, 'invoiceRefundForm').preview, null);
+        assert.equal(fixture(render(locale, 'expense'), locale).preview, null);
+        form.dataset.verifiedLimit = '250.00';
+        for (const [value, expected] of [['75.50', '174.50 ILS'], ['250.01', ''], ['250', '0.00 ILS'], ['0', ''], ['1.333', '']]) {
+            amount.value = value;
+            amount.emit('input');
+            assert.equal(preview.hidden, !expected);
+            assert.equal(left.textContent, expected);
+            assert.equal(Boolean(amount.message), !expected);
+        }
+        form.dataset.verifiedLimit = '23.00';
+        currency.value = 'USD';
+        currency.emit('change');
+        amount.value = '1.50';
+        amount.emit('input');
+        assert.ok(preview.hidden);
+        rate.value = '3.57';
+        rate.emit('input');
+        assert.equal(left.textContent, '17.64 ILS');
+        assert.match(html, /invoicePaymentForm[^]*?review=payments#payment-history/);
+    });
     const language = locale === 'ar' ? /\p{Script=Arabic}/u : /Enter/;
     for (const [id, target] of [['invoicePaymentForm', '/finance/17/payments'], ['invoiceRefundForm', '/finance/17/payments/refund'],
         ['provider', '/finance/payouts/9/payments']]) {
@@ -108,6 +189,26 @@ for (const locale of ['en', 'ar']) {
             assert.deepEqual(submitted.map(call => call.slice(0, 2)), [[target, '2024-02-29']]);
         });
         if (id === 'provider') continue;
+        test(locale + ' ' + id + ' uses the refreshed cap, rejects zero-rounded conversions and permits an exact payoff', () => {
+            const {form, currency, rate, amount, base} = fixture(html, locale, id);
+            form.dataset.verifiedLimit = '10.00';
+            currency.value = 'USD';
+            currency.emit('change');
+            rate.value = '0.01';
+            amount.value = '0.01';
+            amount.emit('input');
+            assert.ok(amount.message);
+            assert.equal(base.value, '');
+            amount.value = '5.01';
+            rate.value = '2';
+            rate.emit('input');
+            assert.ok(amount.message);
+            assert.equal(base.value, '10.02');
+            amount.value = '5';
+            amount.emit('input');
+            assert.equal(base.value, '10.00');
+            assert.equal(amount.message, '');
+        });
         test(locale + ' ' + id + ' requires a new rate only when the receipt currency changes', () => {
             const {form, submitted, currency, rate, amount, fx, base} = fixture(html, locale, id);
             assert.ok(rate.readOnly && fx.hidden && !rate.required);
@@ -160,8 +261,8 @@ for (const locale of ['en', 'ar']) {
     test(locale + ' account preview is read-only and history only uses recorded custody', () => {
         const {method, account, body} = fixture(html, locale);
         const [cash, bank, checks, invoice, unknown] = locale === 'ar'
-            ? ['نقد الصندوق', 'الرصيد البنكي', 'شيكات في الحيازة', 'طريقة الدفع في الفاتورة', 'غير معروف']
-            : ['Cash Box', 'Bank', 'Checks on Hand', 'Payment method on invoice', 'Unknown'];
+            ? ['نقد الصندوق', 'الرصيد البنكي', 'شيكات في الحيازة', 'الطريقة عند إصدار الفاتورة', 'غير معروف']
+            : ['Cash Box', 'Bank', 'Checks on Hand', 'Method listed when invoiced', 'Unknown'];
         assert.doesNotMatch(body, /name="liquidity_account"/);
         assert.equal(account.textContent, cash);
         for (const [value, label] of [['card', bank], ['bank_transfer', bank], ['check', checks], ['other', bank], ['missing', '']]) {
@@ -170,13 +271,17 @@ for (const locale of ['en', 'ar']) {
             assert.equal(account.textContent, label);
             assert.equal(account.parentElement.hidden, !label);
         }
+        const unverified = render(locale, 'unverified');
+        assert.doesNotMatch(unverified, /data-finance-void-payment="|id="void-task"|id="record-payment"|id="refundModal"/);
+        assert.match(unverified, /Check the currency and payments|راجع عملة الفاتورة/);
+        assert.match(html, /data-finance-void-payment="31"/);
         const viewer = render(locale, 'viewer');
         assert.doesNotMatch(viewer, /<form id="invoicePaymentForm"/);
         for (const record of [html, viewer]) {
             assert.ok(text(record.split('<dl class="fr-context">')[1].split('</dl>')[0]).includes(invoice));
             const cells = id => record.split('<tr id="receipt-' + id + '"')[1].split('</tr>')[0]
                 .split('</td>').slice(0, -1).map(text);
-            assert.equal(cells(31).length, record === viewer ? 8 : 9);
+            assert.equal(cells(31).length, record === viewer ? 9 : 10);
             assert.equal(cells(31)[3], cash);
             assert.equal(cells(32)[3], unknown);
             assert.equal(cells(33)[3], '—');

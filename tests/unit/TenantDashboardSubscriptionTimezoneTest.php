@@ -216,6 +216,52 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             ->post($path, $mergedData);
     }
 
+    private function subscriptionResultPath(
+        \CodeIgniter\Test\TestResponse|\CodeIgniter\HTTP\RedirectResponse $response,
+        int $clinic
+    ): string {
+        if ($response instanceof \CodeIgniter\Test\TestResponse) {
+            $response->assertStatus(302);
+            $response = $response->response();
+        }
+        $location = $response->getHeaderLine('Location');
+        $path = "controlplane/clinics/$clinic";
+        $query = (string) parse_url($location, PHP_URL_QUERY);
+        $this->assertMatchesRegularExpression('/^section=subscription&result=[a-f0-9]{32}$/D', $query);
+        $this->assertSame(base_url("$path?$query") . '#clinic-subscription', $location);
+        $this->assertSame((int) $this->operator['id'], (int) session('user_id'));
+        $this->assertNull(session()->getFlashdata('error'));
+        $this->assertNull(session()->getFlashdata('success'));
+        return "/$path?$query";
+    }
+
+    private function assertClinicNotice(string $path, string $label, string $role = 'alert', string $locale = 'en',
+        string $section = 'subscription'): \DOMXPath
+    {
+        // Follow the redirect with the same session, including both tabs' temporary results.
+        service('superglobals')->setGlobalArray('post', []);
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        $this->assertTrue($doc->loadHTML($page->response()->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+        $dom = new \DOMXPath($doc);
+        $this->assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+        $this->assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+        $notice = "//*[@id='clinic-$section']//*[@role='$role' and @autofocus]";
+        $this->assertSame(1, $dom->query($notice)->length);
+        $message = lang($label, [], $locale);
+        $this->assertNotSame($label, $message);
+        $this->assertSame($message, trim($dom->evaluate("string($notice)")));
+        $this->assertSame(1, substr_count($doc->textContent, $message));
+        return $dom;
+    }
+
+    private function assertSubscriptionFeedback($response, int $clinic, string $label, string $role = 'alert',
+        string $locale = 'en'): \DOMXPath
+    {
+        return $this->assertClinicNotice($this->subscriptionResultPath($response, $clinic), $label, $role, $locale);
+    }
+
     // -------------------------------------------------------------------------
     // 1. Strict Parsing and Grammar Validation
     // -------------------------------------------------------------------------
@@ -428,7 +474,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // 2. Submit actual POST /clinic/select with fixture1 clinic_id
         $selectResult = $this->postWithCsrf('/clinic/select', [
-            'clinic_id' => $fixture1['clinic_id'],
+            'clinic_id' => (string) $fixture1['clinic_id'],
         ], session()->get());
         $selectResult->assertStatus(302);
         $this->assertStringContainsString('/dashboard', $selectResult->response()->getHeaderLine('Location'));
@@ -441,14 +487,15 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         // 3. Request actual GET /dashboard through full filter pipeline
         $dashResult = $this->withSession(session()->get())->get('/dashboard');
         $dashResult->assertStatus(200);
-        $this->assertStringContainsString('Dashboard', $dashResult->response()->getBody());
+        $this->assertStringContainsString('<h1>' . lang('Studio.clinicWork'), $dashResult->response()->getBody());
 
         // 4. Test selecting non-member clinic fails closed
         $invalidSelectResult = $this->postWithCsrf('/clinic/select', [
-            'clinic_id' => 999999, // non-existent/non-member
+            'clinic_id' => '999999', // non-existent/non-member
         ], session()->get());
         $invalidSelectResult->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('error'), 'Non-member clinic selection must return flash error.');
+        $this->assertSame(lang('Studio.chooseClinicAgain'), session()->getFlashdata('error'));
+        $this->assertSame((int) $fixture1['clinic_id'], (int) session()->get('active_clinic_id'));
     }
 
     // -------------------------------------------------------------------------
@@ -487,6 +534,15 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $dashResult->assertStatus(200);
         $this->assertStringContainsString('<h1>' . lang('Studio.clinicWork'), $dashResult->response()->getBody());
 
+        $visitField = '~name="impersonation_visit" value="([a-f0-9]{32})"~';
+        $this->assertSame(1, preg_match($visitField, $dashResult->response()->getBody(), $first));
+        $exitPath = '/controlplane/impersonation/exit';
+        $this->postWithCsrf($exitPath, ['impersonation_visit' => $first[1]], session()->get())->assertStatus(302);
+        $this->assertTrue(session()->get('global_mode'));
+        $this->postWithCsrf('/controlplane/impersonate', [
+            'clinic_id' => $fixture['clinic_id'],
+        ], session()->get())->assertStatus(302);
+
         // A suspension during an active visit must still leave the audited way out.
         $this->db->table('clinics')->where('id', $fixture['clinic_id'])->update(['status' => 'suspended']);
         $blocked = $this->withSession(session()->get())->get('/dashboard');
@@ -498,7 +554,20 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->assertTrue(session()->get('is_impersonating'));
         $events = fn() => $this->db->table('control_plane_audits')->where('event_type','impersonation_end')->countAllResults();
         $before = $events();
-        $exit = $this->postWithCsrf('/controlplane/impersonation/exit', [], session()->get());
+        $this->assertSame(1, preg_match($visitField, $body, $current));
+        $this->assertNotSame($first[1], $current[1]);
+        foreach ([[], ['impersonation_visit' => $first[1]]] as $obsolete) {
+            try {
+                $this->postWithCsrf($exitPath, $obsolete, session()->get())->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $exception) {
+                $this->assertSame(404, $exception->getCode());
+            }
+            $this->assertSame($before, $events());
+            $this->assertFalse(session()->get('global_mode'));
+            $this->assertTrue(session()->get('is_impersonating'));
+            $this->assertSame((int) $fixture['clinic_id'], session()->get('impersonated_clinic_id'));
+        }
+        $exit = $this->postWithCsrf($exitPath, ['impersonation_visit' => $current[1]], session()->get());
         $exit->assertStatus(302);
         $this->assertSame($before + 1, $events());
         $this->assertTrue(session()->get('global_mode'));
@@ -673,7 +742,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         $res = $this->withSession($userSession)->get('/dashboard');
         $res->assertStatus(200);
-        $this->assertStringContainsString('Dashboard', $res->response()->getBody());
+        $this->assertStringContainsString('<h1>' . lang('Studio.clinicWork'), $res->response()->getBody());
     }
 
     // -------------------------------------------------------------------------
@@ -712,10 +781,12 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         ];
 
         $url = '/controlplane/clinics/' . $fixture['clinic_id'] . '/subscription/start';
+        $review = (new ControlPlaneSubscriptionService())->replacementReview($fixture['clinic_id']);
         foreach ([[], ['duration' => ''], ['duration' => 'invalid_or_overflow_duration']] as $term) {
-            $res = $this->postWithCsrf($url, ['plan_id' => $baselineSub['plan_id']] + $term, $operatorSession);
-            $res->assertStatus(302);
-            $this->assertNotEmpty(session()->getFlashdata('error'), 'Invalid duration must redirect with error.');
+            $res = $this->postWithCsrf($url, [
+                'plan_id' => $baselineSub['plan_id'], 'expected_subscription_review' => $review['revision'],
+            ] + $term, $operatorSession);
+            $this->assertSubscriptionFeedback($res, $fixture['clinic_id'], 'UI.subscriptionCode_invalid_duration');
         }
 
         // Assert zero mutation on existing subscription
@@ -837,6 +908,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $request = service('request');
         $request->setMethod('POST');
         $request->setGlobal('post', [
+            'expected_subscription_review' => (new ControlPlaneSubscriptionService())->replacementReview($fixture['clinic_id'])['revision'],
             'plan_id' => (string) $plan['id'],
             'duration' => 'monthly',
         ]);
@@ -844,8 +916,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         $response = $controller->startSubscription($fixture['clinic_id']);
         $this->assertInstanceOf(\CodeIgniter\HTTP\RedirectResponse::class, $response);
-        $this->assertSame(lang('UI.subscriptionCode_system_error'), session()->getFlashdata('error'));
-        $this->assertStringNotContainsString('Simulated audit logging failure', session()->getFlashdata('error') ?? '');
+        $errorPage = $this->assertSubscriptionFeedback($response, $fixture['clinic_id'], 'UI.subscriptionCode_system_error');
+        $this->assertStringNotContainsString('Simulated audit logging failure', $errorPage->document->textContent);
 
         // Verify transaction rolled back: original subscription is STILL active!
         $currentSub = $subModel->find($fixture['subscription_id']);
@@ -915,12 +987,12 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         // 1. Successful POST /controlplane/clinics/{id}/subscription/start
         $startUrl = '/controlplane/clinics/' . $fixture['clinic_id'] . '/subscription/start';
         $startRes = $this->postWithCsrf($startUrl, [
+            'expected_subscription_review' => (new ControlPlaneSubscriptionService())->replacementReview($fixture['clinic_id'])['revision'],
             'plan_id' => $plan['id'],
             'duration' => 'monthly',
         ], $operatorSession);
 
-        $startRes->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'), 'Valid subscription start must return success flash.');
+        $this->assertSubscriptionFeedback($startRes, $fixture['clinic_id'], 'UI.subscriptionCode_started', 'status');
 
         // Old subscription canceled
         $oldSub = $subModel->find($fixture['subscription_id']);
@@ -1015,7 +1087,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $startBaselineCount = $this->db->table('clinic_subscriptions')->where('clinic_id', $fixture['clinic_id'])->countAllResults();
         $startAuditCount = $this->db->table('control_plane_audits')->where('event_type', 'subscription_start')->countAllResults();
 
-        $resStart = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', $actorId);
+        $resStart = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', $actorId,
+            expectedReview: $service->replacementReview($fixture['clinic_id'])['revision']);
         $this->assertFalse($resStart['success']);
         $this->assertSame('system_error', $resStart['code']);
 
@@ -1144,8 +1217,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => $validUpdatedAt,
         ], $operatorSession);
 
-        $resMismatchedEnd->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resMismatchedEnd, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         $sub = $subModel->find($fixture['subscription_id']);
         $this->assertSame('2026-10-15 10:00:00', $sub['end_at'], 'End date must be unchanged on stale end mismatch');
@@ -1158,8 +1230,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => '2020-01-01 00:00:00', // stale
         ], $operatorSession);
 
-        $resMismatchedUpdate->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resMismatchedUpdate, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // Part B: Recomputing from locked state
         // Simulate concurrent modification changing end_at to 2026-11-15 10:00:00
@@ -1176,8 +1247,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => $refreshedSub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
 
-        $resValid->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resValid, $fixture['clinic_id'], 'UI.subscriptionCode_extended', 'status');
 
         // End date was recomputed from locked end_at (2026-11-15 + 1 month = 2026-12-15), NOT the old 2026-10-15
         $finalSub = $subModel->find($fixture['subscription_id']);
@@ -1219,8 +1289,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => '2020-01-01 00:00:00',
         ], $operatorSession);
 
-        $res1->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res1, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // 2. Stale expected_start_at
         $res2 = $this->postWithCsrf($updateDatesUrl, [
@@ -1232,8 +1301,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => $validUpdatedAt,
         ], $operatorSession);
 
-        $res2->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res2, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // 3. Stale expected_end_at
         $res3 = $this->postWithCsrf($updateDatesUrl, [
@@ -1245,8 +1313,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => $validUpdatedAt,
         ], $operatorSession);
 
-        $res3->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res3, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // Assert zero mutation
         $currentSub = $subModel->find($fixture['subscription_id']);
@@ -1365,12 +1432,12 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         $startUrl = '/controlplane/clinics/' . $fixture['clinic_id'] . '/subscription/start';
         $res = $this->postWithCsrf($startUrl, [
+            'expected_subscription_review' => (new ControlPlaneSubscriptionService())->replacementReview($fixture['clinic_id'])['revision'],
             'plan_id' => $inactivePlan['id'],
             'duration' => 'monthly',
         ], $operatorSession);
 
-        $res->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_invalid_plan'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res, $fixture['clinic_id'], 'UI.subscriptionCode_invalid_plan');
 
         // Current subscription remains untouched
         $sub = $subModel->find($fixture['subscription_id']);
@@ -1416,40 +1483,30 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         ];
         session()->set($operatorSession);
 
-        $request = service('request');
-        $request->setMethod('POST');
-        $request->setGlobal('post', [
+        $fields = [
+            'expected_subscription_review' => (new ControlPlaneSubscriptionService())->replacementReview($fixture['clinic_id'])['revision'],
             'plan_id' => (string) $plan['id'],
             'duration' => 'monthly',
-        ]);
-        $controller->initController($request, service('response'), service('logger'));
+        ];
+        foreach (['en', 'ar'] as $locale) {
+            session()->set('cp_ui_locale', $locale);
+            $request = service('request');
+            $request->setMethod('POST');
+            $request->setGlobal('post', $fields);
+            $request->setLocale($locale);
+            service('language')->setLocale($locale);
+            $controller->initController($request, service('response'), service('logger'));
+            $response = $controller->startSubscription($fixture['clinic_id']);
+            $page = $this->assertSubscriptionFeedback($response, $fixture['clinic_id'], 'UI.subscriptionCode_system_error', 'alert', $locale);
+            foreach (['credentials_master_key', 'super_salt', 'internal_auth_store'] as $detail) {
+                $this->assertStringNotContainsString($detail, $page->document->saveHTML());
+            }
+            if ($locale === 'ar') {
+                $this->assertSame('حدث خطأ غير متوقع أثناء معالجة طلب الاشتراك.',
+                    $page->evaluate('string(//*[@id="clinic-subscription"]//*[@role="alert" and @autofocus])'));
+            }
+        }
 
-        // 1. English Locale
-        service('language')->setLocale('en');
-        $request->setLocale('en');
-        $controller->startSubscription($fixture['clinic_id']);
-        $flashEn = session()->getFlashdata('error');
-
-        $this->assertNotEmpty($flashEn);
-        $this->assertStringNotContainsString('credentials_master_key', $flashEn);
-        $this->assertStringNotContainsString('super_salt', $flashEn);
-        $this->assertStringNotContainsString('internal_auth_store', $flashEn);
-        $this->assertSame(lang('UI.subscriptionCode_system_error', [], 'en'), $flashEn);
-
-        // 2. Arabic Locale
-        service('language')->setLocale('ar');
-        $request->setLocale('ar');
-        $controller->startSubscription($fixture['clinic_id']);
-        $flashAr = session()->getFlashdata('error');
-
-        $this->assertNotEmpty($flashAr);
-        $this->assertStringNotContainsString('credentials_master_key', $flashAr);
-        $this->assertStringNotContainsString('super_salt', $flashAr);
-        $this->assertStringNotContainsString('internal_auth_store', $flashAr);
-        $this->assertSame(lang('UI.subscriptionCode_system_error', [], 'ar'), $flashAr);
-        $this->assertSame('حدث خطأ غير متوقع أثناء معالجة طلب الاشتراك.', $flashAr);
-
-        // Reset locale
         service('language')->setLocale('en');
         $request->setLocale('en');
     }
@@ -1476,7 +1533,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $db->query('SELECT * FROM non_existent_table_for_status_failure');
         };
 
-        $result = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', (int) $this->operator['id']);
+        $result = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', (int) $this->operator['id'],
+            expectedReview: $service->replacementReview($fixture['clinic_id'])['revision']);
         $this->assertFalse($result['success']);
 
         // Assert audit record was rolled back along with business writes
@@ -1500,7 +1558,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->assertSame(1, $this->db->transDepth);
 
         // Service must reject invocation to prevent corrupting caller's transaction
-        $result = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', (int) $this->operator['id']);
+        $result = $service->startSubscription($fixture['clinic_id'], $plan['id'], 'monthly', (int) $this->operator['id'],
+            expectedReview: $service->replacementReview($fixture['clinic_id'])['revision']);
         $this->assertFalse($result['success']);
         $this->assertSame('system_error', $result['code']);
 
@@ -1540,8 +1599,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'duration' => 'monthly',
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $res1->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res1, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // 2. Omitted expected_updated_at
         $res2 = $this->postWithCsrf($extendUrl, [
@@ -1549,8 +1607,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'duration' => 'monthly',
             'expected_end_at' => $sub['end_at'],
         ], $operatorSession);
-        $res2->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res2, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // 3. Empty string tokens
         $res3 = $this->postWithCsrf($extendUrl, [
@@ -1559,8 +1616,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => '',
             'expected_updated_at' => '',
         ], $operatorSession);
-        $res3->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res3, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // Assert zero mutation and zero audit on missing tokens
         $checkSub = $subModel->find($fixture['subscription_id']);
@@ -1579,8 +1635,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'duration' => 'monthly',
             'expected_updated_at' => $lifetimeSub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resLtMissing->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resLtMissing, $lifetimeFixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // Explicit __NULL__ token matches null end_at in DB
         $resLtExplicit = $this->postWithCsrf($lifetimeExtendUrl, [
@@ -1589,8 +1644,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => '__NULL__',
             'expected_updated_at' => $lifetimeSub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resLtExplicit->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resLtExplicit, $lifetimeFixture['clinic_id'], 'UI.subscriptionCode_extended', 'status');
         $ltFresh = $subModel->find($lifetimeFixture['subscription_id']);
         $this->assertNotNull($ltFresh['end_at']);
 
@@ -1601,8 +1655,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => '__NULL__',
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resStaleNull->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resStaleNull, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // 5. Valid fresh tokens succeed
         $resValid = $this->postWithCsrf($extendUrl, [
@@ -1611,8 +1664,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => $sub['end_at'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resValid->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resValid, $fixture['clinic_id'], 'UI.subscriptionCode_extended', 'status');
 
         $finalSub = $subModel->find($fixture['subscription_id']);
         $this->assertSame('2026-11-15 10:00:00', $finalSub['end_at']);
@@ -1646,16 +1698,14 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_subscription_id' => $fixture['subscription_id'],
             'canceled_reason' => 'test_cancel',
         ], $operatorSession);
-        $resOmitted->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resOmitted, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // 2. Empty string expected_updated_at fails
         $resEmpty = $this->postWithCsrf($cancelUrl, [
             'expected_subscription_id' => $fixture['subscription_id'],
             'expected_updated_at' => '',
         ], $operatorSession);
-        $resEmpty->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resEmpty, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // Zero mutation: subscription still active, zero audit
         $checkSub = $subModel->find($fixture['subscription_id']);
@@ -1668,8 +1718,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_subscription_id' => $fixture['subscription_id'],
             'expected_updated_at' => '1999-01-01 00:00:00',
         ], $operatorSession);
-        $resStale->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_stale_state'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($resStale, $fixture['clinic_id'], 'UI.subscriptionCode_stale_state');
 
         // 4. Valid fresh expected_updated_at succeeds
         $resValid = $this->postWithCsrf($cancelUrl, [
@@ -1677,8 +1726,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
             'canceled_reason' => 'test_cancel_success',
         ], $operatorSession);
-        $resValid->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resValid, $fixture['clinic_id'], 'UI.subscriptionCode_canceled', 'status');
 
         $canceledSub = $subModel->find($fixture['subscription_id']);
         $this->assertSame('canceled', $canceledSub['status']);
@@ -1717,8 +1765,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => $sub['end_at'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $res1->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res1, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // 2. Omitted expected_end_at
         $res2 = $this->postWithCsrf($updateDatesUrl, [
@@ -1728,8 +1775,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_start_at' => $sub['start_at'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $res2->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res2, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // 3. Omitted expected_updated_at
         $res3 = $this->postWithCsrf($updateDatesUrl, [
@@ -1739,8 +1785,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_start_at' => $sub['start_at'],
             'expected_end_at' => $sub['end_at'],
         ], $operatorSession);
-        $res3->assertStatus(302);
-        $this->assertSame(lang('UI.subscriptionCode_missing_concurrency_token'), session()->getFlashdata('error'));
+        $this->assertSubscriptionFeedback($res3, $fixture['clinic_id'], 'UI.subscriptionCode_missing_concurrency_token');
 
         // Zero mutation
         $checkSub = $subModel->find($fixture['subscription_id']);
@@ -1761,8 +1806,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => '__NULL__',
             'expected_updated_at' => $ltSub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resLt->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resLt, $lifetimeFixture['clinic_id'], 'UI.subscriptionCode_dates_updated', 'status');
 
         // 5. Valid fresh tokens succeed on standard subscription
         $resValid = $this->postWithCsrf($updateDatesUrl, [
@@ -1773,8 +1817,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'expected_end_at' => $sub['end_at'],
             'expected_updated_at' => $sub['updated_at'] ?? '__NULL__',
         ], $operatorSession);
-        $resValid->assertStatus(302);
-        $this->assertNotEmpty(session()->getFlashdata('success'));
+        $this->assertSubscriptionFeedback($resValid, $fixture['clinic_id'], 'UI.subscriptionCode_dates_updated', 'status');
 
         $updatedSub = $subModel->find($fixture['subscription_id']);
         $this->assertSame('2026-09-01 00:00:00', $updatedSub['start_at']);
@@ -1917,19 +1960,33 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $session = ['identity' => $this->operator['email'], 'email' => $this->operator['email'],
                 'user_id' => (int) $this->operator['id'], 'last_check' => time(), 'logged_in' => true,
                 'global_mode' => true, 'cp_ui_locale' => $locale];
-            $this->postWithCsrf($path, ['clinic_id' => $clinic, 'requested_plan_id' => $plan,
-                'requested_duration' => 'lifetime'], $session)->assertStatus(302);
+            $filters = '?request_status=pending&request_q=TZ&page=2';
+            $created = $this->postWithCsrf($path . $filters, ['clinic_id' => $clinic, 'requested_plan_id' => $plan,
+                'requested_duration' => 'lifetime'], $session);
+            $created->assertStatus(302);
             $this->assertSame(lang('UI.subscriptionCode_plan_request_created', [], $locale), session()->getFlashdata('success'));
             $id = $this->db->table('plan_requests')->where('clinic_id', $clinic)->get()->getRow()->id;
-            $page = $this->withSession($session)->get($path);
+            $created->assertRedirectTo($path . $filters . '&request_id=' . $id);
+            $page = $this->withSession($session)->get($path . $filters . '&request_id=' . $id);
             $page->assertStatus(200);
             $page->assertSee(lang('Studio.lifetime', [], $locale));
+            $this->assertStringContainsString('data-selected="' . $id . '"', $page->getBody());
+            $this->assertStringContainsString('value="lifetime"', $page->getBody());
             $this->assertStringContainsString('name="decision_reason" maxlength="255" required', $page->getBody());
             $this->postWithCsrf("$path/$id/reject", ['decision_reason' => ' '], $session)->assertStatus(302);
             $this->assertSame(lang('UI.subscriptionCode_invalid_decision_reason', [], $locale), session()->getFlashdata('error'));
-            $this->postWithCsrf("$path/$id/reject", ['decision_reason' => 'مراجعة'], $session)->assertStatus(302);
+            $this->postWithCsrf("$path/$id/reject" . $filters, ['decision_reason' => 'مراجعة'], $session)
+                ->assertRedirectTo($path . $filters . '&request_id=' . $id);
             $this->assertSame(lang('UI.subscriptionCode_plan_request_rejected', [], $locale), session()->getFlashdata('success'));
-            $this->postWithCsrf("$path/$id/delete", [], $session)->assertStatus(302);
+            $closed = $this->withSession($session)->get($path . $filters . '&request_id=' . $id);
+            $closed->assertStatus(200);
+            $this->assertSame(1, preg_match('~<script id="platform-requests-config"[^>]*>(.*?)</script>~s',
+                $closed->response()->getBody(), $matches));
+            $request = json_decode($matches[1], true, flags: JSON_THROW_ON_ERROR)[$id];
+            $this->assertSame(['مراجعة','lifetime',(int) $id,['delete']],
+                [$request['reason'],$request['duration'],$request['id'],array_keys($request['actions'])]);
+            $this->assertStringNotContainsString('id="request-' . $id . '" data-request-row', $closed->getBody());
+            $this->postWithCsrf("$path/$id/delete" . $filters, [], $session)->assertRedirectTo($path . $filters);
             $this->assertSame(lang('UI.subscriptionCode_plan_request_deleted', [], $locale), session()->getFlashdata('success'));
         }
     }
@@ -2045,6 +2102,16 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             }
             return $rows;
         };
+        $reviews = function (array $session): array {
+            $fields = ['subscription' => []];
+            foreach (['clinic', 'system'] as $tab) {
+                $page = $this->withSession($session)->withHeaders([])->get('/settings?tab='.$tab);
+                $page->assertStatus(200);
+                self::assertSame(1, preg_match('/name="settings_revision" value="([a-f0-9]{64})"/', $page->getBody(), $match));
+                $fields[$tab] = ['settings_revision' => $match[1]];
+            }
+            return $fields;
+        };
         $profile = ['clinic_name' => 'Private draft', 'clinic_address' => 'Clinic street',
             'clinic_phone' => '1234567890', 'clinic_email' => 'clinic@example.test', 'clinic_tagline' => '', 'clinic_website' => ''];
         $forms = [
@@ -2053,64 +2120,105 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'subscription' => ['plan-request', ['plan_id' => $reader->table('plans')->where('status', 'active')->get()->getRow()->id,
                 'duration' => 'monthly', 'reason' => 'Private request']],
         ];
+        $resultPath = static function ($response, string $tab): string {
+            $response->assertRedirect();
+            $url = $response->getRedirectUrl();
+            self::assertSame('/settings', parse_url($url, PHP_URL_PATH));
+            $query = parse_url($url, PHP_URL_QUERY);
+            self::assertMatchesRegularExpression('/^tab=' . $tab . '&retry=[a-f0-9]{32}$/D', $query);
+            return '/settings?' . $query;
+        };
+        $resultPage = function ($response, string $tab) use ($resultPath) {
+            service('superglobals')->setGlobalArray('post', []);
+            $page = $this->withSession()->withHeaders([])->get($resultPath($response, $tab));
+            $page->assertOK();
+            return $page;
+        };
         foreach (['en' => '/clinic/switch', 'ar' => '/app-api/v1/clinic/switch'] as $locale => $route) {
             $session['ui_locale'] = $locale;
-            $this->postWithCsrf('/settings/updateClinic', ['rendered_clinic_id' => (string) $first,
-                'clinic_email' => '', 'reason' => 'Secret', 'clinic_logo_remove' => '1'] + $profile, $session)->assertRedirectTo('/settings?tab=clinic');
-            $key = "settings_{$actor}_{$first}_clinic";
-            $recovery = session()->getFlashdata($key);
-            $this->assertEquals(['clinic_email' => ''] + $profile, $recovery['draft']);
-            $this->assertArrayHasKey('clinic_email', $recovery['errors']);
-            $session[$key] = $recovery;
-            $session['__ci_vars'][$key] = 'new';
+            $reviewed = $reviews($session);
+            $profileResponse = $this->postWithCsrf('/settings/updateClinic', $reviewed['clinic'] + ['rendered_clinic_id' => (string) $first,
+                'clinic_email' => '', 'reason' => 'Secret', 'clinic_logo_remove' => '1'] + $profile, $session);
+            $paths = ['clinic'=>$resultPath($profileResponse, 'clinic')];
+            $recovery = array_column(session()->getTempdata(), null, 'path');
+            $this->assertEquals(['clinic_email' => ''] + $profile, $recovery['settings?tab=clinic']['draft']);
+            $this->assertArrayHasKey('clinic_email', $recovery['settings?tab=clinic']['errors']);
             $system = ['timezone' => 'Asia/Tokyo', 'date_format' => 'invalid', 'time_format' => '12', 'ui_language' => 'ar'];
-            $this->postWithCsrf('/settings/updateSystem', $system + ['rendered_clinic_id' => (string) $first,
-                'reason' => 'Secret', 'redirect_tab' => 'clinic'], $session)->assertRedirectTo('/settings?tab=system');
-            $systemKey = "settings_{$actor}_{$first}_system";
-            $session[$systemKey] = session()->getFlashdata($systemKey);
-            $session['__ci_vars'][$systemKey] = 'new';
-            $this->assertSame($system, $session[$systemKey]['draft']);
-            $this->assertArrayHasKey('date_format', $session[$systemKey]['errors']);
+            $systemResponse = $this->postWithCsrf('/settings/updateSystem', $reviewed['system'] + $system + ['rendered_clinic_id' => (string) $first,
+                'reason' => 'Secret', 'redirect_tab' => 'clinic'], $_SESSION);
+            $paths['system'] = $resultPath($systemResponse, 'system');
+            $recovery = array_column(session()->getTempdata(), null, 'path');
+            $this->assertEquals($system, $recovery['settings?tab=system']['draft']);
+            $this->assertArrayHasKey('date_format', $recovery['settings?tab=system']['errors']);
+            $pending = $_SESSION;
             $session['_ci_old_input'] = ['post' => ['reason' => 'Secret', 'clinic_name' => 'Secret', 'timezone' => 'Secret']];
             foreach ($forms as $tab => $_) {
-                $page = $this->withSession($session)->get('/settings?tab=' . $tab);
+                $page = $this->withSession($session + $pending)->withHeaders([])->get($paths[$tab] ?? '/settings?tab=' . $tab);
+                $page->assertOK();
+                $body = html_entity_decode($page->getBody(), ENT_QUOTES | ENT_HTML5);
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $first . '"', $page->getBody());
-                $this->assertStringNotContainsString('Secret', $page->getBody());
+                $this->assertStringNotContainsString('Secret', $body);
                 if ($tab === 'system') {
-                    $this->assertStringContainsString('value="Asia/Tokyo" selected', $page->getBody());
+                    $this->assertStringContainsString('value="Asia/Tokyo" selected', $body);
                 }
                 if ($tab === 'clinic') {
-                    $this->assertStringContainsString('Private draft', $page->getBody());
+                    $this->assertStringContainsString('Private draft', $body);
                 } else {
-                    $this->assertStringNotContainsString('Private draft', $page->getBody());
+                    $this->assertStringNotContainsString('Private draft', $body);
                 }
             }
-            $this->postWithCsrf($route, ['clinic_id' => (string) $second], $session)
+            $this->postWithCsrf($route, ['clinic_id' => (string) $second], $session + $pending)
                 ->assertStatus($locale === 'en' ? 302 : 200);
             $this->assertSame($second, (int) session('active_clinic_id'));
-            // Keep A's recovery data present even if a real switch consumes one-request flash.
-            $current = session()->get() + $session;
+            // Even if A's single-use links are still pending, they cannot open in clinic B.
+            $current = session()->get() + $session + $pending;
+            try {
+                $this->withSession($current)->withHeaders([])->get($paths['clinic']);
+                self::fail('A different clinic accepted the profile retry.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
             $before = [$snapshot($first), $snapshot($second)];
             foreach ($forms as $tab => [$action, $input]) {
                 $url = '/settings?tab=' . $tab;
                 foreach ([null, '0', '0'.$second, [$second], (string) $first] as $assertion) {
                     $post = $assertion === null ? [] : ['rendered_clinic_id' => $assertion];
-                    $this->postWithCsrf('/settings/'.$action, $post + $input + ['clinic_logo_remove' => '1'], $current)
-                        ->assertRedirectTo($url);
-                    $this->assertSame(lang('UI.settingsClinicChanged', [], $locale), session()->getFlashdata('error'));
-                    $this->assertNull(session()->getFlashdata("settings_{$actor}_{$second}_{$tab}"));
+                    $response = $this->postWithCsrf('/settings/'.$action, $post + $reviewed[$tab] + $input + ['clinic_logo_remove' => '1'], $current);
+                    if ($tab === 'subscription') {
+                        $response->assertRedirectTo($url);
+                        $this->assertSame(lang('UI.settingsClinicChanged', [], $locale), session()->getFlashdata('error'));
+                    } else {
+                        $page = $resultPage($response, $tab);
+                        self::assertStringContainsString(lang('UI.settingsClinicChanged', [], $locale), $page->response()->getBody());
+                        self::assertStringNotContainsString(' data-recovered', $page->getBody());
+                    }
                 }
-                $page = $this->withSession($current + ['error' => lang('UI.settingsClinicChanged', [], $locale)])->get($url);
-                $this->assertStringNotContainsString('value="Asia/Tokyo" selected', $page->getBody());
+                $page = $this->withSession($current)->withHeaders([])->get($url);
+                $body = html_entity_decode($page->getBody(), ENT_QUOTES | ENT_HTML5);
+                $this->assertStringNotContainsString('value="Asia/Tokyo" selected', $body);
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $second . '"', $page->getBody());
-                $this->assertStringNotContainsString('Private draft', $page->getBody());
-                $this->assertStringNotContainsString('Secret', $page->getBody());
+                $this->assertStringNotContainsString('Private draft', $body);
+                $this->assertStringNotContainsString('Secret', $body);
             }
             $this->assertSame($before, [$snapshot($first), $snapshot($second)]);
         }
+        $fresh = $reviews($current);
         foreach ($forms as $tab => [$action, $input]) {
-            $this->postWithCsrf('/settings/'.$action, ['rendered_clinic_id' => (string) $second] + $input, $current)->assertRedirect();
-            $this->assertNotEmpty(session()->getFlashdata('success'));
+            if ($tab !== 'subscription') {
+                $unchanged = $snapshot($second);
+                self::assertNotSame($reviewed[$tab], $fresh[$tab]);
+                $response = $this->postWithCsrf('/settings/'.$action, ['rendered_clinic_id'=>(string) $second] + $reviewed[$tab] + $input, $current);
+                self::assertStringContainsString(lang('Settings.changed'), $resultPage($response, $tab)->response()->getBody());
+                self::assertSame($unchanged, $snapshot($second));
+            }
+            $response = $this->postWithCsrf('/settings/'.$action, ['rendered_clinic_id' => (string) $second] + $fresh[$tab] + $input, $current);
+            if ($tab === 'subscription') {
+                $response->assertRedirect();
+                $this->assertNotEmpty(session()->getFlashdata('success'));
+            } else {
+                $page = $resultPage($response, $tab);
+                self::assertStringContainsString(lang($tab === 'clinic' ? 'Studio.noticeClinicSaved' : 'Studio.noticeSystemSaved'), $page->response()->getBody());
+            }
         }
         $this->assertSame($before[0], $snapshot($first));
         $saved = $snapshot($second);
@@ -2198,11 +2306,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             ['create', 'account'], ['reject', 'account'], ['delete', 'account'],
             ['start', 'account'], ['approve', 'account'], ['extend', 'account'], ['dates', 'account'],
             ['suspend', 'account'], ['reactivate', 'account'], ['cancel', 'account'], ['terminate', 'account'],
-            ['extend', 'timeout'], ['create', 'race'], ['approve', 'race'],
+            ['extend', 'timeout'], ['create', 'race'], ['approve', 'race'], ['suspend', 'race'],
         ];
         foreach ($cases as [$operation, $case]) {
             if ($operation === 'reactivate') {
-                $this->assertTrue($service->suspendClinic($clinic, $actor)['success']);
+                $this->assertTrue($service->suspendClinic($clinic, $actor, $this->statusReview($service, $clinic)['suspend'])['success']);
             }
             $original = $snapshot();
             $clinicBefore = $reader->table('clinics')->where('id', $clinic)->get()->getRowArray();
@@ -2215,11 +2323,18 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     'account' => $this->db->table('users')->where('id', $user)->update(['active' => (int) $enabled]),
                 };
             };
+            $workerSub = $original[0][0];
+            if (in_array($operation, ['suspend', 'reactivate', 'terminate'], true)) {
+                $workerSub['expected_clinic_review'] = $this->statusReview($service, $clinic)[$operation];
+            }
+            if ($operation === 'start') {
+                $workerSub['expected_subscription_review'] = $service->replacementReview($clinic)['revision'];
+            }
             $process = proc_open([PHP_BINARY, ROOTPATH . 'tests/_support/subscription_worker.php'],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, ROOTPATH);
             $this->assertIsResource($process);
-            $barrier = function () use ($pipes, $operation, $user, $clinic, $plan, $closed, $id, $reader, $original, $case) {
-                fwrite($pipes[0], json_encode([$operation, $user, $clinic, $plan, $operation === 'delete' ? $closed : $id, $original[0][0], $case === 'timeout']));
+            $barrier = function () use ($pipes, $operation, $user, $clinic, $plan, $closed, $id, $reader, $workerSub, $case) {
+                fwrite($pipes[0], json_encode([$operation, $user, $clinic, $plan, $operation === 'delete' ? $closed : $id, $workerSub, $case === 'timeout']));
                 fclose($pipes[0]);
                 $connection = (int) fgets($pipes[1]);
                 $deadline = microtime(true) + 4;
@@ -2235,7 +2350,8 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             try {
                 if ($competing) {
                     $service->beforeCommitHook = $barrier;
-                    $this->assertTrue($service->startSubscription($clinic, $otherPlan, 'yearly', $actor)['success']);
+                    $this->assertTrue($service->startSubscription($clinic, $otherPlan, 'yearly', $actor,
+                        expectedReview: $service->replacementReview($clinic)['revision'])['success']);
                 } else {
                     $this->db->transBegin();
                     $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
@@ -2248,7 +2364,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                 $result = stream_get_contents($pipes[1]);
                 $this->assertSame('', stream_get_contents($pipes[2]));
                 $outcome = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
-                $this->assertSame($competing, $outcome['success'], $operation);
+                $this->assertSame($competing && $operation !== 'suspend', $outcome['success'], $operation);
                 if (!$competing) {
                     $this->assertSame($case === 'timeout' ? 'system_error' : 'authority_changed', $outcome['code'], $operation . '/' . $case);
                     $this->assertSame($original, $snapshot());
@@ -2259,6 +2375,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     $active = $reader->table('clinic_subscriptions')->where(['clinic_id' => $clinic, 'status' => 'active'])->get()->getResultArray();
                     $this->assertCount(1, $active);
                     $this->assertSame($operation === 'approve' ? $plan : $otherPlan, (int) $active[0]['plan_id']);
+                    if ($operation === 'suspend') {
+                        $this->assertSame('stale_state', $outcome['code']);
+                        $this->assertSame($clinicBefore, $reader->table('clinics')->where('id', $clinic)->get()->getRowArray());
+                        $this->assertSame($original[3] + 1, $snapshot()[3], 'Only the replacing transaction wrote an audit');
+                    }
                     if ($operation === 'create') {
                         $created = $reader->table('plan_requests')->where('id', $outcome['request_id'])->get()->getRowArray();
                         $this->assertSame($otherPlan, (int) $created['current_plan_id']);
@@ -2277,10 +2398,81 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     $this->assertTrue($setAuthority(true));
                 }
                 if ($operation === 'reactivate') {
-                    $this->assertTrue($service->reactivateClinic($clinic, $actor)['success']);
+                    $this->assertTrue($service->reactivateClinic($clinic, $actor, $this->statusReview($service, $clinic)['reactivate'])['success']);
                 }
             }
         }
+        $reader->close();
+    }
+
+    private function statusReview(ControlPlaneSubscriptionService $service, int $clinic): array
+    {
+        $target = $this->db->table('clinics')->where('id', $clinic)->get()->getRowArray();
+        return $service->clinicStatusReview($target, $service->replacementReview($clinic));
+    }
+
+    public function testClinicStatusRejectsStaleReviewWithoutChangingClinicSubscriptionOrAudit(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $actor = (int) $this->operator['id'];
+        $session = ['user_id'=>$actor, 'global_mode'=>true, 'identity'=>$this->operator['email'],
+            'email'=>$this->operator['email'], 'last_check'=>time(), 'logged_in'=>true];
+        session()->set($session);
+        $service = new ControlPlaneSubscriptionService();
+        $review = fn() => $this->statusReview($service, $clinic);
+        $reader = Database::connect('tests', false);
+        $snapshot = static fn() => [
+            $reader->table('clinics')->where('id', $clinic)->get()->getRowArray(),
+            $reader->table('clinic_subscriptions')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray(),
+            $reader->table('control_plane_audits')->countAllResults(),
+        ];
+        $unchanged = function (callable $write) use ($snapshot) {
+            $before = $snapshot();
+            $this->assertSame('stale_state', $write()['code']);
+            $this->assertSame($before, $snapshot());
+        };
+        $original = $review();
+        $directory = $this->postWithCsrf('/controlplane/clinics', ['q'=>(string) $clinic], $session);
+        $directory->assertOK();
+        $rows = json_decode($directory->response()->getBody(), true, 512, JSON_THROW_ON_ERROR)['data'];
+        $row = array_column($rows, null, 'id')[$clinic];
+        $this->assertSame($original, $row['status_reviews']);
+        $this->assertArrayNotHasKey('uuid', $row);
+        foreach ([null, [], $original['terminate']] as $bad) {
+            $unchanged(fn() => $service->suspendClinic($clinic, $actor, $bad));
+        }
+
+        $term = $service->replacementReview($clinic);
+        $started = $service->startSubscription($clinic, (int) $term['current']['plan_id'], 'lifetime', $actor,
+            expectedReview: $term['revision']);
+        $this->assertTrue($started['success']);
+        $unchanged(fn() => $service->suspendClinic($clinic, $actor, $original['suspend']));
+        $unchanged(fn() => $service->terminateClinic($clinic, $actor, $original['terminate']));
+        $this->assertTrue($service->suspendClinic($clinic, $actor, $review()['suspend'])['success']);
+        $paused = $review();
+        $term = $service->replacementReview($clinic);
+        $this->assertTrue($service->startSubscription($clinic, (int) $term['current']['plan_id'], 'lifetime', $actor,
+            expectedReview: $term['revision'])['success']);
+        $unchanged(fn() => $service->reactivateClinic($clinic, $actor, $paused['reactivate']));
+
+        $paused = $review();
+        $before = $snapshot();
+        $this->assertTrue($service->terminateClinic($clinic, $actor, $paused['terminate'])['success']);
+        [$target, $terms, $count] = $snapshot();
+        $this->assertSame($before[2] + 1, $count);
+        $this->assertSame('inactive', $target['status']);
+        $this->assertSame('canceled', end($terms)['status']);
+        $unchanged(fn() => $service->reactivateClinic($clinic, $actor, $paused['reactivate']));
+
+        // Closed subscription stays byte-for-byte unchanged through this reversal.
+        $this->assertTrue($service->reactivateClinic($clinic, $actor, $review()['reactivate'])['success']);
+        $active = $review();
+        $this->assertTrue($service->suspendClinic($clinic, $actor, $active['suspend'])['success']);
+        $this->assertTrue($service->reactivateClinic($clinic, $actor, $review()['reactivate'])['success']);
+        $this->assertSame($terms, $snapshot()[1]);
+        $unchanged(fn() => $service->suspendClinic($clinic, $actor, $active['suspend']));
+        $unchanged(fn() => $service->terminateClinic($clinic, $actor, $active['terminate']));
         $reader->close();
     }
 
@@ -2308,6 +2500,9 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             }
         };
         $failure = new ControlPlaneSubscriptionService(auditService: $audit);
+        $wrongAction = $this->statusReview($failure, $clinic)['terminate'];
+        $this->assertSame('stale_state', $failure->suspendClinic($clinic, $actor, $wrongAction)['code']);
+        $this->assertSame([], $audit->calls, 'Rejected review must not attempt an audit');
         $uncertain = new class extends ControlPlaneSubscriptionService {
             protected function commitPlanRequest(): bool
             {
@@ -2320,13 +2515,13 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $before = $snapshot();
             $sub = $before[1];
             $version = $sub['updated_at'] ?? '__NULL__';
-            $write = static fn(ControlPlaneSubscriptionService $service) => match ($event) {
+            $write = fn(ControlPlaneSubscriptionService $service) => match ($event) {
                 'subscription_extend' => $service->extendSubscription($clinic, 'monthly', $actor, $sub['end_at'],
                     $version, expectedSubscriptionId: $id),
                 'subscription_dates_update' => $service->updateSubscriptionDates($clinic, null, '2035-01-01 00:00:00',
                     $actor, $sub['start_at'], $sub['end_at'], $version, expectedSubscriptionId: $id),
-                'clinic_suspend' => $service->suspendClinic($clinic, $actor),
-                'clinic_reactivate' => $service->reactivateClinic($clinic, $actor),
+                'clinic_suspend' => $service->suspendClinic($clinic, $actor, $this->statusReview($service, $clinic)['suspend']),
+                'clinic_reactivate' => $service->reactivateClinic($clinic, $actor, $this->statusReview($service, $clinic)['reactivate']),
             };
             $this->assertSame('system_error', $write($failure)['code']);
             $this->assertSame([$event, true], array_pop($audit->calls));
@@ -2354,6 +2549,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
 
         // Elapsed stored-active subscriptions stay untouched by projected pause eligibility.
         $expired = $this->createFixtureClinic('active', '2020-01-01 00:00:00', '2020-02-01 00:00:00');
+        $reviews = new ControlPlaneSubscriptionService();
         $url = '/controlplane/clinics/' . $expired['clinic_id'];
         $stored = static fn() => $reader->table('clinic_subscriptions')->where('id', $expired['subscription_id'])->get()->getRowArray();
         $original = $stored();
@@ -2362,16 +2558,25 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         foreach (['en', 'ar'] as $locale) {
             $session['cp_ui_locale'] = $locale;
             foreach ([false, true] as $json) {
-                foreach (['suspend'=>'clinicSuspended', 'reactivate'=>'clinicReactivated'] as $action=>$key) {
-                    $message = lang("UI.$key", [], $locale);
-                    $response = $this->postWithCsrf("$url/$action", [], $session, $json ? $ajax : []);
+                foreach (['suspend'=>'suspended', 'reactivate'=>'reactivated'] as $action=>$key) {
+                    $message = lang("ClinicStatus.$key", [$expired['clinic_id']], $locale);
+                    $post = ['expected_clinic_review'=>$this->statusReview($reviews, $expired['clinic_id'])[$action]];
+                    $response = $this->postWithCsrf("$url/$action", $post, $session, $json ? $ajax : []);
                     if ($json) {
                         $response->assertOK();
                         $response->assertJSONFragment(['success'=>true, 'message'=>$message]);
+                        $token = json_decode($response->response()->getBody(), true)['result'];
                     } else {
-                        $response->assertRedirectTo($url);
-                        $this->assertSame($message, session()->getFlashdata('success'));
+                        $this->assertMatchesRegularExpression("~$url\\?retry=([a-f0-9]{32})$~", $response->getRedirectUrl());
+                        $token = explode('?retry=', $response->getRedirectUrl())[1];
                     }
+                    $result = \App\Libraries\PlatformFormResult::take(session(), "status$url", $token, false);
+                    $this->assertTrue($result['success']);
+                    $this->assertSame("ClinicStatus.$key", $result['label']);
+                    $conflict = $this->postWithCsrf("$url/$action", $post, $session, $ajax);
+                    $conflict->assertStatus(409);
+                    $conflict->assertJSONFragment(['success'=>false,
+                        'message'=>lang('ClinicStatus.changed', [$expired['clinic_id']], $locale)]);
                     $this->assertSame($original, $stored());
                     $absent = "/controlplane/clinics/$missing/$action";
                     if ($json) {
@@ -2429,10 +2634,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                     $this->assertSame($before, $read());
                     $from = ClinicSubscriptionModel::nowUtc();
                     $result = match ($action) {
-                        'start' => $service->startSubscription($clinic, $plan, 'monthly', $actor),
+                        'start' => $service->startSubscription($clinic, $plan, 'monthly', $actor,
+                            expectedReview: $service->replacementReview($clinic)['revision']),
                         'approve' => $service->approvePlanRequest($service->createPlanRequest($clinic, $plan, 'monthly')['request_id'], $actor, $plan, 'monthly'),
                         'cancel' => $service->cancelSubscription($clinic, $actor, 'manual', $token, expectedSubscriptionId: $id),
-                        'terminate' => $service->terminateClinic($clinic, $actor),
+                        'terminate' => $service->terminateClinic($clinic, $actor, $this->statusReview($service, $clinic)['terminate']),
                     };
                     $this->assertTrue($result['success'], $action);
                     $after = $read();
@@ -2510,6 +2716,156 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $this->db->table('plan_requests')->where('id', $latest)->update(['requested_plan_id' => $missing]);
         $this->withSession($session)->get('/settings?tab=subscription')->assertSee(lang('UI.settingsPlan', [], 'ar') . ' #' . $missing);
         $this->db->transRollback();
+    }
+
+    public function testDirectStartRequiresReviewedSubscriptionSet(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $actor = (int) $this->operator['id'];
+        session()->set(['global_mode' => true, 'user_id' => $actor]);
+        $service = new ControlPlaneSubscriptionService();
+        $read = fn () => $this->db->table('clinic_subscriptions')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+        $audits = fn () => $this->db->table('control_plane_audits')->where('event_type', 'subscription_start')->countAllResults();
+        $copy = $read()[0];
+        $plan = (int) $copy['plan_id'];
+        $review = fn () => $service->replacementReview($clinic)['revision'];
+        $start = fn ($token) => $service->startSubscription($clinic, $plan, 'monthly', $actor, expectedReview: $token);
+        $deny = function ($token, string $code = 'stale_state') use ($start, $read, $audits) {
+            $before = [$read(), $audits()];
+            $this->assertSame(['success' => false, 'code' => $code], $start($token));
+            $this->assertSame($before, [$read(), $audits()]);
+        };
+        $single = $review();
+        foreach ([null, '', [$single], substr($single, 1)] as $bad) {
+            $deny($bad, 'missing_concurrency_token');
+        }
+
+        // A shorter second term leaves the displayed open-ended winner unchanged.
+        unset($copy['id']);
+        $copy['end_at'] = '2099-01-01 00:00:00';
+        $this->assertTrue($this->db->table('clinic_subscriptions')->insert($copy));
+        $second = (int) $this->db->insertID();
+        $deny($single);
+        $multiple = $review();
+        $this->assertTrue($this->db->table('clinic_subscriptions')->where('id', $second)->update(['status' => 'paused']));
+        $deny($multiple);
+        $paused = $review();
+        $this->assertTrue($this->db->table('clinic_subscriptions')->where('id', $second)->update(['end_at' => '2098-01-01 00:00:00']));
+        $deny($paused);
+
+        $fresh = $review();
+        $before = $audits();
+        $this->assertTrue($start($fresh)['success']);
+        $this->assertSame(['canceled', 'canceled', 'active'], array_column($read(), 'status'));
+        $this->assertSame($before + 1, $audits());
+        $deny($fresh);
+    }
+
+    public function testSubscriptionFeedbackIsolatedAcrossTabsAndLanguageSwitch(): void
+    {
+        $fixture = $this->createFixtureClinic();
+        $clinic = $fixture['clinic_id'];
+        $other = $this->createFixtureClinic();
+        $path = "/controlplane/clinics/$clinic";
+        $session = ['identity'=>$this->operator['email'], 'email'=>$this->operator['email'],
+            'user_id'=>(int) $this->operator['id'], 'last_check'=>time(), 'logged_in'=>true,
+            'global_mode'=>true, 'cp_ui_locale'=>'en'];
+        $review = (new ControlPlaneSubscriptionService())->replacementReview($clinic);
+        $history = function () use ($clinic, $path): array {
+            return [
+                $this->db->table('clinic_subscriptions')->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray(),
+                $this->db->table('control_plane_audits')->like('route', "$path/subscription/", 'after')->orderBy('id')->get()->getResultArray(),
+            ];
+        };
+
+        // Both tabs reviewed the same unbounded term. The first replaces it before the second extends it.
+        $started = $this->subscriptionResultPath($this->postWithCsrf("$path/subscription/start", [
+            'expected_subscription_review'=>$review['revision'], 'plan_id'=>$review['current']['plan_id'], 'duration'=>'lifetime',
+        ], $session), $clinic);
+        [$terms, $audits] = $history();
+        $this->assertSame(['canceled', 'active'], array_column($terms, 'status'));
+        $this->assertSame('superseded_by_new_subscription', $terms[0]['canceled_reason']);
+        $this->assertSame(['subscription_start'], array_column($audits, 'event_type'));
+        $this->assertSame($session['user_id'], (int) $audits[0]['actor_user_id']);
+        $stale = $this->subscriptionResultPath($this->postWithCsrf("$path/subscription/extend", [
+            'expected_subscription_id'=>$fixture['subscription_id'], 'duration'=>'monthly',
+            'expected_end_at'=>'__NULL__', 'expected_updated_at'=>$review['current']['updated_at'] ?? '__NULL__',
+        ], $_SESSION), $clinic);
+        $this->assertNotSame($started, $stale);
+
+        // A different actor in the same session must neither read nor consume the result.
+        parse_str(parse_url($stale, PHP_URL_QUERY), $query);
+        session()->set('user_id', $other['user_id']);
+        try {
+            \App\Libraries\PlatformFormResult::take(session(), ltrim($path, '/') . '#clinic-subscription', $query['result']);
+            $this->fail('Another operator read the subscription result.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            $this->assertSame([$terms, $audits], $history());
+        } finally {
+            session()->set('user_id', $session['user_id']);
+        }
+        $this->assertClinicNotice(str_replace($path, '/controlplane/clinics/' . $other['clinic_id'], $stale), 'Studio.commandUnknown');
+        $this->assertClinicNotice(str_replace('section=subscription', 'section=whatsapp', $stale),
+            'Studio.commandUnknown', 'alert', 'en', 'whatsapp');
+
+        $denied = $this->assertClinicNotice($stale, 'UI.subscriptionCode_stale_state');
+        $extend = '//*[@id="clinic-subscription"]//details[@open]//form[contains(@action,"/subscription/extend")]';
+        $this->assertSame((string) $terms[1]['id'], $denied->evaluate("string($extend//input[@name='expected_subscription_id']/@value)"));
+        $switch = $denied->evaluate('string(//a[@data-retry-language and @lang="ar"]/@href)');
+        $this->assertSame($path, parse_url($switch, PHP_URL_PATH));
+        $switchQuery = parse_url($switch, PHP_URL_QUERY);
+        parse_str($switchQuery, $translated);
+        $this->assertSame('subscription', $translated['section']);
+        $this->assertSame('ar', $translated['lang']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $translated['result']);
+        $this->assertNotSame($query['result'], $translated['result']);
+        $this->assertClinicNotice($stale, 'Studio.commandUnknown');
+        $arabic = $this->assertClinicNotice("$path?$switchQuery", 'UI.subscriptionCode_stale_state', 'alert', 'ar');
+        $this->assertSame(1, $arabic->query($extend)->length);
+        $this->assertClinicNotice("$path?$switchQuery", 'Studio.commandUnknown', 'alert', 'ar');
+        $this->assertClinicNotice($started, 'UI.subscriptionCode_started', 'status', 'ar');
+        $this->assertClinicNotice($started, 'Studio.commandUnknown', 'alert', 'ar');
+        $this->assertSame([$terms, $audits], $history());
+    }
+
+    public function testDirectStartFromEmptyClinicRejectsStaleAndForeignReviews(): void
+    {
+        $session = ['identity' => $this->operator['email'], 'email' => $this->operator['email'],
+            'user_id' => (int) $this->operator['id'], 'last_check' => time(), 'logged_in' => true, 'global_mode' => true];
+        $plan = (int) $this->db->table('plans')->where('status', 'active')->get()->getRow()->id;
+        $service = new ControlPlaneSubscriptionService();
+        $reviews = [];
+        foreach (['en', 'ar'] as $locale) {
+            $uuid = $this->generateRfcUuidV4();
+            $clinic = (int) (new ClinicModel())->insert([
+                'name' => 'TZ Fixture ' . $locale, 'status' => 'active', 'slug' => 'tz-' . substr($uuid, 0, 12), 'uuid' => $uuid,
+            ]);
+            $this->assertGreaterThan(0, $clinic);
+            $this->createdClinicIds[] = $clinic;
+            $page = $this->withSession($session + ['cp_ui_locale' => $locale])->get('/controlplane/clinics/' . $clinic);
+            $page->assertStatus(200);
+            $this->assertSame(1, preg_match('/name="expected_subscription_review" value="([a-f0-9]{64})"/', $page->getBody(), $matches));
+            $reviews[$locale] = $matches[1];
+        }
+        $this->assertNotSame($reviews['en'], $reviews['ar']);
+        $path = '/controlplane/clinics/' . $clinic;
+        $submit = fn (array $fields) => $this->postWithCsrf($path . '/subscription/start',
+            ['plan_id' => $plan, 'duration' => 'lifetime'] + $fields, $session + ['cp_ui_locale' => 'ar']);
+        foreach ([[], ['expected_subscription_review' => $reviews['en']]] as $invalid) {
+            $this->assertSubscriptionFeedback($submit($invalid), $clinic, 'SubscriptionReview.retry', 'alert', 'ar');
+            $this->assertNull($service->replacementReview($clinic)['current']);
+        }
+        $fields = ['expected_subscription_review' => $reviews['ar']];
+        $this->assertSubscriptionFeedback($submit($fields), $clinic, 'UI.subscriptionCode_started', 'status', 'ar');
+        $current = $service->replacementReview($clinic)['current'];
+        $this->assertSame('active', $current['status']);
+        $this->assertNull($current['end_at']);
+        $retry = $this->assertSubscriptionFeedback($submit($fields), $clinic, 'SubscriptionReview.retry', 'alert', 'ar');
+        $this->assertSame(1, $retry->query('//*[@id="clinic-subscription"]//details[@open]//input[@name="expected_subscription_review"]')->length);
+        $this->assertSame($service->replacementReview($clinic)['revision'],
+            $retry->evaluate('string(//*[@id="clinic-subscription"]//input[@name="expected_subscription_review"]/@value)'));
+        $this->assertSame($current, $service->replacementReview($clinic)['current']);
     }
 
     public function testLockedBoundaryRejectsReplacementWithIdenticalTokens(): void

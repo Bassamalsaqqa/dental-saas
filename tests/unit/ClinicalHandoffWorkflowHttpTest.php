@@ -142,6 +142,20 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         return (int) $this->db->insertID();
     }
 
+    private function dashboardRevision(int $id): string
+    {
+        $page = $this->withSession(session()->get())->withHeaders([])->get('dashboard');
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+        $dom = new \DOMXPath($doc);
+        $row = "//article[@data-visit-id='$id']";
+        $revision = $dom->evaluate("string($row/@data-record-revision)");
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+        self::assertSame($revision, $dom->evaluate("string($row//form[@data-appointment-transition]/input[@name='record_revision']/@value)"));
+        return $revision;
+    }
+
     private function postTransition(int $appointmentId, array $data, ?array $sessionData = null)
     {
         $security = service('security');
@@ -273,6 +287,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertStringContainsString('Open examination', $body);
         self::assertStringNotContainsString('action="' . base_url('appointment/' . $aptId . '/transition') . '"', $body, 'User without appointments.edit must not see transition form');
         self::assertStringNotContainsString('data-appointment-transition', $body, 'Transition form must not be rendered');
+        self::assertStringNotContainsString('data-record-revision=', $body);
 
         // Direct POST to transition server route must return 403
         $transitionDenial = $this->postTransition($aptId, [
@@ -310,6 +325,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         // But appointment transition is still permitted
         $transitionSuccess = $this->postTransition($apt2Id, [
+            'record_revision' => $this->dashboardRevision($apt2Id),
             'status' => 'in_chair',
             'expected_status' => 'ready',
         ]);
@@ -351,12 +367,14 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         // 1. Transition ready -> in_chair (Start visit)
         $startRes = $this->postTransition($aptId, [
+            'record_revision' => $this->dashboardRevision($aptId),
             'status' => 'in_chair',
             'expected_status' => 'ready',
             'return_to' => 'dashboard',
         ]);
         $startRes->assertStatus(200);
         $startRes->assertJSONFragment(['success' => true, 'status' => 'in_chair']);
+        $chairRevision = json_decode($startRes->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision'];
 
         // INVARIANT CHECK: Start visit must NOT create any examination, invoice, or payment
         $examsAfterStart = $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults();
@@ -443,6 +461,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         // 5. Handoff transition: in_chair -> checkout
         $checkoutRes = $this->postTransition($aptId, [
+            'record_revision' => $chairRevision,
             'status' => 'checkout',
             'expected_status' => 'in_chair',
             'return_to' => 'dashboard',
@@ -467,7 +486,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $aptId = $this->createAppointment('ready');
 
         // First transition -> 200
+        $revision = $this->dashboardRevision($aptId);
         $res1 = $this->postTransition($aptId, [
+            'record_revision' => $revision,
             'status' => 'in_chair',
             'expected_status' => 'ready',
             'return_to' => 'dashboard',
@@ -476,6 +497,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         // Replay with stale expected_status 'ready' -> 409 Conflict
         $res2 = $this->postTransition($aptId, [
+            'record_revision' => $revision,
             'status' => 'in_chair',
             'expected_status' => 'ready',
             'return_to' => 'dashboard',
@@ -634,13 +656,13 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $response->assertRedirectTo(base_url($path));
         $input += ['original_patient_id'=>$patient, 'original_treating_user_id'=>$input['treating_user_id']];
         $input['chief_complaint'] = 'Updated standalone assessment';
-        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($path));
+        $this->postWithCsrf($path.'/update', $this->reviewedForm($path) + $input)->assertRedirectTo(base_url($path));
         $input['return_to'] = "patients/$this->patient?tab=examinations";
         $input['chief_complaint'] = 'Further updated assessment';
-        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($path));
+        $this->postWithCsrf($path.'/update', $this->reviewedForm($path) + $input)->assertRedirectTo(base_url($path));
         $input['return_to'] = "patient/$patient?tab=examinations";
         $input['chief_complaint'] = 'Current standalone assessment';
-        $this->postWithCsrf($path.'/update', $input)->assertRedirectTo(base_url($input['return_to']));
+        $this->postWithCsrf($path.'/update', $this->reviewedForm($path) + $input)->assertRedirectTo(base_url($input['return_to']));
         self::assertSame($input['chief_complaint'], $this->db->table('examinations')
             ->where(['clinic_id'=>$this->clinic,'patient_id'=>$patient])->get()->getRow('chief_complaint'));
     }
@@ -707,7 +729,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'first_name'=>'Other', 'last_name'=>'Patient', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor]);
         $other = (string)$this->db->insertID();
         $path = "examination/$id";
-        $previous = ['patient_id'=>(string)$this->patient, 'examination_date'=>date('Y-m-d'),
+        $previous = $this->reviewedForm($path) + ['patient_id'=>(string)$this->patient, 'examination_date'=>date('Y-m-d'),
             'examination_type'=>'initial', 'chief_complaint'=>'Short', 'return_to'=>'examinations'];
         $change = ['original_patient_id'=>$previous['patient_id'], 'patient_id'=>$other] + $previous;
         $failure = $this->postWithCsrf($path.'/update', $change);
@@ -953,6 +975,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $edit = ['treating_user_id'=>(string)$this->providers[1], 'usage_enabled'=>'1', 'usage_date'=>$day,
             'usage_items'=>[['item_id'=>$this->db->insertID(), 'quantity'=>2]], 'charge_enabled'=>'1',
             'charge_quantity'=>'1', 'charge_unit_price'=>'100', 'charge_currency'=>'ILS', 'charge_status'=>'accepted'] + $form;
+        $edit += $this->reviewedForm($path);
         $this->postWithCsrf("$path/update", $edit)->assertRedirectTo(base_url('treatment'));
         self::assertSame($this->providers[1], (int)$one('treatments')['treating_user_id']);
         self::assertContains("Treating doctor #{$form['treating_user_id']} → #{$edit['treating_user_id']}",
@@ -974,11 +997,29 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame("/$path/edit", parse_url($stale->getRedirectUrl(), PHP_URL_PATH));
         $retry = $this->withSession()->get("$path/edit?".parse_url($stale->getRedirectUrl(), PHP_URL_QUERY));
         $retry->assertOK();
-        self::assertStringContainsString(esc(lang('DoctorScheduleSettings.changedDoctor')), $retry->getBody());
+        self::assertStringContainsString(esc(lang('Studio.recordNeedsReview')), $retry->response()->getBody());
         self::assertSame($saved, $evidence());
 
-        // The completion route records both start and completion for scheduled work.
-        $this->postWithCsrf("$path/complete")->assertJSONFragment(['success'=>true], true);
+        // A completion is bound to the treatment, procedure and materials actually reviewed.
+        $review = $this->withSession()->withHeaders([])->get($path);
+        $review->assertOK();
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML($review->getBody(), LIBXML_NONET | LIBXML_NOERROR));
+        $revision = (new \DOMXPath($doc))->evaluate('string(//form[@id="treatment-complete-form"]/@data-revision)');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+        $complete = function (string $reviewed) use ($path) {
+            $config = config('Security');
+            $hash = service('security')->getHash();
+            return $this->withSession()->withHeaders([
+                'Cookie' => $config->cookieName.'='.$hash,
+                'X-CSRF-TOKEN' => $hash,
+                'X-Requested-With' => 'XMLHttpRequest',
+                'X-Record-Revision' => $reviewed,
+            ])->post("$path/complete", [$config->tokenName => $hash]);
+        };
+        $complete(str_repeat('0', 64))->assertStatus(409);
+        self::assertSame($saved, $evidence());
+        $complete($revision)->assertJSONFragment(['success'=>true], true);
         $done = $one('clinical_procedures');
         self::assertSame('completed', $one('treatments')['status']);
         self::assertSame('completed', $done['status']);
@@ -994,7 +1035,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame($saved['history'], array_slice($history, 0, 3));
         self::assertSame($saved['ledger'], $ledger());
         $completed = $evidence();
-        $this->postWithCsrf("$path/complete")->assertJSONFragment(['success'=>true], true);
+        $replay = $complete($revision);
+        $replay->assertStatus(409);
+        $replay->assertJSONFragment(['success'=>false, 'requires_review'=>true], true);
         self::assertSame($completed, $evidence());
     }
 
@@ -1018,6 +1061,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame($original, (string)$row['treating_user_id']);
         $id = (int)$row['id'];
         $path = "$kind/$id";
+        $form += $this->reviewedForm($path);
         $other = $this->newUser('Second operator');
         $this->membership($other, $this->clinic, $this->role);
         $correct = function () use ($other, $path, $form, $corrected, $read): void {
@@ -1039,28 +1083,41 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         if (!$duringRecovery) $correct();
 
         // First operator either submitted stale A, or proposed C while A was still current.
-        $failed = [$field=>'Short', 'treating_user_id'=>$duringRecovery ? $proposed : $original] + $form;
+        $returnTo = "patient/$this->patient?tab={$kind}s";
+        $failed = [$field=>'Short', 'treating_user_id'=>$duringRecovery ? $proposed : $original, 'return_to'=>$returnTo] + $form;
         $page = $this->postWithCsrf("$path/update", $failed);
         service('superglobals')->setGlobalArray('post', []);
         if ($kind === 'examination') {
             $page->assertRedirect();
             $page = $this->withSession()->get("$path/edit?".parse_url($page->getRedirectUrl(), PHP_URL_QUERY));
         }
-        $controls = static function ($page, string $locale, string $expected, string $selection, bool $warning) use ($kind, $field): array {
+        $patientId = $form['patient_id'];
+        $controls = static function ($page, string $locale, string $expected, string $selection, bool $stale, bool $showNotice = true) use ($kind, $field, $patientId, $returnTo): array {
             $page->assertOK();
             $doc = new \DOMDocument();
             $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
             $dom = new \DOMXPath($doc);
             $form = "//form[@id='$kind-form']";
             self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
-            self::assertSame('Short', $dom->evaluate("string($form//textarea[@name='$field'])"));
+            self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+            self::assertSame($patientId, $dom->evaluate("string($form//input[@name='original_patient_id']/@value)"));
+            self::assertSame($patientId, $dom->evaluate("string($form//select[@name='patient_id']/option[@selected]/@value)"));
+            self::assertSame($returnTo, $dom->evaluate("string($form//input[@name='return_to']/@value)"));
+            if ($stale && $kind === 'treatment') {
+                self::assertSame(1, $dom->query("//section[@role='alert' and @autofocus and @tabindex='-1']")->length);
+                self::assertSame(0, $dom->query("{$form}[@data-recovered]")->length);
+            }
+            self::assertSame($stale ? 'Original clinical entry' : 'Short', $dom->evaluate("string($form//textarea[@name='$field'])"));
             $hidden = $dom->evaluate("string($form//input[@name='original_treating_user_id']/@value)");
             $visible = $dom->evaluate("string($form//select[@name='treating_user_id']/option[@selected]/@value)");
             self::assertSame([$expected, $selection], [$hidden, $visible]);
-            $warningText = $dom->evaluate('normalize-space(//*[@role="alert"])');
-            self::assertSame($warning, str_contains($warningText, lang('DoctorScheduleSettings.changedDoctor', [], $locale)),
-                $locale . ' [' . mb_substr($warningText, 0, 240) . ']');
-            return [$dom->evaluate('string(//a[@class="language-switch"]/@href)'), $hidden, $visible];
+            if ($showNotice) {
+                $text = $dom->evaluate('normalize-space(//body)');
+                self::assertSame($stale, str_contains($text, lang('Studio.recordNeedsReview', [], $locale)), $locale);
+            }
+            $revision = $dom->evaluate("string($form//input[@name='record_revision']/@value)");
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+            return [$dom->evaluate('string(//a[@class="language-switch"]/@href)'), $hidden, $visible, $revision];
         };
         [$switch] = $controls($page, 'en', $duringRecovery ? $original : $corrected,
             $duringRecovery ? $proposed : $corrected, !$duringRecovery);
@@ -1072,13 +1129,15 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $url = $redirect->getRedirectUrl();
         self::assertSame("/$path/edit", parse_url($url, PHP_URL_PATH));
         $restored = $this->withSession()->get("$path/edit?".parse_url($url, PHP_URL_QUERY));
-        [, $hidden, $visible] = $controls($restored, 'ar', $corrected, $corrected, true);
+        [, $hidden, $visible, $revision] = $controls($restored, 'ar', $corrected, $corrected, true, $duringRecovery || $kind === 'treatment');
+        self::assertNotSame($form['record_revision'], $revision);
 
         // Repair only the rejected text and resubmit the doctor fields as rendered.
         service('validation')->reset();
         $this->postWithCsrf("$path/update", [
-            $field=>'Repaired clinical entry', 'original_treating_user_id'=>$hidden, 'treating_user_id'=>$visible,
-        ] + $form)->assertRedirect();
+            'record_revision'=>$revision, $field=>'Repaired clinical entry', 'original_treating_user_id'=>$hidden, 'treating_user_id'=>$visible,
+            'return_to'=>$returnTo,
+        ] + $form)->assertRedirectTo(base_url($returnTo));
         $saved = $read();
         self::assertSame('Repaired clinical entry', $saved[$column]);
         self::assertSame($corrected, (string)$saved['treating_user_id']);
@@ -1144,7 +1203,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             ->update(['patient_id'=>(int) $this->db->insertID()]);
         $assertNoExamLink();
         self::assertStringNotContainsString($hidden, $read('/edit'));
-        $failure = $this->postWithCsrf("$path/update", $form + ['description'=>'Same treatment patient', 'return_to'=>$target]);
+        $failure = $this->postWithCsrf("$path/update", $this->reviewedForm($path) + $form + ['description'=>'Same treatment patient', 'return_to'=>$target]);
         $failure->assertRedirect();
         self::assertSame("/$path/edit", parse_url($failure->getRedirectUrl(), PHP_URL_PATH));
         $query = (string) parse_url($failure->getRedirectUrl(), PHP_URL_QUERY);
@@ -1172,8 +1231,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $direct = $this->withSession()->get("treatment/$a/edit?return_to=treatment%2F$a");
         $direct->assertOK();
         self::assertStringContainsString($return, html_entity_decode($direct->getBody()));
+        self::assertSame(1, preg_match('/name="record_revision" value="([a-f0-9]{64})"/', $direct->response()->getBody(), $review));
         session()->set('_ci_previous_url', base_url($other));
-        $attempt = ['description'=>'Rejected edit from first tab', 'usage_enabled'=>'1', 'return_to'=>"treatment/$a"] + $form;
+        $attempt = ['record_revision'=>$review[1], 'description'=>'Rejected edit from first tab', 'usage_enabled'=>'1', 'return_to'=>"treatment/$a"] + $form;
         $failure = $this->postWithCsrf("treatment/$a/update", $attempt);
         $failure->assertRedirect();
         self::assertSame($before, $rows());
@@ -1348,7 +1408,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
                 $this->db->table('finances')->where($owner)->get()->getResultArray(),
             ];
             $before = $evidence();
-            $open = function (string $phone) use ($path, $locale, $history, $invoice, $amount): void {
+            $open = function (string $phone) use ($path, $locale, $history, $invoice, $amount): string {
                 $page = $this->withSession()->withHeaders([])->get($path);
                 $page->assertOK();
                 $html = $page->getBody();
@@ -1358,7 +1418,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
                 self::assertSame($locale, $dom->evaluate('string(/html/@lang)'));
                 self::assertSame(base_url("$path/update"), $dom->evaluate('string(//form[@id="patientProfileEditDrawerForm"]/@action)'));
                 $details = $dom->evaluate('string(//*[@id="details-content"])');
-                self::assertStringContainsString($phone, $details);
+                self::assertStringContainsString($phone, $dom->evaluate('string(//*[@class="patient-identity-contact"])'));
+                self::assertSame($phone, $dom->evaluate('string(//input[@id="profile_edit_phone"]/@value)'));
                 $alerts = "//form[@id='patientExamDrawerForm']//*[@data-clinical-alerts='$this->patient']";
                 foreach (['alert_allergies_details', 'allergies', 'medical_history'] as $field) {
                     $node = $field === 'alert_allergies_details' ? 'ul' : "*[@data-earlier='$field']";
@@ -1370,9 +1431,12 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
                 foreach (['data-patient-tab="finances"', 'id="finances-content"', $invoice, 'Private invoice detail'] as $hidden) {
                     self::assertStringNotContainsString($hidden, $html);
                 }
+                $revision = $dom->evaluate('string(//form[@id="patientProfileEditDrawerForm"]//input[@name="record_revision"]/@value)');
+                self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $revision);
+                return $revision;
             };
-            $open('0591234567');
-            $this->postWithCsrf("$path/update", $profile + ['phone' => '0591234568', 'return_to' => $path])
+            $reviewed = $open('0591234567');
+            $this->postWithCsrf("$path/update", $profile + ['record_revision'=>$reviewed, 'phone' => '0591234568', 'return_to' => $path])
                 ->assertRedirectTo(base_url($path));
             $open('0591234568');
             self::assertSame('0591234568', $read()['phone']);

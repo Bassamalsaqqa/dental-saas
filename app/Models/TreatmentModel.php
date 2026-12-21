@@ -107,30 +107,77 @@ class TreatmentModel extends TenantAwareModel
         $this->validationRules['treatment_type'] = TreatmentCatalog::validationRule();
     }
 
+    /** Match usage recorded independently, in the same order on display and under the treatment lock. */
+    public function reviewedUsage(int $clinicId, int $id, bool $lock): array
+    {
+        if ($clinicId <= 0 || $id <= 0 || ($lock && !$this->db->transDepth)) {
+            throw new \DomainException('Invalid treatment context.');
+        }
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
+        return $this->db->query(
+            "SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? ORDER BY id" . ($lock ? ' FOR UPDATE NOWAIT' : ''),
+            [$clinicId, $id]
+        )->getResultArray();
+    }
+
     public function countTreatmentsByClinic($clinicId, $searchValue = null, $status = null, $type = null)
     {
         return $this->filteredTreatments($clinicId, $searchValue, $status, $type)->countAllResults();
     }
 
+    private function withCurrentPatient(int $clinicId)
+    {
+        return $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
+            ->where('patients.deleted_at', null)
+            ->where('treatments.deleted_at', null)
+            ->where('treatments.clinic_id', $clinicId);
+    }
+
+    private function patientName(): \CodeIgniter\Database\RawSql
+    {
+        return new \CodeIgniter\Database\RawSql($this->db->DBDriver === 'SQLite3'
+            ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
+            : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))");
+    }
+
+    /** Inventory links show only the code, patient name and procedure already visible at entry. */
+    public function usageOptions(int $clinicId, string $term, int $page, ?int $id = null): array
+    {
+        $query = $this->withCurrentPatient($clinicId)
+            ->select('treatments.id, treatments.treatment_id, treatments.treatment_name, treatments.treatment_type, patients.first_name, patients.last_name');
+        if ($id !== null) {
+            return $query->where('treatments.id', $id)->findAll(1);
+        }
+        if ($term !== '') {
+            $query->groupStart()
+                ->like('treatments.treatment_id', $term)
+                ->orLike($this->patientName(), $term)
+                ->orLike('treatments.treatment_name', $term);
+            foreach (TreatmentCatalog::all() as $key => $name) {
+                if (mb_stripos(TreatmentCatalog::displayName($key), $term) !== false) {
+                    $query->orGroupStart()->where('treatments.treatment_type', $key)
+                        ->where('treatments.treatment_name', $name)->groupEnd();
+                }
+            }
+            $query->groupEnd();
+        }
+        return $query->orderBy('treatments.start_date', 'DESC')->orderBy('treatments.id', 'DESC')
+            ->findAll(6, ($page - 1) * 5);
+    }
+
     private function filteredTreatments($clinicId, $searchValue, $status, $type)
     {
-        $builder = $this->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
-                        ->where('patients.deleted_at', null)
-                        ->where('treatments.deleted_at', null)
-                        ->where('treatments.clinic_id', $clinicId);
-
+        $builder = $this->withCurrentPatient($clinicId);
         $searchValue = trim((string) $searchValue);
         if ($searchValue !== '') {
             $types = array_filter(array_keys(TreatmentCatalog::all()), static fn($key) =>
                 mb_stripos(TreatmentCatalog::displayName($key), $searchValue) !== false);
-            $fullName = $this->db->DBDriver === 'SQLite3'
-                ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
-                : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))";
             $builder->groupStart()
-                ->like(new \CodeIgniter\Database\RawSql($fullName), $searchValue)
+                ->like($this->patientName(), $searchValue)
                 ->orLike('patients.patient_id', $searchValue)
                 ->orLike('patients.phone', $searchValue)
                 ->orLike('treatments.treatment_type', $searchValue)
+                ->orLike('treatments.treatment_name', $searchValue)
                 ->orLike('treatments.status', $searchValue)
                 ->orLike('treatments.treatment_description', $searchValue);
             if ($types) {
@@ -153,7 +200,7 @@ class TreatmentModel extends TenantAwareModel
     public function getTreatmentsByClinic($clinicId, $limit = 100, $offset = 0, $searchValue = null, $status = null, $type = null, $orderColumn = 'treatments.start_date', $orderDir = 'desc')
     {
         $builder = $this->filteredTreatments($clinicId, $searchValue, $status, $type)
-            ->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number');
+            ->select('treatments.*, patients.patient_id as patient_number, patients.first_name, patients.last_name, patients.phone, patients.gender');
         return $builder->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();

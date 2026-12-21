@@ -7,6 +7,7 @@ const vm = require('node:vm');
 
 const jsPath = path.join(__dirname, '../../public/assets/js/studio-today-transitions.js');
 const source = fs.readFileSync(jsPath, 'utf8');
+const freshRevision = 'b'.repeat(64);
 
 // Simple DOM element mock for headless testing
 function createElement(tagName, attributes = {}) {
@@ -41,6 +42,19 @@ function createElement(tagName, attributes = {}) {
 
     get parentElement() {
       return this.parentNode;
+    },
+
+    get firstElementChild() {
+      return children[0] || null;
+    },
+
+    append(child) {
+      child.remove();
+      this.appendChild(child);
+    },
+
+    contains(node) {
+      return node === this || children.some(child => child.contains(node));
     },
 
     get className() {
@@ -173,6 +187,7 @@ function createElement(tagName, attributes = {}) {
 
     matches(selector) {
       if (!selector) return false;
+      if (selector === '[hidden]') return this.hidden;
       if (selector === 'form[data-appointment-transition]') {
         return this.tagName === 'FORM' && ('appointmentTransition' in dataset || 'data-appointment-transition' in attrs);
       }
@@ -219,6 +234,10 @@ function querySelectorAll(root, selector) {
   }
 
   function matchesSelector(el, sel) {
+    if (/^\[data-[\w-]+\]$/.test(sel)) return el.hasAttribute(sel.slice(1, -1));
+    if (sel === '[data-encounter-link] span') {
+      return el.tagName === 'SPAN' && el.parentElement.hasAttribute('data-encounter-link');
+    }
     if (sel.includes('tr.visit-entry:not([hidden])') || sel.includes('.visit-entry:not([hidden])')) {
       const tr = el.closest && el.closest('.visit-entry');
       return tr && !tr.hidden && el.closest && el.closest('.visit-action') && (el.tagName === 'BUTTON' || el.tagName === 'A');
@@ -235,15 +254,8 @@ function querySelectorAll(root, selector) {
     if (sel === 'button[type="submit"]' || sel === 'form button[type="submit"]') {
       return el.tagName === 'BUTTON' && el.type === 'submit';
     }
-    if (sel === 'input[name="csrf_test_name"]') {
-      return el.tagName === 'INPUT' && el.name === 'csrf_test_name';
-    }
-    if (sel === 'input[name="status"]') {
-      return el.tagName === 'INPUT' && el.name === 'status';
-    }
-    if (sel === 'input[name="expected_status"]') {
-      return el.tagName === 'INPUT' && el.name === 'expected_status';
-    }
+    const input = sel.match(/^input\[name="(\w+)"\]$/);
+    if (input) return el.tagName === 'INPUT' && el.name === input[1];
     if (sel === 'button, a') {
       return el.tagName === 'BUTTON' || el.tagName === 'A';
     }
@@ -287,6 +299,39 @@ function querySelectorAll(root, selector) {
   return matches;
 }
 
+function addInspector(container) {
+  for (const row of container.querySelectorAll('.visit-entry')) {
+    const meta = row.appendChild(createElement('DIV', {className: 'visit-card-meta'}));
+    const person = meta.appendChild(createElement('A', {className: 'visit-person'}));
+    person.appendChild(createElement('STRONG', {className: 'patient-name', textContent: row.dataset.patientName}));
+    const details = meta.appendChild(createElement('A', {className: 'visit-link'}));
+    details.href = '/appointment/' + row.dataset.visitId;
+    details.appendChild(createElement('SPAN', {className: 'visit-time-val', textContent: '09:00'}));
+    const slot = row.appendChild(createElement('DIV', {className: 'visit-action-slot'}));
+    slot.append(row.querySelector('.visit-action'));
+  }
+  const dock = container.appendChild(createElement('DIV'));
+  const pane = dock.appendChild(createElement('SECTION'));
+  pane.setAttribute('data-visit-pane', '');
+  pane.hidden = true;
+  const names = [];
+  const title = pane.appendChild(createElement('H2'));
+  Object.defineProperty(title, 'textContent', {
+    get: () => names.at(-1) || '',
+    set: name => names.push(name),
+  });
+  for (const key of ['visit-tools', 'dismiss-visit', 'status', 'time', 'date', 'duration', 'type',
+    'code', 'phone', 'doctor', 'room', 'details-link', 'encounter-link']) {
+    const field = pane.appendChild(createElement(key.endsWith('-link') ? 'A' : 'DIV'));
+    field.setAttribute('data-' + key, '');
+    if (key === 'encounter-link') field.appendChild(createElement('SPAN'));
+  }
+  const sheet = container.appendChild(createElement('DIALOG'));
+  sheet.id = 'visit-sheet';
+  sheet.showModal = () => assert.fail('Startup must not open a visit sheet');
+  return {pane, sheet, names, styleReads: []};
+}
+
 // Harness to run script in synthetic sandbox
 function setupHarness(fetchHandler, options = {}) {
   const eventListeners = new Map();
@@ -300,6 +345,7 @@ function setupHarness(fetchHandler, options = {}) {
       actionReadyForReception: 'Ready for reception',
       actionView: 'View',
       statusUpdating: 'Updating...',
+      reviewChanged: 'Reopen this booking',
       statusStale: 'The appointment status has changed. Please review the updated status.',
       statusError: 'Unable to update status. Please review and refresh before trying again.',
       statusUncertain: 'Cannot confirm change. Please review or refresh before another change.',
@@ -356,7 +402,11 @@ function setupHarness(fetchHandler, options = {}) {
   panelToday.setAttribute('id', 'panel-today');
   panelToday.setAttribute('role', 'tabpanel');
 
-  const tableScroll = createElement('DIV', { className: 'visit-table-scroll' });
+  const todayCount = createElement('SPAN');
+  const completedLink = panelToday.appendChild(createElement('A'));
+  const completedCount = completedLink.appendChild(createElement('SPAN', {textContent: String(options.completed || 0)}));
+  const finished = panelToday.appendChild(createElement('DIV'));
+  const tableScroll = createElement('DIV', { className: 'visit-deck visit-table-scroll' });
   const table = createElement('TABLE', { className: 'visit-table' });
   const tbody = createElement('TBODY');
   table.appendChild(tbody);
@@ -380,6 +430,7 @@ function setupHarness(fetchHandler, options = {}) {
     className: 'visit-entry',
     dataset: {
       visitId: '42',
+      recordRevision: 'a'.repeat(64),
       stage: initialStage,
       patientName: patientName1,
       encounterType: options.encounterType !== undefined ? options.encounterType : 'view',
@@ -391,6 +442,7 @@ function setupHarness(fetchHandler, options = {}) {
   const idCell1 = createElement('TD', { className: 'visit-identity' });
   const idStrong1 = createElement('STRONG', { textContent: patientName1 });
   idCell1.appendChild(idStrong1);
+  if (options.code) idCell1.appendChild(createElement('SMALL', { className: 'patient-code', textContent: options.code }));
   row.appendChild(idCell1);
   tbody.appendChild(row);
 
@@ -475,7 +527,15 @@ function setupHarness(fetchHandler, options = {}) {
     visitFilter = createElement('SELECT', { value: options.filterValue });
     visitFilter.setAttribute('id', 'visit-filter');
   }
+  let panelUpcoming;
+  if (options.upcoming) {
+    panelUpcoming = container.appendChild(createElement('DIV'));
+    panelUpcoming.hidden = true;
+    panelUpcoming.appendChild(createElement('ARTICLE', {className: 'visit-entry', dataset: {stage: 'scheduled'}}));
+    visitFilter.appendChild(createElement('OPTION', {value: 'waiting'})).setAttribute('data-today-only', '');
+  }
 
+  const inspector = options.inspector ? addInspector(container) : null;
   const documentMock = {
     addEventListener(event, fn) {
       if (!eventListeners.has(event)) eventListeners.set(event, []);
@@ -485,7 +545,13 @@ function setupHarness(fetchHandler, options = {}) {
       if (id === 'today-transitions-config') return configEl;
       if (id === 'visit-filter') return visitFilter;
       if (id === 'visit-handoff') return handoff;
+      if (id === 'visit-sheet') return inspector?.sheet;
       if (id === 'panel-today') return panelToday;
+      if (id === 'panel-upcoming') return panelUpcoming;
+      if (id === 'count-tab-today') return todayCount;
+      if (id === 'today-completed') return completedLink;
+      if (id === 'count-completed') return completedCount;
+      if (id === 'today-finished') return finished;
       return null;
     },
     querySelector(selector) {
@@ -539,9 +605,17 @@ function setupHarness(fetchHandler, options = {}) {
     console: console,
   };
 
+  if (inspector) {
+    windowMock.matchMedia = () => ({matches: Boolean(options.narrow), addEventListener() {}});
+    context.getComputedStyle = button => {
+      inspector.styleReads.push(button.dataset.filter);
+      return {display: button.hidden ? 'none' : 'inline-flex'};
+    };
+  }
   vm.runInNewContext(source, context);
 
   return {
+    inspector,
     row,
     secondRow,
     secondBtn,
@@ -560,7 +634,7 @@ function setupHarness(fetchHandler, options = {}) {
     btnWait,
     btnInChair,
     btnOther,
-    handoff, panelToday,
+    handoff, panelToday, panelUpcoming, todayCount, completedLink, completedCount, finished, tableScroll,
     filterEmpty,
     context,
     getRefreshedToken: () => refreshedToken,
@@ -579,6 +653,97 @@ function setupHarness(fetchHandler, options = {}) {
 }
 
 async function runTests() {
+  {
+    const h = setupHarness(null, {initialStage: 'ready', filterValue: 'waiting', upcoming: true});
+    const switchTab = upcoming => {
+      h.panelToday.hidden = upcoming;
+      h.panelUpcoming.hidden = !upcoming;
+      h.context.window.StudioFilterVisits();
+    };
+    switchTab(true);
+    assert.equal(h.visitFilter.value, 'all');
+    assert.equal(h.panelUpcoming.firstElementChild.hidden, false);
+    assert.equal(h.btnWait.hidden, true);
+    assert.equal(h.visitFilter.firstElementChild.disabled, true);
+    h.context.window.StudioFilterVisits('confirmed');
+    assert.equal(h.panelUpcoming.firstElementChild.hidden, true);
+    switchTab(false);
+    assert.equal(h.visitFilter.value, 'waiting');
+    assert.equal(h.btnWait.hidden, false);
+    assert.equal(h.visitFilter.firstElementChild.disabled, false);
+    assert.equal(h.row.hidden, false);
+    switchTab(true);
+    assert.equal(h.visitFilter.value, 'confirmed');
+  }
+
+  // A colleague completed the same booking. Refiltering must never count it twice or revive its action.
+  for (const another of [true, false]) {
+    const h = setupHarness(async () => ({
+      ok: false, status: 409,
+      json: async () => ({success: false, current_status: 'completed', record_revision: freshRevision})
+    }), {inspector: true, initialStage: 'ready', addSecondRow: another, completed: another ? 2 : 0, code: 'P-042'});
+    assert.equal(h.completedLink.hidden, !another);
+    h.submitForm();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const notice = h.panelToday.querySelector('.visit-stale-notice--global');
+    assert.equal(notice._focused, true);
+    assert.match(notice.textContent, /Sarah Jenkins · P-042 · Completed/);
+    assert.match(notice.querySelector('a').href, /appointment\/42\?return_to=dashboard$/);
+    for (const value of ['other', 'all', 'completed']) {
+      h.context.window.StudioFilterVisits(value);
+      assert.equal(h.row.hidden, true);
+      assert.equal(h.row.querySelector('form'), null);
+      assert.equal(h.completedLink.hidden, false);
+      assert.equal(h.completedCount.textContent, another ? '3' : '1');
+      assert.equal(h.todayCount.textContent, another ? '1' : '0');
+      assert.equal(h.btnAll.querySelector('.filter-count').textContent, another ? '(1)' : '(0)');
+      assert.equal(h.btnOther.querySelector('.filter-count').textContent, another ? '(1)' : '(0)');
+      assert.equal(h.filterBar.hidden, !another);
+      assert.equal(h.finished.hidden, another);
+      assert.equal(h.tableScroll.hidden, !another);
+      assert.equal(h.filterEmpty.hidden, true);
+    }
+  }
+
+  // A different patient or schedule needs review. The response cannot establish the new date.
+  {
+    const h = setupHarness(async () => ({
+      ok: false, status: 409,
+      json: async () => ({success: false, current_status: 'completed', requires_review: true, error: 'APPOINTMENT_REVIEW_CHANGED'})
+    }));
+    h.submitForm();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(h.row.dataset.recordRevision, undefined);
+    assert.equal(h.completedCount.hidden, true);
+    assert.equal(h.finished.hidden, true);
+    assert.equal(h.completedLink.hidden, false);
+    assert.equal(h.panelToday.querySelector('.visit-stale-notice--global')._focused, true);
+  }
+
+  // A restored stage can exclude the ready visit that would otherwise win selection.
+  {
+    const options = {inspector: true, initialStage: 'ready', addSecondRow: true, secondPatientName: 'طارق'};
+    const usual = setupHarness(null, options);
+    assert.deepEqual(usual.inspector.names, [usual.row.dataset.patientName], 'Describe the initial visit once');
+    assert.deepEqual(usual.inspector.styleReads, [], 'The default filter needs no computed style');
+
+    const restored = setupHarness(null, {...options, filterValue: 'scheduled'});
+    assert.deepEqual(restored.inspector.names, ['طارق'], 'Never describe a filtered-out patient');
+    assert.equal(restored.inspector.pane.querySelector('form'), restored.secondForm);
+    assert.equal(restored.row.querySelector('form'), restored.form);
+    restored.btnWait.click();
+    assert.deepEqual(restored.inspector.names, ['طارق', restored.row.dataset.patientName]);
+    assert.equal(restored.inspector.pane.querySelector('form'), restored.form);
+    assert.equal(restored.secondRow.querySelector('form'), restored.secondForm);
+    assert.deepEqual(restored.inspector.styleReads, []);
+
+    const empty = setupHarness(null, {...options, filterValue: 'in_chair'});
+    assert.deepEqual(empty.inspector.names, []);
+    const mobile = setupHarness(null, {...options, narrow: true});
+    assert.deepEqual(mobile.inspector.names, []);
+    assert.equal(mobile.row.querySelector('.visit-person').getAttribute('aria-haspopup'), 'dialog');
+  }
+
   // Test 1: Successful Transition (scheduled -> arrived)
   {
     let fetchCalled = false;
@@ -598,7 +763,7 @@ async function runTests() {
         ok: true,
         status: 200,
         json: async () => ({
-          success: true,
+          success: true, record_revision: freshRevision,
           status: 'arrived',
           current_status: 'arrived',
           csrf_token: 'token-refreshed-222'
@@ -630,6 +795,8 @@ async function runTests() {
     assert.equal(nextStatus.value, 'ready');
     const nextExpected = nextForm.querySelector('input[name="expected_status"]');
     assert.equal(nextExpected.value, 'arrived');
+    assert.equal(nextForm.querySelector('input[name="record_revision"]').value, freshRevision);
+    assert.equal(harness.row.dataset.recordRevision, freshRevision);
     const nextBtn = nextForm.querySelector('button[type="submit"]');
     assert.ok(nextBtn);
     assert.equal(nextBtn.getAttribute('aria-label'), 'Ready - Sarah Jenkins', 'Replacement Ready button must preserve patient-scoped aria-label');
@@ -645,6 +812,7 @@ async function runTests() {
           success: false,
           error: 'CONFLICT',
           message: 'The appointment status has changed.',
+          record_revision: freshRevision,
           current_status: 'ready',
           allowed_statuses: ['in_chair', 'cancelled'],
           csrf_token: 'token-after-409'
@@ -655,15 +823,15 @@ async function runTests() {
     harness.submitForm();
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    assert.equal(harness.button.disabled, false);
-    assert.equal(harness.button.getAttribute('aria-busy'), null);
+    assert.equal(harness.actionCell.querySelector('input[name="record_revision"]').value, freshRevision);
+    assert.equal(harness.actionCell.querySelector('button').getAttribute('aria-busy'), null);
 
     assert.equal(harness.metaCsrfToken.content, 'token-after-409');
 
     // Stale notice must use localized config text, never raw server English
     const notice = harness.actionCell.querySelector('.visit-stale-notice');
     assert.ok(notice, 'Stale notice element must be created on 409 conflict');
-    assert.equal(notice.textContent, 'The appointment status has changed. Please review the updated status.');
+    assert.equal(notice.textContent, 'Sarah Jenkins · Ready · The appointment status has changed. Please review the updated status.');
 
     // Row synchronized to server actual current status
     assert.equal(harness.row.dataset.stage, 'ready');
@@ -673,6 +841,30 @@ async function runTests() {
     const conflictAction = harness.actionCell.querySelector('button, a');
     assert.ok(conflictAction, 'Replacement action element must exist after 409 sync');
     assert.equal(conflictAction.getAttribute('aria-label'), 'Start visit - Sarah Jenkins', 'Conflict replacement button must preserve patient-scoped aria-label');
+  }
+
+  // Reschedules and incomplete acknowledgements can only offer the exact visit.
+  for (const data of [
+    {error:'APPOINTMENT_REVIEW_CHANGED', current_status:'ready', requires_review:true, message:'raw'},
+    {error:'APPOINTMENT_REVIEW_CHANGED', record_revision:freshRevision, current_status:'in_chair'},
+    {current_status:'in_chair', record_revision:'invalid'},
+    {},
+    {success:true, status:'in_chair'}
+  ]) {
+    const harness = setupHarness(async () => ({
+      ok:Boolean(data.success), status:data.success ? 200 : 409, json:async () => data
+    }), {initialStage:'ready', initialTargetStatus:'in_chair', code:'C-091'});
+    harness.submitForm();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(harness.row.dataset.recordRevision, undefined);
+    assert.equal(harness.actionCell.querySelector('button'), null);
+    assert.equal(harness.actionCell.querySelector('.encounter-btn'), null);
+    assert.equal(harness.actionCell.querySelector('a').href, '/appointment/42?return_to=dashboard');
+    if (!data.success) {
+      const notice = harness.actionCell.querySelector('.visit-stale-notice').textContent;
+      assert.match(notice, /Sarah Jenkins · C-091.*Reopen this booking/);
+      assert.ok(!notice.includes('raw'));
+    }
   }
 
   // Test 3: HTTP 500 Failure Handling (No blind retry, localized statusError)
@@ -712,7 +904,7 @@ async function runTests() {
         ok: true,
         status: 200,
         json: async () => ({
-          success: true,
+          success: true, record_revision: freshRevision,
           status: 'arrived',
           csrf_token: 'tok-filter'
         })
@@ -738,14 +930,14 @@ async function runTests() {
   for (const status of [200, 409, 500]) {
     for (const encounterType of ['view', 'fallback']) {
       const harness = setupHarness(async () => ({
-        ok: status === 200, status, json: async () => ({success: status === 200, status: 'in_chair', current_status: 'in_chair'})
-      }), {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting', encounterType, patientName: '<Test>'});
+        ok: status === 200, status, json: async () => ({success: status === 200, record_revision: freshRevision, status: 'in_chair', current_status: 'in_chair'})
+      }), {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting', encounterType, patientName: '<Test>', code: 'F-046'});
       harness.submitForm();
       await new Promise(resolve => setTimeout(resolve, 20));
       assert.equal(harness.visitFilter.value, 'waiting');
       if (status === 200) {
         assert.equal(harness.row.hidden, true);
-        assert.equal(harness.handoff.children[0].textContent, 'Visit started - <Test>');
+        assert.equal(harness.handoff.children[0].textContent, 'Visit started - <Test> · F-046');
         const link = harness.handoff.querySelector('a');
         assert.equal(link.href, encounterType === 'view' ? '/examination/801?return_to=dashboard' : '/appointment/42?return_to=dashboard');
         assert.equal(link._focused, true);
@@ -763,7 +955,7 @@ async function runTests() {
       {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting'});
     harness.submitForm();
     harness.btnAll.click();
-    finish({ok: true, status: 200, json: async () => ({success: true, status: 'in_chair'})});
+    finish({ok: true, status: 200, json: async () => ({success: true, record_revision: freshRevision, status: 'in_chair'})});
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(harness.row.dataset.stage, 'in_chair');
     assert.equal(harness.handoff.children.length, 0);
@@ -798,6 +990,7 @@ async function runTests() {
           success: false,
           error: 'CONFLICT',
           message: 'Conflict',
+          record_revision: freshRevision,
           current_status: 'ready',
           csrf_token: 'tok-409-filter'
         })
@@ -815,7 +1008,7 @@ async function runTests() {
     const globalNotice = harness.container.querySelector('.visit-stale-notice--global');
     assert.ok(globalNotice, 'Global visible notice must be appended when row is hidden');
     assert.equal(globalNotice._focused, true, 'Visible global notice must receive focus');
-    assert.equal(globalNotice.textContent, 'The appointment status has changed. Please review the updated status.');
+    assert.equal(globalNotice.textContent, 'Sarah Jenkins · Ready · The appointment status has changed. Please review the updated status.');
   }
 
   // Test 6: Uncertain outcome on network failure / timeout (no silent retry, prevent accidental repeat, localized message)
@@ -869,12 +1062,12 @@ async function runTests() {
   // Test 8: Multi-row regression test in EN and AR (preserves patient-scoped accessible names without cross-bleed)
   {
     const responses = {
-      '/appointment/42/transition': { success: true, status: 'arrived' },
-      '/appointment/43/transition': { success: true, status: 'ready' },
+      '/appointment/42/transition': { success: true, record_revision: freshRevision, status: 'arrived' },
+      '/appointment/43/transition': { success: true, record_revision: freshRevision, status: 'ready' },
     };
 
     const harness = setupHarness(async (url) => {
-      const data = responses[url] || { success: true, status: 'arrived' };
+      const data = responses[url] || { success: true, record_revision: freshRevision, status: 'arrived' };
       return {
         ok: true,
         status: 200,
@@ -920,7 +1113,7 @@ async function runTests() {
           ok: true,
           status: 200,
           json: async () => ({
-            success: true,
+            success: true, record_revision: freshRevision,
             status: 'in_chair',
             message: 'Visit stage updated',
             csrf_token: 'token-step2-222'
@@ -931,7 +1124,7 @@ async function runTests() {
         ok: true,
         status: 200,
         json: async () => ({
-          success: true,
+          success: true, record_revision: freshRevision,
           status: 'checkout',
           message: 'Visit stage updated',
           csrf_token: 'token-step3-333'
@@ -994,6 +1187,7 @@ async function runTests() {
         json: async () => ({
           error: 'CONFLICT',
           message: 'The appointment status has changed.',
+          record_revision: freshRevision,
           current_status: 'in_chair',
           allowed_statuses: ['checkout', 'completed'],
           csrf_token: 'token-409-resolved'
@@ -1028,7 +1222,7 @@ async function runTests() {
       return {
         ok: true,
         json: async () => ({
-          success: true,
+          success: true, record_revision: freshRevision,
           status: 'in_chair',
           csrf_token: 'token-doctor-200'
         })
@@ -1073,7 +1267,7 @@ async function runTests() {
       return {
         ok: true,
         json: async () => ({
-          success: true,
+          success: true, record_revision: freshRevision,
           status: 'in_chair',
           csrf_token: 'token-in-chair-no-exam'
         })
@@ -1120,6 +1314,7 @@ async function runTests() {
         json: async () => ({
           error: 'CONFLICT',
           message: 'The appointment status has changed.',
+          record_revision: freshRevision,
           current_status: 'in_chair',
           allowed_statuses: ['checkout', 'completed'],
           csrf_token: 'token-409-no-exam'
@@ -1167,6 +1362,7 @@ async function runTests() {
         json: async () => ({
           error: 'CONFLICT',
           message: 'The appointment status has changed.',
+          record_revision: freshRevision,
           current_status: 'in_chair',
           allowed_statuses: ['checkout'],
           csrf_token: 'token-409-doctor'
@@ -1251,7 +1447,7 @@ async function runTests() {
       ok: true,
       status: 200,
       json: async () => ({
-        success: true,
+        success: true, record_revision: freshRevision,
         status: 'checkout',
         current_status: 'checkout',
         csrf_token: 'tok-chk'
@@ -1291,6 +1487,7 @@ async function runTests() {
       json: async () => ({
         error: 'CONFLICT',
         message: 'The appointment status has changed.',
+        record_revision: freshRevision,
         current_status: 'ready',
         csrf_token: 'tok-409-cnt'
       })
@@ -1365,7 +1562,7 @@ async function runTests() {
       ok: true,
       status: 200,
       json: async () => ({
-        success: true,
+        success: true, record_revision: freshRevision,
         status: 'arrived',
         current_status: 'arrived',
         csrf_token: 'tok-other-to-arrived'
@@ -1398,7 +1595,8 @@ async function runTests() {
     // Part B: Scoped [hidden] stylesheet authority check
     const cssPath = path.join(__dirname, '../../public/assets/css/studio-dashboard.css');
     const cssSource = fs.readFileSync(cssPath, 'utf8');
-    assert.ok(cssSource.includes('.dashboard-workspace [hidden]'), 'Stylesheet must scope [hidden] to .dashboard-workspace');
+    const studioSource = fs.readFileSync(path.join(__dirname, '../../public/assets/css/studio.css'), 'utf8');
+    assert.match(studioSource, /\[hidden\]\s*\{\s*display:\s*none\s*!important/, 'Studio must hide inactive panels and rows across layouts');
     assert.ok(!cssSource.match(/(?:^|\n)\[hidden\]\s*\{/), 'Stylesheet must not declare unscoped global [hidden] override');
   }
 

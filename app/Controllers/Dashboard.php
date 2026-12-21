@@ -46,8 +46,11 @@ class Dashboard extends BaseController
             $canViewPatients = $can('patients', 'view');
             $canViewExams = $can('examinations', 'view');
             $canViewAppointments = $can('appointments', 'view');
+            // BaseController has applied the clinic timezone. Keep the header, schedule
+            // and new booking on the same day, even across a midnight render.
+            $clinicToday = date('Y-m-d');
             $todayAppointments = $canViewAppointments
-                ? $this->appointmentModel->getAppointmentsByDateByClinic($clinicId, date('Y-m-d'))
+                ? $this->appointmentModel->getAppointmentsByDateByClinic($clinicId, $clinicToday)
                 : [];
 
             if ($todayAppointments !== []) {
@@ -92,8 +95,9 @@ class Dashboard extends BaseController
             }
 
             $data = [
-                'title' => 'Dental Management Dashboard',
-                'pageTitle' => 'Dashboard',
+                'title' => lang('Studio.clinicWork'),
+                'pageTitle' => lang('Studio.today'),
+                'clinic_today' => $clinicToday,
                 'recent_patients' => $canViewPatients ? $this->getRecentPatientsByClinic($clinicId) : [],
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
@@ -110,12 +114,16 @@ class Dashboard extends BaseController
                     'count' => $can('treatments', 'view')
                         ? $this->queueCount(fn($db) => (new AcceptedTreatmentQueueService($db))->count($clinicId)) : 0,
                 ],
+                // Share the existing booking-dialog read with the visible setup step.
+                'booking_context' => $can('appointments', 'create')
+                    ? \App\Services\ProviderDirectoryService::bookingContextForView($clinicId)
+                    : null,
             ];
         } catch (\Throwable) {
             log_message('error', 'DASHBOARD_LOAD_FAILED');
             $data = [
-                'title' => 'Dental Management Dashboard',
-                'pageTitle' => 'Dashboard',
+                'title' => lang('Studio.clinicWork'),
+                'pageTitle' => lang('Studio.today'),
                 'dashboard_unavailable' => true,
             ];
         }

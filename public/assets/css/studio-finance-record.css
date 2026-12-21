@@ -6,4 +6,54 @@
 
 .fr-panel-heading>div:last-child:has(a){display:flex;gap:14px;align-items:center;flex-wrap:wrap}.finance-inline-modal-form select{appearance:auto}.finance-inline-modal-form input[type=number]{appearance:textfield}.finance-inline-modal-form input::-webkit-inner-spin-button{appearance:none}
 
-.fr-clinical-context{background:var(--color-surface-raised);padding:18px;border-radius:12px;margin-bottom:18px}.fr-trace-stat{background:var(--color-control);padding:12px;border-radius:8px}.fr-trace-stat p:last-child{font-weight:750;margin:0}.fr-provider-history{margin-top:20px;padding-top:18px}.fr-provider-cta{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--color-surface-strong);padding:14px;border-radius:10px;margin-top:18px}.fr-provider-cta p{margin:0}
+.fr-clinical-context{background:var(--color-surface-raised);padding:18px;border-radius:12px;margin-bottom:18px}.fr-trace-stat{background:var(--color-control);padding:12px;border-radius:8px}.fr-trace-stat p:last-child{font-weight:750;margin:0}.fr-provider-history{margin-top:20px;padding-top:18px}.fr-provider-cta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--color-surface-strong);padding:14px;border-radius:10px;margin-top:18px}.fr-provider-cta p{margin:0}
+
+.fr-confirmation {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    border-inline-start: 5px solid var(--color-action); scroll-margin-block-start: 16px;
+}
+.fr-confirmation > div { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
+.fr-confirmation h2, .fr-confirmation p { margin-block: 3px; }
+@media (max-width: 550px) { .fr-confirmation .button { flex: 1 1 100%; } }
+
+.finance-record .settlement-review { padding:12px; border-radius:var(--radius-control); background:var(--color-surface-tonal); color:var(--color-ink) }
+.settlement-review strong { display:block }
+[data-review-entry] { display:grid; gap:6px; min-width:0; overflow-wrap:anywhere; scroll-margin-block:110px }
+[data-review-entry] .button { width:100% }
+.settlement-review a { display:inline-block; color:var(--color-action); padding:6px; text-decoration:underline }
+
+.fr-invoice-summary {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px;
+    scroll-margin-block-start: 110px;
+}
+.fr-invoice-summary h2 { flex-basis: 100%; margin: 0; }
+.fr-invoice-summary dl { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+.fr-invoice-balance {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
+    min-width: 0; padding: 14px 16px; border-radius: 12px;
+    background: var(--color-surface-strong); color: var(--color-ink);
+}
+.fr-invoice-balance dd { font-size: var(--studio-font-23,23px); }
+.fr-invoice-balance .button { white-space: normal; }
+.fr-invoice-balance :is(.form-notice, [data-review-entry]) { flex-basis: 100%; margin: 0; }
+.fr-invoice-totals {
+    flex: 1 1 30rem; display: grid; gap: 12px 20px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+    .fr-invoice-balance { flex-basis: 100%; justify-content: space-between; gap: 12px; }
+    .fr-invoice-balance > .button { flex: 1 1 auto; }
+}
+/* Receipt identifiers and the amount next to them must remain legible in wide histories. */
+.studio .fr-table .grid-cell:has(> .receipt-copy) {
+    height: auto;
+    max-height: none;
+}
+.studio .fr-table .grid-cell > .receipt-copy {
+    padding-inline: 8px;
+    flex-wrap: wrap;
+    white-space: normal;
+    line-height: 1.35;
+    gap: 4px;
+}

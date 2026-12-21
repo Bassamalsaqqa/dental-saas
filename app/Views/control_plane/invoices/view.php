@@ -1,283 +1,207 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
+<?php
+use App\Libraries\PlatformPage;
+use App\Services\PlatformInvoiceInput;
+use App\Services\PlatformInvoiceOverview as Overview;
+
+helper('asset');
+include APPPATH . 'Views/layouts/partials/studio_icons.php';
+$bill = static fn(string $key) => esc(lang('Studio.platform' . $key));
+$cl = static fn(string $key) => esc(lang('Studio.pc' . $key));
+$unit = $position['unit'];
+$money = static fn(?int $cents) => $cents === null ? '—'
+    : ($unit === 'UNKNOWN' ? $cl('UnknownCurrency') : esc($unit)) . ' ' . Overview::amount($cents);
+$id = (int) $invoice['id'];
+$clinicName = $clinic['name'] ?? lang('Studio.platformClinic');
+$action = static fn(string $route) => esc(base_url(PlatformPage::path('invoices/' . $id . '/' . $route, $filters)), 'attr');
+$items = json_decode($invoice['items_json'] ?? '', true);
+$items = is_array($items) ? array_filter($items, 'is_array') : [];
+$problem = session('error');
+// A later payment can settle the invoice before the first receipt's redirect is opened.
+$confirmation = $receiptResult['result'] ?? null;
+if ($confirmation === 'PartRecorded' && !$position['partial']) {
+    $confirmation = $position['due'] === 0 ? 'PartRecordedNowPaid' : 'PartRecordedOnly';
+}
+?>
 <?= $this->extend('layouts/studio_control_plane') ?>
 <?= $this->section('styles') ?>
-<link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
-<link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-billing.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-billing.css')) ?>">
+<?php foreach (['forms', 'platform-billing'] as $sheet):
+    $src = 'assets/css/studio-' . $sheet . '.css'; ?>
+    <link rel="stylesheet" href="<?= base_url($src) ?>?v=<?= esc(asset_version($src)) ?>">
+<?php endforeach ?>
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?php $statusKey=(string)($invoice['status']??'draft');$statusLabel=lang('Studio.platformInvoiceStatus_'.$statusKey);if($statusLabel==='Studio.platformInvoiceStatus_'.$statusKey)$statusLabel=$statusKey;$lineItems=json_decode($invoice['items_json']??'[]',true)?:[];$currency=(string)($invoice['currency']??'USD');$canDelete=in_array($statusKey,['draft','void','cancelled'],true); ?>
 <header class="page-title-row">
-<h1>
-<?= esc($invoice['invoice_number']??lang('UI.cpInvoices')) ?>
-</h1>
-<nav class="platform-billing-actions">
-<a class="button secondary" href="<?= base_url('controlplane/invoices') ?>">
-<?= esc(lang('Studio.back')) ?>
-</a>
-<button class="button secondary" type="button" onclick="window.print()">
-<?= esc(lang('Studio.platformPrintDocument')) ?>
-</button>
-</nav>
+    <h1><?= $bill('SubscriptionBilling') ?></h1>
+    <nav class="platform-billing-actions">
+        <a class="button secondary" href="<?= esc(base_url(PlatformPage::path('invoices', $filters)), 'attr') ?>">
+            <?= esc(lang('UI.cpInvoices')) ?>
+        </a>
+        <button class="button secondary" type="button" data-billing-print><?= $bill('PrintDocument') ?></button>
+    </nav>
 </header>
-<?php foreach(['error'=>'alert','success'=>'status'] as $key=>$role):if(session($key)): ?>
-<p class="form-notice <?= $key==='error'?'form-notice--error':'' ?>" role="<?= $role ?>">
-<?= esc(session($key)) ?>
-</p>
-<?php endif;endforeach; ?>
 <div class="platform-invoice-detail">
-<div class="platform-invoice-document">
-<section class="form-section">
-<header class="platform-billing-section-heading">
-<div>
-<h2>
-<?= esc($clinic['name']??lang('Studio.platformClinic')) ?>
-</h2>
-<p>#<?= (int)($clinic['id']??$invoice['clinic_id']) ?> · <?= esc(lang('Studio.platformSubscriptionBilling')) ?>
-</p>
+    <section class="form-section platform-invoice-identity-card">
+        <header class="platform-billing-section-heading">
+            <div>
+                <h2><bdi><?= esc($clinicName) ?></bdi> <bdi dir="ltr">#<?= (int) $invoice['clinic_id'] ?></bdi></h2>
+                <p><?= $bill('InvoiceNumber') ?> <bdi dir="ltr"><?= esc($invoice['invoice_number']) ?></bdi></p>
+            </div>
+            <span class="platform-billing-status" data-status="<?= esc($invoice['status'], 'attr') ?>">
+                <?= $position['partial'] ? $cl('InvoicePartial') . ' · ' : '' ?><?= $bill('InvoiceStatus_' . $invoice['status']) ?>
+            </span>
+        </header>
+        <dl class="platform-invoice-metrics" aria-label="<?= $bill('IssueTotals') ?>">
+            <?php foreach (['total'=>$bill('InvoiceTotal'), 'paid'=>$cl('InvoiceRecorded'), 'due'=>$cl('InvoiceRemaining')] as $key=>$title): ?>
+                <div>
+                    <dt><?= $title ?></dt>
+                    <dd><bdi dir="ltr"><?= $money($key !== 'total' && $position['review'] ? null : $position[$key]) ?></bdi></dd>
+                </div>
+            <?php endforeach ?>
+        </dl>
+        <?php if ($position['review']): ?>
+            <p class="platform-billing-warning"><?= $bill('CheckHistory') ?></p>
+        <?php endif ?>
+        <nav class="platform-billing-quick">
+            <?php if ($position['payable']): ?>
+                <a class="button primary" href="#payment-amount"><?= $bill('RecordPayment') ?></a>
+            <?php endif ?>
+            <a class="button secondary" href="#invoice-payments"><?= $bill('PaymentHistory') ?> · <?= count($payments) ?></a>
+        </nav>
+    </section>
+    <?php if ($position['payable']): ?>
+        <?php require __DIR__ . '/partials/payment.php' ?>
+    <?php endif ?>
+    <div class="platform-invoice-document">
+        <section class="form-section" id="invoice-payments" tabindex="-1">
+            <h2><?= $bill('PaymentHistory') ?></h2>
+            <?php if ($problem): ?>
+                <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc($problem) ?></p>
+            <?php endif ?>
+            <?php if (!$payments): ?>
+                <p class="platform-billing-empty"><?= $bill('NoPayments') ?></p>
+            <?php else: ?>
+                <ol class="platform-payment-list">
+                    <?php foreach ($payments as $payment):
+                        $method = $payment['payment_method'] ?? 'manual';
+                        $methodText = isset(PlatformInvoiceInput::METHODS[$method])
+                            ? lang('Finance.' . PlatformInvoiceInput::METHODS[$method])
+                            : ($method === 'manual' ? lang('Studio.platformManualPayment') : $method);
+                    ?>
+                        <li id="platform-payment-<?= (int) $payment['id'] ?>" tabindex="-1">
+                            <?php if ((int) ($receiptResult['payment_id'] ?? 0) === (int) $payment['id']): ?>
+                                <p role="status" class="platform-receipt-confirmation"><?= $bill($confirmation) ?></p>
+                            <?php endif ?>
+                            <p class="platform-payment-context">
+                                <bdi><?= esc($clinicName) ?></bdi> · <bdi dir="ltr"><?= esc($invoice['invoice_number']) ?></bdi>
+                            </p>
+                            <div>
+                                <strong><bdi dir="ltr"><?= $money(Overview::cents($payment['amount'])) ?></bdi></strong>
+                                <bdi><?= esc($methodText) ?></bdi> · <?= $bill('Payment_' . $payment['status']) ?>
+                            </div>
+                            <div>
+                                <bdi dir="ltr">#<?= (int) $payment['id'] ?></bdi>
+                                <time dir="ltr"><?= esc($payment['paid_at'] ?: '—') ?></time>
+                            </div>
+                            <?php if ((string) $payment['transaction_reference'] !== ''): ?>
+                                <p><?= $bill('PaymentReference') ?> <bdi><?= esc($payment['transaction_reference']) ?></bdi></p>
+                            <?php endif ?>
+                            <?php if ($position['due'] !== null): ?>
+                                <p class="platform-payment-context">
+                                    <?= $bill('BalanceNow') ?> <bdi dir="ltr"><?= $money($position['due']) ?></bdi>
+                                </p>
+                            <?php endif ?>
+                            <?php if ((string) $payment['notes'] !== ''): ?>
+                                <details class="platform-billing-private">
+                                    <summary><?= esc(lang('Finance.notes')) ?></summary>
+                                    <p dir="auto"><?= esc($payment['notes']) ?></p>
+                                </details>
+                            <?php endif ?>
+                        </li>
+                    <?php endforeach ?>
+                </ol>
+            <?php endif ?>
+        </section>
+        <section class="form-section">
+            <h2><?= $bill('InvoiceItems') ?></h2>
+            <dl class="platform-invoice-facts">
+                <?php foreach (['issue_date'=>'IssueDate', 'due_date'=>'DueDate', 'paid_at'=>'PaidAt'] as $field=>$label): ?>
+                    <?php if (!empty($invoice[$field])): ?>
+                        <div><dt><?= $bill($label) ?></dt><dd><bdi dir="ltr"><?= esc($invoice[$field]) ?></bdi></dd></div>
+                    <?php endif ?>
+                <?php endforeach ?>
+            </dl>
+            <?php if ($items): ?>
+                <table class="studio-grid platform-document-table" data-stack-records data-grid-widths="40,14,22,24"
+                       aria-label="<?= $bill('InvoiceItems') ?>">
+                    <thead><tr>
+                        <?php foreach (['ItemDescription','Quantity','UnitPrice','InvoiceTotal'] as $key): ?>
+                            <th scope="col"><?= $bill($key) ?></th>
+                        <?php endforeach ?>
+                    </tr></thead>
+                    <tbody>
+                    <?php foreach ($items as $item):
+                        $price = $item['unit_price'] ?? null;
+                        $qty = $item['quantity'] ?? null;
+                        $cents = is_numeric($price) ? Overview::cents((string) $price) : null;
+                    ?>
+                        <tr>
+                            <td><bdi><?= is_scalar($item['description'] ?? null) ? esc($item['description']) : '—' ?></bdi></td>
+                            <td><bdi dir="ltr"><?= is_numeric($qty) ? esc((string) $qty) : '—' ?></bdi></td>
+                            <td><bdi dir="ltr"><?= $money($cents) ?></bdi></td>
+                            <td><bdi dir="ltr"><?= $money(Overview::lineAmount($qty, $cents)) ?></bdi></td>
+                        </tr>
+                    <?php endforeach ?>
+                    </tbody>
+                </table>
+            <?php else: ?>
+                <p class="platform-billing-warning"><?= $bill('EntryUnavailable') ?></p>
+            <?php endif ?>
+            <dl class="platform-invoice-totals">
+                <?php foreach (['subtotal'=>'Subtotal','tax_amount'=>'TaxAmount','total_amount'=>'InvoiceTotal'] as $field=>$label): ?>
+                    <div>
+                        <dt><?= $bill($label) ?>
+                            <?php if ($field === 'tax_amount'): ?><bdi dir="ltr"><?= esc($invoice['tax_percentage']) ?>%</bdi><?php endif ?>
+                        </dt>
+                        <dd><bdi dir="ltr"><?= $money(Overview::cents($invoice[$field])) ?></bdi></dd>
+                    </div>
+                <?php endforeach ?>
+            </dl>
+            <?php if ((string) $invoice['notes'] !== ''): ?>
+                <div class="platform-document-notes">
+                    <h3><?= $bill('PublicNotes') ?></h3>
+                    <p dir="auto"><?= esc($invoice['notes']) ?></p>
+                </div>
+            <?php endif ?>
+        </section>
+    </div>
+    <aside class="platform-invoice-sidebar">
+        <?php if ((string) $invoice['private_notes'] !== ''): ?>
+            <section class="form-section platform-billing-private">
+                <h2><?= $bill('PrivateNotes') ?></h2>
+                <p dir="auto"><?= esc($invoice['private_notes']) ?></p>
+            </section>
+        <?php endif ?>
+        <details class="form-section">
+            <summary><?= $bill('InvoiceActions') ?></summary>
+            <form method="post" action="<?= $action('email') ?>">
+                <?= csrf_field() ?>
+                <button class="button secondary" type="submit" data-billing-review="email"><?= $bill('LogEmailAction') ?></button>
+            </form>
+            <p class="platform-billing-explanation"><?= $bill('EmailNotSending') ?></p>
+            <?php if ($position['deletable']): ?>
+                <form method="post" id="invoice-delete" action="<?= $action('delete') ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="invoice_review" value="<?= esc($review, 'attr') ?>">
+                    <button class="button destructive" type="submit" data-billing-review="delete"><?= $bill('DeleteInvoice') ?></button>
+                </form>
+            <?php else: ?>
+                <p class="platform-billing-explanation"><?= $bill('InvoiceDeleteRestricted') ?></p>
+            <?php endif ?>
+        </details>
+    </aside>
 </div>
-<span class="platform-billing-status" data-status="<?= esc($statusKey,'attr') ?>">
-<?= esc($statusLabel) ?>
-</span>
-</header>
-<dl class="platform-invoice-facts">
-<?php foreach(['issue_date'=>'platformIssueDate','due_date'=>'platformDueDate','paid_at'=>'platformPaidAt'] as $key=>$label): ?>
-<div>
-<dt>
-<?= esc(lang('Studio.'.$label)) ?>
-</dt>
-<dd>
-<?= esc($invoice[$key]??lang('ActivityLog.notAvailable')) ?>
-</dd>
-</div>
-<?php endforeach; ?>
-</dl>
-<table class="studio-grid platform-document-table" data-grid-widths="46,14,20,20" aria-label="<?= esc(lang('Studio.platformInvoiceItems'),'attr') ?>">
-<thead>
-<tr>
-<?php foreach(['platformItemDescription','platformQuantity','platformUnitPrice','platformInvoiceTotal'] as $key): ?>
-<th scope="col">
-<?= esc(lang('Studio.'.$key)) ?>
-</th>
-<?php endforeach; ?>
-</tr>
-</thead>
-<tbody>
-<?php foreach($lineItems as $item): ?>
-<tr>
-<td>
-<?= esc($item['description']??'') ?>
-</td>
-<td>
-<?= esc($item['quantity']??0) ?>
-</td>
-<td dir="ltr">
-<?= number_format((float)($item['unit_price']??0),2) ?>
-</td>
-<td dir="ltr">
-<?= number_format(($item['quantity']??0)*($item['unit_price']??0),2) ?>
-</td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<dl class="platform-invoice-totals">
-<div>
-<dt>
-<?= esc(lang('Studio.platformSubtotal')) ?>
-</dt>
-<dd dir="ltr">
-<?= number_format((float)($invoice['subtotal']??0),2) ?>
-</dd>
-</div>
-<div>
-<dt>
-<?= esc(lang('Studio.platformTaxAmount')) ?> (<?= number_format((float)($invoice['tax_percentage']??0),2) ?>%)</dt>
-<dd dir="ltr">
-<?= number_format((float)($invoice['tax_amount']??0),2) ?>
-</dd>
-</div>
-<div>
-<dt>
-<?= esc(lang('Studio.platformInvoiceTotal')) ?>
-</dt>
-<dd dir="ltr">
-<?= esc($currency) ?> <?= number_format((float)($invoice['total_amount']??0),2) ?>
-</dd>
-</div>
-</dl>
-<?php if(!empty($invoice['notes'])): ?>
-<div class="platform-document-notes">
-<h3>
-<?= esc(lang('Studio.platformPublicNotes')) ?>
-</h3>
-<p>
-<?= esc($invoice['notes']) ?>
-</p>
-</div>
-<?php endif; ?>
-</section>
-<section class="form-section">
-<header>
-<h2>
-<?= esc(lang('Studio.platformPaymentHistory')) ?>
-</h2>
-</header>
-<?php if(empty($payments)): ?>
-<p class="platform-billing-empty">
-<?= esc(lang('Studio.platformNoPayments')) ?>
-</p>
-<?php else: ?>
-<table class="studio-grid" data-grid-widths="22,22,28,28" aria-label="<?= esc(lang('Studio.platformPaymentHistory'),'attr') ?>">
-<thead>
-<tr>
-<?php foreach(['platformPaymentAmount','platformPaymentMethod','platformPaidAt','platformPaymentReference'] as $key): ?>
-<th scope="col">
-<?= esc(lang('Studio.'.$key)) ?>
-</th>
-<?php endforeach; ?>
-</tr>
-</thead>
-<tbody>
-<?php foreach($payments as $payment): ?>
-<tr>
-<td dir="ltr">
-<?= esc($currency) ?> <?= number_format((float)($payment['amount']??0),2) ?>
-</td>
-<td>
-<?= esc($payment['payment_method']??'manual') ?>
-</td>
-<td>
-<?= esc($payment['paid_at']??'') ?>
-</td>
-<td>
-<?= esc($payment['transaction_reference']??'') ?>
-</td>
-</tr>
-<?php endforeach; ?>
-</tbody>
-</table>
-<?php endif; ?>
-</section>
-</div>
-<aside class="platform-invoice-sidebar">
-<section class="form-section">
-<h2>
-<?= esc(lang('Studio.platformInvoiceActions')) ?>
-</h2>
-<form method="post" action="<?= base_url('controlplane/invoices/'.(int)$invoice['id'].'/email') ?>">
-<?= csrf_field() ?>
-<button class="button secondary" type="submit" data-billing-review="email">
-<?= esc(lang('Studio.platformLogEmailAction')) ?>
-</button>
-</form>
-<p class="platform-billing-explanation">
-<?= esc(lang('Studio.platformEmailNotSending')) ?>
-</p>
-<?php if($canDelete): ?>
-<form method="post" action="<?= base_url('controlplane/invoices/'.(int)$invoice['id'].'/delete') ?>">
-<?= csrf_field() ?>
-<button class="button destructive" type="submit" data-billing-review="delete">
-<?= esc(lang('Studio.platformDeleteInvoice')) ?>
-</button>
-</form>
-<?php else: ?>
-<p class="platform-billing-explanation">
-<?= esc(lang('Studio.platformInvoiceDeleteRestricted')) ?>
-</p>
-<?php endif; ?>
-</section>
-<?php if($statusKey!=='paid'): ?>
-<section class="form-section">
-<h2>
-<?= esc(lang('Studio.platformRecordAndMarkPaid')) ?>
-</h2>
-<p class="platform-billing-explanation">
-<?= esc(lang('Studio.platformPaymentBehavior')) ?>
-</p>
-<form class="studio-form" action="<?= base_url('controlplane/invoices/'.(int)$invoice['id'].'/mark-paid') ?>" method="post" data-billing-payment>
-<?= csrf_field() ?>
-<div class="form-field">
-<label for="payment-amount">
-<?= esc(lang('Studio.platformPaymentAmount')) ?> (<?= esc($currency) ?>)</label>
-<input id="payment-amount" type="number" name="payment_amount" step="0.01" value="<?= esc($invoice['total_amount']??0,'attr') ?>">
-</div>
-<div class="form-field">
-<label for="payment-method">
-<?= esc(lang('Studio.platformPaymentMethod')) ?>
-</label>
-<select id="payment-method" name="payment_method">
-<?php foreach(['bank_transfer'=>'bankTransfer','card'=>'card','cash'=>'cash','check'=>'check','other'=>'other'] as $value=>$key): ?>
-<option value="<?= $value ?>">
-<?= esc(lang('Finance.'.$key)) ?>
-</option>
-<?php endforeach; ?>
-</select>
-</div>
-<div class="form-field">
-<label for="payment-reference">
-<?= esc(lang('Studio.platformPaymentReference')) ?>
-</label>
-<input id="payment-reference" name="transaction_reference">
-</div>
-<div class="form-field">
-<label for="payment-notes">
-<?= esc(lang('Finance.notes')) ?>
-</label>
-<textarea rows="3" id="payment-notes" name="payment_notes">
-</textarea>
-</div>
-<button class="button primary" type="submit" data-billing-review="payment">
-<?= esc(lang('Studio.platformRecordAndMarkPaid')) ?>
-</button>
-</form>
-</section>
-<?php endif; ?>
-<?php if(!empty($invoice['private_notes'])): ?>
-<section class="form-section platform-billing-private">
-<h2>
-<?= esc(lang('Studio.platformPrivateNotes')) ?>
-</h2>
-<p>
-<?= esc($invoice['private_notes']) ?>
-</p>
-</section>
-<?php endif; ?>
-</aside>
-</div>
-<dialog id="platform-billing-confirm" class="help-dialog" aria-labelledby="billing-confirm-title">
-<header>
-<h2 id="billing-confirm-title">
-</h2>
-<button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>">
-<?= $studioIcon('close') ?>
-</button>
-</header>
-<div class="platform-billing-confirm-body">
-<p data-billing-confirm-help>
-</p>
-<dl data-billing-confirm-facts>
-</dl>
-<div class="form-field" data-billing-delete-field hidden>
-<label for="invoiceDeleteConfirm">
-<?= esc(lang('Studio.platformTypeDelete')) ?>
-</label>
-<input id="invoiceDeleteConfirm" autocomplete="off">
-</div>
-</div>
-<footer class="platform-billing-dialog-actions">
-<button class="button secondary" type="button" data-close>
-<?= esc(lang('Studio.cancel')) ?>
-</button>
-<button class="button primary" type="button" data-billing-proceed>
-<?= esc(lang('Studio.confirm')) ?>
-</button>
-</footer>
-</dialog>
-<script id="platform-billing-config" type="application/json">
-<?= json_encode(['identity'=>$invoice['invoice_number']??('#'.(int)$invoice['id']),'currency'=>$currency,'delete'=>lang('Studio.platformDeleteInvoice'),'deleteHelp'=>lang('Studio.platformDeleteInvoiceHelp'),'email'=>lang('Studio.platformLogEmailAction'),'emailHelp'=>lang('Studio.platformEmailNotSending'),'payment'=>lang('Studio.platformRecordAndMarkPaid'),'paymentHelp'=>lang('Studio.platformPaymentBehavior'),'amount'=>lang('Studio.platformPaymentAmount'),'method'=>lang('Studio.platformPaymentMethod'),'reference'=>lang('Studio.platformPaymentReference')],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?>
-</script>
+<?php require __DIR__ . '/partials/confirm.php' ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<script src="<?= base_url('assets/js/studio-platform-billing.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-billing.js')) ?>" defer>
-</script>
+<script src="<?= base_url('assets/js/studio-platform-billing.js') ?>?v=<?= esc(asset_version('assets/js/studio-platform-billing.js')) ?>" defer></script>
 <?= $this->endSection() ?>

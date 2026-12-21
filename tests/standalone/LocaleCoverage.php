@@ -41,9 +41,9 @@ foreach (['en', 'ar'] as $locale) {
         $group = basename($file, '.php');
         $groups[$group][$locale] = true;
         $entries = require $file;
-        // displayName() falls back to canonical English for selectable procedures.
+        // displayName() falls back to canonical English for current and historical procedures.
         if ($group === 'Treatment' && $locale === 'en') {
-            $entries['procedures'] += App\Libraries\TreatmentCatalog::forSelection();
+            $entries['procedures'] += App\Libraries\TreatmentCatalog::all();
         }
         $catalog[$locale] += localeLeaves($entries, $group);
     }

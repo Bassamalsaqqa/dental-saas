@@ -1,12 +1,14 @@
 <?php
 $durations = ['monthly' => 'UI.settingsDurationMonthly', 'yearly' => 'UI.settingsDurationYearly', 'lifetime' => 'UI.settingsDurationLifetime'];
 $latest = $latest_plan_request ?? null;
+$standing = (string) ($subscription['status'] ?? '');
+$statusLabel = lang('Studio.platformStatus_' . $standing);
+if ($statusLabel === 'Studio.platformStatus_' . $standing) $statusLabel = $standing ?: lang('TenantMisc.none');
 ?>
 <section class="form-section">
-    <header><h2><?= esc(lang('UI.settingsSubscription')) ?></h2></header>
     <dl class="settings-summary">
         <div><dt><?= esc(lang('UI.settingsCurrentPlan')) ?></dt><dd><?= esc($subscription_plan['name'] ?? lang('TenantMisc.unassigned')) ?></dd></div>
-        <div><dt><?= esc(lang('UserRole.status')) ?></dt><dd><?= esc($subscription['status'] ?? lang('TenantMisc.none')) ?></dd></div>
+        <div><dt><?= esc(lang('UserRole.status')) ?></dt><dd><bdi><?= esc($statusLabel) ?></bdi></dd></div>
         <div>
             <dt><?= esc(lang('UI.settingsLatestRequest')) ?></dt>
             <dd>
@@ -22,4 +24,45 @@ $latest = $latest_plan_request ?? null;
         </div>
     </dl>
 </section>
-<section class="form-section"><header><h2><?= esc(lang('UI.settingsRequestNewPlan')) ?></h2></header><form method="post" action="<?= base_url('settings/plan-request') ?>" data-settings-form><?= csrf_field() ?><input type="hidden" name="rendered_clinic_id" value="<?= (int) $renderedClinicId ?>"><div class="settings-request-fields"><div class="form-field"><label for="setting-plan_id"><?= esc(lang('UI.settingsPlan')) ?></label><select name="plan_id" id="setting-plan_id" required><option value=""><?= esc(lang('UI.settingsSelectPlan')) ?></option><?php foreach($plans??[] as $plan): ?><option value="<?= (int)$plan['id'] ?>"><?= esc($plan['name']) ?></option><?php endforeach; ?></select></div><div class="form-field"><label for="setting-duration"><?= esc(lang('UI.settingsDuration')) ?></label><select name="duration" id="setting-duration"><?php foreach($durations as $value=>$label): ?><option value="<?= $value ?>"><?= esc(lang($label)) ?></option><?php endforeach; ?></select></div><div class="form-field"><label for="setting-reason"><?= esc(lang('UI.settingsReason')) ?></label><input name="reason" id="setting-reason"></div></div><footer class="settings-save"><button class="button primary" type="submit" <?= $settingsEdit?'':'disabled' ?>><?= esc(lang('UI.settingsSubmitRequest')) ?></button></footer></form></section>
+<?php if ($settingsEdit): ?>
+    <section class="form-section">
+        <header>
+            <h2><?= esc(lang('UI.settingsRequestNewPlan')) ?></h2>
+            <p><?= esc(lang('Studio.planRequestReview')) ?></p>
+        </header>
+        <?php if (!$plans): ?>
+            <p class="settings-help"><?= esc(lang('Studio.noPlansAvailable')) ?></p>
+        <?php else: ?>
+            <form method="post" action="<?= base_url('settings/plan-request') ?>" data-settings-form data-plan-request>
+                <?= csrf_field() ?>
+                <input type="hidden" name="rendered_clinic_id" value="<?= (int) $renderedClinicId ?>">
+                <div class="settings-request-fields">
+                    <div class="form-field">
+                        <label for="setting-plan_id"><?= esc(lang('UI.settingsPlan')) ?></label>
+                        <select name="plan_id" id="setting-plan_id" required>
+                            <option value=""><?= esc(lang('UI.settingsSelectPlan')) ?></option>
+                            <?php foreach ($plans as $plan): ?>
+                                <option value="<?= (int) $plan['id'] ?>"><?= esc($plan['name']) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label for="setting-duration"><?= esc(lang('UI.settingsDuration')) ?></label>
+                        <select name="duration" id="setting-duration">
+                            <?php foreach ($durations as $value => $label): ?>
+                                <option value="<?= $value ?>"><?= esc(lang($label)) ?></option>
+                            <?php endforeach ?>
+                        </select>
+                    </div>
+                    <div class="form-field">
+                        <label for="setting-reason"><?= esc(lang('UI.settingsOptionalReason')) ?></label>
+                        <input name="reason" id="setting-reason" dir="auto">
+                    </div>
+                </div>
+                <footer class="settings-save">
+                    <button class="button primary" type="submit"><?= esc(lang('UI.settingsSubmitRequest')) ?></button>
+                </footer>
+            </form>
+        <?php endif ?>
+    </section>
+<?php endif ?>

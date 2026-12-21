@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\AppointmentEditReview;
+use App\Libraries\RecordRevision;
 use App\Libraries\IonAuth;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
@@ -63,13 +65,14 @@ class AppointmentSchedulingService
     /**
      * Update an appointment for a clinic with serialized locking.
      */
-    public function updateForClinic(int $clinicId, int $id, array $input, int $actorId, string $context = 'session'): array
+    public function updateForClinic(int $clinicId, int $id, array $input, int $actorId, string $context = 'session', ?string $reviewed = null, ?callable $precondition = null): array
     {
         $validId = ClinicSchedulingSettings::positiveInt($id);
         if ($validId === null) {
             return ['success' => false, 'code' => 'INVALID_ID', 'message' => 'Valid appointment ID required.'];
         }
-        return $this->localizeResult($this->processBooking($clinicId, $validId, $input, $actorId, $context));
+        $result = $this->processBooking($clinicId, $validId, $input, $actorId, $context, $reviewed, $precondition);
+        return $this->localizeResult($result, $reviewed !== null);
     }
 
     /** Manual factual history only: no messaging, consent inference or appointment mutation. */
@@ -204,7 +207,7 @@ class AppointmentSchedulingService
     }
 
 
-    private function localizeResult(array $result): array
+    private function localizeResult(array $result, bool $webEdit = false): array
     {
         $code=$result['code']??'';
         if ($result['success']??false) $key=$code==='CREATED'?'created':'updated';
@@ -219,15 +222,18 @@ class AppointmentSchedulingService
         elseif (in_array($code,['PROVIDER_NOT_AVAILABLE','PROVIDER_NOT_WORKING','OUTSIDE_WORKING_HOURS','NON_WORKING_DAY'],true)) $key='unavailable';
         elseif (str_starts_with($code,'INVALID_') || str_ends_with($code,'_REQUIRED') || $code==='CROSS_MIDNIGHT' || $code==='AMBIGUOUS_DST_INTERVAL') $key='invalid';
         else $key='failed';
+        if ($webEdit) {
+            $result['message_key'] = $code === 'RECORD_CHANGED' ? 'AppointmentEdit.reload' : 'DoctorSchedulingOutcome.' . $key;
+        }
         unset($result['room_conflict_possible']);
-        $result['message']=lang('DoctorSchedulingOutcome.'.$key);
+        $result['message']=lang($result['message_key'] ?? 'DoctorSchedulingOutcome.'.$key);
         return $result;
     }
 
     /**
      * Shared booking engine for create and update.
      */
-    protected function processBooking(int $clinicId, ?int $id, array $input, int $actorId, string $context): array
+    protected function processBooking(int $clinicId, ?int $id, array $input, int $actorId, string $context, ?string $reviewed = null, ?callable $precondition = null): array
     {
         // 1. Strict context check
         if ($context !== 'session' && $context !== 'bearer') {
@@ -344,6 +350,20 @@ class AppointmentSchedulingService
                 if (!$existing) {
                     $this->db->transRollback();
                     return ['success' => false, 'code' => 'APPOINTMENT_NOT_FOUND', 'message' => 'Appointment not found.'];
+                }
+
+                // Conditional API edits cover both ordinary updates and schedule amendments.
+                if ($precondition !== null && !$precondition($existing)) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'RECORD_CHANGED'];
+                }
+
+                // Web edits always supply a comparison, including an empty string for missing proof.
+                // Schedule amendments have a separate replay key and prior revision below.
+                if (!$amending && $reviewed !== null
+                    && !RecordRevision::matches($reviewed, AppointmentEditReview::revision($existing))) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'RECORD_CHANGED'];
                 }
 
                 // Patient immutability rule: updates preserve patient always

@@ -29,8 +29,12 @@ async function check(browser, locale, width) {
     const rows = Array.from({length:101}, (_, i) => ({
         id:i+1, name:(locale === 'ar' ? 'مريض تجريبي ' : 'Test patient ') + (i+1), patient_id:'TEST-'+(i+1),
         phone:'+000 000-0000', email:'test@example.invalid', status:'active', examinations:3, created_at:'2026-12-19',
+        removal_revision:(i+1).toString(16).padStart(64,'0'),
     }));
-    const errors = [], requests = [];
+    delete rows[3].removal_revision;
+    rows[4].removal_revision = 'malformed';
+    const errors = [], requests = [], deletions = [];
+    let releaseDelete;
     page.setDefaultTimeout(6000);
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
@@ -48,6 +52,15 @@ async function check(browser, locale, width) {
             if (term === 'denied') return route.fulfill({status:403});
             const filtered = rows.filter(row => row.patient_id.includes(term));
             return route.fulfill({json:{recordsFiltered:filtered.length, data:filtered.slice(start,start+length)}});
+        }
+        if (url.origin === origin && req.method() === 'DELETE' && /^\/patient\/[123]$/.test(url.pathname)) {
+            deletions.push(url.pathname);
+            const id = Number(url.pathname.split('/').pop());
+            if (req.headers()['x-record-revision'] !== rows[id-1].removal_revision) errors.push('Wrong revision for '+id);
+            if (id === 2) return route.fulfill({status:409,json:{error:'Stale',requires_review:true}});
+            if (id === 3) return route.fulfill({status:409,json:{error:'Linked history'}});
+            releaseDelete(route);
+            return;
         }
         errors.push(req.method()+' '+url.pathname);
         return route.abort();
@@ -71,7 +84,7 @@ async function check(browser, locale, width) {
             document.querySelector('#directory-table [data-record]')?.dataset.record === String(first) &&
             document.querySelectorAll('#directory-table [data-record]').length === count &&
             document.querySelectorAll('.directory-mobile-record').length === (narrow ? count : 0) &&
-            document.querySelectorAll('#directory-panel .studio-icon-action svg').length === count * (narrow ? 2 : 3),
+            document.querySelectorAll('#directory-panel [data-studio-icon] svg').length === count * (narrow ? 2 : 3),
         {first,count,narrow});
         assert.equal(await table.isVisible(), !narrow);
         assert.equal(await cards.isVisible(), narrow);
@@ -89,7 +102,24 @@ async function check(browser, locale, width) {
     }
     await page.goto(origin+'/patients');
     await ready(1,100);
-    const trigger = () => page.locator('#directory-table .directory-action:visible, .directory-mobile-record nav button:visible').first();
+    const trigger = (index = 0) => page.locator('#directory-table .directory-action:visible, .directory-mobile-record nav button:visible').nth(index);
+    const nextTrigger = page.locator('#directory-table .directory-action:visible, .directory-mobile-record nav button:visible').nth(1);
+    await nextTrigger.evaluate(next => {
+        const first = [...document.querySelectorAll('#directory-table .directory-action, .directory-mobile-record nav button')]
+            .find(el => el.getClientRects().length);
+        first.focus();
+        first.click();
+        document.querySelector('#directory-actions').close();
+        next.focus();
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await page.keyboard.press('Enter');
+    await page.locator('#directory-actions[open]').waitFor();
+    if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
+        path: process.env.DENTA_FOCUS_EVIDENCE + '/directory-' + locale + '-' + width + '.png'
+    });
+    assert.equal(await page.textContent('#directory-record-title'), rows[1].name, 'The second patient remains the keyboard choice');
+    await page.keyboard.press('Escape');
     await trigger().press('Enter');
     await page.locator('#directory-actions[open]').waitFor();
     assert.equal(await page.textContent('#directory-record-title'), rows[0].name);
@@ -99,6 +129,59 @@ async function check(browser, locale, width) {
     await page.locator('#directory-table .directory-action:focus, .directory-mobile-record nav button:focus').waitFor();
     await resize(390);
     await ready(1,100);
+    // The destructive command must retain the reviewed identity and wait for reconciliation.
+    const review = page.locator('#directory-delete');
+    const reviewRemoval = async (index = 0) => {
+        await trigger(index).press('Enter');
+        await page.locator('#directory-record-actions .destructive').press('Enter');
+        assert.equal(await review.locator('[data-patient-name]').textContent(), rows[index].name);
+        assert.equal(await review.locator('[data-patient-identity]').textContent(), rows[index].patient_id+' · '+rows[index].phone);
+        assert(await review.locator('[data-delete-cancel]:focus').count());
+    };
+    await reviewRemoval();
+    const answer = new Promise(resolve => { releaseDelete = resolve; });
+    const confirm = review.locator('[data-delete-confirm]');
+    await confirm.click();
+    const command = await answer;
+    await page.keyboard.press('Escape');
+    await confirm.evaluate(el => el.click());
+    assert(await review.isVisible());
+    assert(await confirm.isDisabled());
+    assert.equal(await review.getAttribute('aria-busy'), 'true');
+    assert.deepEqual(deletions, ['/patient/1']);
+    await command.abort();
+    await review.locator('[role=alert]:focus').waitFor();
+    assert.equal(await review.locator('[role=alert]').textContent(), await review.getAttribute('data-unknown'));
+    assert(await review.locator('[data-command-review]').isVisible());
+    assert(await confirm.isHidden());
+    await page.keyboard.press('Escape');
+    await reviewRemoval();
+    assert(await confirm.isHidden(), 'Uncertain result is still locked when the same file reopens');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(deletions, ['/patient/1']);
+    assert.notEqual(await review.getAttribute('data-stale'), await review.getAttribute('data-linked'));
+    assert.notEqual(await review.getAttribute('data-stale'), await review.getAttribute('data-unknown'));
+    for (const [index, outcome] of [[1,'stale'], [2,'linked']]) {
+        await reviewRemoval(index);
+        await confirm.click();
+        await review.locator('[role=alert]:focus').waitFor();
+        assert.equal(await review.locator('[role=alert]').textContent(), await review.getAttribute('data-'+outcome));
+        assert(await confirm.isHidden());
+        assert(await review.locator('[data-command-review]').isVisible());
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(el => document.activeElement === el, await trigger(index).elementHandle());
+        await reviewRemoval(index);
+        assert(await confirm.isHidden());
+        await page.keyboard.press('Escape');
+    }
+    for (const index of [3,4]) {
+        await reviewRemoval(index);
+        assert(await confirm.isHidden());
+        assert(await confirm.isDisabled());
+        assert(await review.locator('[data-command-review]').isVisible());
+        await page.keyboard.press('Escape');
+    }
+    assert.deepEqual(deletions, ['/patient/1', '/patient/2', '/patient/3']);
     await page.emulateMedia({media:'print'});
     assert(await cards.isHidden());
     assert.equal(await table.locator('tbody tr:visible').count(), 100);

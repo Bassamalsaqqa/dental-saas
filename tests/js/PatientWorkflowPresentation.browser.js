@@ -29,12 +29,16 @@ async (page) => {
       const id=await charge.getAttribute('id');
       assert(!!id&&await drawer.locator(`label[for="${id}"]`).count()===1,'Charge toggle association missing');
       assert(await p.locator(`[id="${id}"]`).count()===1,'Duplicate charge toggle ID');
-      assert(await charge.evaluate(node=>getComputedStyle(node.closest('label')).fontSize)==='17px','Charge toggle label is too small');
+      assert(await charge.evaluate(node=>parseFloat(getComputedStyle(node.closest('label')).fontSize)>=17),'Charge toggle label is too small');
       // Clicking the label must operate the real checkbox, without submitting a record.
+      const fields=drawer.locator('[data-charge-body]');
       const wasChecked=await charge.isChecked();
+      assert(await fields.isVisible()===wasChecked,'Initial charge fields disagree with toggle');
       await drawer.locator(`label[for="${id}"]`).click();
       assert(await charge.isChecked()!==wasChecked,'Charge label does not toggle its control');
+      assert(await fields.isVisible()!==wasChecked,'Charge fields did not follow the toggle');
       await drawer.locator(`label[for="${id}"]`).click();
+      assert(await fields.isVisible()===wasChecked,'Charge fields were not restored');
       await footer.locator('button[data-app-drawer-close="patientTreatmentDrawer"]').click();
       await drawer.waitFor({state:'hidden'});
       assert(!await drawer.isVisible(),'Clean drawer cancellation failed');

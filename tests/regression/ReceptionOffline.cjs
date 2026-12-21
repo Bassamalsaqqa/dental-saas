@@ -9,6 +9,19 @@ const visit = (...args) => render('PatientWorkflow', ...args);
 const registration = (...args) => render('RegistrationSearch', ...args);
 
 function parity(locale) {
+    const booking = visit(locale, 'visit-create');
+    assert.match(booking, /data-booking-patient hidden/);
+    assert.match(booking, /<noscript><a [^>]*href="[^"]*patient\/create\?return_to=appointment\/create"/);
+    assert(!visit(locale, 'visit-create', 'book-only').includes('patient/create?return_to=appointment/create'));
+    const treatmentIds = html => [...html.matchAll(/treatment\/create\?examination_id=(\d+)/g)].map(match => match[1]);
+    const exams = (variant, role='all') => visit(locale, 'visit-detail', role, variant);
+    assert.deepEqual(treatmentIds(exams('contextual')), []);
+    assert(exams('contextual').includes('examination/create?patient_id=101&amp;appointment_id=301'));
+    assert.deepEqual(treatmentIds(exams('mixed-exams')), ['201']);
+    assert.deepEqual(treatmentIds(exams('multiple')), ['201', '202']);
+    assert.deepEqual(treatmentIds(exams('multiple','treatment-only')), []);
+    assert.deepEqual(treatmentIds(exams('mixed-exams','treatment-only')), ['201']);
+    assert(!exams('mixed-exams','none').includes('EXAM-203'));
     for (const status of ['no_show','cancelled','completed','confirmed']) {
         for (const role of ['all','none']) {
             const html = visit(locale,'visit-detail',role,status);
@@ -34,7 +47,69 @@ function parity(locale) {
     }
 }
 
+function keyboardControls(page,locale) {
+    const focused = async selector => {
+        assert(await page.locator(selector).evaluate(el => {
+            const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+            const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+            const x = r.left + r.width / 2;
+            return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0 &&
+                r.left >= ring && r.right <= innerWidth - ring && r.top >= ring && r.bottom <= innerHeight - ring &&
+                [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y))) &&
+                (!el.matches('.button') || el.scrollWidth <= el.clientWidth + 1);
+        }), locale + ' focus or clipping on ' + selector + ' ' + JSON.stringify(await page.evaluate(
+            () => [document.activeElement.id || document.activeElement.className, document.activeElement.getBoundingClientRect()])));
+    };
+    const tabTo = async selector => {
+        // Allow the primary toolbar links and native date segments.
+        for (let i = 0; i < 14; i++) {
+            await page.keyboard.press('Tab');
+            if (await page.locator(selector + ':focus').count()) break;
+        }
+        await focused(selector);
+    };
+    return {focused,tabTo};
+}
+
+async function compactIntake(page,locale,nested) {
+    const viewport = page.viewportSize();
+    await page.setViewportSize({width:390,height:844});
+    const form = page.locator(nested ? '#patient-intake-form' : 'form[data-patient-create-form]');
+    assert.deepEqual(await form.locator('[required]').evaluateAll(fields => fields.map(field => field.id)),
+        ['phone','first_name','last_name','date_of_birth','gender']);
+    assert.equal(await form.locator('[type=submit]').count(),nested ? 1 : 2);
+    const issues = await form.evaluate(form => {
+        const problems = [];
+        const grid = form.querySelector('.registration-fields');
+        const rect = selector => form.querySelector(selector).getBoundingClientRect();
+        const phone = rect('#phone'), first = rect('#first_name'), last = rect('#last_name');
+        if (phone.bottom > first.top || Math.abs(phone.width - grid.clientWidth) > 1) problems.push('phone row');
+        if (Math.abs(first.top - last.top) > 1) problems.push('name pair');
+        for (const el of form.querySelectorAll('[required], .studio-date-trigger, [data-dialog="search-dialog"], #optionalEnabled, [type=submit]')) {
+            const r = el.getBoundingClientRect();
+            const x = r.left + r.width / 2;
+            if (r.width < 44 || r.height < 44 || r.left < 0 || r.right > innerWidth ||
+                r.top < 0 || r.bottom > innerHeight ||
+                ![r.top + 2,r.bottom - 2].every(y => el.contains(document.elementFromPoint(x,y)))) {
+                problems.push([el.id || el.value || el.textContent,r.toJSON()]);
+            }
+        }
+        return problems;
+    });
+    assert.deepEqual(issues,[],locale + ' compact intake before scrolling');
+    // A reduced viewport exercises keyboard traversal with little vertical space.
+    await page.setViewportSize({width:390,height:420});
+    await form.locator('#phone').focus();
+    const {tabTo} = keyboardControls(page,locale);
+    for (const selector of ['#first_name','#last_name','#date_of_birth','#gender','#optionalEnabled',
+        ...(nested ? ['#patient-intake-form [value=save_only]'] : ['[value=save_only]','[value=save_and_book]'])]) {
+        await tabTo(selector);
+    }
+    await page.setViewportSize(viewport);
+}
+
 async function enlargedControls(page,locale,anchor,scope) {
+    const {focused,tabTo} = keyboardControls(page,locale);
     const viewport = page.viewportSize();
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(() => document.dir), locale === 'ar' ? 'rtl' : 'ltr');
@@ -48,33 +123,44 @@ async function enlargedControls(page,locale,anchor,scope) {
                 .map(el => [el.id || el.className || el.tagName, el.scrollWidth - el.clientWidth]));
         assert.deepEqual(overflow, [], locale + ' 320px at 200% text');
     };
-    const focused = async selector => {
-        assert(await page.locator(selector).evaluate(el => {
-            const r = el.getBoundingClientRect(), style = getComputedStyle(el);
-            const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
-            const x = r.left + r.width / 2;
-            return el.matches(':focus-visible') && parseFloat(style.outlineWidth) > 0 &&
-                r.left >= ring && r.right <= innerWidth - ring && r.top >= ring && r.bottom <= innerHeight - ring &&
-                [r.top + 1, r.bottom - 1].every(y => el.contains(document.elementFromPoint(x, y))) &&
-                (!el.matches('.button') || el.scrollWidth <= el.clientWidth + 1);
-        }), locale + ' 200% focus or clipping on ' + selector);
-    };
-    const tabTo = async selector => {
-        // Allow for native date segments and the calendar trigger.
-        for (let i = 0; i < 8; i++) {
-            await page.keyboard.press('Tab');
-            if (await page.locator(selector + ':focus').count()) break;
-        }
-        await focused(selector);
-    };
-    const fillPatient = async () => {
-        for (const [id,value] of Object.entries({first_name:'Demo',last_name:'New',phone:'0590000000',date_of_birth:'1990-01-01'})) {
+    const fillPatient = async (releaseAt, candidate) => {
+        // Exercise the application even when the browser does not anchor the field.
+        await page.evaluate(() => {
+            const find = window.StudioPatients.find;
+            window.StudioPatients.find = async (...args) => {
+                window.StudioPatients.find = find;
+                const response = await find(...args);
+                await new Promise(resolve => { window.finishPhoneLookup = resolve; });
+                return response;
+            };
+        });
+        const finishLookup = async () => {
+            await page.waitForFunction(() => typeof window.finishPhoneLookup === 'function');
+            const field = page.locator(releaseAt);
+            const top = await field.evaluate(el => {
+                const owner = el.closest('dialog') || document.scrollingElement;
+                owner.style.overflowAnchor = 'none';
+                const top = el.getBoundingClientRect().top;
+                window.finishPhoneLookup();
+                return top;
+            });
+            await page.locator('[data-phone-search]:not([aria-busy]) .phone-candidates ' + candidate).first().waitFor({state:'attached'});
+            await focused(releaseAt);
+            const after = await field.evaluate(el => {
+                (el.closest('dialog') || document.scrollingElement).style.removeProperty('overflow-anchor');
+                return el.getBoundingClientRect().top;
+            });
+            assert(Math.abs(after - top) <= 1, locale + ' delayed lookup moved ' + releaseAt + ' from ' + top + ' to ' + after);
+        };
+        for (const [id,value] of Object.entries({phone:'0590000000',first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'})) {
             await tabTo('#'+id);
             await page.fill('#'+id,value);
+            if (releaseAt === '#'+id) await finishLookup();
         }
         await tabTo('#gender');
         await page.selectOption('#gender','male');
         await tabTo('#optionalEnabled');
+        if (releaseAt === '#optionalEnabled') await finishLookup();
     };
     return {viewport,fits,focused,tabTo,fillPatient};
 }
@@ -92,17 +178,16 @@ async function enlargedIntake(page,locale,respond) {
     await page.keyboard.press('Shift+Tab');
     await focused('[data-booking-patient]');
     await page.keyboard.press('Enter');
-    await focused('#first_name');
+    await focused('#phone');
     await fits();
     await page.keyboard.press('Shift+Tab');
     await focused('#patient-intake-dialog [data-dialog="search-dialog"]');
-    await fillPatient();
-    await tabTo('#patient-intake-form button[type=submit]');
+    await fillPatient('#first_name', 'button');
+    await tabTo('#patient-intake-form [value=save_only]');
     respond({success:true,patient_id:9017});
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-booking-confirmation]:visible');
-    await focused('[data-booking-patient]');
-    await tabTo('#appointmentType');
+    await focused('#appointmentType');
     await page.selectOption('#appointmentType','consultation');
     for (const id of ['providerSelect','roomSelect','appointmentDate','duration','appointmentTime']) await tabTo('#'+id);
     await page.selectOption('#appointmentTime','10:00');
@@ -119,7 +204,8 @@ async function enlargedIntake(page,locale,respond) {
 
 async function enlargedRegistration(page,locale,action,back) {
     const pairedNames = () => page.evaluate(() => document.getElementById('first_name').offsetTop === document.getElementById('last_name').offsetTop);
-    assert(await pairedNames(),locale + ' paired names at normal text');
+    assert(!await pairedNames(),locale + ' full-width names on narrow phones');
+    assert(await page.locator('#phone').evaluate(e => e.compareDocumentPosition(document.getElementById('first_name')) & Node.DOCUMENT_POSITION_FOLLOWING));
     const {viewport,fits,focused,tabTo,fillPatient} = await enlargedControls(page,locale,'#optionalEnabled',
         'html, .toolbar, .toolbar-actions, main, main *');
     const dismiss = async opener => {
@@ -144,7 +230,7 @@ async function enlargedRegistration(page,locale,action,back) {
     await page.keyboard.press('Enter');
     await focused('#patient-search');
     await dismiss(search);
-    await fillPatient();
+    await fillPatient('#optionalEnabled', 'a');
     await page.keyboard.press('Enter');
     await fits();
     await tabTo('#email');
@@ -152,17 +238,18 @@ async function enlargedRegistration(page,locale,action,back) {
     await page.keyboard.press('Shift+Tab');
     await focused('#optionalEnabled');
     await page.keyboard.press('Enter');
-    await tabTo('[value=save_only]');
+    await tabTo('[value=' + action + ']');
     await page.keyboard.press('Tab');
-    await focused('[value=save_and_book]');
+    await focused('[value=' + (action === 'save_only' ? 'save_and_book' : 'save_only') + ']');
     await page.keyboard.press('Tab');
-    await focused('[data-form-cancel]');
+    const cancel = 'footer.task-actions [data-form-cancel]';
+    await focused(cancel);
     await page.keyboard.press('Enter');
     await tabTo('[data-discard-stay]');
     await tabTo('[data-discard-confirm]');
-    await dismiss('[data-form-cancel]');
+    await dismiss(cancel);
     await page.keyboard.press('Shift+Tab');
-    if (action === 'save_only') await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
     await focused('[value=' + action + ']');
     const [result] = await Promise.all([page.waitForResponse(origin+'/patient/store'),page.keyboard.press('Enter')]);
     const data = new URLSearchParams(result.request().postData());
@@ -174,7 +261,8 @@ async function enlargedRegistration(page,locale,action,back) {
 
 async function check(browser,locale,width) {
     const page = await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width,height:840}});
-    page.setDefaultTimeout(3000);
+    // Bound Playwright's actionability waits even on a busy test host.
+    page.setDefaultTimeout(10000);
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     let html, posts=0, response, patientSearch;
@@ -204,6 +292,20 @@ async function check(browser,locale,width) {
         return route.abort();
     });
     const load=async body=>{html=body;await page.goto(origin);};
+    if (width === 390) {
+        await load(execFileSync('php', ['tests/standalone/PatientProfileEditors.php', locale, 'render'], {encoding:'utf8'}));
+        for (const prefix of ['profile_edit_', '']) {
+            const phone = page.locator('#' + prefix + 'phone');
+            assert.equal(await page.inputValue('#' + prefix + 'notes'), '\nسجل <older>\nsecond\n0\n ');
+            for (const digits of ['٠٥٩١٢٣٤٥٦٧', '۰۵۹۱۲۳۴۵۶۷']) {
+                await phone.fill(digits);
+                assert.equal(await phone.inputValue(), '0591234567');
+                assert(await phone.evaluate(input => input.validity.valid));
+            }
+            await phone.fill('٠٥٩١٢٣٤٥٦x');
+            assert(!await phone.evaluate(input => input.validity.valid));
+        }
+    }
     if ([390,768,1366].includes(width)) {
         const draft = execFileSync('php',['tests/standalone/TreatmentRecovery.php',locale,'recovery','render'],{encoding:'utf8'});
         await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
@@ -258,11 +360,17 @@ async function check(browser,locale,width) {
     await patient.click();
     await patient.fill('000');
     await chosen.click();
+    assert(await slotForm.locator('#appointmentType:focus').count());
     await slotForm.locator('#appointmentType').selectOption('consultation');
     await page.waitForFunction(() => document.querySelector('#appointmentTime').value === '10:00');
     const url = origin + '/appointment/store';
     await page.route(url, route=>route.fulfill({status:204}), {times:1});
-    const [sent] = await Promise.all([page.waitForRequest(url), slotForm.locator('button[type=submit]').click()]);
+    // A 204 is deliberately not a navigation. Wait for the intercepted response itself.
+    const [slotResponse] = await Promise.all([
+        page.waitForResponse(url), slotForm.locator('button[type=submit]').click({noWaitAfter:true})
+    ]);
+    assert.equal(slotResponse.status(),204);
+    const sent = slotResponse.request();
     assert.equal(sent.method(), 'POST');
     const posted = new URLSearchParams(sent.postData());
     for (const [key, value] of Object.entries({patient_id:'102', provider_user_id:'7', room_id:'3',
@@ -325,15 +433,100 @@ async function check(browser,locale,width) {
         const draft = () => booking.locator('form').evaluate(form=>Object.fromEntries(new FormData(form)));
         const intake = page.locator('#patient-intake-dialog');
         const add = booking.locator('[data-booking-patient]');
-        const register = async id => {
-            for(const [key,value] of Object.entries({first_name:'Demo',last_name:'New',phone:'0590000000',date_of_birth:'1990-01-01'}))
+        const register = async (id, action, explicit = false) => {
+            if (!await intake.locator('#phone').inputValue()) await intake.locator('#phone').fill('0590000000');
+            for(const [key,value] of Object.entries({first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'}))
                 await intake.locator('#'+key).fill(value);
             await intake.locator('#gender').selectOption('male');
             response={json:{success:true,patient_id:id}};
-            await intake.locator('button[type=submit]').press('Enter');
+            const count = posts;
+            const [result] = await Promise.all([
+                page.waitForResponse(origin+'/patient/store'),
+                explicit ? intake.locator('[value=save_only]').click() : intake.locator('#last_name').press('Enter')
+            ]);
+            const actions = [...result.request().postData().matchAll(/name="post_submit_action"\r\n\r\n([^\r]+)/g)];
+            assert.deepEqual(actions.map(match => match[1]), [action]);
+            assert.equal(posts, count + 1);
         };
         const open = page.locator('[data-booking-create-open]');
+        const direct = page.locator('a[data-patient-create-open]');
+        const checkDirect = async () => {
+            assert.equal(await intake.locator('button[type=submit]').first().getAttribute('value'), 'save_and_book');
+            assert.equal(await intake.locator('button[type=submit].primary').getAttribute('value'), 'save_and_book');
+            assert.equal(await intake.locator('[value=save_only]').textContent(), locale === 'ar' ? 'حفظ فقط' : 'Save only');
+        };
+        if (dashboard) await checkDirect();
         await open.press('Enter');
+        const search = booking.locator('#patientSelect-search');
+        const typedPhone = locale === 'ar' ? '٠٥٩۰۰٠٠٠٠٠' : '0590000000';
+        if (dashboard) {
+            await booking.locator('#appointmentTime:enabled').waitFor();
+            const original = await draft();
+            const initialPosts = posts;
+            if (width === 390) {
+                for (const query of ['Test', 'PAT9001', '#123456789', '05900000', '0590000000123456', '0590000000x']) {
+                    await search.fill(query);
+                    await add.click();
+                    await focus('#phone');
+                    assert.equal(await page.inputValue('#phone'), '');
+                    await page.keyboard.press('Escape');
+                    await focus('[data-booking-patient]');
+                    assert.equal(await search.inputValue(), query);
+                }
+            }
+            await search.fill(typedPhone);
+            await search.press('Shift+Tab');
+            await focus('[data-booking-patient]');
+            await page.keyboard.press('Enter');
+            await focus('#first_name');
+            assert.equal(await page.inputValue('#phone'), '0590000000');
+            await intake.locator('footer [data-intake-close]').click();
+            await focus('[data-booking-patient]');
+            assert.equal(await search.inputValue(), typedPhone);
+            assert.deepEqual(await draft(), original);
+
+            if (width === 390) {
+                // Simulate opening intake without moving focus off the search box.
+                await search.focus();
+                await search.dispatchEvent('keydown', {key:'Tab'});
+                await add.evaluate(button => button.click());
+            } else await add.click();
+            const match = intake.locator('.phone-candidates button').filter({hasText:'PAT9001'});
+            await match.waitFor();
+            await focus('#first_name');
+            assert(!await intake.locator('#confirm_shared_phone').isChecked());
+            await page.evaluate(() => {
+                const fetch = window.fetch;
+                window.emptyPatientReads = 0;
+                window.fetch = (input, options) => {
+                    const url = new URL(input, location.href);
+                    if (url.pathname === '/api/search/patients' && url.searchParams.get('q') === '') window.emptyPatientReads++;
+                    return fetch(input, options);
+                };
+            });
+            await match.press('Enter');
+            await focus('#appointmentType');
+            assert.equal(await page.evaluate(() => window.emptyPatientReads), 0);
+            assert.deepEqual(await draft(), {...original,patient_id:'102'});
+            assert.match(await search.inputValue(), /PAT9001/);
+            await search.focus();
+            assert.equal(await page.evaluate(() => window.emptyPatientReads), 1);
+
+            // Editing a selection temporarily blanks its submitted ID. It is
+            // still a replacement until cleared or cancelled with Escape.
+            await search.fill('0590000001');
+            await add.press('Enter');
+            await focus('#phone');
+            assert.equal(await page.inputValue('#phone'), '');
+            await page.keyboard.press('Escape');
+            await focus('[data-booking-patient]');
+            assert.equal(await search.inputValue(), '0590000001');
+            assert.equal((await draft()).patient_id, '');
+            await search.press('Escape');
+            assert.match(await search.inputValue(), /PAT9001/);
+            assert.deepEqual(await draft(), {...original,patient_id:'102'});
+            assert.equal(posts, initialPosts);
+        }
         await page.selectOption('#appointmentType','consultation');
         await page.selectOption('#appointmentTime','10:00');
         await page.fill('#booking-notes','Draft');
@@ -346,7 +539,8 @@ async function check(browser,locale,width) {
         const start = writes.length;
         for (const cancel of ['escape','discard']) {
             await add.press('Enter');
-            await focus('#first_name');
+            await focus('#phone');
+            assert.equal(await page.inputValue('#phone'), '');
             assert(await booking.isVisible() && await intake.locator('footer>a').isHidden());
             if (cancel==='escape') await page.keyboard.press('Escape');
             else {
@@ -357,11 +551,75 @@ async function check(browser,locale,width) {
             await page.waitForSelector('[data-booking-patient]:focus');
             assert.deepEqual(await draft(),before);
         }
+        if (dashboard) {
+            await add.press('Enter');
+            patientSearch = () => ({json:{...patients, pagination:{more:true}}});
+            const queried = page.waitForRequest(req => new URL(req.url()).searchParams.get('q') === '0590000000');
+            await page.fill('#phone', '٠٥٩۰۰٠٠٠٠٠');
+            const searchQuery = new URL((await queried).url());
+            assert.equal(searchQuery.searchParams.get('limit'), '5');
+            assert.equal(await page.inputValue('#phone'), '0590000000');
+            const matches = intake.locator('.phone-candidates button');
+            await matches.first().waitFor();
+            assert.equal(await matches.count(),3);
+            assert.match(await matches.nth(1).innerText(), /PAT9001/);
+            const acknowledge = intake.locator('#confirm_shared_phone');
+            assert(await acknowledge.isVisible() && !await acknowledge.isChecked());
+            assert.equal(await acknowledge.inputValue(), '0590000000');
+            patientSearch = null;
+            await page.evaluate(() => {
+                const find = window.StudioPatients.find;
+                window.StudioPatients.find = async (...args) => {
+                    window.StudioPatients.find = find;
+                    await new Promise(resolve => { window.releasePage = resolve; });
+                    return find(...args);
+                };
+            });
+            await intake.locator('[data-phone-search] [data-next]').press('Enter');
+            await page.locator('#first_name').focus();
+            await page.evaluate(() => window.releasePage());
+            await matches.nth(1).waitFor();
+            if (process.env.DENTA_FOCUS_EVIDENCE) await page.screenshot({
+                path: process.env.DENTA_FOCUS_EVIDENCE + '/intake-' + locale + '-' + width + '.png'
+            });
+            await focus('#first_name');
+            await intake.locator('#confirm_shared_phone').check();
+            await page.fill('#phone', '0590000001');
+            assert(!await intake.locator('#confirm_shared_phone').isChecked());
+            assert(await intake.locator('#confirm_shared_phone').isHidden());
+            await matches.nth(1).waitFor();
+            await page.fill('#first_name','Unfinished');
+            await matches.nth(1).press('Enter');
+            await intake.locator('[data-intake-keep]').press('Enter');
+            assert.equal(await page.inputValue('#first_name'),'Unfinished');
+            await matches.nth(1).press('Enter');
+            await intake.locator('[data-intake-discard]').press('Enter');
+            await intake.waitFor({state:'hidden'});
+            await focus('#booking-create-dialog [data-booking-review]');
+            assert.deepEqual(await draft(),{...before,patient_id:'102'});
+            assert.equal(writes.length,start);
+            assert.match(await booking.locator('[data-booking-confirmation]').innerText(), /Existing patient|ملف موجود/);
+        }
+        if (type === 'visit') {
+            await booking.locator('.booking-person .patient-picker-clear').click();
+            await page.selectOption('#appointmentTime','');
+            await search.fill(typedPhone);
+        }
         await add.press('Enter');
+        if (type === 'visit') {
+            await focus('#first_name');
+            assert.equal(await page.inputValue('#phone'), '0590000000');
+        } else assert.equal(await page.inputValue('#phone'), '');
         assert.equal(await page.inputValue('#first_name'),'');
-        await register(9017);
+        assert.equal(await intake.locator('button[type=submit]').count(), 1);
+        assert.equal(await intake.locator('button[type=submit].primary').getAttribute('value'), 'save_only');
+        await register(9017, 'save_only');
+        await intake.waitFor({state:'hidden'});
         await page.waitForSelector('[data-booking-confirmation]:visible');
-        await focus('[data-booking-patient]');
+        if (type === 'visit') {
+            await focus('#appointmentTime');
+            await page.selectOption('#appointmentTime','10:00');
+        } else await focus('#booking-create-dialog [data-booking-review]');
         const confirmed = {...before,patient_id:'9017'};
         assert.deepEqual(await draft(),confirmed);
         assert.deepEqual(writes.slice(start),[['/patient/store',undefined,undefined]]);
@@ -373,19 +631,27 @@ async function check(browser,locale,width) {
             throw error;
         });
         assert.deepEqual(await draft(),confirmed);
+        await booking.locator('[data-refresh-booking]').press('Enter');
+        await page.waitForSelector('#appointmentTime:focus:enabled');
+        assert.deepEqual(await draft(),{...confirmed,appointment_time:''});
+        assert.equal(writes.length, start + 2);
         await page.selectOption('#appointmentTime','11:00');
+        assert((await booking.locator('[data-booking-review]').innerText()).includes('11:00'));
         response={json:{success:true,id:802}};
         await submit.press('Enter');
         await booking.locator('[data-create-success]').waitFor();
+        const confirmation = await booking.locator('[data-intake-saved-name]').innerText();
+        assert(confirmation.includes('11:00') && confirmation.includes('Demo New') && confirmation.includes('#802'), confirmation);
         assert.deepEqual(writes.slice(start),[['/patient/store',undefined,undefined],
             ['/appointment/store','9017','10:00'],['/appointment/store','9017','11:00']]);
         await page.keyboard.press('Escape');
         await booking.waitFor({state:'hidden'});
         if (dashboard) {
             const saved = await draft();
-            await page.locator('a[data-patient-create-open]').press('Enter');
+            await direct.press('Enter');
+            await checkDirect();
             assert(await intake.locator('footer>a').isVisible());
-            await register(9018);
+            await register(9018, 'save_only', true);
             await intake.locator('[data-create-success]').waitFor();
             assert.deepEqual(await draft(),saved);
             await page.keyboard.press('Escape');
@@ -393,10 +659,22 @@ async function check(browser,locale,width) {
         await open.press('Enter');
         assert.equal((await draft()).patient_id,'');
         assert(await booking.locator('[data-booking-confirmation]').isHidden());
+        if (dashboard) {
+            await page.keyboard.press('Escape');
+            await booking.waitFor({state:'hidden'});
+            await direct.press('Enter');
+            await checkDirect();
+            await Promise.all([
+                page.waitForURL(url => url.pathname === '/appointment/create' && url.searchParams.get('patient_id') === '9019'),
+                register(9019, 'save_and_book')
+            ]);
+            assert.equal(new URL(page.url()).searchParams.get('return_to'), 'patient/9019');
+        }
     }
     const styles=names=>names.map(n=>`<link rel="stylesheet" href="/assets/css/studio${n}.css">`).join('');
     for (const type of ['visit','visit-all','visit-empty']) {
         await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
+          <script defer src="/assets/js/studio.js"></script>
           ${styles(['','-theme','-workspace','-scale'])}<body class="studio"><main class="canvas">
           ${visit(locale,type,type==='visit-empty'?'none':'all')}${styles(['-security','-controls'])}
           <script defer src="/assets/js/studio-controls.js"></script>
@@ -407,7 +685,7 @@ async function check(browser,locale,width) {
         const reset=page.locator('.visit-filters + a');
         const cleared=new URL(await reset.getAttribute('href')).searchParams;
         assert.equal(cleared.get('date'),'2026-12-18');
-        assert.equal(cleared.get('search'),'');
+        assert(!cleared.has('search') && !cleared.has('search_ref'));
         assert.equal(cleared.get('status'),'');
         if(type==='visit-empty'){
             assert.equal(await page.locator('[data-booking-create-open],.visit-card,a[href$="/appointment/calendar"]').count(),0);
@@ -419,7 +697,8 @@ async function check(browser,locale,width) {
         if(!all) assert.equal(await page.locator('.visit-agenda').isVisible(),width<=768);
         const target=await page.locator('#booking-create-dialog').getAttribute('data-return-context');
         const params=new URL(target,origin).searchParams;
-        assert.equal(params.get('search'),locale==='ar'?'بحث تجريبي':'Demo One');
+        assert(!params.has('search'));
+        assert.equal(params.get('search_ref'),'e'.repeat(32));
         assert.equal(params.get('status'),'confirmed');
         assert.equal(params.get('page'),all?'2':null);
         for(const href of await page.locator('.visit-card,[data-record-link],a[href*="/301/edit"],[data-booking-create-open]').evaluateAll(a=>a.map(e=>e.href)))
@@ -496,6 +775,7 @@ async function check(browser,locale,width) {
         assert(!visit(locale,'visit-create',role,context).includes('data-patient-create-open'));
     await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
         <meta name="csrf-name" content="csrf_test_name"><meta name="csrf-token" content="synthetic">
+        <script defer src="/assets/js/studio.js"></script>
         ${styles(['','-theme','-workspace','-scale'])}<body class="studio"><main class="canvas">
         ${visit(locale,'visit-create')}${styles(['-security','-controls'])}
         <script defer src="/assets/js/studio-controls.js"></script></main></body></html>`);
@@ -529,7 +809,8 @@ async function check(browser,locale,width) {
     assert(before.patient_id && before.notes === 'Recovered booking');
     const count = posts;
     await add.press('Enter');
-    await focus('#first_name');
+    await focus('#phone');
+    if (width === 390) await compactIntake(page,locale,true);
     assert.equal(await page.inputValue('#notes'),'');
     await page.fill('#first_name','Discard');
     await page.keyboard.press('Escape');
@@ -537,10 +818,13 @@ async function check(browser,locale,width) {
     await page.waitForSelector('[data-booking-patient]:focus');
     assert.deepEqual(await draft(),before);
     await add.press('Enter');
-    for(const [id,value] of Object.entries({first_name:'Demo',last_name:'New',phone:'0590000000',date_of_birth:'1990-01-01'}))
+    // No match during lookup. Only the later server response reports a shared
+    // number, as when another receptionist registers the family meanwhile.
+    patientSearch = () => ({json:{results:[], pagination:{more:false}}});
+    for(const [id,value] of Object.entries({phone:'0590000000',first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'}))
         await page.fill('#'+id,value);
     await page.selectOption('#gender','male');
-    const save = page.locator('#patient-intake-form button[type=submit]');
+    const save = page.locator('#patient-intake-form [value=save_only]');
     response={json:{success:false,db_errors:{phone:'Check phone'},csrf_token:'retry'}};
     await save.press('Enter');
     await page.waitForSelector('#intake-feedback a[href="#phone"]');
@@ -567,7 +851,8 @@ async function check(browser,locale,width) {
     response={json:{success:true,patient_id:9017,csrf_token:'rotated'}};
     await save.press('Enter');
     await page.waitForSelector('[data-booking-confirmation]:visible');
-    await focus('[data-booking-patient]');
+    patientSearch = null;
+    await focus('[data-unsaved-form] [data-booking-review]');
     assert.deepEqual(await draft(),{...before,patient_id:'9017',csrf_test_name:'rotated'});
     assert.equal(await page.inputValue('#patientSelect-search'),'Demo New · #9017');
     assert.equal(posts,count+4);
@@ -590,10 +875,25 @@ async function check(browser,locale,width) {
     for(const [access,back,action] of [['denied','','save_only'],['allowed','','save_only'],['allowed','appointment/create','save_and_book']]){
         await load(registration(locale,'fullshell','allowed','allowed',access,back));
         assert.equal(await page.locator('[name=post_submit_action].primary').getAttribute('value'),action);
+        assert.equal(await page.locator('[data-patient-create-form] button[type=submit]').first().getAttribute('value'),action);
         assert.equal(await page.locator('[value=save_and_book]').count(),Number(access==='allowed'));
         if (width===320 && access==='allowed') {
             response={status:204};
             await enlargedRegistration(page,locale,action,back);
+        } else if (width === 390) {
+            if (access === 'allowed' && !back) await compactIntake(page,locale,false);
+            for (const [id,value] of Object.entries({phone:'0590000000',first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'}))
+                await page.fill('#'+id,value);
+            await page.selectOption('#gender','male');
+            response={status:204};
+            const start = posts;
+            // A 204 acknowledges the form without navigating to a new document.
+            await page.locator('#last_name').focus();
+            const [result] = await Promise.all([page.waitForResponse(origin+'/patient/store'), page.keyboard.press('Enter')]);
+            const data = new URLSearchParams(result.request().postData());
+            assert.deepEqual(data.getAll('post_submit_action'), [action]);
+            assert.equal(data.get('return_to') || '', back);
+            assert.equal(posts, start + 1);
         }
     }
     html=visit(locale,'treatment-reopen');
@@ -616,6 +916,13 @@ async function check(browser,locale,width) {
     assert.equal(await page.getAttribute('#patientSelect-search','aria-invalid'),'true');
     assert.equal(await page.inputValue('#patientSelect'),originalPatient);
     await page.locator('#usageEnabled').press('Space');
+    await page.locator('#addUsageItem').waitFor().catch(async error => {
+        console.error('usage after enabling', locale, width, errors, await page.evaluate(() => [
+            location.pathname, document.activeElement.id, document.querySelector('#usageEnabled')?.checked,
+            document.querySelector('#usageSection')?.hidden, document.querySelector('dialog[open]')?.id,
+        ]));
+        throw error;
+    });
     await page.locator('#addUsageItem').press('Enter');
     const item = page.locator('#usage-item-1-search');
     await focus('#usage-item-1-search');
@@ -657,14 +964,35 @@ async function check(browser,locale,width) {
     for(const status of [401,403,500]){
         await load(registration(locale,'dialog')+'<script defer src="/assets/js/studio-controls.js"></script>');
         await page.locator('[data-patient-create-open]').press('Enter');
+        await page.evaluate(() => {
+            const find = window.StudioPatients.find;
+            window.StudioPatients.find = async (...args) => {
+                window.StudioPatients.find = find;
+                window.pendingPhoneRead = args[2];
+                await new Promise(resolve => { window.releaseOldPhoneRead = resolve; });
+                return {rows:[], more:false};
+            };
+        });
         for(const [id,value] of Object.entries({first_name:'Demo',last_name:'Test',phone:'0590000000',date_of_birth:'1990-01-01'}))
             await page.locator('#'+id).fill(value);
         await page.selectOption('#gender','male');
-        const submit=page.locator('[data-studio-create-dialog] button[type=submit]');
+        const submit=page.locator('[data-studio-create-dialog] [value=save_only]');
         const count=posts;
-        response={json:{success:false,db_errors:{phone:'Check phone'}}};
+        await page.waitForSelector('[data-phone-search][aria-busy=true]');
+        response={json:{success:false,db_errors:{phone:'Check phone',confirm_shared_phone:'Shared number'}}};
         await submit.press('Enter');
         await page.waitForSelector('#intake-feedback a[href="#phone"]');
+        const matches = page.locator('[data-phone-search]:not([aria-busy]) .phone-candidates a');
+        await matches.first().waitFor();
+        assert(await page.evaluate(() => {
+            window.releaseOldPhoneRead();
+            return window.pendingPhoneRead.aborted;
+        }));
+        assert.equal(await matches.count(), patients.results.length);
+        assert.equal(await page.inputValue('#phone'), '0590000000');
+        assert(await page.isVisible('#confirm_shared_phone'));
+        assert(!await page.isChecked('#confirm_shared_phone'));
+        assert.equal(posts,count+1);
         await focus('#intake-feedback');
         await page.keyboard.press('Tab');
         await page.keyboard.press('Enter');

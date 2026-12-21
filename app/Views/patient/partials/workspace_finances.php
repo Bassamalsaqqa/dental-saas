@@ -24,7 +24,13 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         <?php endif; ?>
     </div>
 
-    <dl class="patient-statement <?= $outstandingBalance>0.009?'patient-statement--due':'' ?>"><?php foreach([[lang('UI.patientOutstandingBalance'),$outstandingBalance>0.009?formatCurrency($outstandingBalance):lang('UI.patientNoBalanceDue')],[lang('UI.patientTotalBilled'),formatCurrency($totalCharges)],[lang('UI.patientTotalPaid'),formatCurrency($totalCollected)],[lang('Finance.refunds'),formatCurrency($totalRefunded)]] as [$label,$value]): ?><div><dt><?= esc($label) ?></dt><dd><?= esc($value) ?></dd></div><?php endforeach; ?></dl>
+    <?php if (!empty($finances) && !empty($patient_account['amounts'])): ?>
+        <dl class="patient-statement <?= $openInvoicesCount > 0 ? 'patient-statement--due' : '' ?>">
+            <?php foreach ($patient_account['amounts'] as $label => $value): ?>
+                <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+            <?php endforeach ?>
+        </dl>
+    <?php endif ?>
 <?php
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 $largeLedger = count($financialLedgerRows) > 100;
@@ -50,7 +56,7 @@ if ($largeLedger) {
         }
         $cells = [$date, $row['record_label'] . ' ' . $row['record_note'], $row['reference'],
             implode(' ', $sources), $row['amount'], $row['method_label'], $row['status_label']];
-        if ($term !== '' && mb_stripos(implode(' ', $cells) . ' ' . formatCurrency(abs($row['amount']))
+        if ($term !== '' && mb_stripos(implode(' ', $cells) . ' ' . \App\Services\ProviderCurrencySummary::native(abs($row['amount']), $row['booked_unit'] ?? null)
             . ' ' . ($date ? formatDate($row['document_date']) : ''), $term) === false) {
             continue;
         }
@@ -79,7 +85,7 @@ if ($largeLedger) {
 <?php if (!empty($financialLedgerRows)): ?>
         <div >
             <div >
-                <table class="patient-record-table studio-grid" data-record-type="finances" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
+                <table class="patient-record-table studio-grid" data-record-type="finances" data-grid-widths="11,16,13,13,12,9,10,16" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
                     <thead >
                         <tr>
                             <th ><?= esc(lang('UI.patientDate')) ?></th>
@@ -148,7 +154,7 @@ if ($largeLedger) {
                                     <?php endif; ?>
                                 </td>
                                 <td >
-                                    <?= ($rowAmount < 0 ? '- ' : '') . formatCurrency(abs($rowAmount)) ?>
+                                    <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rowAmount, $ledgerRow['booked_unit'] ?? null)) ?></bdi>
                                 </td>
                                 <td><?= esc($ledgerRow['method_label']) ?></td>
                                 <td >
@@ -176,21 +182,15 @@ if ($largeLedger) {
         <p ><?= esc(lang($largeLedger ? 'Studio.emptyList' : 'UI.patientNoFinancialRecords')) ?></p>
     </div>
     <?php endif; ?>
-    <section class="patient-finance-trace">
-        <h3 class="section-heading">
-            <span ><?= esc(lang('UI.moneyTrailTitle')) ?></span>
-            <span >
-                <?= esc(lang('UI.moneyTrailLinkedRecords')) ?>
-
-            </span>
-        </h3>
-        <div >
+    <?php if (!empty($money_trail['has_records'])): ?>
+        <section class="patient-finance-trace">
             <?= view('components/money_trail_panel', [
-                'money_trail' => $money_trail ?? [],
+                'money_trail' => $money_trail,
+                'invoice_positions' => $patient_account['invoices'] ?? [],
                 'is_rtl' => $isRtl,
                 'return_to' => $patientContextReturnTo,
             ]) ?>
-        </div>
-    </section>
+        </section>
+    <?php endif ?>
 </div></section>
                         </div>

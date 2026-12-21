@@ -8,6 +8,7 @@
 </header>
 <form action="<?= base_url('controlplane/impersonation/exit') ?>" method="post" class="access-form">
     <?= csrf_field() ?>
+    <input type="hidden" name="impersonation_visit" value="<?= esc(\App\Libraries\ImpersonationVisit::forForm(), 'attr') ?>">
     <button type="submit" class="access-button"><?= esc(lang('Studio.returnControlPlane')) ?></button>
 </form>
 <?= $this->endSection() ?>

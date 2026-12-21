@@ -11,6 +11,34 @@
         caption { font-weight: bold; }
         th, td { border-block-end: 1px solid #aaa; }
         tr { break-inside: avoid; }
+        @media screen {
+            body { margin-inline: min(4vw, 1.5rem); overflow-wrap: anywhere; }
+            main { container-type: inline-size; }
+            /* Measure the space in text units so enlarged previews reflow too. */
+            @container (max-width: 52rem) {
+                table, caption, tbody, tbody th, tbody td { display: block; }
+                thead {
+                    position: absolute;
+                    inline-size: 1px;
+                    block-size: 1px;
+                    overflow: hidden;
+                    clip-path: inset(50%);
+                }
+                tbody tr {
+                    display: grid;
+                    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+                    margin-block-end: 1rem;
+                    border-block-start: 2px solid;
+                }
+                tbody th { grid-column: 1 / -1; }
+                [data-field-label]::before {
+                    display: block;
+                    content: attr(data-field-label);
+                    content: attr(data-field-label) / "";
+                    font-weight: 600;
+                }
+            }
+        }
         @media print { body { margin: 0; } }
     </style>
 </head>

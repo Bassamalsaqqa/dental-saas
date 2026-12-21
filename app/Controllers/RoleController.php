@@ -2,9 +2,14 @@
 
 namespace App\Controllers;
 
+use App\Config\Permissions;
+use App\Libraries\DirectoryReturn;
+use App\Libraries\FormRetry;
+use App\Libraries\PlatformFormResult;
+use App\Libraries\RecordChanged;
+use App\Libraries\RecordRevision;
 use App\Models\RoleModel;
 use App\Models\PermissionModel;
-use App\Models\UserRoleModel;
 use App\Services\PermissionService;
 use App\Libraries\IonAuth;
 
@@ -12,7 +17,6 @@ class RoleController extends BaseController
 {
     protected $roleModel;
     protected $permissionModel;
-    protected $userRoleModel;
     protected $permissionService;
     protected $ionAuth;
 
@@ -20,13 +24,12 @@ class RoleController extends BaseController
     {
         $this->roleModel = new RoleModel();
         $this->permissionModel = new PermissionModel();
-        $this->userRoleModel = new UserRoleModel();
         $this->permissionService = new PermissionService();
-        $this->ionAuth = new IonAuth(); 
+        $this->ionAuth = new IonAuth();
     }
 
     /**
-     * Check if user can manage roles (with RBAC fallback to IonAuth)
+     * Confirm the current workspace independently of each route's action filter.
      */
     private function canManageRoles()
     {
@@ -35,12 +38,12 @@ class RoleController extends BaseController
             if (!$this->isLoggedIn()) {
                 return false;
             }
-            
+
             $user = $this->getCurrentUser();
             if (!$user) {
                 return false;
             }
-            
+
             if (session()->get('global_mode') === true) {
                 return !session()->get('active_clinic_id') && $this->permissionService->isSuperAdmin($user->id);
             }
@@ -61,7 +64,7 @@ class RoleController extends BaseController
     {
         $session = session();
         $isSuperAdmin = false;
-        
+
         try {
             $user = $this->getCurrentUser();
             if ($user) {
@@ -72,23 +75,46 @@ class RoleController extends BaseController
             $isSuperAdmin = false;
         }
 
-        // Must be Super Admin AND in global_mode (or just Super Admin for strict enforcement)
         if (!$isSuperAdmin || $session->get('global_mode') !== true) {
             if ($this->request->isAJAX()) {
                 return $this->response->setStatusCode(403)->setJSON([
-                    'success' => false, 
-                    'message' => 'This action is restricted to system administrators in control plane mode.'
+                    'success' => false,
+                    'message' => lang('UserRole.roleDenied')
                 ]);
             }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        
+
         return null;
     }
 
     protected function getRolesRoute()
     {
-        return session()->get('global_mode') ? 'controlplane/roles' : 'roles';
+        return session()->get('global_mode') === true ? 'controlplane/roles' : 'roles';
+    }
+
+    /** Create and edit can be authorized without access to the directory. */
+    private function directoryTarget(bool $posted = false): string
+    {
+        if (session()->get('global_mode') !== true
+            && (!$this->hasPermission('users', 'view') || !$this->hasPermission('users', 'roles'))) {
+            return 'profile';
+        }
+        $route = $this->getRolesRoute();
+        $target = $posted ? $this->request->getPost('return_to') : $this->request->getGet('return_to');
+        return is_string($target) ? (DirectoryReturn::normalize($target, [$route]) ?? $route) : $route;
+    }
+
+    private function roleRestriction(?array $role): ?string
+    {
+        if (!$role) return 'UserRole.roleUnavailable';
+        if (session()->get('global_mode') === true) {
+            if ($role['clinic_id'] !== null) return 'UserRole.roleDenied';
+        } else {
+            if ($role['clinic_id'] === null) return 'UserRole.roleProtected';
+            if ((int) $role['clinic_id'] !== (int) session()->get('active_clinic_id')) return 'UserRole.roleDenied';
+        }
+        return $role['slug'] === 'super_admin' ? 'UserRole.roleProtected' : null;
     }
 
     /**
@@ -98,65 +124,34 @@ class RoleController extends BaseController
     {
         // Check if user can manage roles
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'You do not have permission to manage roles.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         $clinicId = session()->get('active_clinic_id');
         $globalMode = session()->get('global_mode') === true;
 
-        // Fetch roles based on context
-        if ($globalMode) {
-            // Global Mode: Show only System Roles
-            $roles = $this->roleModel->where('clinic_id', null)
-                                     ->orderBy('name', 'ASC')
-                                     ->findAll();
-        } else {
-            // Tenant Mode: Show System Roles + Clinic Roles
-            $roles = $this->roleModel->getSelectableRoles($clinicId); // Use getSelectableRoles to get both
-            // Note: getSelectableRoles returns active roles only by default? No, let's check model.
-            // RoleModel::getActiveRoles does where('is_active', 1).
-            // We want ALL roles for management (even inactive).
-            
-            // Custom query to get all (active & inactive) for this clinic + global
-            $builder = $this->roleModel->builder();
-            $builder->groupStart()
-                    ->where('clinic_id', null)
-                    ->orWhere('clinic_id', $clinicId)
-                    ->groupEnd()->where('slug !=', 'super_admin');
-            $roles = $builder->orderBy('name', 'ASC')->get()->getResultArray();
-        }
-        
-        // Enhance each role with additional data
-        foreach ($roles as &$role) {
-            try {
-                $role['user_count'] = $this->roleModel->getUserCount($role['id'], $clinicId);
-                
-                $rolePermissions = $this->roleModel->getPermissionsGrouped($role['id']);
-                $role['permission_count'] = 0;
-                foreach ($rolePermissions as $modulePermissions) {
-                    $role['permission_count'] += count($modulePermissions);
-                }
-            } catch (\Exception $e) {
-                $role['user_count'] = 0;
-                $role['permission_count'] = 0;
-            }
-        }
-
+        $query = $this->request->getGet();
+        $filters = [
+            'search' => is_string($query['search'] ?? null) ? trim($query['search']) : '',
+            'status' => in_array($query['status'] ?? '', ['active', 'inactive'], true) ? $query['status'] : '',
+        ];
+        $page = filter_var($query['page'] ?? 1, FILTER_VALIDATE_INT) ?: 1;
+        $directory = $this->roleModel->directory($globalMode ? null : (int) $clinicId, $globalMode, $filters, $page);
         $data = [
-            'title' => 'Role Management',
-            'roles' => $roles,
-            'permissions' => $this->permissionModel->getGroupedByModule(),
-            'categories' => \App\Config\Permissions::getCategories(),
+            'title' => lang('UI.menuRoleManagement'),
+            'roles' => $directory['rows'],
+            'roleLabels' => $this->roleModel->pageLabels($directory['rows'], $globalMode ? null : (int) $clinicId),
+            'filters' => $filters,
+            'page' => $directory['page'],
+            'pages' => $directory['pages'],
+            'total' => $directory['total'],
+            'record' => filter_var($query['record'] ?? 0, FILTER_VALIDATE_INT) ?: 0,
+            'permissions' => $this->hasPermission('users', 'create') ? $this->permissionModel->getGroupedByModule() : [],
             'global_mode' => $globalMode,
             'rolesRoute' => $this->getRolesRoute(),
-            'diagnostics' => [
-                'total_permissions' => $this->permissionModel->countAll(),
-                'total_user_roles' => $globalMode ? $this->userRoleModel->countAll() : null,
-                'rbac_ready' => true
-            ]
         ];
 
-        return $this->view('roles/index', $data);
+        return $this->rolePage('index', $data);
     }
 
     /**
@@ -166,19 +161,17 @@ class RoleController extends BaseController
     {
         // Permission check
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'Permission denied.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         $data = [
-            'title' => 'Create New Role',
+            'title' => lang('UserRole.createNewRoleTitle'),
             'permissions' => $this->permissionModel->getGroupedByModule(),
-            'categories' => \App\Config\Permissions::getCategories(),
-            'action_descriptions' => \App\Config\Permissions::getActionDescriptions(),
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['roles', 'controlplane/roles']),
+            'return_to' => $this->directoryTarget(),
         ];
         $data['rolesRoute'] = $this->getRolesRoute();
 
-        return $this->view('roles/create', $data);
+        return $this->rolePage('create', $data);
     }
 
     /**
@@ -187,58 +180,10 @@ class RoleController extends BaseController
     public function store()
     {
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'Permission denied.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
-        $globalMode = session()->get('global_mode') === true;
-        $clinicId = session()->get('active_clinic_id');
-
-        // Validation (System roles need unique name globally, Clinic roles unique per clinic)
-        // For simplicity, we use the model's slugExists check
-        $slug = $this->request->getPost('slug');
-        $targetClinicId = $globalMode ? null : $clinicId;
-
-        if ($this->roleModel->slugExists($slug, $targetClinicId)) {
-            return redirect()->back()->withInput()->with('error', 'Role slug already exists in this scope.');
-        }
-
-        $rules = [
-            'name' => 'required|max_length[100]',
-            'slug' => 'required|max_length[100]',
-            'description' => 'permit_empty',
-            'permissions' => 'permit_empty'
-        ];
-
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
-        }
-
-        $roleData = [
-            'name' => $this->request->getPost('name'),
-            'slug' => $slug,
-            'description' => $this->request->getPost('description'),
-            'is_active' => $this->request->getPost('is_active') ?? 1,
-            'is_system' => 0, // Always 0 for UI created roles? Or 1 if Global?
-            // If Global Mode, we might want to create System Roles.
-            // Let's assume Global Mode = System Role.
-            'is_system' => $globalMode ? 0 : 0, // Wait, existing code said is_system=0. System roles usually seeded.
-            // But if Super Admin creates a role, is it "System"? 
-            // The previous code set is_system=0. Let's stick to that unless it's a seed.
-            'is_medical' => $this->request->getPost('is_medical') ?? 0,
-            'clinic_id' => $targetClinicId,
-            'created_by' => $this->getCurrentUser()->id
-        ];
-
-        $permissions = $this->request->getPost('permissions') ?? [];
-
-        $roleId = $this->roleModel->createWithPermissions($roleData, $permissions);
-
-        if ($roleId) {
-            return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', lang('Studio.noticeRoleCreated'));
-        } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to create role.');
-        }
+        return $this->saveRole(null);
     }
 
     /**
@@ -247,57 +192,28 @@ class RoleController extends BaseController
     public function edit($id)
     {
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'Permission denied.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
-        $role = $this->roleModel->getWithPermissions($id);
-        
-        if (!$role) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Role not found.');
+        $role = $this->roleModel->find($id);
+        if ($reason = $this->roleRestriction($role)) {
+            return redirect()->to(base_url($this->directoryTarget()))->with('error', lang($reason));
         }
 
-        // Access Control:
-        // 1. Global Admin can edit Global Roles (clinic_id=null) AND Clinic Roles? (Maybe, but let's restrict to global for now to keep it clean, or allow everything)
-        // 2. Clinic Admin can ONLY edit THEIR Clinic Roles (clinic_id=active_clinic_id).
-        
-        $globalMode = session()->get('global_mode') === true;
-        $clinicId = session()->get('active_clinic_id');
-
-        if ($globalMode) {
-            // Global Admin in Control Plane
-            // Should probably only edit Global Roles or access specific clinic to edit their roles.
-            if ($role['clinic_id'] !== null) {
-                 return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot edit clinic-specific role from Control Plane.');
-            }
-        } else {
-            // Clinic Admin
-            // CANNOT edit Global Roles (clinic_id=null)
-            if ($role['clinic_id'] === null) {
-                return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot edit System Roles.');
-            }
-            // MUST own the role
-            if ($role['clinic_id'] != $clinicId) {
-                return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Access denied to this role.');
-            }
-        }
-
-        // Prevent editing Super Admin
-        if ($role['slug'] === 'super_admin') {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot edit the Super Admin role.');
-        }
-
+        $decisions = $this->roleModel->decisions((int) $id);
+        $roleLabel = $this->roleModel->pageLabels([$role], $role['clinic_id'])->name($role);
         $data = [
-            'title' => 'Edit Role: ' . $role['name'],
+            'record_revision' => RoleModel::revision($role, $decisions),
+            'title' => lang('Studio.editRole') . ' · ' . $roleLabel,
+            'roleLabel' => $roleLabel,
             'role' => $role,
             'permissions' => $this->permissionModel->getGroupedByModule(),
-            'categories' => \App\Config\Permissions::getCategories(),
-            'action_descriptions' => \App\Config\Permissions::getActionDescriptions(),
-            'role_permissions' => array_column($role['permissions'], 'id'),
-            'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['roles', 'controlplane/roles']),
+            'role_permissions' => array_keys(array_filter($decisions, static fn($grant) => $grant === 1)),
+            'return_to' => $this->directoryTarget(),
         ];
         $data['rolesRoute'] = $this->getRolesRoute();
 
-        return $this->view('roles/edit', $data);
+        return $this->rolePage('edit', $data);
     }
 
     /**
@@ -306,120 +222,147 @@ class RoleController extends BaseController
     public function update($id)
     {
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'Permission denied.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         $role = $this->roleModel->find($id);
-        if (!$role) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Role not found.');
+        if ($reason = $this->roleRestriction($role)) {
+            return redirect()->to(base_url($this->directoryTarget(true)))->with('error', lang($reason));
         }
 
-        // Access Control (Same as edit)
-        $globalMode = session()->get('global_mode') === true;
-        $clinicId = session()->get('active_clinic_id');
-
-        if ($globalMode) {
-            if ($role['clinic_id'] !== null) return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Access denied.');
-        } else {
-            if ($role['clinic_id'] === null) return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot edit System Roles.');
-            if ($role['clinic_id'] != $clinicId) return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Access denied.');
-        }
-
-        if ($role['slug'] === 'super_admin') {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot modify the Super Admin role.');
-        }
-
-        // Validation
-        $targetClinicId = $globalMode ? null : $clinicId;
-        $slug = $this->request->getPost('slug');
-        if ($this->roleModel->slugExists($slug, $targetClinicId, $id)) {
-             return redirect()->back()->withInput()->with('error', 'Role slug already exists.');
-        }
-
-        $rules = [
-            'name' => "required|max_length[100]",
-            'slug' => "required|max_length[100]",
-            'description' => 'permit_empty',
-            'is_medical' => 'permit_empty|in_list[0,1]',
-            'is_active' => 'permit_empty|in_list[0,1]',
-        ];
-
-        if (!$this->validate($rules)) {
-            return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
-        }
-
-        $roleData = [
-            'name' => $this->request->getPost('name'),
-            'slug' => $slug,
-            'description' => $this->request->getPost('description'),
-            'is_medical' => $this->request->getPost('is_medical') ?? 0,
-            'is_active' => $this->request->getPost('is_active') ?? 1
-        ];
-
-        $permissions = $this->request->getPost('permissions') ?? [];
-
-        $success = $this->roleModel->updateWithPermissions($id, $roleData, $permissions, $role);
-
-        if ($success) {
-            return $this->redirectAfterWorkflow($this->getRolesRoute(), ['roles', 'controlplane/roles'])
-                           ->with('success', lang('Studio.noticeRoleUpdated'));
-        } else {
-            return redirect()->back()->withInput()->with('error', 'Failed to update role.');
-        }
+        return $this->saveRole($role);
     }
 
-    /**
-     * Delete role
-     */
+    private function retryStore(): string
+    {
+        return session()->get('global_mode') === true ? PlatformFormResult::class : FormRetry::class;
+    }
+
+    /** A rejected submission belongs to exactly one workspace, actor, form and record. */
+    private function rolePage(string $page, array $data): string
+    {
+        $path = $data['rolesRoute'] . match ($page) {
+            'edit' => '/'.(int) $data['role']['id'].'/edit',
+            'create' => '/create',
+            default => '',
+        };
+        $retry = $this->retryStore()::take(session(), $path, $this->request->getGet('retry'),
+            review: static function (array $result) use ($page, $data): array {
+                // Never give an earlier selection the revision of the latest grants.
+                if ($page === 'edit' && !RecordRevision::matches($result['record_revision'] ?? null, $data['record_revision'])) {
+                    $result['draft'] = [];
+                    $result['errors'] = [];
+                    $result['error'] = 'roleReviewChanges';
+                }
+                return $result;
+            });
+
+        if ($retry) {
+            $data['languageRetry'] = $retry['languageRetry'];
+            if ($page !== 'index' && $data['return_to'] !== 'profile') {
+                $data['return_to'] = $retry['return_to'];
+            }
+            foreach ($retry['errors'] as $field => $label) $retry['errors'][$field] = lang('UserRole.'.$label);
+            if (isset($retry['error'])) $retry['error'] = lang('UserRole.'.$retry['error']);
+        }
+        return FormRetry::render(session(), $retry, fn() => $this->view('roles/'.$page, $data));
+    }
+
+    private function saveRole(?array $role)
+    {
+        $id = $role['id'] ?? null;
+        $route = $this->getRolesRoute();
+        $clinicId = $id ? $role['clinic_id'] : (session()->get('global_mode') === true ? null : session()->get('active_clinic_id'));
+        $input = $this->request->getPost();
+        $revision = $id ? $this->reviewedRecordRevision() : '';
+        foreach (['name', 'slug'] as $field) {
+            if (is_string($input[$field] ?? null)) $input[$field] = trim($input[$field]);
+        }
+        $fields = ['name'=>'roleNameInvalid', 'slug'=>'roleSlugInvalid', 'description'=>'roleDescriptionInvalid',
+            'is_medical'=>'roleMedicalInvalid', 'is_active'=>'roleStatusInvalid'];
+        $draft = array_filter(array_intersect_key($input, $fields), 'is_scalar');
+        $permissions = $input['permissions'] ?? [];
+        $draft['permissions'] = is_array($permissions) ? array_values(array_filter($permissions, static fn($permission) =>
+            (is_string($permission) || is_int($permission)) && ctype_digit((string) $permission) && (int) $permission > 0
+        )) : [];
+
+        $errors = [];
+        if (!$this->validateData($input, [
+            'name' => 'required|string|max_length[100]', 'slug' => 'required|string|max_length[100]',
+            'description' => 'permit_empty|string', 'is_medical' => 'permit_empty|in_list[0,1]',
+            'is_active' => 'permit_empty|in_list[0,1]',
+        ])) {
+            $errors = array_intersect_key($fields, $this->validator->getErrors());
+        }
+        if (!is_array($permissions) || count($permissions) !== count($draft['permissions'])) {
+            $errors['role-categories'] = 'roleGrantsInvalid';
+        }
+        $errors += $this->roleModel->identityErrors(array_diff_key($draft, $errors), $clinicId, $id);
+        if (!$errors) {
+            $values = array_intersect_key($draft, $fields) + ['description'=>null, 'is_medical'=>0, 'is_active'=>1];
+            try {
+                $saved = $id
+                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision)
+                    : $this->roleModel->createWithPermissions($values + [
+                        'is_system'=>0, 'clinic_id'=>$clinicId, 'created_by'=>$this->getCurrentUser()->id,
+                    ], $draft['permissions']);
+            } catch (RecordChanged) {
+                $saved = false;
+                $revision = '';
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException $error) {
+                // A competing insert or an older global name constraint can still reject the write.
+                if ((int) $error->getCode() !== 1062) throw $error;
+                $saved = false;
+                $errors = $this->roleModel->identityErrors($draft, $clinicId, $id);
+            }
+            if ($saved) {
+                // Re-evaluate access after a role change, including edits to the current operator's own role.
+                return $this->redirectAfterWorkflow($this->directoryTarget(true), readPostedReturnTo: false)
+                    ->with('success', lang($id ? 'Studio.noticeRoleUpdated' : 'Studio.noticeRoleCreated'));
+            }
+        }
+
+        $return = $this->directoryTarget(true);
+        $path = $route . ($id ? '/'.(int) $id.'/edit' : '/create');
+        $target = $path;
+        if (!$id && ($input['source_modal'] ?? '') === 'studio_role_create' && $return !== 'profile') {
+            $draft['source_modal'] = 'studio_role_create';
+            $path = $route;
+            $target = $return;
+        }
+        $token = $this->retryStore()::issue(session(), $path, [
+            'record_revision'=>$revision, 'return_to'=>$return, 'draft'=>$draft, 'errors'=>$errors, 'error'=>$errors ? null : 'roleSaveError',
+        ]);
+        return redirect()->to(base_url($target.(str_contains($target, '?') ? '&' : '?').'retry='.$token));
+    }
+
     public function delete($id)
     {
         if (!$this->canManageRoles()) {
-             if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Permission denied']);
-             return redirect()->to('/dashboard')->with('error', 'Permission denied');
+             if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => lang('UserRole.roleDenied')]);
+             return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         $role = $this->roleModel->find($id);
-        if (!$role) {
-             if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Not found']);
-             return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Not found');
+        if ($reason = $this->roleRestriction($role)) {
+            if ($this->request->isAJAX()) {
+                return $this->response->setJSON(['success' => false, 'message' => lang($reason)]);
+            }
+            return redirect()->to(base_url($this->directoryTarget(true)))->with('error', lang($reason));
         }
 
-        // Access Control
-        $globalMode = session()->get('global_mode') === true;
-        $clinicId = session()->get('active_clinic_id');
-
-        if ($globalMode) {
-            if ($role['clinic_id'] !== null) {
-                if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Access denied']);
-                return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Access denied');
-            }
-        } else {
-            if ($role['clinic_id'] === null) {
-                if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Cannot delete System Roles']);
-                return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot delete System Roles');
-            }
-            if ($role['clinic_id'] != $clinicId) {
-                if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Access denied']);
-                return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Access denied');
-            }
+        try {
+            $success = $this->roleModel->deleteRole($id, $this->reviewedRecordRevision());
+        } catch (RecordChanged) {
+            return $this->staleRoleAction();
         }
-
-        if ($role['slug'] === 'super_admin') {
-             if ($this->request->isAJAX()) return $this->response->setJSON(['success' => false, 'message' => 'Cannot delete Super Admin']);
-             return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot delete Super Admin');
-        }
-
-        $success = $this->roleModel->deleteRole($id);
 
         if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => $success, 'message' => $success ? 'Deleted' : 'Failed to delete']);
+            return $this->response->setJSON(['success' => $success, 'message' => $success ? lang('Studio.noticeRoleDeleted') : lang('UserRole.roleDeleteError')]);
         }
 
-        if ($success) {
-            return redirect()->to('/' . $this->getRolesRoute())->with('success', lang('Studio.noticeRoleDeleted'));
-        } else {
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Failed to delete role (may have users assigned).');
-        }
+        return redirect()->to(base_url($this->directoryTarget(true)))
+            ->with($success ? 'success' : 'error', lang($success ? 'Studio.noticeRoleDeleted' : 'UserRole.roleDeleteError'));
     }
 
     /**
@@ -429,14 +372,35 @@ class RoleController extends BaseController
     {
         // Check if user can manage roles
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'You do not have permission to manage roles.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         $role = $this->roleModel->findReadableRole($id, session()->get('active_clinic_id'), session()->get('global_mode') === true);
         if (!$role) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        return redirect()->to('/' . $this->getRolesRoute());
+        $grants = [];
+        try {
+            foreach ($this->roleModel->grantedPermissions($role['id']) as $permission) {
+                $grants[$permission['module']][] = $permission;
+            }
+        } catch (\Throwable $error) {
+            log_message('error', 'ROLE_PERMISSIONS_UNAVAILABLE');
+            $grants = null;
+        }
+        $clinic = session('global_mode') === true ? null : (int) session('active_clinic_id');
+        $labels = $this->roleModel->pageLabels([$role], $clinic);
+        return $this->view('roles/show', [
+            'title' => lang('UserRole.permissions') . ' · ' . $labels->name($role),
+            'roleLabel' => $labels->name($role, scopeVisible: true),
+            'role' => $role,
+            'grants' => $grants,
+            'categories' => Permissions::getCategories(),
+            'actionLabels' => Permissions::getActionLabels(),
+            'rolesRoute' => $this->getRolesRoute(),
+            'return_to' => $this->directoryTarget(),
+            'canEdit' => !$this->roleRestriction($role) && $this->hasPermission('users', 'edit'),
+        ]);
     }
 
     /**
@@ -468,10 +432,21 @@ class RoleController extends BaseController
     {
         // Statistics view is okay for tenant admins
         if (!$this->canManageRoles()) {
-            return redirect()->to('/dashboard')->with('error', 'You do not have permission to manage roles.');
+            return redirect()->to('/dashboard')->with('error', lang('UserRole.roleDenied'));
         }
 
         return redirect()->to('/' . $this->getRolesRoute());
+    }
+
+    private function staleRoleAction()
+    {
+        $message = lang('UserRole.roleReviewList');
+        if (!$this->request->isAJAX()) {
+            return redirect()->to(base_url($this->directoryTarget(true)))->with('error', $message);
+        }
+        return $this->response->setStatusCode(409)->setJSON([
+            'success' => false, 'message' => $message, 'requires_review' => true,
+        ]);
     }
 
     /**
@@ -482,42 +457,40 @@ class RoleController extends BaseController
         if ($response = $this->ensureControlPlane()) return $response;
 
         $role = $this->roleModel->find($id);
-        
+
         if (!$role || $role['clinic_id'] !== null) {
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Role not found.']);
+                return $this->response->setJSON(['success' => false, 'message' => lang('UserRole.roleUnavailable')]);
             }
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Role not found.');
+            return redirect()->to('/' . $this->getRolesRoute())->with('error', lang('UserRole.roleUnavailable'));
         }
 
         // Prevent toggling Super Admin role status
         if ($role['slug'] === 'super_admin') {
             if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Cannot modify the Super Admin role status.']);
+                return $this->response->setJSON(['success' => false, 'message' => lang('UserRole.roleProtected')]);
             }
-            return redirect()->to('/' . $this->getRolesRoute())->with('error', 'Cannot modify the Super Admin role status.');
+            return redirect()->to('/' . $this->getRolesRoute())->with('error', lang('UserRole.roleProtected'));
         }
 
         $newStatus = $role['is_active'] ? 0 : 1;
-        
-        $success = $this->roleModel->update($id, ['is_active' => $newStatus]);
+        // A stale quick action must not reverse a change made by another administrator.
+        $intent = json_decode((string) $this->request->getBody(), true);
+        if (($intent['status'] ?? null) !== $newStatus) {
+            return $this->staleRoleAction();
+        }
+        try {
+            $success = $this->roleModel->updateWithPermissions(
+                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision()
+            );
+        } catch (RecordChanged) {
+            return $this->staleRoleAction();
+        }
 
+        $message = $success ? lang('Studio.noticeRoleUpdated') : lang('UserRole.errorUpdatingRoleStatus');
         if ($this->request->isAJAX()) {
-            if ($success) {
-                $status = $newStatus ? 'activated' : 'deactivated';
-                return $this->response->setJSON(['success' => true, 'message' => "Role {$status} successfully."]);
-            } else {
-                return $this->response->setJSON(['success' => false, 'message' => 'Failed to update role status.']);
-            }
+            return $this->response->setJSON(['success' => $success, 'message' => $message]);
         }
-
-        if ($success) {
-            $status = $newStatus ? 'activated' : 'deactivated';
-            return redirect()->to('/' . $this->getRolesRoute())
-                           ->with('success', "Role {$status} successfully.");
-        } else {
-            return redirect()->to('/' . $this->getRolesRoute())
-                           ->with('error', 'Failed to update role status.');
-        }
+        return redirect()->to('/' . $this->getRolesRoute())->with($success ? 'success' : 'error', $message);
     }
 }

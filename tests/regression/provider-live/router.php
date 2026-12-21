@@ -40,14 +40,4 @@ class ProviderBrowserBoot extends \CodeIgniter\Boot
         return parent::initializeCodeIgniter();
     }
 }
-// Observe the fresh controller flash on this exact redirect. The Studio
-// layout does not consistently render error flashes on the destination.
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $path === '/finance/store') {
-    header_register_callback(static function (): void {
-        if (($_SESSION['__ci_vars']['error'] ?? null) === 'new'
-            && ($_SESSION['error'] ?? null) === lang('Finance.settlementConflictHelp')) {
-            header('X-Provider-Conflict: 1');
-        }
-    });
-}
 exit(ProviderBrowserBoot::bootWeb($paths));

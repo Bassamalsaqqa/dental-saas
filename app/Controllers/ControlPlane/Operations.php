@@ -82,7 +82,7 @@ class Operations extends BaseController
         }
 
         return view('control_plane/operations', [
-            'title' => 'Operations',
+            'title' => lang('UI.cpOperations'),
             'healthChecks' => $healthChecks,
             'environment' => ENVIRONMENT,
             'phpVersion' => PHP_VERSION,

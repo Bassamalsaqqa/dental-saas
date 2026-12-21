@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use CodeIgniter\Model;
+use App\Services\ClinicChannelSettings;
 
 class ClinicNotificationChannelModel extends TenantAwareModel
 {
@@ -33,10 +33,10 @@ class ClinicNotificationChannelModel extends TenantAwareModel
     /**
      * Set configuration for a channel (encrypts data)
      */
-    public function setConfig(int $clinicId, string $channelType, array $config)
+    public function setConfig(int $clinicId, string $channelType, array $config, bool $invalidate = false)
     {
         $encrypter = \Config\Services::encrypter();
-        $encrypted = $encrypter->encrypt(json_encode($config)); // encrypt returns generic string (base64 encoded usually)
+        $encrypted = $encrypter->encrypt(json_encode($config, JSON_THROW_ON_ERROR));
 
         // Upsert logic manually since we need tenant check safety
         $existing = $this->where('clinic_id', $clinicId)
@@ -52,6 +52,8 @@ class ClinicNotificationChannelModel extends TenantAwareModel
         ];
 
         if ($existing) {
+            // Validation belongs to a destination, never to a replacement mail server or gateway.
+            if ($invalidate) $data['validated'] = 0;
             return $this->update($existing['id'], $data);
         } else {
             // New record - might be created by superadmin enable first, but if not:
@@ -71,6 +73,61 @@ class ClinicNotificationChannelModel extends TenantAwareModel
                     ->first();
 
         return $row ? $this->decodeConfigRow($row) : null;
+    }
+
+    public function editor(int $clinic, string $type): array
+    {
+        $row = $this->where('clinic_id', $clinic)->where('channel_type', $type)->first();
+        $decoded = $row ? $this->decodeConfigRow($row) : null;
+        return $this->editorState($clinic, $type, $row, $decoded);
+    }
+
+    private function editorState(int $clinic, string $type, ?array $row, ?array $decoded): array
+    {
+        $visible = ClinicChannelSettings::visible($type, $decoded ?? []);
+        $host = $type === 'sms' ? 'base_url' : 'smtp_host';
+        return [
+            'config' => $visible,
+            'validated' => !empty($row['validated']),
+            'protectedAddress' => !empty($decoded[$host]) && !isset($visible[$host]),
+            'revision' => ClinicChannelSettings::revision($clinic, $type, $row),
+            'readable' => $decoded !== null || ($row['config_encrypted'] ?? '') === '',
+        ];
+    }
+
+    /** Compare and merge under the existing unique (clinic, channel) index. */
+    public function saveFromEditor(int $clinic, string $type, array $input, string $revision, bool $confirmChange): array
+    {
+        if ($clinic <= 0 || $clinic !== (int) session('active_clinic_id') || !in_array($type, ['email','sms'], true)
+            || $this->db->transDepth !== 0 || !$this->db->transBegin()) {
+            throw new \RuntimeException('Unable to open channel settings.');
+        }
+        try {
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+            $row = $this->db->query("SELECT id, config_encrypted, validated, enabled_by_superadmin FROM {$table}
+                WHERE clinic_id=? AND channel_type=? FOR UPDATE", [$clinic, $type])->getRowArray();
+            if (!hash_equals(ClinicChannelSettings::revision($clinic, $type, $row), $revision)) {
+                throw new \DomainException('revision');
+            }
+            $config = ($row['config_encrypted'] ?? '') === '' ? [] : $this->decodeConfigRow($row);
+            if ($config === null) throw new \DomainException('unreadable');
+            $merged = ClinicChannelSettings::merge($type, $config, $input);
+            $invalidate = !empty($row['validated']) && ClinicChannelSettings::destinationChanged($type, $config, $merged);
+            if ($invalidate && !$confirmChange) throw new \DomainException('confirm');
+            if (!$this->setConfig($clinic, $type, $merged, $invalidate)) {
+                throw new \RuntimeException('Unable to save channel settings.');
+            }
+            $saved = $this->where('clinic_id', $clinic)->where('channel_type', $type)->first();
+            if (!$saved || ($invalidate && !empty($saved['validated'])) || $this->decodeConfigRow($saved) !== $merged
+                || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException('Channel settings could not be confirmed.');
+            }
+            $editor = $this->editorState($clinic, $type, $saved, $merged);
+            return ['replaced'=>$invalidate] + array_intersect_key($editor, array_flip(['revision','protectedAddress','validated']));
+        } catch (\Throwable $error) {
+            $this->db->transRollback();
+            throw $error;
+        }
     }
 
     public function decodeConfigRow(array $row): ?array

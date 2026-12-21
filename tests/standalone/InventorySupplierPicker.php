@@ -3,6 +3,7 @@
 // --render en|ar create|edit|dialog [retry|retired|creator] supplies the offline browser check.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
+require_once APPPATH.'Libraries/StudioContext.php';
 function helper($name) {}
 function asset_version($path) { return 'fixture'; }
 function base_url($path) { return '/' . $path; }
@@ -75,13 +76,15 @@ function renderItem($surface, $scenario = '') {
     };
     $GLOBALS['errors'] = $scenario === 'retry' ? ['supplier_id' => 'Review selection'] : [];
     $GLOBALS['draft'] = ['purchase_date' => '2026-12-19'] + match ($scenario) {
-        'retry' => ['supplier_id' => '22', 'supplier' => 'A & B "local"', 'source_modal' => 'inventory_quick_create'],
+        'retry' => ['supplier_id' => '22', 'supplier' => 'A & B "local"', 'source_modal' => 'inventory_quick_create',
+            'rendered_context' => 'obsolete'],
         'clear' => ['supplier_id' => '', 'supplier' => 'Manual'],
         'unknown' => ['supplier_id' => '899', 'supplier' => 'Manual'],
         default => [],
     };
     $retired = in_array($scenario, ['retired', 'unnamed'], true);
     return (new InventoryPresenter([
+        'record_revision' => str_repeat('d', 64),
         'supplier_directory' => [['id' => 11, 'name' => 'Alpha & <Co>'], ['id' => 22, 'name' => 'مُوَرِّد الأسنان']],
         'item' => $surface !== 'edit' ? [] : ['id' => 41, 'supplier_id' => $retired ? 88 : 11, 'supplier' => $scenario === 'unnamed' ? '' : 'Earlier & <Co>',
             'quantity' => 5, 'category' => 'equipment', 'unit' => 'boxes', 'status' => 'inactive'],
@@ -115,6 +118,8 @@ $select = '//select[@name="supplier_id"]';
 foreach (['en', 'ar'] as $locale) {
     foreach (['create', 'edit', 'dialog'] as $surface) {
         $page = itemPage($surface);
+        checkItem($page->evaluate('string(//input[@name="record_revision"]/@value)') === ($surface === 'edit' ? str_repeat('d', 64) : ''),
+            "$surface correct item revision");
         checkItem($page->evaluate("count($select)") === 1.0 && $page->evaluate("boolean($select" .
             '[@id="supplier_id" and @data-studio-local-picker and not(@required or @disabled or @hidden) and option[1][@value=""]])'),
             "$surface native supplier");
@@ -132,7 +137,22 @@ foreach (['en', 'ar'] as $locale) {
             && $page->evaluate("string($select/option[@selected]/@value)") === ($surface === 'edit' ? '11' : ''), "$surface POST");
         checkItem($page->evaluate('boolean(//button[@data-dialog="item-supplier-dialog" and @hidden] and //form[@id="item-supplier-form"])'),
             "$surface progressive quick add");
+        $supplierForm = '//form[@id="item-supplier-form"]';
+        checkItem($page->evaluate("string($supplierForm/@data-context-changed)") === lang('Inventory.supplierContextChanged')
+            && $page->evaluate("string($supplierForm/@data-uncertain)") === lang('Inventory.supplierUnconfirmed')
+            && lang('Inventory.supplierContextChanged') !== lang('Inventory.supplierUnconfirmed')
+            && $page->evaluate('boolean(//*[@id="item-supplier-feedback" and @role="alert" and @tabindex="-1"])'),
+            "$surface supplier outcomes and focus");
         $retry = itemPage($surface, 'retry');
+        checkItem($retry->evaluate($surface === 'dialog'
+            ? 'boolean(//dialog[@data-open-on-load="true"]//section[@data-native-errors and @tabindex="-1"])'
+            : 'boolean(//section[@role="alert" and @autofocus and @tabindex="-1"])'), "$surface retry focus");
+        foreach ([$action, '/inventory/suppliers/quick-create'] as $target) {
+            $field = "//form[@action='$target']/input[@type='hidden' and @name='rendered_context']";
+            checkItem($retry->evaluate("count($field)") === 1.0
+                && $retry->evaluate("string($field/@value)") === App\Libraries\StudioContext::marker(),
+                "$surface $target fresh context on retry");
+        }
         checkItem($retry->evaluate("string($select/option[@selected]/@value)") === '22'
             && $retry->evaluate('string(//input[@id="supplier"]/@value)') === 'A & B "local"'
             && $retry->evaluate('boolean(//a[@href="#supplier_id"])'), "$surface rejected draft");

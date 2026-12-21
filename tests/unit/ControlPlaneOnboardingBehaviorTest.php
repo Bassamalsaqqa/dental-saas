@@ -14,6 +14,9 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
 {
     use FeatureTestTrait;
 
+    private const CREATE = '/controlplane/onboarding/clinic/create';
+    private const ALIAS = '/controlplane/clinic/create';
+
     protected $db;
     private array $operator;
     private array $dto;
@@ -160,14 +163,74 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $this->db->transRollback();
     }
 
+    public function testRetiredPlanCannotBeAssignedAfterAdministratorReview(): void
+    {
+        if (!function_exists('verifyProviderCopy') || getenv('PERF_WORKLOAD') !== 'administrator') {
+            $this->markTestSkipped('Two connections require the guarded administrator fixture.');
+        }
+        verifyProviderCopy();
+        $other = Database::connect('tests', false);
+        $this->assertSame([], \Scripts\TestDatabasePreflight::validateLiveConnection($other));
+        try {
+            $this->assertTrue($other->table('plans')->insert([
+                'name' => 'Retirement ' . bin2hex(random_bytes(6)), 'status' => 'active',
+                'limits_json' => '{}', 'features_json' => '{}',
+            ]));
+            $plan = (int) $other->insertID();
+            $before = $this->counts();
+            $service = new OnboardingService();
+            $roles = $this->getMockBuilder(\App\Models\RoleModel::class)->onlyMethods(['getBySlug'])->getMock();
+            $roles->method('getBySlug')->willReturnCallback(function ($slug) use ($other, $plan) {
+                // The operator retired the plan after account validation, before the assignment lock.
+                $this->assertTrue($other->table('plans')->where('id', $plan)->update(['status'=>'inactive']));
+                return (new \App\Models\RoleModel())->getBySlug($slug);
+            });
+            (new \ReflectionProperty($service, 'roleModel'))->setValue($service, $roles);
+            try {
+                $service->createClinicWithAdmin(['plan_id'=>$plan] + $this->dto, (int) $this->operator['id']);
+                $this->fail('A retired plan must not be assigned.');
+            } catch (\RuntimeException $error) {
+                $this->assertStringStartsWith('INVALID_PLAN:', $error->getMessage());
+            }
+            $this->assertSame(0, $this->db->transDepth);
+            $this->assertSame($before, $this->counts());
+
+            $plans = $other->table('plans');
+            $this->assertTrue($plans->where('id', $plan)->update(['status'=>'active', 'limits_json'=>'{"users_max":12}']));
+            $reviewed = \App\Services\PlatformPlanEditor::revision($plans->where('id', $plan)->get()->getRowArray());
+            $this->assertTrue($plans->where('id', $plan)->update(['limits_json'=>'{"users_max":3}']));
+            try {
+                (new OnboardingService())->createClinicWithAdmin(
+                    ['plan_id'=>$plan, 'reviewed_plan'=>$reviewed] + $this->dto, (int) $this->operator['id']
+                );
+                $this->fail('An active plan changed after review must be reviewed again.');
+            } catch (\RuntimeException $error) {
+                $this->assertStringStartsWith('PLAN_CHANGED:', $error->getMessage());
+            }
+            $this->assertSame(0, $this->db->transDepth);
+            $this->assertSame($before, $this->counts());
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testEmailCheckUsesAuthorizedControlPlaneRoute(): void
     {
         $result = $this->withSession($this->sessionData)->withHeaders(['Accept' => 'application/json'])
             ->get('/controlplane/onboarding/check-email?email=' . urlencode($this->operator['email']));
         $result->assertStatus(200);
-        $result->assertJSONFragment(['exists' => true, 'user_id' => (int) $this->operator['id']]);
-        $this->withSession($this->sessionData)->withHeaders(['Accept' => 'application/json'])
-            ->get('/controlplane/onboarding/check-email?email=invalid')->assertStatus(422);
+        $result->assertJSONFragment(['exists' => true, 'user_id' => (int) $this->operator['id'], 'issue'=>'SUPERADMIN_FORBIDDEN']);
+        $security = service('security');
+        $config = config('Security');
+        $hash = $security->getHash();
+        $this->withSession($this->sessionData)->withHeaders([
+            'Cookie'=>$config->cookieName . '=' . $hash, $config->headerName=>$hash, 'Accept'=>'application/json',
+        ])->post('/controlplane/onboarding/check-email', ['email'=>$this->dto['admin_email']])
+            ->assertJSONFragment(['exists'=>false]);
+        $invalid = $this->withSession($this->sessionData)->withHeaders(['Accept' => 'application/json'])
+            ->get('/controlplane/onboarding/check-email?email=sam%40clinic');
+        $invalid->assertStatus(422);
+        self::assertSame('invalid_email', json_decode((string) $invalid->getJSON(), true, flags: JSON_THROW_ON_ERROR)['error']['code']);
     }
 
     public function testUnauthenticatedEmailCheckDoesNotDiscloseUsers(): void
@@ -185,7 +248,18 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
             'first_name' => 'Original', 'last_name' => 'Profile', 'password' => 'Original-password-123', 'active' => 1]);
         $this->assertNotFalse($id);
         $before = $userModel->find($id);
-        (new OnboardingService())->createClinicWithAdmin($this->dto, (int) $this->operator['id']);
+        $originalCounts = $this->counts();
+        foreach (['new', (string) ((int) $id + 1), []] as $stale) {
+            try {
+                (new OnboardingService())->createClinicWithAdmin(['reviewed_admin'=>$stale] + $this->dto, (int) $this->operator['id']);
+                $this->fail('A different account cannot be linked without a new review');
+            } catch (\RuntimeException $error) {
+                $this->assertStringContainsString('ACCOUNT_CHANGED:', $error->getMessage());
+            }
+            $this->assertSame($originalCounts, $this->counts());
+        }
+        $reviewed = ['admin_password'=>null,'reviewed_admin'=>(string) $id] + $this->dto;
+        (new OnboardingService())->createClinicWithAdmin($reviewed, (int) $this->operator['id']);
         $this->assertSame($before, $userModel->find($id));
         $this->assertSame(1, $this->db->table('users')->where('email', $this->dto['admin_email'])->countAllResults());
     }
@@ -245,17 +319,73 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $this->assertSame($before, $this->counts());
     }
 
+    private function rejectedCreate(string $path, array $fields): string
+    {
+        $config = config('Security');
+        $hash = csrf_hash();
+        $post = $fields + $this->dto + [
+            'reviewed_admin'=>'previous-account',
+            'plan_versions'=>json_encode([$this->dto['plan_id']=>'previous-version'], JSON_THROW_ON_ERROR),
+            $config->tokenName=>$hash,
+        ];
+        $reply = $this->withSession()->withHeaders([
+            'Cookie'=>$config->cookieName . '=' . $hash, $config->headerName=>$hash,
+            'Referer'=>base_url('controlplane/clinics'),
+        ])->post($path, $post);
+        $reply->assertStatus(302);
+        $query = (string) parse_url($reply->getRedirectUrl(), PHP_URL_QUERY);
+        $this->assertMatchesRegularExpression('/^retry=[a-f0-9]{32}$/D', $query);
+        $reply->assertRedirectTo(base_url(ltrim(self::CREATE, '/') . '?' . $query));
+        foreach (['_ci_old_input', 'errors', 'error', 'success'] as $key) {
+            $reply->assertSessionMissing($key);
+        }
+        $stored = serialize(session()->getTempdata());
+        foreach ([$post['admin_password'], 'reviewed_admin', 'previous-account', 'plan_versions', 'previous-version',
+            $config->tokenName, $hash] as $private) {
+            $this->assertStringNotContainsString($private, $stored);
+        }
+        return self::CREATE . '?' . $query;
+    }
+
+    private function onboardingPage(string $path): \DOMXPath
+    {
+        $page = $this->withSession()->withHeaders([])->get($path);
+        $page->assertStatus(200);
+        $doc = new \DOMDocument();
+        @$doc->loadHTML('<?xml encoding="UTF-8">' . $page->response()->getBody());
+        $dom = new \DOMXPath($doc);
+        $this->assertSame(base_url(ltrim(self::CREATE, '/')), $dom->evaluate('string(//form[@id="platform-onboarding"]/@action)'));
+        $this->assertSame(1, $dom->query('//input[@name="admin_password" and @type="password" and not(@value)]')->length);
+        $this->assertSame(1, $dom->query('//input[@name="reviewed_admin" and @disabled and not(@value)]')->length);
+        return $dom;
+    }
+
     public function testAuthorizedCreatePostCommitsAndRedirects(): void
     {
+        $retry = $this->rejectedCreate(self::ALIAS, ['reviewed_admin'=>'new']);
+        $form = $this->onboardingPage($retry);
+        $this->assertSame(lang('Studio.planChanged'), $form->evaluate('string(//*[@role="alert" and @autofocus]/p)'));
+        $this->assertSame(0, $form->query('//select[@name="plan_id"]/option[@selected]')->length);
+        $versions = $form->evaluate('string(//input[@name="plan_versions"]/@value)');
+        $plan = $this->db->table('plans')->where('id', $this->dto['plan_id'])->get()->getRowArray();
+        $this->assertSame(\App\Services\PlatformPlanEditor::revision($plan),
+            json_decode($versions, true, flags: JSON_THROW_ON_ERROR)[$this->dto['plan_id']]);
         $security = service('security');
         $config = config('Security');
         $hash = $security->getHash();
-        $result = $this->withSession($this->sessionData)->withHeaders([
+        $result = $this->withSession()->withHeaders([
             'Cookie' => $config->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
-        ])->post('/controlplane/onboarding/clinic/create', array_merge($this->dto, [$config->tokenName => $hash]));
-        $result->assertRedirectTo('/controlplane/clinics');
+        ])->post(self::CREATE, $this->dto + ['reviewed_admin'=>'new', 'plan_versions' => $versions, $config->tokenName => $hash]);
         $clinic = $this->db->table('clinics')->where('name', $this->dto['clinic_name'])->get()->getRowArray();
         $this->assertNotEmpty($clinic);
+        $query = (string) parse_url($result->getRedirectUrl(), PHP_URL_QUERY);
+        $this->assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        $target = 'controlplane/clinics/' . $clinic['id'] . '?' . $query;
+        $result->assertRedirectTo(base_url($target));
+        $result->assertSessionMissing('success');
+        $detail = $this->withSession()->withHeaders([])->get('/' . $target);
+        $detail->assertStatus(200);
+        $detail->assertSee(lang('UI.onboardingCreated', [(int) $clinic['id']]));
         $this->assertTrue((new \App\Services\ClinicAdminLifecycleService())->getClinicAdministrator((int) $clinic['id'])['is_healthy']);
     }
 
@@ -276,34 +406,61 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
 
     public function testLocalizedFailureAndRenderedOnboardingJavaScript(): void
     {
+        session()->set('cp_ui_locale', 'en');
+        $first = ['clinic_name'=>'A & B عيادة', 'admin_name'=>'First Operator',
+            'admin_email'=>'first-tab@example.test', 'admin_password'=>'X7-rej'];
+        $validation = $this->rejectedCreate(self::ALIAS, $first);
+        $operation = $this->rejectedCreate(self::CREATE, ['plan_id'=>0]);
+        $this->assertNotSame($validation, $operation);
+
+        session()->setFlashdata('_ci_old_input', ['post'=>['clinic_name'=>'Unrelated draft']]);
+        session()->setFlashdata('error', 'Unrelated failure');
+        $blank = $this->onboardingPage(self::ALIAS);
+        $this->assertSame('', $blank->evaluate('string(//input[@name="clinic_name"]/@value)'));
+        $this->assertSame(0, $blank->query('//form[@data-recovered] | //main//*[@role="alert"]')->length);
+
+        // Resolve both submissions in reverse order, then follow each form's own language link.
+        $attempts = ['operation'=>$operation, 'validation'=>$validation];
         foreach (['en', 'ar'] as $locale) {
-            $data = array_replace($this->sessionData, ['cp_ui_locale' => $locale]);
-            session()->set($data);
-            service('language')->setLocale($locale);
-            $security = service('security');
-            $config = config('Security');
-            $hash = $security->getHash();
-            $result = $this->withSession($data)->withHeaders(['Cookie' => $config->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash])
-                ->post('/controlplane/onboarding/clinic/create', array_replace($this->dto, ['plan_id' => 0, $config->tokenName => $hash]));
-            $result->assertStatus(302);
-            $this->assertSame(lang('UI.onboardingInvalidPlan', [], $locale), session()->getFlashdata('error'));
-            $page = $this->withSession($data)->get('/controlplane/onboarding/clinic/create');
-            $page->assertStatus(200);
-            $html = $page->response()->getBody();
-            $this->assertStringContainsString('controlplane/onboarding/check-email', $html);
-            preg_match_all('/<script(?![^>]*\bsrc=)[^>]*>(.*?)<\/script>/is', $html, $scripts);
-            $this->assertNotEmpty($scripts[1]);
-            $path = WRITEPATH . 'onboarding-js-' . bin2hex(random_bytes(8)) . '.js';
-            try {
-                foreach ($scripts[1] as $script) {
-                    file_put_contents($path, $script);
-                    $output = [];
-                    exec('node --check ' . escapeshellarg($path) . ' 2>&1', $output, $status);
-                    $this->assertSame(0, $status, implode("\n", $output));
+            foreach ($attempts as $type=>$path) {
+                $dom = $this->onboardingPage($path);
+                parse_str(parse_url($path, PHP_URL_QUERY), $consumed);
+                $this->assertStringNotContainsString($consumed['retry'], implode(' ', session()->getTempKeys()));
+                $this->assertSame($locale, $dom->evaluate('string(/html/@lang)'));
+                $this->assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+                $this->assertSame(1, $dom->query('//form[@data-unsaved-form and @data-recovered]')->length);
+                $this->assertSame(1, $dom->query('//main//*[@role="alert" and @autofocus and @tabindex="-1"]')->length);
+                $expected = $type === 'validation' ? $first : $this->dto;
+                foreach (['clinic_name', 'admin_name', 'admin_email'] as $field) {
+                    $this->assertSame($expected[$field], $dom->evaluate("string(//input[@name='$field']/@value)"));
                 }
-            } finally {
-                unlink($path);
+                $html = $dom->document->saveHTML();
+                $this->assertStringNotContainsString($first['admin_password'], $html);
+                $this->assertStringNotContainsString($this->dto['admin_password'], $html);
+                $this->assertSame(base_url('controlplane/onboarding/check-email'), $dom->evaluate('string(//script[@data-endpoint]/@data-endpoint)'));
+                $selected = $dom->evaluate('string(//select[@name="plan_id"]/option[@selected]/@value)');
+                if ($type === 'operation') {
+                    $this->assertSame('', $selected);
+                    $this->assertSame(lang('UI.onboardingInvalidPlan', [], $locale), $dom->evaluate('string(//*[@role="alert"]/p)'));
+                } else {
+                    $this->assertSame((string) $this->dto['plan_id'], $selected);
+                    $this->assertSame(lang('CredentialForm.minLength', ['field'=>lang('UserRole.password', [], $locale), 'param'=>'8'], $locale),
+                        $dom->evaluate('string(//*[@role="alert"]//a[@href="#admin_password"])'));
+                }
+                $link = $dom->evaluate('string(//a[@data-retry-language]/@href)');
+                $this->assertSame(self::CREATE, parse_url($link, PHP_URL_PATH));
+                parse_str(parse_url($link, PHP_URL_QUERY), $query);
+                $this->assertSame($locale === 'en' ? 'ar' : 'en', $query['lang']);
+                $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $query['retry']);
+                $this->assertStringNotContainsString($query['retry'], $path);
+                $attempts[$type] = self::CREATE . '?' . parse_url($link, PHP_URL_QUERY);
             }
+        }
+        foreach (['studio-email-check','studio-platform-onboarding'] as $asset) {
+            $this->assertStringContainsString('/assets/js/' . $asset . '.js', $html);
+            $output = [];
+            exec('node --check ' . escapeshellarg(ROOTPATH . 'public/assets/js/' . $asset . '.js') . ' 2>&1', $output, $status);
+            $this->assertSame(0, $status, implode("\n", $output));
         }
         service('language')->setLocale('en');
     }

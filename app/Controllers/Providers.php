@@ -62,7 +62,14 @@ class Providers extends BaseController
             $length = (int) ($this->request->getPost('length') ?? 100);
             $searchParam = $this->request->getPost('search');
             $search = is_array($searchParam) ? trim((string) ($searchParam['value'] ?? '')) : '';
-            $typeFilter = trim((string) $this->request->getPost('type'));
+            $typeFilter = $this->request->getPost('type') ?? '';
+            if (!is_string($typeFilter) || !in_array(trim($typeFilter), ['', 'supplier', 'clinical_provider'], true)) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'success' => false,
+                    'error' => lang('Studio.listFailed'),
+                ]);
+            }
+            $typeFilter = trim($typeFilter);
 
             $length = max(1, min($length, 200));
 
@@ -78,14 +85,18 @@ class Providers extends BaseController
             // Integer supplier offsets and prefixed clinical keys cannot collide.
             // Stable sorting retains supplier-first ties and the original source order.
             $names = [];
-            if (in_array($typeFilter, ['', 'supplier', 'clinical_provider'], true)) {
-                foreach ($supplierRows as $offset => $supplier) {
-                    $names[$offset] = (string) ($supplier['name'] ?? '');
+            foreach ($supplierRows as $offset => $supplier) {
+                $names[$offset] = (string) ($supplier['name'] ?? '');
+            }
+            foreach ($groups as $key => $allocations) {
+                $identity = $allocations[0];
+                if (str_starts_with($key, 'guest:')) {
+                    // Only the recorded name identifies a guest, even on inconsistent old rows.
+                    $identity = ['provider_user_id' => null, 'first_name' => '', 'last_name' => '',
+                        'phone' => '', 'email' => ''] + $identity;
                 }
-                foreach ($groups as $key => $allocations) {
-                    if (ProviderPayoutModel::matchesDirectorySearch($allocations[0], $search)) {
-                        $names[$key] = $this->providerName($allocations[0]);
-                    }
+                if (ProviderPayoutModel::matchesDirectorySearch($identity, $search)) {
+                    $names[$key] = $this->providerName($identity);
                 }
             }
             uasort($names, 'strcasecmp');
@@ -160,10 +171,10 @@ class Providers extends BaseController
     private function providerName(array $p): string
     {
         $userId = (int) ($p['provider_user_id'] ?? 0);
-        $resolvedName = trim((string) ($p['first_name'] ?? '') . ' ' . (string) ($p['last_name'] ?? ''));
+        $resolvedName = trim(($p['first_name'] ?? '') . ' ' . ($p['last_name'] ?? ''));
         $snapshot = trim((string) ($p['provider_name_snapshot'] ?? ''));
         if ($resolvedName === '') {
-            $resolvedName = $snapshot !== '' ? $snapshot : ($userId > 0 ? 'User #' . $userId : lang('Provider.guestProvider'));
+            $resolvedName = $snapshot !== '' ? $snapshot : ($userId > 0 ? lang('Provider.userProvider') . ' #' . $userId : lang('Provider.guestProvider'));
         }
         return $resolvedName;
     }
@@ -178,11 +189,11 @@ class Providers extends BaseController
         $canOpenProfile = isset($profiles[$userId]);
 
         return [
-            'id' => $userId > 0 ? $userId : 0,
+            'id' => $isUserProvider ? $userId : 0,
             'type' => 'clinical_provider',
             'type_label' => $isUserProvider ? lang('Provider.typeClinicalProvider') : lang('Provider.typeGuestProvider'),
             'name' => $resolvedName,
-            'contact' => $this->bestContact($p['phone'] ?? '', '', $p['email'] ?? ''),
+            'contact' => $isUserProvider ? $this->bestContact($p['phone'] ?? '', '', $p['email'] ?? '') : '',
             'activity_count' => (int) ($p['payout_count'] ?? 0),
             'activity_label' => lang('Provider.providerActivity', ['cases' => (int) ($p['payout_count'] ?? 0)]),
             'outstanding' => $outstanding,
@@ -224,18 +235,25 @@ class Providers extends BaseController
         try {
             $clinicId = (int) session()->get('active_clinic_id');
             if ($clinicId <= 0) {
-                return $this->response->setJSON([]);
+                return $this->response->setStatusCode(422)->setJSON([]);
             }
 
             $supplierStats = $canViewInventory ? $this->supplierModel->getDirectoryStatsByClinic($clinicId) : [];
             $providerStats = $canViewFinance ? $this->providerPayoutModel->getDirectoryProviderStats($clinicId) : [];
+
+            $outstandingLabel = '';
+            if ($canViewFinance) {
+                $outstandingLabel = $providerStats['total'] === 0 && $providerStats['currency_buckets'] === []
+                    ? lang('Provider.noPayouts')
+                    : \App\Services\ProviderCurrencySummary::format($providerStats, 'outstanding_balance');
+            }
 
             return $this->response->setJSON([
                 'total_suppliers' => $canViewInventory ? $supplierStats['total'] : 0,
                 'active_suppliers' => $canViewInventory ? $supplierStats['active'] : 0,
                 'total_providers' => $canViewFinance ? $providerStats['total'] : 0,
                 'outstanding_balance' => $canViewFinance ? $providerStats['outstanding_balance'] : 0,
-                'outstanding_label' => $canViewFinance ? \App\Services\ProviderCurrencySummary::format($providerStats, 'outstanding_balance') : '',
+                'outstanding_label' => $outstandingLabel,
                 'currency_buckets' => $canViewFinance ? $providerStats['currency_buckets'] : [],
                 'total_combined' => ($canViewInventory ? $supplierStats['total'] : 0) + ($canViewFinance ? $providerStats['total'] : 0),
             ]);

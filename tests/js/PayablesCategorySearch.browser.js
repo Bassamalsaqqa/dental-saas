@@ -10,6 +10,7 @@ async(page)=>{
    await p.locator('#money-rows tr[data-review-key]').nth(2).waitFor();
    const config=await p.locator('#money-workspace-config').textContent().then(JSON.parse);
    const label=config.expenseCategories.salaries;
+   assert(label&&label!=='salaries','Missing localized salary label');
    const salary=p.locator('#money-rows tr').filter({hasText:'SAL-SYN'});
    assert(await salary.locator('td').nth(2).innerText()===label,'Table displays raw salary category');
    const legacy=p.locator('#money-rows tr').filter({hasText:'OTHER-SYN'}).locator('td').nth(2);
@@ -18,7 +19,9 @@ async(page)=>{
    const search=p.locator('#money-search');
    for(const query of [label,'salaries']){
     await search.fill(query);
-    await p.waitForFunction(()=>document.querySelectorAll('#money-rows tr[data-review-key]').length===1);
+    // Wait for this query to finish, even when the previous query matched the same row.
+    await p.locator('.money-ledger-panel > .money-feedback').waitFor({state:'hidden'});
+    assert(await p.locator('#money-rows tr[data-review-key]').count()===1,'Search must match only the salary bill');
     assert(await p.locator('#money-rows').innerText().then(t=>t.includes('SAL-SYN')&&!t.includes('RENT-SYN')),'Localized/raw search selected wrong payable');
    }
    await search.fill('no synthetic match');

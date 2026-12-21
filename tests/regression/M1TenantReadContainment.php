@@ -63,10 +63,12 @@ try {
  $activityModel=new \App\Models\ActivityLogModel($db); $activityReflection=new ReflectionClass($activityModel);
  $language=service('language'); $priorLocale=$language->getLocale();
  try { foreach(['en','ar'] as $locale) { $language->setLocale($locale);
-  foreach([['buildTreatmentNotificationMessage',$ownTreatment,$badTreatment],['buildFinanceNotificationMessage',$ownFinance,$badFinance]] as [$method,$validId,$badId]) {
-   $reflectionMethod=$activityReflection->getMethod($method);
-   $validMessage=$reflectionMethod->invoke($activityModel,['entity_id'=>$validId,'clinic_id'=>1],'Synthetic Operator','create');
-   $badMessage=$reflectionMethod->invoke($activityModel,['entity_id'=>$badId,'clinic_id'=>1],'Synthetic Operator','create');
+  foreach([['treatment',$ownTreatment,$badTreatment],['finance',$ownFinance,$badFinance]] as [$method,$validId,$badId]) {
+   $records=$activityReflection->getMethod('relatedNotificationRecords')->invoke($activityModel,1,$method,[$validId,$badId]);
+   $reflectionMethod=$activityReflection->getMethod('buildStructuredMessage');
+   $row=['entity_type'=>$method,'action'=>'create'];
+   $validMessage=$reflectionMethod->invoke($activityModel,$row,'Synthetic Operator',$records[$validId]??null);
+   $badMessage=$reflectionMethod->invoke($activityModel,$row,'Synthetic Operator',$records[$badId]??null);
    $assert(is_string($validMessage) && str_contains($validMessage,$ownName),$locale.' '.$method.' preserves own-clinic patient identity');
    $assert(is_string($badMessage) && !str_contains($badMessage,$foreignName) && (str_contains($badMessage,lang('UI.notificationUnknownPatient')) || str_contains($badMessage,lang('UI.notificationUnknownRecordTarget'))),$locale.' '.$method.' displays unknown instead of foreign patient');
   }

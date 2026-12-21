@@ -1,4 +1,4 @@
-<section id="tab-email-templates" class="settings-content" hidden aria-labelledby="nav-email-templates">
+<section id="tab-email-templates" class="settings-content" aria-labelledby="nav-email-templates">
 <div class="settings-template-facts">
 <?php foreach(['total'=>'Total','active'=>'Active','draft'=>'Draft','filtered'=>'Filtered'] as $k=>$label): ?>
 <span>
@@ -49,17 +49,23 @@
 </p>
 <?php endif; ?>
 <?php foreach($templates??[] as $template): ?>
-<a class="settings-template-link" href="<?= base_url('controlplane/settings?tab=email-templates&template_id='.(int)$template['id']) ?>" <?= (int)($activeTemplate['id']??0)===(int)$template['id']?'aria-current="true"':'' ?>>
+<a class="settings-template-link" href="<?= esc(base_url('controlplane/settings?' . http_build_query(['tab'=>'email-templates','template_id'=>(int) $template['id']] + $templateFilters) . '#template-editor'), 'attr') ?>" <?= (int)($activeTemplate['id']??0)===(int)$template['id']?'aria-current="true"':'' ?>>
 <strong>
 <?= esc($template['name']) ?>
 </strong>
 <span>
 <?= esc($template['slug']) ?>
-</span><span><?= in_array($template['status']??'', ['active','draft'],true)?$st($template['status']==='active'?'Active':'Draft'):esc($template['status']??'?') ?> ? <?= esc($template['updated_at']??'?') ?></span>
+</span><span><?= in_array($template['status']??'', ['active','draft'],true)?$st($template['status']==='active'?'Active':'Draft'):esc($template['status']??'?') ?> · <?= esc($template['updated_at']??'?') ?></span>
 </a>
 <?php endforeach; ?>
 </section>
-<?php $editorTemplate=$activeTemplate??null;$settingOpen('controlplane/settings/email-templates'.($editorTemplate?'/'.(int)$editorTemplate['id']:''),$editorTemplate?'EditTemplate':'NewTemplate'); ?>
+<?php
+$editorTemplate = ($feedback['draft'] ?? []) + ($activeTemplate ?? []);
+$settingOpen('controlplane/settings/email-templates' . ($activeTemplate ? '/' . (int) $activeTemplate['id'] : ''),
+    $activeTemplate ? 'EditTemplate' : 'NewTemplate', 'id="template-editor" tabindex="-1"');
+?>
+<input type="hidden" name="filter_q" value="<?= esc($templateFilters['q'] ?? '', 'attr') ?>">
+<input type="hidden" name="filter_status" value="<?= esc($templateFilters['status'] ?? '', 'attr') ?>">
 <div class="settings-fields">
 <div class="form-field">
 <label for="email-name">

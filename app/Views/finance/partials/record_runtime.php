@@ -4,6 +4,10 @@ const financeFieldLabels = <?= json_encode([
     'invalidDate' => lang('Finance.invalidSettlementDate'),
     'datePicker' => lang('Finance.datePickerHint'),
     'invalidRate' => lang('Finance.invalidDocumentRate'),
+    'invalidAmount' => lang('Finance.twoDecimalAmount'),
+    'excess' => lang('Finance.invalidPaymentAmount'),
+    'refundExcess' => lang('Finance.invalidRefundAmount'),
+    'conversion' => lang('Finance.invalidConversion'),
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 function openFinanceModal(id, trigger = null) { window.StudioFinanceTask?.open(id, trigger); }
 function closeFinanceModal(id) { window.StudioFinanceTask?.requestClose(id); }
@@ -41,6 +45,16 @@ function syncSettlementForm(form) {
     const fx = form.querySelector('[data-settlement-fx]');
     if (fx) fx.hidden = currency === financeBaseCurrency;
     baseOutput.value = window.financeReceiptPreview(amountInput.value, rateInput?.value ?? '1');
+    const limit = form.dataset.verifiedLimit;
+    const remaining = window.financeRemainderPreview(limit, baseOutput.value);
+    const invalidConversion = amountInput.value && (rateInput?.value ?? '1') && !baseOutput.value;
+    const excess = form.id === 'invoiceRefundForm' ? financeFieldLabels.refundExcess : financeFieldLabels.excess;
+    amountInput.setCustomValidity(invalidConversion ? financeFieldLabels.conversion : limit && baseOutput.value && !remaining ? excess : '');
+
+    const preview = form.querySelector('[data-receipt-preview]');
+    if (!preview) return;
+    preview.hidden = !remaining;
+    preview.querySelector('bdi').textContent = remaining ? remaining + ' ' + financeBaseCurrency : '';
 }
 
 function initSettlementForm(form) {
@@ -48,6 +62,26 @@ function initSettlementForm(form) {
         return;
     }
 
+    // Number controls discard Arabic digits on paste before an input listener can normalize them.
+    for (const field of form.querySelectorAll('[data-receipt-amount], [data-settlement-rate]')) {
+        if (field.inputMode !== 'decimal') continue;
+        field.type = 'text';
+        field.pattern = String.raw`(?!0*(?:\.0{1,2})?$)(?:[0-9]{1,15}(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
+        field.addEventListener('input', () => {
+            const normalized = (window.StudioDigits?.(field.value) ?? field.value).replace(/٫/g, '.');
+            if (normalized !== field.value) {
+                const caret = field.selectionStart;
+                field.value = normalized;
+                field.setSelectionRange(caret, caret);
+            }
+            field.setCustomValidity('');
+        });
+        if (field.hasAttribute('data-receipt-amount')) {
+            field.addEventListener('invalid', () => {
+                if (field.validity.valueMissing || field.validity.patternMismatch) field.setCustomValidity(financeFieldLabels.invalidAmount);
+            });
+        }
+    }
     const rate = form.querySelector('[data-settlement-rate]');
     if (rate) {
         rate.addEventListener('invalid', () => rate.setCustomValidity(financeFieldLabels.invalidRate));

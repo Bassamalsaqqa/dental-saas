@@ -1,0 +1,81 @@
+.provider-directory .provider-empty:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 16px;
+    background: var(--color-surface-tonal);
+    border-radius: var(--radius-control);
+}
+.provider-directory .grid-scroll:has(.money-table[hidden]),
+.provider-directory .provider-back,
+.provider-directory .money-record-facts > [hidden],
+.provider-directory[data-directory-scope="supplier"] .money-table td:nth-child(5) strong {
+    display: none;
+}
+.provider-directory[data-directory-scope="supplier"] .money-table td:nth-child(5) small {
+    font-size: var(--studio-font-16, 16px);
+    color: var(--color-ink);
+}
+.provider-directory .money-partner-summary dd {
+    overflow-wrap: anywhere;
+    overflow: visible;
+}
+.provider-directory .money-table td:is(:first-child, :nth-child(3), :nth-child(5), :last-child) :is(.money-review, span, strong) {
+    unicode-bidi: plaintext;
+}
+.provider-directory :is(.money-review, .money-partner-summary dl, [data-supplier-error]):focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+}
+.provider-directory .money-review {
+    scroll-margin: 12px;
+}
+.provider-directory :is(.money-ledger-tools, .money-heading > div, .money-record-body, .money-record-drawer header > div) {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+.provider-directory :is(.money-supplier-form footer, .money-pagination > div) {
+    flex-wrap: wrap;
+}
+@media (max-width: 650px) {
+    .provider-directory .provider-back {
+        display: inline-flex;
+        min-block-size: 44px;
+    }
+    .provider-directory .money-ledger-tools {
+        inline-size: 100%;
+    }
+    .provider-directory .money-ledger-tools label:first-child {
+        min-inline-size: min(100%, 12rem);
+    }
+    .provider-directory .money-partner-summary dl > div {
+        flex-basis: 100%;
+        gap: 4px 12px;
+    }
+    .provider-directory .money-record-drawer > header {
+        position: static;
+        gap: 12px;
+        padding: 16px;
+    }
+    .provider-directory .money-record-body {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+    }
+    .provider-directory .money-record-facts {
+        gap: 6px;
+        padding: 8px;
+    }
+    .provider-directory .money-record-facts > div {
+        padding: 8px 12px;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+    .provider-directory :is(.money-record-actions, .money-supplier-form footer) .button {
+        flex: 1 1 10rem;
+        min-block-size: 44px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        text-align: center;
+    }
+}

@@ -10,6 +10,12 @@ final class ProviderCurrencySummary
         return preg_match('/^[A-Z]{3}$/D', $value) ? $value : 'UNKNOWN';
     }
 
+    /** A cancelled allocation keeps its payment history, but contributes no current debt. */
+    public static function outstanding(array $allocation): float
+    {
+        return ($allocation['status'] ?? '') === 'void' ? 0.0 : (float) ($allocation['provider_balance_due'] ?? 0);
+    }
+
     public static function summarize(array $rows, array $cashRows = []): array
     {
         $keys = ['total_provider_share', 'total_provider_paid', 'total_provider_paid_cash',
@@ -24,9 +30,7 @@ final class ProviderCurrencySummary
             $ensure($currency);
             $buckets[$currency]['total_provider_share'] += (float) ($row['provider_share_amount'] ?? 0);
             $buckets[$currency]['total_provider_paid'] += (float) ($row['provider_paid_amount'] ?? 0);
-            if (($row['status'] ?? '') !== 'void') {
-                $buckets[$currency]['total_provider_balance'] += (float) ($row['provider_balance_due'] ?? 0);
-            }
+            $buckets[$currency]['total_provider_balance'] += self::outstanding($row);
             $invoice = (string) ($row['finance_id'] ?? ('row:' . ($row['id'] ?? 'unknown')));
             $invoices[$invoice][$currency][] = $row;
         }

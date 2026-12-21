@@ -34,11 +34,19 @@ class MockElement {
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
   dispatchEvent(ev) { (this.listeners[ev.type] || []).forEach(fn => fn(ev)); }
   closest() { return null; }
+  get selectedOptions() { return this.options.filter(option => option.value === this.value); }
   replaceChildren(...nodes) {
     this.options = nodes;
     const sel = nodes.find(o => o.selected);
     this.value = sel ? sel.value : (nodes[0] ? nodes[0].value : '');
   }
+}
+
+class ReviewNode {
+  constructor(tag) { this.tag = tag; this.children = []; }
+  get childElementCount() { return this.children.length; }
+  append(node) { if (typeof node !== 'string') this.children.push(node); }
+  replaceChildren(...nodes) { this.children = nodes; }
 }
 
 function renderScenario(locale, scenario) {
@@ -111,7 +119,7 @@ function parseBookingHtml(html) {
   const csrfHidden = { name: 'csrf_test_name', value: 'initial_csrf' };
 
   return {
-    html, config, configText, form, formEvents,
+    html, config, configText, form, formEvents, selectTag,
     dateEl, durEl, resourceEl, roomEl, timeEl, feedbackEl, retryEl, noticeEl, pastHintEl,
     csrfMeta, csrfNameMeta, csrfHidden,
   };
@@ -129,6 +137,8 @@ function mountStudioBooking(parsed, fetchImpl) {
     'booking-past-date-hint': parsed.pastHintEl,
   };
   const doc = {
+    documentElement: {lang: parsed.html.match(/<html lang="([^"]+)"/)?.[1]},
+    createElement: tag => new ReviewNode(tag),
     getElementById: (id) => elementsById[id] || null,
     querySelector: (sel) => {
       if (sel === '[data-appointment-room]') return parsed.roomEl;
@@ -327,6 +337,19 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.ok(parsed.html.includes('Column A')); checks++;
     }
 
+    // A create-only user may submit a time but cannot read availability.
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'create-only'));
+      assert.match(parsed.html, /<input type="time" id="appointmentTime" name="appointment_time" required/); checks++;
+      assert.equal(parsed.config.manualTime, true); checks++;
+      parsed.resourceEl.value = '11';
+      parsed.timeEl.value = '11:15';
+      const requests = [];
+      mountStudioBooking(parsed, url => requests.push(url));
+      assert.equal(requests.length, 0); checks++;
+      assert.equal(parsed.timeEl.value, '11:15'); checks++;
+    }
+
     // 6. New booking: no edit proof, no intent=edit, never injects originalTime, toggles past-date hint when date < today
     {
       const parsed = parseBookingHtml(renderScenario(locale, 'create-dynamic'));
@@ -347,6 +370,64 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.pastHintEl.hidden, false); checks++;
       assert.ok(parsed.pastHintEl.textContent.length > 0); checks++;
       assert.equal(parsed.pastHintEl.textContent, parsed.config.labels.pastHint); checks++;
+    }
+
+    // Booking review uses the selected labels and clears while availability changes.
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'create-dynamic'));
+      const {form, selectTag, timeEl, dateEl} = parsed;
+      const patient = new MockElement('patientSelect', '5');
+      const type = new MockElement('appointmentType');
+      const review = new ReviewNode('p');
+      assert.match(parsed.html, /role="status" data-booking-review/); checks++;
+      assert.ok(selectTag(patient.id).open.includes(locale === 'ar' ? 'الاسم أو الهاتف أو رقم الملف' : 'Name, phone or file number')); checks++;
+      for (const control of [type, parsed.resourceEl, parsed.roomEl, parsed.durEl]) {
+        control.options = Array.from(selectTag(control.id).body.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g),
+          ([,value,text]) => new MockOption(text, value));
+      }
+      patient.options = ['5','6'].map(id => new MockOption('ريم (0500000000) · \u2066F-00' + id + '\u2069', id));
+      form.elements = {namedItem: name => ({patient_id:patient, appointment_type:type})[name]};
+      form.querySelector = selector => selector === '[data-booking-review]' ? review : null;
+      const listeners = {};
+      form.addEventListener = (event, fn) => { listeners[event] = fn; };
+      const requests = [];
+      mountStudioBooking(parsed, () => new Promise(resolve => requests.push(resolve)));
+      const available = {ok:true, json:async () => [{value:'11:00', display:'11:00'}]};
+      requests[0](available);
+      await flush();
+      timeEl.value = '11:00';
+      listeners.change();
+      assert.equal(review.hidden, true); checks++;
+      type.value = 'treatment';
+      listeners.change();
+      const row = index => review.children[index].children.map(node => node.textContent);
+      assert.equal(review.hidden, false); checks++;
+      assert.deepEqual(row(0), [patient.options[0].text]); checks++;
+      assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', '#11 - Synthetic Doctor', 'Room one']); checks++;
+      assert.equal(row(2)[1], '11:00'); checks++;
+      assert.equal(row(2)[2], parsed.durEl.selectedOptions[0].text); checks++;
+      type.value = 'follow_up';
+      listeners.change();
+      assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
+      patient.value = '6';
+      patient.dispatchEvent({type:'patientselection'});
+      assert.deepEqual(row(0), [patient.options[1].text]); checks++;
+      assert.equal(requests.length, 1); checks++;
+      const previousDay = row(2)[0];
+      dateEl.value = '2026-12-08';
+      dateEl.dispatchEvent({type:'change'});
+      assert.equal(review.hidden, true); checks++;
+      requests[1](available);
+      await flush();
+      assert.equal(review.hidden, false); checks++;
+      assert.notEqual(row(2)[0], previousDay); checks++;
+      assert.match(row(2)[0], /8.*2026/); checks++;
+      assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
+      listeners['studio:refresh-slots']({type:'studio:refresh-slots'});
+      requests[2](available);
+      await flush();
+      assert.equal(review.hidden, true); checks++;
+      assert.equal(review.childElementCount, 0); checks++;
     }
 
     // Returning from doctor setup carries an intended time, never a reserved slot.

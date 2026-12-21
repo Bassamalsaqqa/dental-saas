@@ -81,6 +81,73 @@ class SettingsModel extends TenantAwareModel
         return $setting ? $this->parseValue($setting['setting_value'], $setting['setting_type']) : $default;
     }
 
+    /** Read one global form as a unit. A locking read must use the writer's transaction. */
+    public function globalValues(array $keys, bool $lock = false): array
+    {
+        if (!$keys || ($lock && !$this->db->transDepth)) {
+            throw new \LogicException('Missing global section or transaction.');
+        }
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        $sql = "SELECT setting_key, setting_value, setting_type FROM {$table}
+            WHERE clinic_id IS NULL AND setting_key IN ? ORDER BY setting_key";
+        $rows = $this->db->query($sql . ($lock ? ' FOR UPDATE' : ''), [$keys])->getResultArray();
+        $settings = [];
+        foreach ($rows as $row) {
+            $key = $row['setting_key'];
+            // A duplicate is ambiguous. A subsequent edit must not silently pick one of the rows.
+            $settings[$key] = array_key_exists($key, $settings) ? null
+                : $this->parseValue($row['setting_value'], $row['setting_type']);
+        }
+        return $settings;
+    }
+
+    public static function kioskRevision(int $clinic, array $settings): string
+    {
+        return hash('sha256', json_encode([
+            $clinic, !empty($settings['kiosk_enabled']), $settings['kiosk_pin_hash'] ?? '',
+            $settings['kiosk_default_language'] ?? 'ar',
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** Return false only for a concurrent change. A write failure has an unknown outcome. */
+    public function saveKiosk(int $clinic, string $revision, bool $enabled, ?string $pinHash): bool
+    {
+        $db = $this->db;
+        if ($clinic <= 0 || $clinic !== (int) session('active_clinic_id')
+            || $db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
+            throw new \RuntimeException('Kiosk settings unavailable.');
+        }
+        try {
+            // Lock the same parent even when no settings rows have been written yet.
+            $parents = $db->escapeIdentifiers($db->prefixTable('clinics'));
+            $table = $db->escapeIdentifiers($db->prefixTable($this->table));
+            if (!$db->query("SELECT id FROM {$parents} WHERE id = ? FOR UPDATE", [$clinic])->getRowArray()) {
+                throw new \RuntimeException('Missing kiosk clinic.');
+            }
+            $rows = $db->query("SELECT setting_key, setting_value, setting_type FROM {$table}
+                WHERE clinic_id = ? AND setting_key IN ('kiosk_pin_hash', 'kiosk_enabled', 'kiosk_default_language')
+                FOR UPDATE", [$clinic])->getResultArray();
+            $current = [];
+            foreach ($rows as $row) {
+                $current[$row['setting_key']] = $this->parseValue($row['setting_value'], $row['setting_type']);
+            }
+            if (!hash_equals(self::kioskRevision($clinic, $current), $revision)) {
+                $db->transRollback();
+                return false;
+            }
+            if (($enabled && !$pinHash && empty($current['kiosk_pin_hash']))
+                || !$this->setSetting('kiosk_enabled', (int) $enabled)
+                || ($pinHash !== null && !$this->setSetting('kiosk_pin_hash', $pinHash))
+                || !$db->transStatus() || !$db->transCommit()) {
+                throw new \RuntimeException('Kiosk changes could not be verified.');
+            }
+            return true;
+        } catch (\Throwable $error) {
+            if ($db->transDepth === 1) $db->transRollback();
+            throw $error;
+        }
+    }
+
     /**
      * Set a setting value
      */

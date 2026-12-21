@@ -65,7 +65,12 @@ try {
     check($db->table('suppliers')->where(['clinic_id'=>$clinic,'id'=>$supplier])->update(['contact_person'=>'عيادة %_']));
     check($db->table('inventory')->insert($common + ['supplier_id'=>$supplier,'item_name'=>'Synthetic',
         'category'=>'supplies','quantity'=>5,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>1,'status'=>'active']));
-    check($db->table('inventory_supplier_links')->insert($common + ['supplier_id'=>$supplier,'inventory_id'=>$db->insertID()]));
+    $item = (int)$db->insertID();
+    $alternate = (int)$documents[1]['supplier_id'];
+    check($alternate > 0 && $alternate !== $supplier);
+    foreach ([$supplier, $alternate] as $source) {
+        check($db->table('inventory_supplier_links')->insert($common + ['supplier_id'=>$source,'inventory_id'=>$item]));
+    }
 
     $dated = $read->projection($clinic, '9999-12-31', false);
     $current = $read->currentSupplierBills($clinic);
@@ -122,9 +127,17 @@ try {
     foreach (['عيادة','!%','!_','!%!_'] as $term) {
         $matches = $model->getDirectoryDataByClinic($clinic, $term, true);
         check(count($matches) === 1 && (int)$matches[0]['id'] === $supplier);
-        check((int)$matches[0]['item_count'] === 2 && (float)$matches[0]['open_balance'] === 68.0);
+        check((int)$matches[0]['item_count'] === 1 && (float)$matches[0]['open_balance'] === 68.0);
     }
+    // The same item belongs to both suppliers. Only the first has overlapping sources.
+    $stockOnly = array_column($model->getDirectoryDataByClinic($clinic), null, 'id');
+    check((int)$stockOnly[$supplier]['item_count'] === 1 && (int)$stockOnly[$alternate]['item_count'] === 1);
+    check(!array_key_exists('open_balance', $stockOnly[$supplier]) && !array_key_exists('bill_count', $stockOnly[$alternate]));
+    check($db->table('inventory')->insert($common + ['supplier_id'=>$alternate,'item_name'=>'Synthetic direct',
+        'category'=>'supplies','quantity'=>0,'unit'=>'pieces','min_quantity'=>1,'unit_price'=>1,'status'=>'inactive']));
     $directory = array_column($model->getDirectoryDataByClinic($clinic, '', true), null, 'id');
+    check((int)$directory[$supplier]['item_count'] === 1 && (int)$directory[$alternate]['item_count'] === 2);
+    check((int)$directory[$documents[2]['supplier_id']]['item_count'] === 0);
     check(count($directory) === 100 && !$model->billsForClinic($foreign, $supplier));
     foreach ([1,2,5,10] as $i) {
         $entry = $directory[$documents[$i]['supplier_id']];

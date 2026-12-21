@@ -10,6 +10,34 @@ use CodeIgniter\Test\CIUnitTestCase;
 /** Pure read-side regression: no controller constructor, database or stored-row mutation. */
 final class ActivityLogActorPresentationTest extends CIUnitTestCase
 {
+    public function testCreationIsNotProofOfPaymentAndAuditEvidenceIsUnchanged(): void
+    {
+        $controller = (new \ReflectionClass(ActivityLog::class))->newInstanceWithoutConstructor();
+        $format = new \ReflectionMethod(ActivityLog::class, 'formatActivity');
+        $language = service('language');
+        $previous = $language->getLocale();
+        try {
+            foreach (['en', 'ar'] as $locale) {
+                $language->setLocale($locale);
+                foreach (['create'=>'UI.notificationTitleFinanceCreate', 'payment'=>'Finance.paymentRecorded',
+                        'refund'=>'ActivityLog.refundRecorded'] as $action=>$label) {
+                    $row = ['id'=>8, 'email'=>null, 'action'=>$action, 'entity_type'=>'finance', 'entity_id'=>4,
+                        'description'=>'Captured description وصف محفوظ', 'created_at'=>'2026-12-01 12:30:00',
+                        'metadata'=>'{"currency":"ILS"}', 'ip_address'=>'127.0.0.1', 'user_agent'=>'Fixture'];
+                    $dto = $format->invoke($controller, $row);
+                    self::assertNotSame($label, $dto['title']);
+                    self::assertSame(lang($label), $dto['title']);
+                    self::assertSame($row['description'], $dto['description']);
+                    self::assertSame($row['action'], $dto['action']);
+                    self::assertSame(['currency'=>'ILS'], $dto['metadata']);
+                }
+                self::assertNotSame(lang('UI.notificationTitleFinanceCreate'), lang('Finance.paymentRecorded'));
+            }
+        } finally {
+            $language->setLocale($previous);
+        }
+    }
+
     public function testOnlyExplicitKioskSigningEvidenceGetsLocalizedActorLabel(): void
     {
         $controller = (new \ReflectionClass(ActivityLog::class))->newInstanceWithoutConstructor();

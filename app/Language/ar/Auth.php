@@ -20,11 +20,12 @@
 return [
 	// Errors
 	'error_security' => 'فشل هذا الطلب في اجتياز فحوصات الأمان.',
+	'platform_admin_required' => 'هذا الإجراء متاح لمسؤول المنصة فقط.',
 
 	// Login
 	'login_heading'         => 'تسجيل الدخول',
-	'login_subheading'      => 'أدخل اسم المستخدم أو البريد الإلكتروني وكلمة المرور للوصول إلى مساحة عمل العيادة.',
-	'login_identity_label'  => 'اسم المستخدم أو البريد الإلكتروني',
+	'login_subheading'      => 'ادخل إلى العيادة باستخدام حسابك.',
+	'login_identity_label'  => 'البريد الإلكتروني',
 	'login_password_label'  => 'كلمة المرور',
 	'login_remember_label'  => 'إبقائي مسجلاً للدخول',
 	'login_submit_btn'      => 'تسجيل الدخول',
@@ -58,15 +59,6 @@ return [
 	'index_inactive_link'     => 'غير نشط',
 	'index_create_user_link'  => 'إضافة مستخدم',
 	'index_create_group_link' => 'إضافة مجموعة',
-
-	// Deactivate User
-	'deactivate_heading'                  => 'تعطيل حساب المستخدم',
-	'deactivate_subheading'               => 'هل تريد تعطيل حساب «%s»؟',
-	'deactivate_confirm_y_label'          => 'نعم:',
-	'deactivate_confirm_n_label'          => 'لا:',
-	'deactivate_submit_btn'               => 'إرسال',
-	'deactivate_validation_confirm_label' => 'التأكيد',
-	'deactivate_validation_user_id_label' => 'معرّف المستخدم',
 
 	// Create User
 	'create_user_heading'                           => 'إضافة مستخدم',

@@ -36,7 +36,7 @@ class WhatsAppClient
      */
     public function sendText(int $clinicId, array $channelConfig, array $recipient, string $messageBody, ?int $patientId = self::MISSING_PATIENT_SCOPE): array
     {
-        $requestBody = $this->buildRecipientRequestBody($recipient);
+        $requestBody = $this->buildRecipientRequestBody($recipient, $identity);
         if (($requestBody['error'] ?? null) !== null) {
             return $this->terminalFailure((string) $requestBody['error'], (string) ($requestBody['message'] ?? 'Invalid WhatsApp recipient.'));
         }
@@ -51,7 +51,7 @@ class WhatsAppClient
             ],
         ]);
 
-        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId);
+        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId, $identity);
     }
 
     public function sendTemplate(int $clinicId, array $channelConfig, array $recipient, string $templateName, string $languageCode = 'en_US', array $components = [], ?int $patientId = self::MISSING_PATIENT_SCOPE): array
@@ -63,7 +63,7 @@ class WhatsAppClient
 
         $languageCode = trim($languageCode) !== '' ? trim($languageCode) : 'en_US';
 
-        $requestBody = $this->buildRecipientRequestBody($recipient);
+        $requestBody = $this->buildRecipientRequestBody($recipient, $identity);
         if (($requestBody['error'] ?? null) !== null) {
             return $this->terminalFailure((string) $requestBody['error'], (string) ($requestBody['message'] ?? 'Invalid WhatsApp recipient.'));
         }
@@ -84,14 +84,16 @@ class WhatsAppClient
             $requestBody['template']['components'] = $components;
         }
 
-        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId);
+        return $this->sendRequest($clinicId, $channelConfig, $requestBody, $patientId, $identity);
     }
 
-    private function buildRecipientRequestBody(array $recipient): array
+    private function buildRecipientRequestBody(array $recipient, ?array &$identity = null): array
     {
         $waNumber = trim((string) ($recipient['wa_number'] ?? ''));
         $bsuid = trim((string) ($recipient['bsuid'] ?? ''));
         $parentBsuid = trim((string) ($recipient['parent_bsuid'] ?? ''));
+        // Pin the exact scalar values used to address this body, including any unsent parent.
+        $identity = ['wa_number' => $waNumber, 'bsuid' => $bsuid, 'parent_bsuid' => $parentBsuid];
 
         $requestBody = [];
         if ($waNumber !== '') {
@@ -181,7 +183,7 @@ class WhatsAppClient
         ]) ?? '';
     }
 
-    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId): array
+    private function sendRequest(int $clinicId, array $channelConfig, array $requestBody, ?int $patientId, array $recipient): array
     {
         $configuredPhoneNumberId = self::clinicSenderId($channelConfig);
         $secretPhoneNumberId = trim((string) ($this->platformSecretModel->getSecret('wa_phone_number_id') ?? ''));
@@ -208,7 +210,8 @@ class WhatsAppClient
         if ($body === false) {
             return $this->terminalFailure('WA_INVALID_PAYLOAD', 'WhatsApp payload could not be encoded.');
         }
-        $sendWithPhoneNumberId = function (string $targetPhoneNumberId) use ($apiVersion, $accessToken, $timeout, $body, $clinicId, $patientId) {
+        $quota = new WhatsAppCallQuota($recipient);
+        $sendWithPhoneNumberId = function (string $targetPhoneNumberId) use ($apiVersion, $accessToken, $timeout, $body, $clinicId, $patientId, $quota) {
             $endpoint = $this->baseUrl . '/' . $apiVersion . '/' . rawurlencode($targetPhoneNumberId) . '/messages';
 
             // Failed CI clients retain request options; never reuse a default client.
@@ -225,7 +228,7 @@ class WhatsAppClient
                 ],
                 'body' => $body,
             ];
-            $refusal = (new WhatsAppCallQuota())->admit($clinicId, $patientId);
+            $refusal = $quota->admit($clinicId, $patientId);
             if ($refusal !== null) {
                 return ['local_refusal' => $refusal] + $this->terminalFailure($refusal, 'WhatsApp call not admitted.');
             }

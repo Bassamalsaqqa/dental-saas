@@ -53,10 +53,15 @@ class InventoryStockMovementModel extends TenantAwareModel
         )->getRowArray() !== null;
     }
 
-    public function findReceipt(int $clinicId, int $movementId): ?array
+    public function findReceipt(int $clinicId, int $movementId, ?int $inventoryId = null): ?array
     {
         if ($clinicId <= 0 || $movementId <= 0) {
             return null;
+        }
+        if ($inventoryId !== null) {
+            $this->select('inventory_batches.lot_number as batch_lot_number, inventory_batches.expiry_date as batch_expiry_date')
+                ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id AND inventory_batches.inventory_id = inventory_stock_movements.inventory_id', 'left')
+                ->where('inventory_stock_movements.inventory_id', $inventoryId);
         }
         return $this->select('inventory_stock_movements.*, inventory.item_name')
             ->join('inventory', 'inventory.id = inventory_stock_movements.inventory_id AND inventory.clinic_id = inventory_stock_movements.clinic_id')
@@ -75,6 +80,7 @@ class InventoryStockMovementModel extends TenantAwareModel
             ->where('inventory_stock_movements.clinic_id', $clinicId)
             ->where('inventory_stock_movements.inventory_id', $inventoryId)
             ->orderBy('inventory_stock_movements.created_at', 'DESC')
+            ->orderBy('inventory_stock_movements.id', 'DESC')
             ->limit($limit)
             ->findAll();
     }
@@ -123,8 +129,11 @@ class InventoryStockMovementModel extends TenantAwareModel
                 ->orLike('inventory.category', $q)
                 ->orLike('inventory_stock_movements.notes', $q)
                 ->orLike('inventory_stock_movements.reference_type', $q)
-                ->orLike('inventory_batches.lot_number', $q)
-                ->groupEnd();
+                ->orLike('inventory_batches.lot_number', $q);
+            if ($categories = InventoryModel::matchingCategories($q)) {
+                $builder->orWhereIn('inventory.category', $categories);
+            }
+            $builder->groupEnd();
         }
 
         // countAllResults does not run the model's beforeFind tenant callback.

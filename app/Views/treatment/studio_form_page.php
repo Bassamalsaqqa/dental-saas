@@ -21,11 +21,17 @@ if ($reselectPatient) {
 }
 ?>
 <div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc($tr($editing?'edit_treatment':'create_new_treatment')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
-<?php if($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php if ($editing && (!empty($reviewRequired) || session('error') === lang('Studio.recordNeedsReview'))): ?>
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
+<?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
 <?php $canSubmit = $editing || !empty($treatingDoctors); ?>
 <?php if ($canSubmit): ?>
-<form class="studio-form" id="treatment-form" method="post" data-unsaved-form action="<?= base_url($editing?'treatment/'.(int)$treatment['id'].'/update':'treatment/store') ?>"><?= csrf_field() ?>
+<form class="studio-form" id="treatment-form" method="post" data-unsaved-form<?= !empty($languageRetry) && !empty($treatmentDraft) ? ' data-recovered' : '' ?> action="<?= base_url($editing?'treatment/'.(int)$treatment['id'].'/update':'treatment/store') ?>"><?= csrf_field() ?>
+<?= view('components/studio_context') ?>
 <?php else: ?><div class="studio-form"><?php endif ?>
+<?php if ($editing && isset($record_revision)): ?>
+<input type="hidden" name="record_revision" value="<?= esc($record_revision, 'attr') ?>">
+<?php endif ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?><?php if(!$editing):foreach(['appointment_id'=>'selected_appointment_id','examination_id'=>'selected_examination_id'] as $name=>$source): ?><input type="hidden" name="<?= $name ?>" value="<?= esc($$source??'','attr') ?>"><?php endforeach;endif; ?>
 <?= view('treatment/partials/studio_form_fields',array_merge($this->getData(),['editing'=>$editing, 'reselectPatient'=>$reselectPatient])) ?>
 <?php if ($canSubmit): ?>

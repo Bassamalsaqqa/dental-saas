@@ -13,13 +13,36 @@ namespace App\Models {
         public function where(...$args): static { return $this; }
         public function first(): array { return ['suspended'=>0]; }
     }
-    class PatientWhatsAppModel extends WhatsAppTenantPolicyModel
+    class PatientWhatsAppModel
     {
-        public function first(): array { return ['bsuid'=>'offline_subject']; }
+        public function __construct(private ?\Ledger $db = null) {}
+        public function withIdentityLock(int $clinic, callable $read): mixed
+        {
+            check($this->db !== db_connect() && $this->db->transDepth === 1, 'identity lock in owned transaction');
+            $this->db->identityClinic = $clinic;
+            return $read();
+        }
+        public function findByPatient(int $clinic, int $patient): ?array
+        {
+            if ($this->db) {
+                check($this->db->identityClinic === $clinic && $patient > 0, 'locked clinic and patient');
+            }
+            return $GLOBALS['contact'];
+        }
     }
     class WhatsAppOptoutModel
     {
-        public function blocksRecipient(...$args): bool { return $GLOBALS['stop']; }
+        public function __construct(private ?\Ledger $db = null) {}
+        public function blocksRecipient(int $clinic, ?int $patient, array $identity): bool
+        {
+            if ($this->db) {
+                check($this->db->identityClinic === $clinic, 'withdrawal checked under identity lock');
+                if ($this->db->failure === 'withdrawal') {
+                    throw new \RuntimeException('private lookup detail');
+                }
+            }
+            return $GLOBALS['stop'];
+        }
     }
 }
 
@@ -102,6 +125,8 @@ namespace {
 
     final class Ledger
     {
+        public ?int $identityClinic = null;
+        public ?Closure $duringPolicyLock = null;
         public int $transDepth = 0;
         public bool $healthy = true;
         public int $closes = 0;
@@ -152,7 +177,11 @@ namespace {
         {
             check($this->transDepth === 1, 'owned transaction');
             if (str_contains($sql, 'whatsapp_tenant_policies WHERE clinic_id = ? FOR UPDATE')) {
+                check($this->identityClinic === $args[0], 'clinic locked before policy');
                 $this->locked = $args[0];
+                if ($this->duringPolicyLock) {
+                    ($this->duringPolicyLock)();
+                }
                 $this->row = $this->policy;
             } elseif (str_contains($sql, 'UTC_TIMESTAMP(6)')) {
                 check($this->locked !== null, 'clock after lock');
@@ -187,6 +216,7 @@ namespace {
     {
         global $ledger, $http, $driver, $configured, $stop;
         $GLOBALS['connections'] = [];
+        $GLOBALS['contact'] = ['wa_number'=>'+0000000001', 'bsuid'=>'offline_subject', 'parent_bsuid'=>'offline_parent'];
         $ledger = new Ledger();
         $http = new CURLRequest();
         $driver = new WhatsAppDriver(new WhatsAppClient($http));
@@ -236,6 +266,44 @@ namespace {
     $http->responses = [100, 200, 100];
     check(send()['notification_status'] === 'sent' && $http->posts === 2, 'fallback charged twice');
     check(denied(send()) && $http->posts === 3 && count($ledger->calls) === 3, 'fallback denied after first charge');
+
+    foreach ([
+        'number' => static fn() => $GLOBALS['contact']['wa_number'] = '+0000000002',
+        'account' => static fn() => $GLOBALS['contact']['bsuid'] = null,
+        'parent' => static fn() => $GLOBALS['contact']['parent_bsuid'] = 'other_parent',
+        'removed' => static fn() => $GLOBALS['contact'] = null,
+        'STOP' => static fn() => $GLOBALS['stop'] = true,
+    ] as $case => $change) {
+        $reason = $case === 'STOP' ? 'WHATSAPP_RECIPIENT_OPTOUT' : 'WHATSAPP_RECIPIENT_CHANGED';
+        resetFixture();
+        $http->responses = [100, 200];
+        $http->duringPost = $change;
+        check(denied(send(9, 1, '{"template_name":"offline"}'), $reason)
+            && $http->posts === 1 && count($ledger->calls) === 1, "refused fallback after $case");
+        resetFixture();
+        $ledger->duringPolicyLock = $change;
+        check(denied(send(), $reason) && !$http->posts && !$ledger->calls, "refused first POST after $case");
+    }
+    resetFixture();
+    $http->responses = [100, 200];
+    $http->duringPost = static fn() => $GLOBALS['stop'] = true;
+    check(denied(send(null), 'WHATSAPP_RECIPIENT_OPTOUT') && $http->posts === 1
+        && count($ledger->calls) === 1, 'external withdrawal before fallback');
+    resetFixture();
+    $http->responses = [100, 200];
+    $http->duringPost = static fn() => $GLOBALS['ledger']->failure = 'withdrawal';
+    $failedLookup = send();
+    check(denied($failedLookup, WhatsAppCallQuota::UNAVAILABLE) && $http->posts === 1
+        && count($ledger->calls) === 1 && $failedLookup['error_message'] === 'WhatsApp call not admitted.',
+        'private withdrawal lookup failure');
+    resetFixture();
+    $http->responses = [100, 200];
+    $contact = ['bsuid'=>'offline_subject'];
+    $recipient = ['bsuid'=>&$contact['bsuid']];
+    $http->duringPost = static fn() => $GLOBALS['contact']['bsuid'] = 'changed';
+    $result = (new WhatsAppClient($http))->sendText(1, ['phone_number_id'=>'local'], $recipient, 'offline', 9);
+    check(($result['local_refusal'] ?? null) === 'WHATSAPP_RECIPIENT_CHANGED'
+        && $http->posts === 1 && count($ledger->calls) === 1, 'pin original identifier by value');
     resetFixture();
     $http->responses = [500, 0, 200];
     check(send()['retryable'] && send()['error_code'] === 'WA_NETWORK_EXCEPTION', 'failed calls');

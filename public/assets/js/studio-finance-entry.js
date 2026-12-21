@@ -1,5 +1,6 @@
 /* Native finance form interaction. Canonical calculator owns monetary previews; server owns persistence. */
 (()=>{'use strict';
+let outdated='';
 window.initStudioFinanceEntry=(root=document)=>{
   const form=root.querySelector('[data-studio-finance-entry]');
   if(!form||form.dataset.entryBound)return;
@@ -125,12 +126,31 @@ window.initStudioFinanceEntry=(root=document)=>{
   const patient=form.elements.patient_id,examination=form.elements.examination_id;
   if(!patient||!examination)return;
   const query=form.querySelector('[data-exam-search]'),
+    find=form.querySelector('[data-exam-find]'),
     feedback=form.querySelector('[data-exam-feedback]'),
     prev=form.querySelector('[data-exam-prev]'),
     next=form.querySelector('[data-exam-next]');
   let page=1,pendingReq=null,version=0;
+  function retire(message){
+    outdated=message||L.context||document.querySelector('[data-search-status]')?.dataset.denied||L.failed;
+    version++;
+    pendingReq?.abort();
+    for(const control of [query,find,prev,next,examination,submitBtn])if(control)control.disabled=true;
+    feedback.textContent=outdated;
+    feedback.tabIndex=-1;
+    feedback.focus();
+  }
+  // The drawer submits from outside the form and can remount a fresh copy.
+  form.addEventListener('submit',event=>{
+    if(outdated){event.preventDefault();retire(outdated);}
+  });
+  if(outdated)return retire(outdated);
   async function load(){
+    if(outdated)return;
     if(!patient.value){feedback.textContent=L.empty;return;}
+    // The ledger embeds the deferred drawer scripts before studio.js.
+    const context=window.StudioHeaders?.['X-Studio-Context']||document.querySelector('meta[name="studio-context"]')?.content;
+    if(!context)return retire();
     pendingReq?.abort();
     pendingReq=new AbortController();
     const id=++version;
@@ -142,9 +162,13 @@ window.initStudioFinanceEntry=(root=document)=>{
       url.searchParams.set('q',query.value);
       url.searchParams.set('limit','5');
       url.searchParams.set('page',String(page));
-      const response=await fetch(url,{credentials:'same-origin',signal:pendingReq.signal}),data=await response.json();
-      if(!response.ok||!Array.isArray(data.results))throw Error();
+      const response=await fetch(url,{credentials:'same-origin',signal:pendingReq.signal,redirect:'error',cache:'no-store',
+        headers:{...window.StudioHeaders,'X-Studio-Context':context,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'}});
+      const data=await response.json();
+      if(data?.error?.code==='tenant_context_changed')return retire(data.error.message);
+      if(data?.error?.code==='tenant_context_missing')return retire();
       if(id!==version)return;
+      if(!response.ok||!Array.isArray(data.results))throw Error();
       const placeholder=examination.options[0].cloneNode(true),current=examination.value?examination.selectedOptions[0].cloneNode(true):null;
       examination.replaceChildren(placeholder);
       if(current)examination.append(current);
@@ -160,11 +184,12 @@ window.initStudioFinanceEntry=(root=document)=>{
       if(e.name!=='AbortError'&&id===version)feedback.textContent=L.failed;
     }
   }
-  form.querySelector('[data-exam-find]')?.addEventListener('click',()=>{page=1;load();});
+  find?.addEventListener('click',()=>{page=1;load();});
   query?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();page=1;load();}});
   prev?.addEventListener('click',()=>{page=Math.max(1,page-1);load();});
   next?.addEventListener('click',()=>{page++;load();});
   patient?.addEventListener('change',()=>{
+    if(outdated)return;
     pendingReq?.abort();
     version++;
     page=1;

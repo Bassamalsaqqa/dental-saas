@@ -8,6 +8,9 @@ use App\Controllers\Appointment;
 use App\Controllers\BaseController;
 use App\Controllers\Patient;
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\AppointmentEditReview;
+use App\Libraries\FormRetry;
+use App\Libraries\PatientProfileReview;
 use App\Models\AppointmentModel;
 use App\Models\PatientModel;
 use App\Services\ActivityLogger;
@@ -119,6 +122,13 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 if ($index === null) {
                     return $this->postData;
                 }
+                if (is_array($index)) {
+                    $values = [];
+                    foreach ($index as $key) {
+                        $values[$key] = $this->postData[$key] ?? null;
+                    }
+                    return $values;
+                }
                 return $this->postData[$index] ?? null;
             }
 
@@ -193,6 +203,32 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $this->setProtected($controller, BaseController::class, 'ionAuth', $mockIonAuth);
 
         return $request;
+    }
+
+    private function editRetryToken(RedirectResponse $response, string $path): string
+    {
+        $location = $response->getHeaderLine('Location');
+        $this->assertStringEndsWith('/' . $path, parse_url($location, PHP_URL_PATH));
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $params);
+        $this->assertSame(['retry'], array_keys($params));
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $params['retry']);
+        $this->assertNull(session('validation'));
+        // Session::get() without a key excludes the retry tempdata and flashdata.
+        $this->assertIsString(serialize($_SESSION));
+        return $params['retry'];
+    }
+
+    private function appointmentValidationRetry(RedirectResponse $response, array $appointment): array
+    {
+        $path = 'appointment/' . $appointment['id'] . '/edit';
+        $token = $this->editRetryToken($response, $path);
+        $revision = AppointmentEditReview::revision($appointment);
+        $retry = FormRetry::take(session(), $path, $token,
+            review: static fn(array $data) => AppointmentEditReview::recover($data, $revision, true, null));
+        $this->assertSame($revision, $retry['reviewed']);
+        $this->assertSame('UI.validationReviewHighlightedFields', $retry['message']);
+        $this->assertArrayNotHasKey('patient_id', $retry['draft']);
+        return $retry;
     }
 
     private function buildInMemorySchedulingDb(array $settingsRows, array $appointmentRows, array $patientRows = [['id' => 5, 'clinic_id' => 7, 'status' => 'active']]): BaseConnection
@@ -386,12 +422,13 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $directory = $this->createMock(ProviderDirectoryService::class);
 
         $appointmentModel = $this->createMock(AppointmentModel::class);
-        $appointmentModel->method('findByClinic')->with(7, 15)->willReturn([
+        $appointment = [
             'id' => 15,
             'clinic_id' => 7,
             'patient_id' => 5,
             'status' => 'scheduled',
-        ]);
+        ];
+        $appointmentModel->method('findByClinic')->with(7, 15)->willReturn($appointment);
 
         $scheduling = $this->createMock(AppointmentSchedulingService::class);
         $scheduling->expects($this->never())->method('createForClinic');
@@ -412,11 +449,9 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $storeResp = $controller->store();
         $this->assertInstanceOf(RedirectResponse::class, $storeResp);
-        $this->assertIsArray(session('errors'));
-        $this->assertArrayHasKey('appointment_time', session('errors'));
-        $this->assertNull(session('validation'));
-        $serialized = serialize(session()->get());
-        $this->assertIsString($serialized);
+        $createToken = $this->editRetryToken($storeResp, 'appointment/create');
+        $this->assertNull(session('errors'));
+        $this->assertNull(session('_ci_old_input'));
 
         // 2. Non-AJAX quick modal store validation failure
         Services::resetSingle('validation');
@@ -431,27 +466,27 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $modalResp = $controller->store();
         $this->assertInstanceOf(RedirectResponse::class, $modalResp);
-        $this->assertIsArray(session('errors'));
-        $this->assertArrayHasKey('appointment_type', session('errors'));
-        $this->assertSame('Please review the highlighted fields and try again.', session('error'));
-        $this->assertNull(session('validation'));
-        $this->assertIsString(serialize(session()->get()));
+        $modalToken = $this->editRetryToken($modalResp, 'appointment/create');
+        $this->assertNotSame($createToken, $modalToken);
+        $this->assertNull(session('errors'));
+        $this->assertNull(session('_ci_old_input'));
 
-        // Verify form_fields & studio_booking_fields consume serializable errors & old input cleanly
+        $create = FormRetry::take(session(), 'appointment/create', $createToken);
+        $this->assertArrayHasKey('appointment_time', $create['errors']);
+        $this->assertSame('Keep this note', $create['draft']['notes']);
+
+        // A new drawer cannot inherit either submission.
         $formHtml = view('appointment/partials/form_fields', [
+            'clinic_today' => '2026-12-01',
             'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'rooms' => [['id' => 31, 'name' => 'Room one']]],
-            'errors' => session('errors'),
         ]);
-        $formDom = new \DOMDocument();
-        @$formDom->loadHTML('<?xml encoding="UTF-8">' . $formHtml);
-        $formXp = new \DOMXPath($formDom);
-        $wrapEl = $formXp->query('//*[@data-contextual-appointment-form]')->item(0);
-        $this->assertNotNull($wrapEl);
-        $this->assertSame('10:00', $wrapEl->getAttribute('data-prefill-appointment-time'));
-        $this->assertStringContainsString('aria-invalid="true"', $formHtml);
-        $this->assertStringContainsString('Modal note', $formHtml);
+        $this->assertStringContainsString('data-contextual-appointment-form', $formHtml);
+        $this->assertStringNotContainsString('data-prefill-appointment-time', $formHtml);
+        $this->assertStringNotContainsString('aria-invalid="true"', $formHtml);
+        $this->assertStringNotContainsString('Modal note', $formHtml);
 
         $studioEditHtml = view('appointment/partials/studio_booking_fields', [
+            'clinic_today' => '2026-12-01',
             'editing' => true,
             'appointment' => [
                 'id' => 15,
@@ -478,6 +513,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
         // Create view config omits slotEditContext even if slot_edit_context variable is accidentally passed
         $studioCreateHtml = view('appointment/partials/studio_booking_fields', [
+            'clinic_today' => '2026-12-01',
             'editing' => false,
             'slot_edit_context' => str_repeat('a', 64),
             'booking_context' => ['enabled' => true, 'schema_ready' => true, 'providers' => [['user_id' => 11, 'name' => 'Dr. One']], 'rooms' => [['id' => 31, 'name' => 'Room one']]],
@@ -487,9 +523,10 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $this->assertNull($createCfg['slotEditContext']);
         $this->assertFalse($createCfg['reschedulable']);
 
-        // 3. Non-AJAX update validation failure
+        // 3. A rejected edit must leave the quick-create tab's errors and input alone.
         Services::resetSingle('validation');
         $this->attachRequest($controller, 'appointment/15/update', [
+            'record_revision' => AppointmentEditReview::revision($appointment),
             'patient_id' => '5',
             'appointment_date' => '2026-12-07',
             'duration' => '0',
@@ -498,10 +535,19 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $updateResp = $controller->update(15);
         $this->assertInstanceOf(RedirectResponse::class, $updateResp);
-        $this->assertIsArray(session('errors'));
-        $this->assertArrayHasKey('appointment_time', session('errors'));
-        $this->assertNull(session('validation'));
-        $this->assertIsString(serialize(session()->get()));
+        $retry = $this->appointmentValidationRetry($updateResp, $appointment);
+        $this->assertArrayHasKey('appointment_time', $retry['errors']);
+        $this->assertArrayHasKey('duration', $retry['errors']);
+        $this->assertSame('Edit note', $retry['draft']['notes']);
+        $modal = FormRetry::take(session(), 'appointment/create', $modalToken);
+        $this->assertArrayHasKey('appointment_type', $modal['errors']);
+        $this->assertSame('UI.validationReviewHighlightedFields', $modal['message']);
+        $this->assertSame('Modal note', $modal['draft']['notes']);
+        $this->assertSame('10:00:00', $modal['draft']['appointment_time']);
+        $this->assertSame('appointments', $modal['context']['return_to']);
+        $this->assertArrayNotHasKey('source_modal', $modal['draft']);
+        $this->assertNull(session('errors'));
+        $this->assertNull(session('_ci_old_input'));
     }
 
     public function testLockedLegacyEmptyAndNullChairUpdateAllowsNotesOnlyAndRejectsUnlockedOrForeign(): void
@@ -538,6 +584,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $scheduling = $this->createMock(AppointmentSchedulingService::class);
             $scheduling->expects($this->once())
                 ->method('updateForClinic')
+                ->with(7, 15, $this->isType('array'), 42, 'session', AppointmentEditReview::revision($lockedAppointment))
                 ->willReturnCallback(function (int $clinicId, int $id, array $data, int $actorId, string $ctx) use (&$captured) {
                     $captured = [$clinicId, $id, $data, $actorId, $ctx];
                     return ['success' => true, 'code' => 'UPDATED', 'message' => 'Updated', 'appointment' => ['id' => $id]];
@@ -551,6 +598,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
             Services::resetSingle('validation');
             $this->attachRequest($controller, 'appointment/15/update', [
+                'record_revision' => AppointmentEditReview::revision($lockedAppointment),
                 'patient_id' => '5',
                 'appointment_date' => '2026-11-15',
                 'appointment_time' => '10:00',
@@ -596,6 +644,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
         Services::resetSingle('validation');
         $this->attachRequest($controller2, 'appointment/16/update', [
+            'record_revision' => AppointmentEditReview::revision($unlockedAppointment),
             'patient_id' => '5',
             'appointment_date' => '2026-12-07',
             'appointment_time' => '10:00',
@@ -607,7 +656,10 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $failResp = $controller2->update(16);
         $this->assertInstanceOf(RedirectResponse::class, $failResp);
-        $this->assertArrayHasKey('provider_user_id', session('errors') ?? []);
+        $retry = $this->appointmentValidationRetry($failResp, $unlockedAppointment);
+        $this->assertArrayHasKey('provider_user_id', $retry['errors']);
+        $this->assertSame('invalid', $retry['draft']['provider_user_id']);
+        $this->assertNull(session('errors'));
 
         // Negative 2: Cross-clinic appointment fails closed with PageNotFoundException
         $this->attachRequest($controller2, 'appointment/99/update', ['notes' => 'Cross clinic']);
@@ -623,6 +675,45 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $noClinicResp = $controller2->update(16);
         $this->assertInstanceOf(RedirectResponse::class, $noClinicResp);
         $this->assertStringContainsString('clinic/select', (string) $noClinicResp->getHeaderLine('Location'));
+    }
+
+    private function patientEditor(PatientModel $model): Patient
+    {
+        return new class($model, $this->createMock(ActivityLogger::class)) extends Patient {
+            public array $retry;
+
+            public function __construct(PatientModel $model, ActivityLogger $logger)
+            {
+                $this->patientModel = $model;
+                $this->activityLogger = $logger;
+            }
+
+            protected function view(string $name, array $data = [], array $options = []): string
+            {
+                $this->retry = $data['retry'];
+                return view('patient/partials/studio_create_fields', [
+                    'studioEditing' => true,
+                    'ignoreOldInput' => true,
+                    'studioPatient' => $this->retry['draft'] + $data['patient'],
+                    'studioFormErrors' => $this->retry['errors'],
+                    'is_rtl' => $this->request->getLocale() === 'ar',
+                ]);
+            }
+        };
+    }
+
+    private function openPatientRetry(Patient $controller, RedirectResponse $response, string $revision, string $locale = 'en'): array
+    {
+        $path = 'patient/15/edit';
+        $token = $this->editRetryToken($response, $path);
+        $this->attachRequest($controller, $path, [], ['retry' => $token], false, $locale);
+        $html = $controller->edit(15);
+        $retry = $controller->retry;
+        $this->assertSame($revision, $retry['reviewed']);
+        $this->assertSame($locale, $retry['locale']);
+        $this->assertNotSame($token, $retry['languageRetry']);
+        $this->assertArrayNotHasKey('record_revision', $retry['draft']);
+        return [$retry, $html];
     }
 
     public function testPatientUpdateAndStoreFlashSerializableErrorsAndViewsConsumeThem(): void
@@ -663,14 +754,13 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         );
         $patientModel->expects($this->never())->method('update');
 
-        $activityLogger = $this->createMock(ActivityLogger::class);
-        $controller = (new \ReflectionClass(Patient::class))->newInstanceWithoutConstructor();
-        $this->setProtected($controller, Patient::class, 'patientModel', $patientModel);
-        $this->setProtected($controller, Patient::class, 'activityLogger', $activityLogger);
+        $controller = $this->patientEditor($patientModel);
+        $revision = PatientProfileReview::revision($existingPatient);
 
-        // 1. Patient::update() validation failure flashes serializable errors array only (no validation object)
+        // 1. Only the redirected editor receives the serializable field errors.
         Services::resetSingle('validation');
         $this->attachRequest($controller, 'patient/15/update', [
+            'record_revision' => $revision,
             'first_name' => 'D',
             'last_name' => 'Ali',
             'phone' => 'bad',
@@ -680,8 +770,11 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $resp = $controller->update(15);
         $this->assertInstanceOf(RedirectResponse::class, $resp);
-        $this->assertNull(session('validation'));
-        $errors = session('errors');
+        $this->assertNull(session('errors'));
+        $this->assertNull(session('_ci_old_input'));
+        [$retry, $studioEditFields] = $this->openPatientRetry($controller, $resp, $revision);
+        $this->assertSame('UI.validationReviewHighlightedFields', $retry['message']);
+        $errors = $retry['errors'];
         $this->assertIsArray($errors);
         $this->assertArrayHasKey('first_name', $errors);
         $this->assertArrayHasKey('phone', $errors);
@@ -689,19 +782,15 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $this->assertIsString(serialize(session()->get()));
 
         // Verify patient/partials/studio_create_fields consumes serializable $studioFormErrors in edit mode
-        $studioEditFields = view('patient/partials/studio_create_fields', [
-            'studioEditing' => true,
-            'studioPatient' => $existingPatient,
-            'studioFormErrors' => $errors,
-            'is_rtl' => false,
-        ]);
+        $this->assertStringContainsString('value="bad"', $studioEditFields);
         $this->assertStringContainsString('id="phone-error"', $studioEditFields);
         $this->assertStringContainsString('id="email-error"', $studioEditFields);
         $this->assertStringContainsString('aria-invalid="true"', $studioEditFields);
 
-        // 2. Patient::update() duplicate email flashes serializable errors['email']
+        // 2. Duplicate email retains only the email error on this retry.
         Services::resetSingle('validation');
         $this->attachRequest($controller, 'patient/15/update', [
+            'record_revision' => $revision,
             'first_name' => 'Dana',
             'last_name' => 'Ali',
             'phone' => '0599123456',
@@ -711,9 +800,20 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         ]);
         $dupResp = $controller->update(15);
         $this->assertInstanceOf(RedirectResponse::class, $dupResp);
-        $this->assertNull(session('validation'));
-        $this->assertArrayHasKey('email', session('errors') ?? []);
+        [$duplicate] = $this->openPatientRetry($controller, $dupResp, $revision);
+        $this->assertSame('UI.patientEmailInClinic', $duplicate['message']);
+        $this->assertSame(['email' => lang('UI.patientEmailInClinic')], $duplicate['errors']);
+        $this->assertSame('taken@clinic.test', $duplicate['draft']['email']);
         $this->assertIsString(serialize(session()->get()));
+
+        // Switching languages in the first tab must still recover its own draft.
+        Services::resetSingle('validation');
+        $this->attachRequest($controller, 'patient/15/edit', [], ['retry' => $retry['languageRetry']], false, 'ar');
+        $translated = $controller->edit(15);
+        $this->assertSame($retry['draft'], $controller->retry['draft']);
+        $this->assertSame(lang('UI.patientValidationPhoneFormat', [], 'ar'), $controller->retry['errors']['phone']);
+        $this->assertStringContainsString('value="bad"', $translated);
+        $this->assertStringNotContainsString(esc('taken@clinic.test', 'attr'), $translated);
 
         // 3. Verify patient/partials/create_form_fields consumes serializable errors array without Validation object
         $quickCreateFields = view('patient/partials/create_form_fields', [
@@ -744,6 +844,43 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $this->assertStringContainsString('clinic/select', (string) $noClinicResp->getHeaderLine('Location'));
     }
 
+    public function testPatientRetryRefusesAnotherRecordAndDropsDraftAfterConcurrentEdit(): void
+    {
+        $patient = [
+            'id' => 15, 'clinic_id' => 7, 'first_name' => 'Dana', 'last_name' => 'Ali',
+            'phone' => '0599123456', 'date_of_birth' => '1992-05-01', 'gender' => 'female',
+        ];
+        $model = $this->createMock(PatientModel::class);
+        $model->expects($this->never())->method('update');
+        $model->method('findByClinic')->willReturnCallback(static function ($clinic, $id) use (&$patient) {
+            self::assertSame(7, $clinic);
+            return ['id' => $id] + $patient;
+        });
+        $controller = $this->patientEditor($model);
+        $this->attachRequest($controller, 'patient/15/update', [
+            'record_revision' => PatientProfileReview::revision($patient),
+            'phone' => 'bad',
+        ] + $patient);
+        $token = $this->editRetryToken($controller->update(15), 'patient/15/edit');
+        $this->attachRequest($controller, 'patient/16/edit', [], ['retry' => $token]);
+        try {
+            $controller->edit(16);
+            $this->fail('Another patient must not receive this retry.');
+        } catch (PageNotFoundException) {
+            // The intended editor can still use its token, subject to the latest revision.
+        }
+        $patient['phone'] = '0599000000';
+        $this->attachRequest($controller, 'patient/15/edit', [], ['retry' => $token]);
+        $html = $controller->edit(15);
+        $this->assertSame('PatientProfile.changed', $controller->retry['message']);
+        $this->assertSame([], $controller->retry['draft']);
+        $this->assertSame([], $controller->retry['errors']);
+        $this->assertStringContainsString('value="0599000000"', $html);
+        $this->assertStringNotContainsString('value="bad"', $html);
+        $this->expectException(PageNotFoundException::class);
+        $controller->edit(15);
+    }
+
     public function testPatientStoreAndUpdateValidationLocalizationAndStudioRenderingEnAr(): void
     {
         $existingPatient = [
@@ -766,7 +903,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         $patientModel->expects($this->never())->method('insert');
         $patientModel->expects($this->never())->method('update');
 
-        $activityLogger = $this->createMock(ActivityLogger::class);
+        $revision = PatientProfileReview::revision($existingPatient);
 
         $instancesRef = new \ReflectionProperty(\Config\Database::class, 'instances');
         $savedInstances = $instancesRef->getValue(null);
@@ -819,9 +956,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             $instancesRef->setValue(null, ['tests' => $quotaOkDb, 'default' => $quotaOkDb]);
 
             foreach (['en', 'ar'] as $locale) {
-                $controller = (new \ReflectionClass(Patient::class))->newInstanceWithoutConstructor();
-                $this->setProtected($controller, Patient::class, 'patientModel', $patientModel);
-                $this->setProtected($controller, Patient::class, 'activityLogger', $activityLogger);
+                $controller = $this->patientEditor($patientModel);
 
                 $invalidPayload = [
                     'first_name' => 'A',
@@ -834,12 +969,14 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
                 // 1. Patient::update() invalid submission in EN & AR
                 Services::resetSingle('validation');
-                $this->attachRequest($controller, 'patient/15/update', $invalidPayload, [], false, $locale);
+                $this->attachRequest($controller, 'patient/15/update', ['record_revision' => $revision] + $invalidPayload, [], false, $locale);
                 $updateResp = $controller->update(15);
                 $this->assertInstanceOf(RedirectResponse::class, $updateResp);
-                $this->assertNull(session('validation'));
-                $this->assertSame(lang('UI.validationReviewHighlightedFields', [], $locale), session('error'));
-                $errors = session('errors');
+                [$retry, $editHtml] = $this->openPatientRetry($controller, $updateResp, $revision, $locale);
+                $this->assertSame('UI.validationReviewHighlightedFields', $retry['message']);
+                $notice = lang($retry['message']);
+                $this->assertSame(lang('UI.validationReviewHighlightedFields', [], $locale), $notice);
+                $errors = $retry['errors'];
                 $this->assertIsArray($errors);
                 foreach (['first_name', 'last_name', 'email', 'phone', 'date_of_birth', 'gender'] as $field) {
                     $this->assertArrayHasKey($field, $errors);
@@ -847,7 +984,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 }
 
                 if ($locale === 'ar') {
-                    $this->assertNotSame('Please review the highlighted fields and try again.', session('error'));
+                    $this->assertNotSame('Please review the highlighted fields and try again.', $notice);
                     $this->assertStringContainsString(lang('UI.patientFirstName', [], 'ar'), $errors['first_name']);
                     $this->assertStringContainsString(lang('UI.patientLastName', [], 'ar'), $errors['last_name']);
                     $this->assertSame(lang('UI.validationEmail', [], 'ar'), $errors['email']);
@@ -860,19 +997,13 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                         $this->assertStringNotContainsString('Enter a valid date of birth', $msg);
                     }
                 } else {
-                    $this->assertSame('Please review the highlighted fields and try again.', session('error'));
+                    $this->assertSame('Please review the highlighted fields and try again.', $notice);
                     $this->assertStringContainsString('First Name', $errors['first_name']);
                     $this->assertSame('Please enter a valid email address.', $errors['email']);
                     $this->assertSame('Enter a valid date of birth.', $errors['date_of_birth']);
                 }
 
-                // Render edit fields with serializable errors and preserved old input
-                $editHtml = view('patient/partials/studio_create_fields', [
-                    'studioEditing' => true,
-                    'studioPatient' => $existingPatient,
-                    'studioFormErrors' => $errors,
-                    'is_rtl' => $locale === 'ar',
-                ]);
+                $this->assertStringContainsString('value="' . esc('not-valid', 'attr') . '"', $editHtml);
                 $this->assertStringContainsString('id="first_name-error"', $editHtml);
                 $this->assertStringContainsString('id="email-error"', $editHtml);
                 $this->assertStringContainsString('aria-describedby="first_name-error"', $editHtml);
@@ -882,20 +1013,46 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 $this->assertStringContainsString(esc($errors['email']), $editHtml);
 
                 // 2. Patient::store() non-AJAX invalid submission in EN & AR
+                $intake = ['rendered_context' => \App\Libraries\StudioContext::marker()] + $invalidPayload;
                 $rollbacksBefore = $quotaOkDb->rollbackCalls;
                 Services::resetSingle('validation');
-                $this->attachRequest($controller, 'patient/store', $invalidPayload, [], false, $locale);
+                $this->attachRequest($controller, 'patient/store', $intake, [], false, $locale);
                 $storeResp = $controller->store();
                 $this->assertInstanceOf(RedirectResponse::class, $storeResp);
                 $this->assertSame($rollbacksBefore + 1, $quotaOkDb->rollbackCalls);
-                $this->assertSame(lang('UI.validationReviewHighlightedFields', [], $locale), session('error'));
-                $storeErrors = session('errors');
-                $this->assertIsArray($storeErrors);
-                $this->assertSame($errors, $storeErrors);
+                $token = $this->editRetryToken($storeResp, 'patient/create');
+                $this->assertNull(session('error'));
+                $this->assertNull(session('errors'));
+                $this->assertNull(session('_ci_old_input'));
+                $storeRetry = FormRetry::take(session(), 'patient/create', $token);
+                $this->assertSame('UI.validationReviewHighlightedFields', $storeRetry['message']);
+                $this->assertSame($locale, $storeRetry['locale']);
+                $this->assertEquals($invalidPayload, $storeRetry['draft']);
+                $this->assertSame($errors, $storeRetry['errors']);
+
+                $registration = new class extends Patient {
+                    public array $data;
+                    public function __construct() {}
+                    protected function view(string $name, array $data = [], array $options = []): string
+                    {
+                        $this->data = $data;
+                        return $name;
+                    }
+                };
+                $other = $locale === 'en' ? 'ar' : 'en';
+                Services::resetSingle('validation');
+                $this->attachRequest($registration, 'patient/create', [], [
+                    'retry' => $storeRetry['languageRetry'], 'return_to' => 'dashboard',
+                ], false, $other);
+                $this->assertSame('patient/create', $registration->create());
+                $this->assertNull($registration->data['return_to']);
+                $this->assertEquals($invalidPayload, $registration->data['intakeDraft']);
+                $this->assertSame(lang('UI.patientValidationPhoneFormat', [], $other), $registration->data['intakeErrors']['phone']);
+                $this->assertNotSame($storeRetry['languageRetry'], $registration->data['languageRetry']);
 
                 // 3. Patient::store() AJAX invalid preserves contract message='Validation failed' + localized errors
                 Services::resetSingle('validation');
-                $this->attachRequest($controller, 'patient/store', $invalidPayload, [], true, $locale);
+                $this->attachRequest($controller, 'patient/store', $intake, [], true, $locale);
                 $ajaxResp = $controller->store();
                 $ajaxJson = json_decode((string) $ajaxResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
                 $this->assertFalse($ajaxJson['success']);
@@ -905,6 +1062,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 // 4. Duplicate email in EN & AR on update()
                 Services::resetSingle('validation');
                 $this->attachRequest($controller, 'patient/15/update', [
+                    'record_revision' => $revision,
                     'first_name' => 'Dana',
                     'last_name' => 'Ali',
                     'phone' => '0599123456',
@@ -914,8 +1072,11 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 ], [], false, $locale);
                 $dupResp = $controller->update(15);
                 $this->assertInstanceOf(RedirectResponse::class, $dupResp);
-                $this->assertSame(lang('UI.patientEmailInClinic', [], $locale), session('error'));
-                $this->assertSame(['email' => lang('UI.patientEmailInClinic', [], $locale)], session('errors'));
+                [$duplicate] = $this->openPatientRetry($controller, $dupResp, $revision, $locale);
+                $this->assertSame('UI.patientEmailInClinic', $duplicate['message']);
+                $this->assertSame(lang('UI.patientEmailInClinic', [], $locale), lang($duplicate['message']));
+                $this->assertSame(['email' => lang('UI.patientEmailInClinic', [], $locale)], $duplicate['errors']);
+                $this->assertNull(session('errors'));
             }
         } finally {
             Services::language()->setLocale('en');
@@ -1263,13 +1424,8 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'code' => 'EXECUTION_ERROR',
             'message' => lang('DoctorSchedulingOutcome.failed'),
         ]);
-        $errScheduling->method('updateForClinic')->willReturn([
-            'success' => false,
-            'code' => 'EXECUTION_ERROR',
-            'message' => lang('DoctorSchedulingOutcome.failed'),
-        ]);
         $mockApptModel = $this->createMock(AppointmentModel::class);
-        $mockApptModel->method('findByClinic')->willReturn([
+        $appointment = [
             'id' => 15,
             'clinic_id' => 7,
             'patient_id' => 5,
@@ -1279,7 +1435,16 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
             'appointment_type' => 'consultation',
             'room_id' => '10', 'provider_user_id' => '7',
             'status' => 'scheduled',
-        ]);
+        ];
+        $mockApptModel->method('findByClinic')->willReturn($appointment);
+        $revision = AppointmentEditReview::revision($appointment);
+        $errScheduling->expects($this->once())->method('updateForClinic')
+            ->with(7, 15, $this->isType('array'), 42, 'session', $revision)
+            ->willReturn([
+                'success' => false,
+                'code' => 'EXECUTION_ERROR',
+                'message' => lang('DoctorSchedulingOutcome.failed'),
+            ]);
         $this->setProtected($controller, Appointment::class, 'schedulingService', $errScheduling);
         $this->setProtected($controller, Appointment::class, 'appointmentModel', $mockApptModel);
 
@@ -1299,6 +1464,7 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
 
         Services::resetSingle('validation');
         $this->attachRequest($controller, 'appointment/15/update', [
+            'record_revision' => $revision,
             'patient_id' => '5',
             'appointment_date' => '2026-12-02',
             'appointment_time' => '10:00',
@@ -1337,27 +1503,32 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
         Services::resetSingle('renderer');
         $studioIcon = static fn (string $name): string => '<svg data-icon="' . $name . '"></svg>';
         $bookingContext = $directory->getBookingContext(7);
-        $dialogHtmlPast = view('appointment/partials/studio_create_dialog', [
-            'studioCanCreateAppointment' => true,
-            'studioIcon' => $studioIcon,
-            'selected_date' => '2026-11-30',
-            'clinic_today' => '2026-12-01',
-            'booking_context' => $bookingContext,
-        ]);
-        $decodedPast = html_entity_decode($dialogHtmlPast, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        // Render the two authorized presentations without depending on a donor user's grants.
+        $renderDialog = static function (string $selected_date, bool $canRead) use ($studioIcon, $bookingContext): string {
+            $v4Can = static fn(string $module, string $action): bool =>
+                $module === 'appointments' && ($action === 'create' || ($canRead && $action === 'view'));
+            $booking_context = $bookingContext;
+            $clinic_today = '2026-12-01';
+            $hasPatientIntake = true;
+            ob_start();
+            try {
+                include APPPATH.'Views/appointment/partials/studio_create_dialog.php';
+                return html_entity_decode(ob_get_contents(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $decodedPast = $renderDialog('2026-11-30', true);
         $this->assertStringContainsString('data-create-reconcile', $decodedPast);
         $this->assertMatchesRegularExpression('/data-reconcile-base="[^"]*appointments"/', $decodedPast);
         $this->assertStringContainsString('appointments?date=2026-11-30', $decodedPast);
 
         Services::resetSingle('renderer');
-        $dialogHtmlInvalid = view('appointment/partials/studio_create_dialog', [
-            'studioCanCreateAppointment' => true,
-            'studioIcon' => $studioIcon,
-            'selected_date' => '2026-02-31',
-            'clinic_today' => '2026-12-01',
-            'booking_context' => $bookingContext,
-        ]);
-        $decodedInvalid = html_entity_decode($dialogHtmlInvalid, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $restricted = $renderDialog('2026-11-30', false);
+        $this->assertMatchesRegularExpression('/data-create-reconcile data-no-directory href="[^"]*dashboard"/', $restricted);
+        $this->assertStringNotContainsString('data-reconcile-base', $restricted);
+        $this->assertStringNotContainsString('data-intake-schedule', $restricted);
+        $decodedInvalid = $renderDialog('2026-02-31', true);
         $this->assertStringContainsString('appointments?date=2026-12-01', $decodedInvalid);
         $this->assertStringNotContainsString('2026-02-31', $decodedInvalid);
     }

@@ -125,10 +125,10 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 <?= esc(lang('Studio.platformMaintenanceHelp')) ?>
 </p>
 <nav class="platform-tool-links">
-<a href="<?= base_url('rbac/status') ?>">
+<a href="<?= base_url('rbac/setup') ?>#maintenance-status">
 <?= esc(lang('Studio.platformRbacStatus')) ?>
 </a>
-<a href="<?= base_url('rbac/setup') ?>">
+<a href="<?= base_url('rbac/setup') ?>#maintenance-actions">
 <?= esc(lang('Studio.platformRbacSetup')) ?>
 </a>
 </nav>
@@ -151,7 +151,7 @@ $opsTab=service('request')->getGet('tab')==='audit'?'audit':'health';$healthLabe
 </label>
 <input id="planEnforcementSearch" type="search">
 </div>
-<table class="studio-grid" id="planEnforcementTable" data-grid-widths="20,28,23,29" aria-label="<?= esc(lang('Studio.platformPlanEnforcement'),'attr') ?>">
+<table data-stack-records class="studio-grid" id="planEnforcementTable" data-grid-widths="20,28,23,29" aria-label="<?= esc(lang('Studio.platformPlanEnforcement'),'attr') ?>">
 <thead>
 <tr>
 <?php foreach(['platformTimestamp','platformClinic','platformBlockedAction','platformReasonCode'] as $key): ?>

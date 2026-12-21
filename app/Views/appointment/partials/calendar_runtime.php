@@ -9,6 +9,11 @@ document.addEventListener('DOMContentLoaded', function() {
     const detailsModal = document.getElementById('appointmentCalendarDetailsModal');
     const isRtl = <?= $isRtl ? 'true' : 'false' ?>;
     const locale = <?= json_encode(service('request')->getLocale() === 'ar' ? 'ar' : 'en') ?>;
+    if (!window.FullCalendar) return;
+    document.getElementById('calendar-grid').hidden = false;
+    document.getElementById('calendar-fallback').hidden = true;
+    document.getElementById('calendar-daily').hidden = true;
+    document.querySelector('.calendar-workspace').classList.add('calendar-enhanced');
     const isCompactViewport = calendarEl.getBoundingClientRect().width < 680;
     let calendarLayoutCompact = isCompactViewport;
     const getCalendarHeight = function() {
@@ -26,43 +31,109 @@ document.addEventListener('DOMContentLoaded', function() {
         doctorLabel: '<?= esc(lang($dynamicMode?'UI.appointmentDoctorLabel':'UI.appointmentChairLabel'), 'js') ?>',
         durationSuffix: '<?= esc(lang('UI.patientMinutes'), 'js') ?>',
         unknown: '<?= esc(lang('UI.appointmentUnknownCreator'), 'js') ?>',
-        statuses: {
-            scheduled: '<?= esc(lang('UI.appointmentStatusScheduled'), 'js') ?>',
-            confirmed: '<?= esc(lang('UI.appointmentStatusConfirmed'), 'js') ?>',
-            completed: '<?= esc(lang('UI.dashboardCompleted'), 'js') ?>',
-            cancelled: '<?= esc(lang('UI.appointmentStatusCancelled'), 'js') ?>',
-            no_show: '<?= esc(lang('UI.appointmentStatusNoShow'), 'js') ?>',
-            arrived: '<?= esc(lang('UI.appointmentStageArrived'), 'js') ?>',
-            ready: '<?= esc(lang('UI.appointmentStageReady'), 'js') ?>',
-            in_chair: '<?= esc(lang('UI.appointmentStageInChair'), 'js') ?>',
-            checkout: '<?= esc(lang('UI.appointmentStageCheckout'), 'js') ?>'
-        },
-        types: {
-            consultation: '<?= esc(lang('UI.appointmentTypeConsultation'), 'js') ?>',
-            treatment: '<?= esc(lang('UI.appointmentTypeTreatment'), 'js') ?>',
-            follow_up: '<?= esc(lang('UI.appointmentTypeFollowUp'), 'js') ?>',
-            emergency: '<?= esc(lang('UI.appointmentTypeEmergency'), 'js') ?>',
-            cleaning: '<?= esc(lang('UI.appointmentTypeCleaning'), 'js') ?>',
-            checkup: '<?= esc(lang('UI.appointmentTypeCheckup'), 'js') ?>'
-        }
+        statuses: Object.fromEntries(Array.from(statusFilter.options, option => [option.value, option.text])),
+        types: Object.fromEntries(Array.from(typeFilter.options, option => [option.value, option.text]))
     };
     let calendarDetailsTrigger = null;
     let loadedRange = '';
     let loadedEvents = null;
     let eventRequest = 0, eventAbort = null;
     
-    if (!window.FullCalendar) { showError(appointmentI18n.loadFailed); return; }
+    const dayField = document.getElementById('calendar-date');
+    const modes = compact => compact ? 'listDay,listWeek,dayGridMonth,timeGridDay' : 'dayGridMonth,timeGridWeek,timeGridDay,listDay';
+    // Strip the two known suffixes. Splitting on the first dash truncated
+    // a patient's actual name and printed the English type again in Arabic.
+    function patientName(event) {
+        let title = String(event.title || '');
+        for (const suffix of [event.doctor_name, event.appointment_type]) {
+            if (suffix && title.endsWith(' - ' + suffix)) title = title.slice(0, -3 - suffix.length);
+        }
+        return title || appointmentI18n.unknown;
+    }
+    function recordHref(event) {
+        const url = new URL(<?= json_encode(rtrim(base_url('appointment'),'/').'/') ?> + event.id);
+        url.searchParams.set('return_to', dayTarget(String(event.start).slice(0,10)));
+        return url.href;
+    }
+    // Use the displayed civil day. UTC conversion can move a clinic date back one day.
+    function localDay(date, delta = 0) {
+        const day = new Date(date);
+        day.setDate(day.getDate() + delta);
+        return [day.getFullYear(), ('0' + (day.getMonth()+1)).slice(-2), ('0' + day.getDate()).slice(-2)].join('-');
+    }
+
+    let savedTerm = searchFilter.value.trim();
+    let searchRef = <?= json_encode($calendarFilters['search_ref']) ?>;
+    let searchRequest = null;
+    let renderedDay = null;
+    function dayTarget(date) {
+        const params = new URLSearchParams({date, mode:'grid'});
+        if (searchRef && savedTerm === searchFilter.value.trim()) params.set('search_ref', searchRef);
+        if (typeFilter.value) params.set('type', typeFilter.value);
+        if (statusFilter.value) params.set('status', statusFilter.value);
+        return 'appointment/calendar?' + params;
+    }
+
+    function syncDay() {
+        const date = calendar.getDate();
+        const chosen = localDay(date);
+        const target = dayTarget(chosen);
+        const root = <?= json_encode(rtrim(base_url(),'/').'/') ?>;
+        history.replaceState(history.state, '', root + target);
+        // A filter change must not erase a different, unsubmitted date.
+        if (chosen !== renderedDay) dayField.value = chosen;
+        renderedDay = chosen;
+        for (const [selector, delta] of [['[data-calendar-prev]',-1],['[data-calendar-next]',1],
+                ['[data-calendar-mode]',0],['[data-calendar-list]',0],['#calendarClearFilters',0]]) {
+            const link = document.querySelector(selector);
+            if (!link) continue;
+            const url = new URL(link.href);
+            url.searchParams.set('date', localDay(date, delta));
+            if (link !== clearFilters) {
+                url.searchParams.delete('search');
+                if (searchRef && savedTerm === searchFilter.value.trim()) url.searchParams.set('search_ref', searchRef);
+                else url.searchParams.delete('search_ref');
+                for (const field of [statusFilter, typeFilter]) {
+                    if (field === typeFilter && link.hasAttribute('data-calendar-list')) continue;
+                    if (field.value.trim()) url.searchParams.set(field.name, field.value.trim());
+                    else url.searchParams.delete(field.name);
+                }
+            }
+            link.href = url;
+        }
+        const dialog = document.getElementById('booking-create-dialog');
+        if (dialog?.open) return;
+        if (dialog) {
+            dialog.dataset.returnContext = target;
+            const dateInput = dialog.querySelector('#appointmentDate');
+            if (dateInput) dateInput.defaultValue = chosen;
+            dialog.querySelector('[name=return_to]').defaultValue = target;
+        }
+        for (const link of [document.querySelector('[data-calendar-book]'), dialog?.querySelector('footer>a')]) {
+            if (!link) continue;
+            const url = new URL(link.href);
+            url.searchParams.set('date', chosen);
+            url.searchParams.set('return_to', target);
+            link.href = url;
+        }
+    }
+    const clinicTime = new Date(<?= json_encode($calendar_now ?? $chosenDate.'T00:00:00') ?>).getTime();
+    const mounted = performance.now();
     const calendar = new FullCalendar.Calendar(calendarEl, {
-        initialDate: <?= json_encode($selected_date ?? date('Y-m-d')) ?>,
+        initialDate: <?= json_encode($chosenDate) ?>,
+        now: () => new Date(clinicTime + performance.now() - mounted),
+        datesSet: syncDay,
         initialView: isCompactViewport ? 'listDay' : 'timeGridWeek',
         locale: locale,
         direction: isRtl ? 'rtl' : 'ltr',
+        navLinks: true,
+        navLinkDayClick: 'listDay',
         buttonIcons: false,
         buttonText: { prev: '<?= esc(lang('Studio.previous'),'js') ?>', next: '<?= esc(lang('Studio.next'),'js') ?>', listDay: '<?= esc(lang('Studio.calendarAgenda'),'js') ?>' },
         headerToolbar: {
             left: 'prev,next today',
             center: 'title',
-            right: isCompactViewport ? 'listDay,timeGridDay' : 'dayGridMonth,timeGridWeek,timeGridDay,listDay'
+            right: modes(isCompactViewport)
         },
         events: function(info, successCallback, failureCallback) {
             document.getElementById('calendar-error').hidden = true;
@@ -87,12 +158,19 @@ document.addEventListener('DOMContentLoaded', function() {
                 signal: controller.signal,
                 credentials: 'same-origin',
                 headers: {
+                    ...window.StudioHeaders,
                     'X-Requested-With': 'XMLHttpRequest',
                     'Accept': 'application/json'
                 }
             })
             .then(response => {
-                if (!response.ok) {
+                if (response.redirected || response.status === 401 || response.status === 403) {
+                    loadedEvents = null;
+                    loadedRange = '';
+                    calendar.removeAllEvents();
+                    if (detailsModal?.open) detailsModal.close();
+                }
+                if (!response.ok || response.redirected) {
                     throw new Error(`HTTP error! status: ${response.status}`);
                 }
                 return response.json();
@@ -121,13 +199,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 
                 const events = eventsData.filter(eventMatchesCalendarFilters).map(event => ({
                     id: event.id,
-                    title: event.title,
+                    title: patientName(event),
                     start: event.start,
                     end: event.end,
                     backgroundColor: getStatusColor(event.status),
                     borderColor: getStatusColor(event.status),
                     textColor: getComputedStyle(document.documentElement).getPropertyValue('--color-on-frame').trim(),
-                    url: `<?= base_url('appointment') ?>/${event.id}`,
+                    url: recordHref(event),
                     extendedProps: {
                         status: event.status,
                         patient_id: event.patient_id,
@@ -137,8 +215,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         room_id: event.room_id ?? null,
                         room_name_snapshot: event.room_name_snapshot ?? null,
                         room_label: event.room_label || '',
-                        booked_by: event.booked_by || '',
-                        title: event.title || ''
+                        booked_by: event.booked_by || ''
                     }
                 }));
                 
@@ -166,7 +243,7 @@ document.addEventListener('DOMContentLoaded', function() {
         eventClick: function(info) {
             if (info.jsEvent.ctrlKey || info.jsEvent.metaKey || info.jsEvent.shiftKey || info.jsEvent.altKey) return;
             info.jsEvent.preventDefault();
-            openAppointmentDetailsModal(info.event, info.el);
+            openAppointmentDetailsModal(info.event, info.jsEvent.target.closest('a') || info.el);
         },
         dateClick: function(info) {
             <?php if (!$v4Can('appointments','create')): ?>return;<?php endif; ?>
@@ -183,7 +260,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 url.searchParams.set('appointment_time', appointmentTime);
             }
             const returnTo = /^\d{4}-\d{2}-\d{2}$/.test(appointmentDate)
-                ? 'appointment/calendar?date=' + appointmentDate
+                ? dayTarget(appointmentDate)
                 : <?= json_encode($returnToContext) ?>;
             url.searchParams.set('return_to', returnTo);
 
@@ -206,7 +283,7 @@ document.addEventListener('DOMContentLoaded', function() {
         aspectRatio: 1.45,
         dayMaxEvents: 5,
         eventMinHeight: 22,
-        moreLinkClick: 'popover',
+        moreLinkClick: 'listDay',
         eventDisplay: 'block',
         nowIndicator: true,
         stickyHeaderDates: true,
@@ -218,6 +295,13 @@ document.addEventListener('DOMContentLoaded', function() {
             endTime: <?= json_encode($calendarWorkingEnd) ?>
         },
         views: {
+            listWeek: { buttonText: '<?= esc(lang('Studio.calendarWeek'),'js') ?>' },
+            dayGridMonth: {
+                dayHeaderFormat: { weekday:isCompactViewport ? 'narrow' : 'short' },
+                dayMaxEvents: isCompactViewport ? 0 : 5,
+                moreLinkClick: 'listDay',
+                moreLinkContent: info => isCompactViewport ? String(info.num) : info.text
+            },
             timeGridWeek: {
                 dayMaxEventRows: false
             },
@@ -244,7 +328,6 @@ document.addEventListener('DOMContentLoaded', function() {
         slotMaxTime: <?= json_encode($calendarSlotMax) ?>
     });
     
-    document.querySelector('.calendar-filters')?.addEventListener('submit', event => event.preventDefault());
     calendar.render();
 
     let calendarResizeTimer;
@@ -254,34 +337,76 @@ document.addEventListener('DOMContentLoaded', function() {
             const nextHeight = getCalendarHeight();
             const compact = calendarEl.getBoundingClientRect().width < 680;
             if (compact !== calendarLayoutCompact) {
-                calendar.setOption('headerToolbar',{left:'prev,next today',center:'title',right:compact?'listDay,timeGridDay':'dayGridMonth,timeGridWeek,timeGridDay,listDay'});
+                calendar.setOption('headerToolbar',{left:'prev,next today',center:'title',right:modes(compact)});
                 calendarLayoutCompact=compact;
             }
             calendar.setOption('height', compact ? 'auto' : nextHeight);
             calendar.setOption('contentHeight', compact ? 'auto' : nextHeight - 118);
-            if (compact && calendar.view.type !== 'listDay') calendar.changeView('listDay');
+            if (compact && calendar.view.type === 'timeGridWeek') calendar.changeView('listWeek');
         }, 120);
     });
 
-    [searchFilter, statusFilter, typeFilter].filter(Boolean).forEach(function(control) {
-        const eventName = control.tagName === 'INPUT' ? 'input' : 'change';
-        control.addEventListener(eventName, debounce(function() {
-            calendar.refetchEvents();
-        }, 180));
-    });
-
-    if (clearFilters) clearFilters.addEventListener('click', function() {
-        [searchFilter, statusFilter, typeFilter].filter(Boolean).forEach(control => { control.value = ''; });
+    // Filter the loaded range locally. Only the explicit form or a changed search
+    // term needs the server, so patient names stay out of routes and return links.
+    function applyLocalFilters() {
+        syncDay();
         calendar.refetchEvents();
+    }
+    for (const control of [statusFilter, typeFilter]) control.addEventListener('change', applyLocalFilters);
+    const memoryNotice = document.getElementById('calendar-search-warning');
+    searchFilter.addEventListener('input', () => {
+        searchRequest?.abort();
+        memoryNotice.hidden = true;
     });
+    searchFilter.addEventListener('input', debounce(async () => {
+        const term = searchFilter.value.trim();
+        if (!term) { savedTerm = ''; searchRef = null; }
+        applyLocalFilters();
+        if (term === savedTerm) return;
+        const controller = new AbortController();
+        searchRequest = controller;
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        try {
+            const form = searchFilter.form;
+            const response = await fetch(form.action, {
+                method: 'POST', credentials: 'same-origin', body: new FormData(form),
+                signal: controller.signal,
+                headers: {...window.StudioHeaders, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json'}
+            });
+            if (response.status === 403) {
+                loadedEvents = null;
+                loadedRange = '';
+                calendar.removeAllEvents();
+            }
+            if (!response.ok || response.redirected) throw new Error();
+            const result = await response.json();
+            if (controller !== searchRequest || controller.signal.aborted || term !== searchFilter.value.trim()) return;
+            if (!/^[a-f0-9]{32}$/.test(result.search_ref)) throw new Error();
+            savedTerm = term;
+            searchRef = result.search_ref;
+            syncDay();
+            for (const event of calendar.getEvents()) {
+                event.setProp('url', recordHref({id:event.id, start:localDay(event.start)}));
+            }
+        } catch {
+            if (controller === searchRequest && term === searchFilter.value.trim()) memoryNotice.hidden = false;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }, 240));
+
     function refreshCalendar() { loadedRange = ''; loadedEvents = null; calendar.refetchEvents(); }
     document.addEventListener('studio:appointment-created',refreshCalendar);
     document.getElementById('calendar-retry')?.addEventListener('click', refreshCalendar);
     document.getElementById('calendar-refresh')?.addEventListener('click', refreshCalendar);
-    window.addEventListener('focus', refreshCalendar);
+    // Moving between controls must not refetch the calendar.
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refreshCalendar();
+    });
     document.querySelectorAll('[data-calendar-details-close]').forEach(button => button.addEventListener('click', () => detailsModal.close()));
     detailsModal?.addEventListener('close', function() {
-        if (calendarDetailsTrigger?.isConnected) calendarDetailsTrigger.focus();
+        if (detailsModal.open) return;
+        window.StudioReturnFocus(detailsModal, calendarDetailsTrigger, document.getElementById('calendar-refresh'));
         calendarDetailsTrigger = null;
     });
     function getStatusColor(status) {
@@ -347,22 +472,23 @@ document.addEventListener('DOMContentLoaded', function() {
         calendarDetailsTrigger = trigger || document.activeElement;
 
         const props = event.extendedProps || {};
-        const rawAppointmentUrl = event.url || `<?= base_url('appointment') ?>/${event.id}`;
-        const appointmentUrl = window.WorkflowNavigationContext?.withCurrentContext ? window.WorkflowNavigationContext.withCurrentContext(rawAppointmentUrl) : rawAppointmentUrl;
-        const rawPatientUrl = props.patient_id ? `<?= base_url('patient') ?>/${props.patient_id}` : '#';
-        const patientUrl = props.patient_id && window.WorkflowNavigationContext?.withCurrentContext ? window.WorkflowNavigationContext.withCurrentContext(rawPatientUrl) : rawPatientUrl;
-        const editUrlBase = `<?= base_url('appointment') ?>/${event.id}/edit`;
-        const editUrl = window.WorkflowNavigationContext?.withCurrentContext ? window.WorkflowNavigationContext.withCurrentContext(editUrlBase) : editUrlBase;
+        const linkTo = path => {
+            const url = new URL(path, <?= json_encode(rtrim(base_url(),'/').'/') ?>);
+            url.searchParams.set('return_to', dayTarget(localDay(event.start)));
+            return url.href;
+        };
+        const appointmentUrl = linkTo('appointment/' + event.id);
+        const patientUrl = props.patient_id ? linkTo('patient/' + props.patient_id) : '#';
+        const editUrl = linkTo('appointment/' + event.id + '/edit');
         const start = event.start;
         const end = event.end;
         const timeRange = [formatModalTime(start), formatModalTime(end)].filter(Boolean).join(' - ');
-        const titleParts = String(props.title || event.title || '').split(' - ');
-        const patientName = titleParts[0] || event.title || appointmentI18n.unknown;
+        const name = event.title || appointmentI18n.unknown;
 
         setDetailsText('appointmentCalendarDetailsSubtitle', `#${event.id}`);
         setDetailsText('appointmentCalendarDetailsTime', timeRange);
         setDetailsText('appointmentCalendarDetailsDate', formatModalDate(start));
-        setDetailsText('appointmentCalendarDetailsPatient', patientName);
+        setDetailsText('appointmentCalendarDetailsPatient', name);
         setDetailsText('appointmentCalendarDetailsType', formatAppointmentType(props.appointment_type || ''));
         setDetailsText('appointmentCalendarDetailsDoctor', props.doctor_name || '');
         setDetailsText('appointmentCalendarDetailsRoom', props.room_label || '');
@@ -393,7 +519,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const selectedType = typeFilter ? typeFilter.value : '';
         const searchTerm = searchFilter ? searchFilter.value.trim().toLowerCase() : '';
         const eventStatus = String(event.status || '');
-        const eventType = String(event.appointment_type || '');
+        const eventType = String(event.appointment_type || '').toLowerCase().replace(/\s+/g, '_');
 
         if (selectedStatus && eventStatus !== selectedStatus) {
             return false;
@@ -407,6 +533,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const haystack = [
                 event.title,
                 event.appointment_type,
+                formatAppointmentType(event.appointment_type),
+                formatStatus(event.status),
                 event.status,
                 event.doctor_name,
                 event.room_label,
@@ -454,7 +582,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const status = event.extendedProps.status || '';
         const doctor = event.extendedProps.doctor_name || '';
 
-        [duration, formatStatus(status), doctor, event.extendedProps.room_label ? `${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : ''].filter(Boolean).forEach(function(value) {
+        [formatAppointmentType(event.extendedProps.appointment_type), duration, formatStatus(status), doctor, event.extendedProps.room_label ? `${appointmentI18n.roomLabel}: ${event.extendedProps.room_label}` : ''].filter(Boolean).forEach(function(value) {
             const pill = document.createElement('span');
             pill.className = 'appointment-calendar-event__pill';
             pill.textContent = value;

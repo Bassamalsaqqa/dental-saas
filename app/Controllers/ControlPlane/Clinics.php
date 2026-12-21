@@ -4,20 +4,25 @@ namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
 use App\Models\ClinicModel;
-use App\Models\ClinicUserModel;
 use App\Models\ClinicSubscriptionModel;
 use App\Models\PlanModel;
 use App\Models\ControlPlaneInvoiceModel;
 use App\Models\SettingsModel;
 use App\Models\WhatsAppTenantPolicyModel;
 use App\Services\ControlPlaneAuditService;
-use App\Services\PlanGuard;
-use App\Services\ProviderCurrencySummary;
+use App\Services\PlatformInvoiceOverview;
 use App\Services\WhatsAppTemplateRegistryService;
-use App\Services\WhatsAppTriggerCatalog;
+use App\Services\WhatsAppPolicyEditor;
+use App\Services\WhatsAppCallQuota;
+use App\Libraries\WhatsAppNavigation;
 use App\Services\ClinicAdminLifecycleService;
 use App\Services\ControlPlaneSubscriptionService;
 use App\Libraries\IonAuth;
+use App\Libraries\RecordChanged;
+use App\Libraries\PlatformFormResult;
+use App\Services\PlatformAccountActions;
+use App\Services\PlatformAccountResult;
+use App\Services\PlatformDirectory;
 
 class Clinics extends BaseController
 {
@@ -85,34 +90,19 @@ class Clinics extends BaseController
 
             $clinicModel = new ClinicModel();
             $recordsTotal = $clinicModel->countAllResults();
-            $rows = $this->buildClinicRows($statusFilter, $planFilter, $search);
-
-            if ($orderColumn !== '') {
-                usort($rows, function ($a, $b) use ($orderColumn, $orderDir) {
-                    $aVal = $a[$orderColumn] ?? '';
-                    $bVal = $b[$orderColumn] ?? '';
-
-                    if ($orderColumn === 'mrr') {
-                        $aVal = (float) $aVal;
-                        $bVal = (float) $bVal;
-                    }
-
-                    if ($aVal === $bVal) {
-                        return 0;
-                    }
-
-                    $result = $aVal < $bVal ? -1 : 1;
-                    return $orderDir === 'asc' ? $result : -$result;
-                });
+            $statusInputs = [];
+            $page = new PlatformDirectory($orderColumn, $orderDir, $start, $length);
+            $pageRows = $this->buildClinicRows($statusFilter, $planFilter, $search, $statusInputs, $page);
+            $reviews = $this->subscriptionService->directoryStatusReviews($statusInputs);
+            foreach ($pageRows as $index => $row) {
+                $pageRows[$index]['status_reviews'] = $reviews[$row['id']];
+                $pageRows[$index]['subscription_summary'] = self::subscriptionSummary($statusInputs[$row['id']][1]);
             }
-
-            $recordsFiltered = count($rows);
-            $pageRows = array_slice($rows, $start, $length);
 
             return $this->response->setJSON([
                 'draw' => $draw,
                 'recordsTotal' => $recordsTotal,
-                'recordsFiltered' => $recordsFiltered,
+                'recordsFiltered' => $page->filtered,
                 'data' => $pageRows,
                 'csrf_token' => csrf_hash(),
             ]);
@@ -122,65 +112,59 @@ class Clinics extends BaseController
         $planModel = new PlanModel();
         $totalClinics = $clinicModel->countAllResults();
         $activeClinics = (new ClinicModel())->where('status', 'active')->countAllResults();
-        $filteredCount = count($this->buildClinicRows($statusFilter, $planFilter, $search));
 
         return view('control_plane/clinics', [
-            'title' => 'Clinics',
+            'title' => lang('UI.cpClinics'),
             'stats' => [
                 'total' => $totalClinics,
                 'active' => $activeClinics,
-                'filtered' => $filteredCount,
             ],
             'filters' => [
                 'status' => $statusFilter,
                 'plan_id' => $planFilter,
                 'q' => $search,
             ],
-            'plans' => $planModel->orderBy('name', 'ASC')->findAll(),
+            'plans' => $planModel->select('id,name')->orderBy('name', 'ASC')->findAll(),
         ]);
     }
 
-    private function buildClinicRows(string $statusFilter, int $planFilter, string $search): array
+    private function buildClinicRows(string $statusFilter, int $planFilter, string $search,
+        array &$statusInputs = [], ?PlatformDirectory $page = null): array
     {
         $clinicModel = new ClinicModel();
         $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
         $planModel = new PlanModel();
-        $clinicUserModel = (new ClinicUserModel())->withoutTenantScope();
 
-        $planRows = $planModel->findAll();
-        $planMap = [];
-        foreach ($planRows as $plan) {
-            $planMap[$plan['id']] = $plan;
-        }
-
-        $clinicQuery = $clinicModel->orderBy('created_at', 'DESC');
+        $clinicQuery = $clinicModel;
         if (in_array($statusFilter, ['active', 'inactive', 'suspended'], true)) {
-            $clinicQuery = $clinicQuery->where('status', $statusFilter);
+            $clinicQuery = $clinicQuery->where('clinics.status', $statusFilter);
         }
         if ($search !== '') {
+            $literal = PlatformDirectory::literalSearch($search);
+            $clinicQuery->groupStart()->like('clinics.name', $literal)->orLike('clinics.slug', $literal);
             if (ctype_digit($search)) {
-                $clinicQuery = $clinicQuery->groupStart()
-                    ->where('id', (int) $search)
-                    ->orLike('name', $search)
-                    ->orLike('slug', $search)
-                    ->groupEnd();
-            } else {
-                $clinicQuery = $clinicQuery->groupStart()
-                    ->like('name', $search)
-                    ->orLike('slug', $search)
-                    ->groupEnd();
+                $clinicQuery->orWhere('clinics.id', (int) $search);
             }
+            $clinicQuery->groupEnd();
         }
 
-        $clinics = $clinicQuery->findAll();
+        $clinics = $page
+            ? $page->clinics($clinicQuery->builder(), $planFilter, self::clinicSortKeys(...))
+            : $clinicQuery->select('id,uuid,name,slug,status')->orderBy('created_at', 'DESC')->orderBy('id', 'DESC')->findAll(100);
         $rows = [];
 
+        if (!$clinics) return [];
         $clinicIds = array_map(static fn($c) => (int) $c['id'], $clinics);
+        $subscriptions = $subscriptionModel->select('updated_at,status AS stored_status')->normalizedForClinics($clinicIds);
+        $planIds = array_unique(array_filter(array_column($subscriptions, 'plan_id')));
+        $planMap = $planIds
+            ? array_column($planModel->select('id,name,limits_json')->whereIn('id', $planIds)->findAll(), null, 'id')
+            : [];
         $adminLifecycleService = new ClinicAdminLifecycleService();
         $adminsMap = $adminLifecycleService->getClinicAdministrators($clinicIds);
 
         foreach ($clinics as $clinic) {
-            $subscription = $subscriptionModel->getNormalizedSubscription((int) $clinic['id']);
+            $subscription = $subscriptions[(int) $clinic['id']] ?? null;
             $planName = 'Unassigned';
             $mrr = 0.0;
             $planId = $subscription['plan_id'] ?? null;
@@ -188,26 +172,14 @@ class Clinics extends BaseController
             if ($planId && isset($planMap[$planId])) {
                 $plan = $planMap[$planId];
                 $planName = $plan['name'] ?? 'Unassigned';
-                $limits = json_decode($plan['limits_json'] ?? '{}', true) ?? [];
-                $price = (float) ($limits['price'] ?? 0);
-                $duration = $limits['duration'] ?? 'monthly';
-                if ($duration === 'yearly' && $price > 0) {
-                    $mrr = $price / 12;
-                } elseif ($duration === 'monthly') {
-                    $mrr = $price;
-                }
+                $mrr = PlanModel::monthlyProjection($plan);
             }
 
             if ($planFilter > 0 && (int) $planId !== $planFilter) {
                 continue;
             }
 
-            $adminInfo = $adminsMap[(int) $clinic['id']] ?? null;
-            $adminEmail = $adminInfo && !empty($adminInfo['admin_email']) ? $adminInfo['admin_email'] : 'None';
-            $adminState = $adminInfo['state'] ?? ClinicAdminLifecycleService::STATE_UNASSIGNED;
-            $adminStateLabel = $adminInfo['state_label'] ?? 'Unassigned';
-            $adminIsHealthy = (bool) ($adminInfo['is_healthy'] ?? false);
-
+            $statusInputs[(int) $clinic['id']] = [$clinic, $subscription];
             $rows[] = [
                 'id' => $clinic['id'],
                 'name' => $clinic['name'] ?? '',
@@ -215,20 +187,49 @@ class Clinics extends BaseController
                 'status' => $clinic['status'] ?? 'inactive',
                 'can_impersonate' => self::canImpersonate($clinic, $subscription),
                 'plan_name' => $planName,
+                'has_plan' => isset($planMap[$planId]['name']),
                 'mrr' => $mrr,
-                'admin_email' => $adminEmail,
-                'admin_name' => $adminInfo['admin_name'] ?? 'None',
-                'admin_state' => $adminState,
-                'admin_state_label' => $adminStateLabel,
-                'admin_is_healthy' => $adminIsHealthy,
-                'admin_is_designated' => (bool) ($adminInfo['is_designated'] ?? false),
-                'admin_is_fallback' => (bool) ($adminInfo['is_fallback'] ?? false),
-                'admin_source_label' => $adminInfo['source_label'] ?? 'Unassigned',
-                'admin_designation_source' => $adminInfo['designation_source'] ?? 'none',
-            ];
+            ] + self::administratorFields($adminsMap[(int) $clinic['id']] ?? null);
         }
 
         return $rows;
+    }
+
+    private static function clinicSortKeys(array $batch, string $column): array
+    {
+        $ids = array_column($batch, 'id');
+        $keys = [];
+        if ($column === 'can_impersonate') {
+            $terms = (new ClinicSubscriptionModel())->withoutTenantScope()->normalizedForClinics($ids);
+            foreach ($batch as $clinic) {
+                $keys[$clinic['id']] = self::canImpersonate($clinic, $terms[$clinic['id']] ?? null);
+            }
+        } else {
+            $admins = (new ClinicAdminLifecycleService())->getClinicAdministrators($ids);
+            foreach ($ids as $id) {
+                $keys[$id] = self::administratorFields($admins[$id] ?? null)[$column];
+            }
+        }
+        return $keys;
+    }
+
+    private static function administratorFields(?array $adminInfo): array
+    {
+        $adminEmail = $adminInfo && !empty($adminInfo['admin_email']) ? $adminInfo['admin_email'] : 'None';
+        $adminState = $adminInfo['state'] ?? ClinicAdminLifecycleService::STATE_UNASSIGNED;
+        $adminStateLabel = $adminInfo['state_label'] ?? 'Unassigned';
+        $adminIsHealthy = (bool) ($adminInfo['is_healthy'] ?? false);
+        return [
+            'admin_email' => $adminEmail,
+            'admin_name' => $adminInfo['admin_name'] ?? 'None',
+            'admin_state' => $adminState,
+            'admin_state_label' => $adminStateLabel,
+            'admin_is_healthy' => $adminIsHealthy,
+            'admin_is_designated' => (bool) ($adminInfo['is_designated'] ?? false),
+            'admin_is_fallback' => (bool) ($adminInfo['is_fallback'] ?? false),
+            'admin_source_label' => $adminInfo['source_label'] ?? 'Unassigned',
+            'admin_designation_source' => $adminInfo['designation_source'] ?? 'none',
+        ];
     }
 
     private static function canImpersonate(array $clinic, ?array $subscription): bool
@@ -268,6 +269,7 @@ class Clinics extends BaseController
             'active_clinic_id' => $clinicId,
             'impersonated_clinic_id' => $clinicId,
             'is_impersonating' => true,
+            'impersonation_visit' => \App\Libraries\ImpersonationVisit::create((int) $this->ionAuth->getUserId(), $clinicId),
         ]);
         session()->remove('active_clinic_role_id');
         session()->regenerate(true);
@@ -278,7 +280,8 @@ class Clinics extends BaseController
             'metadata' => ['clinic_id' => $clinicId],
         ]);
 
-        return redirect()->to('/dashboard')->with('success', lang('Studio.impersonationStarted', ['clinic' => (string) ($clinic['name'] ?? lang('TenantMisc.clinic'))]));
+        // The persistent banner names the clinic and provides the audited return action.
+        return redirect()->to('/dashboard');
     }
 
     /**
@@ -291,9 +294,7 @@ class Clinics extends BaseController
         ]);
 
         $clinicModel = new ClinicModel();
-        $subscriptionModel = (new ClinicSubscriptionModel())->withoutTenantScope();
         $planModel = new PlanModel();
-        $clinicUserModel = (new ClinicUserModel())->withoutTenantScope();
 
         $clinic = $clinicModel->find($id);
         if (!$clinic) {
@@ -303,20 +304,34 @@ class Clinics extends BaseController
         // Fetch Admin Info via Lifecycle Service
         $adminLifecycleService = new ClinicAdminLifecycleService();
         $adminInfo = $adminLifecycleService->getClinicAdministrator($id);
-        $eligibleAdminUsers = $adminLifecycleService->getEligibleUsersForClinic($id);
+        $adminInfo['clinic_status'] = $clinic['status'];
+        $eligibleAdminUsers = empty($adminInfo['account_missing']) ? $adminLifecycleService->getEligibleUsersForClinic($id) : [];
+        $candidates = array_column($eligibleAdminUsers, 'membership', 'id');
+        $accounts = array_column($eligibleAdminUsers, null, 'id');
+        if (!empty($adminInfo['admin_user']['id'])) {
+            $candidates[(int) $adminInfo['admin_user']['id']] = $adminInfo['membership'] ?? null;
+            $accounts[(int) $adminInfo['admin_user']['id']] = $adminInfo['admin_user'];
+        }
+        $adminReviews = $candidates
+            ? $adminLifecycleService->administratorReviews([$id => $adminInfo], [$id => $candidates], $accounts) : [];
 
         $adminUser = $adminInfo['admin_user'];
         $clinic['admin_email'] = $adminUser ? $adminUser['email'] : 'Unknown';
         $clinic['admin_name'] = $adminUser ? trim(($adminUser['first_name'] ?? '') . ' ' . ($adminUser['last_name'] ?? '')) : 'Unknown';
 
-        $subscription = $subscriptionModel->getNormalizedSubscription((int) $clinic['id']);
-        $planName = 'Unassigned';
-        if ($subscription && !empty($subscription['plan_id'])) {
-            $plan = $planModel->find($subscription['plan_id']);
-            if (!empty($plan['name'])) {
-                $planName = $plan['name'];
-            }
+        $plans = $planModel->select('id,name')->where('status', 'active')->orderBy('name', 'ASC')->findAll();
+        $review = $this->subscriptionService->replacementReview($id);
+        $subscription = $review['current'];
+        $planIds = array_column($review['replacements'] ?? [], 'plan_id');
+        if (!empty($subscription['plan_id'])) {
+            $planIds[] = $subscription['plan_id'];
         }
+        $planNames = array_column($plans, 'name', 'id');
+        $otherIds = array_diff(array_unique($planIds), array_keys($planNames));
+        if ($otherIds) {
+            $planNames += array_column($planModel->select('id,name')->whereIn('id', $otherIds)->findAll(), 'name', 'id');
+        }
+        $planName = ($planNames[$subscription['plan_id'] ?? 0] ?? '') ?: lang('Studio.platformNoPlan');
 
         $invoices = [];
         $invoiceStats = [];
@@ -324,11 +339,8 @@ class Clinics extends BaseController
 
         try {
             $invoiceModel = $this->invoiceModel ?? new ControlPlaneInvoiceModel();
-            $invoices = $invoiceModel->where('clinic_id', $id)
-                ->orderBy('issue_date', 'DESC')
-                ->findAll() ?: [];
-
-            [$invoices, $invoiceStats] = self::invoiceOverview($invoices, date('Y-m'));
+            $invoices = $invoiceModel->getInvoicesWithClinic(['clinic_id'=>$id]);
+            [$invoices, $invoiceStats] = PlatformInvoiceOverview::summarize($invoices, date('Y-m'), 5);
         } catch (\Throwable $e) {
             $invoiceDataAvailable = false;
             log_message('error', 'CONTROL_PLANE_CLINIC_INVOICES_FAILED');
@@ -354,85 +366,44 @@ class Clinics extends BaseController
         }
 
         $waPolicyModel = new WhatsAppTenantPolicyModel();
-        $waTriggerCatalog = new WhatsAppTriggerCatalog();
         $waTemplateRegistry = new WhatsAppTemplateRegistryService();
         $waPolicy = $waPolicyModel->getByClinicForControlPlane($id) ?? [];
-        $waPolicyToggles = $waPolicy['trigger_toggles_json'] ?? [];
-        if (is_string($waPolicyToggles)) {
-            $waPolicyToggles = json_decode($waPolicyToggles, true);
-        }
-        $waPolicyToggles = is_array($waPolicyToggles) ? array_merge($waTriggerCatalog->defaultTriggerToggles(), $waPolicyToggles) : $waTriggerCatalog->defaultTriggerToggles();
-        $waFeatureEnabled = (new PlanGuard())->isFeatureEnabled($id, 'notifications.whatsapp.enabled', false);
         $waGlobalConfig = $waTemplateRegistry->getGlobalConfig();
+        $waEditor = WhatsAppPolicyEditor::forClinic($id, $waPolicy, $waGlobalConfig['trigger_toggles'] ?? []);
+        $waOrigin = WhatsAppNavigation::origin(
+            $this->request->getGet('from'), $this->request->getGet('q'), $this->request->getGet('page')
+        );
 
+        $statusOutcome = $this->clinicStatusOutcome($id);
         return view('control_plane/clinic_detail', [
-            'title' => 'Clinic Overview',
+            'clinic_status_reviews' => $this->subscriptionService->clinicStatusReview($clinic, $review),
+            'subscription_summary' => self::subscriptionSummary($subscription),
+            'languageRetry' => $statusOutcome['languageRetry'] ?? null,
+            'title' => (string) ($clinic['name'] ?? lang('UI.cpClinicFallback')),
             'clinic' => $clinic,
             'can_impersonate' => self::canImpersonate($clinic, $subscription),
             'admin_info' => $adminInfo,
+            'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin)
+                ?? PlatformAccountResult::take("controlplane/clinics/$id", $this->request->getGet('result'), (int) ($adminUser['id'] ?? 0)),
+            'adminPasswordReview' => $adminUser
+                ? (new PlatformAccountActions($this->ionAuth, $this->auditService))->administrator($id, $adminInfo) : '',
             'eligible_admin_users' => $eligibleAdminUsers,
+            'adminReviews' => $adminReviews[$id] ?? [],
             'subscription' => $subscription,
+            'subscription_review' => $review,
+            'subscription_plan_names' => $planNames,
             'plan_name' => $planName,
-            'plans' => $planModel->where('status', 'active')->orderBy('name', 'ASC')->findAll(),
+            'plans' => $plans,
             'invoices' => $invoices,
             'invoiceStats' => $invoiceStats,
             'invoice_data_available' => $invoiceDataAvailable,
             'clinic_settings_snapshot' => $clinicSettings,
             'wa_policy' => $waPolicy,
-            'wa_policy_toggles' => $waPolicyToggles,
-            'wa_trigger_catalog' => $waTriggerCatalog->all(),
-            'wa_global_templates' => $waGlobalConfig,
-            'wa_feature_enabled' => $waFeatureEnabled,
+            'wa_editor' => $waEditor,
+            'wa_templates' => $waGlobalConfig['trigger_templates'] ?? [],
+            'wa_origin' => $waOrigin,
+            'wa_verified' => $waPolicy && WhatsAppCallQuota::hasPolicy($waPolicy, new \DateTimeImmutable('now')),
         ]);
-    }
-
-    /**
-     * Keep the five most recent invoices for display, but summarize the full clinic history.
-     * The paid projection is based on issue month, not the date a payment was received.
-     */
-    private static function invoiceOverview(array $invoices, string $month): array
-    {
-        $latest = [];
-        $stats = ['by_currency' => [], 'unknown_currency' => 0, 'overdue' => 0];
-        foreach ($invoices as $invoice) {
-            $unit = ProviderCurrencySummary::currency($invoice['currency'] ?? null);
-            $status = $invoice['status'] ?? '';
-
-            // control_plane_invoices.total_amount is signed DECIMAL(14,2). Keep sums exact.
-            if (!preg_match('/^(-?)([0-9]{1,12})(?:\.([0-9]{1,2}))?$/D', (string) ($invoice['total_amount'] ?? ''), $parts)) {
-                throw new \UnexpectedValueException('Invalid platform invoice amount.');
-            }
-            $cents = (int) $parts[2] * 100 + (int) str_pad($parts[3] ?? '', 2, '0');
-            if ($parts[1] === '-') {
-                $cents = -$cents;
-            }
-            if (count($latest) < 5) {
-                $invoice['display_currency'] = $unit;
-                $invoice['total_cents'] = $cents;
-                $latest[] = $invoice;
-            }
-            if ($status === 'overdue') {
-                ++$stats['overdue'];
-            }
-            if ($unit === 'UNKNOWN') {
-                // Two invoices with missing units need not share a currency.
-                ++$stats['unknown_currency'];
-                continue;
-            }
-
-            $stats['by_currency'][$unit] ??= ['outstanding' => 0, 'revenue_month' => 0];
-            if ($status === 'paid' && !str_starts_with($invoice['issue_date'] ?? '', $month)) {
-                continue;
-            }
-            $metric = $status === 'paid' ? 'revenue_month' : 'outstanding';
-            $sum = $stats['by_currency'][$unit][$metric] + $cents;
-            if (!is_int($sum)) {
-                throw new \OverflowException('Platform invoice total exceeds integer precision.');
-            }
-            $stats['by_currency'][$unit][$metric] = $sum;
-        }
-
-        return [$latest, $stats];
     }
 
     /**
@@ -446,7 +417,7 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
 
-        $planId = (int) $this->request->getPost('plan_id');
+        $planId = ControlPlaneSubscriptionService::positiveId($this->request->getPost('plan_id'));
         $duration = $this->request->getPost('duration');
         // A replacement discards the current term. Leave absent and malformed choices invalid.
         $duration = is_string($duration) ? $duration : '';
@@ -457,14 +428,11 @@ class Clinics extends BaseController
             $planId,
             $duration,
             $actorUserId,
-            '/controlplane/clinics/' . $id . '/subscription/start'
+            '/controlplane/clinics/' . $id . '/subscription/start',
+            $this->request->getPost('expected_subscription_review')
         );
 
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage($result['code'], 'Failed to start subscription.'));
-        }
-
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $this->formatLocalizedMessage('started', 'Subscription started.'));
+        return $this->subscriptionResult($id, 'start', $result);
     }
 
     /**
@@ -487,11 +455,7 @@ class Clinics extends BaseController
             ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage($result['code'], 'Failed to extend subscription.'));
-        }
-
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $this->formatLocalizedMessage('extended', 'Subscription extended.'));
+        return $this->subscriptionResult($id, 'extend', $result);
     }
 
     /**
@@ -512,11 +476,7 @@ class Clinics extends BaseController
             ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage($result['code'], 'Failed to cancel subscription.'));
-        }
-
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $this->formatLocalizedMessage('canceled', 'Subscription canceled.'));
+        return $this->subscriptionResult($id, 'cancel', $result);
     }
 
     /**
@@ -531,14 +491,13 @@ class Clinics extends BaseController
         $expectedUpdatedAt = $this->request->getPost('expected_updated_at');
         $actorUserId = (int) (session()->get('user_id') ?? 0);
 
-        $startAt = $startInput !== '' ? $this->normalizeDateTime($startInput) : null;
-        $endAt = $endInput !== '' ? $this->normalizeDateTime($endInput) : null;
+        // The new datetime-local controls display UTC. Older clients may send local or explicitly offset times.
+        $zone = $this->request->getPost('time_basis') === 'UTC' ? 'UTC' : null;
+        $startAt = $startInput !== '' ? $this->normalizeDateTime($startInput, $zone) : null;
+        $endAt = $endInput !== '' ? $this->normalizeDateTime($endInput, $zone) : null;
 
-        if ($startInput !== '' && $startAt === null) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage('invalid_dates', 'Invalid start date.'));
-        }
-        if ($endInput !== '' && $endAt === null) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage('invalid_dates', 'Invalid end date.'));
+        if (($startInput !== '' && $startAt === null) || ($endInput !== '' && $endAt === null)) {
+            return $this->subscriptionResult($id, 'dates', ['success'=>false, 'code'=>'invalid_dates']);
         }
 
         $result = $this->subscriptionService->updateSubscriptionDates(
@@ -553,84 +512,113 @@ class Clinics extends BaseController
             ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
         );
 
-        if (!$result['success']) {
-            return redirect()->back()->with('error', $this->formatLocalizedMessage($result['code'], 'Failed to update subscription dates.'));
-        }
-
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $this->formatLocalizedMessage('dates_updated', 'Subscription dates updated.'));
+        return $this->subscriptionResult($id, 'dates', $result);
     }
 
-    private function formatLocalizedMessage(string $code, string $defaultFallback): string
+    private function subscriptionResult(int $id, string $operation, array $result)
     {
-        $langKey = 'UI.subscriptionCode_' . $code;
-        $locale = $this->request ? $this->request->getLocale() : (service('request') ? service('request')->getLocale() : null);
-        $translated = lang($langKey, [], $locale);
-        return ($translated !== $langKey && !empty($translated)) ? $translated : $defaultFallback;
+        $path = "controlplane/clinics/$id";
+        $success = $result['success'];
+        $code = $result['code'];
+        $label = $operation === 'start' && in_array($code, ['missing_concurrency_token', 'stale_state'], true)
+            ? 'SubscriptionReview.retry' : 'UI.subscriptionCode_' . $code;
+        $token = PlatformFormResult::issue(session(), "$path#clinic-subscription", compact('success', 'label', 'operation'));
+        return redirect()->to(base_url("$path?section=subscription&result=$token") . '#clinic-subscription');
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/terminate
-     */
+    /** Keep feedback next to the reviewed form, including after a language switch. */
+    private function clinicSectionOutcome(int $id, array $origin): ?array
+    {
+        $section = $this->request->getGet('section');
+        $token = $this->request->getGet('result');
+        if ($token === null || !in_array($section, ['subscription', 'whatsapp'], true)) return null;
+
+        $path = $section === 'whatsapp' ? WhatsAppNavigation::clinic($id, $origin) : "controlplane/clinics/$id#clinic-subscription";
+        try {
+            $result = PlatformFormResult::take(session(), $path, $token);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            $result = ['success'=>false, 'label'=>'Studio.commandUnknown'];
+        }
+        // Suppress the layout's session flash. Only the matching partial renders the notice.
+        return [
+            'success'=>null, 'token'=>$result['languageRetry'] ?? null,
+            'section'=>$section, 'saved'=>$result['success'], 'message'=>lang($result['label']),
+            'retryOperation'=>$result['success'] ? null : ($result['operation'] ?? null),
+        ];
+    }
+
+    private static function subscriptionSummary(?array $subscription): string
+    {
+        if (!$subscription) return lang('Studio.pcMissingSubscription');
+        return lang('Studio.pcSubscription') . ' #' . (int) $subscription['id'] . ' · '
+            . lang('Studio.pcState_' . $subscription['status']);
+    }
+
     public function terminate(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Clinic not found.']);
-            }
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
-        }
-
-        $result = $this->subscriptionService->terminateClinic($id, (int) session()->get('user_id'));
-        if (!$result['success']) {
-            $message = $this->formatLocalizedMessage($result['code'], 'Clinic termination could not be confirmed.');
-            if ($this->request->isAJAX()) {
-                return $this->response->setJSON(['success' => false, 'message' => $message]);
-            }
-            return redirect()->back()->with('error', $message);
-        }
-
-        if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => true, 'message' => 'Clinic terminated successfully.']);
-        }
-        return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', 'Clinic terminated.');
+        return $this->changeClinicStatus($id, 'terminate');
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/suspend
-     */
     public function suspend(int $id)
     {
-        return $this->changeSuspension($id, true);
+        return $this->changeClinicStatus($id, 'suspend');
     }
 
     public function reactivate(int $id)
     {
-        return $this->changeSuspension($id, false);
+        return $this->changeClinicStatus($id, 'reactivate');
     }
 
-    private function changeSuspension(int $id, bool $suspend)
+    private function changeClinicStatus(int $id, string $action)
     {
         $actor = (int) session()->get('user_id');
-        $result = $suspend
-            ? $this->subscriptionService->suspendClinic($id, $actor)
-            : $this->subscriptionService->reactivateClinic($id, $actor);
+        $review = $this->request->getPost('expected_clinic_review');
+        $result = match ($action) {
+            'terminate' => $this->subscriptionService->terminateClinic($id, $actor, $review),
+            'suspend' => $this->subscriptionService->suspendClinic($id, $actor, $review),
+            'reactivate' => $this->subscriptionService->reactivateClinic($id, $actor, $review),
+        };
         if ($result['code'] === 'not_found') {
             if ($this->request->isAJAX()) {
                 return $this->response->setJSON(['success' => false, 'message' => lang('UI.clinicNotFound')]);
             }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
-        $message = $result['success']
-            ? lang($suspend ? 'UI.clinicSuspended' : 'UI.clinicReactivated')
-            : $this->formatLocalizedMessage($result['code'], lang('UI.subscriptionCode_system_error'));
-        if ($this->request->isAJAX()) {
-            return $this->response->setJSON(['success' => $result['success'], 'message' => $message]);
+        $success = $result['success'];
+        $label = match ($result['code']) {
+            'suspended', 'reactivated', 'terminated' => 'ClinicStatus.' . $result['code'],
+            'stale_state' => 'ClinicStatus.changed',
+            'authority_changed' => 'UI.subscriptionCode_authority_changed',
+            default => 'ClinicStatus.unconfirmed',
+        };
+        $path = "controlplane/clinics/$id";
+        if ($this->request->isAJAX() && !$success) {
+            return $this->response->setStatusCode(409)->setJSON([
+                'success' => false, 'message' => lang($label, [$id]), 'csrf_token' => csrf_hash(),
+            ]);
         }
-        return $result['success']
-            ? redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $message)
-            : redirect()->back()->with('error', $message);
+        $token = PlatformFormResult::issue(session(), "status/$path", compact('success', 'label'));
+        if ($this->request->isAJAX()) {
+            return $this->response->setJSON(['success' => true, 'message' => lang($label, [$id]), 'result' => $token]);
+        }
+        return redirect()->to(base_url("$path?retry=$token"));
+    }
+
+    private function clinicStatusOutcome(int $id): ?array
+    {
+        $token = $this->request->getGet('retry');
+        if ($token === null) return null;
+        try {
+            $result = PlatformFormResult::take(session(), "status/controlplane/clinics/$id", $token);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
+            return ['success'=>null, 'error'=>lang('ClinicStatus.unavailable')];
+        }
+        $message = lang($result['label'], [$id]);
+        return [
+            'success' => $result['success'] ? $message : null,
+            'error' => $result['success'] ? null : $message,
+            'languageRetry' => $result['languageRetry'],
+        ];
     }
 
     /**
@@ -665,35 +653,24 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
 
-        $password = (string) $this->request->getPost('password');
-        if (strlen($password) < 8) {
-            return redirect()->back()->with('error', 'Password must be at least 8 characters long.');
+        $path = "controlplane/clinics/$id";
+        $reviewed = ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_admin_id'));
+        $password = $this->request->getPost('password');
+        try {
+            if (!$reviewed) throw new RecordChanged();
+            if (!is_string($password) || strlen($password) < 8) {
+                return PlatformAccountResult::redirect($path, false, 'Studio.pcPasswordLength', administrator: $reviewed);
+            }
+            $actions = new PlatformAccountActions($this->ionAuth, $this->auditService);
+            $saved = $actions->apply($reviewed, $this->request->getPost('account_review'), $password,
+                clinic: $id, expectedEmail: $this->request->getPost('expected_email'));
+        } catch (RecordChanged $error) {
+            return PlatformAccountResult::redirect($path, false, 'PlatformAccount.administrator');
         }
-
-        // Find Admin User via Lifecycle Service
-        $lifecycleService = new ClinicAdminLifecycleService();
-        $adminInfo = $lifecycleService->getClinicAdministrator($id);
-        $adminUser = $adminInfo['admin_user'];
-
-        if (!$adminUser) {
-            return redirect()->back()->with('error', 'No admin user found for this clinic.');
+        if (!$saved) {
+            return PlatformAccountResult::redirect($path, false, 'Studio.pcPasswordFailed', administrator: $reviewed);
         }
-
-        // Update Password
-        if ($this->ionAuth->update($adminUser['id'], ['password' => $password])) {
-            $this->auditService->logEvent('admin_password_reset', [
-                'route' => '/controlplane/clinics/' . $id . '/reset-admin-password',
-                'method' => 'POST',
-                'metadata' => [
-                    'clinic_id' => $id, 
-                    'admin_user_id' => $adminUser['id'],
-                    'admin_email' => $adminUser['email']
-                ],
-            ]);
-            return redirect()->back()->with('success', "Password reset for {$adminUser['email']}.");
-        } else {
-            return redirect()->back()->with('error', 'Failed to reset password.');
-        }
+        return PlatformAccountResult::redirect($path, true, 'Studio.pcPasswordDone', [$saved['email']], $reviewed);
     }
 
     /**
@@ -701,135 +678,58 @@ class Clinics extends BaseController
      */
     public function assignAdmin(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
-        }
-
-        $userId = (int) $this->request->getPost('user_id');
-        if ($userId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminSelectUser'));
-        }
-
-        $operatorId = (int) (session()->get('user_id') ?? 0);
-        if ($operatorId <= 0) {
-            return redirect()->back()->with('error', lang('UI.operatorIdentityRequired'));
-        }
-
-        $lifecycleService = new ClinicAdminLifecycleService();
-        $result = $lifecycleService->assignAdministrator($id, $userId, $operatorId, reason: 'Assigned via control plane UI');
-
-        $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-        if ($result['success']) {
-            return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $msg);
-        }
-
-        return redirect()->back()->with('error', $msg);
+        return $this->changeAdministrator($id, 'assign');
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/admin/replace
-     */
     public function replaceAdmin(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
-        }
-
-        $newUserId = (int) $this->request->getPost('user_id');
-        if ($newUserId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminSelectUser'));
-        }
-
-        $expectedAdminIdRaw = $this->request->getPost('expected_admin_id');
-        if ($expectedAdminIdRaw === null || !is_numeric($expectedAdminIdRaw) || (int) $expectedAdminIdRaw <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-        }
-        $expectedAdminUserId = (int) $expectedAdminIdRaw;
-
-        // Strict allowlist for previous admin action: no silent defaulting (Round 2 Finding 2)
-        $previousAdminAction = (string) $this->request->getPost('previous_admin_action');
-        if (!in_array($previousAdminAction, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorInvalidPreviousAdminAction'));
-        }
-
-        $operatorId = (int) (session()->get('user_id') ?? 0);
-        if ($operatorId <= 0) {
-            return redirect()->back()->with('error', lang('UI.operatorIdentityRequired'));
-        }
-
-        $lifecycleService = new ClinicAdminLifecycleService();
-        $result = $lifecycleService->replaceAdministrator(
-            $id,
-            $newUserId,
-            $operatorId,
-            $previousAdminAction,
-            reason: 'Replaced via control plane UI',
-            expectedCurrentAdminUserId: $expectedAdminUserId
-        );
-
-        $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-        if ($result['success']) {
-            return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $msg);
-        }
-
-        return redirect()->back()->with('error', $msg);
+        return $this->changeAdministrator($id, 'replace');
     }
 
-    /**
-     * POST /controlplane/clinics/{id}/admin/restore
-     */
     public function restoreAdmin(int $id)
     {
-        $clinicModel = new ClinicModel();
-        $clinic = $clinicModel->find($id);
-        if (!$clinic) {
+        return $this->changeAdministrator($id, 'restore');
+    }
+
+    private function changeAdministrator(int $id, string $action)
+    {
+        if (!(new ClinicModel())->find($id)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found');
         }
-
-        $userId = (int) $this->request->getPost('user_id');
-        $lifecycleService = new ClinicAdminLifecycleService();
-
-        if ($userId <= 0) {
-            $currentAdmin = $lifecycleService->getClinicAdministrator($id);
-            $userId = (int) ($currentAdmin['admin_user']['id'] ?? 0);
-        }
-
-        if ($userId <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorTargetMismatch'));
-        }
-
-        $operatorId = (int) (session()->get('user_id') ?? 0);
-        if ($operatorId <= 0) {
-            return redirect()->back()->with('error', lang('UI.operatorIdentityRequired'));
-        }
-
-        $expectedDesignatedIdRaw = $this->request->getPost('expected_designated_admin_id');
-        if ($expectedDesignatedIdRaw === null || !is_numeric($expectedDesignatedIdRaw) || (int) $expectedDesignatedIdRaw <= 0) {
-            return redirect()->back()->with('error', lang('UI.clinicAdminErrorExpectedAdminRequired'));
-        }
-        $expectedDesignatedAdminUserId = (int) $expectedDesignatedIdRaw;
-
-        $result = $lifecycleService->restoreAdministrator(
-            $id,
-            $userId,
-            $operatorId,
-            reason: 'Restored via control plane UI',
-            expectedDesignatedAdminUserId: $expectedDesignatedAdminUserId
+        $user = ControlPlaneSubscriptionService::positiveId($this->request->getPost('user_id'));
+        $finish = static fn($outcome) => PlatformAccountResult::administratorChange(
+            "controlplane/clinics/$id", $id, $user, $outcome
         );
-        if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
-            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        if (!$user) return $finish($action === 'restore' ? 'UI.clinicAdminErrorTargetMismatch' : 'UI.clinicAdminSelectUser');
+        $operator = (int) session('user_id');
+        if (!$operator) return $finish('UI.operatorIdentityRequired');
+        $service = new ClinicAdminLifecycleService();
+        if ($action === 'restore') {
+            $expected = ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_designated_admin_id'));
+            if (!$expected) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+            $result = $service->restoreAdministrator($id, $user, $operator, 'Restored via control plane UI',
+                $expected, revision: $this->reviewedRecordRevision());
+            if (in_array($result['code'], ['subscription_inactive', 'plan_quota_exceeded'], true)) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return $finish($result);
         }
 
-        $msg = $lifecycleService->formatLocalizedMessage($result, ['clinic' => $clinic['name'] ?? '']);
-        if ($result['success']) {
-            return redirect()->to(base_url('controlplane/clinics/' . $id))->with('success', $msg);
+        $raw = $this->request->getPost('candidate_reviews');
+        $reviews = is_string($raw) ? json_decode($raw, true, 3) : null;
+        $revision = is_array($reviews) && is_string($reviews[$user] ?? null) ? $reviews[$user] : '';
+        if ($action === 'assign') {
+            return $finish($service->assignAdministrator($id, $user, $operator, 'Assigned via control plane UI',
+                revision: $revision));
         }
-
-        return redirect()->back()->with('error', $msg);
+        $expected = ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_admin_id'));
+        if (!$expected) return $finish('UI.clinicAdminErrorExpectedAdminRequired');
+        $choice = $this->request->getPost('previous_admin_action');
+        if (!in_array($choice, ['demote_to_staff', 'keep_role', 'deactivate_membership'], true)) {
+            return $finish('UI.clinicAdminErrorInvalidPreviousAdminAction');
+        }
+        return $finish($service->replaceAdministrator($id, $user, $operator, $choice, 'Replaced via control plane UI',
+            $expected, revision: $revision));
     }
 
     private function resolveEndAt(string $duration, ?string $startAt): string|false|null

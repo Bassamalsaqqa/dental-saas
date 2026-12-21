@@ -270,10 +270,31 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
     // Item 1: ControlPlane\Users::addMembership Routed POST Tests
     // =========================================================================
 
+    private function assertMembershipResult($response, string $label, bool $success = false): void
+    {
+        $path = 'controlplane/users/'.$this->targetUserId;
+        $response->assertStatus(302);
+        self::assertSame('/'.$path, parse_url($response->getRedirectUrl(), PHP_URL_PATH));
+        $query = parse_url($response->getRedirectUrl(), PHP_URL_QUERY);
+        self::assertMatchesRegularExpression('/^result=[a-f0-9]{32}$/D', $query);
+        $outcome = \App\Services\PlatformAccountResult::take($path, substr($query, 7));
+        self::assertStringEndsWith(lang('UserRole.'.$label), $outcome[$success ? 'success' : 'error']);
+        self::assertNull(session()->getFlashdata('error'));
+        self::assertNull(session()->getFlashdata('success'));
+    }
+
+    private function offeredRole(): string
+    {
+        $role = $this->db->table('roles')->where('id', $this->validRoleClinicA)->get()->getRowArray();
+        return json_encode(\App\Services\MembershipReview::roles([$role], $this->db), JSON_THROW_ON_ERROR);
+    }
+
     public function testAddMembershipSuccessfullyLinksUserToClinicWithValidInputs(): void
     {
         $route = '/controlplane/users/' . $this->targetUserId . '/memberships/add';
         $payload = [
+            'role_reviews' => $this->offeredRole(),
+            'record_revision' => \App\Services\MembershipReview::absent($this->clinicA, $this->targetUserId),
             'clinic_id' => (string) $this->clinicA,
             'role_id' => (string) $this->validRoleClinicA,
         ];
@@ -281,8 +302,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         $response = $this->postWithCsrf($route, $payload, $this->platformSession());
 
         $response->assertStatus(302);
-        $response->assertRedirectTo(base_url('controlplane/users/' . $this->targetUserId));
-        $this->assertSame(lang('UserRole.membershipSaved'), session()->getFlashdata('success'));
+        $this->assertMembershipResult($response, 'membershipSaved', true);
 
         // Verify database state
         $row = $this->db->table('clinic_users')
@@ -324,7 +344,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
             $response = $this->postWithCsrf($route, $payload, $this->platformSession());
 
             $response->assertStatus(302, 'Failed for case: ' . $label);
-            $this->assertSame(lang('UserRole.membershipClinicRoleRequired'), session()->getFlashdata('error'), 'Expected error flash for case: ' . $label);
+            $this->assertMembershipResult($response, 'membershipClinicRoleRequired');
 
             // Ensure no membership was inserted
             $count = $this->db->table('clinic_users')
@@ -355,7 +375,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         $response = $this->postWithCsrf($route, $payload, $this->platformSession());
 
         $response->assertStatus(302);
-        $this->assertSame(lang('UserRole.membershipOperationDenied'), session()->getFlashdata('error'));
+        $this->assertMembershipResult($response, 'membershipOperationDenied');
 
         // Verify count remains 1 and user fields are untouched
         $memberships = $this->db->table('clinic_users')
@@ -384,6 +404,9 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
 
         $route = '/controlplane/users/' . $this->targetUserId . '/memberships/add';
         $payload = [
+            'role_reviews' => $this->offeredRole(),
+            'record_revision' => \App\Services\MembershipReview::of($this->db->table('clinic_users')
+                ->where(['clinic_id'=>$this->clinicA, 'user_id'=>$this->targetUserId])->get()->getRowArray()),
             'clinic_id' => (string) $this->clinicA,
             'role_id' => (string) $this->validRoleClinicA,
         ];
@@ -391,8 +414,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         $response = $this->postWithCsrf($route, $payload, $this->platformSession());
 
         $response->assertStatus(302);
-        $response->assertRedirectTo(base_url('controlplane/users/' . $this->targetUserId));
-        $this->assertSame(lang('UserRole.membershipSaved'), session()->getFlashdata('success'));
+        $this->assertMembershipResult($response, 'membershipSaved', true);
 
         $memberships = $this->db->table('clinic_users')
             ->where('clinic_id', $this->clinicA)
@@ -415,7 +437,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         ];
         $response1 = $this->postWithCsrf($route, $wrongScopePayload, $this->platformSession());
         $response1->assertStatus(302);
-        $this->assertSame(lang('UserRole.membershipInvalidRole'), session()->getFlashdata('error'));
+        $this->assertMembershipResult($response1, 'membershipInvalidRole');
 
         // 2. Inactive role
         $inactiveRolePayload = [
@@ -424,7 +446,7 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         ];
         $response2 = $this->postWithCsrf($route, $inactiveRolePayload, $this->platformSession());
         $response2->assertStatus(302);
-        $this->assertSame(lang('UserRole.membershipInvalidRole'), session()->getFlashdata('error'));
+        $this->assertMembershipResult($response2, 'membershipInvalidRole');
 
         // No memberships inserted
         $count = $this->db->table('clinic_users')->where('user_id', $this->targetUserId)->countAllResults();

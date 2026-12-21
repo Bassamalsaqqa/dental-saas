@@ -1,63 +1,38 @@
-# WhatsApp Current State
+# WhatsApp and notifications
 
-The [installed release](PROJECT_STATE.md) includes clinic settings and the staff command changes. Staff linking, commands and delivery run only in isolation. A settings check cannot establish delivery.
+[Installed PR 32](PROJECT_STATE.md) includes settings and isolated staff code. **Live staff access stays disabled.** No new send, provider test, migration or activation authority. Use the [clinic-scoped runbook](OPERATIONS_RUNBOOK.md#whatsapp) only for approved operations. Omitting clinic when queueing can affect every clinic. Approve the entire eligible backlog before dispatch, including older pending messages.
 
-## Contract
+## Delivery
 
-- Product workflows enqueue templates through `NotificationService`; they never call Meta directly.
-- `DispatchService` owns email/WhatsApp delivery, locking, retries, attempts, and ledger state.
-- Signed Meta webhooks live at `/webhooks/whatsapp`, outside `/api/v1/*`.
-- Every dispatch requires plan entitlement, platform gate, tenant configuration, validation, policy/quota allowance, and no opt-out/pause.
-- Tenant trigger toggles live in `whatsapp_tenant_policies.trigger_toggles_json`.
-- A patient-linked withdrawal stays in force within that clinic across number and identifier changes. Only explicit renewed consent for the new identity can supersede it. No renewal mechanism is approved. Review unresolved withdrawals privately using historical ownership evidence. Current sender configuration alone cannot establish past ownership.
+[Workflows](../app/Services/WhatsAppWorkflowService.php) enqueue templates through `NotificationService` for booking creation/material change, due reminders, completed-examination follow-up, no-shows and invoice reminders. Only [DispatchService](../app/Services/DispatchService.php) manages email/WhatsApp delivery locks, attempts, retries and ledger. Keep signed Meta events at `/webhooks/whatsapp` outside public v1.
 
-## Wired Workflows
+Require plan entitlement, platform gate, validated tenant configuration, allowed policy and quota, no pause or withdrawal. Rolling clinic defaults are 20 calls/hour, 50/24 hours, 1,000/30 days and three per patient/24 hours. Each provider POST counts including failures, retries and sender fallback. Local refusals consume none. Retain reservations on uncertain transport. Monthly subscription allowance is separate. Require verified history and [provider-call storage](../app/Database/StagedMigrations/2026-12-18-000001_WhatsAppProviderCalls.php). Staged SQL has synthetic evidence only.
 
-- Appointment confirmation on create/update.
-- Due appointment reminders.
-- Completed-examination follow-up.
-- Appointment no-show recovery.
-- Invoice payment reminders.
-
-## Operations
-
-Use the [clinic-scoped runbook](OPERATIONS_RUNBOOK.md#whatsapp) for approved checks, queueing and dispatch. Omitting the clinic when queueing can affect all clinics.
-
-Clinic defaults are 20 calls per rolling hour, 50 per rolling 24 hours, 1,000 per rolling 30 days and three per patient per clinic per rolling 24 hours. Each provider POST counts, including failures, retries and sender fallback. Local refusals consume no call. A reservation survives uncertain transport. The monthly subscription allowance is separate. Call storage and verified history are prerequisites. The [provider-call definition](../app/Database/StagedMigrations/2026-12-18-000001_WhatsAppProviderCalls.php) is outside automatic discovery. Its SQL has been exercised only on synthetic storage during this work.
-
-## Staff storage candidate
-
-The [link](../app/Database/StagedMigrations/2026-12-18-000002_WhatsAppStaffLinks.php) and [command](../app/Database/StagedMigrations/2026-12-18-000003_WhatsAppStaffCommands.php) definitions are outside automatic migration discovery. The [isolated assistant](../app/Services/WhatsAppStaffAssistant.php) uses both through [the staff store](../app/Services/WhatsAppStaffStore.php). Production has no staff wiring. The [offline check](../tests/standalone/WhatsAppStaffSchema.php) records statements without connecting to a database.
-
-The [socket-only SQL test](../tests/standalone/WhatsAppStaffSql.sh) creates an empty synthetic database with the staged staff and provider-call definitions and a minimal policy fixture. Independent sessions verify persisted links, replay refusal, revocation, suppression and rollback of partial handoffs. Two PHP workers waited on the same command row. One claimed it. After that worker exited, a replacement took over at simulated lease expiry and the previous token was rejected. With two prior patient admissions, two competing processes reserved exactly one remaining slot. A retry was refused while another patient and clinic remained eligible. The journal, directory and session are synthetic. A command can complete only when the local adapter confirms the correct user, clinic, digest, quota and queued notification. Null and invalid receipts roll back adapter writes within the same transaction.
+[Withdrawals](../app/Models/WhatsAppOptoutModel.php) follow the patient within the clinic across number and identifier changes. Check destination withdrawals independently. Only renewed explicit consent for the new identity could supersede a withdrawal. No renewal mechanism is approved. Resolve ambiguous ownership privately from historical evidence. Current sender settings cannot establish past ownership.
 
 <a id="candidate-since-29d91adc"></a>
 
-## Clinic settings and isolated staff checks
+## Local candidate on `c11a95fe`
 
-When setup prevents sending, the clinic sees a status and a way to contact support or copy a request. When sending cannot be confirmed, the request asks support to check it. Unavailable message types show saved choices without green switches. Managers can clear a saved choice explicitly. Pause applies to available types on save. It does not cancel queued notifications. Other saved choices can take effect when available.
+- **Patient contact.** `patients:edit` permits [number changes](../app/Services/PatientWhatsAppContact.php). Normalize to `+` and 8–15 digits. Lock patient and contact even at first registration and compare the reviewed revision. Set resolution pending and clear verification time and last error. A different normalized destination clears BSUID, parent BSUID and username, including on previously numberless contacts. Recheck withdrawals. Reopen the record after stale or uncertain saves.
+- **Clinic settings.** `settings:view` reads status. `settings:edit` checks setup locally or saves preferences in `whatsapp_tenant_policies.trigger_toggles_json`. Check clinic and revision. Allow only available new opt-ins. Show unavailable saved choices as inactive and allow explicit clearing. Pause on save affects available types, leaving queued notifications intact. Retained choices may take effect later. Offer support contact or copyable request when blocked or uncertain. A setup check proves no delivery.
+- **Control Plane.** Keep [policy](../app/Services/WhatsAppPolicyEditor.php), provider setup and emergency pause separate. Preserve locked and unknown choices. [Test send](../app/Controllers/ControlPlane/WhatsApp.php) requires separate approval and single-use actor/session review of clinic, recipient and payload. Store only the review fingerprint with actor. Reconcile uncertain outcomes against notification and attempt before retry. Provider acceptance alone cannot prove delivery.
 
-The [isolated test](../tests/regression/administrator/OfflineDispatchSql.php) exercises authenticated clinic selection through [IonAuth and membership](../app/Services/WhatsAppStaffSession.php), single-use linking, signed intake, queued replies and signed synthetic receipts. It uses temporary staff tables and a synthetic approval directory. Shared ownership, patient overlap, affected withdrawals, expired leases and lost permissions prevent delivery. A failed command rolls back for signed retry. Later identity updates and patient withdrawals are still processed. The ordinary driver refuses user recipients.
+## Isolated evidence
 
-On each attempt, the isolated recorder rechecks authority and the clinic day. Today’s appointment count includes completed, cancelled and missed bookings. Gross receipts include all payment methods. “Cash today” and “كاش اليوم” select physical cash receipts only. Both require the reporting grant and entitlement. Unconfirmed units withhold the amount, and a clinic-day change cancels recording. The original signed request distinguishes these two questions at retry. Neither commands nor notifications store the totals. Tomorrow’s link opens the dated form to check availability without booking.
+[Links](../app/Database/StagedMigrations/2026-12-18-000002_WhatsAppStaffLinks.php), [commands](../app/Database/StagedMigrations/2026-12-18-000003_WhatsAppStaffCommands.php) and provider calls stay outside automatic discovery. [Offline schema check](../tests/standalone/WhatsAppStaffSchema.php) records SQL without connecting. The [assistant](../app/Services/WhatsAppStaffAssistant.php) uses the [staff store](../app/Services/WhatsAppStaffStore.php) only in isolation. Ordinary delivery rejects user recipients.
 
-## Staff assistant pilot checklist
+[Socket-only SQL](../tests/standalone/WhatsAppStaffSql.sh) used empty synthetic storage, policy, journal, directory and session. Independent workers proved persisted linking, replay refusal, revocation, suppression, one command claimant, takeover after exit and lease expiry, stale token rejection and one remaining slot after two patient calls. Retry was refused while other patients and clinics stayed eligible. Require adapter confirmation of user, clinic, digest, quota and queued notification. Null or invalid receipts roll back partial handoffs. A fresh process verified suppression, completed/cancelled jobs and quota after clean MariaDB restart.
 
-Use the [text](../tests/standalone/WhatsAppStaffText.php) and [signed webhook](../tests/standalone/WhatsAppWebhookJournal.php) fixtures for English and Palestinian Arabic. Use the [isolated runner](DEVELOPER_ONBOARDING.md) with `--dispatch` for local delivery checks and [results](WORK_PROGRAM.md#communications-and-administration). These results exclude cron and external transport.
+[Isolated dispatch](../tests/regression/administrator/OfflineDispatchSql.php) used temporary tables and synthetic approvals for [IonAuth clinic selection](../app/Services/WhatsAppStaffSession.php), single-use linking, signed intake, queued replies and signed synthetic receipts. Shared ownership, patient overlap, withdrawals, expired leases and lost grants block delivery. Failed commands roll back for signed retry. Later identity and withdrawal events still apply.
 
-Before requesting pilot approval, verify each item on an authorized isolated target.
+Recheck access and clinic day each attempt. Cancel on day change. Today’s count requires `appointments:view` and includes completed, cancelled and missed visits. Tomorrow’s form also needs `appointments:create` and only checks availability. Gross receipts include all methods. “Cash today” and “كاش اليوم” mean physical cash. Both require `finance:reports` and entitlement. Withhold uncertain units. Preserve intent through the signed journal. Never store totals in commands or notifications.
 
-- [ ] Confirm provider terms, sender ownership, opt-in evidence, withdrawal handling, retention and approved recipients. Unresolved ownership must prevent routing.
-- [ ] Connect the approved staff directory and consent source. Recheck possession, explicit clinic choice, disconnect, revocation, reassignment and authorized handoff against them.
-- [ ] Repeat patient overlap, changed numbers, replay and STOP with the approved directory. The [private SQL test](../tests/standalone/WhatsAppStaffSql.sh) covers simultaneous claims and worker exit. After a clean MariaDB restart, a new process verified suppression, completed and cancelled jobs and retained quota evidence. Provider redelivery during an outage remains unverified.
-- [ ] Demonstrate durable queue recovery with bounded retries, timeout, visible failures, private audit, pause and quota controls. Test competing workers and interrupted processing without duplicate replies.
-- [ ] Measure acknowledgement, cron delay, processing, delivery and end-to-end p50 and p95 separately, plus cost per task. Have bilingual operators verify the shortcuts, refusal messages and recovery.
-- [ ] Obtain separate Owner approval before any real send or activation. Voice, external AI processing and booking writes remain outside this pilot.
+## Before a pilot
 
-## Remaining Work
+Use [English and Palestinian Arabic cases](../tests/standalone/WhatsAppStaffText.php), [signed fixtures](../tests/standalone/WhatsAppWebhookJournal.php) and [isolated runner](DEVELOPER_ONBOARDING.md) with `--dispatch` only on approved synthetic targets. [Results](WORK_PROGRAM.md#communications-and-administration) exclude cron, external transport and outage redelivery.
 
-- Production monitoring and alerting.
-- Controlled pilot evidence and failure review.
-- Broader workflow coverage only through reviewed template-first contracts.
-
-Prior provider research and phase evidence remain available through Git history.
+1. Verify provider terms, sender ownership, approved recipients, consent, withdrawal and retention. Block unresolved ownership. Connect authorized directory and consent sources. Repeat possession, clinic choice, disconnect, revocation, reassignment, handoff, patient overlap, changed numbers, replay and STOP.
+2. Prove durable recovery under contention, interruption and outage without duplicate replies. Verify bounded retries, timeout, visible failures, private audit, pause, quota, monitoring and alerts.
+3. Measure acknowledgement, cron delay, processing, delivery and end-to-end p50/p95 separately and cost per task. Have bilingual operators review shortcuts, refusals, failures and recovery.
+4. Obtain separate Owner approval for real sends or activation. Exclude voice, external AI and booking writes. Expand only through reviewed templates. Prior research and phase evidence remain in Git history.

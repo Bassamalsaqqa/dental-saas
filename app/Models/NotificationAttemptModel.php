@@ -32,14 +32,20 @@ class NotificationAttemptModel extends TenantAwareModel
 
     protected $beforeInsert = ['setClinicId'];
 
-    public function getControlPlaneRecentWhatsAppAttempts(int $limit = 50): array
+    public function getControlPlaneRecentWhatsAppAttempts(int $limit = 50, ?int $clinic = null): array
     {
         $limit = max(1, min($limit, 200));
 
-        return $this->withoutTenantScope()
-            ->select("notification_attempts.*, clinics.name AS clinic_name, notifications.status AS notification_status, notifications.failure_reason AS notification_failure_reason, notifications.recipient_type, notifications.recipient_id, notifications.recipient_address, notifications.payload_json, notifications.initiated_by_user_id, patients.first_name AS patient_first_name, patients.last_name AS patient_last_name")
+        $query = $this->withoutTenantScope();
+        if ($clinic !== null) $query->where('notification_attempts.clinic_id', $clinic);
+        return $query->select('notification_attempts.id, notification_attempts.clinic_id, notification_attempts.notification_id,
+                notification_attempts.status, notification_attempts.created_at, notification_attempts.error_code,
+                notification_attempts.error_message, notification_attempts.provider_message_id, clinics.name AS clinic_name,
+                notifications.status AS notification_status, notifications.recipient_type, notifications.recipient_id,
+                notifications.recipient_address, notifications.payload_json, patients.first_name AS patient_first_name,
+                patients.last_name AS patient_last_name')
             ->join('clinics', 'clinics.id = notification_attempts.clinic_id', 'left')
-            ->join('notifications', 'notifications.id = notification_attempts.notification_id', 'left')
+            ->join('notifications', 'notifications.id = notification_attempts.notification_id AND notifications.clinic_id = notification_attempts.clinic_id AND notifications.channel_type = notification_attempts.channel_type', 'left')
             ->join('patients', "patients.id = notifications.recipient_id AND notifications.recipient_type = 'patient' AND patients.clinic_id = notifications.clinic_id", 'left')
             ->where('notification_attempts.channel_type', 'whatsapp')
             ->orderBy('notification_attempts.id', 'DESC')
@@ -49,41 +55,20 @@ class NotificationAttemptModel extends TenantAwareModel
 
     public function getControlPlaneWhatsAppCountsSince(string $since): array
     {
-        $total = $this->withoutTenantScope()
+        $row = $this->withoutTenantScope()->select("COUNT(*) AS total,
+            SUM(CASE WHEN status IN ('failed', 'failed_permanent', 'rate_limited') THEN 1 ELSE 0 END) AS failed,
+            SUM(CASE WHEN status IN ('sent', 'delivered', 'read') THEN 1 ELSE 0 END) AS sentish,
+            SUM(CASE WHEN status = 'read' THEN 1 ELSE 0 END) AS read_count,
+            SUM(CASE WHEN error_code = '131047' THEN 1 ELSE 0 END) AS session_restricted", false)
             ->where('channel_type', 'whatsapp')
             ->where('created_at >=', $since)
-            ->countAllResults();
-
-        $failed = $this->withoutTenantScope()
-            ->where('channel_type', 'whatsapp')
-            ->where('created_at >=', $since)
-            ->whereIn('status', ['failed', 'failed_permanent', 'rate_limited'])
-            ->countAllResults();
-
-        $sent = $this->withoutTenantScope()
-            ->where('channel_type', 'whatsapp')
-            ->where('created_at >=', $since)
-            ->whereIn('status', ['sent', 'delivered', 'read'])
-            ->countAllResults();
-
-        $read = $this->withoutTenantScope()
-            ->where('channel_type', 'whatsapp')
-            ->where('created_at >=', $since)
-            ->where('status', 'read')
-            ->countAllResults();
-
-        $sessionRestricted = $this->withoutTenantScope()
-            ->where('channel_type', 'whatsapp')
-            ->where('created_at >=', $since)
-            ->where('error_code', '131047')
-            ->countAllResults();
-
+            ->first();
         return [
-            'total' => (int) $total,
-            'failed' => (int) $failed,
-            'sentish' => (int) $sent,
-            'read' => (int) $read,
-            'session_restricted' => (int) $sessionRestricted,
+            'total'=>(int) $row['total'],
+            'failed'=>(int) $row['failed'],
+            'sentish'=>(int) $row['sentish'],
+            'read'=>(int) $row['read_count'],
+            'session_restricted'=>(int) $row['session_restricted'],
         ];
     }
 }

@@ -59,16 +59,4 @@ class WhatsAppTenantPolicyModel extends TenantAwareModel
 
         return $this->withoutTenantScope()->insert($payload);
     }
-
-    public function getControlPlanePoliciesWithClinic(int $limit = 100): array
-    {
-        $limit = max(1, min($limit, 500));
-
-        return $this->withoutTenantScope()
-            ->select('whatsapp_tenant_policies.*, clinics.name AS clinic_name')
-            ->join('clinics', 'clinics.id = whatsapp_tenant_policies.clinic_id', 'left')
-            ->orderBy('whatsapp_tenant_policies.updated_at', 'DESC')
-            ->limit($limit)
-            ->findAll();
-    }
 }

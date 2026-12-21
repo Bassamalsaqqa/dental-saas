@@ -12,8 +12,10 @@ final class FinanceWebMoney
         $unit = ProviderCurrencySummary::currency($finance['currency'] ?? null);
         $amount = isset($finance['amount_original']) ? (float) $finance['amount_original'] : null;
         $rate = isset($finance['exchange_rate']) ? (float) $finance['exchange_rate'] : null;
-        // Legacy rows acquired zero and a unit rate from the migration.
-        if ($amount === 0.0 && $rate === 1.0 && $total > 0 && $booked === 'UNKNOWN') {
+        // Migrated rows may also have a default zero total. A positive line with
+        // no booked unit is not proof of an original zero at the default rate.
+        if ($amount === 0.0 && $rate === 1.0 && $booked === 'UNKNOWN'
+            && ($total > 0 || (float) ($finance['amount'] ?? 0) > 0)) {
             $amount = null;
         }
         $visible = $amount !== null && $unit !== 'UNKNOWN'
