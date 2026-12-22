@@ -45,7 +45,8 @@ $medicalAlerts=[
 <?php $lookup = !$studioEditing && $v4Can('patients','view'); ?>
 <?php if (!$studioEditing): ?>
 <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
-<input type="hidden" name="registration_key" value="<?= bin2hex(random_bytes(16)) ?>">
+<input type="hidden" name="registration_contract" value="issued">
+<input type="hidden" name="registration_key" value="<?= \App\Libraries\PatientRegistrationKey::issue() ?>">
 <?php endif ?>
 <section class="form-section registration-basics"<?= $studioEditing ? '' : ' data-intake-identity' ?> aria-labelledby="patient-basics">
     <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>

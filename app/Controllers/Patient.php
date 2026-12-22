@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Libraries\FormRetry;
 use App\Libraries\PatientAttachmentCatalog;
 use App\Libraries\PatientProfileReview;
+use App\Libraries\PatientRegistrationKey;
 use App\Libraries\RecordChanged;
 use App\Libraries\RecordRevision;
 use App\Libraries\StudioContext;
@@ -465,7 +466,8 @@ class Patient extends BaseController
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success' => true,
-                'message' => 'Patient added successfully',
+                'message' => lang('Studio.patientCreatedInPlace'),
+                'registration_key' => PatientRegistrationKey::issue(),
                 'patient_id' => $patientId,
                 'csrf_token' => csrf_hash()
             ]);
@@ -542,6 +544,10 @@ class Patient extends BaseController
         // One key per explicit registration, never per phone. Legacy clients without
         // a form key retain their original contract. CI serializes the session writes.
         $attempt = $this->request->getPost('registration_key');
+        $contract = $this->request->getPost('registration_contract');
+        if ($contract !== null && ($contract !== 'issued' || $attempt === null)) {
+            return $this->unresolvedRegistration();
+        }
         if ($attempt !== null) {
             if (!is_string($attempt) || !preg_match('/^[a-f0-9]{32}$/D', $attempt)) {
                 return $this->unresolvedRegistration();
@@ -562,6 +568,10 @@ class Patient extends BaseController
                     return $this->unresolvedRegistration();
                 }
                 return $this->registrationSaved($saved['patient']);
+            }
+            // Lost sessions and evicted results must never turn retries into new writes.
+            if (!PatientRegistrationKey::pending($attempt)) {
+                return $this->unresolvedRegistration();
             }
         }
 
@@ -746,6 +756,7 @@ class Patient extends BaseController
 
                 if ($attempt !== null) {
                     // An uncertain commit must not become a fresh insert on retry.
+                    PatientRegistrationKey::consume($attempt);
                     $attempts[$attempt] = ['fingerprint' => $fingerprint, 'patient' => null];
                     $attempts = array_slice($attempts, -64, null, true);
                     session()->set('patient_registrations', $attempts);

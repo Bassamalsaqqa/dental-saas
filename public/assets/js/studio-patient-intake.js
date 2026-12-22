@@ -206,12 +206,6 @@ window.initPatientCreateForms = function (root) {
 
     const key = patientForm.querySelector('[name="registration_key"]');
     if (key && patientForm.closest('[data-patient-intake-dialog]')) {
-        // A reused dialog starts a distinct registration only after a confirmed save.
-        document.addEventListener('studio:patient-created', () => {
-            if (!patientForm.hidden) return;
-            const bytes = crypto.getRandomValues(new Uint8Array(16));
-            key.defaultValue = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-        });
         patientForm.addEventListener('studio:patient-rejected', () => {
             const first = patientForm.querySelector('[data-create-feedback] a[href^="#"]');
             if (first) first.click();

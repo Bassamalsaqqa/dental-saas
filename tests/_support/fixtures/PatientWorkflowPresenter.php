@@ -7,6 +7,7 @@ require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $pageType = $argv[2] ?? 'workspace';
@@ -14,7 +15,7 @@ $permissionMode = $argv[3] ?? 'all';
 $moneyVariant = $argv[4] ?? 'missing';
 
 $translations = [];
-foreach (['Finance', 'Studio', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
+foreach (['Finance', 'Studio', 'AppointmentRebooking', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
     $translations[$group] = require APPPATH . 'Language/' . $locale . '/' . $group . '.php';
 }
 
@@ -110,6 +111,10 @@ function session($key = null) {
     if (isset($GLOBALS['syntheticSession'][$key])) return $GLOBALS['syntheticSession'][$key];
     if ($GLOBALS['pageType'] === 'treatment-reopen' && $key === 'errors') return ['patient_id'=>'Check patient'];
     $sess = new class {
+        private static array $temp = [];
+        public function getTempKeys(): array { return array_keys(self::$temp); }
+        public function setTempdata($key, $value, $ttl): void { self::$temp[$key] = $value; }
+        public function removeTempdata($key): void { unset(self::$temp[$key]); }
         public function getFlashdata($k = null) { return null; }
         public function get($k = null) { return $k === 'active_clinic_id' ? 1 : null; }
     };
@@ -169,6 +174,7 @@ function service($name) {
     };
 }
 function config($name) {
+    if ($name === 'Session') return (object) ['expiration' => 7200];
     return (object) ['enabled' => false, 'cookieName' => 'csrf_cookie_name', 'headerName' => 'X-CSRF-TOKEN', 'tokenName' => 'csrf_test_name'];
 }
 function settings() {

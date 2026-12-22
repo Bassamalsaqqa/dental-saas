@@ -54,7 +54,7 @@ namespace {
     use Config\Database;
 
     define('APPPATH', dirname(__DIR__, 2) . '/app/');
-    foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/PatientProfileReview', 'Controllers/Patient'] as $file) {
+    foreach (['Libraries/StudioContext', 'Libraries/PatientRegistrationKey', 'Libraries/FormRetry', 'Libraries/PatientProfileReview', 'Controllers/Patient'] as $file) {
         require APPPATH . $file . '.php';
     }
 
@@ -75,6 +75,7 @@ namespace {
     function has_permission(...$args) { return true; }
     function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
     function log_message(...$args) {}
+    function config($name) { return (object)['expiration'=>7200]; }
     function csrf_hash() { return 'synthetic'; }
     function csrf_field() { return ''; }
     function asset_version($path) { return 1; }
@@ -90,6 +91,7 @@ namespace {
         return ob_get_clean();
     }
     function checkForm(string $html): void {
+        verify(str_contains($html, 'name="registration_contract" value="issued"'), 'Missing issued-key contract');
         verify(preg_match('/name="registration_key" value="[a-f0-9]{32}"/', $html) === 1, 'Missing attempt key');
         verify(substr_count($html, 'name="rendered_context"') === 1, 'Expected one context field');
         verify(str_contains($html, 'type="hidden" name="rendered_context" value="' . StudioContext::marker() . '"'), 'Wrong field');
@@ -269,23 +271,53 @@ namespace {
         'return_to'=>'appointment/create?date=2026-12-27&patient_id=400&examination_id=41&provider_user_id=12',
         'date_of_birth'=>'1990-03-12', 'last_name'=>'Example', 'gender'=>'female',
     ] + $fields;
-    $request->ajax = false;
+    $request->ajax = true;
     $request->header = null;
+    $request->post['registration_contract'] = 'issued';
+    verify($patient->store()[0] === 409 && $patient->writes() === [0,0], 'Unknown key created a patient');
+    unset($request->post['registration_key']);
+    verify($patient->store()[0] === 409 && $patient->writes() === [0,0], 'Missing issued key accepted');
+    $request->retry = null;
+    $request->ajax = false;
+    preg_match('/name="registration_key" value="([a-f0-9]{32})"/', $patient->create(), $issued);
+    $request->post['registration_key'] = $issued[1];
+    $original = $request->post;
     $expected = 'appointment/create?patient_id=1&return_to=patient/1&date=2026-12-27&provider_user_id=12';
     verify($patient->store()->path === $expected, 'Booking preferences lost or other patient retained');
     verify($patient->store()->path === $expected && $patient->writes() === [1,1], 'Retry duplicated registration');
     $request->ajax = true;
     $patient->response->status = 200;
-    verify($patient->store()[1]['patient_id'] === 1, 'Dialog did not recover original registration');
+    $result = $patient->store()[1];
+    verify($result['patient_id'] === 1 && $result['message'] === $labels['patientCreatedInPlace'], 'Dialog recovery or translated message lost');
     $request->post['first_name'] = 'Sibling';
     verify($patient->store()[0] === 409 && $patient->writes() === [1,1], 'Changed replay registered a sibling');
-    $request->post['registration_key'] = str_repeat('b', 32);
+    $request->post['registration_key'] = $result['registration_key'];
     $patient->response->status = 200;
     verify($patient->store()[1]['patient_id'] === 2 && $patient->writes() === [2,2], 'Shared phone was merged');
     Database::$confirmed = false;
-    $request->post['registration_key'] = str_repeat('c', 32);
+    $request->post['registration_key'] = App\Libraries\PatientRegistrationKey::issue();
     verify($patient->store()[1]['uncertain'] === true, 'Commit failure not surfaced');
     verify($patient->store()[0] === 409 && $patient->writes() === [3,3], 'Unconfirmed insert was repeated');
     verify(!str_contains(serialize(session('patient_registrations')), 'Sibling'), 'Patient fields stored in retry index');
+    Database::$confirmed = true;
+    for ($i = 0; $i < 64; ++$i) {
+        $request->post['registration_key'] = App\Libraries\PatientRegistrationKey::issue();
+        verify($patient->store()[1]['patient_id'] === $i + 4, 'Distinct registration blocked');
+    }
+    $request->post = $original;
+    verify(!isset(session('patient_registrations')[$issued[1]]), 'Replay fixture did not evict original');
+    verify($patient->store()[0] === 409 && $patient->writes() === [67,67], 'Eviction allowed duplicate');
+    $request->post['registration_key'] = App\Libraries\PatientRegistrationKey::issue();
+    $state->set('active_clinic_membership_id', 42);
+    $request->post['rendered_context'] = StudioContext::marker();
+    verify($patient->store()[0] === 409, 'Another membership used issued key');
+    $state->data = $base;
+    $state->temp = [];
+    $request->post['rendered_context'] = StudioContext::marker();
+    verify($patient->store()[0] === 409 && $patient->writes() === [67,67], 'Expired key accepted');
+    $request->post = $original;
+    verify($patient->store()[0] === 409 && $patient->writes() === [67,67], 'Lost session allowed duplicate');
+    unset($request->post['registration_contract'], $request->post['registration_key']);
+    verify($patient->store()[1]['patient_id'] === 68, 'Legacy keyless submission blocked');
     echo "Patient registration context checks passed (EN/AR).\n";
 }
