@@ -49,6 +49,7 @@ namespace {
     const APPPATH = __DIR__.'/../../app/';
     require_once APPPATH.'Libraries/StudioContext.php';
     require APPPATH.'Services/InventoryItemReview.php';
+    require APPPATH.'Services/InventoryCorrection.php';
     require APPPATH.'Libraries/RecordRevision.php';
     require APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Models/InventoryModel.php';
@@ -166,7 +167,7 @@ namespace {
     }
 
     foreach (['en', 'ar'] as $locale) {
-        foreach (['Inventory', 'Studio', 'UI', 'Finance'] as $file) $labels[$locale][$file] = require APPPATH."Language/$locale/$file.php";
+        foreach (['Inventory', 'Studio', 'UI', 'Finance', 'StockCorrection'] as $file) $labels[$locale][$file] = require APPPATH."Language/$locale/$file.php";
     }
     foreach (['en', 'ar'] as $locale) {
         $fixture = new Workflow();
@@ -314,6 +315,26 @@ namespace {
             'ledger'=>['page'=>2, 'pages'=>2, 'total'=>101, 'limit'=>100], 'filters'=>['inventory_id'=>5]]);
         check($ledger->evaluate('string(//tbody/tr/td[7]/a/@href)') === '/inventory/5?received=41#stock-received',
             "$locale movement receipt link");
+        check($ledger->evaluate('string(//tbody/tr/td[7]/a[2]/@href)') === '/inventory/5?movement=41#stock-correction',
+            "$locale actual movement link");
+        $source = $movement + ['clinic_id'=>7, 'batch_id'=>null, 'unit_cost'=>'4.25'];
+        $data = ['id'=>5, 'item'=>$review, 'batchPage'=>1, 'batches'=>[], 'record_revision'=>$version,
+            'correction'=>['source'=>$source, 'limit'=>1, 'corrected'=>0],
+            'tr'=>static fn($key)=>lang('Inventory.'.$key),
+            'movementLabel'=>static fn($key)=>lang('Studio.movement_'.$key),
+            'movementReference'=>static fn($row)=>'#'.$row['id']];
+        $form = $fixture->view('inventory/partials/correction', ['canEdit'=>true] + $data);
+        check($form->evaluate('boolean(//form[@data-correction="-1"]//input[@name="source_movement_id" and @value="41"])')
+            && $form->evaluate('boolean(//select[@required and @name="correction_reason"]/option[@value="waste"])')
+            && $form->evaluate('boolean(//input[@name="adjustment" and @max="1" and @required])'), "$locale bounded correction");
+        foreach (['unknownCost', 'unassigned'] as $blocked) {
+            $review = ['correction'=>['source'=>$source, 'limit'=>0, 'corrected'=>0, 'blocked'=>$blocked]] + $data;
+            $warning = $fixture->view('inventory/partials/correction', ['canEdit'=>true] + $review);
+            check(!$warning->evaluate('boolean(//form)') && $warning->evaluate('string(//p[@class="detail-warning"])')
+                === lang('StockCorrection.'.$blocked), "$locale blocked correction guidance");
+        }
+        $restricted = $fixture->view('inventory/partials/correction', ['canEdit'=>false] + $data);
+        check(!$restricted->evaluate('boolean(//form)'), "$locale no correction control without edit");
         check(count(explode(',', $ledger->evaluate('string(//table/@data-grid-widths)'))) === 8, "$locale tracks");
     }
     echo "InventoryWorkflow EN/AR checks passed\n";

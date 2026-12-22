@@ -452,6 +452,13 @@ class Inventory extends BaseController
             'record_revision' => $revision,
             'delete_revision' => InventoryItemReview::deletion($item),
             'received_stock' => $receipt,
+            'correctedMovement' => is_string($saved = $this->request->getGet('corrected')) && ctype_digit($saved)
+                ? $this->db->table('inventory_stock_movements')->where([
+                    'clinic_id'=>$clinicId, 'inventory_id'=>$id, 'id'=>(int) $saved, 'reference_type'=>'stock_correction',
+                ])->get()->getRowArray() : null,
+            'correction' => is_string($source = $this->request->getGet('movement')) && ctype_digit($source)
+                ? (new \App\Services\InventoryCorrection($this->db))->review($item, (int) $source, true) ?? []
+                : null,
             'clinicToday' => $today,
             'expiryAlerts' => $batches === null ? [] : InventoryBatchModel::expiryAlerts($item + ($batches[0] ?? []), $today),
             'receipt_bills' => $receiptBills,
@@ -686,6 +693,24 @@ class Inventory extends BaseController
             $input = json_decode($this->request->getBody(),true,512,JSON_THROW_ON_ERROR);
             if (!is_array($input) || !is_string($input['type']??'add')) {
                 throw new \DomainException('Invalid adjustment payload.');
+            }
+            if (array_key_exists('source_movement_id', $input) || array_key_exists('correction_reason', $input)) {
+                if (!has_permission('inventory', 'edit')) {
+                    return $this->response->setStatusCode(403)->setJSON(['success'=>false]);
+                }
+                $db = $this->inventoryModel->db;
+                $result = (new InventoryStockService($db))->transaction($clinicId, function () use ($db, $clinicId, $id, $input) {
+                    $result = (new InventoryMovementService($db))->correct($clinicId, (int) $id, $input);
+                    $description = lang('StockCorrection.audit', [
+                        'source'=>$input['source_movement_id'], 'movement'=>$result['movement_id'],
+                        'change'=>$result['delta'], 'reason'=>$result['reason'],
+                    ]);
+                    if (!$this->activityLogger->logInventoryActivity($result['delta'] > 0 ? 'stock_add' : 'stock_subtract', $id, $description)) {
+                        throw new \RuntimeException('Correction activity failed.');
+                    }
+                    return $result;
+                });
+                return $this->response->setJSON(['success'=>true, 'movement_id'=>$result['movement_id'], 'new_quantity'=>$result['new_quantity']]);
             }
             $reason = trim((string)($input['reason']??'Manual adjustment'));
             $stock = new InventoryStockService($this->inventoryModel->db);

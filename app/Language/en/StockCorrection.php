@@ -1,0 +1,28 @@
+<?php
+
+return [
+    'unit'=>'Wrong receipt unit',
+    'history'=>'Recent corrections',
+    'correct'=>'Correct stock',
+    'original'=>'View movement',
+    'linked'=>'Correction of movement',
+    'already'=>'Quantity already corrected',
+    'scope'=>'Only stock changes, at the original unit cost. Bills, payments and clinical records stay unchanged. Ask finance or the treating clinician to review related entries.',
+    'blocked'=>'Check previous corrections. Ask the stock manager to reconcile the physical count with the batch history before posting.',
+    'unknownCost'=>'The original unit cost is missing. Ask finance to check the original records with the stock manager. Do not use today’s price.',
+    'unassigned'=>'This movement has no confirmed batch. Ask the stock manager to count each batch and check the movement history before making an adjustment.',
+    'restricted'=>'Ask a staff member with inventory editing access to review this movement.',
+    'reason'=>'Reason for correction',
+    'choose'=>'Choose a reason',
+    'quantity'=>'Wrong quantity',
+    'return'=>'Returned to supplier',
+    'waste'=>'Damaged or discarded stock',
+    'wrongLot'=>'Wrong batch',
+    'expiry'=>'Wrong expiry date',
+    'cost'=>'Wrong receipt cost',
+    'unused'=>'Recorded as used by mistake and still in stock',
+    'replace'=>'Remove only the affected units. After saving, receive them once with the correct details. Check supplier bills with finance first. For a unit change, review the item and count with the stock manager before recording more stock.',
+    'save'=>'Post stock correction',
+    'audit'=>'Movement #{source} corrected by #{movement} · {change} · {reason}',
+    'saved'=>'Stock correction recorded',
+];

@@ -720,6 +720,189 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertSame([3, 0], [$stats['expired_items'], $stats['batch_review_items']]);
     }
 
+    private function reviewedReceiptCorrection(): array
+    {
+        $this->grantInventory('view', 'edit');
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Batch fixture',
+            'category'=>'supplies', 'quantity'=>0, 'unit_price'=>0, 'status'=>'active']);
+        $item = (int) $this->db->insertID();
+        $path = "/inventory/$item";
+        $this->postInventory("$path/receive", [
+            'record_revision'=>$this->formRevision($path, 'stock-receive'),
+            'quantity'=>4, 'lot_number'=>'Delivery', 'unit_cost'=>'2.50',
+        ], true)->assertJSONFragment(['success'=>true, 'new_quantity'=>4], true);
+        $receipt = $this->inventoryRows('inventory_stock_movements')[0];
+        $source = (int) $receipt['id'];
+        $input = [
+            'record_revision'=>$this->formRevision("$path?movement=$source", 'stock-correction'),
+            'source_movement_id'=>(string) $source, 'batch_page'=>'1', 'adjustment'=>'2',
+            'correction_reason'=>'return', 'reason'=>'Damaged packaging',
+        ];
+        return [$path, $receipt, $input];
+    }
+
+    public function testReceiptCorrectionLinksOriginalAndBatchAndRejectsReplay(): void
+    {
+        [$path, $receipt, $input] = $this->reviewedReceiptCorrection();
+        $result = $this->postInventory("$path/adjust", $input, true);
+        $result->assertOK();
+        $after = $this->inventorySnapshot();
+        self::assertCount(2, $after['inventory_stock_movements']);
+        [$original, $correction] = $after['inventory_stock_movements'];
+        self::assertSame($receipt, $original);
+        $result->assertJSONFragment(['success'=>true, 'movement_id'=>(int) $correction['id'], 'new_quantity'=>2], true);
+        self::assertSame('stock_correction', $correction['reference_type']);
+        self::assertSame((int) $receipt['id'], (int) $correction['reference_id']);
+        self::assertSame('manual_adjust_out', $correction['movement_type']);
+        self::assertSame(4, (int) $correction['quantity_before']);
+        self::assertSame(-2, (int) $correction['quantity_change']);
+        self::assertSame(2, (int) $correction['quantity_after']);
+        self::assertSame(2.5, (float) $correction['unit_cost']);
+        self::assertSame(5.0, (float) $correction['total_cost']);
+        self::assertSame($this->actor, (int) $correction['created_by']);
+        self::assertStringContainsString($input['reason'], $correction['notes']);
+        self::assertSame(2, (int) $after['inventory'][0]['quantity']);
+        self::assertCount(1, $after['inventory_batches']);
+        $batch = $after['inventory_batches'][0];
+        self::assertSame((int) $batch['id'], (int) $receipt['batch_id']);
+        self::assertSame((int) $batch['id'], (int) $correction['batch_id']);
+        self::assertSame(4, (int) $batch['received_qty']);
+        self::assertSame(2, (int) $batch['remaining_qty']);
+
+        // The remaining two units could still be returned with a fresh review.
+        $replay = $this->postInventory("$path/adjust", $input, true);
+        $replay->assertStatus(409);
+        $replay->assertJSONFragment(['success'=>false, 'review_required'=>true], true);
+        self::assertSame($after, $this->inventorySnapshot());
+
+        $this->login();
+        $review = $this->withSession()->get("$path?movement=".$receipt['id']);
+        $review->assertOK();
+        $doc = new \DOMDocument();
+        $doc->loadHTML($review->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+        $xpath = new \DOMXPath($doc);
+        self::assertSame('2', $xpath->evaluate("string(//*[@id='correction-qty']/@max)"));
+        self::assertStringContainsString($input['reason'], $xpath->evaluate("string(//*[@id='stock-correction']//ul)"));
+    }
+
+    public function testDepletedUsageCorrectionRestoresOnlyProvenLotAndPreservesCogs(): void
+    {
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        [$path, $receipt] = $this->reviewedReceiptCorrection();
+        $item = (int) $receipt['inventory_id'];
+        $this->login();
+        $usage = (new InventoryUsageService($this->db))->record($this->clinic, [
+            'usage_date'=>'2026-12-19', 'items'=>[['item_id'=>$item, 'quantity'=>4]],
+        ], $this->actor);
+        self::assertTrue($usage['success']);
+        $before = $this->inventorySnapshot();
+        $source = $before['inventory_stock_movements'][1];
+        self::assertSame($receipt['batch_id'], $source['batch_id']);
+        self::assertSame(0, (int) $before['inventory_batches'][0]['remaining_qty']);
+        $finance = $this->inventoryRows('finances');
+        self::assertContains('inventory_cogs', array_column($finance, 'expense_category'));
+        $input = [
+            'record_revision'=>$this->formRevision("$path?movement=".$source['id'], 'stock-correction'),
+            'source_movement_id'=>$source['id'], 'adjustment'=>2, 'correction_reason'=>'unused',
+        ];
+        $this->postInventory("$path/adjust", $input, true)->assertJSONFragment(['success'=>true, 'new_quantity'=>2], true);
+        $after = $this->inventorySnapshot();
+        self::assertSame($before['inventory_usage'], $after['inventory_usage']);
+        self::assertSame($finance, $this->inventoryRows('finances'));
+        self::assertSame([$receipt, $source], array_slice($after['inventory_stock_movements'], 0, 2));
+        $correction = $after['inventory_stock_movements'][2];
+        self::assertSame((int) $source['id'], (int) $correction['reference_id']);
+        self::assertSame($receipt['batch_id'], $correction['batch_id']);
+        self::assertSame(5.0, (float) $correction['total_cost']);
+        $lots = new InventoryBatchModel($this->db);
+        self::assertSame(2, (int) $lots->getByInventory($this->clinic, $item)[0]['balance_qty']);
+        $this->postInventory("$path/adjust", $input, true)->assertStatus(409);
+        self::assertSame($after, $this->inventorySnapshot());
+        (new InventoryStockService($this->db))->adjust($this->clinic, $item, 1, 'subtract', 'Count', $this->actor);
+        self::assertSame(1, (int) $lots->getByInventory($this->clinic, $item)[0]['remaining_qty']);
+    }
+
+    public function testMovementCorrectionFindsReceiptBeyondFirstHundredLots(): void
+    {
+        [$path, $receipt, $input] = $this->reviewedReceiptCorrection();
+        $item = (int) $receipt['inventory_id'];
+        $batch = $this->inventoryRows('inventory_batches')[0];
+        $move = $receipt;
+        unset($batch['id'], $move['id']);
+        // Dated receipts sort before the original undated lot. Keep a continuous ledger.
+        for ($index = 1; $index <= 100; $index++) {
+            $this->db->table('inventory_stock_movements')->insert([
+                'batch_id'=>null, 'quantity_before'=>4 * $index, 'quantity_after'=>4 * ($index + 1),
+            ] + $move);
+            $movementId = $this->db->insertID();
+            $this->db->table('inventory_batches')->insert([
+                'source_movement_id'=>$movementId, 'expiry_date'=>'2099-01-01', 'lot_number'=>"Later $index",
+            ] + $batch);
+            $batchId = $this->db->insertID();
+            $this->db->table('inventory_stock_movements')->where(['clinic_id'=>$this->clinic, 'id'=>$movementId])
+                ->update(['batch_id'=>$batchId]);
+        }
+        $this->db->table('inventory')->where(['clinic_id'=>$this->clinic, 'id'=>$item])->update(['quantity'=>404]);
+        $lots = new InventoryBatchModel($this->db);
+        self::assertSame($receipt['batch_id'], $lots->getByInventory($this->clinic, $item, 100, 100)[0]['id']);
+        $input['record_revision'] = $this->formRevision("$path?movement=".$receipt['id'], 'stock-correction');
+        $this->postInventory("$path/adjust", $input, true)->assertJSONFragment(['success'=>true, 'new_quantity'=>402], true);
+        $rows = $this->inventoryRows('inventory_batches');
+        self::assertSame(2, (int) $rows[0]['remaining_qty']);
+        self::assertSame(402, array_sum(array_column($rows, 'remaining_qty')));
+    }
+
+    public function testMissingOriginalCostBlocksOtherwiseCorrectableReceipt(): void
+    {
+        [$path, $receipt, $input] = $this->reviewedReceiptCorrection();
+        $this->db->table('inventory_stock_movements')->where(['clinic_id'=>$this->clinic, 'id'=>$receipt['id']])
+            ->update(['unit_cost'=>null]);
+        $this->assertBlockedCorrection($path, $input, 'unknownCost');
+    }
+
+    public function testUnassignedUsageCannotBeCorrectedEvenWithFreshRevision(): void
+    {
+        [$path, $receipt, $input] = $this->reviewedReceiptCorrection();
+        $item = (int) $receipt['inventory_id'];
+        $this->postInventory("$path/receive", [
+            'record_revision'=>$this->formRevision($path, 'stock-receive'), 'quantity'=>4, 'lot_number'=>'Second',
+        ], true)->assertJSONFragment(['success'=>true], true);
+        $this->login();
+        $usage = (new InventoryUsageService($this->db))->record($this->clinic, [
+            'usage_date'=>'2026-12-19', 'items'=>[['item_id'=>$item, 'quantity'=>1]],
+        ], $this->actor);
+        self::assertTrue($usage['success']);
+        $source = $this->inventoryRows('inventory_stock_movements')[2];
+        self::assertNull($source['batch_id']);
+        $input['source_movement_id'] = $source['id'];
+        $input['adjustment'] = 1;
+        $input['correction_reason'] = 'unused';
+        $this->assertBlockedCorrection($path, $input, 'unassigned');
+    }
+
+    private function assertBlockedCorrection(string $path, array $input, string $reason): void
+    {
+        $before = $this->inventorySnapshot();
+        $input['record_revision'] = $this->formRevision($path, 'stock-adjust');
+        $this->login();
+        $review = $this->withSession()->get("$path?movement=".$input['source_movement_id']);
+        $review->assertSee(lang('StockCorrection.'.$reason));
+        $review->assertDontSeeElement('#correction-qty');
+        $this->postInventory("$path/adjust", $input, true)->assertJSONFragment(['success'=>false], true);
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
+    public function testReceiptCorrectionRejectsExcessQuantityWithoutChangingStock(): void
+    {
+        [$path, , $input] = $this->reviewedReceiptCorrection();
+        $before = $this->inventorySnapshot();
+        $input['adjustment'] = '5';
+        $result = $this->postInventory("$path/adjust", $input, true);
+        $result->assertOK();
+        $result->assertJSONFragment(['success'=>false, 'review_required'=>false], true);
+        self::assertSame($before, $this->inventorySnapshot());
+    }
+
     public function testStockReviewRejectsReplayEvenAfterQuantityAndItemReturnToOriginal(): void
     {
         [$item] = $this->linkedStockItem();

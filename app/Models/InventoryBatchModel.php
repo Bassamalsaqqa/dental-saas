@@ -54,6 +54,18 @@ class InventoryBatchModel extends TenantAwareModel
         )->getResultArray();
     }
 
+    /** Filter only after reconciling every lot. The source may be on any page or change position on save. */
+    public function correctionBatch(int $clinicId, int $inventoryId, int $batchId): ?array
+    {
+        $balances = $this->balances($clinicId, [$inventoryId], correctionLot: $batchId);
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        return $this->db->query(
+            "SELECT b.*, x.quantity AS recorded_qty, x.balance_qty, x.verified_depletion
+             FROM ($balances) x JOIN $table b ON b.id = x.id AND b.clinic_id = x.clinic_id AND b.inventory_id = x.inventory_id
+             WHERE x.id = ?", [$batchId]
+        )->getRowArray();
+    }
+
     /** One date per item for each state. Never present an uncertain lot as confirmed expired stock. */
     public function expiryByItem(int $clinicId, array $inventoryIds): array
     {
@@ -204,7 +216,7 @@ class InventoryBatchModel extends TenantAwareModel
      * For a sole receipt into empty stock, only inflows before the last unassigned withdrawal can
      * make its source ambiguous. Later additions cannot undo a known withdrawal or refill the lot.
      */
-    private function balances(int $clinicId, ?array $inventoryIds, ?string $before = null, bool $pageOnly = false): string
+    private function balances(int $clinicId, ?array $inventoryIds, ?string $before = null, bool $pageOnly = false, ?int $correctionLot = null): string
     {
         $active = \App\Libraries\ApiRuntimeContext::getClinicId() ?? session()->get('active_clinic_id');
         if ($clinicId < 1 || ($clinicId !== $active && (string) $clinicId !== $active)) {
@@ -228,6 +240,14 @@ class InventoryBatchModel extends TenantAwareModel
                 SELECT id FROM $inventory WHERE clinic_id = $clinicId AND expiry_date < $date
             ))";
         }
+        // A zero display balance alone does not prove the lot was consumed.
+        $outstanding = $correctionLot === null ? 'remaining_qty > 0' : "(remaining_qty > 0 OR id = $correctionLot)";
+        $depletion = $correctionLot === null ? '' : "CASE WHEN b.id = $correctionLot AND b.remaining_qty = 0
+                    AND r.id IS NOT NULL AND h.final_qty = i.quantity
+                    AND COALESCE(h.last_gap, 0) < r.id AND COALESCE(h.last_unassigned, 0) < r.id
+                    AND (SELECT SUM(d.quantity_change) FROM $moves d WHERE d.clinic_id = b.clinic_id
+                        AND d.inventory_id = b.inventory_id AND d.batch_id = b.id AND d.id >= r.id) = 0
+                    THEN 1 ELSE 0 END AS verified_depletion,";
         $chain = "SELECT m.id, m.inventory_id, m.quantity_before, m.quantity_change, m.quantity_after,
                          CASE WHEN m.quantity_change < 0 AND linked.id IS NULL THEN m.id END AS withdrawal,
                          LEAD(m.quantity_before) OVER (PARTITION BY m.inventory_id ORDER BY m.id) AS next_before,
@@ -237,7 +257,7 @@ class InventoryBatchModel extends TenantAwareModel
                   FROM $moves m LEFT JOIN $batches linked ON linked.id = m.batch_id
                       AND linked.inventory_id = m.inventory_id AND linked.clinic_id = m.clinic_id
                   WHERE m.clinic_id = $clinicId AND m.inventory_id IN (
-                      SELECT inventory_id FROM $batches WHERE clinic_id = $clinicId $ids AND remaining_qty > 0 $eligible
+                      SELECT inventory_id FROM $batches WHERE clinic_id = $clinicId $ids AND $outstanding $eligible
                   )";
         $history = "SELECT inventory_id,
                         MAX(CASE WHEN next_before IS NULL THEN quantity_after END) AS final_qty,
@@ -252,11 +272,20 @@ class InventoryBatchModel extends TenantAwareModel
         // A continuous, strictly decreasing run from an empty shelf has exactly one source.
         // Its minimum is the balance at the last unassigned withdrawal. Look that movement
         // up by primary key instead of scanning all movements for each receipt.
-        $lots = "SELECT b.id, b.clinic_id, b.inventory_id, b.expiry_date, i.quantity,
+        $lots = "SELECT b.id, b.clinic_id, b.inventory_id, b.expiry_date, i.quantity, $depletion
                     CASE
                         WHEN i.quantity = 0 OR b.remaining_qty = 0 THEN 0
                         WHEN r.id IS NULL OR b.remaining_qty NOT BETWEEN 0 AND b.received_qty THEN NULL
-                        WHEN h.last_empty > r.id THEN 0
+                        WHEN h.last_empty > r.id AND NOT EXISTS (
+                            SELECT 1 FROM $moves restored JOIN $moves original
+                              ON original.id = restored.reference_id AND original.clinic_id = restored.clinic_id
+                              AND original.inventory_id = restored.inventory_id AND original.batch_id = restored.batch_id
+                              AND original.id < restored.id AND original.quantity_change < 0
+                            WHERE original.id > r.id AND restored.clinic_id = b.clinic_id AND restored.inventory_id = b.inventory_id
+                              AND restored.batch_id = b.id AND restored.id >= h.last_empty
+                              AND restored.movement_type = 'manual_adjust_in' AND restored.reference_type = 'stock_correction'
+                              AND restored.quantity_change BETWEEN 1 AND -original.quantity_change
+                        ) THEN 0
                         WHEN h.last_gap >= r.id OR h.final_qty IS NULL OR h.final_qty <> i.quantity THEN NULL
                         WHEN h.last_unassigned > r.id THEN
                             CASE WHEN r.quantity_before = 0 AND h.withdrawal_source = r.id

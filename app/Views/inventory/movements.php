@@ -35,6 +35,11 @@
     <?php else: ?>
         <?= esc($movementReference($row)) ?>
     <?php endif ?>
+    <?php if (isset($row['item_name'])):
+        $linked = ($row['reference_type'] ?? '') === 'stock_correction';
+        $sourceId = (int) ($linked ? $row['reference_id'] : $row['id']); ?>
+        <a href="<?= esc(workflow_context_url('inventory/'.(int) $row['inventory_id'].'?movement='.$sourceId, $movementReturn).'#stock-correction', 'attr') ?>"><?= esc(lang('StockCorrection.'.(!$linked && $v4Can('inventory','edit') ? 'correct' : 'original'))) ?> <bdi>#<?= $sourceId ?></bdi></a>
+    <?php endif ?>
 </td><td><?= esc(trim(($row['actor_first_name']??'').' '.($row['actor_last_name']??''))) ?></td></tr><?php endforeach; ?></tbody></table></div>
 <footer class="directory-table-footer">
     <p><?= esc($ledger['total'] ? strtr(lang('Studio.listSummary'), [

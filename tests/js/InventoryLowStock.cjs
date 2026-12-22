@@ -151,8 +151,10 @@ test('draft preview uses the increment, then the confirmed total on the next edi
     assert.equal(output.value, '19');
 });
 
-for (const action of ['receive', 'adjust', 'delete']) {
-    test(action + ' stops on stale or unconfirmed writes and keeps review links available', async () => {
+for (const scenario of ['receive', 'adjust', 'delete', 'correction']) {
+    const correcting = scenario === 'correction';
+    const action = correcting ? 'adjust' : scenario;
+    test(scenario + ' stops on stale or unconfirmed writes and keeps review links available', async () => {
         for (const outcome of ['stale', 'lost', 'invalid', 'accepted', 'clinic', 'missing']) {
             const form = element(), submit = element(), error = element(), review = element();
             const revision = '7'.repeat(64);
@@ -160,7 +162,7 @@ for (const action of ['receive', 'adjust', 'delete']) {
             error.focus = () => { error.focused = true; };
             review.hidden = true;
             Object.assign(form, {
-                action:'/inventory/7/' + action, dataset:{stockAction:action}, reportValidity:()=>true,
+                action:'/inventory/7/' + action, dataset:{stockAction:action, correction:correcting ? '-1' : ''}, reportValidity:()=>true,
                 elements:{record_revision:{value:revision}},
                 querySelector:key=>key === '[type=submit]' ? submit : error,
                 querySelectorAll:key=>key === '[data-stock-review]' ? [review] : [],
@@ -177,7 +179,7 @@ for (const action of ['receive', 'adjust', 'delete']) {
                     querySelector:()=>null, querySelectorAll:key=>key==='[data-stock-action]' ? [form] : [],
                 },
                 location:{href:'https://clinic.invalid/inventory/7#receive', hash:'', assign:url=>visits.push(url), reload:()=>visits.push('reload')},
-                FormData:class extends Map { constructor(){super([['record_revision', revision], ['quantity','2'], ['adjustment','1']]);} },
+                FormData:class extends Map { constructor(){super([['record_revision', revision], ['quantity','2'], ['adjustment','1'], ...(correcting ? [['source_movement_id','39'], ['correction_reason','return'], ['reason','']] : [])]);} },
                 fetch:async (url, request)=>{
                     requests.push(request);
                     if (outcome === 'lost') throw Error('Network');
@@ -204,6 +206,10 @@ for (const action of ['receive', 'adjust', 'delete']) {
                 assert.equal(request.headers['X-Record-Revision'], revision);
             } else {
                 assert.equal(JSON.parse(request.body).record_revision, revision);
+                if (correcting) {
+                    assert.equal(JSON.parse(request.body).source_movement_id, '39');
+                    assert.equal(JSON.parse(request.body).reason, '');
+                }
             }
             if (outcome === 'invalid') {
                 assert.equal(submit.disabled, false);
@@ -216,6 +222,7 @@ for (const action of ['receive', 'adjust', 'delete']) {
             assert.equal(requests.length, 1);
             if (outcome === 'accepted') {
                 assert.deepEqual(visits, [action === 'receive' ? 'https://clinic.invalid/inventory/7?received=42#stock-received'
+                    : correcting ? 'https://clinic.invalid/inventory/7?corrected=42#stock-corrected'
                     : action === 'adjust' ? 'reload' : '/inventory']);
             } else {
                 assert.equal(visits.length, 0);
@@ -252,4 +259,30 @@ test('mapping loads reviewed terms and never carries them to another supplier', 
     assert.equal(fields.last_unit_price.value, '');
     assert.equal(fields.link_currency.value, 'ILS');
     assert.equal(fields.is_preferred.checked, true);
+});
+
+test('correction previews item and lot balances and clears invalid quantities', () => {
+    const form = element(), after = element(), lot = element(), replace = element();
+    const adjustment = {valueAsNumber:2, validity:{valid:true}};
+    Object.assign(form, {
+        dataset:{correction:'-1', before:'9', balance:'4'},
+        elements:{adjustment, correction_reason:{value:'wrongLot'}},
+        querySelector:key=>({'[data-after]':after, '[data-lot-after]':lot, '[data-replace]':replace})[key],
+    });
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-item-detail.js'), 'utf8'), {
+        location:{hash:''},
+        document:{
+            getElementById:()=>({textContent:'{}'}),
+            querySelector:key=>key==='[data-correction]' ? form : null, querySelectorAll:()=>[],
+        },
+    });
+    assert.deepEqual([after.value, lot.value, replace.hidden], ['7', '2', false]);
+    adjustment.validity.valid = false;
+    form.listeners.input();
+    assert.deepEqual([after.value, lot.value], ['—', '—']);
+    form.dataset.correction = '1';
+    adjustment.validity.valid = true;
+    form.elements.correction_reason.value = 'unused';
+    form.listeners.input();
+    assert.deepEqual([after.value, lot.value, replace.hidden], ['11', '6', true]);
 });
