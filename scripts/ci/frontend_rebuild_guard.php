@@ -1,7 +1,7 @@
 <?php
 /**
  * Manual frontend boundary/coverage gate. No application bootstrap, database or network.
- * php scripts/ci/frontend_rebuild_guard.php [--final] [--pr22]
+ * php scripts/ci/frontend_rebuild_guard.php [--final] [--pr22|--pr33]
  */
 declare(strict_types=1);
 $root=dirname(__DIR__,2);
@@ -15,8 +15,9 @@ $git=static function(array $args)use($root):array{
 $lock=json_decode((string)file_get_contents($root.'/docs/UI_REBUILD_LOCK.json'),true,512,JSON_THROW_ON_ERROR);
 $active=$lock['active_pr22_source_lock']??null;
 $historical = in_array('--pr22', $argv, true);
-if (array_diff(array_slice($argv, 1), ['--pr22', '--final'])) {
-    throw new InvalidArgumentException('Usage: frontend_rebuild_guard.php [--pr22] [--final]');
+$clinicDay = in_array('--pr33', $argv, true);
+if (($historical && $clinicDay) || array_diff(array_slice($argv, 1), ['--pr22', '--pr33', '--final'])) {
+    throw new InvalidArgumentException('Usage: frontend_rebuild_guard.php [--pr22|--pr33] [--final]');
 }
 $inventory = null;
 $candidate = null;
@@ -58,8 +59,8 @@ if ($historical) {
     }
 } else {
     // Immutable Git snapshots. Never derive the expected source or inventory from HEAD.
-    $base = 'd10afd1b2cef8c43ae1443edf703b31a16328044';
-    $candidate = 'a6fce016d2f89ef3acb83f2e4570307ee6044ab0';
+    $base = $clinicDay ? 'd10afd1b2cef8c43ae1443edf703b31a16328044' : 'c2cd99065a58f6697001b4aace9f9a666c82e986';
+    $candidate = $clinicDay ? 'a6fce016d2f89ef3acb83f2e4570307ee6044ab0' : 'd0a94230a79e79186b51ecbd424f9432fa1eb7e5';
     $fixed = [
         'system', 'composer.json', 'composer.lock', 'package.json', 'package-lock.json',
         'LICENSE', 'THIRD_PARTY_NOTICES.md', 'public/assets/css/tailwind.css',
@@ -96,18 +97,29 @@ if ($historical) {
     $inventory = array_fill_keys(explode("\n", $list), true);
 }
 $ledger = $historical ? 'docs/UI_REBUILD_COVERAGE.csv' : 'docs/UI_CLINIC_DAY_COVERAGE.csv';
-if (!$historical) {
-    $digest = '6e0f7cc8b279a7f775a2ac3721b208b0d0b346bfde6c194f12b6d13410b1a8e1';
-    if (hash_file('sha256', "$root/$ledger") !== $digest) {
-        $failures[] = "Clinic day coverage differs: $ledger";
+if ($clinicDay) {
+    // The prior ledger belongs to the release, even when the checkout has advanced.
+    [$status, $prior] = $git(['show', "c2cd99065a58f6697001b4aace9f9a666c82e986:$ledger"]);
+    $prior .= "\n";
+    if ($status !== 0 || hash('sha256', $prior) !== '6e0f7cc8b279a7f775a2ac3721b208b0d0b346bfde6c194f12b6d13410b1a8e1') {
+        throw new RuntimeException('Pinned PR 33 inventory unavailable or changed.');
     }
-    foreach (['HEAD' => ['diff', '--quiet', 'HEAD'], 'index' => ['diff', '--quiet']] as $stage => $command) {
-        if ($git([...$command, '--', $ledger])[0] !== 0) {
-            $failures[] = "Clinic day coverage differs from $stage: $ledger";
+    $handle = fopen('php://memory', 'w+');
+    fwrite($handle, $prior);
+    rewind($handle);
+} else {
+    if (!$historical) {
+        if (hash_file('sha256', "$root/$ledger") !== '879c895fca7e128a16603ffb9ab487f26a7464b280830fd204daf8444bcea6cc') {
+            $failures[] = "Clinic day coverage differs: $ledger";
+        }
+        foreach (['HEAD' => ['diff', '--quiet', 'HEAD'], 'index' => ['diff', '--quiet']] as $stage => $command) {
+            if ($git([...$command, '--', $ledger])[0] !== 0) {
+                $failures[] = "Clinic day coverage differs from $stage: $ledger";
+            }
         }
     }
+    $handle = fopen("$root/$ledger", 'r');
 }
-$handle = fopen("$root/$ledger", 'r');
 $header = fgetcsv($handle, 0, ',', '"', '\\');
 $rows = $statuses = $pending = [];
 while (($line = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
