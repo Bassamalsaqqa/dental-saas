@@ -1,13 +1,13 @@
 # Project state
 
-Verified December 19, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
+Verified December 21, 2026. This file owns the installed baseline. [PRODUCT.md](../PRODUCT.md) owns product decisions, [WORK_PROGRAM](WORK_PROGRAM.md) owns remaining work and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) owns release procedures.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 32](https://github.com/Bassamalsaqqa/dental-saas/pull/32) merged and deployed at [d10afd1b2cef8c43ae1443edf703b31a16328044](https://github.com/Bassamalsaqqa/dental-saas/commit/d10afd1b2cef8c43ae1443edf703b31a16328044), tree `5b98ed4162179cbf8ebec0484b9730e92f29717f`. This release record follows the deployed code on `main`. |
+| Installed source | [PR 33](https://github.com/Bassamalsaqqa/dental-saas/pull/33) merged and deployed at [c2cd99065a58f6697001b4aace9f9a666c82e986](https://github.com/Bassamalsaqqa/dental-saas/commit/c2cd99065a58f6697001b4aace9f9a666c82e986), tree `47a41725c634d3a6e4375b0c5e89341861b421f0`. |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git is named `main` and tracks historical `origin/main`. Only the expected root `.htaccess` overlay is modified. Never pull, reset, rename or reconfigure this checkout. |
 | Runtime | PHP CLI 8.3.38 and MariaDB 12.3.4 at release. 74 tables / 87 migration records. Source-only update with unchanged schema, history, settings and environment. |
 | Feature state | `linkedScheduleAmendments` and `employeeSalaryPayees` enabled. `manualAppointmentContacts` disabled. All clinics use clinic hours, qualified doctors and named rooms. Theme persistence, invoice corrections and outbound messaging have no new authorization. |
@@ -26,6 +26,16 @@ Verified December 19, 2026. This file owns the installed baseline. [PRODUCT.md](
 - [Messaging](WHATSAPP_CURRENT_STATE.md) distinguishes settings from delivery. Isolated staff tests distinguish physical cash from gross receipts. Live staff access stays disabled.
 
 ## Recovery and evidence
+
+### December 21 release c2cd9906
+
+- **Source.** Compared with `d10afd1b`, 668 files changed, 183 were added and 20 retired assets removed. Hostinger lint passed on 636 PHP files. Preflight identified six 0600 source files. Verified both trees and restored only the tracked search filter and five test files to 0644.
+- **Restore.** For this release only, the Owner required a private, unencrypted Hostinger-only backup outside the web root, directories 0700 and files 0600. This leaves no independent off-host copy of this checkpoint. Checksums and a socket-only restore passed for 74 tables, 10,401 rows, 87 migration records, 2,504 tracked files and 59 durable files. The isolated database stopped and the temporary restore was removed.
+- **Preservation.** Public web and API maintenance verified at 18:58 UTC. Two quiet observations preceded capture. All 871 paths and every baseline row, definition, migration, setting and protected file matched the expected state through postflight. No DDL, WhatsApp activation or combined checkout. The role-name migration remains pending.
+- **After reopening.** A read-only check at 19:12 UTC found 10,410 rows. Nine new audit entries and one existing finance record with a matching update audit accounted for the changed tables. All 74 definitions, migration history, settings, flags, environment and durable files still matched. The release operator made no business submissions.
+- **Delivery.** An unversioned finance script served stale bytes. Refreshing only the DENTA+ CDN brought it into line with origin. All 113 assets matched across three URL forms under maintenance and after reopening. Hostinger postflight also verified 226 URLs. An interrupted local process and connection resets required resuming the public checks and repeating the bilingual pass. The completed asset scan used one connection at a time. Removed assets and retired diagnostic files stayed unavailable after reopening.
+- **Service.** Normal operation resumed at 19:02 UTC. Signed-in checks passed on 17 pages in English and Arabic before and after reopening, plus eight additional settings destinations in both languages afterward. These were HTTP and HTML checks. No live business submissions or sends. Locale restored, unauthenticated API returned JSON 401, maintenance access revoked and operator signed out.
+- **Recovery.** Verified complete bundle and `refs/recovery/c2cd9906` at `bbaf2ac4b40548cad1e2cb44d2b5af5b2c3deaa3`, parent `c2cd9906`, prior tree `5b98ed4162179cbf8ebec0484b9730e92f29717f`. [Fix forward after reopening](OPERATIONS_RUNBOOK.md#pr-33-source-recovery).
 
 ### December 19 release d10afd1b
 

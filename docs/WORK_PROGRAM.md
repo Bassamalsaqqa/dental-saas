@@ -4,11 +4,11 @@
 
 <a id="candidate-since-29d91adc"></a>
 
-## Clinic day • local candidate on c11a95fe
+## Clinic day • released December 21, 2026
 
 ### Verification scope
 
-This working tree has no release approval. Use [the isolated runner](../tests/regression/administrator/run.py) only after its synthetic database preflight. Check both languages and role boundaries. Run `python3 -B scripts/verify_milestone.py --details` for index coverage only.
+[PR 33](https://github.com/Bassamalsaqqa/dental-saas/pull/33) shipped at [c2cd9906](PROJECT_STATE.md#recovery-and-evidence). Eight isolated suites passed on the merge with 348 tests and 32,813 assertions. Use [the isolated runner](../tests/regression/administrator/run.py) only after synthetic preflight. The milestone verifier checks index coverage only.
 
 On 21 December 2026 the local review paired 112 screens in English and Arabic at two widths. Traces reached 262 of 317 view files in both languages. The other 55 have source review only in that inventory. The signed-in reflow run found zero overflows across 360 layouts. The SaaS guardrails passed. The [frontend source guard](../scripts/ci/frontend_rebuild_guard.php) now checks the PR 32 baseline, exact clinic day source `a6fce016` and [317 view registrations](UI_CLINIC_DAY_COVERAGE.csv). Its offline regression rejects staged drift. The original PR 22 comparison remains available with `--pr22`. Human acceptance remains pending for 284 entries under `--final`.
 
@@ -26,7 +26,7 @@ On 21 December 2026 the local review paired 112 screens in English and Arabic at
 
 ### Workspace and performance
 
-Synthetic EN/AR comparisons include mobile, keyboard, doubled text and clinic/platform switching. Compare usable time and query count on matched fixtures. Directory batching reduced queries from 967 to 30 for clinics and 1,965 to 30 for users during development. Browser timings vary and cannot predict production capacity.
+Synthetic EN/AR comparisons include mobile, keyboard, doubled text and clinic/platform switching. Compare usable time and query count on matched fixtures. Directory batching reduced queries from 967 to 30 for clinics and 1,965 to 30 for users during development. In 24 local Arabic samples per version, median visit opening fell from 350 to 50 ms. Patient search p95 rose from 379 to 811 ms and new clinic p95 from 534 to 1,098 ms. Repeat on representative devices and networks before drawing production conclusions.
 
 ### Communications and administration
 
@@ -87,7 +87,7 @@ For VERIFIED or NOT_APPLICABLE, record the full source commit, linked evidence a
 |Performance|PERF-01 PERF-02 PERF-03 PERF-04 PERF-05 PERF-06 PERF-07 PERF-08 PERF-09 PERF-10|IN_PROGRESS|Collector, local latency, host CLI and transfer samples. Shared-host budgets outstanding|
 |Engineering|DX-01 DX-02 DX-03 DX-04 DX-05 DX-06 DX-07 DX-08 DX-09|IN_PROGRESS|[Bundled runtime](FRAMEWORK_SECURITY_UPGRADE_2026-10-18.md) and verified deployment. Command inventory above, isolated invocation coverage incomplete|
 |Operations|REL-02 REL-04 REL-05|IN_PROGRESS|Verified restore and source release. Agree on recovery objectives and rehearse continuity and incident response.|
-|Operations|REL-03|VERIFIED|d10afd1b2cef8c43ae1443edf703b31a16328044 · [Release checks](PROJECT_STATE.md#recovery-and-evidence) · Authorized source-only deployment. Preserved rows, schema, flags, protected files and original overlay. Verified page and CDN responses, API denial, recovery bundle, maintenance revocation and logout. No schema or activation authority.|
+|Operations|REL-03|VERIFIED|c2cd99065a58f6697001b4aace9f9a666c82e986 · [Release checks](PROJECT_STATE.md#recovery-and-evidence) · Source only. Verified the isolated restore, data preservation, protected files, asset hashes, gate revocation, signed-in pages, API denial and logout.|
 |Operations|REL-01|VERIFIED|c8acde8bd133874b357fecac447e8e1897d49362 · [Issue 29 verification](WORK_PROGRAM.md#issue-29-verification) · Isolated bootstrap only. Physical constraints, RBAC, pins, isolation, outbound lockdown and teardown checked. Later session tests and all-source mode excluded.|
 |Operations|REL-06|INVESTIGATING|Diagnostic privacy, verified restore and source release. Incident response and continuity drills open|
 |Market|COM-01|IN_PROGRESS|Clinic hours and missing-room recovery. §12.2 needs pilot feedback, commercial terms and permission for public claims|
@@ -141,8 +141,8 @@ For VERIFIED or NOT_APPLICABLE, record the full source commit, linked evidence a
 |C07|IN_PROGRESS|ENG-06|Authenticated linking, signed intake, quota, recovery and synthetic receipts verified above. Approved identity source and live delivery gated|
 |C08|IN_PROGRESS|SEC-02 SEC-07|Print and file controls only, full boundary matrix open|
 |C09|IN_PROGRESS|BASE-02|Installed tree count and measured delta above. Full ownership and retention review incomplete|
-|C10|IN_PROGRESS|REL-03|PR 30 retained both histories. PR 32 merged with the approved tree, then shipped under maintenance. [Release record](PROJECT_STATE.md#recovery-and-evidence).|
-|C11|IN_PROGRESS|BASE-01|One worktree, one remote branch and a local release pin alongside main. Six merged local branches and the remote review branch retired. Temporary restore data, operator cookies and duplicate checkouts removed. Recovery material and unique test evidence retained.|
+|C10|IN_PROGRESS|REL-03|PR 33 shipped under maintenance. [Release record](PROJECT_STATE.md#recovery-and-evidence). Role-name migration, WhatsApp activation and combined checkout remain deferred.|
+|C11|IN_PROGRESS|BASE-01|One checkout. Removed the temporary restore and operator cookies. Retain release pins, private recovery material and test evidence.|
 |C12|IN_PROGRESS|QA-06|Independent source and release evidence checks passed for this release. Full product acceptance remains open|
 |J01 J02|IN_PROGRESS|SEC-05 ADM-04|Signed-in access and switching slices, reset and isolation matrix incomplete|
 |J03|VERIFIED|OPS-05 OPS-06 COM-01|20fb3ff61955ca17d8f8b120abebdd65354d9c2c · [Booking evidence](WORK_PROGRAM.md#booking-evidence) · First no-login doctor and sole room, saved hours and confirmed first booking.|
@@ -177,6 +177,6 @@ For VERIFIED or NOT_APPLICABLE, record the full source commit, linked evidence a
 |J35|BLOCKED|MOB-01|Physical network interruption trial missing|
 |J36|IN_PROGRESS|COM-02|Synthetic patient preview, rejection and operator reconciliation tested. Full history, provenance and rollback unverified.|
 |J37|IN_PROGRESS|BASE-03|Isolated CSV file and replay checks passed, production delivery pending|
-|J38|VERIFIED|REL-01 REL-02 REL-03 QA-05|d10afd1b2cef8c43ae1443edf703b31a16328044 · [Recovery and evidence](PROJECT_STATE.md#recovery-and-evidence) · December 19 source release. Encrypted restore, teardown, exact live and recovery trees, 10,376 rows, 74 tables, 87 migration records, protected files, bilingual page markers and 138 asset URLs verified. No live rollback.|
+|J38|VERIFIED|REL-01 REL-02 REL-03 QA-05|c2cd99065a58f6697001b4aace9f9a666c82e986 · [Recovery and evidence](PROJECT_STATE.md#recovery-and-evidence) · December 21 source release. Verified 10,401 rows, 74 tables, 87 migration records, protected files, recovery bundle, bilingual pages and 339 asset responses per pass. No live rollback.|
 |J39|IN_PROGRESS|PERF-01 PERF-05 PERF-07|Twenty HTML routes, paired patient work and stock measurements above. Remaining save-to-confirm, physical and human timings outstanding.|
 |J40|INVESTIGATING|COM-04|Supported demo and public claims unverified|

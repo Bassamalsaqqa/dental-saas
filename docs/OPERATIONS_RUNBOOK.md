@@ -114,6 +114,7 @@ Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT
 
 | Installed release | Private recovery reference | Recovery tree |
 |---|---|---|
+| `c2cd9906` | `refs/recovery/c2cd9906` | `5b98ed4162179cbf8ebec0484b9730e92f29717f` |
 | `d10afd1b` | `refs/recovery/d10afd1b` | `eaee996c0dcaf988a871ff9d7c89f7bfae720872` |
 | `5b69670e` | `refs/recovery/5b69670e` | `000f91bf4132cce98c9305b9f600c7a6d33db406` |
 | `ef936f02` | `refs/recovery/ef936f02` | `dc9799531b4d77dcc9b04422844af07403e768c8` |
@@ -121,6 +122,10 @@ Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT
 | `f475a10b` | `refs/recovery/f475a10b` | `f85fd2ce` |
 
 Retain `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. The pre-expansion tree `0ddaf268` is ineligible. Never reuse release attestations. Match named foreign keys by exact definition when MariaDB changes their order during isolated restore. Preserve protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+
+### PR 33 source recovery
+
+After reopening at `c2cd9906`, preserve the recovery ref and bundle as evidence. The previous writer cannot safely handle new partial subscription settlements. Fix forward from the installed tree under separate authorization. The [Hostinger-only checkpoint exception](PROJECT_STATE.md#recovery-and-evidence) expired with this release. Future releases require a fresh checkpoint under the standard procedure. Exclude the dormant role-name migration from routine operations.
 
 ### PR 32 source recovery
 
