@@ -70,6 +70,7 @@ $visitActionLabels = [
 ];
 $allowedVisitStages = is_array($appointment_allowed_visit_stages ?? null) ? $appointment_allowed_visit_stages : [];
 $visitIsClosed = !empty($appointment_visit_is_closed);
+$canReviewReplacement = !empty($replacement_visit) && $v4Can('appointments', 'view');
 $visitPatientName = trim(($appointment['first_name'] ?? '') . ' ' . ($appointment['last_name'] ?? ''));
 $visitTime = formatDate($appointment['appointment_date']) . ' · ' . formatTime($appointment['appointment_time']);
 $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
@@ -83,11 +84,22 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
             <bdi dir="ltr"><?= esc($appointment['patient_number']) ?></bdi>
         <?php endif ?>
         <p><?= esc($appointment['appointment_id']) ?> · <?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p>
+        <?php if ($canReviewReplacement): ?>
+            <p id="replacement-visit">
+                <?= esc(lang('AppointmentRebooking.replacement')) ?>
+                <bdi dir="ltr"><?= esc(formatDate($replacement_visit['appointment_date']) . ' · ' . formatTime($replacement_visit['appointment_time'])) ?></bdi>
+                · <?= esc($visitStageLabels[$replacement_visit['status']] ?? '') ?>
+            </p>
+        <?php endif ?>
     </div>
     <nav class="care-actions">
         <a class="button secondary" href="<?= esc(workflow_back('appointments',$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
         <?= view('components/clinical_print', ['printPath' => 'appointment/'.(int)$appointment['id']]) ?>
-<?php if (in_array($currentVisitStage, ['cancelled', 'no_show'], true) && (int) ($appointment['patient_id'] ?? 0) > 0 && $v4Can('appointments', 'create')): ?>
+<?php if ($canReviewReplacement): ?>
+    <a class="button primary" aria-describedby="replacement-visit" href="<?= esc(workflow_context_url('appointment/' . (int) $replacement_visit['id'], $returnToContext), 'attr') ?>">
+        <?= esc(lang('AppointmentRebooking.review')) ?>
+    </a>
+<?php elseif (in_array($currentVisitStage, ['cancelled', 'no_show'], true) && (int) ($appointment['patient_id'] ?? 0) > 0 && $v4Can('appointments', 'create')): ?>
     <a class="button primary" href="<?= esc(workflow_context_url('appointment/create?rebook_from=' . (int) $appointment['id'], ($return_to ?? null) ?: $returnToContext), 'attr') ?>"><?= esc(lang('AppointmentRebooking.title')) ?></a>
 <?php endif ?>
 <?php if ($v4Can('appointments','edit')): ?>

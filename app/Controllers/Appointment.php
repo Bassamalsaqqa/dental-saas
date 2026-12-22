@@ -297,6 +297,10 @@ class Appointment extends BaseController
             if ($recovering && !AppointmentRebooking::matches($source, (int) $clinicId, $fields)) {
                 return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('Studio.recordNeedsReview'));
             }
+            $replacement = AppointmentRebooking::replacement($this->db, (int) $clinicId, $source);
+            if ($replacement !== null) {
+                return $this->reviewReplacement((int) $replacement['id'], $sourceId, $fields['return_to'] ?? null);
+            }
             if (!$clinicNow) {
                 return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('DoctorSchedulingOutcome.failed'));
             }
@@ -396,6 +400,13 @@ class Appointment extends BaseController
         return $this->view('appointment/create', $data);
     }
 
+    private function reviewReplacement(int $replacementId, int $sourceId, mixed $returnTo)
+    {
+        $target = $this->visitReturnTo($returnTo) ?? 'appointment/' . $sourceId;
+        return redirect()->to(workflow_context_url('appointment/' . $replacementId, $target))
+            ->with('error', lang('AppointmentRebooking.alreadyBooked'));
+    }
+
     public function store()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -455,6 +466,12 @@ class Appointment extends BaseController
         $result = $this->schedulingService->createForClinic((int) $clinicId, $appointmentData, (int) $currentUserId, 'session');
 
         if (!$result['success']) {
+            if (($result['code'] ?? '') === 'REBOOK_ALREADY_BOOKED') {
+                if ($this->request->isAJAX()) {
+                    return $this->response->setStatusCode(409)->setJSON($result);
+                }
+                return $this->reviewReplacement($result['replacement_id'], (int) $rebookFrom, $this->request->getPost('return_to'));
+            }
             if ($this->request->isAJAX()) {
                 $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
                 return $this->response->setStatusCode($statusCode)->setJSON([
@@ -485,7 +502,7 @@ class Appointment extends BaseController
         }
 
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
-        if ($rebookFrom !== null) {
+        if ($rebookFrom !== null && !str_starts_with((string) $returnTo, 'appointments?')) {
             $savedVisit = 'appointment/' . (int) $result['id'] . '?' . http_build_query([
                 'return_to' => $returnTo ?? 'appointment/' . (int) $rebookFrom,
             ]);
@@ -733,6 +750,7 @@ class Appointment extends BaseController
             'languageRetry' => $transitionRetry['languageRetry'] ?? null,
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
+            'replacement_visit' => AppointmentRebooking::replacement($this->db, (int) $clinicId, $appointment),
             'schedule_amendment' => $head,
             'stage_revision' => $stageRevision,
             'contact_history' => $contactHistory,
@@ -998,14 +1016,9 @@ class Appointment extends BaseController
         try {
             $deleted = $this->appointmentModel->deleteUnlinked(
                 $clinicId, $id, $this->reviewedRecordRevision(),
-                function (array $row) use ($clinicId, $id): bool {
-                    $patient = $this->patientModel->where('clinic_id', $clinicId)->find($row['patient_id']);
-                    $name = $patient ? trim($patient['first_name'].' '.$patient['last_name']) : 'Unknown Patient';
-                    return (bool) $this->activityLogger->logAppointmentActivity(
-                        'delete', $id, "Appointment deleted for {$name} - {$row['appointment_type']} scheduled for "
-                            .formatDate($row['appointment_date']).' at '.formatTime($row['appointment_time'])
-                    );
-                }
+                fn(array $row): bool => (bool) $this->activityLogger->logAppointmentActivity(
+                    'delete', $id, 'appointment.delete'
+                )
             );
         } catch (\App\Services\ClinicalRecordChanged) {
             return $this->clinicalCommandFailure('appointment/'.$id);

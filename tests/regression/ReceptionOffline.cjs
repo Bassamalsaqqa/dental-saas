@@ -30,10 +30,9 @@ function parity(locale) {
             assert.equal(links.length, Number(canRebook), status + '/' + role);
             if (canRebook) {
                 const url = new URL(links[0][1].replaceAll('&amp;', '&'));
-                const expected = [['patient_id','101']];
-                if (status === 'no_show') expected.push(['return_to','appointments?view=all&status=recent_missed&page=2']);
-                assert.deepEqual([...url.searchParams], expected);
-                assert(html.includes(locale === 'ar' ? 'حجز موعد جديد' : 'Book a new appointment'));
+                const back = status === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : 'appointment/301';
+                assert.deepEqual([...url.searchParams], [['rebook_from','301'], ['return_to',back]]);
+                assert(html.includes(locale === 'ar' ? 'حجز موعد بديل' : 'Book a replacement'));
             }
         }
     }
@@ -222,6 +221,9 @@ async function enlargedRegistration(page,locale,action,back) {
     assert(!await pairedNames(),locale + ' stacked names at 200% text');
     assert(await page.locator('.form-field--date').evaluate(field => field.offsetWidth === field.parentElement.clientWidth),
         locale + ' room for date segments and calendar at 200% text');
+    // Registration starts at the phone field. Tab through the form and back to the toolbar.
+    await tabTo('[name=post_submit_action].primary');
+    await tabTo('.skip');
     await tabTo('.toolbar .language-switch');
     await tabTo('.toolbar .avatar');
     await tabTo('.registration-heading .button');
@@ -979,6 +981,9 @@ async function check(browser,locale,width) {
         const submit=page.locator('[data-studio-create-dialog] [value=save_only]');
         const count=posts;
         await page.waitForSelector('[data-phone-search][aria-busy=true]');
+        await page.locator('#intake-feedback').evaluate(summary => {
+            summary.addEventListener('focus', () => { window.summaryFocused = true; }, {once:true});
+        });
         response={json:{success:false,db_errors:{phone:'Check phone',confirm_shared_phone:'Shared number'}}};
         await submit.press('Enter');
         await page.waitForSelector('#intake-feedback a[href="#phone"]');
@@ -993,8 +998,11 @@ async function check(browser,locale,width) {
         assert(await page.isVisible('#confirm_shared_phone'));
         assert(!await page.isChecked('#confirm_shared_phone'));
         assert.equal(posts,count+1);
-        await focus('#intake-feedback');
-        await page.keyboard.press('Tab');
+        // Keyed intake announces the summary, then moves to the first invalid field.
+        assert(await page.evaluate(() => window.summaryFocused));
+        await focus('#phone');
+        for (let i=0; i<3; i++) await page.keyboard.press('Shift+Tab');
+        await focus('#intake-feedback a[href="#phone"]');
         await page.keyboard.press('Enter');
         await focus('#phone');
         assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'false');

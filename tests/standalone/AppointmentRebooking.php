@@ -34,7 +34,7 @@ function csrf_field() { return ''; }
 function base_url($path) { return '/'.$path; }
 function workflow_cancel($path, $target) { return '/'.$target; }
 function workflow_back($path, $target) { return '/'.$target; }
-function workflow_context_url($path, $target) { return '/'.$path.'&return_to='.$target; }
+function workflow_context_url($path, $target) { return '/'.$path.(str_contains($path, '?') ? '&' : '?').'return_to='.rawurlencode($target); }
 function formatTime($value) { return substr($value, 0, 5); }
 function formatDate($value) { return $value; }
 function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
@@ -77,7 +77,7 @@ $renderer = new class {
     function extend() {}
     function section() {}
     function endSection() {}
-    function render(string $page, array $appointment, array $draft): string {
+    function render(string $page, array $appointment, array $draft, ?array $replacement_visit = null): string {
         $rebook_source = $appointment;
         $next_booking = ['id'=>22, 'appointment_date'=>'2027-05-12','appointment_time'=>'12:15'];
         $return_to = 'dashboard';
@@ -91,6 +91,20 @@ $renderer = new class {
         $provider_id_prefill = $draft['provider_user_id'];
         $room_id_prefill = $draft['room_id'];
         if ($page === 'create') unset($appointment);
+        if ($page === 'partials/visit_list') {
+            include APPPATH.'Views/layouts/partials/view_permissions.php';
+            include APPPATH.'Views/layouts/partials/studio_icons.php';
+            $recent = true;
+            $canBook = $GLOBALS['canCreate'];
+            $appointments = [$appointment];
+            $listReturn = 'appointments';
+            $stageLabels = \App\Libraries\AppointmentLabels::stages();
+            $page = 1;
+            $hasMore = false;
+            ob_start();
+            require APPPATH.'Views/appointment/partials/visit_list.php';
+            return ob_get_clean();
+        }
         ob_start();
         require APPPATH."Views/appointment/$page.php";
         return ob_get_clean();
@@ -99,6 +113,17 @@ $renderer = new class {
 foreach (['en','ar'] as $locale) {
     $canCreate = false;
     check(!str_contains($renderer->render('show', $source, $draft), 'rebook_from='), 'View alone cannot rebook');
+    $replacement = ['id'=>22,'appointment_date'=>'2027-05-12','appointment_time'=>'12:15','status'=>'scheduled'];
+    foreach ([false, true] as $canCreate) {
+        $review = $renderer->render('show', $source, $draft, $replacement);
+        check(!str_contains($review, 'rebook_from=') && str_contains($review, lang('AppointmentRebooking.review'))
+            && str_contains($review, '/appointment/22?return_to=appointment%2F17') && str_contains($review, 'aria-describedby="replacement-visit"') && str_contains($review, '2027-05-12 · 12:15'), 'Review existing visit');
+        $list = $renderer->render('partials/visit_list', $source, $draft);
+        check(str_contains($list, 'rebook_from=17') === $canCreate, 'Guard list replacement');
+        $another = $renderer->render('partials/visit_list', ['next_appointment'=>$replacement] + $source, $draft);
+        check(!str_contains($another, 'rebook_from=') && str_contains($another, 'create?patient_id=35') === $canCreate,
+            'Deliberate additional visit remains an ordinary booking');
+    }
     $canCreate = true;
     check(str_contains($renderer->render('show', $source, $draft), 'rebook_from=17&amp;return_to=dashboard'), 'Return to Today');
     $html = $renderer->render('create', $source, $draft);

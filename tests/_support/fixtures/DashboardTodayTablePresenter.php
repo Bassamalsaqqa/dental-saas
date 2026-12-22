@@ -7,6 +7,7 @@ require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Services/TodayRoutingService.php';
 require_once APPPATH.'Libraries/RecordRevision.php';
 require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';
@@ -120,6 +121,10 @@ function csrf_field() {
 
 function helper($name) {
     return true;
+}
+
+function config($name) {
+    return (object) ['expiration' => 7200];
 }
 
 function session($key = null) {

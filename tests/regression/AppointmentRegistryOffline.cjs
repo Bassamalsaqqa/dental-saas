@@ -167,7 +167,7 @@ async function check(browser, locale, javaScriptEnabled) {
         assert((await rebooks.nth(i).getAttribute('aria-describedby')).split(' ').includes('visit-next-'+id));
         assert(await next.evaluate(el => el.nextElementSibling.matches('a.visit-rebook')));
     }
-    assert.equal((await rebooks.nth(1).innerText()).trim(), locale === 'ar' ? 'حجز موعد جديد' : 'Book a new appointment');
+    assert.equal((await rebooks.nth(1).innerText()).trim(), locale === 'ar' ? 'حجز موعد بديل' : 'Book a replacement');
     assert.equal(await page.locator('#visit-next-302').count(), 0);
     const info = await page.locator('.visit-rebook-context').first().innerText();
     assert(info.includes(date) && info.includes('09:00') && info.includes(locale === 'ar' ? 'لم يحضر' : 'No show'));
@@ -176,7 +176,8 @@ async function check(browser, locale, javaScriptEnabled) {
     for (const [i,href] of (await rebooks.evaluateAll(links => links.map(a => a.href))).entries()) {
         const url = new URL(href);
         assert.equal(url.pathname,'/appointment/create');
-        assert.deepEqual(Object.fromEntries(url.searchParams), {patient_id:['101','102','101'][i],return_to:context});
+        const target = i === 1 ? ['rebook_from','302'] : ['patient_id','101'];
+        assert.deepEqual([...url.searchParams], [target, ['return_to',context]]);
     }
     await page.locator('[data-record-link]').first().focus();
     await page.keyboard.press('Tab');
