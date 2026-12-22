@@ -1,6 +1,10 @@
 <?php helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php';$moneyMode='ledger'; ?>
 <?= $this->extend('layouts/studio') ?>
-<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-money.css') ?>?v=<?= esc(asset_version('assets/css/studio-money.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-finance-entry.css') ?>?v=<?= esc(asset_version('assets/css/studio-finance-entry.css')) ?>"><?= $this->endSection() ?>
+<?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-money.css') ?>?v=<?= esc(asset_version('assets/css/studio-money.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-create-dialog.css') ?>?v=<?= esc(asset_version('assets/css/studio-create-dialog.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-finance-entry.css') ?>?v=<?= esc(asset_version('assets/css/studio-finance-entry.css')) ?>">
+<?php if (!empty($receipt_day)): ?>
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-finance-day.css') ?>?v=<?= esc(asset_version('assets/css/studio-finance-day.css')) ?>">
+<?php endif ?>
+<?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php require APPPATH . 'Views/components/studio_money_config.php'; ?>
 <div class="money-workspace money-overview" data-money-view="<?= esc(lang('Finance.view'), 'attr') ?>">
@@ -25,7 +29,8 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
 </div>
 <?php if (!empty($receipt_day)): ?>
-    <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts]) ?>
+    <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
+        'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd]]) ?>
 <?php endif ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
@@ -64,4 +69,8 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?= view('components/studio_money_drawer',['moneyMode'=>$moneyMode]) ?></div>
 <?= view('finance/partials/studio_create_dialog',$this->getData()) ?>
 <?= $this->endSection() ?>
-<?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-money.js') ?>?v=<?= esc(asset_version('assets/js/studio-money.js')) ?>" defer></script><?= $this->endSection() ?>
+<?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-money.js') ?>?v=<?= esc(asset_version('assets/js/studio-money.js')) ?>" defer></script>
+<?php if (!empty($receipt_day)): ?>
+<script src="<?= base_url('assets/js/studio-finance-day.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-day.js')) ?>" defer></script>
+<?php endif ?>
+<?= $this->endSection() ?>

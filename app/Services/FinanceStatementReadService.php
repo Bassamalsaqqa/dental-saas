@@ -182,6 +182,71 @@ final class FinanceStatementReadService
         return [$rows, $gap];
     }
 
+    /**
+     * Page open invoices, independently of statement document and cash pages.
+     * Use the dated projection so receipts, corrections and links count exactly once.
+     * The payment writer rechecks the chosen invoice and currency under lock.
+     */
+    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1): array
+    {
+        if ($clinic <= 0 || $patient <= 0) {
+            throw new \InvalidArgumentException('Missing receipt scope.');
+        }
+        $empty = ['rows' => [], 'count' => 0, 'total' => '0.00', 'page' => 1, 'pages' => 1,
+            'currency' => $unit, 'uncertain' => false, 'incompatible' => false];
+        if (!preg_match('/^[A-Z]{3}$/D', $unit)) {
+            return ['uncertain' => true, 'currency' => 'UNKNOWN'] + $empty;
+        }
+
+        $projection = (new InvoiceCorrectionReadService($this->db))
+            ->datedReceivableProjection($clinic, '9999-12-31', patient: $patient);
+        $base = $this->db->escape($unit);
+        $size = self::PAGE_SIZE;
+        $index = max(1, $page) - 1;
+        // Materialize the scoped evidence once before using it in several windows.
+        $positions = "SELECT id, transaction_id, COALESCE(transaction_date, DATE(created_at)) document_date,
+                CAST(remaining AS DECIMAL(18,2)) due, booked_currency,
+                (COALESCE(invalid,1) OR payment_count<>all_payment_count OR remaining IS NULL
+                    OR (remaining>0 AND payment_count=0 AND affected=0
+                        AND COALESCE(payment_status,'pending') NOT IN ('pending','overdue','unpaid'))
+                    OR (remaining>0 AND (booked_currency IS NULL OR booked_currency NOT REGEXP '^[A-Z]{3}$'
+                        OR BINARY booked_currency<>UPPER(booked_currency)))) uncertain
+            FROM ({$projection}) p WHERE patient_id={$patient} AND COALESCE(payment_status,'')<>'cancelled'
+            LIMIT 18446744073709551615";
+        $classified = "SELECT positions.*,
+                IF(NOT uncertain AND due>0 AND BINARY booked_currency={$base},1,0) eligible,
+                IF(NOT uncertain AND due>0 AND BINARY booked_currency<>{$base},1,0) incompatible
+            FROM ({$positions}) positions";
+        // Retain one summary row for a patient with only uncertain or incompatible invoices.
+        $sql = "SELECT * FROM (
+                SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
+                    SUM(eligible) OVER () eligible_count,
+                    SUM(IF(eligible,due,0)) OVER () eligible_total,
+                    MAX(uncertain) OVER () has_uncertain, MAX(incompatible) OVER () has_incompatible
+                FROM ({$classified}) c
+            ) ranked WHERE (eligible AND FLOOR((seq-1)/{$size})=LEAST({$index},FLOOR((eligible_count-1)/{$size})))
+                OR (eligible_count=0 AND seq=1) ORDER BY seq LIMIT {$size}";
+        $batch = $this->db->query($sql)->getResultArray();
+        if (!$batch) {
+            return $empty;
+        }
+        $summary = $batch[0];
+        $count = (int) $summary['eligible_count'];
+        $pages = max(1, (int) ceil($count / $size));
+        $page = min($pages, $index + 1);
+        $rows = [];
+        foreach ($batch as $row) {
+            if ($row['eligible']) {
+                $rows[] = ['id' => (int) $row['id'], 'number' => (string) ($row['transaction_id'] ?: '#' . $row['id']),
+                    'date' => $row['document_date'], 'due' => (string) $row['due']];
+            }
+        }
+        return compact('rows', 'count', 'page', 'pages') + [
+            'currency' => $unit, 'total' => (string) $summary['eligible_total'],
+            'uncertain' => (bool) $summary['has_uncertain'], 'incompatible' => (bool) $summary['has_incompatible'],
+        ];
+    }
+
     public static function settlementAmounts(array $rows, string $kind, string $baseCurrency): array
     {
         $amounts = [];
@@ -205,16 +270,23 @@ final class FinanceStatementReadService
     /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
     public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
         string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit,
-        ?string $salaryTag = null): array
+        ?string $salaryTag = null, bool $receive = false): array
     {
         return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $salaryTag, $start, $end, $withSettlements,
-            $page, $eventPage, $currency, $emit) {
+            $page, $eventPage, $currency, $emit, $receive) {
             $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
             if (!$account || ($kind === 'salary' && $salaryTag !== null
                 && !hash_equals(self::salaryTag($clinic, $account['name']), $salaryTag))) {
                 return [];
             }
             $scope = $kind === 'salary' ? $account['name'] : (int) $account['id'];
+            if ($receive && $kind === 'patient' && $withSettlements && $page !== null && !$emit
+                && $start === '' && $end === '9999-12-31') {
+                $base = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
+                $open = $this->openInvoices($clinic, $scope, $base, $page);
+                $statement = ['open_invoices' => $open, 'rows_count' => $open['count'], 'rows_page' => $open['page']];
+                return compact('account', 'scope', 'base', 'statement');
+            }
             $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
             $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
                 $withSettlements, $page, $eventPage, $currency, $emit);

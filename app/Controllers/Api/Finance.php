@@ -14,6 +14,8 @@ use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use App\Models\ProviderPayoutModel;
 use App\Services\FinanceMutationService;
+use App\Services\ReceiptAllocation;
+use App\Services\StandaloneReceiptProjection;
 
 class Finance extends ResourceController
 {
@@ -71,7 +73,8 @@ class Finance extends ResourceController
                 unset($row['correction_position'],$row['original_balance_due']);
             }
         }
-        unset($row); return $rows;
+        unset($row);
+        return (new StandaloneReceiptProjection($this->model->db))->withBalances($rows, $clinicId);
     }
 
     public function index()
@@ -152,6 +155,12 @@ class Finance extends ResourceController
                 $lock
             );
         }
+        if (in_array($row['transaction_type'], ['payment', 'invoice'], true)) {
+            $receiptLinks = ReceiptAllocation::history($db, $clinic, $id, $lock);
+            if ($receiptLinks) {
+                $history[ReceiptAllocation::TABLE] = array_column($receiptLinks, 'id');
+            }
+        }
         if ($row['transaction_type'] === 'expense') {
             $history['payee'] = (new \App\Services\FinanceEmployeePayees($db))->bill($clinic, $id)['employee_id'] ?? null;
         }
@@ -178,6 +187,9 @@ class Finance extends ResourceController
 
         $payload['clinic_id'] = $clinicId;
         $payload['transaction_type'] = $payload['transaction_type'] ?? 'payment';
+        if ($payload['transaction_type'] === 'refund') {
+            return $this->failValidationErrors(['transaction_type' => lang('ReceiptLink.linkRefund')]);
+        }
         $payload['service_type'] = $payload['service_type'] ?? 'other';
         $payload['payment_method'] = $payload['payment_method'] ?? 'cash';
         $payload['payment_status'] = $payload['payment_status'] ?? (($payload['transaction_type'] === 'invoice') ? 'pending' : 'paid');

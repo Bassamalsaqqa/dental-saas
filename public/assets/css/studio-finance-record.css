@@ -57,3 +57,9 @@
     line-height: 1.35;
     gap: 4px;
 }
+
+.receipt-links { overflow-wrap: anywhere; scroll-margin-block-start: 6rem; }
+.receipt-links summary { cursor: pointer; font-weight: 700; min-block-size: 44px; padding-block: .75rem; }
+.receipt-links form { max-inline-size: 36rem; margin-block: .75rem; }
+.receipt-links :is(label, input, select) { display: block; inline-size: 100%; min-inline-size: 0; }
+.receipt-links :is(input, select) { min-block-size: 44px; margin-block: .3rem .8rem; padding-inline: .65rem; border: 1px solid var(--line-strong, currentColor); border-radius: .5rem; font: inherit; }

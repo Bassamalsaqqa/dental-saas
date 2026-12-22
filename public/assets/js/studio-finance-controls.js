@@ -21,6 +21,23 @@
   });
 
   document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('#receipt-links form').forEach(form => {
+      const source = form.querySelector('select[name="from"]') || form.querySelector('select[name="target"]');
+      const target = form.querySelector('select[name="from"]') ? form.querySelector('select[name="target"]') : form.querySelector('select[name="second"]');
+      if (!source || !target) return;
+      const sync = () => {
+        if (source.value && target.value === source.value) target.value = '';
+        for (const option of target.options) option.disabled = Boolean(source.value && source.value === option.value);
+      };
+      source.addEventListener('change', sync);
+      sync();
+    });
+    // Keep a reload after settlement on its receipt, without reapplying the draft.
+    if (location.search.includes('receipt_draft=')) {
+      const clean = new URL(location.href);
+      clean.searchParams.delete('receipt_draft');
+      history.replaceState(history.state, '', clean.href);
+    }
     const provider = location.hash.match(/^#record-provider-payment-([1-9]\d*)$/);
     if (location.hash !== '#record-payment' && !provider) return;
     // A previous response may have been lost. Let the operator see what posted first.
@@ -46,6 +63,17 @@
   });
 
   document.addEventListener('click', event => {
+    const back = event.target.closest('[data-receipt-back]');
+    if (back && !back.disabled) {
+      const modal = back.closest('dialog');
+      const target = new URL(back.dataset.receiptBack, location.href);
+      if (target.origin !== location.origin || !modal?.open || !window.StudioFinanceTask) return;
+      // Respect pending writes, reconciliation and confirmation for changed fields.
+      window.StudioFinanceTask.requestClose(modal.id).then(() => {
+        if (!modal.open) location.replace(target.href);
+      });
+      return;
+    }
     const open = event.target.closest('[data-finance-open]');
     if (open) {
       event.preventDefault();

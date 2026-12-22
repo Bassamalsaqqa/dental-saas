@@ -67,6 +67,8 @@ if ($editing && $expense) {
     <?php elseif (!empty($directRetry)): ?>
         <?= view('finance/partials/creation_errors', ['rejection'=>$directRetry, 'focusSummary'=>true]) ?>
     <?php endif ?>
+<?php elseif (!empty($financeRetry['receipt_return'])): ?>
+    <p class="form-notice" role="status"><?= esc(lang('ReceiptHandoff.restored')) ?></p>
 <?php elseif ($financeRetry): ?>
     <?= view('finance/partials/creation_errors', ['rejection'=>$financeRetry, 'focusSummary'=>empty($studioInDialog)]) ?>
 <?php elseif (empty($studioInDialog) && session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?><?php if($problems): ?><section class="form-notice form-notice--error" role="alert" tabindex="-1" data-native-errors><ul><?php foreach($problems as $field=>$error): ?><li><a href="#<?= esc($field,'attr') ?>"><?= esc($error) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
@@ -95,18 +97,6 @@ if ($editing && $expense) {
 <input type="hidden" name="parent_version" value="<?= esc($value('parent_version', \App\Services\FinanceSettlementRequestService::parentVersion($finance)), 'attr') ?>">
 <?php endif ?>
 <?php if($lockedInvoice): ?><p class="money-warning"><?= esc(lang('Finance.invoiceDocumentProtected')) ?></p><fieldset disabled class="finance-entry-locked"><?php endif; ?>
-<?php if (!$editing && !$expense): ?>
-    <p class="money-context-note" data-payment-only <?= $type === 'payment' ? '' : 'hidden' ?>>
-        <?= esc(lang('Finance.otherMoneyReceivedHelp')) ?>
-        <?php if (!empty($canReceiveInvoicePayment)): ?>
-            <?php $statementUrl = base_url('finance/statements?' . http_build_query([
-                'kind' => 'patient',
-                'account' => preg_match('/^[1-9][0-9]*$/D', $patientId) ? $patientId : null,
-            ])); ?>
-            <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
-        <?php endif ?>
-    </p>
-<?php endif ?>
 <?php if($expense): ?>
 <?php if (!empty($stock_receipt)): ?>
 <input type="hidden" name="stock_receipt" value="<?= (int) $stock_receipt['id'] ?>">
@@ -148,7 +138,87 @@ if ($editing && $expense) {
 <section class="form-section finance-entry-section--details"><header><h2><?= esc(lang('Studio.recordDetails')) ?></h2></header><div class="finance-entry-description"><div class="form-field"><label for="entry-description"><?= esc(lang('Finance.description')) ?></label><textarea name="description" id="entry-description" rows="3"><?= esc($value('description')) ?></textarea></div></div><section class="finance-entry-details"><h3 class="section-heading"><?= esc(lang('Finance.optionalDetails')) ?></h3><div class="finance-entry-detail-fields"><?php foreach(['service_details'=>'serviceDetails','notes'=>'notes'] as $name=>$key): ?><div class="form-field"><label for="entry-<?= $name ?>"><?= esc(lang('Finance.'.$key)) ?></label><textarea name="<?= $name ?>" id="entry-<?= $name ?>" rows="3"><?= esc($value($name)) ?></textarea></div><?php endforeach; ?></div></section></section>
 </div>
 <?php else: ?>
-<div class="finance-entry-layout"><div class="finance-entry-main"><section class="form-section finance-entry-section--identity"><header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header><div class="finance-entry-identity"><div class="form-field finance-entry-patient"><label for="patientSelect"><?= esc(lang('Finance.patientRequired')) ?></label><select name="patient_id" id="patientSelect" required data-studio-patient-picker data-url="<?= base_url('api/search/patients') ?>" data-placeholder="<?= esc(lang('Finance.searchPatientsPlaceholder'),'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'),'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'),'attr') ?>" data-search-failed="<?= esc(lang('Studio.searchFail'),'attr') ?>"><option value=""><?= esc(lang('Finance.selectPatient')) ?></option><?php if($patientId!==''): ?><option value="<?= esc($patientId,'attr') ?>" selected><?= esc((string)($selectedPatient['id']??'')===$patientId?trim(($selectedPatient['first_name']??'').' '.($selectedPatient['last_name']??'')).' · '.($selectedPatient['phone']??''):lang('Studio.patientNumber',['id'=>$patientId])) ?></option><?php endif; ?></select></div><div class="form-field"><label for="entry-type"><?= esc(lang('Finance.transactionTypeRequired')) ?></label><?php if($editing): ?><input type="hidden" name="transaction_type" value="<?= esc($type,'attr') ?>"><input id="entry-type" readonly value="<?= esc(lang('Finance.'.$type),'attr') ?>"><?php else: ?><select name="transaction_type" id="entry-type" required><option value=""><?= esc(lang('Finance.selectType')) ?></option><?php foreach(['payment','invoice','refund','adjustment'] as $key): ?><option value="<?= $key ?>" <?= $type===$key?'selected':'' ?>><?= esc(lang('Finance.'.$key)) ?></option><?php endforeach; ?></select><?php endif; ?></div></div></section>
+<div class="finance-entry-layout"><div class="finance-entry-main">
+<section class="form-section finance-entry-section--identity">
+    <header><h2><?= esc(lang('Studio.patientIdentity')) ?></h2></header>
+    <div class="finance-entry-identity">
+        <div class="form-field finance-entry-patient">
+            <label for="patientSelect"><?= esc(lang('Finance.patientRequired')) ?></label>
+            <select name="patient_id" id="patientSelect" required data-studio-patient-picker data-show-patient-code
+                    data-no-phone="<?= esc(lang('UI.patientNoPhone'), 'attr') ?>" data-url="<?= base_url('api/search/patients') ?>"
+                    data-placeholder="<?= esc(lang('Finance.searchPatientsPlaceholder'), 'attr') ?>"
+                    data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"
+                    data-search-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>"
+                    data-search-failed="<?= esc(lang('Studio.searchFail'), 'attr') ?>">
+                <option value=""><?= esc(lang('Finance.selectPatient')) ?></option>
+                <?php if ($patientId !== ''):
+                    $patientLabel = (string) ($selectedPatient['id'] ?? '') === $patientId
+                        ? implode(' · ', array_filter([
+                            trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? '')),
+                            $selectedPatient['phone'] ?? '', $selectedPatient['patient_id'] ?? '#' . $patientId,
+                        ]))
+                        : lang('Studio.patientNumber', ['id' => $patientId]);
+                ?>
+                    <option value="<?= esc($patientId, 'attr') ?>" selected><?= esc($patientLabel) ?></option>
+                <?php endif ?>
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="entry-type"><?= esc(lang('Finance.transactionTypeRequired')) ?></label>
+            <?php if ($editing): ?>
+                <input type="hidden" name="transaction_type" value="<?= esc($type, 'attr') ?>">
+                <input id="entry-type" readonly value="<?= esc(lang('Finance.' . $type), 'attr') ?>">
+            <?php else: ?>
+                <select name="transaction_type" id="entry-type" required>
+                    <option value=""><?= esc(lang('Finance.selectType')) ?></option>
+                    <?php foreach (['payment', 'invoice', 'adjustment'] as $key): ?>
+                        <option value="<?= $key ?>" <?= $type === $key ? 'selected' : '' ?>><?= esc(lang('Finance.' . $key)) ?></option>
+                    <?php endforeach ?>
+                </select>
+            <?php endif ?>
+        </div>
+    </div>
+</section>
+<?php if (!$editing): ?>
+    <section class="money-context-note receive-invoices" data-payment-only <?= $type === 'payment' ? '' : 'hidden' ?>>
+        <p><?= esc(lang('Finance.otherMoneyReceivedHelp')) ?></p>
+        <?php if (!empty($canReceiveInvoicePayment)): ?>
+            <?php
+            $statementUrl = base_url('finance/statements?' . http_build_query([
+                'kind' => 'patient', 'task' => 'receive',
+                'account' => preg_match('/^[1-9][0-9]*$/D', $patientId) ? $patientId : null,
+            ]));
+            $handoff = ['fields' => \App\Services\ReceiptDraft::FIELDS, 'summary' => lang('ReceiptHandoff.summary', ['count' => '%COUNT%', 'total' => '%TOTAL%']),
+                'loading' => lang('Studio.loadingList'), 'remaining' => lang('Finance.remainingNow')];
+            foreach (['none', 'uncertain', 'incompatible', 'failed', 'draftFailed', 'attachment', 'separate'] as $label) {
+                $handoff[$label] = lang('ReceiptHandoff.' . $label);
+            }
+            ?>
+            <div data-receipt-handoff="<?= esc(json_encode($handoff, JSON_UNESCAPED_UNICODE), 'attr') ?>"
+                 data-module="<?= esc(base_url('assets/js/studio-receipt-handoff.js') . '?v=' . asset_version('assets/js/studio-receipt-handoff.js'), 'attr') ?>"
+                 data-draft-url="<?= esc(base_url('finance/receipt-draft'), 'attr') ?>"
+                 data-finance-url="<?= esc(base_url('finance'), 'attr') ?>"
+                 data-returned="<?= (int) !empty($financeRetry['receipt_return']) ?>">
+                <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
+                <div class="money-export-actions">
+                    <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"><?= esc(lang('ReceiptHandoff.choose')) ?></a>
+                    <button class="button secondary" type="button" data-invoice-continue hidden><?= esc(lang('ReceiptHandoff.continue')) ?></button>
+                    <button class="button secondary" type="button" data-invoice-retry hidden><?= esc(lang('ReceiptHandoff.retry')) ?></button>
+                    <a data-invoice-review target="_blank" rel="noopener" hidden><?= esc(lang('ReceiptHandoff.review')) ?></a>
+                </div>
+                <div data-invoice-options hidden>
+                    <ul></ul>
+                    <div class="money-export-actions">
+                        <button type="button" class="button secondary" data-invoice-prev><?= esc(lang('Finance.previous')) ?></button>
+                        <button type="button" class="button secondary" data-invoice-next><?= esc(lang('Finance.next')) ?></button>
+                    </div>
+                </div>
+            </div>
+        <?php else: ?>
+            <p><?= esc(lang('ReceiptHandoff.denied')) ?></p>
+        <?php endif ?>
+    </section>
+<?php endif ?>
 <?php if(!$editing): ?><?= view('finance/partials/studio_charge_picker',['clinical_charge_lines'=>$clinical_charge_lines??[],'picker'=>$picker,'patientId'=>$patientId,'return_to'=>$return_to??null,'is_rtl'=>$is_rtl??false]) ?><?php endif; ?>
 <section class="form-section finance-entry-section--details"><header><h2><?= esc(lang('Studio.recordDetails')) ?></h2></header><div class="finance-entry-description"><div class="form-field"><label for="entry-service"><?= esc(lang('Finance.serviceTypeRequired')) ?></label><select name="service_type" id="entry-service" required><option value=""><?= esc(lang('Finance.selectServiceType')) ?></option><?php foreach(['consultation','treatment','medication','procedure','other'] as $key): ?><option value="<?= $key ?>" <?= $value('service_type')===$key?'selected':'' ?>><?= esc(lang('Finance.'.$key)) ?></option><?php endforeach; ?></select></div><div class="form-field"><label for="entry-description"><?= esc(lang('Finance.description')) ?></label><textarea name="description" id="entry-description" rows="3"><?= esc($value('description')) ?></textarea></div></div><section class="finance-entry-details"><h3 class="section-heading"><?= esc(lang('Finance.optionalDetails')) ?></h3><div class="finance-entry-detail-fields"><div class="form-field"><label for="examinationSelect"><?= esc(lang('Finance.examination')) ?></label><div class="finance-exam-search"><input type="search" data-exam-search placeholder="<?= esc(lang('Finance.searchExaminationsPlaceholder'),'attr') ?>" aria-label="<?= esc(lang('Finance.searchExaminationsPlaceholder'),'attr') ?>"><button type="button" class="button secondary" data-exam-find><?= esc(lang('Finance.search')) ?></button></div><select name="examination_id" id="examinationSelect" data-url="<?= base_url('api/search/examinations') ?>"><option value=""><?= esc(lang('Finance.selectExaminationOptional')) ?></option><?php foreach($examinations??[] as $exam): ?><option value="<?= (int)$exam['id'] ?>" <?= (string)$value('examination_id')===(string)$exam['id']?'selected':'' ?>><?= esc(($exam['examination_id']??'#'.$exam['id']).' · '.($exam['examination_date']??'')) ?></option><?php endforeach; ?><?php if($value('examination_id')&&!in_array((string)$value('examination_id'),array_map(static fn($e)=>(string)$e['id'],$examinations??[]),true)): ?><option value="<?= esc($value('examination_id'),'attr') ?>" selected>#<?= esc($value('examination_id')) ?></option><?php endif; ?></select><p data-exam-feedback role="status"></p><div class="finance-exam-pages"><button type="button" class="button secondary" data-exam-prev hidden><?= esc(lang('Finance.previous')) ?></button><button type="button" class="button secondary" data-exam-next hidden><?= esc(lang('Finance.next')) ?></button></div></div><?php foreach(['service_details'=>'serviceDetails','notes'=>'notes'] as $name=>$key): ?><div class="form-field"><label for="entry-<?= $name ?>"><?= esc(lang('Finance.'.$key)) ?></label><textarea name="<?= $name ?>" id="entry-<?= $name ?>" rows="3"><?= esc($value($name)) ?></textarea></div><?php endforeach; ?></div></section></section>
 <section class="form-section finance-entry-section--dates"><header><h2><?= esc(lang('Studio.effectiveDates')) ?></h2></header><div class="finance-entry-dates"><?php foreach(['transaction_date'=>'transactionDate','paid_date'=>'paymentDate','due_date'=>'dueDate'] as $name=>$label):$default=$name==='due_date'?'':($editing?($finance[$name]??($name==='transaction_date'?($finance['paid_date']??date('Y-m-d')):'')):date('Y-m-d')); ?><div class="form-field" <?= $name==='paid_date'?'data-finance-paid-date-field':($name==='due_date'?'data-finance-due-date-field':'') ?>><label for="entry-<?= $name ?>"><?= esc(lang('Finance.'.$label)) ?></label><input type="date" name="<?= $name ?>" id="entry-<?= $name ?>" value="<?= esc($value($name,$default),'attr') ?>" dir="ltr"></div><?php endforeach; ?></div></section>

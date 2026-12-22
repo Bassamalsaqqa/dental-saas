@@ -113,6 +113,14 @@ if ($settlementRows) {
     $summary['Finance.balanceDueLabel'] = $due === null ? lang('Finance.historicalBalanceUnavailable') : $documentMoney($due);
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
+foreach ($receipt_links ?? [] as $link) {
+    $name = ['void'=>'voided', 'apply'=>'applied', 'move'=>'moved'][$link['operation']];
+    $sections[] = [lang('ReceiptLink.'.$name), [
+        'ReceiptLink.receipt' => $link['receipt_number'] ?? lang('Finance.unknown'),
+        'Finance.amount' => $link['amount_base'].' '.$link['currency'],
+        'Finance.paymentDate' => $link['business_date'],
+    ] + ($link['invoice_id'] ? ['ReceiptLink.invoice'=>$link['invoice_number'] ?? lang('Finance.unknown')] : [])];
+}
 foreach ($payments ?? [] as $payment) {
     $type = $payment['type'] ?? 'payment';
     [$sign, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);

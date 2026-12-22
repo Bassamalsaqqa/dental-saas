@@ -298,6 +298,9 @@ class FinanceApiMutationService
                 return $existing;
             }
 
+            if (ReceiptAllocation::history($this->db, $clinicId, $id, true)) {
+                throw new FinanceValidationException(['receipt'=>lang('ReceiptLink.locked')]);
+            }
             InvoiceLifecyclePolicy::assertCanUpdate($existing, array_keys($payload));
 
             $historyFields = self::HISTORY_SENSITIVE_FIELDS;

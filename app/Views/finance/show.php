@@ -29,7 +29,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $isInvoice = (($finance['transaction_type'] ?? '') === 'invoice');
     $supportsPaymentExchangeFields = !empty($supports_payment_exchange_fields);
     $paymentStatusKey = $currentInvoice['status'] ?? $finance['payment_status'] ?? 'pending';
-    $paymentStatusLabel = lang('Finance.' . $paymentStatusKey);
+    $paymentStatusLabel = !empty($receipt_panel['void']) ? lang('ReceiptLink.voided') : lang('Finance.' . $paymentStatusKey);
     if ($paymentStatusLabel === 'Finance.' . $paymentStatusKey) {
         $paymentStatusLabel = ucfirst($paymentStatusKey);
     }
@@ -135,7 +135,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $billedClinicalTreatmentCount = count($billedClinicalTreatmentIds);
     $billedClinicalExaminationCount = count($billedClinicalExaminationIds);
     $billedClinicalProviderCount = count($billedClinicalProviderNames);
-    $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang('Finance.invoiceSettlementOverview');
+    $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang($isInvoice ? 'Finance.invoiceSettlementOverview' : 'Finance.transactionSummary');
     $recordPaymentTitle = $isExpense ? lang('Finance.recordExpensePayment') : lang('Finance.recordInvoicePayment');
     $markFullyPaidLabel = $isExpense ? lang('Finance.markExpenseAsFullyPaid') : lang('Finance.markInvoiceAsFullyPaid');
     $deleteLedgerLabel = lang('Finance.deleteLedger');
@@ -351,7 +351,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <header class="fr-heading">
     <div>
         <h1><?= esc($transactionTypeLabel) ?> <bdi dir="ltr"><?= esc('#'.$finance['transaction_id']) ?></bdi></h1>
-        <?php if ($isInvoice && !empty($patient)): ?>
+        <?php if (($isInvoice || !empty($receipt_panel)) && !empty($patient)): ?>
             <strong><bdi><?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?></bdi></strong>
             <?php if (!empty($patient['patient_id'])): ?>
                 · <?= esc(lang('Finance.invoiceFileNumber')) ?> <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi>
@@ -365,6 +365,12 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if (!empty($receiptDraft['back']) && !$canRecordPayment): ?>
+    <a class="button secondary" href="<?= esc($receiptDraft['back'],'attr') ?>"><?= esc(lang('ReceiptHandoff.back')) ?></a>
+<?php endif ?>
+<?php if (!empty($receipt_panel)): ?>
+    <?= view('finance/partials/receipt_link', ['panel'=>$receipt_panel, 'record'=>$finance]) ?>
+<?php endif ?>
 <?php if (!empty($settlementNotice)): ?>
     <?php
     $receipt = (int) $settlementNotice['receipt'];
@@ -397,6 +403,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <p class="form-notice"><?= esc(lang('Finance.reconcileInvoice')) ?></p>
             <?php endif ?>
             <?php $renderEntryAction('payment'); ?>
+            <?php if ($canRecordPayment && $balanceDue > 0): ?>
+                <button type="button" class="button secondary" data-finance-close-balance="<?= (int) $finance['id'] ?>"><?= esc(lang('ReceiptLink.waive')) ?></button>
+            <?php endif ?>
         </div>
         <dl class="fr-invoice-totals">
             <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
@@ -857,7 +866,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd dir="ltr"><?= esc($value) ?></dd></div>
                 <?php endforeach ?>
             <?php else: ?>
-                <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
+                <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format(!empty($receipt_panel['void']) ? 0 : $paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
                 <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
             <?php endif ?>
         </dl>
@@ -865,7 +874,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
 <?php $renderEntryAction($isInvoice ? 'refund' : 'payment'); ?>
+<?php if ($v4Can('finance','edit') && empty($receipt_panel['history'])): ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
+<?php endif ?>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
 <a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>

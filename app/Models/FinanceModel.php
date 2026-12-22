@@ -305,8 +305,9 @@ class FinanceModel extends TenantAwareModel
         $builder = $this->db->table('finance_payments fp')
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
-            ->where('f.transaction_type', 'invoice')
-            ->whereIn('fp.type', ['payment', 'refund', 'void']);
+            ->groupStart()->where('f.transaction_type', 'invoice');
+        \App\Services\ReceiptAllocation::includeVoids($this->db, $builder);
+        $builder->groupEnd()->whereIn('fp.type', ['payment', 'refund', 'void']);
 
         if ($startDate !== null && $startDate !== '') {
             $builder->where('fp.payment_date >=', $startDate);
@@ -1086,6 +1087,8 @@ class FinanceModel extends TenantAwareModel
     {
         if ($clinicId <= 0) { return false; }
         $service = new \App\Services\InvoiceCorrectionService($this->db);
+        if ($this->db->tableExists('finance_receipt_links') && $this->db->table('finance_receipt_links')
+            ->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray()) return true;
         return $service->supportsSchema()
             && ($this->db->table('invoice_corrections')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null
                 || $this->db->table('invoice_credit_applications')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null);
@@ -1100,7 +1103,7 @@ class FinanceModel extends TenantAwareModel
     {
         if ($clinicId <= 0 || $rows === []) { return $rows; }
         $service = new \App\Services\InvoiceCorrectionService($this->db);
-        if (!$service->supportsSchema() || !$this->hasInvoiceCorrections($clinicId)) { return $rows; }
+        if (!$this->hasInvoiceCorrections($clinicId)) { return $rows; }
         $ids = [];
         foreach ($rows as $row) {
             if (($row['transaction_type'] ?? 'invoice') === 'invoice' && (int) ($row['id'] ?? 0) > 0) {

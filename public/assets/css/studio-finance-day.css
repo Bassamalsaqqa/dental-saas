@@ -1,0 +1,54 @@
+.finance-day { min-width: 0; }
+.finance-day h3 { margin: 0; font-size: var(--studio-font-18, 18px); }
+.finance-day .finance-day-net { font-size: var(--studio-font-28, 28px); font-variant-numeric: tabular-nums; }
+.finance-day summary {
+    min-height: 44px;
+    padding: 10px 14px;
+    background: var(--color-surface-tonal);
+    border-radius: var(--radius-control, 11px);
+    font-weight: 700;
+    cursor: pointer;
+}
+.finance-day :is(summary, input, a):focus-visible {
+    outline: 3px solid var(--color-focus, currentColor);
+    outline-offset: 3px;
+}
+.finance-day details > * + * { margin-block-start: 12px; }
+.finance-day details:target { scroll-margin-block-start: 6rem; }
+.finance-day ul { list-style: none; padding: 0; }
+.finance-day li {
+    display: grid;
+    grid-template-columns: 2fr 1.5fr 1fr 1fr;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 8px;
+}
+.finance-day li:nth-child(even) { background: var(--color-surface-tonal); }
+.finance-day li > * { min-width: 0; }
+.finance-day li a { display: flex; align-items: center; min-height: 44px; text-decoration: underline; }
+.finance-day li small { display: block; font-size: var(--studio-font-14, 14px); }
+.finance-day-count:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: 12px;
+}
+.finance-day-count > :is(label, dl) { grid-column: 1/-1; }
+.finance-day-count > label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.finance-day-count input[inputmode] {
+    width: 100%;
+    min-height: 44px;
+    padding-inline: 10px;
+    font-size: max(1rem, 1em);
+    border: 1px solid var(--color-ink-muted);
+    border-radius: var(--radius-control, 11px);
+    background: var(--color-surface);
+    color: inherit;
+}
+@media (max-width: 48rem) {
+    .finance-day li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .finance-day li > :nth-child(even) { justify-self: end; text-align: end; }
+}
+@media (max-width: 24rem) {
+    .finance-day dl, .finance-day li { grid-template-columns: minmax(0, 1fr); }
+    .finance-day li > :nth-child(even) { justify-self: start; text-align: start; }
+}

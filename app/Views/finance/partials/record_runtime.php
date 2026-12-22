@@ -16,7 +16,40 @@ document.querySelectorAll('.finance-inline-modal-form input[data-clinic-date="1"
     field.required = true;
 });
 
-function syncSettlementForm(form) {
+function reversedDue(due, credit, amount) {
+    // The invoice reopens only after any existing patient credit has been used.
+    if (![due, credit, amount].every(value => /^\d+\.\d{2}$/.test(value))) return '';
+    const cents = value => BigInt(value.replace('.', ''));
+    const balance = cents(due) + cents(amount) - cents(credit);
+    if (balance <= 0n) return '0.00';
+    return String(balance / 100n) + '.' + String(balance % 100n).padStart(2, '0');
+}
+
+function refreshRefundReceipts(form, receipt, context) {
+    const entries = Object.entries(context.reversible ?? {});
+    const validFacts = [context.facts.due, context.facts.patient_credit].every(value => /^\d+\.\d{2}$/.test(value));
+    if (!validFacts) throw Error('Invalid refund preview');
+    form.dataset.refundDue = context.facts.due;
+    form.dataset.patientCredit = context.facts.patient_credit;
+    receipt.replaceChildren();
+    if (entries.length !== 1) {
+        receipt.add(new Option(entries.length ? <?= json_encode(lang('Finance.selectRefundReceipt')) ?>
+            : <?= json_encode(lang('Finance.nothingToReverse')) ?>, '', true, true));
+    }
+    for (const [id, entry] of entries) {
+        const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
+        const text = ['#' + id, date, entry.amount + ' ' + context.currency].filter(Boolean)
+            .map(value => '\u2066' + value + '\u2069').join(' · ');
+        const option = new Option(text, id, entries.length === 1, entries.length === 1);
+        option.dataset.limit = entry.amount;
+        receipt.add(option);
+    }
+    form.querySelector('button[type="submit"]').disabled = !entries.length;
+    if (entries.length !== 1 && (!form.contains(document.activeElement)
+        || document.activeElement.matches('[data-finance-close]'))) receipt.focus();
+}
+
+function syncSettlementForm(form, context) {
     if (!form) {
         return;
     }
@@ -45,7 +78,9 @@ function syncSettlementForm(form) {
     const fx = form.querySelector('[data-settlement-fx]');
     if (fx) fx.hidden = currency === financeBaseCurrency;
     baseOutput.value = window.financeReceiptPreview(amountInput.value, rateInput?.value ?? '1');
-    const limit = form.dataset.verifiedLimit;
+    const receipt = form.querySelector('[name="related_payment_id"]');
+    if (receipt && context) refreshRefundReceipts(form, receipt, context);
+    const limit = receipt?.selectedOptions[0]?.dataset.limit || form.dataset.verifiedLimit;
     const remaining = window.financeRemainderPreview(limit, baseOutput.value);
     const invalidConversion = amountInput.value && (rateInput?.value ?? '1') && !baseOutput.value;
     const excess = form.id === 'invoiceRefundForm' ? financeFieldLabels.refundExcess : financeFieldLabels.excess;
@@ -53,6 +88,12 @@ function syncSettlementForm(form) {
 
     const preview = form.querySelector('[data-receipt-preview]');
     if (!preview) return;
+    if (receipt) {
+        const due = remaining && receipt.value ? reversedDue(form.dataset.refundDue, form.dataset.patientCredit, baseOutput.value) : '';
+        preview.hidden = !form.dataset.verifiedLimit;
+        preview.querySelector('[data-refund-due]').textContent = due ? due + ' ' + financeBaseCurrency : '—';
+        return;
+    }
     preview.hidden = !remaining;
     preview.querySelector('bdi').textContent = remaining ? remaining + ' ' + financeBaseCurrency : '';
 }
@@ -87,9 +128,26 @@ function initSettlementForm(form) {
         rate.addEventListener('invalid', () => rate.setCustomValidity(financeFieldLabels.invalidRate));
         rate.addEventListener('input', () => rate.setCustomValidity(''));
         rate.addEventListener('change', () => rate.setCustomValidity(''));
-        form.addEventListener('reset', () => rate.setCustomValidity(''));
+        form.addEventListener('reset', () => {
+            // Native reset restores the original currency and rate together before select changes fire.
+            delete rate.dataset.currency;
+            rate.setCustomValidity('');
+        });
     }
     const method = form.querySelector('select[name="payment_method"]');
+    const refundAccount = form.querySelector('#refundAccount');
+    if (method && refundAccount) {
+        const syncAccounts = () => {
+            const allowed = (method.selectedOptions[0]?.dataset.accounts || '').split(' ').filter(Boolean);
+            for (const option of refundAccount.options) {
+                option.hidden = option.disabled = !!option.value && !allowed.includes(option.value);
+            }
+            refundAccount.value = allowed.length === 1 ? allowed[0] : '';
+        };
+        method.addEventListener('change', syncAccounts);
+        syncAccounts();
+    }
+    form.querySelector('[name="related_payment_id"]')?.addEventListener('change', () => syncSettlementForm(form));
     const receivingAccount = form.querySelector('[data-receiving-account-label]');
     if (method && receivingAccount) {
         const showAccount = () => {
@@ -172,43 +230,6 @@ async function deleteFinance(id) {
     }
 }
 
-async function closeBalance(transactionId) {
-    if (!window.StudioDialogs) return;
-    let context;try{context=await window.StudioSettlement.forUrl(`<?= base_url('finance') ?>/${transactionId}/close-balance`);}catch{window.StudioDialogs.notice(window.StudioSettlement?.labels.settlementConflictHelp);return;}
-    const reason = await window.StudioDialogs.reason(<?= json_encode(lang('Finance.confirmCloseBalance'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,<?= json_encode(lang('Finance.reasonOptionalPrompt'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Finance.closeBalanceCredit'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Finance.closeBalanceCredit'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['id']),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,destructive:true});
-    if (reason === null) return;
-    const formData = new FormData();
-    formData.append('reason', reason);
-    window.StudioSettlement.fields(formData,context);
-
-    const csrfHeader = window.csrfConfig?.header || 'X-CSRF-TOKEN';
-    const csrfToken = window.getCsrfToken ? window.getCsrfToken() : '';
-
-    fetch(`<?= base_url('finance') ?>/${transactionId}/close-balance`, {
-        method: 'POST',
-        headers: {
-            'X-Requested-With': 'XMLHttpRequest',
-            [csrfHeader]: csrfToken
-        },
-        body: formData
-    })
-    .then(response => response.json())
-    .then(data => {
-        if (data.csrf_token) {
-            window.refreshCsrfToken(data.csrf_token);
-        }
-        if (data.success) {
-            location.reload();
-        } else {
-            window.StudioDialogs.notice('<?= lang('Finance.errorPrefix') ?>: ' + data.message);
-        }
-    })
-    .catch(error => {
-        console.error('Error:', error);
-        window.StudioDialogs.notice('<?= lang('Finance.errorClosingBalance') ?>');
-    });
-}
-
 for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundForm','payments/refund']]) {
     const form = document.getElementById(id);
     if (!form) continue;
@@ -223,19 +244,28 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
     });
 }
 
-let voidLocked = false;
-async function voidPayment(paymentId) {
+const correctionPatient = <?= json_encode(array_values(array_filter([$relatedPartyValue ?? '', $patient['patient_id'] ?? '', $finance['invoice_number'] ?? ''])), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+
+let correctionLocked = false;
+document.querySelector('[data-finance-close-balance]')?.addEventListener('click', () => correctInvoice(null));
+function voidPayment(paymentId) {
+    return correctInvoice(paymentId);
+}
+async function correctInvoice(paymentId) {
+    const waiver = paymentId === null;
     const task = window.StudioFinanceTask;
     const panel = document.getElementById('void-task');
-    if (voidLocked || !task || !panel || !window.StudioDialogs) return;
-    voidLocked = true;
+    if (correctionLocked || !task || !panel || !window.StudioDialogs) return;
+    correctionLocked = true;
     const trigger = document.activeElement;
     let cancelled = false;
-    const controls = [...document.querySelectorAll('[data-finance-void-payment], [data-finance-open="paymentModal"], [data-finance-open="refundModal"]')]
+    const controls = [...document.querySelectorAll('[data-finance-close-balance], [data-finance-void-payment], [data-finance-open="paymentModal"], [data-finance-open="refundModal"]')]
         .filter(button => !button.disabled);
     controls.forEach(button => button.disabled = true);
     const box = panel.querySelector('.finance-task-feedback');
-    const url = `<?= base_url('finance') ?>/<?= (int)$finance['id'] ?>/payments/${paymentId}/void`;
+    const invoiceId = <?= (int) $finance['id'] ?>;
+    const invoice = `<?= base_url('finance') ?>/${invoiceId}`;
+    const url = waiver ? invoice + '/close-balance' : invoice + `/payments/${paymentId}/void`;
     let submitted = false;
     try {
         const context = await window.StudioSettlement.forUrl(url);
@@ -244,19 +274,40 @@ async function voidPayment(paymentId) {
             return;
         }
         const receipt = context.reversible?.[paymentId];
-        if (!receipt) {
+        if (!waiver && !receipt) {
             window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse')) ?>);
             return;
         }
+        const due = context.facts?.due;
+        const after = waiver ? '0.00' : reversedDue(due, context.facts?.patient_credit, receipt.amount);
+        if (context.currency !== financeBaseCurrency || Number(context.finance_id) !== invoiceId
+            || !/^\d+\.\d{2}$/.test(due) || !after) throw Error('Invalid settlement preview');
+        if (waiver && due === '0.00') {
+            window.StudioDialogs.notice(<?= json_encode(lang('Finance.noBalanceToWaive')) ?>);
+            return;
+        }
         const isolate = value => '\u2066' + value + '\u2069';
-        const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
+        const money = value => isolate(value + ' ' + context.currency);
+        const details = [correctionPatient.map(value => '\u2068' + value + '\u2069').concat(isolate(context.transaction_id)).join(' · ')];
+        if (!waiver) {
+            const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
+            details.push([<?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
+                isolate(date), money(receipt.amount)].join(' · '));
+        }
+        details.push(<?= json_encode(lang('Finance.dueBeforeCorrection')) ?> + ' ' + money(due)
+            + ' · ' + <?= json_encode(lang('Finance.dueAfterCorrection')) ?> + ' ' + money(after));
         const reason = await window.StudioDialogs.reason(
-            <?= json_encode(lang('Finance.reverseRemainder')) ?>,
-            <?= json_encode(lang('Finance.voidReasonPrompt')) ?>, {
-                title: <?= json_encode(lang('Finance.voidPayment')) ?>,
-                confirmLabel: <?= json_encode(lang('Finance.voidPayment')) ?>,
-                subject: [isolate(context.transaction_id), <?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
-                    isolate(date), isolate(receipt.amount + ' ' + context.currency)].join(' · '),
+            waiver ? <?= json_encode(lang('Finance.confirmCloseBalance')) ?> : <?= json_encode(lang('Finance.reverseRemainder')) ?>,
+            waiver ? <?= json_encode(lang('Finance.correctionReason')) ?> : <?= json_encode(lang('Finance.voidReasonPrompt')) ?>, {
+                title: waiver ? <?= json_encode(lang('Finance.closeBalanceCredit')) ?> : <?= json_encode(lang('Finance.voidPayment')) ?>,
+                cancelLabel: <?= json_encode(lang('Finance.keepOriginal')) ?>,
+                confirmLabel: waiver ? <?= json_encode(lang('Finance.closeBalanceCredit')) ?> : <?= json_encode(lang('Finance.confirmReceiptVoid')) ?>,
+                requiredMessage: <?= json_encode(lang('Finance.correctionReasonRequired')) ?>,
+                reasonLimit: 2000,
+                reasonChoices: waiver
+                    ? [<?= json_encode(lang('Finance.approvedWaiver')) ?>, <?= json_encode(lang('Finance.hardshipWaiver')) ?>]
+                    : [<?= json_encode(lang('Finance.voidDuplicate')) ?>, <?= json_encode(lang('Finance.voidNotReceived')) ?>],
+                subject: details.join('\n'),
                 destructive: true
             });
         if (reason === null) {
@@ -264,7 +315,7 @@ async function voidPayment(paymentId) {
             return;
         }
         const formData = new FormData();
-        formData.append('notes', reason);
+        formData.append(waiver ? 'reason' : 'notes', reason);
         window.StudioSettlement.fields(formData,context);
 
         const token = window.getCsrfToken?.() || '';
@@ -293,8 +344,8 @@ async function voidPayment(paymentId) {
         if (!submitted) {
             box.hidden = true;
             controls.forEach(button => button.disabled = false);
-            voidLocked = false;
-            if (cancelled && trigger?.dataset.financeVoidPayment === String(paymentId)) {
+            correctionLocked = false;
+            if (cancelled && (waiver ? trigger?.hasAttribute('data-finance-close-balance') : trigger?.dataset.financeVoidPayment === String(paymentId))) {
                 // Let Studio finish its own dialog focus restoration first.
                 requestAnimationFrame(() => {
                     const active = document.activeElement;

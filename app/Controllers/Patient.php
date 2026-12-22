@@ -1030,11 +1030,18 @@ class Patient extends BaseController
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
         $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
+        if ($canViewFinance) {
+            $finances = (new \App\Services\StandaloneReceiptProjection($historyDb))->withBalances($finances, (int)$clinicId);
+        }
+        $directIds = array_fill_keys(array_column(array_filter($finances,
+            static fn(array $row): bool => !empty($row['standalone_receipt'])
+        ), 'id'), true);
         $invoiceIds = array_fill_keys(array_column(array_filter($finances,
             static fn(array $row): bool => ($row['transaction_type'] ?? '') === 'invoice'
         ), 'id'), true);
         $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
             static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
+                || (isset($directIds[$row['finance_id']]) && $row['type'] === 'void')
         );
 
         $patientAccount = null;

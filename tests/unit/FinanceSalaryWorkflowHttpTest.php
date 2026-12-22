@@ -390,6 +390,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post = function ($operation, $suffix, $fields, $amount) use ($id, $requests, $url, &$history) {
             $wire = $requests->issue($this->clinic, $this->actor, $operation, [$id]);
             $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            if ($operation !== 'payment') {
+                $reasonKey = $operation === 'close_balance' ? 'reason' : 'notes';
+                foreach (['', " 	 ", "\u{200B}", ['invalid']] as $emptyReason) {
+                    $this->postFinance($url . $suffix, [$reasonKey => $emptyReason] + $input)
+                        ->assertJSONFragment(['success'=>false, 'message'=>lang('Finance.correctionReasonRequired')]);
+                    self::assertSame(0, $this->db->table('finance_settlement_requests')
+                        ->where('request_key', $wire['request_key'])->countAllResults());
+                }
+            }
             if (in_array($operation, ['payment', 'refund'], true)) {
                 $snapshot = fn () => [
                     $this->db->table('finances')->where('id', $id)->get()->getRowArray(),
@@ -423,7 +432,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($amount, (float) $stored['amount']);
             self::assertSame('ILS', $stored['currency']);
             self::assertSame(1.0, (float) $stored['exchange_rate']);
+            if ($operation !== 'payment') {
+                self::assertSame('web', $proof['audit_context']['channel']);
+                self::assertSame($input[$reasonKey], $proof['reason']);
+                self::assertSame($proof['reason'], $stored['notes']);
+                self::assertSame($stored['payment_date'], $proof['payment_date']);
+                self::assertSame($wire['facts']['due'], $proof['due_before']);
+                self::assertSame(['refund'=>'0.80', 'void'=>'1.00', 'close_balance'=>'0.00'][$operation], $proof['due_after']);
+                self::assertGreaterThan(0, $proof['settlement_request_id']);
+            }
             if (in_array($operation, ['refund', 'void'], true)) {
+                self::assertSame((int) $stored['related_payment_id'], $proof['related_payment_id']);
                 self::assertSame((int) $history[0][2]['receipts']['finance'][0]['id'], (int) $stored['related_payment_id']);
             }
             if ($operation !== 'close_balance') {
@@ -436,14 +455,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             return (int) $receipt['id'];
         };
         $payment = $post('payment', '/payments', ['amount' => '0.30'] + $terms, 0.30);
-        $refund = $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10'] + $terms, 0.10);
+        $refund = $post('refund', '/payments/refund', ['related_payment_id' => $payment, 'amount' => '0.10', 'notes' => 'Money returned'] + $terms, 0.10);
         $preview = fn () => $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible'];
         self::assertSame([$payment => ['amount'=>'0.20', 'date'=>'2026-11-03']], $preview());
-        $day = date('Y-m-d');
-        $void = $post('void', '/payments/' . $payment . '/void', [], 0.20);
+        $today = static fn () => (new \DateTimeImmutable('now', new \DateTimeZone(settings()->get('timezone', 'Asia/Hebron'))))->format('Y-m-d');
+        $day = $today();
+        $void = $post('void', '/payments/' . $payment . '/void', ['notes' => 'Entered twice'], 0.20);
         $voidDate = $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'id'=>$void])
             ->get()->getRow('payment_date');
-        self::assertContains($voidDate, [$day, date('Y-m-d')]);
+        self::assertContains($voidDate, [$day, $today()]);
         $posting = fn() => (new \App\Services\FinanceCashReadService($this->db))
             ->ledger($this->clinic, null, '2099-12-31');
         $ledger = $posting();
@@ -492,6 +512,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $type = $this->db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
         if (str_starts_with($type, 'enum(') && !str_contains($type, "'adjustment'")) {
             $wire = $requests->issue($this->clinic, $this->actor, 'close_balance', [$id]);
+            $this->postFinance($url . '/close-balance', array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))
+                ->assertJSONFragment(['success'=>false, 'message'=>lang('Finance.correctionReasonRequired')]);
             $response = $this->postFinance($url . '/close-balance', ['reason' => 'Synthetic'] +
                 array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])));
             self::assertFalse(json_decode($response->getJSON(), true)['success']);
@@ -530,6 +552,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $fxPost = function (string $operation, string $suffix, array $fields = []) use ($requests, $fxId): array {
             $wire = $requests->issue($this->clinic, $this->actor, $operation, [$fxId]);
             $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
+            if ($operation !== 'payment') $input['notes'] = 'Synthetic ' . $operation;
             $path = "/finance/$fxId/payments" . $suffix;
             $result = json_decode($this->postFinance($path, $input)->getJSON(), true);
             self::assertTrue($result['success'] ?? false, json_encode($result));
@@ -562,12 +585,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $second = $fxPost('payment', '', $fxTerms);
         $wire = $requests->issue($this->clinic, $this->actor, 'void', [$fxId]);
         $this->postFinance("/finance/$fxId/payments/{$paid['id']}/void",
-            array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))
+            ['notes'=>'Already reversed'] + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision'])))
             ->assertJSONFragment(['success'=>false, 'message'=>lang('Finance.nothingToReverse')]);
         self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
 
-        // An unlinked refund caps the invoice even with no adjustments linked to this receipt.
-        $fxPost('refund', '/refund', ['amount_original'=>'0.40'] + $fxTerms);
+        // A caller omitting the ID can only refund the single remaining eligible receipt.
+        $returned = $fxPost('refund', '/refund', ['amount_original'=>'0.40'] + $fxTerms);
+        self::assertSame((int) $second['id'], (int) $returned['related_payment_id']);
         $partial = $fxPost('void', "/{$second['id']}/void");
         self::assertSame(['0.15', '0.60'], [$partial['amount'], $partial['amount_original']]);
         foreach (['en', 'ar'] as $locale) {
@@ -582,9 +606,68 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString('#' . $partial['id'] . ' ·', $html);
             $other = $this->get("/finance/$fxId/invoice?receipt={$second['id']}")->response()->getBody();
             self::assertStringNotContainsString(lang('Finance.receiptVoided'), $other);
+            self::assertStringContainsString(lang('Finance.linkedRefund'), $other);
+            self::assertStringContainsString('#' . $returned['id'] . ' · 0.10 USD', $other);
             self::assertStringContainsString(lang('Finance.linkedVoid'), $other);
             self::assertStringContainsString('#' . $partial['id'] . ' · 0.15 USD', $other);
         }
+    }
+
+    public function testRefundRequiresAnExactReceiptAndCompatibleOutgoingAccountAfterReplay(): void
+    {
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient,
+            'transaction_id'=>'REF'.bin2hex(random_bytes(7)), 'transaction_type'=>'invoice',
+            'amount'=>500, 'total_amount'=>500, 'amount_original'=>500, 'currency'=>'ILS', 'exchange_rate'=>1,
+            'amount_paid'=>0, 'balance_due'=>500, 'payment_status'=>'pending', 'payment_method'=>'cash',
+            'transaction_date'=>'2026-11-01', 'created_at'=>'2026-11-01 10:00:00', 'created_by'=>$this->actor,
+        ]);
+        $id = (int) $this->db->insertID();
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $issue = fn ($operation) => array_intersect_key($requests->issue($this->clinic, $this->actor, $operation, [$id]),
+            array_flip(['request_key', 'settlement_revision']));
+        $url = "/finance/$id/payments";
+        $terms = ['currency'=>'ILS', 'payment_method'=>'cash', 'payment_date'=>'2026-11-03'];
+        $payments = [];
+        foreach (['200.00', '50.00'] as $amount) {
+            $response = $this->postFinance($url, ['amount'=>$amount] + $terms + $issue('payment'));
+            $payments[] = (int) json_decode($response->getJSON(), true)['settlement_result']['receipts']['finance'][0]['id'];
+        }
+
+        // Simulate a completed legacy request whose input had neither a reason nor an explicit receipt.
+        $wire = $issue('refund');
+        $legacy = ['amount'=>'10.00'] + $terms;
+        $this->db->transBegin();
+        $claim = $requests->claim($this->clinic, $this->actor, 'refund', [$id], $wire, $legacy);
+        $result = $requests->complete($claim);
+        self::assertTrue($this->db->transCommit());
+        $retry = json_decode($this->postFinance($url.'/refund', $legacy + $wire)->getJSON(), true);
+        self::assertTrue($retry['request_replayed']);
+        self::assertSame($result, $retry['settlement_result']);
+
+        $wire = $issue('refund');
+        $fields = ['amount'=>'50.00', 'payment_method'=>'card', 'notes'=>'ردّ المبلغ للمريض'] + $terms + $wire;
+        foreach ([[], ['related_payment_id'=>'0'], ['related_payment_id'=>$payments[0].'x'],
+            ['related_payment_id'=>[$payments[0]]], ['related_payment_id'=>$payments[1], 'amount'=>'50.01'],
+            ['related_payment_id'=>$payments[0], 'liquidity_account'=>'safe_cash'],
+            ['related_payment_id'=>$payments[0], 'payment_method'=>'check']] as $invalid) {
+            $this->postFinance($url.'/refund', $invalid + $fields)->assertJSONFragment(['success'=>false]);
+            self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+            self::assertSame(2, $this->db->table('finance_payments')->where('finance_id', $id)->countAllResults());
+        }
+        $stale = $issue('refund');
+        $valid = ['related_payment_id'=>$payments[0], 'liquidity_account'=>'bank'] + $fields;
+        $this->postFinance($url.'/refund', $valid)->assertJSONFragment(['success'=>true]);
+        $this->postFinance($url.'/refund', $valid)->assertJSONFragment(['request_replayed'=>true]);
+        $this->postFinance($url.'/refund', $stale + $valid)->assertJSONFragment(['error'=>'SETTLEMENT_STALE']);
+        $row = $this->db->table('finance_payments')->where(['finance_id'=>$id, 'type'=>'refund'])->get()->getRowArray();
+        self::assertSame([$payments[0], 'card', 'bank'], [(int) $row['related_payment_id'], $row['payment_method'], $row['liquidity_account']]);
+        $context = $requests->issue($this->clinic, $this->actor, 'refund', [$id]);
+        self::assertSame('300.00', $context['facts']['due']);
+        self::assertSame('150.00', $context['reversible'][$payments[0]]['amount']);
+        self::assertSame('50.00', $context['reversible'][$payments[1]]['amount']);
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_type'=>'finance', 'entity_id'=>$id, 'action'=>'refund'])->countAllResults());
     }
 
     private function renderedExport(string $html): array

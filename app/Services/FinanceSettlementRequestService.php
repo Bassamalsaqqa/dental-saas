@@ -124,6 +124,12 @@ class FinanceSettlementRequestService  {
     }
 
     /** Locks every parent in ascending order before current ledger reads. */
+    public function receiptSnapshot(int $clinic, array $ids): array
+    {
+        $this->requireSchema();
+        return $this->snapshot($clinic, 'payment', $this->ids($ids));
+    }
+
     private function snapshot(int $clinic,string $operation,array $targets):array  {
         $this->owned();
         $ids=$targets;
@@ -154,6 +160,10 @@ class FinanceSettlementRequestService  {
                 $providerPayments=array_merge($providerPayments,$pp);
             }
             $correction=[];
+            if ($this->db->tableExists('finance_receipt_links')) {
+                $links = ReceiptAllocation::history($this->db, $clinic, $id, true);
+                if ($links) $correction['receipt_links'] = $links;
+            }
             foreach([['invoice_corrections','finance_id'],['invoice_credit_applications','source_finance_id'],['invoice_credit_applications','target_finance_id']] as [$table,$column])if($this->db->tableExists($table))$correction[$table.'.'.$column]=$this->db->query('SELECT * FROM '.$this->table($table).' WHERE clinic_id=? AND '.$column.'=? ORDER BY id FOR UPDATE',[$clinic,$id])->getResultArray();
             if($this->db->tableExists('invoice_credit_application_reversals')) {
                 $applications=[];
@@ -299,7 +309,7 @@ class FinanceSettlementRequestService  {
                     $result['facts']=['paid'=>number_format((float)$canonical['base_settled_before'],2,'.',''),'due'=>number_format((float)$canonical['remaining_base'],2,'.',''),'total'=>number_format((float)$canonical['total_amount'],2,'.','')];
                 }
             }
-            if (in_array($operation, ['payment', 'refund', 'void'], true)) {
+            if (in_array($operation, ['payment', 'refund', 'void', 'close_balance'], true)) {
                 // Preview only. Exact replays still resolve before the writer checks currency.
                 try {
                     (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, (int) $parent['id'], $result['currency']);
@@ -310,9 +320,9 @@ class FinanceSettlementRequestService  {
             if(in_array($operation, ['refund', 'void'], true)) {
                 $corrections=new InvoiceCorrectionService($this->db);
                 $refundable=$corrections->supportsSchema() ? (float)$corrections->position($clinic,(int)$parent['id'],true)['refundable_base'] : (new \App\Models\FinancePaymentModel($this->db))->getNetCashPaidTotal($clinic,(int)$parent['id']);
-                if ($operation === 'void') {
-                    $result['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
-                } else {
+                $result['facts']['patient_credit'] = $canonical['patient_credit_base'] ?? '0.00';
+                $result['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }
             }

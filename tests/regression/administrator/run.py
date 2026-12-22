@@ -168,8 +168,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--receipt-links|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -222,6 +222,10 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', here/'InventoryBenchmark.php']
+    elif sys.argv[1:] == ['--receipt-links']:
+        env['DENTA_RECEIPT_TEST'] = '1'
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + ['--fail-on-empty-test-suite', 'tests/unit/ReceiptAllocationTest.php']
     elif sys.argv[1:] == ['--platform']:
         cases = ('testRestoreUtcWindowWithCompetingRows', 'testDirectoryLabelUsesCanonicalPlatformAuthority',
                  'testPlatformProjectionPreservesDurationRules', 'testPlanRenamePreservesLegacyFlagsAndStaleEditorCannotWrite',
@@ -508,6 +512,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint',
                 'testInvoiceEvidenceInBothLanguagesAndPrint',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
+                'testRefundRequiresAnExactReceiptAndCompatibleOutgoingAccountAfterReplay',
                 'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
                 'testWebPrecisionIsCheckedAfterExactPaymentReplay',
                 'testLegacyTreatmentPatientFollowsBilledAndUsageEvidence',

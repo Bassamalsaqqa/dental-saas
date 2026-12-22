@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
 require APPPATH . 'Helpers/navigation_helper.php';
-foreach (['NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
+foreach (['ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary'] as $class) {
     require APPPATH . "Services/$class.php";
 }
@@ -92,15 +92,18 @@ foreach (['en', 'ar'] as $locale) {
         foreach ([$dialog, $page] as $html) {
             check(str_contains($html, 'data-payment-only') && !str_contains($html, 'data-payment-only hidden')
                 && str_contains($html, esc(lang('Finance.otherMoneyReceivedHelp'))), 'standalone receipt explanation');
+            check(!str_contains($html, '<option value="refund"'), 'fresh receipts cannot create standalone refunds');
+            check(str_contains($html, 'data-show-patient-code'), 'duplicate patient identifier');
+            check(str_contains($html, esc(lang('ReceiptHandoff.denied'))) === (count($permissions) < 2), 'permission handoff');
             check(substr_count($html, 'data-patient-statement') === (int) (count($permissions) === 2), 'settlement grants');
         }
     }
     check(str_contains($dialog, 'data-open-on-load="true"') && str_contains($dialog, 'value="payment" selected')
-        && str_contains($dialog, 'data-patient-statement href="/finance/statements?kind=patient&amp;account=73"'),
+        && str_contains($dialog, 'data-patient-statement href="/finance/statements?kind=patient&amp;task=receive&amp;account=73"'),
         'retry returns to the selected patient');
     $post['patient_id'] = '';
     check(str_contains(view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$post]]),
-        'data-patient-statement href="/finance/statements?kind=patient"'), 'cleared patient');
+        'data-patient-statement href="/finance/statements?kind=patient&amp;task=receive"'), 'cleared patient');
 
     $post = [];
     $ledger = view('finance/index', $data);

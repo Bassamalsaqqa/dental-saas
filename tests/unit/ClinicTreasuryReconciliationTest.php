@@ -85,7 +85,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         self::assertSame($before, [$rows('finances'), $rows('finance_payments')]);
 
         $this->settle($bill, '2026-11-03', '22.25', 'bank_transfer', 'bank');
-        $refund = $this->settle($invoice, '2026-11-04', '10.50', 'cash', 'safe_cash', ['related_payment_id' => $cash['id']]);
+        $refund = $this->settle($invoice, '2026-11-04', '10.50', 'cash', 'safe_cash', ['notes' => 'Synthetic returned funds', 'related_payment_id' => $cash['id']]);
         self::assertSame((int) $cash['id'], (int) $refund['related_payment_id']);
         $this->settle($invoice, '2026-11-05', '7.00', 'card', 'bank');
 
