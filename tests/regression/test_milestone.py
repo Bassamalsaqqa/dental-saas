@@ -23,8 +23,12 @@ class RegisterTest(unittest.TestCase):
                          ('|IN_PROGRESS|', '|DONE|'), ('#recovery-and-evidence)', '#unknown-heading)'),
                          ('Revision C §12.2 ·', 'Revision C §123.45 ·'),
                          ('Resume when ', 'Maybe '), ('|VERIFIED|', '|VERIFIED|unknown · ')]:
-            with self.subTest(change=(old, new)), self.assertRaises(ValueError):
-                reconcile(self.brief, self.register.replace(old, new, 1))
+            # The release narrative may cite the same heading as an indexed row.
+            intro, marker, index = self.register.partition('## Task index')
+            with self.subTest(change=(old, new)):
+                self.assertIn(old, index)
+                with self.assertRaises(ValueError):
+                    reconcile(self.brief, intro + marker + index.replace(old, new, 1))
 
     def test_dispositions(self):
         reference = '5b69670e66b9287d8d977738744dfb45576346ed'
