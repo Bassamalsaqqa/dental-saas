@@ -1,4 +1,4 @@
-"""Browser + private PHP + MariaDB. --smoke validates the harness, --paired compares PR32 and the current working files."""
+"""Browser + private PHP + MariaDB. --smoke validates the harness, --paired compares PR32 and the current working files, --everyday samples both against PR33."""
 import collections
 import hashlib
 import json
@@ -131,7 +131,7 @@ def browser(work, options):
     return [json.loads(line, object_pairs_hook=collect.unique) for line in stdout.splitlines()]
 
 
-def observe(work, env, fixture, count, language):
+def observe(work, env, fixture, count, language, everyday=False):
     client = collect.Client(work, env)
     client.login()
     stats, _ = client.request('/language/switch/' + language)
@@ -143,7 +143,7 @@ def observe(work, env, fixture, count, language):
                    key=env['PERF_KEY'], cookies=[dict(name=c.name, value=c.value) for c in client.jar])
     trace = work/'interactions'
     assert not trace.exists()
-    runtime, *groups = browser(work, dict(options, showCode=host.repo == root))
+    runtime, *groups = browser(work, dict(options, showCode=everyday or host.repo == root))
     assert runtime.keys() == {'node','chromium','playwright'}
     assert all(re.fullmatch(r'[0-9]+(?:\.[0-9]+)+[\w.+~-]*', v) for v in runtime.values())
     assert len(groups) == count * 2
@@ -191,14 +191,15 @@ def preflight():
     return expected
 
 
-def compare(smoke, old, candidate):
+def compare(smoke, old, candidate, everyday=False):
     sources = {'new':candidate}
     builds = {'new':root}
     if not smoke:
-        sources['pr32'] = prepare(old, candidate)
-        builds['pr32'] = old
+        label = 'pr33' if everyday else 'pr32'
+        sources[label] = prepare(old, candidate)
+        builds[label] = old
     donor = preflight()
-    size = 100 if smoke else 10000
+    size = 100 if smoke or everyday else 10000
     results = []
     runtime = None
     with host.profile(size,'mixed-v1',start_web=False) as (work,env,digest):
@@ -209,13 +210,13 @@ def compare(smoke, old, candidate):
         init.setup()
         host.stop(host.web_port)
         try:
-            for block in range(1 if smoke else 6):
+            for block in range(1 if smoke else 2 if everyday else 6):
                 for build in list(builds)[::1 if block%2 else -1]:
                     paired.select(builds[build])
                     host.web(env)
                     for language in (['en','ar'] if block%2 else ['ar','en']):
                         print('Block',block,build,language, flush=True)
-                        versions, rows = observe(work,env,init.fixture,1 if smoke else 5, language)
+                        versions, rows = observe(work,env,init.fixture,1 if smoke else 3 if everyday else 5, language, everyday)
                         assert runtime is None or runtime == versions
                         runtime = versions
                         results.extend(dict(block=block,build=build,**row) for row in rows)
@@ -227,18 +228,18 @@ def compare(smoke, old, candidate):
     assert not host.listeners(host.db_port) and not host.listeners(host.web_port)
     runtime.update(python=platform.python_version(), system=platform.system(), machine=platform.machine(),
                    **init.fixture['identity'])
-    return dict(mode='smoke' if smoke else 'paired', workload='mixed-v1', size=size, donor=donor,
+    return dict(mode='smoke' if smoke else 'everyday' if everyday else 'paired', workload='mixed-v1', size=size, donor=donor,
                 builds=sources, runtime=runtime, samples=results)
 
 
-def report(rows, smoke):
+def report(rows, smoke, everyday=False):
     groups = collections.defaultdict(list)
     for row in rows:
         groups[tuple(row[k] for k in ('name','language','width','build'))].append(row)
     assert len(groups) == 52 * (1 if smoke else 2)
     print('task,lang,width,build,n,p50_ms,p95_ms,php_ms,sql_ms,queries,body_bytes,asset_bytes,blocked,max_overflow')
     for key, group in sorted(groups.items()):
-        assert len(group) == (1 if smoke else 30)
+        assert len(group) == (1 if smoke else 6 if everyday else 30)
         times = sorted(r['elapsed'] for r in group)
         values = [statistics.median(r[f] for r in group)
                   for f in ('app_ms','db_ms','queries','received','assets','blocked')]
@@ -247,18 +248,21 @@ def report(rows, smoke):
 
 
 if __name__ == '__main__':
-    assert __debug__ and sys.argv[1:] in (['--smoke'],['--paired'])
+    assert __debug__ and sys.argv[1:] in (['--smoke'],['--paired'],['--everyday'])
     for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):
         signal.signal(sig,host.cancel)
     smoke = sys.argv[1] == '--smoke'
+    everyday = sys.argv[1] == '--everyday'
+    if everyday:
+        baseline = 'c2cd99065a58f6697001b4aace9f9a666c82e986'
     os.umask(0o077)
     browser_guard.subreaper()
     candidate = source()
     with tempfile.TemporaryDirectory(dir=Path.home(),prefix='studio-proof-') as tmp:
-        evidence = compare(smoke,Path(tmp)/'reviewed',candidate)
+        evidence = compare(smoke,Path(tmp)/'reviewed',candidate,everyday)
     assert source() == candidate
     host.checkpoint()
-    report(evidence['samples'], smoke)
+    report(evidence['samples'], smoke, everyday)
     # Only the validated, deidentified measurements survive teardown. No routes, IDs, cookies or logs.
     out = Path(tempfile.mkdtemp(dir=Path.home(),prefix='studio-interaction-'))/'complete.json'
     assert not out.resolve().is_relative_to(root)
