@@ -63,6 +63,9 @@ echo '<footer>
 <?= esc($adminStateLabel) ?>
 </span>
 </header>
+<?php if ($missingAdminAccount || !empty($admin_info['admin_user'])): ?>
+    <p class="clinic-note"><?= esc(lang($missingAdminAccount ? 'SettingsReview.missing' : 'SettingsReview.administrator')) ?></p>
+<?php endif ?>
 <?php if(!empty($admin_info['issues'])): ?>
 <div class="form-notice">
 <ul>
@@ -249,6 +252,9 @@ $statusFields = static function (string $action) use ($clinic_status_reviews, $s
     <p data-review-note>
         <?= $clinicState($clinic['status']) ?> · <bdi><?= esc($plan_name) ?></bdi> · <?= esc($subscription_summary) ?>.
         <?= esc(lang($effect)) ?>
+        <?php if ($action !== 'terminate'): ?>
+            <?= esc(lang($action === 'suspend' ? 'SettingsReview.suspend' : 'SettingsReview.resume')) ?>
+        <?php endif ?>
     </p>
 <?php };
 $clinicForm($clinicRoute . '/' . $statusAction, $cl(ucfirst($statusAction)));

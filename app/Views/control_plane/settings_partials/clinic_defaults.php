@@ -1,7 +1,13 @@
 <?php if ($activePage === 'system-preferences'): ?>
 <?php $defaultTimezone = $settings['default_timezone'] ?? 'Asia/Jerusalem';$defaultDateFormat = $settings['default_date_format'] ?? 'd/m/Y';$defaultTimeFormat = (string) ($settings['default_time_format'] ?? '12');$defaultCurrency = $settings['default_currency'] ?? 'ILS';$defaultCurrencyPosition = $settings['default_currency_position'] ?? 'after'; ?>
 <section id="tab-system-preferences" class="settings-content" aria-labelledby="nav-system-preferences">
-<?php $settingOpen('controlplane/settings/tenant-defaults','Defaults'); ?>
+<?php
+$settingOpen('controlplane/settings/tenant-defaults', 'Defaults',
+    'data-defaults="' . esc(lang('SettingsReview.defaults'), 'attr') . '"'
+    . ' data-current="' . esc(lang('SettingsReview.current'), 'attr') . '"'
+    . ' data-proposed="' . esc(lang('SettingsReview.proposed'), 'attr') . '"'
+    . ' data-draft-note="' . esc(lang('SettingsReview.recovered'), 'attr') . '"');
+?>
 <p class="settings-context">
 <?= $st('NewClinics') ?>
 </p>
