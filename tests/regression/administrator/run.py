@@ -117,6 +117,10 @@ def workspace(work, env):
         def render(page, exercise=False):
             titles = pages[page]
             stats, html = client.request('/' + page)
+            if page == 'inventory/usage' and env.get('WORKSPACE_EDITOR') != '1':
+                # A viewer can review existing use but may not record a movement.
+                assert stats['status'] == 302 and stats['errors'] == 0, (page, language, stats)
+                return
             assert stats['status'] == 200 and stats['errors'] == 0, (page, language, stats)
             assert f'<html lang="{language}" dir="{direction}">' in html and '<main' in html, (page, language)
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)

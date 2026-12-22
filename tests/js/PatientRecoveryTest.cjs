@@ -36,7 +36,7 @@ async function checkContext() {
         assert.equal(options.cache, 'no-store');
         return new Promise(resolve => queue.push(resolve));
     };
-    vm.runInNewContext(slice(script('patient-intake'), 'function guardPatientContext()', "document.addEventListener('DOMContentLoaded'")
+    vm.runInNewContext(slice(script('patient-context'), 'function guardPatientContext()', "document.addEventListener('DOMContentLoaded'")
         + 'guardPatientContext();', {document, window, location, fetch, URL, AbortSignal});
     const switchTab = hidden => { document.hidden = hidden; return document.events.visibilitychange(); };
     const reply = (context, status = 200) => queue.shift()({ok:status === 200, status, json:async () => ({context})});

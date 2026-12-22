@@ -96,7 +96,7 @@ $directory['headings']=[lang('UI.patientName'),lang('Studio.contactDetails'),lan
     </footer>
 </dialog>
 <script type="application/json" id="directory-config"><?= json_encode($directory,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
-<?php if (!$v4Can('patients','create')): ?><?= view('patient/partials/create_form_script') ?><?php endif ?>
+<?php if (!$v4Can('patients','create')): ?><?= view('patient/partials/create_form_script', ['contextOnly'=>true]) ?><?php endif ?>
 <?= view('patient/partials/studio_intake_dialog',['studioIcon'=>$studioIcon]) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-directory.js') ?>?v=<?= esc(asset_version('assets/js/studio-directory.js')) ?>" defer></script><?= $this->endSection() ?>
