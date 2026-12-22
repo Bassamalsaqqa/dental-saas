@@ -55,17 +55,74 @@ $careIdentity = [
 ];
 $canViewFinance = $v4Can('finance', 'view');
 $mayInvoice = $careMode !== 'review' && $chargeLineIsOpen && $v4Can('finance', 'create');
+$linkedInvoice = null;
 $invoiceStatus = null;
 if ($canViewFinance && $linkedInvoiceUrl !== '') {
     foreach ($money_trail['finance_rows'] ?? [] as $invoice) {
         if ((int) ($invoice['id'] ?? 0) === (int) $chargeLine['finance_id']
             && (int) ($invoice['patient_id'] ?? 0) === (int) $treatment['patient_id']
             && ($invoice['transaction_type'] ?? '') === 'invoice') {
+            $linkedInvoice = $invoice;
             $invoiceStatus = $invoice['payment_status'] ?? null;
             break;
         }
     }
 }
+$invoiceStatusLabel = in_array($invoiceStatus, ['paid', 'partial', 'pending', 'overdue', 'cancelled'], true)
+    ? ($invoiceStatus === 'cancelled' ? $tr('procedure_status_cancelled') : lang('Finance.' . $invoiceStatus))
+    : '';
+$linkedPayouts = [];
+$hasPaidShares = false;
+$hasPaymentHistory = false;
+$hasAdjustmentHistory = false;
+$hasReversalHistory = false;
+$hasOtherPaymentHistory = false;
+$hasUnverifiedSettledAmount = false;
+$hasSettledAmount = false;
+$settledAmountLabel = '';
+if ($canViewFinance && $linkedInvoice) {
+    $linkedFinanceId = (int) $linkedInvoice['id'];
+    $patientOwnerId = (int) $treatment['patient_id'];
+    foreach ($money_trail['payment_rows'] ?? [] as $paymentRow) {
+        if ((int) ($paymentRow['finance_id'] ?? 0) !== $linkedFinanceId) {
+            continue;
+        }
+        $rawAmount = $paymentRow['amount'] ?? null;
+        if (!is_numeric($rawAmount) || !is_finite((float) $rawAmount) || (float) $rawAmount <= 0.009) {
+            continue;
+        }
+        $rowType = strtolower(trim((string) ($paymentRow['type'] ?? '')));
+        if ($rowType === 'payment') {
+            $hasPaymentHistory = true;
+        } elseif ($rowType === 'adjustment') {
+            $hasAdjustmentHistory = true;
+        } elseif (in_array($rowType, ['refund', 'void'], true)) {
+            $hasReversalHistory = true;
+        } else {
+            $hasOtherPaymentHistory = true;
+        }
+    }
+    $rawPaid = $linkedInvoice['amount_paid'] ?? null;
+    $hasSettledAmount = is_numeric($rawPaid) && is_finite((float) $rawPaid) && (float) $rawPaid > 0.009;
+    $onlyVerifiedPayments = $hasPaymentHistory && !$hasAdjustmentHistory && !$hasReversalHistory && !$hasOtherPaymentHistory;
+    $hasUnverifiedSettledAmount = $hasSettledAmount && !$hasPaymentHistory && !$hasAdjustmentHistory && !$hasReversalHistory && !$hasOtherPaymentHistory;
+    if ($hasSettledAmount) {
+        $settledAmountLabel = $onlyVerifiedPayments
+            ? lang('UI.moneyTrailPaid')
+            : lang('ClinicalReview.recordedSettled');
+    }
+    foreach ($money_trail['provider_payouts'] ?? [] as $payout) {
+        if ((int) ($payout['finance_id'] ?? 0) === $linkedFinanceId
+            && (!isset($payout['patient_id']) || (int) $payout['patient_id'] === $patientOwnerId)) {
+            $linkedPayouts[] = $payout;
+            if (is_numeric($payout['provider_paid_amount'] ?? null) && (float) $payout['provider_paid_amount'] > 0.009) {
+                $hasPaidShares = true;
+            }
+        }
+    }
+}
+$usageCount = count($usage_records ?? []);
+$linkedAppointmentTarget = !empty($appointment_target) && $v4Can('appointments', 'view') ? $appointment_target : null;
 $identity = [$patientName, $treatment['patient_number'] ?? '', $treatment['treatment_id'] ?? ''];
 $editUrl = $canEdit ? workflow_context_url($treatmentReturnTarget.'/edit', $return_to ?? null) : '';
 $context = [
@@ -210,6 +267,9 @@ $timeline = [
                         <?php if ($procedureTeeth !== ''): ?>
                             <p><?= esc($tr('tooth_number')) ?> <bdi dir="ltr"><?= esc($procedureTeeth) ?></bdi></p>
                         <?php endif ?>
+                        <?php if (trim((string) ($procedureLifecycle['status_reason'] ?? '')) !== ''): ?>
+                            <p dir="auto"><?= esc($procedureLifecycle['status_reason']) ?></p>
+                        <?php endif ?>
                         <p class="clinical-money-help"><?= esc($tr('procedure_lifecycle_help')) ?></p>
                         <?php if (in_array($procedureStatus, ['proposed', 'presented'], true) && $canEdit): ?>
                             <form method="post" action="<?= base_url($treatmentReturnTarget.'/accept') ?>">
@@ -230,22 +290,107 @@ $timeline = [
                 <?php endif ?>
             </section>
             <?php if (!$canDelete): ?>
-                <details class="record-panel">
+                <details class="record-panel"<?= ($statusRaw === 'cancelled' || $procedureStatus === 'cancelled') ? ' open' : '' ?>>
                     <summary><?= esc(lang('ClinicalReview.review')) ?></summary>
                     <dl class="settings-summary">
+                        <div><dt><?= esc($tr('status')) ?></dt><dd><bdi><?= esc($statusLabel) ?></bdi></dd></div>
+                        <?php if ($procedureLifecycle): ?>
+                            <div><dt><?= esc($tr('procedure_lifecycle')) ?></dt><dd><bdi><?= esc($procedureStatusLabel) ?></bdi></dd></div>
+                        <?php endif ?>
                         <div><dt><?= esc(lang('DoctorScheduleSettings.treating')) ?></dt><dd><bdi><?= esc($doctorName ?: '—') ?></bdi></dd></div>
-                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= count($usage_records ?? []) ?></bdi></dd></div>
+                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?></bdi></dd></div>
                         <?php if ($canViewFinance): ?>
                             <div><dt><?= esc($tr('billing_state')) ?></dt><dd><?= esc($billingStateLabel) ?></dd></div>
                             <?php if ($chargeLineId > 0): ?>
                                 <div><dt><?= esc($tr('captured_charge')) ?></dt><dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLineAmount, $chargeLineCurrency)) ?></bdi></dd></div>
                             <?php endif ?>
-                        <?php endif ?>
-                        <?php if ($canViewFinance && !empty($chargeLine['provider_name_snapshot'])): ?>
-                            <div><dt><?= esc(lang('Finance.provider')) ?></dt><dd><bdi><?= esc($chargeLine['provider_name_snapshot']) ?></bdi></dd></div>
+                            <?php if (!empty($chargeLine['provider_name_snapshot'])): ?>
+                                <div><dt><?= esc(lang('Finance.provider')) ?></dt><dd><bdi><?= esc($chargeLine['provider_name_snapshot']) ?></bdi></dd></div>
+                            <?php endif ?>
+                            <?php if ($linkedInvoice): ?>
+                                <?php if ($invoiceStatusLabel !== ''): ?>
+                                    <div><dt><?= esc(lang('ClinicalReview.invoiceStatus')) ?></dt><dd><bdi><?= esc($invoiceStatusLabel) ?></bdi><?php if (!empty($linkedInvoice['transaction_id'])): ?> · <bdi dir="ltr"><?= esc($linkedInvoice['transaction_id']) ?></bdi><?php endif ?></dd></div>
+                                <?php endif ?>
+                                <?php if ($hasSettledAmount): ?>
+                                    <div><dt><?= esc($settledAmountLabel) ?></dt><dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native((float) $linkedInvoice['amount_paid'], $linkedInvoice['booked_currency'] ?? null)) ?></bdi></dd></div>
+                                <?php endif ?>
+                                <?php if (isset($linkedInvoice['balance_due']) && $invoiceStatus !== 'cancelled'): ?>
+                                    <div><dt><?= esc(lang('UI.moneyTrailBalanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native(max(0, (float) $linkedInvoice['balance_due']), $linkedInvoice['booked_currency'] ?? null)) ?></bdi></dd></div>
+                                <?php endif ?>
+                            <?php endif ?>
+                            <?php foreach ($linkedPayouts as $payout):
+                                $payoutUnit = $payout['currency'] ?? null;
+                                $payoutShare = max(0, (float) ($payout['provider_share_amount'] ?? 0));
+                                $payoutPaid = max(0, (float) ($payout['provider_paid_amount'] ?? 0));
+                                $payoutBalance = max(0, \App\Services\ProviderCurrencySummary::outstanding($payout));
+                            ?>
+                                <div>
+                                    <dt><?= esc(lang('ClinicalReview.providerShareSummary')) ?></dt>
+                                    <dd>
+                                        <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($payoutShare, $payoutUnit)) ?></bdi>
+                                        · <?= esc(lang('UI.moneyTrailPaid')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($payoutPaid, $payoutUnit)) ?></bdi>
+                                        · <?= esc(lang('UI.moneyTrailProviderRemaining')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($payoutBalance, $payoutUnit)) ?></bdi>
+                                    </dd>
+                                </div>
+                            <?php endforeach ?>
                         <?php endif ?>
                     </dl>
+                    <?php if ($careMode === 'supplement' || $statusRaw === 'completed'): ?>
+                        <p><?= esc(lang('ClinicalReview.completedLocked')) ?></p>
+                    <?php elseif ($statusRaw === 'cancelled' || in_array($procedureStatus, ['cancelled', 'rejected', 'referred'], true)): ?>
+                        <p><?= esc(lang('ClinicalReview.closedLocked')) ?></p>
+                    <?php elseif (!$v4Can('treatments', 'delete')): ?>
+                        <p><?= esc(lang('ClinicalReview.needDeletePermission')) ?></p>
+                    <?php else: ?>
+                        <p><?= esc(lang('ClinicalReview.linkedLocked')) ?></p>
+                    <?php endif ?>
+                    <?php if ($usageCount > 0): ?>
+                        <p><?= esc(lang('ClinicalReview.stockPreserved')) ?></p>
+                    <?php endif ?>
+                    <?php if ($canViewFinance): ?>
+                        <?php if ($chargeLineIsOpen): ?>
+                            <p><?= esc(lang('ClinicalReview.openChargeHint')) ?></p>
+                        <?php endif ?>
+                        <?php if ($hasAdjustmentHistory): ?>
+                            <p><?= esc(lang('ClinicalReview.adjustmentRecorded')) ?></p>
+                        <?php endif ?>
+                        <?php if ($hasReversalHistory || $hasOtherPaymentHistory || ($hasPaymentHistory && $hasAdjustmentHistory)): ?>
+                            <p><?= esc(lang('ClinicalReview.paymentHistoryReview')) ?></p>
+                        <?php elseif ($hasPaymentHistory && !$hasAdjustmentHistory): ?>
+                            <p><?= esc(lang('ClinicalReview.paymentsPreserved')) ?></p>
+                        <?php elseif ($hasUnverifiedSettledAmount): ?>
+                            <p><?= esc(lang('ClinicalReview.legacyAmountReview')) ?></p>
+                        <?php endif ?>
+                        <?php if ($hasPaidShares): ?>
+                            <p><?= esc(lang('ClinicalReview.paidSharesPreserved')) ?></p>
+                        <?php endif ?>
+                    <?php endif ?>
                     <p><?= esc(lang('ClinicalReview.effects')) ?></p>
+                    <?php
+                    $reviewActions = [];
+                    if ($canEdit && $editUrl !== '') {
+                        $reviewActions[] = [$editUrl, $editLabel];
+                    }
+                    if ($canViewFinance && $linkedInvoiceUrl !== '') {
+                        $reviewActions[] = [$linkedInvoiceUrl, $tr('open_linked_invoice')];
+                    }
+                    if (!empty($examination_target)) {
+                        $reviewActions[] = [workflow_context_url($examination_target, $treatmentReturnTarget), lang('Examination.examination_details')];
+                    }
+                    if ($linkedAppointmentTarget !== null) {
+                        $reviewActions[] = [workflow_context_url($linkedAppointmentTarget, $treatmentReturnTarget), lang('ClinicalReview.openLinkedVisit')];
+                    }
+                    if ($usageCount > 0 && $v4Can('inventory', 'view')) {
+                        $reviewActions[] = [workflow_context_url('inventory/movements', $treatmentReturnTarget), lang('Inventory.movements')];
+                    }
+                    ?>
+                    <?php if ($reviewActions !== []): ?>
+                        <nav class="clinical-workflow-actions" aria-label="<?= esc(lang('ClinicalReview.nextSteps'), 'attr') ?>">
+                            <?php foreach ($reviewActions as [$actionHref, $actionLabel]): ?>
+                                <a class="button secondary" href="<?= esc($actionHref, 'attr') ?>"><?= esc($actionLabel) ?></a>
+                            <?php endforeach ?>
+                        </nav>
+                    <?php endif ?>
                 </details>
             <?php endif ?>
             <?php if ($canViewFinance || $mayInvoice): ?>
@@ -255,9 +400,8 @@ $timeline = [
                     <?php if ($billThisTreatmentUrl !== '' && $careMode === 'supplement'): ?>
                         <p><?= esc(lang('ClinicalReview.ready')) ?></p>
                     <?php elseif ($linkedInvoiceUrl !== ''): ?>
-                        <?php if (in_array($invoiceStatus, ['paid', 'partial', 'pending', 'overdue', 'cancelled'], true)): ?>
-                            <p><?= esc(lang('ClinicalReview.invoiceStatus')) ?> · <strong><?= esc($invoiceStatus === 'cancelled'
-                                ? $tr('procedure_status_cancelled') : lang('Finance.' . $invoiceStatus)) ?></strong></p>
+                        <?php if ($invoiceStatusLabel !== ''): ?>
+                            <p><?= esc(lang('ClinicalReview.invoiceStatus')) ?> · <strong><?= esc($invoiceStatusLabel) ?></strong></p>
                         <?php endif ?>
                         <p><?= esc(lang('ClinicalReview.payment')) ?></p>
                     <?php endif ?>

@@ -361,6 +361,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->get('reports', 'Finance::reports', ['filter' => 'permission:finance,reports']);
     $routes->get('transfers', 'Finance::transfers', ['filter' => 'permission:finance,view']);
     $routes->post('transfers/store', 'Finance::storeTransfer', ['filter' => ['permission:finance,create', 'studioform']]);
+    $routes->post('transfers/(:num)/reverse', 'Finance::reverseTransfer/$1', ['filter' => ['permission:finance,edit', 'studioform']]);
     $routes->get('statements', 'Finance::statements', ['filter' => 'permission:finance,view']);
     $routes->get('statements/print', 'Finance::printStatement', ['filter' => 'permission:finance,view']);
     $routes->get('statements/export', 'Finance::exportStatement', ['filter' => 'permission:finance,export']);

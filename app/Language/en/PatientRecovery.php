@@ -14,4 +14,11 @@ return [
     'archived' => 'File archived. You can restore it from Patient details.',
     'restored' => 'File restored.',
     'blocked' => 'The file has linked records or changed since you opened it. Review the current file with the clinic manager.',
+    'inactiveTitle' => 'Inactive file & recovery',
+    'inactiveNote' => 'This file is currently inactive. It stays in Patients, while new bookings and kiosk check-in are stopped.',
+    'cannotArchiveLinked' => 'This file has linked records or could not be confirmed as unused, so it cannot be archived or deleted here. Keep it active and ask the clinic manager to review both file numbers.',
+    'needArchivePermission' => 'Ask a clinic manager or staff member with patient delete permission to archive an unused duplicate or mistaken file.',
+    'needRestorePermission' => 'Ask a clinic manager or staff member with patient delete permission to review and restore this file if needed.',
+    'restoreUnavailable' => 'No archive action from this workflow was found for this file, or its history could not be confirmed. Ask the clinic manager to review the file status and active patient limit before reactivating it.',
+    'statusNotArchivable' => 'Only active unused files can be archived here. Ask the clinic manager to review this file status.',
 ];

@@ -169,6 +169,19 @@ final class FinanceBookedCurrency
             LIMIT 1)";
     }
 
+    /** A reversal books its own compensating row. Legacy transfers predate audit evidence. */
+    public function transfer(int $clinic, string $alias = 'ft'): string
+    {
+        $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
+        $recorded = self::recorded('booking');
+        $at = $this->at($clinic, $alias . '.created_at');
+        return "COALESCE((SELECT CASE WHEN COUNT(*) = 1 AND BINARY MAX({$recorded}) REGEXP '^[A-Z]{3}$'
+                THEN MAX({$recorded}) ELSE 'UNKNOWN' END FROM {$audit} booking
+            WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance_transfer'
+                AND booking.entity_id={$alias}.id AND booking.action IN ('transfer_create','transfer_reverse')
+            HAVING COUNT(*) > 0), {$at})";
+    }
+
     /** Receipt identity ties the recorded unit to exactly one cash event. */
     public function receipt(int $clinic, string $alias): string
     {

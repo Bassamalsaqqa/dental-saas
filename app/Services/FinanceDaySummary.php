@@ -23,6 +23,7 @@ final class FinanceDaySummary
             $totals['outgoings'] = null;
         }
         $rows = [];
+        $voidedFinanceIds = [];
         $excluded = $earlier = 0;
         foreach ($ledger['rows'] as $event) {
             $type = $event['event_type'];
@@ -30,6 +31,15 @@ final class FinanceDaySummary
                 continue;
             }
             $group = self::group($event, $day);
+            if ($group === 'corrections'
+                || ($type === 'void' && ($event['event_source'] ?? '') !== 'expense_settlement')) {
+                if (!empty($event['finance_id'])) {
+                    $voidedFinanceIds[(int) $event['finance_id']] = true;
+                }
+                if (($event['event_source'] ?? '') === 'direct_transaction' && !empty($event['original_id'])) {
+                    $voidedFinanceIds[(int) $event['original_id']] = true;
+                }
+            }
             $amount = self::amount($event, $unit);
             if ($group === 'unlinked') {
                 // Neither today's net nor the original day can be established from an orphan void.
@@ -73,10 +83,65 @@ final class FinanceDaySummary
         $page = min($pages, max(1, $page));
         $rows = array_slice($rows, ($page - 1) * self::PAGE_SIZE, self::PAGE_SIZE);
         return compact('totals', 'rows', 'page', 'pages', 'count', 'earlier', 'excluded') + [
+            'voided_finance_ids' => $voidedFinanceIds,
             'cash' => $cashGap || $unit === 'UNKNOWN' ? null : $cash,
             'undated' => (bool) $undated,
             'showRows' => $showRows,
         ];
+    }
+
+    /** Unique clinic-visible direct gross receipt IDs not already proven voided on the day ledger. */
+    public static function visibleDirectFinanceIds(array $day): array
+    {
+        $voided = is_array($day['voided_finance_ids'] ?? null) ? $day['voided_finance_ids'] : [];
+        $ids = [];
+        foreach ($day['rows'] ?? [] as $row) {
+            if (($row['event_source'] ?? '') === 'direct_transaction'
+                && ($row['group'] ?? '') === 'gross'
+                && !empty($row['finance_id'])
+                && empty($voided[(int) $row['finance_id']])) {
+                $ids[] = (int) $row['finance_id'];
+            }
+        }
+        return array_values(array_unique($ids));
+    }
+
+    /** Apply batched clinic-scoped StandaloneReceiptProjection status onto visible page results. */
+    public static function withAuthoritativeVoidStatus(array $day, array $projectedRecords): array
+    {
+        $visibleIds = self::visibleDirectFinanceIds($day);
+        if ($visibleIds === []) {
+            return $day;
+        }
+        $byId = [];
+        foreach ($projectedRecords as $record) {
+            if (!empty($record['id'])) {
+                $byId[(int) $record['id']] = $record;
+            }
+        }
+        $voided = is_array($day['voided_finance_ids'] ?? null) ? $day['voided_finance_ids'] : [];
+        foreach ($visibleIds as $id) {
+            $rec = $byId[$id] ?? null;
+            $sr = $rec['standalone_receipt'] ?? null;
+            $exhausted = is_array($sr) && (
+                ($sr['net_base'] ?? null) === null
+                || ($sr['net_base'] ?? null) === '0.00'
+                || (!empty($sr['original_base'])
+                    && (($sr['void_base'] ?? null) === $sr['original_base']
+                        || ($sr['refund_base'] ?? null) === $sr['original_base']))
+            );
+            if (!$rec
+                || ($rec['transaction_type'] ?? '') !== 'payment'
+                || ($rec['payment_status'] ?? '') !== 'paid'
+                || empty($rec['patient_id'])
+                || !empty($rec['examination_id'])
+                || !empty($rec['source_entity_type'])
+                || $exhausted) {
+                $voided[$id] = true;
+            }
+        }
+        $day['voided_finance_ids'] = $voided;
+        return $day;
     }
 
     private static function group(array $event, string $day): string

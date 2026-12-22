@@ -328,6 +328,28 @@ final class ActivityPresentation
 
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
+        $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'finance_transfer') {
+            if ($action === 'transfer_reverse') {
+                self::references($details, $meta, [
+                    'original_transfer_id' => 'originalTransfer',
+                    'compensating_transfer_id' => 'compensatingTransfer',
+                ]);
+            }
+            self::amount($details, $meta['amount'] ?? null, $meta['booked_currency'] ?? null);
+            self::enumLabel($details, 'transferType', 'transferType_', $meta['transfer_type'] ?? null,
+                ['cash_deposit_to_bank', 'bank_withdrawal_to_safe', 'check_deposit_to_bank', 'internal_transfer']);
+            self::enumLabel($details, 'fromAccount', 'account_', $meta['from_account'] ?? null, $accounts);
+            self::enumLabel($details, 'toAccount', 'account_', $meta['to_account'] ?? null, $accounts);
+            if ($action === 'transfer_reverse') {
+                self::date($details, $meta['original_transfer_date'] ?? null, 'originalDate');
+            }
+            self::date($details, $meta['transfer_date'] ?? null, 'effectiveDate');
+            if ($action === 'transfer_reverse' && is_string($meta['reason'] ?? null) && trim($meta['reason']) !== '') {
+                $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+            }
+            return;
+        }
         if ($type === 'finance') {
             self::references($details, $meta, [
                 'receipt_id'=>'receipt', 'approval_id'=>'approval',
@@ -335,8 +357,10 @@ final class ActivityPresentation
                 'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
                 'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
             ]);
-            self::amount($details, $meta['amount_base'] ?? $meta['amount'] ?? null, $meta['booked_currency'] ?? null);
-            if (in_array($action, ['receipt_apply','receipt_move'], true) && is_array($meta['balances'] ?? null)) {
+            $amount = $meta['amount_base'] ?? $meta['amount']
+                ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
+            self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if (in_array($action, ['receipt_apply','receipt_move','receipt_release','void','refund'], true) && is_array($meta['balances'] ?? null)) {
                 foreach ($meta['balances'] as $id=>$balance) {
                     if (!self::id($id) || !is_array($balance)) continue;
                     $changes = [];
@@ -348,10 +372,49 @@ final class ActivityPresentation
                     }
                 }
             }
-            if (in_array($action, ['void','refund','write_off','receipt_apply','receipt_move'], true)) {
+            if (in_array($action, ['void','refund','write_off','receipt_apply','receipt_move','receipt_release','receipt_classify'], true)) {
                 self::amount($details, $meta['due_before'] ?? null, $meta['booked_currency'] ?? null, 'dueBefore');
                 self::amount($details, $meta['due_after'] ?? null, $meta['booked_currency'] ?? null, 'dueAfter');
-                if (is_string($meta['reason'] ?? null)) $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+                self::amount($details, $meta['available_before'] ?? null, $meta['booked_currency'] ?? null, 'availableBefore');
+                self::amount($details, $meta['available_after'] ?? null, $meta['booked_currency'] ?? null, 'availableAfter');
+                self::amount($details, $meta['refunded_after'] ?? null, $meta['booked_currency'] ?? null, 'refundedAfter');
+                $classifications = ['patient_advance', 'separate_income'];
+                $priorClassification = $action === 'receipt_classify' ? ($meta['previous_classification'] ?? null) : null;
+                $hasPriorClassification = is_string($priorClassification) && in_array($priorClassification, $classifications, true);
+                if ($hasPriorClassification) {
+                    self::enumLabel($details, 'previousClassification', 'classification_', $priorClassification, $classifications);
+                }
+                self::enumLabel($details, $hasPriorClassification ? 'newClassification' : 'classification', 'classification_',
+                    $meta['classification'] ?? null, $classifications);
+                self::enumLabel($details, 'paymentMethod', 'paymentMethod_', $meta['payment_method'] ?? null,
+                    ['cash', 'card', 'bank_transfer', 'check', 'insurance', 'other']);
+                self::enumLabel($details, 'liquidityAccount', 'account_', $meta['liquidity_account'] ?? null, $accounts);
+                $receiptDate = $meta['original_receipt_date'] ?? null;
+                if (self::validDate($receiptDate)) {
+                    $details[lang('ActivityLog.originalReceiptDate')] = $receiptDate;
+                } elseif (self::validDate($meta['original_transaction_date'] ?? null)) {
+                    $details[lang('ActivityLog.originalReceiptDate')] = $meta['original_transaction_date'];
+                }
+                self::date($details, $meta['business_date'] ?? $meta['payment_date'] ?? null, 'effectiveDate');
+                if (is_array($meta['released_links'] ?? null)) {
+                    $released = [];
+                    $unit = $meta['booked_currency'] ?? null;
+                    foreach ($meta['released_links'] as $link) {
+                        if (!is_array($link)) continue;
+                        $invId = self::id($link['invoice_id'] ?? null);
+                        if (!$invId) continue;
+                        $tmp = [];
+                        self::amount($tmp, $link['amount'] ?? null, $unit);
+                        $released[] = lang('ActivityLog.invoice') . ' #' . $invId
+                            . (isset($tmp[lang('ActivityLog.amount')]) ? ' · ' . $tmp[lang('ActivityLog.amount')] : '');
+                    }
+                    if ($released) {
+                        $details[lang('ActivityLog.releasedLinks')] = implode(', ', $released);
+                    }
+                }
+                if (is_string($meta['reason'] ?? null) && trim($meta['reason']) !== '') {
+                    $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+                }
             }
             $before = $meta['finance_before'] ?? [];
             $after = $meta['finance_after'] ?? [];
@@ -392,6 +455,26 @@ final class ActivityPresentation
         }
     }
 
+    private static function enumLabel(array &$details, string $labelKey, string $prefix, mixed $value, array $allowed): void
+    {
+        if (!is_string($value) || !in_array($value, $allowed, true)) return;
+        $key = 'ActivityLog.' . $prefix . $value;
+        $text = lang($key);
+        if ($text !== $key) $details[lang('ActivityLog.' . $labelKey)] = $text;
+    }
+
+    private static function validDate(mixed $value): bool
+    {
+        return is_string($value) && preg_match('/^\d{4}-\d\d-\d\d$/D', $value) === 1;
+    }
+
+    private static function date(array &$details, mixed $value, string $labelKey): void
+    {
+        if (self::validDate($value)) {
+            $details[lang('ActivityLog.' . $labelKey)] = $value;
+        }
+    }
+
     /** Keep integration columns stable. Studio explicitly requests the localized version. */
     public static function csv($handle, array $cells): void
     {
@@ -407,12 +490,19 @@ final class ActivityPresentation
         if (!$event) {
             fwrite($handle, "\xEF\xBB\xBF");
             self::csv($handle, array_map(static fn ($key) => lang('ActivityLog.' . $key),
-                ['activityId','time','zone','user','activity','entity','result','ipAddress','channel']));
+                ['activityId','time','zone','user','activity','entity','result','ipAddress','channel','details']));
             return;
+        }
+        $details = [];
+        foreach ($event['details'] ?? [] as $label => $value) {
+            if (is_string($label) && is_scalar($value) && (string) $value !== '') {
+                $details[] = $label . ': ' . $value;
+            }
         }
         self::csv($handle, [$event['id'], $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
             $event['user_name'], $event['title'], $event['record'], $event['result'],
-            $event['ip_address'] ?: lang('ActivityLog.notAvailable'), $event['channel']]);
+            $event['ip_address'] ?: lang('ActivityLog.notAvailable'), $event['channel'],
+            implode(' | ', $details)]);
     }
 
     public static function relativeTime(?string $value): string

@@ -29,8 +29,14 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
 </div>
 <?php if (!empty($receipt_day)): ?>
+    <?php
+    $receiptCheckoutConfig = config('FinanceCheckout');
+    $canCorrectReceipts = $canReceive && !session('is_impersonating') && !session('global_mode')
+        && property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
+        && $receiptCheckoutConfig->receiptLinksEnabled === true;
+    ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
-        'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd]]) ?>
+        'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts]) ?>
 <?php endif ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>

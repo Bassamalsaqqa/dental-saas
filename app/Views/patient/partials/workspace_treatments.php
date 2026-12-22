@@ -27,8 +27,8 @@ $canOpenTreatment = $v4Can('treatments', 'view');
                                                 'pending' => lang('UI.patientTreatmentStatusPending'),
                                                 'in_progress' => lang('UI.patientTreatmentStatusInProgress'),
                                                 'needs_attention' => lang('UI.patientTreatmentStatusNeedsAttention'),
-                                                'on_hold' => lang('UI.patientStatusPending'),
-                                                'cancelled' => lang('UI.patientStatusInactive'),
+                                                'on_hold' => lang('Treatment.status_values')['on_hold'] ?? lang('UI.patientStatusPending'),
+                                                'cancelled' => lang('Treatment.status_values')['cancelled'] ?? lang('UI.patientStatusInactive'),
                                                 default => $treatmentStatus !== '' ? ucfirst(str_replace('_', ' ', $treatmentStatus)) : lang('UI.patientNa'),
                                             };
                                             $statusClass = match ($treatmentStatus) {

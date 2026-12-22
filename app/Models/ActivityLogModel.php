@@ -240,7 +240,8 @@ class ActivityLogModel extends TenantAwareModel
     {
         if ($clinicId < 1) return [];
         $tables = ['patient'=>'patients', 'appointment'=>'appointments', 'treatment'=>'treatments',
-            'examination'=>'examinations', 'prescription'=>'prescriptions', 'finance'=>'finances', 'inventory'=>'inventory'];
+            'examination'=>'examinations', 'prescription'=>'prescriptions', 'finance'=>'finances',
+            'finance_transfer'=>'finance_liquidity_transfers', 'inventory'=>'inventory'];
         $ids = $available = [];
         foreach ($rows as $row) {
             $type = $row['entity_type'];
@@ -250,7 +251,7 @@ class ActivityLogModel extends TenantAwareModel
         foreach ($ids as $type=>$values) {
             $query = $this->db->table($tables[$type] . ' r')->select('r.id')
                 ->where('r.clinic_id', $clinicId)->whereIn('r.id', array_values($values));
-            if (!in_array($type, ['finance','inventory'], true)) {
+            if (!in_array($type, ['finance','finance_transfer','inventory'], true)) {
                 $query->where('r.deleted_at', null);
                 if ($type !== 'patient') {
                     $query->join('patients p', 'p.id = r.patient_id AND p.clinic_id = r.clinic_id')

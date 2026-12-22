@@ -263,11 +263,18 @@ test('mapping loads reviewed terms and never carries them to another supplier', 
 
 test('correction previews item and lot balances and clears invalid quantities', () => {
     const form = element(), after = element(), lot = element(), replace = element();
+    const guides = ['wrongLot', 'expiry', 'cost', 'unit'].map(code => {
+        const node = element();
+        node.dataset = {replaceGuide: code};
+        node.hidden = true;
+        return node;
+    });
     const adjustment = {valueAsNumber:2, validity:{valid:true}};
     Object.assign(form, {
-        dataset:{correction:'-1', before:'9', balance:'4'},
+        dataset:{correction:'-1', before:'9', balance:'4', replaceReasons:'wrongLot,expiry,cost,unit'},
         elements:{adjustment, correction_reason:{value:'wrongLot'}},
         querySelector:key=>({'[data-after]':after, '[data-lot-after]':lot, '[data-replace]':replace})[key],
+        querySelectorAll:key=>key === '[data-replace-guide]' ? guides : [],
     });
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-item-detail.js'), 'utf8'), {
         location:{hash:''},
@@ -277,6 +284,17 @@ test('correction previews item and lot balances and clears invalid quantities', 
         },
     });
     assert.deepEqual([after.value, lot.value, replace.hidden], ['7', '2', false]);
+    for (const [selected, expectedHidden] of [
+        ['wrongLot', [false, true, true, true]],
+        ['expiry', [true, false, true, true]],
+        ['cost', [true, true, false, true]],
+        ['unit', [true, true, true, false]],
+    ]) {
+        form.elements.correction_reason.value = selected;
+        form.listeners.input();
+        assert.equal(replace.hidden, false);
+        assert.deepEqual(guides.map(g => g.hidden), expectedHidden);
+    }
     adjustment.validity.valid = false;
     form.listeners.input();
     assert.deepEqual([after.value, lot.value], ['—', '—']);
@@ -285,4 +303,61 @@ test('correction previews item and lot balances and clears invalid quantities', 
     form.elements.correction_reason.value = 'unused';
     form.listeners.input();
     assert.deepEqual([after.value, lot.value, replace.hidden], ['11', '6', true]);
+    assert.deepEqual(guides.map(g => g.hidden), [true, true, true, true]);
+});
+
+test('correction redirect forwards only allowlisted reentry next step', async () => {
+    for (const [responseReason, reentryRequired, expected] of [
+        ['wrongLot', true, 'https://clinic.invalid/inventory/7?corrected=42&next=wrongLot#stock-corrected'],
+        ['expiry', true, 'https://clinic.invalid/inventory/7?corrected=42&next=expiry#stock-corrected'],
+        ['cost', true, 'https://clinic.invalid/inventory/7?corrected=42&next=cost#stock-corrected'],
+        ['unit', true, 'https://clinic.invalid/inventory/7?corrected=42&next=unit#stock-corrected'],
+        ['return', false, 'https://clinic.invalid/inventory/7?corrected=42#stock-corrected'],
+        ['injected', true, 'https://clinic.invalid/inventory/7?corrected=42#stock-corrected'],
+    ]) {
+        const form = element(), submit = element(), error = element(), review = element();
+        const revision = '7'.repeat(64);
+        const visits = [];
+        error.focus = () => {};
+        review.hidden = true;
+        Object.assign(form, {
+            action:'/inventory/7/adjust',
+            dataset:{stockAction:'adjust', correction:'-1', replaceReasons:'wrongLot,expiry,cost,unit'},
+            reportValidity:()=>true,
+            elements:{record_revision:{value:revision}, correction_reason:{value:responseReason}},
+            querySelector:key=>key === '[type=submit]' ? submit : error,
+            querySelectorAll:key=>key === '[data-stock-review]' ? [review] : [],
+        });
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-item-detail.js'), 'utf8'), {
+            AbortController, setTimeout, clearTimeout, URL,
+            window:{StudioHeaders:{'X-Studio-Context':'clinic'}},
+            document:{
+                getElementById:()=>({textContent:JSON.stringify({stockUnconfirmed:'Check', inventoryUrl:'/inventory'})}),
+                querySelector:()=>null, querySelectorAll:key=>key==='[data-stock-action]' ? [form] : [],
+            },
+            location:{href:'https://clinic.invalid/inventory/7?movement=39#stock-correction', hash:'', assign:url=>visits.push(url), reload:()=>visits.push('reload')},
+            FormData:class extends Map { constructor(){super([['record_revision', revision], ['adjustment','1'], ['source_movement_id','39'], ['correction_reason', responseReason], ['reason','']]);} },
+            fetch:async ()=>({ok:true, status:200, json:async()=>({success:true, movement_id:42, correction_reason:responseReason, reentry_required:reentryRequired})}),
+        });
+        await form.listeners.submit({preventDefault(){}});
+        assert.deepEqual(visits, [expected]);
+    }
+});
+
+test('stock-corrected hash focuses confirmation without auto-opening receive dialog', () => {
+    const events = [];
+    const nodes = {
+        'stock-config': {textContent: '{}'},
+        'stock-corrected': {dataset: {}, focus() { events.push('focus:stock-corrected'); }, click() { events.push('click:stock-corrected'); }},
+        receive: {dataset: {dialog: 'stock-receive'}, focus() { events.push('focus:receive'); }, click() { events.push('click:receive'); }},
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/assets/js/studio-item-detail.js'), 'utf8'), {
+        location: {hash: '#stock-corrected'},
+        document: {
+            getElementById: id => nodes[id] || null,
+            querySelector: () => null,
+            querySelectorAll: () => [],
+        },
+    });
+    assert.deepEqual(events, ['focus:stock-corrected']);
 });

@@ -107,9 +107,12 @@ final class InvoiceCorrectionReadService
             $linkFilter = isset($selection) ? ' AND invoice_id IN (' . $selection . ')' : '';
             $through = $asOf === null ? '1=1' : 'business_date <= '.$this->db->escape($asOf);
             // Count all links to distinguish a later settlement from an undated legacy cache.
-            $linkJoin = "LEFT JOIN (SELECT invoice_id, SUM(IF({$through},amount_base,0)) amount
+            $linkJoin = "LEFT JOIN (SELECT invoice_id, SUM(IF({$through},amount_base,0)) amount,
+                    MIN(IF({$through},BINARY currency,NULL)) first_unit, MAX(IF({$through},BINARY currency,NULL)) last_unit
                 FROM {$links} WHERE clinic_id={$clinic} AND invoice_id IS NOT NULL{$linkFilter}
                 GROUP BY invoice_id) links ON links.invoice_id=f.id";
+            $currencyGap = "({$currencyGap} OR (links.first_unit IS NOT NULL AND
+                (NOT (links.first_unit <=> BINARY f.currency) OR NOT (links.last_unit <=> BINARY f.currency))))";
             $linkAmount = 'COALESCE(links.amount,0)';
             $linkHistory = '(links.invoice_id IS NOT NULL)';
         }

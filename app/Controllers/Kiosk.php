@@ -381,10 +381,14 @@ class Kiosk extends BaseController
         }
 
         if (!($patient = $this->selectedPatient((int) $clinic['id']))) {
+            $replay = $this->confirmedReplayResponse($clinic, $settings);
+            if ($replay !== null) {
+                return $replay;
+            }
             return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
         }
 
-        $appointmentId = (int) $this->request->getPost('appointment_id');
+        $appointmentId = $this->positivePostInt('appointment_id');
         if (!$appointmentId) {
             return redirect()->back()->with('error', $this->tr('msgInvalidAppointment'));
         }
@@ -429,9 +433,24 @@ class Kiosk extends BaseController
             return redirect()->back()->with('error', $this->tr('msgUnableConfirmAppointment'));
         }
 
+        $now = time();
+        $activityKey = (string) session()->get('kiosk_activity_key');
+        $patientUntil = (int) session()->get('kiosk_patient_until');
+        $expires = min($patientUntil, $this->deadline());
+        $digest = $this->confirmReplayDigest((int) $clinic['id'], $activityKey, (int) $patient['id'], $appointmentId);
+
         $this->clearKioskSession();
+        // Keep only an opaque digest (no PII or raw IDs) until check-in consumes completion,
+        // reset/lookup clears it, or the original deadline expires. Never extend past patient expiry.
+        if ($patientUntil > $now && $expires > $now) {
+            session()->set('kiosk_confirm_replay', [
+                'clinic_id' => (int) $clinic['id'],
+                'digest' => $digest,
+                'expires' => $expires,
+            ]);
+        }
         $completion = [
-            'expires' => $this->deadline(),
+            'expires' => $expires,
             'clinic_id' => (int) $clinic['id'],
             'message' => $this->tr('msgAppointmentConfirmed'),
         ];
@@ -704,6 +723,7 @@ class Kiosk extends BaseController
             'kiosk_start',
             'kiosk_pending',
             'kiosk_completion',
+            'kiosk_confirm_replay',
             'kiosk_patient_until',
             'kiosk_last_phone',
             'kiosk_last_clinic',
@@ -720,9 +740,79 @@ class Kiosk extends BaseController
             && $this->hasPatientSession($clinicId);
     }
 
+    private function positivePostInt(string $name): int
+    {
+        $value = $this->request->getPost($name);
+        if (is_int($value)) {
+            return $value > 0 ? $value : 0;
+        }
+        if (!is_string($value) || !preg_match('/^[1-9][0-9]*$/D', $value)) {
+            return 0;
+        }
+        $id = filter_var($value, FILTER_VALIDATE_INT);
+        return is_int($id) && $id > 0 ? $id : 0;
+    }
+
+    private function confirmReplayDigest(int $clinicId, string $activityKey, int $patientId, int $appointmentId): string
+    {
+        return hash('sha256', "kiosk-confirm\0{$clinicId}\0{$activityKey}\0{$patientId}\0{$appointmentId}");
+    }
+
+    private function confirmedReplayResponse(array $clinic, array $settings)
+    {
+        $clinicId = (int) $clinic['id'];
+        $replay = session()->get('kiosk_confirm_replay');
+        if (!is_array($replay)) {
+            return null;
+        }
+
+        $expires = (int) ($replay['expires'] ?? 0);
+        $digest = $replay['digest'] ?? null;
+        if (($replay['clinic_id'] ?? null) !== $clinicId || $expires <= time() || !is_string($digest)) {
+            session()->remove('kiosk_confirm_replay');
+            return null;
+        }
+
+        $activityKey = $this->request->getPost('activity_key');
+        $patientId = $this->positivePostInt('patient_id');
+        $appointmentId = $this->positivePostInt('appointment_id');
+        if (!is_string($activityKey) || $activityKey === '' || !$patientId || !$appointmentId) {
+            return null;
+        }
+        if (!hash_equals($digest, $this->confirmReplayDigest($clinicId, $activityKey, $patientId, $appointmentId))) {
+            return null;
+        }
+
+        $today = $this->clinicToday($settings);
+        $confirmed = $this->appointmentModel->scheduleBuilder()
+            ->select('appointments.id')
+            ->join('patients', 'patients.id = appointments.patient_id')
+            ->where('appointments.clinic_id', $clinicId)
+            ->where('appointments.id', $appointmentId)
+            ->where('appointments.patient_id', $patientId)
+            ->where('appointments.appointment_date', $today)
+            ->where('appointments.status', 'confirmed')
+            ->where('patients.clinic_id', $clinicId)
+            ->where('patients.status', 'active')
+            ->where('patients.deleted_at', null)
+            ->get()->getRowArray();
+
+        if (!$confirmed) {
+            session()->remove('kiosk_confirm_replay');
+            return null;
+        }
+
+        return redirect()->to(base_url('kiosk/' . $clinic['uuid'] . '/check-in'))
+            ->with('kiosk_completion', [
+                'expires' => $expires,
+                'clinic_id' => $clinicId,
+                'message' => $this->tr('msgAppointmentConfirmed'),
+            ]);
+    }
+
     private function selectedPatient(int $clinicId): ?array
     {
-        $id = (int) $this->request->getPost('patient_id');
+        $id = $this->positivePostInt('patient_id');
         if (!$this->currentLookup($clinicId) || !$id || $id !== session()->get('kiosk_selected')) {
             return null;
         }

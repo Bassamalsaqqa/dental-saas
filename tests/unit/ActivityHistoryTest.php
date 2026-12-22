@@ -24,7 +24,8 @@ final class ActivityHistoryTest extends CIUnitTestCase
             'treatment'=>'create update accept delete complete cancel',
             'prescription'=>'create update delete expire',
             'inventory'=>'create update delete receive_stock low_stock stock_add stock_subtract usage',
-            'finance'=>'create update delete payment refund void write_off receipt_apply receipt_move invoice_correction_approved invoice_correction_issued invoice_replacement_linked invoice_credit_applied invoice_credit_application_returned',
+            'finance'=>'create update delete payment refund void write_off receipt_apply receipt_move receipt_release receipt_classify invoice_correction_approved invoice_correction_issued invoice_replacement_linked invoice_credit_applied invoice_credit_application_returned',
+            'finance_transfer'=>'transfer_create transfer_reverse',
             'auth'=>'password_reset_failed denied failed',
             'user'=>'login logout create update delete',
         ];
@@ -84,6 +85,160 @@ final class ActivityHistoryTest extends CIUnitTestCase
             }
             $share = History::present(['action'=>'payment','metadata'=>'{"provider_payout_id":12}'] + $row, false, true);
             self::assertSame(lang('ActivityLog.providerPayment'), $share['title']);
+
+            // Receipt release & classify audits with dates, balances, references, reason, and privacy.
+            $releaseMeta = [
+                'source_finance_id'=>1042, 'link_id'=>77, 'booked_currency'=>'ILS', 'amount'=>'100.00', 'amount_base'=>'100.00',
+                'original_receipt_date'=>'2026-12-01', 'original_transaction_date'=>'2026-12-01', 'business_date'=>'2026-12-03',
+                'available_before'=>'0.00', 'available_after'=>'100.00', 'refunded_after'=>'0.00',
+                'classification'=>'patient_advance', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash',
+                'balances'=>[101=>['before'=>'50.00','after'=>'150.00']],
+                'released_links'=>[['invoice_id'=>101,'invoice_number'=>'PRIVATE-INV','amount'=>'100.00']],
+                'reason'=>'Unlinked to adjust', 'request_key'=>'PRIVATE-KEY', 'input_hash'=>'PRIVATE-HASH',
+            ];
+            $releaseHidden = History::present(['action'=>'receipt_release','metadata'=>json_encode($releaseMeta)] + $row, false, false);
+            self::assertSame([], $releaseHidden['details']);
+            self::assertStringNotContainsString('100.00', $releaseHidden['title']);
+            self::assertStringNotContainsString('Unlinked', json_encode($releaseHidden));
+
+            $release = History::present(['action'=>'receipt_release','metadata'=>json_encode($releaseMeta)] + $row, false, true);
+            self::assertStringContainsString('100.00 ILS', $release['title']);
+            self::assertSame('2026-12-01', $release['details'][lang('ActivityLog.originalReceiptDate')]);
+            self::assertSame('2026-12-03', $release['details'][lang('ActivityLog.effectiveDate')]);
+            self::assertSame('0.00 ILS', $release['details'][lang('ActivityLog.availableBefore')]);
+            self::assertSame('100.00 ILS', $release['details'][lang('ActivityLog.availableAfter')]);
+            self::assertSame('0.00 ILS', $release['details'][lang('ActivityLog.refundedAfter')]);
+            self::assertSame(lang('ActivityLog.classification_patient_advance'), $release['details'][lang('ActivityLog.classification')]);
+            self::assertSame(lang('ActivityLog.paymentMethod_cash'), $release['details'][lang('ActivityLog.paymentMethod')]);
+            self::assertSame(lang('ActivityLog.account_safe_cash'), $release['details'][lang('ActivityLog.liquidityAccount')]);
+            self::assertSame('50.00 ILS', $release['details'][lang('ActivityLog.invoice') . ' #101 · ' . lang('ActivityLog.before')]);
+            self::assertSame('150.00 ILS', $release['details'][lang('ActivityLog.invoice') . ' #101 · ' . lang('ActivityLog.after')]);
+            self::assertStringContainsString('#101', $release['details'][lang('ActivityLog.releasedLinks')]);
+            self::assertStringContainsString('100.00 ILS', $release['details'][lang('ActivityLog.releasedLinks')]);
+            self::assertSame('Unlinked to adjust', $release['details'][lang('ActivityLog.enteredReason')]);
+            self::assertStringNotContainsString('PRIVATE', json_encode($release));
+
+            $classify = History::present(['action'=>'receipt_classify','metadata'=>json_encode([
+                'source_finance_id'=>1042, 'patient_id'=>999, 'booked_currency'=>'ILS', 'total_amount'=>'200.00',
+                'classification'=>'separate_income', 'previous_classification'=>null, 'previous_classification_log_id'=>55,
+                'original_receipt_date'=>'2026-11-20', 'business_date'=>'2026-12-03', 'reason'=>'Verified retail sale',
+                'receipt_terms_hash'=>'PRIVATE-TERMS-HASH', 'request_key'=>'PRIVATE-KEY', 'input_hash'=>'PRIVATE-HASH',
+            ])] + $row, false, true);
+            self::assertStringContainsString('200.00 ILS', $classify['title']);
+            self::assertSame('200.00 ILS', $classify['details'][lang('ActivityLog.amount')]);
+            self::assertSame(lang('ActivityLog.classification_separate_income'), $classify['details'][lang('ActivityLog.classification')]);
+            self::assertArrayNotHasKey(lang('ActivityLog.previousClassification'), $classify['details']);
+            self::assertArrayNotHasKey(lang('ActivityLog.newClassification'), $classify['details']);
+            self::assertSame('2026-11-20', $classify['details'][lang('ActivityLog.originalReceiptDate')]);
+            self::assertSame('2026-12-03', $classify['details'][lang('ActivityLog.effectiveDate')]);
+            self::assertSame('Verified retail sale', $classify['details'][lang('ActivityLog.enteredReason')]);
+            self::assertStringNotContainsString('PRIVATE', json_encode($classify));
+            self::assertStringNotContainsString('999', json_encode($classify['details']));
+            self::assertStringNotContainsString('55', json_encode($classify['details']));
+
+            // Direct re-classification distinguishes prior and new classification in EN/AR.
+            $reclassify = History::present(['action'=>'receipt_classify','metadata'=>json_encode([
+                'source_finance_id'=>1042, 'booked_currency'=>'ILS', 'total_amount'=>'200.00',
+                'previous_classification'=>'separate_income', 'classification'=>'patient_advance',
+                'previous_classification_log_id'=>55, 'receipt_terms_hash'=>'PRIVATE-TERMS-HASH',
+                'original_receipt_date'=>'2026-11-20', 'business_date'=>'2026-12-03', 'reason'=>'Confirmed patient advance',
+            ])] + $row, false, true);
+            self::assertStringContainsString('200.00 ILS', $reclassify['title']);
+            self::assertSame('200.00 ILS', $reclassify['details'][lang('ActivityLog.amount')]);
+            self::assertSame(lang('ActivityLog.classification_separate_income'), $reclassify['details'][lang('ActivityLog.previousClassification')]);
+            self::assertSame(lang('ActivityLog.classification_patient_advance'), $reclassify['details'][lang('ActivityLog.newClassification')]);
+            self::assertArrayNotHasKey(lang('ActivityLog.classification'), $reclassify['details']);
+            self::assertStringNotContainsString('PRIVATE', json_encode($reclassify));
+            self::assertStringNotContainsString('55', json_encode($reclassify['details']));
+
+            // Inline classification from ReceiptAllocation::execute omits previous_classification.
+            $inlineClassify = History::present(['action'=>'receipt_classify','metadata'=>json_encode([
+                'source_finance_id'=>1042, 'patient_id'=>999, 'booked_currency'=>'ILS', 'total_amount'=>'150.00',
+                'classification'=>'patient_advance', 'receipt_terms_hash'=>'PRIVATE-TERMS-HASH',
+                'original_receipt_date'=>'2026-11-20', 'business_date'=>'2026-12-03', 'reason'=>'Apply older advance',
+            ])] + $row, false, true);
+            self::assertStringContainsString('150.00 ILS', $inlineClassify['title']);
+            self::assertSame('150.00 ILS', $inlineClassify['details'][lang('ActivityLog.amount')]);
+            self::assertSame(lang('ActivityLog.classification_patient_advance'), $inlineClassify['details'][lang('ActivityLog.classification')]);
+            self::assertStringNotContainsString('PRIVATE', json_encode($inlineClassify));
+
+            // Permission denied withholds classification amount, labels, and reason.
+            $classifyHidden = History::present(['action'=>'receipt_classify','metadata'=>json_encode([
+                'source_finance_id'=>1042, 'booked_currency'=>'ILS', 'total_amount'=>'200.00',
+                'previous_classification'=>'separate_income', 'classification'=>'patient_advance',
+                'reason'=>'Confirmed patient advance', 'receipt_terms_hash'=>'PRIVATE-TERMS-HASH',
+            ])] + $row, false, false);
+            self::assertSame([], $classifyHidden['details']);
+            self::assertStringNotContainsString('200.00', $classifyHidden['title']);
+            self::assertStringNotContainsString('Confirmed', json_encode($classifyHidden));
+
+            // No invented unit or amount, and total_amount is only used in receipt_classify context.
+            $classifyNoUnit = History::present(['action'=>'receipt_classify','metadata'=>json_encode([
+                'total_amount'=>'200.00', 'classification'=>'patient_advance',
+            ])] + $row, false, true);
+            self::assertArrayNotHasKey(lang('ActivityLog.amount'), $classifyNoUnit['details']);
+            self::assertStringNotContainsString('200.00', $classifyNoUnit['title']);
+            $nonClassifyTotal = History::present(['action'=>'payment','metadata'=>json_encode([
+                'total_amount'=>'200.00', 'booked_currency'=>'ILS',
+            ])] + $row, false, true);
+            self::assertArrayNotHasKey(lang('ActivityLog.amount'), $nonClassifyTotal['details']);
+            self::assertStringNotContainsString('200.00', $nonClassifyTotal['title']);
+
+            // Treasury transfer create & reverse with privacy when $canInspect is false.
+            $trfCreateMeta = [
+                'id'=>88, 'operation'=>'transfer_create', 'from_account'=>'safe_cash', 'to_account'=>'bank',
+                'amount'=>'300.00', 'transfer_date'=>'2026-12-20', 'transfer_type'=>'cash_deposit_to_bank',
+                'booked_currency'=>'ILS', 'notes'=>'PRIVATE-NOTE', 'request_key'=>'PRIVATE-KEY',
+                'client_request_key'=>'PRIVATE-CLIENT', 'input_hash'=>'PRIVATE-HASH',
+            ];
+            $trfRow = ['entity_type'=>'finance_transfer','entity_id'=>88,'action'=>'transfer_create','metadata'=>json_encode($trfCreateMeta)] + self::ROW;
+            $trfHidden = History::present($trfRow, false, false);
+            self::assertSame([], $trfHidden['details']);
+            self::assertStringNotContainsString('300.00', $trfHidden['title']);
+            self::assertStringNotContainsString('PRIVATE', json_encode($trfHidden));
+            $trfShown = History::present($trfRow, false, true);
+            self::assertStringContainsString('300.00 ILS', $trfShown['title']);
+            self::assertSame(lang('ActivityLog.transferType_cash_deposit_to_bank'), $trfShown['details'][lang('ActivityLog.transferType')]);
+            self::assertSame(lang('ActivityLog.account_safe_cash'), $trfShown['details'][lang('ActivityLog.fromAccount')]);
+            self::assertSame(lang('ActivityLog.account_bank'), $trfShown['details'][lang('ActivityLog.toAccount')]);
+            self::assertSame('2026-12-20', $trfShown['details'][lang('ActivityLog.effectiveDate')]);
+            self::assertStringNotContainsString('PRIVATE', json_encode($trfShown));
+
+            $trfRevMeta = [
+                'id'=>89, 'compensating_transfer_id'=>89, 'original_transfer_id'=>88,
+                'original_transfer_date'=>'2026-12-20', 'transfer_date'=>'2026-12-22',
+                'from_account'=>'bank', 'to_account'=>'safe_cash', 'amount'=>'300.00',
+                'transfer_type'=>'internal_transfer', 'booked_currency'=>'ILS',
+                'reason'=>'Entered wrong account', 'request_key'=>'PRIVATE-KEY', 'input_hash'=>'PRIVATE-HASH',
+            ];
+            $trfRevRow = ['entity_type'=>'finance_transfer','entity_id'=>89,'action'=>'transfer_reverse','metadata'=>json_encode($trfRevMeta)] + self::ROW;
+            self::assertSame([], History::present($trfRevRow, false, false)['details']);
+            $trfRev = History::present($trfRevRow, false, true);
+            self::assertSame('88', $trfRev['details'][lang('ActivityLog.originalTransfer')]);
+            self::assertSame('89', $trfRev['details'][lang('ActivityLog.compensatingTransfer')]);
+            self::assertSame('2026-12-20', $trfRev['details'][lang('ActivityLog.originalDate')]);
+            self::assertSame('2026-12-22', $trfRev['details'][lang('ActivityLog.effectiveDate')]);
+            self::assertSame('Entered wrong account', $trfRev['details'][lang('ActivityLog.enteredReason')]);
+            self::assertSame(lang('ActivityLog.account_bank'), $trfRev['details'][lang('ActivityLog.fromAccount')]);
+            self::assertSame(lang('ActivityLog.account_safe_cash'), $trfRev['details'][lang('ActivityLog.toAccount')]);
+            self::assertStringNotContainsString('PRIVATE', json_encode($trfRev));
+
+            // Readable CSV carries localized details column safely and omits details when denied.
+            $stream = fopen('php://memory', 'w+');
+            History::readableCsv($stream);
+            History::readableCsv($stream, $trfRev);
+            History::readableCsv($stream, History::present($trfRevRow, false, false));
+            rewind($stream);
+            $header = fgetcsv($stream, null, ',', '"', '');
+            $withDetails = fgetcsv($stream, null, ',', '"', '');
+            $withoutDetails = fgetcsv($stream, null, ',', '"', '');
+            fclose($stream);
+            self::assertSame(lang('ActivityLog.details'), $header[9]);
+            self::assertStringContainsString('Entered wrong account', $withDetails[9]);
+            self::assertStringContainsString('300.00 ILS', $withDetails[9]);
+            self::assertSame('', $withoutDetails[9]);
+            self::assertStringNotContainsString('300.00', implode(',', $withoutDetails));
+            self::assertStringNotContainsString('Entered wrong account', implode(',', $withoutDetails));
         });
     }
 

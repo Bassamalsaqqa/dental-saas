@@ -35,6 +35,9 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
             $this->deleteRows('finances', $this->financeIds);
             $this->deleteRows('treatments', $this->treatmentIds);
             $this->deleteRows('patients', $this->patientIds);
+            if ($this->clinicIds !== []) {
+                $this->db->table('settings')->whereIn('clinic_id', array_values(array_unique($this->clinicIds)))->delete();
+            }
             $this->deleteRows('clinics', $this->clinicIds);
         }
 
@@ -205,6 +208,8 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
     public function testBilledChargeLinesRemainTraceableFromInvoiceAndTreatmentMoneyTrail(): void
     {
         [$clinicId, $patientId, $treatmentId] = $this->createTreatmentFixture();
+        // Provide authoritative booked-currency provenance dated prior to created invoice/payment rows.
+        $this->seedClinicCurrency($clinicId, 'ILS');
         $service = new ClinicalChargeLineService();
         $line = $this->captureTreatmentCharge($service, $clinicId, $treatmentId, 240.00);
         $financeId = $this->createInvoice($clinicId, $patientId, 240.00, 'INV-BRIDGE-TRACE');
@@ -226,8 +231,12 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $this->assertTrue($trail['has_records']);
         $this->assertSame(240.0, $trail['summary']['captured_charges']);
         $this->assertSame(240.0, $trail['summary']['charged']);
+        $this->assertSame('240.00 ILS', $trail['summary']['charged_display']);
         $this->assertSame(100.0, $trail['summary']['paid']);
+        $this->assertSame('100.00 ILS', $trail['summary']['paid_display']);
         $this->assertSame(140.0, $trail['summary']['balance_due']);
+        $this->assertSame('140.00 ILS', $trail['summary']['balance_due_display']);
+        $this->assertFalse($trail['summary']['currency_mismatch']);
         $this->assertSame(80.0, $trail['summary']['provider_share']);
         $this->assertSame(30.0, $trail['summary']['provider_paid']);
         $this->assertSame(50.0, $trail['summary']['provider_remaining']);
@@ -256,6 +265,43 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $this->assertCount(1, $patientTrail['finance_rows']);
         $this->assertCount(1, $patientTrail['payment_rows']);
         $this->assertCount(1, $patientTrail['provider_payouts']);
+    }
+
+    public function testMoneyTrailSuppressesTotalsWhenBookedCurrencyIsUnproven(): void
+    {
+        [$clinicId, $patientId, $treatmentId] = $this->createTreatmentFixture();
+        $service = new ClinicalChargeLineService();
+        $line = $this->captureTreatmentCharge($service, $clinicId, $treatmentId, 240.00);
+        // Deliberately omit settings.currency and activity_logs.booked_currency provenance.
+        $financeId = $this->createInvoice($clinicId, $patientId, 240.00, 'INV-BRIDGE-UNPROVEN');
+        $this->createPayment($clinicId, $financeId, 100.00);
+
+        $this->assertTrue($this->db->transBegin());
+        $this->assertTrue($service->markInvoiced($clinicId, [(int) $line['id']], $financeId));
+        $this->assertTrue($this->db->transCommit());
+
+        $trail = (new MoneyTrailService($this->db))->forTreatment($clinicId, $treatmentId);
+        $this->assertNull($trail['summary']['charged']);
+        $this->assertNull($trail['summary']['paid']);
+        $this->assertNull($trail['summary']['balance_due']);
+        $this->assertNull($trail['summary']['net_charged']);
+        $this->assertTrue($trail['summary']['currency_mismatch']);
+        $this->assertStringContainsString(lang('Finance.providerCurrencyUnknown'), $trail['summary']['charged_display']);
+        $this->assertStringContainsString(lang('Finance.providerCurrencyUnknown'), $trail['summary']['paid_display']);
+        $this->assertStringNotContainsString('ILS', $trail['summary']['charged_display']);
+        $this->assertStringNotContainsString('ILS', $trail['summary']['paid_display']);
+    }
+
+    private function seedClinicCurrency(int $clinicId, string $currency): void
+    {
+        $this->db->table('settings')->insert([
+            'clinic_id' => $clinicId,
+            'setting_key' => 'currency',
+            'setting_value' => $currency,
+            'setting_type' => 'string',
+            'created_at' => '2020-01-01 00:00:00',
+            'updated_at' => '2020-01-01 00:00:00',
+        ]);
     }
 
     private function createTreatmentFixture(?int $clinicId = null): array

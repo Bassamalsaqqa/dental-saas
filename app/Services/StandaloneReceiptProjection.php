@@ -46,8 +46,8 @@ final class StandaloneReceiptProjection
     public static function position(array $row, array $links): ?array
     {
         if (!$links) return null;
-        $unknown = ['currency'=>null, 'original_base'=>null, 'void_base'=>null,
-            'net_base'=>null, 'allocated_base'=>null, 'available_base'=>null];
+        $unknown = ['currency'=>null, 'original_base'=>null, 'void_base'=>null, 'refund_base'=>null,
+            'net_base'=>null, 'allocated_base'=>null, 'available_base'=>null, 'refundable_base'=>null];
         try {
             $total = Money::nonNegative($row['total_amount'] ?? null);
             $unit = $row['currency'] ?? null;
@@ -57,19 +57,23 @@ final class StandaloneReceiptProjection
             }
             foreach ($links as $link) {
                 if ($link['currency'] !== $unit || (int) $link['receipt_id'] !== (int) $row['id']
-                    || !in_array($link['operation'], ['apply', 'move', 'void'], true)) {
+                    || !in_array($link['operation'], ['apply', 'move', 'release', 'refund', 'void'], true)) {
                     return $unknown;
                 }
             }
             $state = ReceiptAllocation::funds($total, $links);
             $void = $state['void'] ? $total : 0;
+            $refund = $state['refunded'];
+            $net = $state['net'];
             return [
                 'currency' => $unit,
                 'original_base' => Money::decimal($total),
                 'void_base' => Money::decimal($void),
-                'net_base' => Money::decimal($total - $void),
-                'allocated_base' => Money::decimal($total - $void - $state['free']),
+                'refund_base' => Money::decimal($refund),
+                'net_base' => Money::decimal($net),
+                'allocated_base' => Money::decimal($net - $state['free']),
                 'available_base' => Money::decimal($state['free']),
+                'refundable_base' => Money::decimal($state['refundable']),
             ];
         } catch (\DomainException) {
             return $unknown;

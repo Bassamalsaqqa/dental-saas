@@ -782,7 +782,10 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         $doc->loadHTML($review->getBody(), LIBXML_NONET | LIBXML_NOERROR);
         $xpath = new \DOMXPath($doc);
         self::assertSame('2', $xpath->evaluate("string(//*[@id='correction-qty']/@max)"));
-        self::assertStringContainsString($input['reason'], $xpath->evaluate("string(//*[@id='stock-correction']//ul)"));
+        $historyText = $xpath->evaluate("string(//*[@id='stock-correction']//ul[@data-correction-history])");
+        self::assertStringContainsString('#' . $correction['id'], $historyText);
+        self::assertStringContainsString((string) $correction['quantity_change'], $historyText);
+        self::assertStringContainsString($input['reason'], $historyText);
     }
 
     public function testDepletedUsageCorrectionRestoresOnlyProvenLotAndPreservesCogs(): void

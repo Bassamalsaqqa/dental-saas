@@ -369,7 +369,13 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <a class="button secondary" href="<?= esc($receiptDraft['back'],'attr') ?>"><?= esc(lang('ReceiptHandoff.back')) ?></a>
 <?php endif ?>
 <?php if (!empty($receipt_panel)): ?>
-    <?= view('finance/partials/receipt_link', ['panel'=>$receipt_panel, 'record'=>$finance]) ?>
+    <?= view('finance/partials/receipt_link', [
+        'panel' => $receipt_panel,
+        'record' => $finance,
+        'can_edit' => $v4Can('finance', 'edit'),
+        'clinic_today' => $clinic_today ?? null,
+        'liquidity_account_options' => $liquidity_account_options ?? [],
+    ]) ?>
 <?php endif ?>
 <?php if (!empty($settlementNotice)): ?>
     <?php

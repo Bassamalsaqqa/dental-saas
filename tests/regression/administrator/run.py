@@ -172,8 +172,8 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--receipt-links|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--receipt-links|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -356,7 +356,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/PhaseBConcurrencyTest.php']
-    elif sys.argv[1:] in (['--workflows'], ['--stock']):
+    elif sys.argv[1:] in (['--workflows'], ['--stock'], ['--clinical-money']):
         suites = ('ClinicalHandoffWorkflowHttp', 'PrescriptionWorkflow', 'PrescriptionIsolation', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
                   'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging',
@@ -364,6 +364,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                   'ClinicalAppointmentContextService', 'DoctorIdentityWorkflow', 'ScheduleImpactWorkflow')
         if sys.argv[1:] == ['--stock']:
             suites = ('InventoryMovementLedger',)
+        elif sys.argv[1:] == ['--clinical-money']:
+            suites = ('ClinicalFinanceBridge', 'AppointmentCheckoutService')
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
         command[1] = 'scripts/safe_test_runner.php'
@@ -477,8 +479,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testVisitToSignedNoteAndCorrection|testRemovalAliasesProtectRetainedHistory|'
             'testPatientDirectoryRemovalUsesOnlyTheReviewedRowAndDeletePermission|'
             'testPatientRemovalNeedsCurrentDetailsAndPreservesLinkedDenial|'
-            'testExaminationRemovalUsesIndependentCurrentDetailsAcrossAliases')
+            'testExaminationRemovalUsesIndependentCurrentDetailsAcrossAliases|ActivityLogAvailabilitySqlTest::test')
         command[-1] = 'tests/unit/PatientWorkflowRoutingHttpTest.php'
+        command.append('tests/unit/ActivityLogAvailabilitySqlTest.php')
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--registration']:
         # The audit fault case installs a trigger. Select only the DML scenarios.
@@ -546,6 +549,13 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testStatementHeadingAndEligibilityShareAccountSnapshot',
                 'testSalaryStatementSelectionSurvivesModalRefreshButCannotPayRenamedBill',
                 'testTreasuryAndOwnerTotalsAtDatedCutoffs',
+                'testTransferStoreRetryMismatchAndUnchangedExternalCash',
+                'testTransferReversalRestoresBothLegsReplaysAndBlocksSecondActor',
+                'testTransferReversalDeniesStaleUnauthorizedInactiveAndFutureDate',
+                'testTransferTimezoneAndBookedUnitProvenance',
+                'testTransferRollbackAndMigrationConstraints',
+                'testTransferViewerEditorWithoutReportsSeesReversalButNotDrawer',
+                'testTransferReversePreviewSameKeyCannotOverwriteChangedRevision',
                 'testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied',
                 'testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan',
                 'testPreferenceChangeDoesNotRelabelRecordedBookingCurrency',

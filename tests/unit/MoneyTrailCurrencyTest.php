@@ -1,0 +1,417 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Services\MoneyTrailService;
+use CodeIgniter\Database\BaseConnection;
+use CodeIgniter\Test\CIUnitTestCase;
+
+/** Pure tests: exercises real MoneyTrailService::buildTrail() and studio_money_trail.php without a database. */
+final class MoneyTrailCurrencyTest extends CIUnitTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        helper(['navigation', 'settings']);
+        $settings = $this->createMock(\App\Services\SettingsService::class);
+        $settings->method('formatDate')->willReturnCallback(static fn($date) => (string) $date);
+        $settings->method('getCurrencySymbol')->willReturn('₪');
+        $settings->method('get')->willReturnCallback(static fn(string $key, $default = null) => $key === 'currency' ? 'ILS' : $default);
+        \Config\Services::injectMock('settings', $settings);
+    }
+
+    protected function tearDown(): void
+    {
+        \Config\Services::resetSingle('settings');
+        parent::tearDown();
+    }
+
+    private function buildTrail(
+        array $chargeLines = [],
+        array $financeRows = [],
+        array $paymentRows = [],
+        array $payoutRows = [],
+        array $inventoryRows = [],
+        string $context = 'patient'
+    ): array {
+        $service = new MoneyTrailService($this->createMock(BaseConnection::class));
+        $method = new \ReflectionMethod(MoneyTrailService::class, 'buildTrail');
+        return $method->invoke($service, $chargeLines, $financeRows, $paymentRows, $payoutRows, $inventoryRows, $context);
+    }
+
+    private function bilingual(callable $fn): void
+    {
+        $language = service('language');
+        $previous = $language->getLocale();
+        try {
+            foreach (['en', 'ar'] as $locale) {
+                $language->setLocale($locale);
+                $fn($locale);
+            }
+        } finally {
+            $language->setLocale($previous);
+        }
+    }
+
+    private function renderTrail(array $trail, bool $isRtl): string
+    {
+        return view('components/studio_money_trail', [
+            'money_trail' => $trail,
+            'is_rtl' => $isRtl,
+            'return_to' => 'treatment/1',
+            'patient_id' => 0,
+        ]);
+    }
+
+    public function testSingleKnownCurrencyPreservesScalarsAndNativeDisplay(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $trail = $this->buildTrail(
+                [['id' => 1, 'status' => 'invoiced', 'currency' => 'ILS', 'net_production_amount' => '240.00']],
+                [['id' => 10, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-10',
+                    'currency' => 'EUR', 'booked_currency' => 'ILS', 'total_amount' => '240.00',
+                    'amount_paid' => '100.00', 'balance_due' => '140.00', 'payment_status' => 'partial']],
+                [['id' => 20, 'finance_id' => 10, 'type' => 'payment', 'amount' => '100.00',
+                    'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-22']],
+                [['id' => 30, 'finance_id' => 10, 'currency' => 'ILS', 'status' => 'partial',
+                    'provider_share_amount' => '80.00', 'provider_paid_amount' => '30.00', 'provider_balance_due' => '50.00']]
+            );
+
+            $s = $trail['summary'];
+            self::assertSame(240.0, $s['charged']);
+            self::assertSame('240.00 ILS', $s['charged_display']);
+            self::assertSame(100.0, $s['paid']);
+            self::assertSame('100.00 ILS', $s['paid_display']);
+            self::assertSame(140.0, $s['balance_due']);
+            self::assertSame('140.00 ILS', $s['balance_due_display']);
+            self::assertSame(240.0, $s['net_charged']);
+            self::assertSame('240.00 ILS', $s['net_charged_display']);
+            self::assertFalse($s['currency_mismatch']);
+            self::assertSame([], $s['mismatched_finance_ids']);
+
+            $html = $this->renderTrail($trail, $locale === 'ar');
+            self::assertStringContainsString('240.00 ILS', $html);
+            self::assertStringContainsString('100.00 ILS', $html);
+            self::assertStringContainsString('140.00 ILS', $html);
+            // Tender currency EUR must never replace authoritative booked_currency ILS.
+            self::assertStringNotContainsString('EUR', $html);
+            self::assertStringContainsString(lang('UI.moneyTrailPaid'), $html);
+            self::assertStringContainsString('<bdi dir="ltr">100.00 ILS</bdi>', $html);
+        });
+    }
+
+    public function testMixedUsdAndIlsNeverCollapseIntoOneTotal(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $trail = $this->buildTrail(
+                [],
+                [
+                    ['id' => 1, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-USD',
+                        'currency' => 'USD', 'booked_currency' => 'USD', 'total_amount' => '100.00',
+                        'amount_paid' => '100.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+                    ['id' => 2, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-ILS',
+                        'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '200.00',
+                        'amount_paid' => '50.00', 'balance_due' => '150.00', 'payment_status' => 'partial'],
+                ],
+                [
+                    ['id' => 11, 'finance_id' => 1, 'type' => 'payment', 'amount' => '100.00',
+                        'booked_unit' => 'USD', 'payment_method' => 'cash', 'payment_date' => '2025-05-01'],
+                    ['id' => 12, 'finance_id' => 2, 'type' => 'payment', 'amount' => '50.00',
+                        'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-22'],
+                ],
+                [
+                    ['id' => 21, 'finance_id' => 1, 'currency' => 'USD', 'status' => 'void',
+                        'provider_share_amount' => '40.00', 'provider_paid_amount' => '0.00', 'provider_balance_due' => '40.00'],
+                ]
+            );
+
+            $s = $trail['summary'];
+            self::assertNull($s['charged']);
+            self::assertNull($s['paid']);
+            self::assertNull($s['balance_due']);
+            self::assertNull($s['net_charged']);
+            self::assertSame('100.00 USD · 200.00 ILS', $s['charged_display']);
+            self::assertSame('100.00 USD · 50.00 ILS', $s['paid_display']);
+            self::assertSame('0.00 USD · 150.00 ILS', $s['balance_due_display']);
+            self::assertSame(lang('Finance.providerCurrencyUnavailable'), $s['net_charged_display']);
+            self::assertTrue($s['currency_mismatch']);
+            self::assertSame([], $s['mismatched_finance_ids']);
+
+            $html = $this->renderTrail($trail, $locale === 'ar');
+            self::assertStringContainsString('100.00 USD · 200.00 ILS', $html);
+            self::assertStringContainsString('100.00 USD · 50.00 ILS', $html);
+            self::assertStringContainsString('0.00 USD · 150.00 ILS', $html);
+            self::assertStringNotContainsString('300.00', $html);
+            self::assertStringNotContainsString('150.00 ILS · 150.00', $html);
+            // Void provider debt must remain 0.00 USD, never raw 40.00 USD.
+            self::assertStringContainsString('<bdi dir="ltr">0.00 USD</bdi>', $html);
+            self::assertStringContainsString(lang('Finance.totalSettled'), $html);
+            self::assertStringContainsString(lang('Finance.providerCurrencyWarning'), $html);
+        });
+    }
+
+    public function testUnknownCurrencyAndInventoryWithoutUnitNeverUseCurrentClinicCurrency(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $trail = $this->buildTrail(
+                [],
+                [['id' => 5, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-UNK',
+                    'currency' => 'ILS', 'booked_currency' => null, 'total_amount' => '75.00',
+                    'amount_paid' => '75.00', 'balance_due' => '0.00', 'payment_status' => 'paid']],
+                [['id' => 15, 'finance_id' => 5, 'type' => 'payment', 'amount' => '75.00',
+                    'booked_unit' => '', 'payment_method' => 'cash', 'payment_date' => '2026-12-22']],
+                [],
+                [['id' => 40, 'treatment_name' => 'Composite', 'usage_date' => '2026-12-22', 'total_cost' => '18.50']]
+            );
+
+            $s = $trail['summary'];
+            self::assertNull($s['charged']);
+            self::assertNull($s['paid']);
+            self::assertNull($s['inventory_cost']);
+            self::assertTrue($s['currency_mismatch']);
+            self::assertStringContainsString(lang('Finance.providerCurrencyUnknown'), $s['charged_display']);
+            self::assertStringContainsString(lang('Finance.providerCurrencyUnknown'), $s['paid_display']);
+            self::assertStringContainsString(lang('Finance.providerCurrencyUnknown'), $s['inventory_cost_display']);
+
+            $html = $this->renderTrail($trail, $locale === 'ar');
+            // Raw tender column 'ILS' must NOT relabel rows lacking booked_currency / booked_unit / cost_unit.
+            self::assertStringNotContainsString('75.00 ILS', $html);
+            self::assertStringNotContainsString('18.50 ILS', $html);
+            self::assertStringContainsString('18.50 ' . lang('Finance.providerCurrencyUnknown'), $html);
+            self::assertStringContainsString(lang('UI.moneyTrailInventoryCost'), $html);
+        });
+    }
+
+    public function testHistoricalParentChildMismatchSuppressesBalanceAndKeepsAdjustmentDistinction(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $trail = $this->buildTrail(
+                [],
+                [['id' => 7, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-MIS',
+                    'booked_currency' => 'USD', 'total_amount' => '100.00', 'amount_paid' => '50.00',
+                    'balance_due' => '50.00', 'payment_status' => 'partial',
+                    'correction_position' => ['credited_base' => 20.0, 'patient_credit_base' => 0.0, 'incoming_base' => 0.0, 'outgoing_base' => 0.0]]],
+                [
+                    ['id' => 17, 'finance_id' => 7, 'type' => 'payment', 'amount' => '50.00',
+                        'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-22'],
+                    ['id' => 18, 'finance_id' => 7, 'type' => 'adjustment', 'amount' => '10.00',
+                        'booked_unit' => 'USD', 'payment_method' => 'other', 'payment_date' => '2026-12-22'],
+                ]
+            );
+
+            $s = $trail['summary'];
+            self::assertSame(100.0, $s['charged']);
+            self::assertSame('100.00 USD', $s['charged_display']);
+            self::assertNull($s['paid']);
+            self::assertSame('50.00 ILS · 10.00 USD', $s['paid_display']);
+            self::assertNull($s['balance_due']);
+            self::assertSame(lang('Finance.providerCurrencyUnavailable'), $s['balance_due_display']);
+            self::assertSame(80.0, $s['net_charged']);
+            self::assertSame('80.00 USD', $s['net_charged_display']);
+            self::assertTrue($s['currency_mismatch']);
+            self::assertSame([7], $s['mismatched_finance_ids']);
+
+            $html = $this->renderTrail($trail, $locale === 'ar');
+            self::assertStringContainsString('50.00 ILS · 10.00 USD', $html);
+            self::assertStringContainsString(lang('Finance.totalSettled'), $html);
+            self::assertStringContainsString(lang('Finance.providerCurrencyWarning'), $html);
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailPaid') . '</dt>', $html);
+        });
+    }
+
+    public function testCrossCurrencyCreditSuppressesNetChargedAndLegacySummaryNeverAssumesClinicCurrency(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $trail = $this->buildTrail(
+                [],
+                [
+                    ['id' => 8, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                        'total_amount' => '100.00', 'amount_paid' => '0.00', 'balance_due' => '100.00', 'payment_status' => 'pending',
+                        'correction_position' => ['credited_base' => 0.0]],
+                    ['id' => 9, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                        'total_amount' => '50.00', 'amount_paid' => '0.00', 'balance_due' => '50.00', 'payment_status' => 'pending',
+                        'correction_position' => ['credited_base' => 20.0]],
+                ]
+            );
+            self::assertNull($trail['summary']['net_charged']);
+            self::assertSame(lang('Finance.providerCurrencyUnavailable'), $trail['summary']['net_charged_display']);
+
+            // A caller passing a raw numeric summary without *_display proof must never render clinic currency.
+            $legacyHtml = $this->renderTrail([
+                'has_records' => false,
+                'summary' => ['charged' => 99.0, 'paid' => 44.0, 'balance_due' => 55.0, 'provider_remaining' => 0.0],
+            ], $locale === 'ar');
+            self::assertStringContainsString('99.00 ' . lang('Finance.providerCurrencyUnknown'), $legacyHtml);
+            self::assertStringContainsString('44.00 ' . lang('Finance.providerCurrencyUnknown'), $legacyHtml);
+            self::assertStringContainsString('55.00 ' . lang('Finance.providerCurrencyUnknown'), $legacyHtml);
+            self::assertStringNotContainsString('99.00 ILS', $legacyHtml);
+            self::assertStringNotContainsString('₪', $legacyHtml);
+        });
+    }
+
+    public function testCheckoutSettlementAndCompletionOverridePreserveExistingPolicy(): void
+    {
+        $completion = new \App\Services\AppointmentCheckoutCompletionService();
+        $assess = function (array $trail) use ($completion): array {
+            $state = \App\Services\AppointmentCheckoutService::settlementState($trail['summary']);
+            $assessment = $completion->assessReview([
+                'link_basis' => 'explicit',
+                'clinical_state' => 'reviewed',
+                'billing_state' => 'invoiced',
+                'settlement_state' => $state,
+                'has_mixed_invoiceable_currencies' => false,
+            ]);
+            return [$state, $assessment['requires_override'], $assessment['issue_codes']];
+        };
+
+        // 1. verified_ils_due_plus_unposted_inventory -> MUST still require balance_due override.
+        $case1 = $this->buildTrail(
+            [],
+            [['id' => 1, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                'total_amount' => '200.00', 'amount_paid' => '100.00', 'balance_due' => '100.00', 'payment_status' => 'partial']],
+            [['id' => 11, 'finance_id' => 1, 'type' => 'payment', 'amount' => '100.00', 'booked_unit' => 'ILS']],
+            [],
+            [['id' => 50, 'total_cost' => '12.00']]
+        );
+        self::assertTrue($case1['summary']['currency_mismatch']);
+        self::assertSame(['balance_due', true, ['balance_due']], $assess($case1));
+
+        // 2. mixed_invoices_positive_due -> MUST still require balance_due override without summing units.
+        $case2 = $this->buildTrail(
+            [],
+            [
+                ['id' => 2, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                    'total_amount' => '100.00', 'amount_paid' => '50.00', 'balance_due' => '50.00', 'payment_status' => 'partial'],
+                ['id' => 3, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                    'total_amount' => '200.00', 'amount_paid' => '200.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+            ]
+        );
+        self::assertNull($case2['summary']['balance_due']);
+        self::assertSame('50.00 USD · 0.00 ILS', $case2['summary']['balance_due_display']);
+        self::assertSame(['balance_due', true, ['balance_due']], $assess($case2));
+
+        // 3. verified_usd_due_plus_mismatched_ils -> MUST still require balance_due override.
+        $case3 = $this->buildTrail(
+            [],
+            [
+                ['id' => 4, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                    'total_amount' => '50.00', 'amount_paid' => '0.00', 'balance_due' => '50.00', 'payment_status' => 'pending'],
+                ['id' => 5, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                    'total_amount' => '80.00', 'amount_paid' => '80.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+            ],
+            [['id' => 15, 'finance_id' => 5, 'type' => 'payment', 'amount' => '80.00', 'booked_unit' => 'EUR']]
+        );
+        self::assertSame(['balance_due', true, ['balance_due']], $assess($case3));
+
+        // 4. mismatched_invoice_payment with documented positive balance -> summary suppressed, override preserved.
+        $case4 = $this->buildTrail(
+            [],
+            [['id' => 6, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                'total_amount' => '100.00', 'amount_paid' => '50.00', 'balance_due' => '50.00', 'payment_status' => 'partial']],
+            [['id' => 16, 'finance_id' => 6, 'type' => 'payment', 'amount' => '50.00', 'booked_unit' => 'ILS']]
+        );
+        self::assertNull($case4['summary']['balance_due']);
+        self::assertSame(['balance_due', true, ['balance_due']], $assess($case4));
+
+        // 5. unposted_inventory_no_invoice -> MUST stay no_invoice (no override, no pollution).
+        $case5 = $this->buildTrail([], [], [], [], [['id' => 51, 'total_cost' => '10.00']]);
+        self::assertSame(['no_invoice', false, []], $assess($case5));
+
+        // 6. verified_ils_settled_plus_unposted_inventory -> MUST stay settled.
+        $case6 = $this->buildTrail(
+            [],
+            [['id' => 7, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                'total_amount' => '200.00', 'amount_paid' => '200.00', 'balance_due' => '0.00', 'payment_status' => 'paid']],
+            [['id' => 17, 'finance_id' => 7, 'type' => 'payment', 'amount' => '200.00', 'booked_unit' => 'ILS']],
+            [],
+            [['id' => 52, 'total_cost' => '15.00']]
+        );
+        self::assertSame(['settled', false, []], $assess($case6));
+
+        // 7. mixed_invoices_both_settled -> MUST stay settled (not needs_review, no override, sky tone).
+        $case7 = $this->buildTrail(
+            [],
+            [
+                ['id' => 8, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                    'total_amount' => '100.00', 'amount_paid' => '100.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+                ['id' => 9, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                    'total_amount' => '200.00', 'amount_paid' => '200.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+            ]
+        );
+        self::assertSame(['settled', false, []], $assess($case7));
+
+        // 8. zero_mixed_invoices -> MUST stay no_invoice (no override).
+        $case8 = $this->buildTrail(
+            [],
+            [
+                ['id' => 10, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'USD',
+                    'total_amount' => '0.00', 'amount_paid' => '0.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+                ['id' => 11, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                    'total_amount' => '0.00', 'amount_paid' => '0.00', 'balance_due' => '0.00', 'payment_status' => 'paid'],
+            ]
+        );
+        self::assertSame(['no_invoice', false, []], $assess($case8));
+
+        // 9. null_total_invoice_known_unit -> MUST be needs_review and NEVER display 0.00 ILS.
+        $case9 = $this->buildTrail(
+            [],
+            [['id' => 12, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                'total_amount' => null, 'amount' => null, 'amount_paid' => null, 'balance_due' => '0.00', 'payment_status' => 'pending']]
+        );
+        self::assertNull($case9['summary']['charged']);
+        self::assertSame(lang('Finance.providerCurrencyUnavailable'), $case9['summary']['charged_display']);
+        self::assertSame(['needs_review', false, []], $assess($case9));
+        $case9Html = $this->renderTrail($case9, false);
+        $unavailable = lang('Finance.providerCurrencyUnavailable');
+        self::assertStringContainsString('<dt>' . lang('UI.moneyTrailCharged') . '</dt><dd><bdi dir="ltr">' . $unavailable . '</bdi></dd>', $case9Html);
+        self::assertStringContainsString('<span>' . lang('Finance.totalSettled') . ' <bdi dir="ltr">' . $unavailable . '</bdi></span>', $case9Html);
+        self::assertStringContainsString('<td><bdi dir="ltr">' . $unavailable . '</bdi></td>', $case9Html);
+
+        // 10. zero_invoice_known_unit stays distinct from null_total_invoice_known_unit.
+        $case10 = $this->buildTrail(
+            [],
+            [['id' => 13, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'booked_currency' => 'ILS',
+                'total_amount' => '0.00', 'amount_paid' => '0.00', 'balance_due' => '0.00', 'payment_status' => 'paid']]
+        );
+        self::assertSame(0.0, $case10['summary']['charged']);
+        self::assertSame('0.00 ILS', $case10['summary']['charged_display']);
+        self::assertSame(['no_invoice', false, []], $assess($case10));
+        self::assertStringContainsString('<dt>' . lang('UI.moneyTrailCharged') . '</dt><dd><bdi dir="ltr">0.00 ILS</bdi></dd>', $this->renderTrail($case10, false));
+
+        // 11. mismatched invoice row in studio_money_trail hides raw unverified amount_paid/balance_due.
+        $case4Html = $this->renderTrail($case4, false);
+        self::assertStringNotContainsString('<bdi dir="ltr">50.00 USD</bdi>', $case4Html);
+        self::assertStringContainsString(lang('Finance.providerCurrencyUnavailable'), $case4Html);
+    }
+
+    public function testSharedCostUnitHelperAndAppointmentSummaryContract(): void
+    {
+        $recorded = [];
+        $builder = new class($recorded) {
+            public function __construct(public array &$recorded) {}
+            public function select(string $sql, bool $escape = true): self { $this->recorded['select'] = [$sql, $escape]; return $this; }
+            public function join(string $table, string $cond, string $type = '', bool $escape = true): self { $this->recorded['join'] = [$table, $cond, $type, $escape]; return $this; }
+        };
+        \App\Models\InventoryUsageModel::attachCostUnit($builder, '`p_finances`', true);
+        self::assertStringContainsString('cogs.deleted_at IS NULL', $recorded['select'][0]);
+        self::assertStringContainsString('iu.total_cost > 0', $recorded['select'][0]);
+        self::assertStringContainsString('cogs.balance_due = 0', $recorded['select'][0]);
+        self::assertStringContainsString('cogs.patient_id = t.patient_id', $recorded['select'][0]);
+        self::assertStringContainsString('FROM `p_finances` other_cost', $recorded['join'][1]);
+        self::assertSame('left', $recorded['join'][2]);
+
+        $view = (string) file_get_contents(APPPATH . 'Views/appointment/show.php');
+        self::assertStringNotContainsString('formatCurrency(', $view);
+        self::assertStringContainsString('<bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi>', $view);
+        self::assertStringContainsString("'paid'=>'Finance.totalSettled'", $view);
+        self::assertStringContainsString("lang('Finance.providerCurrencyWarning')", $view);
+
+        $service = (string) file_get_contents(APPPATH . 'Services/MoneyTrailService.php');
+        self::assertSame(4, substr_count($service, '$this->attachInventoryCostUnit('));
+        self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $service);
+        $financeController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
+        self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $financeController);
+    }
+}

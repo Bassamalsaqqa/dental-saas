@@ -78,8 +78,9 @@ namespace {
     $db->links = [$leg];
     [$applied, $unchanged, $foreign] = $project();
     $balance = $applied['standalone_receipt'];
-    check($balance === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00','net_base'=>'200.00',
-        'allocated_base'=>'120.01','available_base'=>'79.99'], 'Exact partial allocation, no private fields');
+    check($balance === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00','refund_base'=>'0.00',
+        'net_base'=>'200.00','allocated_base'=>'120.01','available_base'=>'79.99','refundable_base'=>'79.99'],
+        'Exact partial allocation with two new public fields, no private fields');
     check($unchanged === $invoice && $foreign === $rows[2], 'Only current clinic receipt');
     foreach ([$receipt, $invoice] as $parent) {
         $before = $tag->invoke($api, $parent, $parent);
@@ -89,17 +90,30 @@ namespace {
     $db->links[] = ['id'=>4,'operation'=>'move','amount_base'=>'-20.01'] + $leg;
     $db->links[] = ['id'=>5,'operation'=>'move','amount_base'=>'20.01','invoice_id'=>9] + $leg;
     check($project()[0]['standalone_receipt'] === $balance, 'Move conserved funds');
-    $db->links[] = ['id'=>6,'amount_base'=>'79.99'] + $leg;
+    $db->links[] = ['id'=>6,'operation'=>'release','amount_base'=>'-20.01'] + $leg;
+    check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
+        'refund_base'=>'0.00','net_base'=>'200.00','allocated_base'=>'100.00','available_base'=>'100.00',
+        'refundable_base'=>'100.00'], 'Release restored available and refundable without private fields');
+    $db->links[] = ['id'=>7,'invoice_id'=>null,'operation'=>'refund','amount_base'=>'25.00'] + $leg;
+    check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
+        'refund_base'=>'25.00','net_base'=>'175.00','allocated_base'=>'100.00','available_base'=>'75.00',
+        'refundable_base'=>'75.00'], 'Refund reduced net, available and refundable without inflating allocated');
+    $db->links[] = ['id'=>8,'amount_base'=>'75.00'] + $leg;
     $full = $project()[0];
-    check($full['standalone_receipt']['available_base'] === '0.00', 'Fully allocated');
-    foreach ([['currency'=>'USD'], ['amount_base'=>'200.01'], ['amount_base'=>'1.001']] as $invalid) {
-        check(StandaloneReceiptProjection::position($receipt, [$invalid + $leg])['available_base'] === null, 'Invalid history');
+    check($full['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
+        'refund_base'=>'25.00','net_base'=>'175.00','allocated_base'=>'175.00','available_base'=>'0.00',
+        'refundable_base'=>'0.00'], 'Fully allocated after refund');
+    $unknown = ['currency'=>null,'original_base'=>null,'void_base'=>null,'refund_base'=>null,
+        'net_base'=>null,'allocated_base'=>null,'available_base'=>null,'refundable_base'=>null];
+    foreach ([['currency'=>'USD'], ['amount_base'=>'200.01'], ['amount_base'=>'1.001'], ['operation'=>'release','amount_base'=>'1.00']] as $invalid) {
+        check(StandaloneReceiptProjection::position($receipt, [$invalid + $leg]) === $unknown, 'Invalid history');
     }
 
     $db->links = [['invoice_id'=>null,'operation'=>'void','amount_base'=>'200.00'] + $leg];
     $voided = $project()[0];
     check($voided['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'200.00',
-        'net_base'=>'0.00','allocated_base'=>'0.00','available_base'=>'0.00'], 'Direct void');
+        'refund_base'=>'0.00','net_base'=>'0.00','allocated_base'=>'0.00','available_base'=>'0.00',
+        'refundable_base'=>'0.00'], 'Direct void');
     $void = ['finance_id'=>3, 'transaction_type'=>'payment', 'type'=>'void', 'amount'=>'200.00', 'booked_unit'=>'ILS'];
     $account = fn($source, $events, $due='500.00') => FinanceDocumentSummary::patientAccount(
         [$source, $invoice], $events, [8=>['id'=>8,'payment_count'=>0,'remaining'=>$due,
@@ -107,7 +121,14 @@ namespace {
     $totals = $account($voided, [$void]);
     check($totals['Finance.moneyReceived'] === '200.00 ILS' && $totals['Finance.refundsAndVoids'] === '200.00 ILS'
         && $totals['Finance.netCashReceived'] === '0.00 ILS' && $totals['Finance.balanceDue'] === '500.00 ILS', 'Void counted once');
-    $totals = $account($full, [], '300.00');
+    $refundEvent = ['finance_id'=>3, 'transaction_type'=>'payment', 'type'=>'refund', 'amount'=>'25.00', 'booked_unit'=>'ILS'];
+    $totals = $account($full, [$refundEvent], '325.00');
+    check($totals['Finance.moneyReceived'] === '200.00 ILS' && $totals['Finance.refundsAndVoids'] === '25.00 ILS'
+        && $totals['Finance.netCashReceived'] === '175.00 ILS' && $totals['Finance.balanceDue'] === '325.00 ILS',
+        'Refund counted once with no duplicate cash');
+    $db->links = [$leg, ['id'=>9,'amount_base'=>'79.99'] + $leg];
+    $fullNoRefund = $project()[0];
+    $totals = $account($fullNoRefund, [], '300.00');
     check($totals['Finance.netCashReceived'] === '200.00 ILS' && $totals['Finance.balanceDue'] === '300.00 ILS', 'No duplicate cash');
     foreach ([[], [$void,$void], [['booked_unit'=>'USD'] + $void], [['amount'=>'199.99'] + $void]] as $events) {
         check($account($voided, $events)['Finance.netCashReceived'] === 'Finance.historicalBalanceUnavailable', 'Incomplete history');

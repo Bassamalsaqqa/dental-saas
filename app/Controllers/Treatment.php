@@ -614,6 +614,18 @@ class Treatment extends BaseController
             ? $this->resolveReturnTo($patientId, $examId, "examination/$examId", null) : null;
         $requested = $this->request->getGet('return_to');
         $procedure = $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id);
+        $appointmentTarget = null;
+        $linkedAppointmentId = (int) ($procedure['scheduled_appointment_id'] ?? 0) ?: (int) ($treatment['appointment_id'] ?? 0);
+        if ($linkedAppointmentId > 0 && has_permission('appointments', 'view')) {
+            try {
+                $visit = $this->appointmentContextService->resolve((int) $clinicId, $patientId, $linkedAppointmentId);
+                if ($visit && !empty($visit['id'])) {
+                    $appointmentTarget = 'appointment/' . (int) $visit['id'];
+                }
+            } catch (\Throwable) {
+                $appointmentTarget = null;
+            }
+        }
         $data = [
             'title' => lang('Treatment.treatment_details'),
             'conflictDraft' => $comparison['comparison'] ?? [],
@@ -624,6 +636,7 @@ class Treatment extends BaseController
             'removable' => has_permission('treatments', 'delete')
                 && $this->removable($treatment, $procedure, $usageRecords, false),
             'examination_target' => $examTarget,
+            'appointment_target' => $appointmentTarget,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),

@@ -168,6 +168,10 @@ if ($largeLedger) {
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
                                             <a href="<?= esc($recordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
+                                        <?php if (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
+                                            <?php $correctUrl = $recordUrl . (str_contains($recordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
+                                            <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                        <?php endif; ?>
                                     </div>
                                 </td>
                             </tr>

@@ -189,6 +189,9 @@ class InvoiceCorrectionService
         $incoming = $this->activeApplications($clinic, $incoming, $locked, $asOf);
         $allocated = 0;
         foreach ($links as $link) {
+            if (($link['currency'] ?? null) !== $row['currency']) {
+                throw new \DomainException('Receipt link currency requires reconciliation.');
+            }
             $allocated = InvoiceCorrectionMoney::sum($allocated, InvoiceCorrectionMoney::cents($link['amount_base']));
         }
         $position = InvoiceCorrectionPosition::calculate($gross, $this->sumRows($corrections, 'amount_base'), $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), InvoiceCorrectionMoney::sum($allocated, $this->sumRows($incoming, 'amount_base')));

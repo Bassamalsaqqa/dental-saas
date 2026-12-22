@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:239:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:245:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:245:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:251:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -16,17 +16,17 @@ app/Controllers/FileController.php:361:            $setting = $db->table('settin
 app/Controllers/FileController.php:430:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:2153:            $billedInventoryUsageRows = $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:2251:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:3973:        return $this->db->query(
-app/Controllers/Finance.php:4240:            $finance = $this->db->query(
-app/Controllers/Finance.php:4434:            $finance = $this->db->query(
-app/Controllers/Finance.php:4821:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:2096:                $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2177:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:3988:        return $this->db->query(
+app/Controllers/Finance.php:4255:            $finance = $this->db->query(
+app/Controllers/Finance.php:4449:            $finance = $this->db->query(
+app/Controllers/Finance.php:4836:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
-app/Controllers/Inventory.php:635:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
-app/Controllers/Inventory.php:641:                $history = $this->db->query(
-app/Controllers/Inventory.php:846:        $paymentRows = $this->db->table('finance_payments fp')
+app/Controllers/Inventory.php:669:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
+app/Controllers/Inventory.php:675:                $history = $this->db->query(
+app/Controllers/Inventory.php:887:        $paymentRows = $this->db->table('finance_payments fp')
 
 # Settings authority; canonical active clinic roster and clinic-scoped profiles.
 
@@ -34,9 +34,8 @@ app/Controllers/Inventory.php:846:        $paymentRows = $this->db->table('finan
 
 # Clinical history under clinic and record locks, confirmed stock correction, patient registration lock and archive attribution.
 app/Controllers/Examination.php:561:            if ($this->db->query("SELECT id FROM $table WHERE clinic_id=? AND $predicate LIMIT 1 FOR UPDATE NOWAIT",
-app/Controllers/Inventory.php:456:                ? $this->db->table('inventory_stock_movements')->where([
 app/Controllers/Patient.php:1621:            $last = $this->patientModel->db->table('activity_logs')->select('description')
 app/Controllers/Patient.php:1672:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:461:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
-app/Controllers/Treatment.php:761:        return $this->db->query(
-app/Controllers/Treatment.php:770:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"
+app/Controllers/Treatment.php:774:        return $this->db->query(
+app/Controllers/Treatment.php:783:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

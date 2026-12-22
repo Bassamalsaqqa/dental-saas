@@ -8,6 +8,9 @@ namespace App\Controllers {
         protected function reviewedRecordRevision() { return $this->request->getPost('record_revision'); }
     }
 }
+namespace CodeIgniter\Database {
+    class BaseConnection {}
+}
 namespace CodeIgniter\I18n {
     class Time { public static function now() { return new \DateTimeImmutable('2026-12-20'); } }
 }
@@ -22,7 +25,21 @@ namespace App\Models {
         }
         public function getRecentByInventory() { return []; }
     }
-    class InventoryBatchModel { public static function expiryAlerts() { return []; } }
+    class InventoryBatchModel {
+        public function __construct($db = null) {}
+        public static function expiryAlerts() { return []; }
+        public function getByInventory() { return []; }
+        public function correctionBatch($clinic, $item, $batchId) {
+            return $GLOBALS['correctionBatches']["$clinic:$item:$batchId"] ?? null;
+        }
+    }
+    class FinanceModel {
+        public function __construct($db = null) {}
+        public function stockReceiptBills(int $clinicId, int $receiptId): array {
+            $GLOBALS['billLookups'][] = [$clinicId, $receiptId];
+            return $GLOBALS['receiptBillsByScope']["$clinicId:$receiptId"] ?? [];
+        }
+    }
     class TenantAwareModel {}
     class InventoryItemTemplateModel {
         private array $ids;
@@ -74,7 +91,9 @@ namespace {
     }
     function formatCurrency($amount) { return number_format((float) $amount, 2); }
     function formatDateTime($date) { return $date; }
-    function has_permission($module, $action) { return $module === 'inventory'; }
+    function has_permission($module, $action) {
+        return isset($GLOBALS['permCheck']) ? ($GLOBALS['permCheck'])($module, $action) : $module === 'inventory';
+    }
     function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
     function redirect() { return $GLOBALS['fixture']; }
     function session($key = null) { return $key === null ? redirect() : (redirect()->flash[$key] ?? null); }
@@ -99,6 +118,10 @@ namespace {
             $this->request = $this->inventoryModel = $this->activityLogger = $this->reorderItemModel = $this;
         }
         public array $temp = [], $query = [];
+        public function setDbAndBatches($db, $batchModel): void {
+            $this->db = $db;
+            $this->batchModel = $batchModel;
+        }
         public function get($key) { return $this->flash[$key] ?? ['active_clinic_id'=>7, 'user_id'=>1][$key] ?? null; }
         public function set($key, $value) { $this->flash[$key] = $value; }
         public function remove($key) { unset($this->flash[$key]); }
@@ -325,9 +348,49 @@ namespace {
             'movementReference'=>static fn($row)=>'#'.$row['id']];
         $form = $fixture->view('inventory/partials/correction', ['canEdit'=>true] + $data);
         check($form->evaluate('boolean(//form[@data-correction="-1"]//input[@name="source_movement_id" and @value="41"])')
+            && $form->evaluate('string(//form/@data-replace-reasons)') === implode(',', App\Services\InventoryCorrection::REPLACEMENT_REASONS)
             && $form->evaluate('boolean(//select[@required and @name="correction_reason"]/option[@value="waste"])')
             && $form->evaluate('boolean(//input[@name="adjustment" and @max="1" and @required])'), "$locale bounded correction");
-        foreach (['unknownCost', 'unassigned'] as $blocked) {
+        foreach (App\Services\InventoryCorrection::REPLACEMENT_REASONS as $reasonCode) {
+            $guideKey = App\Services\InventoryCorrection::guidanceKey($reasonCode);
+            check($form->evaluate("string(//p[@data-replace-guide='$reasonCode'])") === lang('StockCorrection.'.$guideKey),
+                "$locale replacement guidance for $reasonCode");
+        }
+        check(str_contains($form->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.unchangedCost'))
+            && str_contains($form->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.unchangedBills'))
+            && str_contains($form->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.unchangedUnit'))
+            && str_contains($form->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.reviewBillsFinance'))
+            && !$form->evaluate('boolean(//a[contains(@href,"finance/")])')
+            && $form->evaluate('boolean(//a[contains(@href,"?received=41")])'), "$locale correction unchanged scope and dependency routes without finance perm");
+        $v4CanFinance = static fn(string $module, string $action): bool => $module === 'finance' && $action === 'view';
+        $withBills = $fixture->view('inventory/partials/correction', [
+            'canEdit'=>true, 'v4Can'=>$v4CanFinance,
+            'correctionBills'=>[['id'=>55, 'transaction_id'=>'EXP-55']],
+        ] + $data);
+        check($withBills->evaluate('string(//a[contains(@href,"finance/55")])') === 'EXP-55'
+            && str_contains($withBills->evaluate('string(//*[@data-correction-dependencies])'), lang('StockCorrection.reviewLinkedBills')),
+            "$locale correction surfaces linked supplier bills with finance view");
+        $noBills = $fixture->view('inventory/partials/correction', [
+            'canEdit'=>true, 'v4Can'=>$v4CanFinance, 'correctionBills'=>[],
+        ] + $data);
+        check(str_contains($noBills->evaluate('string(//*[@data-correction-dependencies])'), lang('StockCorrection.noLinkedBills')),
+            "$locale correction notes when no supplier bill linked");
+        $usageSource = ['movement_type'=>'usage_consume', 'reference_type'=>'inventory_usage', 'reference_id'=>77, 'quantity_change'=>-2] + $source;
+        $usageView = $fixture->view('inventory/partials/correction', [
+            'canEdit'=>true, 'correction'=>['source'=>$usageSource, 'limit'=>2, 'corrected'=>0],
+        ] + $data);
+        check($usageView->evaluate('boolean(//a[contains(@href,"inventory/usage-history")])')
+            && str_contains($usageView->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.unchangedUsage')),
+            "$locale usage correction dependency route");
+        $corrSource = ['reference_type'=>'stock_correction', 'reference_id'=>40] + $source;
+        $corrEntryView = $fixture->view('inventory/partials/correction', [
+            'canEdit'=>true, 'correction'=>['source'=>$corrSource, 'limit'=>0, 'corrected'=>0, 'blocked'=>'correctionEntry'],
+        ] + $data);
+        check(!$corrEntryView->evaluate('boolean(//form)')
+            && $corrEntryView->evaluate('string(//p[@class="detail-warning"])') === lang('StockCorrection.correctionEntry')
+            && $corrEntryView->evaluate('boolean(//a[contains(@href,"?movement=40")])'),
+            "$locale correctionEntry links back to original");
+        foreach (['unknownCost', 'unassigned', 'fullyCorrected', 'depletedBatch'] as $blocked) {
             $review = ['correction'=>['source'=>$source, 'limit'=>0, 'corrected'=>0, 'blocked'=>$blocked]] + $data;
             $warning = $fixture->view('inventory/partials/correction', ['canEdit'=>true] + $review);
             check(!$warning->evaluate('boolean(//form)') && $warning->evaluate('string(//p[@class="detail-warning"])')
@@ -336,6 +399,201 @@ namespace {
         $restricted = $fixture->view('inventory/partials/correction', ['canEdit'=>false] + $data);
         check(!$restricted->evaluate('boolean(//form)'), "$locale no correction control without edit");
         check(count(explode(',', $ledger->evaluate('string(//table/@data-grid-widths)'))) === 8, "$locale tracks");
+        $corrected = ['id'=>99, 'inventory_id'=>5, 'reference_type'=>'stock_correction', 'reference_id'=>41,
+            'notes'=>lang('StockCorrection.expiry'), 'quantity_before'=>3, 'quantity_after'=>1,
+            'unit_cost'=>'4.25', 'total_cost'=>'8.50', 'created_at'=>'2026-12-20'];
+        $fixture->query = [];
+        $savedShow = $fixture->view('inventory/show', [
+            'item'=>$review['item'], 'batches'=>[], 'batchPage'=>1, 'batchSize'=>100,
+            'movements'=>[], 'supplier_links'=>[], 'supplier_directory'=>[], 'reorder'=>null,
+            'clinicToday'=>'2026-12-20', 'expiryAlerts'=>[], 'receipt_bills'=>[], 'currencies'=>['ILS'],
+            'record_revision'=>$version, 'delete_revision'=>$version,
+            'correctedMovement'=>$corrected, 'correctedSource'=>$source,
+            'correctedBills'=>[['id'=>55, 'transaction_id'=>'EXP-55']], 'correctedNext'=>'expiry',
+            'correctionBills'=>[], 'received_stock'=>null, 'correction'=>null, 'mappingRetry'=>null,
+            'return_to'=>null,
+        ]);
+        check($savedShow->evaluate('boolean(//*[@id="stock-corrected"])')
+            && str_contains($savedShow->evaluate('string(//*[@id="stock-corrected"])'), lang('StockCorrection.postedCost'))
+            && str_contains($savedShow->evaluate('string(//*[@id="stock-corrected"])'), '4.25')
+            && str_contains($savedShow->evaluate('string(//*[@id="stock-corrected"])'), '8.50')
+            && str_contains($savedShow->evaluate('string(//*[@id="stock-corrected"])'), lang('StockCorrection.savedUnchanged'))
+            && str_contains($savedShow->evaluate('string(//*[@data-correction-next="expiry"])'), lang('StockCorrection.guideExpiry'))
+            && $savedShow->evaluate('boolean(//*[@data-correction-next="expiry"]//button[@data-dialog="stock-receive"])')
+            && $savedShow->evaluate('boolean(//*[@id="stock-corrected"]//a[contains(@href,"?received=41")])')
+            && !$savedShow->evaluate('boolean(//*[@id="stock-corrected"]//a[contains(@href,"finance/55")])'),
+            "$locale saved correction hides bill id without finance permission and offers re-entry");
+        $unitShow = $fixture->view('inventory/show', [
+            'item'=>$review['item'], 'batches'=>[], 'batchPage'=>1, 'batchSize'=>100,
+            'movements'=>[], 'supplier_links'=>[], 'supplier_directory'=>[], 'reorder'=>null,
+            'clinicToday'=>'2026-12-20', 'expiryAlerts'=>[], 'receipt_bills'=>[], 'currencies'=>['ILS'],
+            'record_revision'=>$version, 'delete_revision'=>$version,
+            'correctedMovement'=>$corrected, 'correctedSource'=>$source,
+            'correctedBills'=>[], 'correctedNext'=>'unit',
+            'correctionBills'=>[], 'received_stock'=>null, 'correction'=>null, 'mappingRetry'=>null,
+            'return_to'=>null,
+        ]);
+        check($unitShow->evaluate('boolean(//*[@data-correction-next="unit"]//a[contains(@href,"inventory/5/edit")])')
+            && !$unitShow->evaluate('boolean(//*[@data-correction-next="unit"]//button[@data-dialog="stock-receive"])'),
+            "$locale unit correction routes to item review before re-entry");
     }
+    final class StubTableQuery {
+        private array $where = [];
+        private string $select = '';
+        public function __construct(private string $name, private array &$tables) {}
+        public function select(string $fields, bool $escape = true) { $this->select = $fields; return $this; }
+        public function where(array|string $key, $value = null) {
+            if (is_array($key)) {
+                $this->where = $key + $this->where;
+            } else {
+                $this->where[$key] = $value;
+            }
+            return $this;
+        }
+        public function orderBy() { return $this; }
+        public function limit() { return $this; }
+        private function matches(): array {
+            return array_values(array_filter($this->tables[$this->name] ?? [], function (array $row): bool {
+                foreach ($this->where as $k => $v) {
+                    if (!array_key_exists($k, $row) || (string) $row[$k] !== (string) $v) {
+                        return false;
+                    }
+                }
+                return true;
+            }));
+        }
+        public function get() {
+            $rows = $this->matches();
+            if (str_contains($this->select, 'SUM(ABS(quantity_change))')) {
+                $sum = array_sum(array_map(static fn(array $r) => abs((int) ($r['quantity_change'] ?? 0)), $rows));
+                $rows = [['corrected' => $sum]];
+            }
+            return new class($rows) {
+                public function __construct(private array $rows) {}
+                public function getRowArray() { return $this->rows[0] ?? null; }
+                public function getResultArray() { return $this->rows; }
+            };
+        }
+    }
+    final class StubDbConnection extends CodeIgniter\Database\BaseConnection {
+        public function __construct(public array $tables) {}
+        public function table(string $name): StubTableQuery {
+            return new StubTableQuery($name, $this->tables);
+        }
+    }
+    $receiptBillsByScope = [
+        '7:41' => [['id'=>55, 'transaction_id'=>'EXP-55']],
+        '8:41' => [['id'=>99, 'transaction_id'=>'EXP-FOREIGN']],
+    ];
+    $correctionBatches = [
+        '7:5:22' => ['id'=>22, 'source_movement_id'=>41, 'recorded_qty'=>0, 'received_qty'=>4,
+            'remaining_qty'=>0, 'balance_qty'=>0, 'verified_depletion'=>1],
+        '7:5:23' => ['id'=>23, 'source_movement_id'=>42, 'recorded_qty'=>0, 'received_qty'=>4,
+            'remaining_qty'=>0, 'balance_qty'=>0, 'verified_depletion'=>0],
+    ];
+    $showDb = new StubDbConnection([
+        'inventory_stock_movements' => [
+            ['id'=>41, 'clinic_id'=>7, 'inventory_id'=>5, 'batch_id'=>22, 'movement_type'=>'receive_stock',
+                'reference_type'=>'inventory_receive', 'reference_id'=>5, 'quantity_before'=>0,
+                'quantity_change'=>4, 'quantity_after'=>4, 'unit_cost'=>'4.25', 'created_at'=>'2026-12-20'],
+            ['id'=>42, 'clinic_id'=>7, 'inventory_id'=>5, 'batch_id'=>23, 'movement_type'=>'receive_stock',
+                'reference_type'=>'inventory_receive', 'reference_id'=>5, 'quantity_before'=>0,
+                'quantity_change'=>4, 'quantity_after'=>4, 'unit_cost'=>'4.25', 'created_at'=>'2026-12-20'],
+            ['id'=>70, 'clinic_id'=>8, 'inventory_id'=>5, 'batch_id'=>null, 'movement_type'=>'receive_stock',
+                'reference_type'=>'inventory_receive', 'reference_id'=>5, 'quantity_before'=>0,
+                'quantity_change'=>4, 'quantity_after'=>4, 'unit_cost'=>'4.25', 'created_at'=>'2026-12-20'],
+            ['id'=>71, 'clinic_id'=>7, 'inventory_id'=>9, 'batch_id'=>null, 'movement_type'=>'receive_stock',
+                'reference_type'=>'inventory_receive', 'reference_id'=>9, 'quantity_before'=>0,
+                'quantity_change'=>4, 'quantity_after'=>4, 'unit_cost'=>'4.25', 'created_at'=>'2026-12-20'],
+            ['id'=>99, 'clinic_id'=>7, 'inventory_id'=>5, 'batch_id'=>22, 'movement_type'=>'manual_adjust_out',
+                'reference_type'=>'stock_correction', 'reference_id'=>41, 'quantity_before'=>4,
+                'quantity_change'=>-2, 'quantity_after'=>2, 'unit_cost'=>'4.25', 'total_cost'=>'8.50',
+                'notes'=>'Expired', 'created_at'=>'2026-12-20'],
+            ['id'=>100, 'clinic_id'=>8, 'inventory_id'=>5, 'batch_id'=>null, 'movement_type'=>'manual_adjust_out',
+                'reference_type'=>'stock_correction', 'reference_id'=>70, 'quantity_before'=>4,
+                'quantity_change'=>-1, 'quantity_after'=>3, 'unit_cost'=>'4.25', 'total_cost'=>'4.25',
+                'notes'=>'Foreign', 'created_at'=>'2026-12-20'],
+        ],
+        'inventory_batches' => [],
+    ]);
+    $locale = 'en';
+    $GLOBALS['movement'] = ['id'=>41, 'inventory_id'=>5, 'item_name'=>'A', 'movement_type'=>'receive_stock',
+        'reference_type'=>'inventory_receive', 'reference_id'=>5, 'quantity_change'=>4,
+        'quantity_before'=>0, 'quantity_after'=>4, 'created_at'=>'2026-12-20'];
+    $harness = $GLOBALS['fixture'] = new Workflow();
+    $harness->setDbAndBatches($showDb, new App\Models\InventoryBatchModel($showDb));
+    $harness->item['quantity'] = 0;
+
+    // 1. Without finance.view: bill lookup is skipped and bill IDs stay concealed.
+    $GLOBALS['billLookups'] = [];
+    $GLOBALS['permCheck'] = static fn(string $m, string $a): bool => $m === 'inventory';
+    $harness->query = ['movement'=>'41'];
+    $noFinance = $harness->show(5);
+    check($GLOBALS['billLookups'] === [], 'bill query skipped without finance.view');
+    check($noFinance->evaluate('string(//*[@id="stock-correction"]//p[@class="detail-warning"])') === lang('StockCorrection.depletedBatch')
+        && !$noFinance->evaluate('boolean(//a[contains(@href,"finance/")])')
+        && str_contains($noFinance->evaluate('string(//*[@id="stock-correction"])'), lang('StockCorrection.reviewBillsFinance')),
+        'verified depletion blocks as depletedBatch without leaking bills');
+
+    // 2. Unverified depletion (verified_depletion=0) must fall back to blocked, not depletedBatch.
+    $harness->query = ['movement'=>'42'];
+    $unverified = $harness->show(5);
+    check($unverified->evaluate('string(//*[@id="stock-correction"]//p[@class="detail-warning"])') === lang('StockCorrection.blocked'),
+        'unverified depletion reports blocked, not depletedBatch');
+
+    // 3. With finance.view: bill lookup runs once when both received=41 and movement=41 are loaded.
+    $GLOBALS['billLookups'] = [];
+    $GLOBALS['permCheck'] = static fn(string $m, string $a): bool =>
+        ($m === 'inventory') || ($m === 'finance' && $a === 'view');
+    $harness->query = ['received'=>'41', 'movement'=>'41'];
+    $withFinance = $harness->show(5);
+    check($GLOBALS['billLookups'] === [[7, 41]], 'stockReceiptBills called once and reused across received+movement');
+    check($withFinance->evaluate('string(//*[@id="stock-correction"]//a[contains(@href,"finance/55")])') === 'EXP-55'
+        && !$withFinance->evaluate('boolean(//a[contains(@href,"finance/99")])'),
+        'only clinic-scoped bill linked');
+
+    // 4. Cross-clinic, cross-item, unknown, and non-correction IDs fail closed with zero bill lookups.
+    $correctionLookup = new App\Services\InventoryCorrection($showDb);
+    check(($correctionLookup->findMovement(7, 5, 99, 'stock_correction')['id'] ?? null) === 99, 'scoped correction lookup returns matching row');
+    check(($correctionLookup->findMovement(7, 5, 41)['id'] ?? null) === 41, 'scoped source lookup returns matching row');
+    check($correctionLookup->findMovement(7, 5, 41, 'stock_correction') === null
+        && $correctionLookup->findMovement(7, 5, 100, 'stock_correction') === null
+        && $correctionLookup->findMovement(8, 5, 99, 'stock_correction') === null
+        && $correctionLookup->findMovement(7, 9, 99, 'stock_correction') === null
+        && $correctionLookup->findMovement(7, 5, 999) === null
+        && $correctionLookup->findMovement(0, 5, 99) === null
+        && $correctionLookup->findMovement(7, 0, 99) === null
+        && $correctionLookup->findMovement(7, 5, 0) === null,
+        'findMovement fails closed on wrong type, foreign clinic/item, unknown, or non-positive IDs');
+
+    foreach ([['movement'=>'70'], ['movement'=>'71'], ['corrected'=>'100', 'next'=>'expiry'], ['corrected'=>'41', 'next'=>'expiry'], ['corrected'=>'999', 'next'=>'expiry']] as $badQuery) {
+        $GLOBALS['billLookups'] = [];
+        $harness->query = $badQuery;
+        $closed = $harness->show(5);
+        check($GLOBALS['billLookups'] === [], 'no bill lookup for cross-scope query');
+        check(!$closed->evaluate('boolean(//*[@id="stock-correction"]//form)')
+            && !$closed->evaluate('boolean(//*[@id="stock-corrected"])')
+            && !$closed->evaluate('boolean(//a[contains(@href,"finance/")])'),
+            'cross-clinic/cross-item query fails closed');
+    }
+
+    // 5. ?next= hint is allowlisted and gated on inventory.edit.
+    $harness->query = ['corrected'=>'99', 'next'=>'expiry'];
+    $allowedNext = $harness->show(5);
+    check($allowedNext->evaluate('boolean(//*[@data-correction-next="expiry"]//button[@data-dialog="stock-receive"])')
+        && $allowedNext->evaluate('string(//*[@id="stock-corrected"]//a[contains(@href,"finance/55")])') === 'EXP-55',
+        'saved correction shows next step and scoped bill with finance.view');
+    $harness->query = ['corrected'=>'99', 'next'=>'invalid'];
+    check(!$harness->show(5)->evaluate('boolean(//*[@data-correction-next])'), 'invalid next hint dropped');
+    $GLOBALS['permCheck'] = static fn(string $m, string $a): bool => $m === 'inventory' && $a === 'view';
+    $harness->query = ['corrected'=>'99', 'next'=>'expiry'];
+    check(!$harness->show(5)->evaluate('boolean(//*[@data-correction-next])'), 'next hint hidden without inventory.edit');
+    unset($GLOBALS['permCheck']);
+
+    $enKeys = array_keys($labels['en']['StockCorrection']);
+    $arKeys = array_keys($labels['ar']['StockCorrection']);
+    sort($enKeys);
+    sort($arKeys);
+    check($enKeys === $arKeys, 'StockCorrection EN/AR key parity');
     echo "InventoryWorkflow EN/AR checks passed\n";
 }

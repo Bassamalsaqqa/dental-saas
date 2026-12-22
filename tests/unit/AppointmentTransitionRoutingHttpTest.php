@@ -1221,6 +1221,12 @@ PHP;
         $now = date('Y-m-d H:i:s');
         $today = substr($now, 0, 10);
         $amount = '85.25';
+        // Provide authoritative booked-currency provenance dated prior to the inserted invoice/receipt rows.
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])->delete();
+        self::assertTrue($this->db->table('settings')->insert([
+            'clinic_id' => $this->clinic, 'setting_key' => 'currency', 'setting_value' => 'ILS',
+            'setting_type' => 'string', 'created_at' => '2020-01-01 00:00:00', 'updated_at' => '2020-01-01 00:00:00',
+        ]));
         // Invoice and receipt posting have their own route tests. Completing a visit must preserve both.
         $money = ['clinic_id' => $this->clinic, 'currency' => 'ILS', 'exchange_rate' => 1, 'amount' => $amount,
             'amount_original' => $amount, 'payment_method' => 'cash', 'created_by' => $this->actor,

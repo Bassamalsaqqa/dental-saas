@@ -37,12 +37,55 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?= $this->section('content') ?>
 <div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc(lang('Studio.recordId')) ?> #<?= $id ?> · <?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr($backLabel)) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit',$return_to??'inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
 <?php foreach(['error'] as $flash):if(session($flash)): ?><p role="<?= $flash==='error'?'alert':'status' ?>" class="form-notice <?= $flash==='error'?'form-notice--error':'' ?>"><?= esc(session($flash)) ?></p><?php endif;endforeach; ?>
-<?php if (!empty($correctedMovement)): ?>
+<?php if (!empty($correctedMovement)):
+    $correctedDependency = !empty($correctedSource) ? \App\Services\InventoryCorrection::dependencyType($correctedSource) : null;
+    $correctedGuide = !empty($correctedNext) ? \App\Services\InventoryCorrection::guidanceKey($correctedNext) : null; ?>
     <section class="record-panel" id="stock-corrected" tabindex="-1">
-        <h2><?= esc(lang('StockCorrection.saved')) ?> <bdi>#<?= (int) $correctedMovement['id'] ?></bdi></h2>
+        <h2><?= esc(lang('StockCorrection.saved')) ?> <bdi>#<?= (int) $correctedMovement['id'] ?></bdi> · <?= esc(lang('StockCorrection.quantityOnlyBadge')) ?></h2>
         <p><bdi><?= esc($movementReference($correctedMovement)) ?></bdi> · <bdi><?= esc($correctedMovement['notes']) ?></bdi>
             · <bdi dir="ltr"><?= (int) $correctedMovement['quantity_before'] ?> → <?= (int) $correctedMovement['quantity_after'] ?></bdi></p>
-        <a class="button secondary" href="<?= esc(workflow_context_url('inventory/'.$id.'?movement='.(int) $correctedMovement['reference_id'].'&batch_page='.$batchPage, $return_to ?? null).'#stock-correction','attr') ?>"><?= esc(lang('StockCorrection.original')) ?></a>
+        <p><?= esc(lang('StockCorrection.postedCost')) ?>: <bdi><?= isset($correctedMovement['unit_cost']) ? esc(formatCurrency($correctedMovement['unit_cost'])) : '—' ?></bdi>
+            · <?= esc($tr('totalCost')) ?> <bdi><?= isset($correctedMovement['total_cost']) ? esc(formatCurrency($correctedMovement['total_cost'])) : '—' ?></bdi></p>
+        <p><?= esc(lang('StockCorrection.savedUnchanged')) ?></p>
+        <?php if ($correctedGuide !== null && $canEdit): ?>
+            <div class="detail-warning" data-correction-next="<?= esc($correctedNext, 'attr') ?>">
+                <h3><?= esc(lang('StockCorrection.nextStepTitle')) ?></h3>
+                <p><?= esc(lang('StockCorrection.'.$correctedGuide)) ?></p>
+                <div class="detail-actions">
+                    <?php if ($correctedNext === 'unit'): ?>
+                        <a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit', $return_to ?? 'inventory/'.$id), 'attr') ?>"><?= esc(lang('StockCorrection.reviewItemUnit')) ?></a>
+                    <?php else: ?>
+                        <button type="button" class="button primary" data-dialog="stock-receive"><?= esc(lang('StockCorrection.reenterReceipt')) ?></button>
+                    <?php endif ?>
+                </div>
+            </div>
+        <?php endif ?>
+        <?php if ($correctedDependency === 'receipt'): ?>
+            <div data-correction-dependencies>
+                <?php if ($v4Can('finance', 'view')): ?>
+                    <?php if (!empty($correctedBills)): ?>
+                        <p><?= esc(lang('StockCorrection.reviewLinkedBills')) ?></p>
+                        <ul class="detail-actions">
+                            <?php foreach ($correctedBills as $bill): ?>
+                                <li><a class="button secondary" href="<?= esc(site_url('finance/' . (int) $bill['id']), 'attr') ?>"><bdi><?= esc($bill['transaction_id']) ?></bdi></a></li>
+                            <?php endforeach ?>
+                        </ul>
+                    <?php else: ?>
+                        <p><?= esc(lang('StockCorrection.noLinkedBills')) ?></p>
+                    <?php endif ?>
+                <?php else: ?>
+                    <p><?= esc(lang('StockCorrection.reviewBillsFinance')) ?></p>
+                <?php endif ?>
+            </div>
+        <?php endif ?>
+        <div class="detail-actions">
+            <a class="button secondary" href="<?= esc(workflow_context_url('inventory/'.$id.'?movement='.(int) $correctedMovement['reference_id'].'&batch_page='.$batchPage, $return_to ?? null).'#stock-correction','attr') ?>"><?= esc(lang('StockCorrection.original')) ?></a>
+            <?php if ($correctedDependency === 'receipt'): ?>
+                <a class="button secondary" href="<?= esc(workflow_context_url('inventory/'.$id.'?received='.(int) $correctedMovement['reference_id'], $return_to ?? 'inventory/'.$id).'#stock-received', 'attr') ?>"><?= esc(lang('StockCorrection.reviewReceipt')) ?></a>
+            <?php elseif ($correctedDependency === 'usage'): ?>
+                <a class="button secondary" href="<?= esc(workflow_context_url('inventory/usage-history', 'inventory/'.$id), 'attr') ?>"><?= esc(lang('StockCorrection.reviewUsage')) ?></a>
+            <?php endif ?>
+        </div>
     </section>
 <?php endif ?>
 <?php if (isset($correction)) include APPPATH.'Views/inventory/partials/correction.php'; ?>

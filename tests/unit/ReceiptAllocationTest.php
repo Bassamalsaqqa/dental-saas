@@ -8,6 +8,7 @@ require_once dirname(__DIR__,2).'/scripts/TestDatabasePreflight.php';
 /** Real registered web routes; run only via the isolated safe_test_runner. */
 final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 {
+    private ?bool $originalReceiptLinksEnabled = null;
 
     protected function setUp(): void
     {
@@ -26,16 +27,42 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         require_once dirname(__DIR__).'/regression/provider-live/check.php';
         verifyProviderCopy();
         parent::setUp();
+        $checkoutConfig = config('FinanceCheckout');
+        if (property_exists($checkoutConfig, 'receiptLinksEnabled')) {
+            $this->originalReceiptLinksEnabled = $checkoutConfig->receiptLinksEnabled;
+            $checkoutConfig->receiptLinksEnabled = true;
+        }
         foreach (['view','create','edit','reports'] as $action) {
             $permission=$this->db->table('permissions')->where(['module'=>'finance','action'=>$action])->get()->getRowArray();
             self::assertNotEmpty($permission);
             $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission['id'],'granted'=>1]);
         }
+        $this->db->table('plans')->where('id', $this->plan)
+            ->update(['features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}']);
         $this->setting('currency','ILS');
         $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
             ->update(['created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00']);
         $this->setting('dynamic_doctor_scheduling_enabled',false);
         $this->login();
+    }
+
+    private function setReceiptLinksEnabled(bool $enabled): void
+    {
+        $checkoutConfig = config('FinanceCheckout');
+        self::assertTrue(
+            property_exists($checkoutConfig, 'receiptLinksEnabled'),
+            'Config\\FinanceCheckout::$receiptLinksEnabled must exist and default to false.'
+        );
+        $checkoutConfig->receiptLinksEnabled = $enabled;
+    }
+
+    private function ensureLinkSchema(): void
+    {
+        if (!$this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
+            require_once APPPATH.'Database/Migrations/2026-12-22-000001_LinkStandaloneReceipts.php';
+            (new \App\Database\Migrations\LinkStandaloneReceipts())->up();
+            $this->db->resetDataCache();
+        }
     }
 
     private function submitLink(int $id, array $post)
@@ -47,24 +74,30 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             ['rendered_clinic_id'=>(string)$this->clinic, $config->tokenName=>$hash]);
     }
 
-    private function record(int $amount, bool $payment = false): int
+    private function record(int $amount, bool $payment = false, ?string $date = null, array $overrides = []): int
     {
-        $today = $this->day();
-        $this->db->table('finances')->insert([
+        $today = $date ?? $this->day();
+        $row = $overrides + [
             'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'created_by'=>$this->actor,
             'transaction_type'=>$payment ? 'payment' : 'invoice', 'transaction_id'=>bin2hex(random_bytes(8)),
             'currency'=>'ILS', 'exchange_rate'=>1, 'amount_original'=>$amount, 'total_amount'=>$amount,
             'amount'=>$amount, 'amount_paid'=>$payment ? $amount : 0, 'balance_due'=>$payment ? 0 : $amount,
             'payment_status'=>$payment ? 'paid' : 'pending', 'transaction_date'=>$today,
             'paid_date'=>$payment ? $today : null, 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash',
-            'created_at'=>date('Y-m-d H:i:s'),
-        ]);
+            'created_at'=>$date !== null ? $date.' 10:00:00' : date('Y-m-d H:i:s'),
+        ];
+        $this->db->table('finances')->insert($row);
         return (int)$this->db->insertID();
     }
 
     private function day(): string
     {
         return \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();
+    }
+
+    private function shiftDay(string $date, int $days): string
+    {
+        return (new \DateTimeImmutable($date))->modify(($days >= 0 ? '+' : '').$days.' days')->format('Y-m-d');
     }
 
     private function reject(callable $write): void
@@ -77,6 +110,74 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    private function linkRequest(string $op, array $extra = []): array
+    {
+        return $extra + ['operation'=>$op, 'key'=>bin2hex(random_bytes(16)), 'reason'=>'Synthetic correction'];
+    }
+
+    private function previewAndConfirm(\App\Services\ReceiptAllocation $service, int $source, array $input): array
+    {
+        $preview = $service->execute($this->clinic, $this->actor, $source, $input);
+        $result = $service->execute($this->clinic, $this->actor, $source, $input, $preview['current']);
+        self::assertFalse($result['replayed']);
+        $replay = $service->execute($this->clinic, $this->actor, $source, $input, $preview['current']);
+        self::assertTrue($replay['replayed']);
+        self::assertSame($result['id'], $replay['id']);
+        return [$preview, $result];
+    }
+
+    private function makeApiController(): \App\Controllers\Api\Finance
+    {
+        $controller = new \App\Controllers\Api\Finance();
+        $request = \Config\Services::incomingrequest(null, false);
+        $response = \Config\Services::response(null, false);
+        $logger = \Config\Services::logger();
+        $controller->initController($request, $response, $logger);
+        return $controller;
+    }
+
+    private function createPatient(string $suffix, string $phone = '0599000111'): int
+    {
+        $this->db->table('patients')->insert([
+            'clinic_id'=>$this->clinic,
+            'patient_id'=>$this->prefix.$suffix,
+            'first_name'=>'Synthetic',
+            'last_name'=>ucfirst($suffix),
+            'phone'=>$phone,
+            'gender'=>'other',
+            'status'=>'active',
+            'created_by'=>$this->actor,
+        ]);
+        return (int)$this->db->insertID();
+    }
+
+    private function withFailureTrigger(string $name, string $table, string $condition, callable $action): void
+    {
+        $this->db->query("DROP TRIGGER IF EXISTS $name");
+        $this->db->query("CREATE TRIGGER $name BEFORE INSERT ON $table FOR EACH ROW
+            BEGIN IF $condition THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
+        try {
+            $action();
+        } finally {
+            $this->db->query("DROP TRIGGER IF EXISTS $name");
+        }
+    }
+
+    private function confirmLinkOverWeb(int $source, array $terms, string $expectedAvailable, string $expectedAfterDue): array
+    {
+        $url = $this->submitLink($source, $terms)->getRedirectUrl();
+        self::assertStringContainsString('?review_link='.$terms['key'], $url);
+        $review = $this->withSession()->withHeaders([])->get("/finance/$source?review_link=".$terms['key']);
+        $review->assertOK();
+        $reviewHtml = $review->response()->getBody();
+        self::assertStringContainsString($expectedAfterDue.' ILS', $reviewHtml);
+        self::assertStringContainsString($expectedAvailable.' ILS', $reviewHtml);
+        $confirm = ['confirm'=>'1', 'key'=>$terms['key']];
+        $this->submitLink($source, $confirm)->assertRedirect();
+        $this->submitLink($source, $confirm)->assertRedirect();
+        return [$url, $reviewHtml];
+    }
+
     public function testCashAndDebtAreConserved(): void
     {
         $clinic = $this->clinic;
@@ -86,10 +187,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $service = new \App\Services\ReceiptAllocation($this->db);
         $request = fn($op) => ['operation'=>$op, 'key'=>bin2hex(random_bytes(16)), 'reason'=>'Synthetic correction'];
         $apply = $request('apply') + ['target'=>(string)$invoice, 'amount'=>'200'];
-        $this->reject(fn() => $service->execute($clinic, $actor, $source, $apply));
-        require_once APPPATH.'Database/Migrations/2026-12-22-000001_LinkStandaloneReceipts.php';
-        (new \App\Database\Migrations\LinkStandaloneReceipts())->up();
-        $this->db->resetDataCache();
+        if (!$this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
+            $this->reject(fn() => $service->execute($clinic, $actor, $source, $apply));
+            $this->ensureLinkSchema();
+        }
         $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $this->day())['day']['totals'];
         $balance = fn($id) => (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $id)['outstanding_cents'];
         $post = function ($source, $input) use ($service, $clinic, $actor) {
@@ -108,7 +209,12 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->reject(fn() => $service->execute($clinic, $actor, $source, $apply, $old['current']));
         self::assertSame('0.00', $post($source, $apply)['available']);
         $this->reject(fn() => $service->execute($clinic, $actor, $source, $second, $old['current']));
-        $this->reject(fn() => $service->execute($clinic, $actor, $source, $request('void')));
+        // R3 replaces linked-void refusal with a single atomic preview showing release + reversal;
+        // preview only here to keep the conservation counts below unchanged.
+        $linkedVoidPreview = $service->execute($clinic, $actor, $source, $request('void'));
+        self::assertSame('void', $linkedVoidPreview['operation']);
+        self::assertSame('0.00', $linkedVoidPreview['available']);
+        self::assertSame('500.00', $linkedVoidPreview['changes'][$invoice]['after']);
         self::assertSame(30000, $balance($invoice));
         self::assertSame(20000, $cash()['net']);
         $wrong = $this->record(200, true);
@@ -218,19 +324,18 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 
         // Fail the second leg and audit separately on this run's private schema.
         foreach (['finance_receipt_links'=>'NEW.leg=2','activity_logs'=>"NEW.action='receipt_apply'"] as $table=>$condition) {
-            $this->db->query("CREATE TRIGGER fail_$table BEFORE INSERT ON $table FOR EACH ROW
-                BEGIN IF $condition THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
-            try {
-                $service->execute($clinic,$actor,$retry,$terms,$proof);
-                self::fail('Injected failure committed');
-            } catch (\RuntimeException $e) {
-                $this->db->resetTransStatus();
-            }
-            self::assertSame(0,$this->db->transDepth);
-            self::assertSame([],\App\Services\ReceiptAllocation::history($this->db,$clinic,$retry));
-            self::assertSame(15800,$balance((int)$a));
-            self::assertSame(30000,$balance($invoice));
-            $this->db->query("DROP TRIGGER fail_$table");
+            $this->withFailureTrigger("fail_$table", $table, $condition, function () use ($service, $clinic, $actor, $retry, $terms, $proof, $balance, $a, $invoice): void {
+                try {
+                    $service->execute($clinic,$actor,$retry,$terms,$proof);
+                    self::fail('Injected failure committed');
+                } catch (\RuntimeException $e) {
+                    $this->db->resetTransStatus();
+                }
+                self::assertSame(0,$this->db->transDepth);
+                self::assertSame([],\App\Services\ReceiptAllocation::history($this->db,$clinic,$retry));
+                self::assertSame(15800,$balance((int)$a));
+                self::assertSame(30000,$balance($invoice));
+            });
         }
 
         require_once dirname(__DIR__).'/_support/ReceiptAllocationRace.php';
@@ -261,10 +366,1540 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertContains($invoice, array_column($second['rows'],'id'));
     }
 
+    public function testR1PreservesFundsAcrossDaysAndRejectsInvalidDates(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $yesterday = $this->shiftDay($today, -1);
+        $twoDaysAgo = $this->shiftDay($today, -2);
+        $tomorrow = $this->shiftDay($today, 1);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // Monday 500 advance explicitly classified as patient_advance; 300 applied Monday, 200 applied Tuesday.
+        $advance = $this->record(500, true, $yesterday);
+        $originalReceipt = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$advance])->get()->getRowArray();
+        $invoice = $this->record(500, false, $yesterday);
+
+        // Unclassified historical receipt MUST require explicit classification before spending.
+        $unclassifiedState = $service->inspect($clinic, $originalReceipt, $today);
+        self::assertFalse($unclassifiedState['eligible']);
+        self::assertTrue($unclassifiedState['requires_classification']);
+        self::assertSame('unclassified_historical', $unclassifiedState['classification']);
+        self::assertSame('historical_unclassified', $unclassifiedState['reason_code']);
+        self::assertSame(50000, $unclassifiedState['recorded_remainder_cents']);
+        self::assertNull($unclassifiedState['usable_now_cents']);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $advance, $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'300'])),
+            'RECEIPT_CLASSIFICATION_REQUIRED'
+        );
+
+        // Classify Monday advance explicitly via authorized workflow.
+        $classKey = bin2hex(random_bytes(16));
+        $classPreview = $service->classify($clinic, $actor, $advance, 'patient_advance', 'Confirmed patient advance', $classKey);
+        $classResult = $service->classify($clinic, $actor, $advance, 'patient_advance', 'Confirmed patient advance', $classKey, $classPreview['current']);
+        self::assertFalse($classResult['replayed']);
+        self::assertSame('patient_advance', $classResult['classification']);
+        self::assertTrue($service->canOffer($clinic, $originalReceipt, $today));
+
+        // Seed Monday's already-posted 300 allocation so Monday's snapshot can be checked before Tuesday's write
+        // without altering production time or adding test-only bypasses.
+        $mondayKey = bin2hex(random_bytes(16));
+        $mondayCreated = $yesterday.' 11:00:00';
+        $this->db->table(\App\Services\ReceiptAllocation::TABLE)->insert([
+            'clinic_id'=>$clinic, 'receipt_id'=>$advance, 'invoice_id'=>$invoice, 'void_payment_id'=>null,
+            'actor_id'=>$actor, 'request_key'=>$mondayKey, 'input_hash'=>hash('sha256', 'monday-synthetic-300'),
+            'leg'=>1, 'operation'=>'apply', 'amount_base'=>'300.00', 'currency'=>'ILS',
+            'reason'=>'Monday partial application', 'business_date'=>$yesterday, 'created_at'=>$mondayCreated,
+        ]);
+        $mondayLinkId = (int)$this->db->insertID();
+        $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$invoice])->update([
+            'balance_due'=>'200.00', 'payment_status'=>'partial', 'updated_at'=>$mondayCreated,
+        ]);
+        $this->db->table('activity_logs')->insert([
+            'clinic_id'=>$clinic, 'user_id'=>$actor, 'action'=>'receipt_apply', 'entity_type'=>'finance',
+            'entity_id'=>$advance, 'description'=>'receipt_apply', 'created_at'=>$mondayCreated, 'updated_at'=>$mondayCreated,
+            'metadata'=>json_encode([
+                'booked_currency'=>'ILS', 'source_finance_id'=>$advance, 'link_id'=>$mondayLinkId,
+                'amount'=>'300.00', 'business_date'=>$yesterday, 'reason'=>'Monday partial application',
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        $mondayLinkRow = $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic, 'id'=>$mondayLinkId])->get()->getRowArray();
+
+        // Snapshot Monday BEFORE Tuesday's write: 200 due, 200 available, 500 cash on Monday.
+        $cashService = new \App\Services\FinanceCashReadService($this->db);
+        self::assertSame(20000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice, false, $yesterday)['outstanding_cents']);
+        $mondayHistory = \App\Services\ReceiptAllocation::history($this->db, $clinic, $advance);
+        self::assertSame(20000, \App\Services\ReceiptAllocation::funds(50000, $mondayHistory)['free']);
+        $mondayProjected = \App\Services\StandaloneReceiptProjection::position($originalReceipt, $mondayHistory);
+        self::assertSame('300.00', $mondayProjected['allocated_base']);
+        self::assertSame('200.00', $mondayProjected['available_base']);
+        $statements = new \App\Services\FinanceStatementReadService($this->db);
+        $mondayStatement = $statements->statement($clinic, 'patient', $this->patient, $yesterday, $yesterday, 'ILS');
+        self::assertSame(200.0, (float)$mondayStatement['totals']['ILS']['closing']);
+        $mondayCashBefore = $cashService->dailyOwnerReceipts($clinic, $yesterday)['day']['totals'];
+        self::assertSame(50000, $mondayCashBefore['gross']);
+        self::assertSame(50000, $mondayCashBefore['net']);
+
+        // Apply remaining 200 on Tuesday (today) through the real service.
+        $tuesdayInput = $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'200']);
+        [$previewTuesday, $postedTuesday] = $this->previewAndConfirm($service, $advance, $tuesdayInput);
+        self::assertSame('0.00', $previewTuesday['available']);
+
+        // Original receipt row and Monday's link row MUST remain completely unchanged.
+        $afterTuesday = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$advance])->get()->getRowArray();
+        foreach (['transaction_date','paid_date','payment_method','liquidity_account','total_amount','amount_paid','balance_due','exchange_rate','currency','transaction_id'] as $col) {
+            self::assertSame($originalReceipt[$col], $afterTuesday[$col], "R1 must preserve original receipt field '$col'.");
+        }
+        self::assertSame($mondayLinkRow, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic, 'id'=>$mondayLinkId])->get()->getRowArray());
+        $tuesdayLink = $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic, 'id'=>$postedTuesday['id']])->get()->getRowArray();
+        self::assertSame($today, $tuesdayLink['business_date']);
+        self::assertNotEmpty($tuesdayLink['created_at']);
+
+        // Recheck Monday unchanged: still 200 due as of Monday, still 500 cash Monday, zero cash Tuesday.
+        self::assertSame(20000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice, false, $yesterday)['outstanding_cents']);
+        $mondayCashAfter = $cashService->dailyOwnerReceipts($clinic, $yesterday)['day']['totals'];
+        $tuesdayCash = $cashService->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        self::assertSame($mondayStatement['totals'], $statements->statement($clinic, 'patient', $this->patient, $yesterday, $yesterday, 'ILS')['totals']);
+        $tuesday = $statements->statement($clinic, 'patient', $this->patient, $today, $today, 'ILS');
+        self::assertSame(200.0, (float)$tuesday['totals']['ILS']['opening']);
+        self::assertNotNull($tuesday['totals']['ILS']['closing']);
+        self::assertSame(0.0, (float)$tuesday['totals']['ILS']['closing']);
+        self::assertSame(50000, $mondayCashAfter['gross']);
+        self::assertSame(50000, $mondayCashAfter['net']);
+        self::assertSame(0, $tuesdayCash['gross']);
+        self::assertSame(0, $tuesdayCash['net']);
+
+        // All current readers agree: invoice settled, zero available, openInvoices empty.
+        self::assertSame(0, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+        self::assertSame(0.0, (float)(new \App\Services\FinanceObligationReadService($this->db))->patientPositions($clinic, $this->patient, [$invoice])[$invoice]['remaining']);
+        self::assertSame(0, (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinic, [$invoice])[$invoice]['remaining_base_cents']);
+        $projected = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$afterTuesday], $clinic)[0]['standalone_receipt'];
+        self::assertSame('500.00', $projected['net_base']);
+        self::assertSame('500.00', $projected['allocated_base']);
+        self::assertSame('0.00', $projected['available_base']);
+        self::assertSame(0, (new \App\Services\FinanceStatementReadService($this->db))->openInvoices($clinic, $this->patient, 'ILS')['count']);
+
+        // Separate income classification blocks spending and distinguishes recorded remainder from usable funds.
+        $separate = $this->record(100, true, $yesterday);
+        $targetInv = $this->record(100, false, $yesterday);
+        $sepKey = bin2hex(random_bytes(16));
+        $sepPreview = $service->classify($clinic, $actor, $separate, 'separate_income', 'Non-advance service income', $sepKey);
+        $service->classify($clinic, $actor, $separate, 'separate_income', 'Non-advance service income', $sepKey, $sepPreview['current']);
+        $sepRow = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$separate])->get()->getRowArray();
+        $sepInspect = $service->inspect($clinic, $sepRow, $today);
+        self::assertFalse($sepInspect['eligible']);
+        self::assertSame('classified_income', $sepInspect['classification']);
+        self::assertSame(0, $sepInspect['usable_now_cents']);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $separate, $this->linkRequest('apply', ['target'=>(string)$targetInv, 'amount'=>'50'])),
+            'RECEIPT_CLASSIFIED_SEPARATE_INCOME'
+        );
+
+        // No formal closed-period lock table exists in the app; prove the enforced non-backdating rule
+        // (clinic today only — cannot backdate into prior day or postdate into tomorrow).
+        $datedReceipt = $this->record(100, true, $yesterday);
+        foreach ([$yesterday, $twoDaysAgo, $tomorrow] as $badDate) {
+            $this->rejectCode(
+                fn() => $service->execute($clinic, $actor, $datedReceipt,
+                    $this->linkRequest('apply', ['target'=>(string)$targetInv, 'amount'=>'50', 'business_date'=>$badDate, 'classification'=>'patient_advance'])),
+                'RECEIPT_DATE_BACKDATE_FORBIDDEN'
+            );
+        }
+
+        // Historical/ambiguous entries (foreign FX rate, source_entity_type) must prove no spendable credit.
+        $foreignFx = $this->record(100, true, $yesterday, ['currency'=>'USD', 'exchange_rate'=>'3.700000', 'amount'=>370, 'total_amount'=>370, 'amount_paid'=>370]);
+        $legacySource = $this->record(100, true, $yesterday, ['source_entity_type'=>'legacy_import']);
+        foreach ([$foreignFx, $legacySource] as $restrictedId) {
+            $row = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$restrictedId])->get()->getRowArray();
+            self::assertFalse($service->canOffer($clinic, $row, $today));
+            $this->rejectCode(
+                fn() => $service->execute($clinic, $actor, $restrictedId, $this->linkRequest('apply', ['target'=>(string)$targetInv, 'amount'=>'10', 'classification'=>'patient_advance'])),
+                'RECEIPT_RESTRICTED'
+            );
+        }
+
+        // Cross-day receipt web view shows original receipt date in EN & AR.
+        foreach (['ar','en'] as $locale) {
+            $this->login($locale);
+            $html = $this->get("/finance/$datedReceipt?correct=1")->response()->getBody();
+            self::assertStringContainsString(lang('ReceiptLink.originalReceiptDate', [], $locale), $html);
+            self::assertStringContainsString($yesterday, $html);
+            self::assertStringNotContainsString('ReceiptLink.', $html);
+        }
+    }
+
+    public function testR1WebPanelAllowsExplicitClassificationOfOlderReceipt(): void
+    {
+        // Red regression test for Finance.php buildReceiptPanel() returning restricted=true
+        // with empty operations when can_classify=true and requires_classification=true.
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $yesterday = $this->shiftDay($today, -1);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        $olderReceipt = $this->record(300, true, $yesterday);
+        $olderInvoice = $this->record(300, false, $yesterday);
+        $separateReceipt = $this->record(100, true, $yesterday);
+        $sepKey = bin2hex(random_bytes(16));
+        $sepPreview = $service->classify($clinic, $actor, $separateReceipt, 'separate_income', 'Non-advance service income', $sepKey);
+        $service->classify($clinic, $actor, $separateReceipt, 'separate_income', 'Non-advance service income', $sepKey, $sepPreview['current']);
+
+        // 1. Real routed detail screen offers explicit classification + apply form (not a dead-end restricted panel).
+        foreach (['ar', 'en'] as $locale) {
+            $this->login($locale);
+            $response = $this->get("/finance/$olderReceipt?correct=1");
+            $response->assertOK();
+            $html = $response->response()->getBody();
+            self::assertStringContainsString('name="classification"', $html);
+            self::assertStringContainsString('value="patient_advance"', $html);
+            self::assertStringContainsString('name="target"', $html);
+            self::assertStringContainsString(lang('ReceiptLink.classifyConfirm', [], $locale), $html);
+            self::assertStringContainsString(lang('ReceiptLink.apply', [], $locale), $html);
+            self::assertStringNotContainsString('ReceiptLink.', $html);
+        }
+
+        // 2. No implicit classification: omitting classification=patient_advance must not preview or mutate.
+        $noClassTerms = $this->linkRequest('apply', ['target'=>(string)$olderInvoice, 'amount'=>'200.00', 'reason'=>'Attempt without classification']);
+        $noClassUrl = $this->submitLink($olderReceipt, $noClassTerms)->getRedirectUrl();
+        self::assertStringNotContainsString('?review_link=', $noClassUrl);
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $olderReceipt));
+        self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$olderReceipt, 'action'=>'receipt_classify'])->countAllResults());
+        self::assertSame(30000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $olderInvoice)['outstanding_cents']);
+
+        // 3. Separate income stays denied for spending in both routed panel and direct POST,
+        //    while offering explicit classify -> patient_advance (never pre-checked) before history exists.
+        $sepHtml = $this->get("/finance/$separateReceipt?correct=1")->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.restrictedTitle'), $sepHtml);
+        self::assertStringContainsString(lang('ReceiptLink.class_classified_income'), $sepHtml);
+        self::assertStringContainsString('data-rl-op="classify"', $sepHtml);
+        self::assertStringNotContainsString('name="target"', $sepHtml);
+        $sepAttempt = $this->linkRequest('apply', ['target'=>(string)$olderInvoice, 'amount'=>'50.00', 'classification'=>'patient_advance', 'reason'=>'Denied separate income']);
+        self::assertStringNotContainsString('?review_link=', $this->submitLink($separateReceipt, $sepAttempt)->getRedirectUrl());
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $separateReceipt));
+
+        // 4. Explicit classification=patient_advance previews first (no commit yet), then confirms once.
+        $cashService = new \App\Services\FinanceCashReadService($this->db);
+        $mondayCashBefore = $cashService->dailyOwnerReceipts($clinic, $yesterday)['day']['totals'];
+        $terms = $this->linkRequest('apply', [
+            'target'=>(string)$olderInvoice, 'amount'=>'200.00',
+            'classification'=>'patient_advance', 'reason'=>'Confirmed patient advance',
+        ]);
+        $reviewUrl = $this->submitLink($olderReceipt, $terms)->getRedirectUrl();
+        self::assertStringContainsString('?review_link='.$terms['key'], $reviewUrl);
+        $reviewHtml = $this->withSession()->withHeaders([])->get("/finance/$olderReceipt?review_link=".$terms['key'])->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.class_classified_advance'), $reviewHtml);
+        self::assertStringContainsString('100.00 ILS', $reviewHtml);
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $olderReceipt));
+        self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$olderReceipt, 'action'=>'receipt_classify'])->countAllResults());
+        self::assertSame(30000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $olderInvoice)['outstanding_cents']);
+
+        $this->submitLink($olderReceipt, ['confirm'=>'1', 'key'=>$terms['key']])->assertRedirect();
+        self::assertSame(10000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $olderInvoice)['outstanding_cents']);
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$olderReceipt, 'action'=>'receipt_classify'])->countAllResults());
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$olderReceipt, 'action'=>'receipt_apply'])->countAllResults());
+        $olderRow = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$olderReceipt])->get()->getRowArray();
+        self::assertSame('100.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$olderRow], $clinic)[0]['standalone_receipt']['available_base']);
+
+        // Earlier statements and Monday/Tuesday cash totals remain completely unaffected.
+        self::assertSame(30000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $olderInvoice, false, $yesterday)['outstanding_cents']);
+        self::assertSame($mondayCashBefore, $cashService->dailyOwnerReceipts($clinic, $yesterday)['day']['totals']);
+        self::assertSame(0, $cashService->dailyOwnerReceipts($clinic, $today)['day']['totals']['net']);
+    }
+
+    public function testR1ClassifySeparateIncomeAndReversibleOnlyWithoutHistory(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $yesterday = $this->shiftDay($today, -1);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        $receipt = $this->record(250, true, $yesterday);
+        $invoice = $this->record(250, false, $yesterday);
+
+        // 1. Web UI offers classify (patient_advance / separate_income) in EN & AR with no pre-selected attestation.
+        foreach (['ar', 'en'] as $locale) {
+            $this->login($locale);
+            $html = $this->get("/finance/$receipt?correct=1")->response()->getBody();
+            self::assertStringContainsString('data-rl-op="classify"', $html);
+            self::assertStringContainsString(lang('ReceiptLink.classify', [], $locale), $html);
+            self::assertStringContainsString(lang('ReceiptLink.classifyOptionIncome', [], $locale), $html);
+            self::assertStringContainsString(lang('ReceiptLink.classifyOptionAdvance', [], $locale), $html);
+            self::assertStringNotContainsString('ReceiptLink.', $html);
+        }
+
+        // 2. Web flow: unclassified -> separate_income (preview -> confirm -> replay).
+        $toIncomeKey = bin2hex(random_bytes(16));
+        $toIncomeTerms = ['operation' => 'classify', 'key' => $toIncomeKey, 'classification' => 'separate_income', 'reason' => 'Confirmed separate clinic sale'];
+        $reviewUrl = $this->submitLink($receipt, $toIncomeTerms)->getRedirectUrl();
+        self::assertStringContainsString('?review_link=' . $toIncomeKey, $reviewUrl);
+        $reviewHtml = $this->withSession()->withHeaders([])->get("/finance/$receipt?review_link=" . $toIncomeKey)->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.confirm_classify'), $reviewHtml);
+        self::assertStringContainsString(lang('ReceiptLink.class_classified_income'), $reviewHtml);
+        $this->submitLink($receipt, ['confirm' => '1', 'key' => $toIncomeKey])->assertRedirect();
+        $this->submitLink($receipt, ['confirm' => '1', 'key' => $toIncomeKey])->assertRedirect();
+
+        $incomeLogs = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'ASC')->get()->getResultArray();
+        self::assertCount(1, $incomeLogs);
+        $incomeMeta = json_decode((string)$incomeLogs[0]['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('separate_income', $incomeMeta['classification']);
+        self::assertNull($incomeMeta['previous_classification']);
+        self::assertNull($incomeMeta['previous_classification_log_id']);
+
+        // 3. Stale flip across tabs: Tab A previews separate_income -> patient_advance, Tab B writes first, Tab A confirm fails STALE.
+        $tabAKey = bin2hex(random_bytes(16));
+        $tabAPreview = $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Tab A flip', $tabAKey);
+        $tabBKey = bin2hex(random_bytes(16));
+        $tabBPreview = $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Tab B flip', $tabBKey);
+        $tabBPosted = $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Tab B flip', $tabBKey, $tabBPreview['current']);
+        self::assertFalse($tabBPosted['replayed']);
+        $this->rejectCode(
+            fn() => $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Tab A flip', $tabAKey, $tabAPreview['current']),
+            'SETTLEMENT_STALE'
+        );
+
+        // Append-only history records previous_classification and previous_classification_log_id.
+        $advanceLogs = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'ASC')->get()->getResultArray();
+        self::assertCount(2, $advanceLogs);
+        $advanceMeta = json_decode((string)$advanceLogs[1]['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('patient_advance', $advanceMeta['classification']);
+        self::assertSame('separate_income', $advanceMeta['previous_classification']);
+        self::assertSame((int)$incomeLogs[0]['id'], (int)$advanceMeta['previous_classification_log_id']);
+
+        // 4. Stale execute() apply across tabs: preview apply, then flip patient_advance -> separate_income, confirm fails.
+        $applyTerms = $this->linkRequest('apply', ['target' => (string)$invoice, 'amount' => '100.00']);
+        $applyPreview = $service->execute($clinic, $actor, $receipt, $applyTerms);
+        $flipBackKey = bin2hex(random_bytes(16));
+        $flipBackPreview = $service->classify($clinic, $actor, $receipt, 'separate_income', 'Actually separate income', $flipBackKey);
+        $service->classify($clinic, $actor, $receipt, 'separate_income', 'Actually separate income', $flipBackKey, $flipBackPreview['current']);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $applyTerms, $applyPreview['current']),
+            'RECEIPT_CLASSIFIED_SEPARATE_INCOME'
+        );
+
+        // Flip back to patient_advance while history === [] via web flow, then apply -> locks classification.
+        $reAdvanceKey = bin2hex(random_bytes(16));
+        $this->submitLink($receipt, ['operation' => 'classify', 'key' => $reAdvanceKey, 'classification' => 'patient_advance', 'reason' => 'Verified patient advance'])->assertRedirect();
+        $this->submitLink($receipt, ['confirm' => '1', 'key' => $reAdvanceKey])->assertRedirect();
+        $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', ['target' => (string)$invoice, 'amount' => '100.00']));
+
+        // 5. Once history !== [], classify() MUST refuse with RECEIPT_CLASSIFICATION_LOCKED and panel hides classify.
+        $this->rejectCode(
+            fn() => $service->classify($clinic, $actor, $receipt, 'separate_income', 'Too late', bin2hex(random_bytes(16))),
+            'RECEIPT_CLASSIFICATION_LOCKED'
+        );
+        $lockedHtml = $this->get("/finance/$receipt?correct=1")->response()->getBody();
+        self::assertStringNotContainsString('data-rl-op="classify"', $lockedHtml);
+    }
+
+    public function testP1ClassifiedReceiptOwnershipAndTermsProtectedAcrossWebApiAndDirectTamper(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $yesterday = $this->shiftDay($today, -1);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        $patientA = $this->patient;
+        $patientB = $this->createPatient('reassignedb', '0599888777');
+        $receipt = $this->record(200, true, $yesterday, ['patient_id' => $patientA, 'notes' => 'Initial note']);
+        $invA = $this->record(300, false, $yesterday, ['patient_id' => $patientA]);
+        $invB = $this->record(300, false, $yesterday, ['patient_id' => $patientB]);
+
+        $token = (new \App\Models\ApiTokenModel())->generateToken($actor, 'p1-classify-guard');
+        $apiHeaders = static fn(array $extra = []): array => $extra + [
+            'Authorization' => 'Bearer ' . $token,
+            'X-Clinic-Id' => (string) $clinic,
+            'Content-Type' => 'application/json',
+        ];
+        $etagUnclassified = $this->withHeaders($apiHeaders())->get("/api/v1/finances/$receipt")->response()->getHeaderLine('ETag');
+        self::assertNotEmpty($etagUnclassified);
+
+        // Classify receipt as Patient A's unapplied patient_advance.
+        $classKey = bin2hex(random_bytes(16));
+        $classPreview = $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Confirmed Patient A advance', $classKey);
+        $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Confirmed Patient A advance', $classKey, $classPreview['current']);
+
+        // ETag must rotate once classified so stale If-Match API PUT fails closed with 412.
+        $etagClassified = $this->withHeaders($apiHeaders())->get("/api/v1/finances/$receipt")->response()->getHeaderLine('ETag');
+        self::assertNotSame($etagUnclassified, $etagClassified);
+        $stalePut = $this->withHeaders($apiHeaders(['If-Match' => $etagUnclassified]))
+            ->withBody(json_encode(['notes' => 'Stale note update'], JSON_THROW_ON_ERROR))
+            ->put("/api/v1/finances/$receipt")->response();
+        self::assertSame(412, $stalePut->getStatusCode());
+
+        // Verify stored audit row binds patient_id, total_amount, and receipt_terms_hash.
+        $classRow = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'DESC')->limit(1)->get()->getRowArray();
+        $classMeta = json_decode((string) $classRow['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame($patientA, (int) $classMeta['patient_id']);
+        self::assertSame('200.00', $classMeta['total_amount']);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', (string) $classMeta['receipt_terms_hash']);
+
+        // 1. Web edit guard: material changes rejected with ReceiptLink.classificationEditLocked; notes-only allowed.
+        $getRow = fn(): array => $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $receipt])->get()->getRowArray();
+        $webEdit = function (array $overrides) use ($receipt, $getRow, $clinic) {
+            $row = $getRow();
+            $hash = service('security')->getHash();
+            $sec = config('Security');
+            $this->withSession()->withHeaders(['Cookie' => $sec->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash]);
+            return $this->postRenderedFields("/finance/$receipt/update", $overrides + [
+                'patient_id' => (string) $row['patient_id'],
+                'examination_id' => (string) ($row['examination_id'] ?? ''),
+                'transaction_type' => (string) $row['transaction_type'],
+                'amount_original' => (string) $row['amount_original'],
+                'currency' => (string) $row['currency'],
+                'payment_method' => (string) $row['payment_method'],
+                'service_type' => (string) ($row['service_type'] ?? 'other'),
+                'discount_amount' => (string) ($row['discount_amount'] ?? '0'),
+                'tax_percentage' => (string) ($row['tax_percentage'] ?? '0'),
+                'paid_date' => (string) $row['paid_date'],
+                'transaction_date' => (string) $row['transaction_date'],
+                'description' => (string) ($row['description'] ?? ''),
+                'notes' => (string) ($row['notes'] ?? ''),
+                'parent_version' => \App\Services\FinanceSettlementRequestService::parentVersion($row),
+                'rendered_clinic_id' => (string) $clinic,
+                'rendered_context' => \App\Libraries\StudioContext::marker(),
+                $sec->tokenName => $hash,
+            ]);
+        };
+        foreach ([
+            ['patient_id' => (string) $patientB],
+            ['amount_original' => '210.00'],
+            ['currency' => 'USD'],
+            ['payment_method' => 'card'],
+            ['paid_date' => $today],
+            ['transaction_date' => $today],
+        ] as $badWeb) {
+            $res = $webEdit($badWeb);
+            self::assertTrue($res->isRedirect());
+            $after = $getRow();
+            self::assertSame($patientA, (int) $after['patient_id']);
+            self::assertSame('200.00', $after['total_amount']);
+            self::assertSame('ILS', $after['currency']);
+            self::assertSame('cash', $after['payment_method']);
+            self::assertSame($yesterday, $after['paid_date']);
+            self::assertSame($yesterday, $after['transaction_date']);
+        }
+        $webNoteRes = $webEdit(['notes' => 'Updated web note']);
+        self::assertTrue($webNoteRes->isRedirect());
+        self::assertSame('Updated web note', $getRow()['notes']);
+
+        // 2. API PUT guard: material changes return 409 CONFLICT with classificationEditLocked; notes-only returns 200.
+        foreach ([
+            ['patient_id' => $patientB],
+            ['amount' => '210.00'],
+            ['amount_original' => '210.00'],
+            ['payment_method' => 'card'],
+            ['transaction_date' => $today],
+        ] as $badApi) {
+            $res = $this->withHeaders($apiHeaders())
+                ->withBody(json_encode($badApi, JSON_THROW_ON_ERROR))
+                ->put("/api/v1/finances/$receipt")->response();
+            self::assertSame(409, $res->getStatusCode());
+            self::assertStringContainsString(lang('ReceiptLink.classificationEditLocked'), $res->getBody());
+            self::assertSame($patientA, (int) $getRow()['patient_id']);
+        }
+        $apiNoteRes = $this->withHeaders($apiHeaders())
+            ->withBody(json_encode(['notes' => 'Updated API note'], JSON_THROW_ON_ERROR))
+            ->put("/api/v1/finances/$receipt")->response();
+        self::assertSame(200, $apiNoteRes->getStatusCode());
+        self::assertSame('Updated API note', $getRow()['notes']);
+
+        // 3. Defense-in-depth after direct DB tamper bypassing web/API guards:
+        //    preview for Patient A -> tamper patient_id to Patient B -> confirm A fails STALE,
+        //    and applying to Patient B without fresh classification fails RECEIPT_CLASSIFICATION_REQUIRED.
+        $applyA = $this->linkRequest('apply', ['target' => (string) $invA, 'amount' => '100.00']);
+        $previewA = $service->execute($clinic, $actor, $receipt, $applyA);
+        $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $receipt])->update(['patient_id' => $patientB]);
+        $this->rejectCode(fn() => $service->execute($clinic, $actor, $receipt, $applyA, $previewA['current']), 'SETTLEMENT_STALE');
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('apply', ['target' => (string) $invB, 'amount' => '100.00'])),
+            'RECEIPT_CLASSIFICATION_REQUIRED'
+        );
+        $inspected = $service->inspect($clinic, $getRow(), $today);
+        self::assertFalse($inspected['eligible']);
+        self::assertTrue($inspected['requires_classification']);
+        self::assertSame('classification_terms_changed', $inspected['reason_code']);
+        self::assertNull($inspected['usable_now_cents']);
+
+        // Safe recovery: fresh explicit classification under verified terms preserves original audit row.
+        $recoverKey = bin2hex(random_bytes(16));
+        $recoverPreview = $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Re-verified ownership', $recoverKey);
+        $service->classify($clinic, $actor, $receipt, 'patient_advance', 'Re-verified ownership', $recoverKey, $recoverPreview['current']);
+        $logsAfter = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'ASC')->get()->getResultArray();
+        self::assertCount(2, $logsAfter);
+        self::assertSame($classRow['metadata'], $logsAfter[0]['metadata']);
+        self::assertTrue($service->inspect($clinic, $getRow(), $today)['eligible']);
+
+        // 4. Legacy classification rows without a valid 64-hex receipt_terms_hash fail closed
+        //    (even when partial legacy metadata fields match), while linked history stays readable.
+        $legacyNoHash = $this->record(120, true, $yesterday, ['patient_id' => $patientA]);
+        $legacyBadHash = $this->record(130, true, $yesterday, ['patient_id' => $patientA]);
+        $legacyInv = $this->record(200, false, $yesterday, ['patient_id' => $patientA]);
+        foreach ([
+            [$legacyNoHash, ['classification' => 'patient_advance', 'booked_currency' => 'ILS', 'original_receipt_date' => $yesterday, 'original_transaction_date' => $yesterday, 'reason' => 'Legacy no hash']],
+            [$legacyBadHash, ['classification' => 'patient_advance', 'patient_id' => $patientA, 'total_amount' => '130.00', 'booked_currency' => 'ILS', 'original_receipt_date' => $yesterday, 'original_transaction_date' => $yesterday, 'receipt_terms_hash' => 'invalid-hash', 'reason' => 'Legacy bad hash']],
+        ] as [$legId, $meta]) {
+            $this->db->table('activity_logs')->insert([
+                'clinic_id' => $clinic, 'user_id' => $actor, 'action' => 'receipt_classify',
+                'entity_type' => 'finance', 'entity_id' => $legId, 'description' => 'receipt_classify',
+                'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
+                'created_at' => $yesterday . ' 12:00:00', 'updated_at' => $yesterday . ' 12:00:00',
+            ]);
+            $legRow = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $legId])->get()->getRowArray();
+            $legInspect = $service->inspect($clinic, $legRow, $today);
+            self::assertFalse($legInspect['eligible']);
+            self::assertTrue($legInspect['requires_classification']);
+            self::assertSame('classification_terms_changed', $legInspect['reason_code']);
+            self::assertNull($legInspect['usable_now_cents']);
+            $this->rejectCode(
+                fn() => $service->execute($clinic, $actor, $legId, $this->linkRequest('apply', ['target' => (string) $legacyInv, 'amount' => '20.00'])),
+                'RECEIPT_CLASSIFICATION_REQUIRED'
+            );
+        }
+
+        // Legacy linked history remains readable after applying a verified receipt.
+        $linkedReceipt = $this->record(100, true, $yesterday, ['patient_id' => $patientA]);
+        $this->previewAndConfirm($service, $linkedReceipt, $this->linkRequest('apply', [
+            'target' => (string) $legacyInv, 'amount' => '40.00', 'classification' => 'patient_advance', 'reason' => 'Verified advance',
+        ]));
+        $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $linkedReceipt, 'action' => 'receipt_classify'])
+            ->update(['metadata' => json_encode(['classification' => 'patient_advance', 'reason' => 'Legacy linked'], JSON_THROW_ON_ERROR)]);
+        $linkedRow = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $linkedReceipt])->get()->getRowArray();
+        self::assertTrue($service->inspect($clinic, $linkedRow, $today)['eligible']);
+        self::assertCount(1, \App\Services\ReceiptAllocation::history($this->db, $clinic, $linkedReceipt));
+    }
+
+    public function testDailyReceiptsCrossPageEligibilityAndVoidStatusAcrossPages(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // Seed 105 same-day direct receipts (>100 page size). Void an older receipt so its gross
+        // row and void correction can land across separate pages.
+        $ids = [];
+        for ($i = 0; $i < 105; $i++) {
+            $ids[] = $this->record(10, true, $today, ['created_at' => $today . sprintf(' 08:%02d:%02d', intdiv($i, 60), $i % 60)]);
+        }
+        $voidedId = $ids[0];
+        $activeId = $ids[1];
+        $this->previewAndConfirm($service, $voidedId, $this->linkRequest('void', ['reason' => 'Duplicate entry']));
+
+        $page1 = $this->get('/finance?day_page=1');
+        $page1->assertOK();
+        $html1 = html_entity_decode($page1->response()->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $page2 = $this->get('/finance?day_page=2');
+        $page2->assertOK();
+        $html2 = html_entity_decode($page2->response()->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $combined = $html1 . "\n" . $html2;
+
+        // Voided receipt MUST NEVER offer the daily "Correct payment" link on either page.
+        self::assertStringNotContainsString("finance/{$voidedId}?correct=1#receipt-links", $combined);
+        // Active unvoided direct receipt MUST offer "Correct payment" on the page where it appears.
+        self::assertStringContainsString("finance/{$activeId}?correct=1#receipt-links", $combined);
+        // Exactly 104 of the 105 direct receipts offer "Correct payment" across the two pages.
+        self::assertSame(104, substr_count($combined, 'class="finance-day-correct"'));
+        // Verify daily pagination actually spanned 2 pages (>100 rows).
+        self::assertStringContainsString('1 / 2', $html1);
+        self::assertStringContainsString('2 / 2', $html2);
+        // Verify void correction and its gross row are present in the daily summary across pages.
+        $daySummary = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day'];
+        self::assertSame(106, $daySummary['count']);
+        $totals = $daySummary['totals'];
+        self::assertSame(105000, $totals['gross']);
+        self::assertSame(1000, $totals['corrections']);
+        self::assertSame(104000, $totals['net']);
+
+        // EXPLAIN check on latestClassificationId query for reporting.
+        $explainSql = $this->db->table('activity_logs')->select('id')
+            ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $activeId, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'DESC')->limit(1)->getCompiledSelect();
+        $plan = $this->db->query('EXPLAIN ' . $explainSql)->getResultArray();
+        self::assertNotEmpty($plan);
+        fwrite(STDERR, "\n[EXPLAIN latestClassificationId] " . json_encode($plan) . "\n");
+    }
+
+    public function testR2RefundAttributionPerReceiptAndUnrelatedRefundDoesNotFreeze(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // 1. Attributable, unrelated standalone refund (finances.transaction_type='refund') on an earlier receipt.
+        $earlierReceipt = $this->record(150, true, $today);
+        $this->record(50, false, $today, [
+            'transaction_type'=>'refund', 'source_entity_type'=>'finance', 'source_entity_id'=>$earlierReceipt,
+            'amount_paid'=>50, 'balance_due'=>0, 'payment_status'=>'paid', 'paid_date'=>$today,
+        ]);
+
+        // 2. Strictly prior unlinked standalone refund (lower id, earlier date and created_at).
+        $priorDate = $this->shiftDay($today, -3);
+        $this->record(25, false, $priorDate, [
+            'transaction_type'=>'refund', 'amount_paid'=>25, 'balance_due'=>0, 'payment_status'=>'paid',
+            'paid_date'=>$priorDate, 'created_at'=>$priorDate.' 08:00:00',
+        ]);
+
+        // 3. Invoice finance_payments refund on Invoice A.
+        $invoiceA = $this->record(200, false, $today);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id'=>$clinic, 'finance_id'=>$invoiceA, 'amount'=>'200.00', 'currency'=>'ILS',
+            'amount_original'=>'200.00', 'exchange_rate'=>'1', 'type'=>'payment',
+            'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+            'created_by'=>$actor, 'created_at'=>date('Y-m-d H:i:s'),
+        ]);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id'=>$clinic, 'finance_id'=>$invoiceA, 'amount'=>'50.00', 'currency'=>'ILS',
+            'amount_original'=>'50.00', 'exchange_rate'=>'1', 'type'=>'refund',
+            'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+            'notes'=>'Earlier unrelated invoice refund', 'created_by'=>$actor, 'created_at'=>date('Y-m-d H:i:s'),
+        ]);
+        $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$invoiceA])->update(['amount_paid'=>'150.00', 'balance_due'=>'50.00', 'payment_status'=>'partial']);
+
+        // New proven standalone receipt (200) for the SAME patient MUST NOT be frozen by any unrelated refund above.
+        $receipt = $this->record(200, true, $today);
+        $receiptRow = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$receipt])->get()->getRowArray();
+        self::assertTrue(
+            $service->canOffer($clinic, $receiptRow, $today),
+            'Attributable/prior unrelated standalone and invoice refunds must not freeze a proven receipt (R2).'
+        );
+
+        // Genuine 200 standalone receipt, return 50 -> at most 150 remains refundable and spendable.
+        $refundInput = $this->linkRequest('refund', [
+            'amount'=>'50.00', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+        ]);
+        [$refundPreview, $refundResult] = $this->previewAndConfirm($service, $receipt, $refundInput);
+        self::assertSame('50.00', $refundPreview['amount']);
+        self::assertSame('150.00', $refundPreview['available']);
+
+        // Cannot refund more than remaining 150, cannot void partially refunded receipt, cannot spend returned 50.
+        $invoiceB = $this->record(300, false, $today);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('refund', [
+                'amount'=>'150.01', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+            ])),
+            'RECEIPT_REFUND_EXCEEDED'
+        );
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('void')),
+            'RECEIPT_PARTIALLY_REFUNDED'
+        );
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('apply', ['target'=>(string)$invoiceB, 'amount'=>'150.01'])),
+            'RECEIPT_FUNDS_INSUFFICIENT'
+        );
+
+        // Spending exact remaining 150 succeeds and leaves 0 available.
+        [$applyPreview] = $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', ['target'=>(string)$invoiceB, 'amount'=>'150.00']));
+        self::assertSame('0.00', $applyPreview['available']);
+        self::assertSame(15000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoiceB)['outstanding_cents']);
+
+        $projected = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$receiptRow], $clinic)[0]['standalone_receipt'];
+        self::assertSame('150.00', $projected['net_base']);
+        self::assertSame('150.00', $projected['allocated_base']);
+        self::assertSame('0.00', $projected['available_base']);
+        self::assertSame('50.00', $projected['refund_base']);
+        self::assertSame('0.00', $projected['refundable_base']);
+
+        // Cash totals on today: earlierReceipt (150 in, 50 out) + InvoiceA (200 in, 50 out) + Receipt (200 in, 50 out) = 550 gross, 150 refunds, 400 net.
+        $totals = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        self::assertSame(55000, $totals['gross']);
+        self::assertSame(15000, $totals['refunds']);
+        self::assertSame(40000, $totals['net']);
+
+        // Shared phone number on another patient must never mix or freeze patient B's funds.
+        $sharedPhone = '0599123456';
+        $this->db->table('patients')->where(['clinic_id'=>$clinic, 'id'=>$this->patient])->update(['phone'=>$sharedPhone]);
+        $patientB = $this->createPatient('sharedphone', $sharedPhone);
+        $receiptB = $this->record(120, true, $today, ['patient_id'=>$patientB]);
+        $invoiceForB = $this->record(120, false, $today, ['patient_id'=>$patientB]);
+        $rowB = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$receiptB])->get()->getRowArray();
+        self::assertTrue($service->canOffer($clinic, $rowB, $today));
+        $this->reject(fn() => $service->execute($clinic, $actor, $receiptB, $this->linkRequest('apply', ['target'=>(string)$invoiceB, 'amount'=>'10'])));
+        $this->previewAndConfirm($service, $receiptB, $this->linkRequest('apply', ['target'=>(string)$invoiceForB, 'amount'=>'120']));
+
+        // Ambiguous legacy standalone refund (no source link, same date/amount) restricts only ambiguous legacy cases.
+        $this->record(120, false, $today, ['patient_id'=>$patientB, 'transaction_type'=>'refund', 'amount_paid'=>120, 'balance_due'=>0, 'payment_status'=>'paid', 'paid_date'=>$today]);
+        $legacyReceipt = $this->record(120, true, $this->shiftDay($today, -5), ['patient_id'=>$patientB]);
+        $legacyRow = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$legacyReceipt])->get()->getRowArray();
+        $legacyInspect = $service->inspect($clinic, $legacyRow, $today);
+        self::assertFalse($legacyInspect['eligible']);
+        self::assertSame('ambiguous_legacy_refund', $legacyInspect['reason_code']);
+        self::assertFalse($service->canOffer($clinic, $legacyRow, $today));
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $legacyReceipt, $this->linkRequest('void')),
+            'RECEIPT_AMBIGUOUS_REFUND'
+        );
+        // ReceiptAllocation logs 'refund' (not 'receipt_refund') so FinanceBookedCurrency proves booked_currency.
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$receipt, 'action'=>'refund'])->countAllResults());
+        self::assertNotNull($refundResult['id']);
+    }
+
+    public function testR3CorrectPaymentReleaseVoidMoveRefundAndAudit(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $balance = fn(int $id) => (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $id)['outstanding_cents'];
+        $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+
+        // 1. 200 entered twice against 500, BOTH actively linked -> void duplicate in ONE confirmation: 300 due, 200 net, 0 refund.
+        $inv500 = $this->record(500);
+        $real200 = $this->record(200, true);
+        $dup200 = $this->record(200, true);
+        $this->previewAndConfirm($service, $real200, $this->linkRequest('apply', ['target'=>(string)$inv500, 'amount'=>'200']));
+        $this->previewAndConfirm($service, $dup200, $this->linkRequest('apply', ['target'=>(string)$inv500, 'amount'=>'200']));
+        self::assertSame(10000, $balance($inv500));
+        [$dupVoidPreview] = $this->previewAndConfirm($service, $dup200, $this->linkRequest('void', ['reason'=>'Recorded twice by mistake']));
+        self::assertSame('300.00', $dupVoidPreview['changes'][$inv500]['after']);
+        self::assertSame(30000, $balance($inv500));
+        self::assertSame(20000, $cash()['net']);
+        self::assertSame(20000, $cash()['corrections']);
+        self::assertSame(0, $cash()['refunds']);
+
+        // 2. Partial release & full release restore invoice debt while retaining real cash.
+        $this->previewAndConfirm($service, $real200, $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'75', 'reason'=>'Unlinking to adjust allocation']));
+        self::assertSame(37500, $balance($inv500));
+        self::assertSame(20000, $cash()['net']);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $real200, $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'125.01'])),
+            'RECEIPT_LINKED_INSUFFICIENT'
+        );
+        $this->previewAndConfirm($service, $real200, $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'125']));
+        self::assertSame(50000, $balance($inv500));
+        self::assertSame(20000, $cash()['net']);
+        self::assertSame(0, $cash()['refunds']);
+
+        // 3. Actively linked fictional payment: inject failures BETWEEN release and reversal, then void in ONE confirmation.
+        $fictional = $this->record(200, true);
+        $this->previewAndConfirm($service, $fictional, $this->linkRequest('apply', ['target'=>(string)$inv500, 'amount'=>'200']));
+        self::assertSame(30000, $balance($inv500));
+        $linkedVoidTerms = $this->linkRequest('void', ['reason'=>'Payment was never received']);
+        $linkedVoidProof = $service->execute($clinic, $actor, $fictional, $linkedVoidTerms)['current'];
+        $cashBeforeFailures = $cash();
+        foreach ([
+            ['fail_void_link', \App\Services\ReceiptAllocation::TABLE, "NEW.operation='void'"],
+            ['fail_void_pay', 'finance_payments', "NEW.type='void'"],
+            ['fail_void_audit', 'activity_logs', "NEW.action='void'"],
+        ] as [$trigger, $table, $cond]) {
+            $this->withFailureTrigger($trigger, $table, $cond, function () use ($trigger, $service, $clinic, $actor, $fictional, $linkedVoidTerms, $linkedVoidProof, $balance, $inv500, $cash, $cashBeforeFailures): void {
+                try {
+                    $service->execute($clinic, $actor, $fictional, $linkedVoidTerms, $linkedVoidProof);
+                    self::fail("Injected failure '$trigger' committed");
+                } catch (\RuntimeException) {
+                    $this->db->resetTransStatus();
+                }
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame(30000, $balance($inv500));
+                self::assertSame($cashBeforeFailures, $cash());
+                self::assertCount(1, \App\Services\ReceiptAllocation::history($this->db, $clinic, $fictional));
+                self::assertSame(0, $this->db->table('finance_payments')->where(['clinic_id'=>$clinic, 'finance_id'=>$fictional])->countAllResults());
+                self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$fictional, 'action'=>'void'])->countAllResults());
+            });
+        }
+        $this->previewAndConfirm($service, $fictional, $linkedVoidTerms);
+        self::assertSame(50000, $balance($inv500));
+        self::assertSame(20000, $cash()['net']);
+        self::assertSame(0, $cash()['refunds']);
+
+        // 4. Required reason validation, length limit, XSS escaping, impersonation & global_mode denial.
+        foreach (['', '   ', str_repeat('a', 241)] as $badReason) {
+            $this->rejectCode(
+                fn() => $service->execute($clinic, $actor, $real200, ['reason'=>$badReason] + $this->linkRequest('apply', ['target'=>(string)$inv500, 'amount'=>'10'])),
+                'RECEIPT_REASON_REQUIRED'
+            );
+        }
+        $xssReason = '<script>alert(1)</script> wrong invoice';
+        $this->previewAndConfirm($service, $real200, $this->linkRequest('apply', ['target'=>(string)$inv500, 'amount'=>'10', 'reason'=>$xssReason]));
+        foreach (['ar','en'] as $locale) {
+            $this->login($locale);
+            $detail = $this->get("/finance/$real200?correct=1")->response()->getBody();
+            self::assertStringContainsString(lang('ReceiptLink.correct', [], $locale), $detail);
+            self::assertStringContainsString(lang('ReceiptLink.release', [], $locale), $detail);
+            self::assertStringNotContainsString('<script>alert(1)</script>', $detail);
+            self::assertStringNotContainsString('ReceiptLink.', $detail);
+        }
+        // Contextual entry links from patient history (preserves return_to), invoice history, and daily receipts (day_page=1).
+        self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?[^"]*correct=1#receipt-links"~', html_entity_decode($this->get("/patient/{$this->patient}?tab=finances")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
+        self::assertStringContainsString("finance/$real200?correct=1#receipt-links", html_entity_decode($this->get("/finance/$inv500")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
+        self::assertStringContainsString("finance/$real200?correct=1#receipt-links", html_entity_decode($this->get('/finance?day_page=1')->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
+        // Receipt print copy includes released history without executing injected text.
+        $printHtml = $this->get("/finance/$real200/invoice")->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.released'), $printHtml);
+        self::assertStringNotContainsString('<script>alert(1)</script>', $printHtml);
+
+        // Audit metadata completeness.
+        $auditRow = $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$real200, 'action'=>'receipt_release'])->get()->getRowArray();
+        self::assertNotEmpty($auditRow);
+        self::assertSame($actor, (int)$auditRow['user_id']);
+        self::assertSame('finance', $auditRow['entity_type']);
+        $meta = json_decode((string)$auditRow['metadata'], true, flags:JSON_THROW_ON_ERROR);
+        self::assertSame('ILS', $meta['booked_currency']);
+        self::assertSame($real200, (int)$meta['source_finance_id']);
+        self::assertNotEmpty($meta['link_id']);
+        self::assertNotEmpty($meta['reason']);
+        self::assertArrayHasKey('balances', $meta);
+
+        // Impersonation and global_mode must be rejected server-side even with finance.edit.
+        session()->set('is_impersonating', true);
+        try {
+            $this->rejectCode(fn() => $service->execute($clinic, $actor, $real200, $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'10'])), 'RECEIPT_UNAUTHORIZED');
+        } finally {
+            session()->remove('is_impersonating');
+        }
+        session()->set('global_mode', true);
+        try {
+            $this->rejectCode(fn() => $service->execute($clinic, $actor, $real200, $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'10'])), 'RECEIPT_UNAUTHORIZED');
+        } finally {
+            session()->remove('global_mode');
+        }
+
+        // Inject failure during release link insert and audit insert -> full rollback with finally trigger cleanup.
+        $terms = $this->linkRequest('release', ['from'=>(string)$inv500, 'amount'=>'10']);
+        $proof = $service->execute($clinic, $actor, $real200, $terms)['current'];
+        foreach ([\App\Services\ReceiptAllocation::TABLE=>"NEW.operation='release'", 'activity_logs'=>"NEW.action='receipt_release'"] as $table=>$condition) {
+            $this->withFailureTrigger("fail_r3_$table", $table, $condition, function () use ($service, $clinic, $actor, $real200, $terms, $proof, $balance, $inv500): void {
+                try {
+                    $service->execute($clinic, $actor, $real200, $terms, $proof);
+                    self::fail('Injected R3 failure committed');
+                } catch (\RuntimeException) {
+                    $this->db->resetTransStatus();
+                }
+                self::assertSame(0, $this->db->transDepth);
+                self::assertSame(49000, $balance($inv500));
+            });
+        }
+    }
+
+    public function testReleasedInvoiceNoLongerParticipatesInVoidAndRefundIsAtomic(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $receipt = $this->record(200, true);
+        $released = $this->record(500);
+        $active = $this->record(300);
+        $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', [
+            'target'=>$released, 'amount'=>'100', 'second'=>$active, 'split'=>'100',
+        ]));
+        $this->previewAndConfirm($service, $receipt, $this->linkRequest('release', ['from'=>$released, 'amount'=>'100']));
+        $void = $this->linkRequest('void');
+        $review = $service->execute($clinic, $actor, $receipt, $void);
+        self::assertSame([$active], array_keys($review['changes']));
+        // The released invoice acquires a paid share between preview and confirmation.
+        $this->db->table('provider_payouts')->insert([
+            'clinic_id'=>$clinic, 'finance_id'=>$released, 'patient_id'=>$this->patient,
+            'provider_user_id'=>$this->providers[0], 'provider_type'=>'user', 'split_value'=>40,
+            'gross_amount'=>500, 'provider_share_amount'=>200, 'clinic_share_amount'=>300,
+            'provider_paid_amount'=>200, 'provider_balance_due'=>0, 'status'=>'paid', 'currency'=>'ILS',
+            'created_at'=>date('Y-m-d H:i:s'),
+        ]);
+        $share = fn() => $this->db->table('provider_payouts')->where(['clinic_id'=>$clinic, 'finance_id'=>$released])->get()->getRowArray();
+        $before = $share();
+        self::assertNotEmpty($before);
+        $posted = $service->execute($clinic, $actor, $receipt, $void, $review['current']);
+        self::assertFalse($posted['replayed']);
+        self::assertTrue($service->execute($clinic, $actor, $receipt, $void, $review['current'])['replayed']);
+        self::assertSame($before, $share());
+        $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $active)['outstanding_cents'];
+        self::assertSame(30000, $due());
+
+        // A mistaken historical entry is never attested as an advance.
+        $old = $this->record(40, true, $this->shiftDay($this->day(), -1));
+        $oldVoid = $this->linkRequest('void');
+        $url = $this->submitLink($old, $oldVoid)->getRedirectUrl();
+        self::assertStringContainsString('?review_link='.$oldVoid['key'], $url);
+        $this->submitLink($old, ['confirm'=>'1', 'key'=>$oldVoid['key']])->assertRedirect();
+        self::assertSame(['void'], array_column(\App\Services\ReceiptAllocation::history($this->db, $clinic, $old), 'operation'));
+        self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$old, 'action'=>'receipt_classify'])->countAllResults());
+
+        $real = $this->record(150, true);
+        $this->previewAndConfirm($service, $real, $this->linkRequest('apply', ['target'=>$active, 'amount'=>'150']));
+        $refund = $this->linkRequest('refund', ['from'=>$active, 'amount'=>'50', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash']);
+        $proof = $service->execute($clinic, $actor, $real, $refund)['current'];
+        $history = fn() => \App\Services\ReceiptAllocation::history($this->db, $clinic, $real);
+        $previous = $history();
+        foreach (['finance_receipt_links'=>"NEW.operation='refund'", 'activity_logs'=>"NEW.action='refund'"] as $table=>$condition) {
+            $this->withFailureTrigger('fail_linked_'.$table, $table, $condition, function () use ($service, $clinic, $actor, $real, $refund, $proof): void {
+                try {
+                    $service->execute($clinic, $actor, $real, $refund, $proof);
+                    self::fail('Linked refund survived injected failure.');
+                } catch (\RuntimeException) {
+                    $this->db->resetTransStatus();
+                }
+            });
+            self::assertSame(0, $this->db->transDepth);
+            self::assertSame($previous, $history());
+            self::assertSame(15000, $due());
+            self::assertSame(0, $this->db->table('finance_payments')->where(['clinic_id'=>$clinic, 'finance_id'=>$real])->countAllResults());
+        }
+        $this->previewAndConfirm($service, $real, $refund);
+        self::assertSame(['apply','release','refund'], array_column($history(), 'operation'));
+        self::assertSame(20000, $due());
+        $statement = (new \App\Services\FinanceStatementReadService($this->db))
+            ->statement($clinic, 'patient', $this->patient, $this->day(), $this->day(), 'ILS');
+        self::assertSame(700.0, (float)$statement['totals']['ILS']['closing']);
+        self::assertSame(5, $statement['events_count']);
+    }
+
+    public function testDraftIsolationAndReceiptEvidence(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $source = $this->record(200, true);
+        $invoice = $this->record(300);
+        $other = $this->record(150, true);
+        $ddl = $this->db->query('SHOW CREATE TABLE finance_receipt_links')->getRowArray()['Create Table'];
+        self::assertTrue(\App\Services\ReceiptAllocation::compatibleDefinition($ddl));
+        self::assertFalse(\App\Services\ReceiptAllocation::compatibleDefinition(str_replace("'release','refund',", '', $ddl)));
+        $tabs = [];
+        foreach (['First draft','Other draft'] as $label) {
+            $terms = $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'35.00', 'reason'=>$label, 'page'=>'2']);
+            $key = $terms['key'];
+            $this->submitLink($source, $terms)->assertRedirect();
+            $html = html_entity_decode($this->withSession()->withHeaders([])->get("/finance/$source?review_link=$key")->response()->getBody(), ENT_QUOTES | ENT_HTML5);
+            self::assertSame(1, preg_match('/correct=1&page=2&draft=([a-f0-9]{32})/', $html, $m));
+            self::assertNotSame($key, $m[1]);
+            $tabs[$label] = $m[1];
+        }
+        foreach ($tabs as $label=>$ref) {
+            $html = html_entity_decode($this->withSession()->withHeaders([])->get("/finance/$source?correct=1&draft=$ref")->response()->getBody(), ENT_QUOTES | ENT_HTML5);
+            self::assertStringContainsString($label, $html);
+            self::assertStringNotContainsString($key, $html);
+        }
+        foreach ([$other=>$ref, $source=>bin2hex(random_bytes(16))] as $id=>$unknown) {
+            $html = $this->withSession()->withHeaders([])->get("/finance/$id?correct=1&draft=$unknown")->response()->getBody();
+            self::assertStringNotContainsString('Other draft', $html);
+            self::assertStringNotContainsString('name="confirm"', $html);
+        }
+        $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$invoice])->update(['notes'=>'Changed after preview']);
+        $retry = $this->submitLink($source, ['confirm'=>'1','key'=>$key])->getRedirectUrl();
+        self::assertStringContainsString('?correct=1&page=2&draft=', $retry);
+        self::assertStringNotContainsString($key, $retry);
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $source));
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $this->previewAndConfirm($service, $source, $this->linkRequest('apply', ['target'=>$invoice,'amount'=>'40']));
+        $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic,'receipt_id'=>$source])->update(['currency'=>'USD']);
+        $this->reject(fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice));
+        $this->reject(fn() => (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinic, [$invoice]));
+        $this->rejectCode(fn() => $service->execute($clinic, $this->actor, $source, $this->linkRequest('void')), 'RECEIPT_RESTRICTED');
+    }
+
+    public function testR3GrossThousandWithMistakenVoidAndSupplierReturn(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // Fresh clinic fixture: exactly 1,000 gross patient receipts (800 + 200 mistaken), plus 100 supplier return.
+        $this->record(800, true, $today);
+        $mistaken200 = $this->record(200, true, $today);
+        $this->previewAndConfirm($service, $mistaken200, $this->linkRequest('void', ['reason'=>'Recorded twice by mistake']));
+        $expense = $this->record(100, false, $today, [
+            'transaction_type'=>'expense', 'patient_id'=>null, 'expense_category'=>'supplies',
+            'amount_paid'=>0, 'balance_due'=>100, 'payment_status'=>'pending',
+        ]);
+        foreach ([['payment', 'Supplier bill'], ['refund', 'Supplier return']] as [$type, $note]) {
+            $this->db->table('finance_payments')->insert([
+                'clinic_id'=>$clinic, 'finance_id'=>$expense, 'amount'=>'100.00', 'currency'=>'ILS',
+                'amount_original'=>'100.00', 'exchange_rate'=>'1', 'type'=>$type,
+                'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+                'notes'=>$note, 'created_by'=>$actor, 'created_at'=>date('Y-m-d H:i:s'),
+            ]);
+        }
+
+        $totals = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        self::assertSame(100000, $totals['gross']);
+        self::assertSame(20000, $totals['corrections']);
+        self::assertSame(0, $totals['refunds']);
+        self::assertSame(80000, $totals['net']);
+        self::assertSame(10000, $totals['supplier']);
+    }
+
+    public function testR4ApiContractAndUnsupportedRefundHandling(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // 1. Web /finance/store rejects unbacked standalone refund in EN & AR with recovery guidance and zero new rows.
+        $beforeCount = $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults();
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $hash = service('security')->getHash();
+            $sec = config('Security');
+            $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
+            $webRefund = $this->postRenderedFields('/finance/store', [
+                'transaction_type'=>'refund', 'patient_id'=>(string)$this->patient,
+                'amount_original'=>'50.00', 'currency'=>'ILS', 'payment_method'=>'cash',
+                'service_type'=>'other', 'rendered_context'=>\App\Libraries\StudioContext::marker(),
+                $sec->tokenName=>$hash,
+            ]);
+            self::assertTrue($webRefund->isRedirect(), 'Unbacked web refund must redirect back with validation guidance.');
+            $redirectParts = parse_url($webRefund->getRedirectUrl());
+            $retryPath = ($redirectParts['path'] ?? '/finance/create') . (isset($redirectParts['query']) ? '?' . $redirectParts['query'] : '');
+            $retryPage = $this->withSession()->withHeaders([])->get($retryPath);
+            $retryPage->assertOK();
+            self::assertStringContainsString(
+                lang('ReceiptLink.linkRefund', [], $locale),
+                html_entity_decode($retryPage->response()->getBody(), ENT_QUOTES | ENT_HTML5, 'UTF-8')
+            );
+            self::assertSame($beforeCount, $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults());
+        }
+
+        // 2. Stateless /api/v1/finances rejects unauthenticated/cookie-only requests with 401 JSON (no redirect/HTML).
+        $unauth = $this->get('/api/v1/finances');
+        self::assertSame(401, $unauth->response()->getStatusCode());
+        self::assertFalse($unauth->isRedirect());
+
+        $receipt = $this->record(200, true, $today);
+        $invoice = $this->record(300, false, $today);
+        $api = $this->makeApiController();
+        $expectedFields = [
+            'id', 'patient_id', 'examination_id', 'transaction_id', 'transaction_type',
+            'amount', 'total_amount', 'currency', 'payment_method', 'payment_status',
+            'amount_paid', 'balance_due', 'due_date', 'paid_date', 'expense_category',
+            'counterparty_name', 'created_at',
+        ];
+
+        try {
+            // Missing tenant context -> 403 TENANT_CONTEXT_REQUIRED.
+            \App\Libraries\ApiRuntimeContext::clear();
+            $missingClinic = $api->show($receipt);
+            self::assertSame(403, $missingClinic->getStatusCode());
+
+            \App\Libraries\ApiRuntimeContext::setUserId($actor);
+            \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+
+            // Unlinked receipt preserves existing fields and never fabricates standalone_receipt credit.
+            $showBefore = $api->show($receipt);
+            self::assertSame(200, $showBefore->getStatusCode());
+            $bodyBefore = json_decode($showBefore->getBody(), true, flags:JSON_THROW_ON_ERROR);
+            foreach ($expectedFields as $field) {
+                self::assertArrayHasKey($field, $bodyBefore, "API finance response must retain field '$field'.");
+            }
+            self::assertArrayNotHasKey('standalone_receipt', $bodyBefore);
+            $etagBefore = $showBefore->getHeaderLine('ETag');
+            self::assertNotEmpty($etagBefore);
+
+            // Apply 120 -> standalone_receipt projected without private fields, ETag rotates on receipt AND invoice.
+            $invEtagBefore = $api->show($invoice)->getHeaderLine('ETag');
+            $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'120.00', 'reason'=>'private-reason']));
+            $showApplied = $api->show($receipt);
+            $bodyApplied = json_decode($showApplied->getBody(), true, flags:JSON_THROW_ON_ERROR);
+            self::assertSame('120.00', $bodyApplied['standalone_receipt']['allocated_base']);
+            self::assertSame('80.00', $bodyApplied['standalone_receipt']['available_base']);
+            self::assertSame('200.00', $bodyApplied['standalone_receipt']['net_base']);
+            foreach (['reason','input_hash','request_key','actor_id'] as $private) {
+                self::assertArrayNotHasKey($private, $bodyApplied['standalone_receipt']);
+            }
+            self::assertNotSame($etagBefore, $showApplied->getHeaderLine('ETag'));
+            self::assertNotSame($invEtagBefore, $api->show($invoice)->getHeaderLine('ETag'));
+
+            // Backed refund via REAL API controller with replay -> 201 then 200, one finance_payments row, one link, one audit, exact cash delta.
+            $etagApplied = $showApplied->getHeaderLine('ETag');
+            $refundKey = bin2hex(random_bytes(16));
+            $token = (new \App\Models\ApiTokenModel())->generateToken($actor, 'synthetic-receipt');
+            $sendApiRefund = function (array $body) use ($token, $clinic, $actor) {
+                \Config\Services::resetSingle('negotiator');
+                $response = $this->withHeaders(['Authorization'=>'Bearer '.$token, 'X-Clinic-Id'=>(string)$clinic,
+                    'Content-Type'=>'application/json', 'Accept-Language'=>session('ui_locale')])
+                    ->withBody(json_encode($body, JSON_THROW_ON_ERROR))->post('/api/v1/finances')->response();
+                // The route clears stateless context. Later direct controller checks need their own context.
+                \App\Libraries\ApiRuntimeContext::setUserId($actor);
+                \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+                return $response;
+            };
+            $backedPayload = [
+                'transaction_type'=>'refund', 'source_receipt_id'=>$receipt,
+                'amount'=>'50.00', 'reason'=>'API backed refund', 'request_key'=>$refundKey,
+                'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+            ];
+            $backedPayload += ['patient_id'=>$this->patient, 'currency'=>'ILS', 'exchange_rate'=>'1.000000', 'amount_original'=>'50.00'];
+            $old = $this->record(55, true, $this->shiftDay($today, -1));
+            $inline = $sendApiRefund(['source_receipt_id'=>$old, 'classification'=>'patient_advance'] + $backedPayload);
+            self::assertSame(409, $inline->getStatusCode());
+            self::assertSame('receipt_classification_required', json_decode($inline->getBody(), true)['error']['code']);
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $old));
+            $refundWriteRes = $sendApiRefund($backedPayload);
+            self::assertSame(201, $refundWriteRes->getStatusCode());
+            $refundWrite = json_decode($refundWriteRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
+            self::assertFalse($refundWrite['request_replayed']);
+            foreach (['clinic_id','created_by','source_entity_type','deleted_at'] as $private) self::assertArrayNotHasKey($private, $refundWrite);
+            foreach (['amount_original','exchange_rate','liquidity_account','transaction_date'] as $field) self::assertArrayHasKey($field, $refundWrite);
+            $printed = \App\Services\ReceiptAllocation::printHistory($this->db, $clinic, $receipt);
+            self::assertSame($refundWrite['refund_payment_id'], end($printed)['void_payment_id']);
+            self::assertSame($receipt, (int)$refundWrite['source_receipt_id']);
+            self::assertSame('refund', $refundWrite['operation']);
+
+            foreach (['patient_id'=>$this->patient+1, 'currency'=>'USD', 'exchange_rate'=>'1.000001', 'rate'=>2, 'amount_original'=>'49.99'] as $field=>$wrong) {
+                $denied = $sendApiRefund([$field=>$wrong] + $backedPayload);
+                self::assertSame(409, $denied->getStatusCode());
+                self::assertSame('receipt_evidence_mismatch', json_decode($denied->getBody(), true)['error']['code']);
+            }
+            foreach (['1.234', 50.011, true, ['50'], '5e1', '0'] as $badAmount) {
+                $denied = $sendApiRefund(['amount'=>$badAmount] + $backedPayload);
+                self::assertSame(400, $denied->getStatusCode());
+                self::assertSame('receipt_invalid_amount', json_decode($denied->getBody(), true)['error']['code']);
+            }
+            foreach ([123, true, ['note'], (object)['a' => 1]] as $badNote) {
+                $denied = $sendApiRefund(['note' => $badNote] + $backedPayload);
+                self::assertSame(400, $denied->getStatusCode());
+                self::assertSame('receipt_reason_required', json_decode($denied->getBody(), true)['error']['code']);
+            }
+            $refundReplayRes = $sendApiRefund($backedPayload);
+            self::assertSame(200, $refundReplayRes->getStatusCode());
+            $refundReplay = json_decode($refundReplayRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
+            self::assertTrue($refundReplay['request_replayed']);
+            self::assertSame($refundWrite['link_id'], $refundReplay['link_id']);
+            self::assertSame($refundWrite['refund_payment_id'], $refundReplay['refund_payment_id']);
+            self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id'=>$clinic, 'finance_id'=>$receipt, 'type'=>'refund'])->countAllResults());
+            self::assertSame(1, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic, 'receipt_id'=>$receipt, 'operation'=>'refund'])->countAllResults());
+            $refundAudit = $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$receipt, 'action'=>'refund'])->get()->getRowArray();
+            self::assertSame('api', json_decode((string)$refundAudit['metadata'], true, flags:JSON_THROW_ON_ERROR)['audit_context']['channel'] ?? null);
+            $totalsAfterRefund = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+            self::assertSame(5000, $totalsAfterRefund['refunds']);
+            self::assertSame(15000, $totalsAfterRefund['net']);
+
+            $showRefunded = $api->show($receipt);
+            $bodyRefunded = json_decode($showRefunded->getBody(), true, flags:JSON_THROW_ON_ERROR);
+            self::assertSame('50.00', $bodyRefunded['standalone_receipt']['refund_base']);
+            self::assertSame('150.00', $bodyRefunded['standalone_receipt']['net_base']);
+            self::assertSame('30.00', $bodyRefunded['standalone_receipt']['available_base']);
+            self::assertSame('30.00', $bodyRefunded['standalone_receipt']['refundable_base']);
+            self::assertNotSame($etagApplied, $showRefunded->getHeaderLine('ETag'));
+
+            // Direct API PUT mutation on linked receipt is refused (ReceiptLink.locked).
+            $req = \Config\Services::incomingrequest(null, false);
+            $req->setMethod('put');
+            $req->setBody(json_encode(['notes'=>'Direct edit attempt'], JSON_THROW_ON_ERROR));
+            $req->setHeader('Content-Type', 'application/json');
+            $apiPut = new \App\Controllers\Api\Finance();
+            $apiPut->initController($req, \Config\Services::response(null, false), \Config\Services::logger());
+            self::assertGreaterThanOrEqual(400, $apiPut->update($receipt)->getStatusCode());
+
+            // Unbacked & incomplete API POST refund return HTTP 400 with stable machine codes in EN & AR and insert no row.
+            $postCount = $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults();
+            foreach (['en', 'ar'] as $locale) {
+                $this->login($locale);
+                $refundRes = $sendApiRefund([
+                    'transaction_type'=>'refund', 'patient_id'=>$this->patient,
+                    'amount_original'=>'50.00', 'currency'=>'ILS', 'payment_method'=>'cash',
+                ]);
+                self::assertSame(400, $refundRes->getStatusCode());
+                $refundJson = json_decode($refundRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
+                self::assertSame('refund_receipt_required', $refundJson['error']['code'] ?? null);
+                self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $refundJson['error']['message'] ?? null);
+                self::assertSame('open_original_receipt_or_invoice', $refundJson['error']['details']['next_step'] ?? null);
+                self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $refundJson['messages']['transaction_type'] ?? null);
+
+                $incompleteRes = $sendApiRefund([
+                    'transaction_type'=>'refund', 'source_receipt_id'=>$receipt,
+                    'amount'=>'10.00', 'payment_method'=>'cash',
+                ]);
+                self::assertSame(400, $incompleteRes->getStatusCode());
+                $incompleteJson = json_decode($incompleteRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
+                self::assertSame('refund_proof_incomplete', $incompleteJson['error']['code'] ?? null);
+                self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $incompleteJson['error']['message'] ?? null);
+                self::assertSame($postCount, $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults());
+            }
+
+            // Cross-clinic show returns 404.
+            \App\Libraries\ApiRuntimeContext::setClinicId($this->otherClinic);
+            self::assertSame(404, $api->show($receipt)->getStatusCode());
+        } finally {
+            \App\Libraries\ApiRuntimeContext::clear();
+        }
+    }
+
+    public function testR5RecoverySwitchAndMigrationSafety(): void
+    {
+        $this->ensureLinkSchema();
+        // Default config must stay false even when table is present (R5).
+        self::assertFalse((new \Config\FinanceCheckout())->receiptLinksEnabled);
+
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // Post one allocation while enabled, and keep a pending preview revision.
+        $receipt = $this->record(200, true, $today);
+        $invoice = $this->record(500, false, $today);
+        $committedInput = $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'100.00']);
+        $committedPreview = $service->execute($clinic, $actor, $receipt, $committedInput);
+        $posted = $service->execute($clinic, $actor, $receipt, $committedInput, $committedPreview['current']);
+        self::assertFalse($posted['replayed']);
+        $pending = $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'50.00']);
+        $pendingPreview = $service->execute($clinic, $actor, $receipt, $pending);
+        $linksBefore = $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray();
+        $auditBefore = $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$receipt, 'action'=>'receipt_apply'])->countAllResults();
+
+        // Disable writes — server MUST reject direct execute() (even with valid preview!), direct POST (HTTP 403), and suppress offer.
+        $this->setReceiptLinksEnabled(false);
+        $receiptRow = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$receipt])->get()->getRowArray();
+        self::assertFalse($service->canOffer($clinic, $receiptRow, $today));
+        self::assertSame('receipt_links_disabled', $service->inspect($clinic, $receiptRow, $today)['reason_code']);
+        foreach ([
+            $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'50.00']),
+            $this->linkRequest('move', ['from'=>(string)$invoice, 'target'=>(string)$this->record(100), 'amount'=>'10.00']),
+            $this->linkRequest('release', ['from'=>(string)$invoice, 'amount'=>'10.00']),
+            $this->linkRequest('refund', ['amount'=>'10.00', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today]),
+            $this->linkRequest('void'),
+        ] as $blockedOp) {
+            $this->rejectCode(fn() => $service->execute($clinic, $actor, $receipt, $blockedOp), 'RECEIPT_LINKS_DISABLED');
+        }
+        $this->rejectCode(fn() => $service->execute($clinic, $actor, $receipt, $pending, $pendingPreview['current']), 'RECEIPT_LINKS_DISABLED');
+        // Exact read-only replay of an already-committed key still returns replayed: true with zero writes.
+        $disabledReplay = $service->execute($clinic, $actor, $receipt, $committedInput, $committedPreview['current']);
+        self::assertTrue($disabledReplay['replayed']);
+        self::assertSame($posted['id'], $disabledReplay['id']);
+        $directDisabled = $this->submitLink($receipt, $pending);
+        self::assertSame(403, $directDisabled->response()->getStatusCode());
+        self::assertStringContainsString(esc(lang('ReceiptLink.writesDisabled')), $directDisabled->response()->getBody());
+        self::assertSame($linksBefore, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray());
+
+        // Readers MUST continue honoring posted history when new writes are disabled.
+        self::assertSame(40000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+        self::assertSame(40000, (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinic, [$invoice])[$invoice]['remaining_base_cents']);
+        self::assertSame(400.0, (float)(new \App\Services\FinanceObligationReadService($this->db))->patientPositions($clinic, $this->patient, [$invoice])[$invoice]['remaining']);
+        $projected = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$receiptRow], $clinic)[0]['standalone_receipt'];
+        self::assertSame('100.00', $projected['allocated_base']);
+        self::assertSame('100.00', $projected['available_base']);
+        self::assertTrue((new \App\Models\FinanceModel($this->db))->hasInvoiceCorrections($clinic));
+
+        // Detail page stays readable with history + writesDisabled banner.
+        $html = $this->get("/finance/$receipt")->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.writesDisabled'), $html);
+        self::assertStringContainsString(lang('ReceiptLink.applied'), $html);
+
+        // Post a later ₪75 receipt through the NORMAL web creation workflow while receiptLinksEnabled=false.
+        $countBeforeNormal = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->countAllResults();
+        $hash = service('security')->getHash();
+        $sec = config('Security');
+        $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
+        $normalPost = $this->postRenderedFields('/finance/store', [
+            'patient_id'=>(string)$this->patient, 'transaction_type'=>'payment',
+            'amount_original'=>'75.00', 'currency'=>'ILS', 'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash', 'exchange_rate'=>'1', 'description'=>'Synthetic receipt',
+            'rendered_clinic_id'=>(string)$clinic,
+            'service_type'=>'other', 'paid_date'=>$today, 'transaction_date'=>$today,
+            'rendered_context'=>\App\Libraries\StudioContext::marker(), $sec->tokenName=>$hash,
+        ]);
+        $normalPost->assertRedirect();
+        if (str_contains($normalPost->getRedirectUrl(), 'retry=')) {
+            $retry = \App\Libraries\FormRetry::take(session(), 'finance/create', explode('retry=', $normalPost->getRedirectUrl())[1]);
+            self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
+        }
+        self::assertSame($countBeforeNormal + 1, $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->countAllResults());
+        $laterNormal = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->orderBy('id', 'DESC')->limit(1)->get()->getRowArray();
+        self::assertSame('75.00', $laterNormal['total_amount']);
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, (int)$laterNormal['id']));
+        self::assertSame(27500, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']['net']);
+
+        // Migration down() refuses to drop populated evidence, preserving rows, references, cash, debt and audit.
+        require_once APPPATH.'Database/Migrations/2026-12-22-000001_LinkStandaloneReceipts.php';
+        $migration = new \App\Database\Migrations\LinkStandaloneReceipts();
+        try {
+            $migration->down();
+            self::fail('LinkStandaloneReceipts::down() must refuse to drop evidence.');
+        } catch (\LogicException) {
+            self::assertTrue($this->db->tableExists(\App\Services\ReceiptAllocation::TABLE));
+            self::assertSame($linksBefore, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where('clinic_id', $clinic)->orderBy('id')->get()->getResultArray());
+            self::assertSame($auditBefore, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$receipt, 'action'=>'receipt_apply'])->countAllResults());
+            self::assertSame(27500, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']['net']);
+            self::assertSame(40000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+            self::assertSame('100.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([$receiptRow], $clinic)[0]['standalone_receipt']['available_base']);
+        }
+
+        // Re-enable writes and prove recovery continues cleanly from the remaining 100.00 without double cash.
+        $this->setReceiptLinksEnabled(true);
+        self::assertTrue($service->inspect($clinic, $receiptRow, $today)['eligible']);
+        [$recoveryPreview] = $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'100.00']));
+        self::assertSame('0.00', $recoveryPreview['available']);
+        self::assertSame(30000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+        self::assertSame(27500, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']['net']);
+        self::assertNotNull($posted['id']);
+    }
+
+    public function testR6ThreeIndependentInvoicesOverHundredAndStaleSelection(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $reader = new \App\Services\FinanceStatementReadService($this->db);
+        $pos = fn(int $id) => (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $id)['outstanding_cents'];
+
+        // Older outstanding invoice lands on page 2; two newer invoices land on page 1; 122 fillers make 125 (>100).
+        $olderInv = $this->record(100, false, $this->shiftDay($today, -60));
+        for ($i = 0; $i < 122; $i++) {
+            $this->record(1, false, $this->shiftDay($today, -15));
+        }
+        $midInv = $this->record(150, false, $this->shiftDay($today, -5));
+        $newInv = $this->record(200, false, $today);
+
+        $page1 = $reader->openInvoices($clinic, $this->patient, 'ILS', 1);
+        $page2 = $reader->openInvoices($clinic, $this->patient, 'ILS', 2);
+        self::assertSame(125, $page1['count']);
+        self::assertSame(2, $page1['pages']);
+        self::assertCount(100, $page1['rows']);
+        self::assertCount(25, $page2['rows']);
+        self::assertContains($newInv, array_column($page1['rows'], 'id'));
+        self::assertContains($midInv, array_column($page1['rows'], 'id'));
+        self::assertContains($olderInv, array_column($page2['rows'], 'id'));
+
+        // Allocate across three independent invoices spanning different pages via the REAL web selection & confirmation flow.
+        $receipt = $this->record(450, true, $today);
+        $p2Html = $this->get("/finance/$receipt?correct=1&page=2")->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.previous'), $p2Html);
+        self::assertStringContainsString('value="'.$olderInv.'"', $p2Html);
+
+        $this->confirmLinkOverWeb($receipt, $this->linkRequest('apply', ['target'=>(string)$olderInv, 'amount'=>'100.00']), '350.00', '0.00');
+        self::assertSame('350.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([['id'=>$receipt,'clinic_id'=>$clinic,'patient_id'=>$this->patient,'transaction_type'=>'payment','total_amount'=>'450.00','currency'=>'ILS']], $clinic)[0]['standalone_receipt']['available_base']);
+
+        $this->confirmLinkOverWeb($receipt, $this->linkRequest('apply', ['target'=>(string)$midInv, 'amount'=>'150.00']), '200.00', '0.00');
+        self::assertSame('200.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([['id'=>$receipt,'clinic_id'=>$clinic,'patient_id'=>$this->patient,'transaction_type'=>'payment','total_amount'=>'450.00','currency'=>'ILS']], $clinic)[0]['standalone_receipt']['available_base']);
+
+        $this->confirmLinkOverWeb($receipt, $this->linkRequest('apply', ['target'=>(string)$newInv, 'amount'=>'200.00']), '0.00', '0.00');
+        self::assertSame('0.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([['id'=>$receipt,'clinic_id'=>$clinic,'patient_id'=>$this->patient,'transaction_type'=>'payment','total_amount'=>'450.00','currency'=>'ILS']], $clinic)[0]['standalone_receipt']['available_base']);
+
+        self::assertSame([0, 0, 0], [$pos($olderInv), $pos($midInv), $pos($newInv)]);
+        $afterOpen = $reader->openInvoices($clinic, $this->patient, 'ILS', 1);
+        self::assertSame(122, $afterOpen['count']);
+        self::assertSame('122.00', $afterOpen['total']);
+        self::assertSame(45000, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']['net']);
+
+        // 200 due and 250 offered: refuse excess before saving; explicit 200 apply leaves 50 eligible advance.
+        $inv200 = $this->record(200, false, $today);
+        $paid250 = $this->record(250, true, $today);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $paid250, $this->linkRequest('apply', ['target'=>(string)$inv200, 'amount'=>'250.00'])),
+            'RECEIPT_DUE_EXCEEDED'
+        );
+        [$excessPreview] = $this->previewAndConfirm($service, $paid250, $this->linkRequest('apply', ['target'=>(string)$inv200, 'amount'=>'200.00']));
+        self::assertSame('50.00', $excessPreview['available']);
+
+        // Stale selected balance: preview 100 due, another payment settles 40, confirmation MUST fail leaving receipt/history/cash untouched.
+        $staleInv = $this->record(100, false, $today);
+        $staleReceipt = $this->record(100, true, $today);
+        $staleInput = $this->linkRequest('apply', ['target'=>(string)$staleInv, 'amount'=>'100.00']);
+        $stalePreview = $service->execute($clinic, $actor, $staleReceipt, $staleInput);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id'=>$clinic, 'finance_id'=>$staleInv, 'amount'=>'40.00', 'currency'=>'ILS',
+            'amount_original'=>'40.00', 'exchange_rate'=>'1', 'type'=>'payment',
+            'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today,
+            'created_by'=>$actor, 'created_at'=>date('Y-m-d H:i:s'),
+        ]);
+        $this->db->table('finances')->where(['clinic_id'=>$clinic, 'id'=>$staleInv])->update(['amount_paid'=>'40.00', 'balance_due'=>'60.00', 'payment_status'=>'partial']);
+        $cashBeforeStale = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        $this->rejectCode(fn() => $service->execute($clinic, $actor, $staleReceipt, $staleInput, $stalePreview['current']), 'SETTLEMENT_STALE');
+        self::assertSame(6000, $pos($staleInv));
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $staleReceipt));
+        self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$staleReceipt, 'action'=>'receipt_apply'])->countAllResults());
+        self::assertSame($cashBeforeStale, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']);
+    }
+
+    public function testR2CompetingRefundAndAllocationRace(): void
+    {
+        $this->ensureLinkSchema();
+        require_once dirname(__DIR__).'/_support/ReceiptAllocationRace.php';
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        // Race A: competing apply 150 vs refund 100 on the same 200 receipt. Exactly one wins.
+        $receipt = $this->record(200, true, $today);
+        $invoice = $this->record(500, false, $today);
+        $applyInput = $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>'150.00']);
+        $refundInput = $this->linkRequest('refund', ['amount'=>'100.00', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today]);
+        $applyRev = $service->execute($clinic, $actor, $receipt, $applyInput)['current'];
+        $refundRev = $service->execute($clinic, $actor, $receipt, $refundInput)['current'];
+        $resultsA = \Tests\Support\ReceiptAllocationRace::race($this->db, $clinic, $actor, $receipt, [[$applyInput, $applyRev], [$refundInput, $refundRev]]);
+        self::assertCount(1, array_filter($resultsA, static fn($r) => ($r['replayed'] ?? null) === false));
+        self::assertCount(1, array_filter($resultsA, static fn($r) => ($r['rejected'] ?? null) === true));
+        $historyA = \App\Services\ReceiptAllocation::history($this->db, $clinic, $receipt);
+        self::assertCount(1, $historyA);
+        self::assertSame([$historyA[0]['operation'] === 'apply' ? 'RECEIPT_REFUND_EXCEEDED' : 'RECEIPT_FUNDS_INSUFFICIENT'], array_column($resultsA, 'reason'));
+        $totalsA = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        if ($historyA[0]['operation'] === 'apply') {
+            self::assertSame(35000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+            self::assertSame(20000, $totalsA['net']);
+        } else {
+            self::assertSame(50000, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoice)['outstanding_cents']);
+            self::assertSame(10000, $totalsA['net']);
+        }
+
+        // Race B: double-tap refund 50 with the SAME idempotency key. One writes, one replays, one refund/audit, exact cash delta.
+        $receiptB = $this->record(200, true, $today);
+        $cashBeforeB = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        $sameRefund = $this->linkRequest('refund', ['amount'=>'50.00', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'payment_date'=>$today]);
+        $sameRev = $service->execute($clinic, $actor, $receiptB, $sameRefund)['current'];
+        $resultsB = \Tests\Support\ReceiptAllocationRace::race($this->db, $clinic, $actor, $receiptB, [[$sameRefund, $sameRev], [$sameRefund, $sameRev]]);
+        $writersB = array_values(array_filter($resultsB, static fn($r) => ($r['replayed'] ?? null) === false));
+        $replaysB = array_values(array_filter($resultsB, static fn($r) => ($r['replayed'] ?? null) === true));
+        self::assertCount(1, $writersB);
+        self::assertCount(1, $replaysB);
+        self::assertSame($writersB[0]['id'], $replaysB[0]['id']);
+        self::assertSame($writersB[0]['payment_id'], $replaysB[0]['payment_id']);
+        self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id'=>$clinic, 'finance_id'=>$receiptB, 'type'=>'refund'])->countAllResults());
+        self::assertSame(1, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id'=>$clinic, 'receipt_id'=>$receiptB, 'operation'=>'refund'])->countAllResults());
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id'=>$clinic, 'entity_id'=>$receiptB, 'action'=>'refund'])->countAllResults());
+        $cashAfterB = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals'];
+        self::assertSame($cashBeforeB['refunds'] + 5000, $cashAfterB['refunds']);
+        self::assertSame($cashBeforeB['net'] - 5000, $cashAfterB['net']);
+
+        // Race C: two competing releases of 125 from a 200-linked invoice. Exactly one succeeds.
+        $receiptC = $this->record(200, true, $today);
+        $invoiceC = $this->record(500, false, $today);
+        $this->previewAndConfirm($service, $receiptC, $this->linkRequest('apply', ['target'=>(string)$invoiceC, 'amount'=>'200.00']));
+        $rel1 = $this->linkRequest('release', ['from'=>(string)$invoiceC, 'amount'=>'125.00']);
+        $rel2 = $this->linkRequest('release', ['from'=>(string)$invoiceC, 'amount'=>'125.00']);
+        $rev1 = $service->execute($clinic, $actor, $receiptC, $rel1)['current'];
+        $rev2 = $service->execute($clinic, $actor, $receiptC, $rel2)['current'];
+        $resultsC = \Tests\Support\ReceiptAllocationRace::race($this->db, $clinic, $actor, $receiptC, [[$rel1, $rev1], [$rel2, $rev2]]);
+        self::assertCount(1, array_filter($resultsC, static fn($r) => ($r['replayed'] ?? null) === false));
+        self::assertCount(1, array_filter($resultsC, static fn($r) => ($r['rejected'] ?? null) === true));
+        self::assertSame(['RECEIPT_LINKED_INSUFFICIENT'], array_column($resultsC, 'reason'));
+        self::assertSame(42500, (new \App\Services\InvoiceCorrectionService($this->db))->position($clinic, $invoiceC)['outstanding_cents']);
+    }
+
+    public function testSplitApplyAndMoveNotesAppearOnBothInvoicesOnlyInStaffHistoryAndDisabledReplayWorks(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        $invA = $this->record(250, false, $today);
+        $invB = $this->record(150, false, $today);
+        $receipt = $this->record(150, true, $today);
+
+        $splitInput = $this->linkRequest('apply', [
+            'target' => (string) $invA,
+            'amount' => '100.00',
+            'second' => (string) $invB,
+            'split' => '50.00',
+            'reason' => 'Split across two visits',
+            'note' => 'Staff-only split note',
+        ]);
+        [$splitPreview, $splitResult] = $this->previewAndConfirm($service, $receipt, $splitInput);
+        $applyLog = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_apply'])
+            ->get()->getRowArray();
+        $applyMeta = json_decode((string) $applyLog['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertCount(2, $applyMeta['link_ids'] ?? []);
+        self::assertSame($splitResult['id'], $applyMeta['link_id']);
+        self::assertContains($splitResult['id'], $applyMeta['link_ids']);
+
+        $moveInput = $this->linkRequest('move', [
+            'from' => (string) $invA,
+            'target' => (string) $invB,
+            'amount' => '25.00',
+            'reason' => 'Rebalance visits',
+            'note' => 'Staff-only move note',
+        ]);
+        [, $moveResult] = $this->previewAndConfirm($service, $receipt, $moveInput);
+        $moveLog = $this->db->table('activity_logs')
+            ->where(['clinic_id' => $clinic, 'entity_id' => $receipt, 'action' => 'receipt_move'])
+            ->get()->getRowArray();
+        $moveMeta = json_decode((string) $moveLog['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertCount(2, $moveMeta['link_ids'] ?? []);
+        self::assertSame($moveResult['id'], $moveMeta['link_id']);
+
+        foreach ([$invA, $invB] as $invId) {
+            $staffNotes = array_column(\App\Services\ReceiptAllocation::displayHistory($this->db, $clinic, $invId), 'note');
+            self::assertContains('Staff-only split note', $staffNotes);
+            self::assertContains('Staff-only move note', $staffNotes);
+            $printed = \App\Services\ReceiptAllocation::printHistory($this->db, $clinic, $invId);
+            foreach ($printed as $row) {
+                self::assertArrayNotHasKey('note', $row);
+                self::assertArrayNotHasKey('reason', $row);
+            }
+            $printHtml = $this->get("/finance/$invId/invoice")->response()->getBody();
+            self::assertStringNotContainsString('Staff-only split note', $printHtml);
+            self::assertStringNotContainsString('Staff-only move note', $printHtml);
+        }
+
+        // Preserve exact replay when receiptLinksEnabled is turned off.
+        $this->setReceiptLinksEnabled(false);
+        $replayed = $service->execute($clinic, $actor, $receipt, $splitInput, $splitPreview['current']);
+        self::assertTrue($replayed['replayed']);
+        self::assertSame($splitResult['id'], $replayed['id']);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('release', ['from' => (string) $invA, 'amount' => '10.00'])),
+            'RECEIPT_LINKS_DISABLED'
+        );
+    }
+
+    public function testFlashErrorPreservedWhenDraftMessageIsNull(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $receipt = $this->record(100, true);
+        $scope = "receipt_review_{$clinic}_{$actor}_{$receipt}_";
+        $draftRef = bin2hex(random_bytes(16));
+        session()->setTempdata($scope . 'draft_' . $draftRef, [
+            'draft' => ['operation' => 'apply', 'amount' => '10.00'],
+            'page' => 1,
+            'message' => null,
+        ], 600);
+        session()->setFlashdata($scope . 'message', 'schemaRequired');
+
+        $html = $this->withSession()->get("/finance/$receipt?correct=1&draft=$draftRef")->response()->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.schemaRequired'), $html);
+    }
+
+    private function rejectCode(callable $write, string $expectedCode): void
+    {
+        try {
+            $write();
+            self::fail("Expected FinanceSettlementConflict($expectedCode)");
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            self::assertSame(0, $this->db->transDepth);
+            self::assertSame($expectedCode, $e->getMessage());
+        }
+    }
+
     protected function tearDown(): void
     {
+        \App\Libraries\ApiRuntimeContext::clear();
+        if ($this->originalReceiptLinksEnabled !== null) {
+            config('FinanceCheckout')->receiptLinksEnabled = $this->originalReceiptLinksEnabled;
+            $this->originalReceiptLinksEnabled = null;
+        }
         if (isset($this->clinic)) {
-            foreach (['finance_receipt_links','finance_payments','finances'] as $table) {
+            foreach (['finance_receipt_links','finance_payments','provider_payouts','finances'] as $table) {
                 if ($this->db->tableExists($table)) $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
             }
         }

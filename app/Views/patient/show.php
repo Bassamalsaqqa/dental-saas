@@ -309,6 +309,10 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
 $deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
+$receiptCheckoutConfig = config('FinanceCheckout');
+$canCorrectStandalonePayments = $canEditFinance && !session('is_impersonating') && !session('global_mode')
+    && property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
+    && $receiptCheckoutConfig->receiptLinksEnabled === true;
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 foreach ($finances as $financeItem) {
@@ -340,6 +344,14 @@ foreach ($finances as $financeItem) {
         $signedAmount *= -1;
     }
 
+    $sr = $financeItem['standalone_receipt'] ?? [];
+    $standaloneExhausted = !empty($sr['original_base'])
+        && (($sr['void_base'] ?? null) === $sr['original_base']
+            || ($sr['refund_base'] ?? null) === $sr['original_base']
+            || ($sr['net_base'] ?? null) === '0.00');
+    $canCorrectPayment = $canCorrectStandalonePayments
+        && $transactionType === 'payment' && $paymentStatus !== 'cancelled'
+        && empty($financeItem['examination_id']) && empty($financeItem['source_entity_type']) && !$standaloneExhausted;
     $timestamp = $documentDate ? strtotime((string) $documentDate) : false;
     $financialLedgerRows[] = [
         'row_kind' => 'finance',
@@ -357,6 +369,7 @@ foreach ($finances as $financeItem) {
         'status_label' => $financeStatusLabel($paymentStatus),
         'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
         'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
+        'can_correct' => $canCorrectPayment,
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -573,6 +586,14 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                 'patient_wa_revision' => \App\Services\PatientWhatsAppContact::revision($patient, $patient_whatsapp ?? null),
                 'patient_whatsapp_optout' => $patient_whatsapp_optout ?? null,
             ]) ?>
+        <?php endif ?>
+
+        <?php
+        $patientWorkspaceError = function_exists('session') ? session('error') : null;
+        $patientWorkspaceError = is_string($patientWorkspaceError) && $patientWorkspaceError !== '' ? $patientWorkspaceError : null;
+        $patientWorkspaceErrorShown = $patientWorkspaceError !== null;
+        if ($patientWorkspaceError !== null): ?>
+            <p class="form-notice form-notice--error" role="alert"><?= esc($patientWorkspaceError) ?></p>
         <?php endif ?>
 
         <div class="patient-shell">

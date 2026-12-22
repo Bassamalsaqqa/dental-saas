@@ -23,6 +23,39 @@ $labelFor = static function (string $value, string $prefix = ''): string {
     return $label === $key ? $value : $label;
 };
 
+$isPayment = $kind === 'payment';
+$sr = ($isPayment && is_array($standalone_receipt ?? null)) ? $standalone_receipt : null;
+$srUnit = $sr['currency'] ?? null;
+$srUnitOk = $sr !== null
+    && \App\Services\ProviderCurrencySummary::currency($srUnit) !== 'UNKNOWN'
+    && (\App\Services\ProviderCurrencySummary::currency($baseCurrency) === 'UNKNOWN' || $srUnit === $baseCurrency);
+$srOrigOk = $sr !== null
+    && (!array_key_exists('original_base', $sr)
+        || (is_numeric($sr['original_base']) && is_numeric($totalAmount)
+            && number_format((float) $sr['original_base'], 2, '.', '') === number_format((float) $totalAmount, 2, '.', '')));
+$srRequiredKnown = $sr !== null && $srUnitOk && $srOrigOk
+    && (!array_key_exists('void_base', $sr) || is_numeric($sr['void_base']))
+    && (!array_key_exists('refund_base', $sr) || is_numeric($sr['refund_base']))
+    && isset($sr['net_base']) && is_numeric($sr['net_base']);
+$srProvenVoided = $srRequiredKnown
+    && isset($sr['void_base']) && is_numeric($sr['void_base']) && (float) $sr['void_base'] > 0
+    && is_numeric($totalAmount)
+    && number_format((float) $sr['void_base'], 2, '.', '') === number_format((float) $totalAmount, 2, '.', '')
+    && number_format((float) $sr['net_base'], 2, '.', '') === '0.00'
+    && (!isset($sr['refund_base']) || number_format((float) $sr['refund_base'], 2, '.', '') === '0.00')
+    && (!isset($sr['allocated_base']) || (is_numeric($sr['allocated_base']) && number_format((float) $sr['allocated_base'], 2, '.', '') === '0.00'))
+    && (!isset($sr['available_base']) || (is_numeric($sr['available_base']) && number_format((float) $sr['available_base'], 2, '.', '') === '0.00'));
+$hasVoidLinkWithoutProjection = $isPayment && $sr === null && (bool) array_filter(
+    is_array($receipt_links ?? null) ? $receipt_links : [],
+    static fn(mixed $link): bool => is_array($link) && ($link['operation'] ?? '') === 'void'
+);
+$statusText = match (true) {
+    $srProvenVoided => lang('ReceiptLink.voided'),
+    ($sr !== null && (!$srRequiredKnown || (isset($sr['void_base']) && is_numeric($sr['void_base']) && (float) $sr['void_base'] > 0)))
+        || $hasVoidLinkWithoutProjection => lang('Finance.historicalBalanceUnavailable'),
+    default => $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status'])),
+};
+
 $sections = [];
 $details = [
     'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
@@ -32,7 +65,7 @@ if (!empty($finance['due_date'])) {
     $details['Finance.dueDate'] = formatDate($finance['due_date']);
 }
 $details += [
-    'Finance.status' => $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status'])),
+    'Finance.status' => $statusText,
     'Finance.createdByLabel' => $creatorName ?: lang('Finance.unknown'),
     ($isInvoice ? 'Finance.invoicePaymentMethod' : 'Finance.paymentMethodLabel') => $labelFor((string) $finance['payment_method']),
     'Finance.currency' => $baseCurrency,
@@ -91,14 +124,14 @@ if ($examination) {
         'Finance.notes' => $examination['examination_notes'] ?: lang('Finance.notAvailable'),
     ]];
 }
-$summary = [($isInvoice ? 'Finance.serviceAmountLabel' : 'Finance.amount') => $documentMoney($finance['amount'])];
-if ($finance['discount_amount'] > 0) {
+$summary = [($isInvoice ? 'Finance.serviceAmountLabel' : 'Finance.amount') => is_numeric($finance['amount'] ?? null) ? $documentMoney($finance['amount']) : lang('Finance.historicalBalanceUnavailable')];
+if (($finance['discount_amount'] ?? 0) > 0) {
     $summary['Finance.discountLabel'] = '-' . $documentMoney($finance['discount_amount']);
 }
-if ($finance['tax_amount'] > 0) {
+if (($finance['tax_amount'] ?? 0) > 0) {
     $summary['Finance.taxLabel'] = $documentMoney($finance['tax_amount']) . ' (' . number_format($taxPercent, 2) . '%)';
 }
-$summary['Finance.totalAmountUpper'] = $documentMoney($totalAmount);
+$summary['Finance.totalAmountUpper'] = is_numeric($totalAmount) ? $documentMoney($totalAmount) : lang('Finance.historicalBalanceUnavailable');
 foreach ($settlementRows as $label => $value) {
     $summary['Finance.' . $label] = $value;
 }
@@ -107,34 +140,194 @@ if ($isExpense && !$noncash) {
         $summary['Finance.' . $label] = $value;
     }
 }
+if ($sr !== null) {
+    $srUnavailable = lang('Finance.historicalBalanceUnavailable');
+    $srMoney = static fn(string $key) => $srRequiredKnown && isset($sr[$key]) && is_numeric($sr[$key])
+        ? \App\Services\ProviderCurrencySummary::native($sr[$key], $srUnit) : $srUnavailable;
+    if (!$srRequiredKnown) {
+        $summary['ReceiptLink.netBacked'] = $srUnavailable;
+        if (array_key_exists('available_base', $sr)) {
+            $summary['ReceiptLink.recordedRemainder'] = $srUnavailable;
+        }
+    } else {
+        if (isset($sr['void_base']) && (float) $sr['void_base'] > 0) {
+            $summary['Finance.linkedVoid'] = $srMoney('void_base');
+        }
+        if (isset($sr['refund_base']) && (float) $sr['refund_base'] > 0) {
+            $summary['Finance.linkedRefund'] = $srMoney('refund_base');
+        }
+        $summary['ReceiptLink.netBacked'] = $srMoney('net_base');
+        if (array_key_exists('allocated_base', $sr)) {
+            if (!is_numeric($sr['allocated_base'])) {
+                $summary['ReceiptLink.alreadyLinked'] = $srUnavailable;
+            } elseif ((float) $sr['allocated_base'] > 0) {
+                $summary['ReceiptLink.alreadyLinked'] = $srMoney('allocated_base');
+            }
+        }
+        if (array_key_exists('available_base', $sr)) {
+            $summary['ReceiptLink.recordedRemainder'] = is_numeric($sr['available_base']) ? $srMoney('available_base') : $srUnavailable;
+        }
+    }
+}
 if ($settlementRows) {
     $due = isset($currentInvoice) ? $currentInvoice['due']
         : ($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
     $summary['Finance.balanceDueLabel'] = $due === null ? lang('Finance.historicalBalanceUnavailable') : $documentMoney($due);
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
-foreach ($receipt_links ?? [] as $link) {
-    $name = ['void'=>'voided', 'apply'=>'applied', 'move'=>'moved'][$link['operation']];
-    $sections[] = [lang('ReceiptLink.'.$name), [
-        'ReceiptLink.receipt' => $link['receipt_number'] ?? lang('Finance.unknown'),
-        'Finance.amount' => $link['amount_base'].' '.$link['currency'],
-        'Finance.paymentDate' => $link['business_date'],
-    ] + ($link['invoice_id'] ? ['ReceiptLink.invoice'=>$link['invoice_number'] ?? lang('Finance.unknown')] : [])];
-}
+
+$positiveInt = static fn(mixed $val): ?int => is_int($val)
+    ? ($val > 0 ? $val : null)
+    : (is_string($val) && preg_match('/^[1-9][0-9]*$/D', $val) ? (int) $val : null);
+$docId = $positiveInt($finance['id'] ?? null);
+$filteredPayments = [];
+$seenPaymentIds = [];
 foreach ($payments ?? [] as $payment) {
-    $type = $payment['type'] ?? 'payment';
+    if (!is_array($payment)) {
+        continue;
+    }
+    if ($docId !== null && array_key_exists('finance_id', $payment) && $payment['finance_id'] !== null && $payment['finance_id'] !== '') {
+        $pFinId = $positiveInt($payment['finance_id']);
+        if ($pFinId === null || $pFinId !== $docId) {
+            continue;
+        }
+    }
+    $pid = $positiveInt($payment['id'] ?? null);
+    if ($pid !== null) {
+        if (isset($seenPaymentIds[$pid])) {
+            continue;
+        }
+        $seenPaymentIds[$pid] = true;
+    }
+    $filteredPayments[] = $payment;
+}
+
+$filteredLinks = [];
+$seenLinkIds = [];
+$seenLinkVoidPayIds = [];
+foreach ($receipt_links ?? [] as $link) {
+    if (!is_array($link)) {
+        continue;
+    }
+    if ($docId !== null) {
+        if ($isInvoice) {
+            $lInvId = $positiveInt($link['invoice_id'] ?? null);
+            if ($lInvId === null || $lInvId !== $docId) {
+                continue;
+            }
+        } elseif (array_key_exists('receipt_id', $link) && $link['receipt_id'] !== null && $link['receipt_id'] !== '') {
+            $lRecId = $positiveInt($link['receipt_id']);
+            if ($lRecId === null || $lRecId !== $docId) {
+                continue;
+            }
+        }
+    }
+    $lid = $positiveInt($link['id'] ?? null);
+    if ($lid !== null) {
+        if (isset($seenLinkIds[$lid])) {
+            continue;
+        }
+        $seenLinkIds[$lid] = true;
+    }
+    $vpid = $positiveInt($link['void_payment_id'] ?? null);
+    if ($vpid !== null) {
+        if (isset($seenLinkVoidPayIds[$vpid])) {
+            continue;
+        }
+        $seenLinkVoidPayIds[$vpid] = true;
+    }
+    $filteredLinks[] = $link;
+}
+
+$receiptBalances = $receipt_balances ?? [];
+$paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?string $overrideAmount = null) use ($isExpense, $isInvoice, $receiptBalances, $positiveInt): array {
+    $type = (string) ($payment['type'] ?? 'payment');
     [$sign, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);
-    $sections[] = [lang('Finance.paymentHistory'), [
+    $amountValid = isset($payment['amount']) && is_numeric($payment['amount']);
+    $rawUnit = $payment['booked_unit'] ?? null;
+    $unitKnown = \App\Services\ProviderCurrencySummary::currency($rawUnit) !== 'UNKNOWN';
+    if ($overrideAmount !== null) {
+        $amountText = $overrideAmount;
+    } elseif (!$amountValid || ($isReceiptDoc && !$unitKnown)) {
+        $amountText = lang('Finance.historicalBalanceUnavailable');
+    } else {
+        $amountText = $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $rawUnit);
+    }
+    $fields = [];
+    if ($isReceiptDoc) {
+        $pid = $positiveInt($payment['id'] ?? null);
+        $fields['Finance.receiptNumber'] = $pid !== null ? '#' . $pid : lang('Finance.unknown');
+    }
+    $fields += [
         'Finance.date' => !empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown'),
         'Finance.type' => lang('Finance.' . $typeLabel),
-        'Finance.method' => $type === 'adjustment' ? '—' : lang('Finance.' . $payment['payment_method']),
+        'Finance.method' => $type === 'adjustment' ? '—' : \App\Services\FinanceDocumentSummary::method($payment['payment_method'] ?? null),
         'Finance.recordedBy' => trim(($payment['creator_first_name'] ?? '') . ' ' . ($payment['creator_last_name'] ?? '')) ?: lang('Finance.unknown'),
-        'Finance.amount' => $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $payment['booked_unit'] ?? null),
-        ...($isInvoice ? ['Finance.dueAfterEntry' => isset($payment['id'], $receipt_balances[$payment['id']])
-            ? \App\Services\ProviderCurrencySummary::native($receipt_balances[$payment['id']], $payment['booked_unit'] ?? null)
-            : lang('Finance.historicalBalanceUnavailable')] : []),
-        'Finance.notes' => $payment['notes'] ?? null,
-    ]];
+        'Finance.amount' => $amountText,
+    ];
+    if ($isInvoice) {
+        $fields['Finance.dueAfterEntry'] = isset($payment['id'], $receiptBalances[$payment['id']]) && is_numeric($receiptBalances[$payment['id']])
+            ? \App\Services\ProviderCurrencySummary::native($receiptBalances[$payment['id']], $rawUnit)
+            : lang('Finance.historicalBalanceUnavailable');
+    }
+    if (!$isReceiptDoc) {
+        $fields['Finance.notes'] = $payment['notes'] ?? null;
+    }
+    return $fields;
+};
+
+$receiptLinkLabels = ['void' => 'voided', 'apply' => 'applied', 'move' => 'moved', 'release' => 'released', 'refund' => 'refunded'];
+$consumedPayments = [];
+foreach ($filteredLinks as $link) {
+    $opKey = (string) ($link['operation'] ?? '');
+    $knownOp = isset($receiptLinkLabels[$opKey]);
+    $matchedPaymentIdx = null;
+    $linkVpid = $positiveInt($link['void_payment_id'] ?? null);
+    if ($kind === 'payment' && empty($link['invoice_id']) && in_array($opKey, ['refund', 'void'], true) && $linkVpid !== null) {
+        foreach ($filteredPayments as $pIdx => $payment) {
+            if (isset($consumedPayments[$pIdx]) || ($payment['type'] ?? '') !== $opKey) {
+                continue;
+            }
+            $payId = $positiveInt($payment['id'] ?? null);
+            if ($payId !== null && $payId === $linkVpid) {
+                $matchedPaymentIdx = $pIdx;
+                break;
+            }
+        }
+    }
+    if ($matchedPaymentIdx !== null) {
+        $consumedPayments[$matchedPaymentIdx] = true;
+        $matchedPayment = $filteredPayments[$matchedPaymentIdx];
+        $linkCurr = \App\Services\ProviderCurrencySummary::currency($link['currency'] ?? null);
+        $payCurr = \App\Services\ProviderCurrencySummary::currency($matchedPayment['booked_unit'] ?? null);
+        $amountsMatch = isset($link['amount_base'], $matchedPayment['amount'])
+            && is_numeric($link['amount_base']) && is_numeric($matchedPayment['amount'])
+            && number_format((float) $link['amount_base'], 2, '.', '') === number_format((float) $matchedPayment['amount'], 2, '.', '');
+        $overrideAmount = ($linkCurr !== 'UNKNOWN' && $linkCurr === $payCurr && $amountsMatch)
+            ? null
+            : lang('Finance.historicalBalanceUnavailable');
+        $linkFields = [
+            'ReceiptLink.receipt' => $link['receipt_number'] ?? ($finance['transaction_id'] ?? lang('Finance.unknown')),
+        ] + $paymentEntryFields($matchedPayment, true, $overrideAmount);
+        $sections[] = [lang('ReceiptLink.' . $receiptLinkLabels[$opKey]), $linkFields];
+        continue;
+    }
+    $linkUnit = \App\Services\ProviderCurrencySummary::currency($link['currency'] ?? null);
+    $linkAmountText = ($linkUnit !== 'UNKNOWN' && isset($link['amount_base']) && is_numeric($link['amount_base']))
+        ? ($kind === 'payment' && $opKey === 'refund' ? '-' : '') . \App\Services\ProviderCurrencySummary::native($link['amount_base'], $linkUnit)
+        : lang('Finance.historicalBalanceUnavailable');
+    $linkFields = [
+        'ReceiptLink.receipt' => $link['receipt_number'] ?? lang('Finance.unknown'),
+        'Finance.amount' => $linkAmountText,
+        'Finance.paymentDate' => !empty($link['business_date']) ? formatDate($link['business_date']) : lang('Finance.unknown'),
+    ] + (!empty($link['invoice_id']) ? ['ReceiptLink.invoice' => $link['invoice_number'] ?? lang('Finance.unknown')] : []);
+    $sections[] = [$knownOp ? lang('ReceiptLink.' . $receiptLinkLabels[$opKey]) : lang('Finance.unknown'), $linkFields];
+}
+foreach ($filteredPayments as $pIdx => $payment) {
+    if (isset($consumedPayments[$pIdx])) {
+        continue;
+    }
+    $sections[] = [lang('Finance.paymentHistory'), $paymentEntryFields($payment, $kind === 'payment')];
 }
 if ($finance['notes']) {
     $sections[] = [lang('Finance.notes'), ['Finance.description' => $finance['notes']]];

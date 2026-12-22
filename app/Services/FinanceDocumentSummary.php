@@ -76,7 +76,7 @@ final class FinanceDocumentSummary
     public static function patientAccount(array $documents, array $settlements, array $positions, string $baseCurrency, string $today): array
     {
         $invoices = $received = $returned = $current = $details = [];
-        $direct = $voids = [];
+        $direct = $voids = $directRefunds = [];
         $cashUnknown = false;
         $counts = array_count_values(array_column($settlements, 'finance_id'));
         $incomplete = false;
@@ -109,17 +109,26 @@ final class FinanceDocumentSummary
             }
         }
         foreach ($settlements as $row) {
-            if (($row['transaction_type'] ?? '') === 'payment' && $row['type'] === 'void') {
+            if (($row['transaction_type'] ?? '') === 'payment' && in_array($row['type'] ?? '', ['void', 'refund'], true)) {
                 $id = $row['finance_id'];
                 if (!isset($direct[$id])) continue;
                 $source = $direct[$id];
                 try {
                     $amount = InvoiceCorrectionMoney::nonNegative($row['amount'] ?? null);
-                    if (!$amount || isset($voids[$id]) || ($source['booked_currency'] ?? null) !== ($row['booked_unit'] ?? null)
-                        || $amount !== InvoiceCorrectionMoney::nonNegative($source['total_amount'] ?? null)) {
+                    $sourceTotal = InvoiceCorrectionMoney::nonNegative($source['total_amount'] ?? null);
+                    if (!$amount || ($source['booked_currency'] ?? null) !== ($row['booked_unit'] ?? null)) {
                         $cashUnknown = true;
+                    } elseif ($row['type'] === 'void') {
+                        if (isset($voids[$id]) || isset($directRefunds[$id]) || $amount !== $sourceTotal) {
+                            $cashUnknown = true;
+                        }
+                        $voids[$id] = true;
+                    } else {
+                        $directRefunds[$id] = InvoiceCorrectionMoney::sum($directRefunds[$id] ?? 0, $amount);
+                        if (isset($voids[$id]) || $directRefunds[$id] > $sourceTotal) {
+                            $cashUnknown = true;
+                        }
                     }
-                    $voids[$id] = true;
                 } catch (\DomainException) {
                     $cashUnknown = true;
                 }
@@ -131,11 +140,23 @@ final class FinanceDocumentSummary
             if ($row['type'] === 'payment') $received[] = $entry;
             if (in_array($row['type'], ['refund','void'], true)) $returned[] = $entry;
         }
-        // A direct void has two records but only one monetary effect.
+        // A direct void or refund has two records but only one monetary effect.
         foreach ($direct as $id => $source) {
             if (!isset($source['standalone_receipt'])) continue;
-            $void = $source['standalone_receipt']['void_base'];
-            if ($void === null || ($void !== '0.00') !== isset($voids[$id])) {
+            $void = $source['standalone_receipt']['void_base'] ?? null;
+            $hasRefundBase = array_key_exists('refund_base', $source['standalone_receipt']);
+            $refundBase = $source['standalone_receipt']['refund_base'] ?? null;
+            try {
+                if ($void === null || ($void !== '0.00') !== isset($voids[$id])) {
+                    $cashUnknown = true;
+                } elseif ($hasRefundBase) {
+                    if ($refundBase === null || InvoiceCorrectionMoney::nonNegative($refundBase) !== ($directRefunds[$id] ?? 0)) {
+                        $cashUnknown = true;
+                    }
+                } elseif (!empty($directRefunds[$id])) {
+                    $cashUnknown = true;
+                }
+            } catch (\DomainException) {
                 $cashUnknown = true;
             }
         }

@@ -16,6 +16,9 @@ namespace App\Models {
     class ActivityLogModel
     {
         public static int $reads = 0;
+        public static int $availabilityCalls = 0;
+        public static int $paymentEnrichCalls = 0;
+        public static int $maxBatch = 0;
         public function getFiltersByClinic(int $clinic): array
         {
             self::$reads++;
@@ -23,8 +26,30 @@ namespace App\Models {
         }
         public function availableRecords(int $clinic, array $rows, array $links): array
         {
+            self::$availabilityCalls++;
+            self::$maxBatch = max(self::$maxBatch, count($rows));
             check($clinic === 17 && !isset($links['appointment']), 'no unauthorized record lookup');
-            return isset($links['patient']) ? ['patient'=>[33=>33]] : [];
+            $available = [];
+            if (isset($links['patient'])) $available['patient'] = [33=>33];
+            if (isset($links['finance'])) $available['finance'] = [91=>91];
+            if (isset($links['finance_transfer'])) {
+                check(session()->finance, 'transfer availability gated on finance:view');
+                $available['finance_transfer'] = [89=>89];
+            }
+            return $available;
+        }
+        public function withPaymentAmounts(int $clinic, array $rows): array
+        {
+            self::$paymentEnrichCalls++;
+            self::$maxBatch = max(self::$maxBatch, count($rows));
+            check($clinic === 17, 'payment enrichment clinic scoped');
+            foreach ($rows as &$row) {
+                if (($row['entity_type'] ?? '') === 'finance' && ($row['action'] ?? '') === 'payment'
+                    && (int) ($row['entity_id'] ?? 0) === 91) {
+                    $row['receipt_amount'] = '45.00';
+                }
+            }
+            return $rows;
         }
 
         public function builder(): object
@@ -46,6 +71,7 @@ namespace {
     require APPPATH . 'Controllers/ActivityLog.php';
     $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
     require APPPATH . 'Libraries/ActivityPresentation.php';
+    require APPPATH . 'Services/FinanceWebMoney.php';
     $labels = [];
     foreach (['ActivityLog', 'Studio', 'UI'] as $file) {
         $labels[$file] = require APPPATH . "Language/$locale/$file.php";
@@ -128,7 +154,7 @@ namespace {
                 'ip_address'=>'192.0.2.1', 'user_agent'=>'Synthetic',
             ];
             $system = ['user_id'=>null, 'first_name'=>null, 'last_name'=>null, 'email'=>null];
-            $rows = [
+            $rows = $GLOBALS['exchange']->financeRows ?? [
                 ['id'=>6, 'clinic_id'=>18], ['id'=>5, 'entity_type'=>'appointment'],
                 ['id'=>4, 'action'=>'create'], ['id'=>3, 'action'=>'contract_sign',
                     'metadata'=>'{"actor_type":"kiosk","staff_user_id":null}'] + $system,
@@ -159,6 +185,8 @@ namespace {
     final class Exchange
     {
         public bool $patients = false;
+        public bool $finance = false;
+        public ?array $financeRows = null;
         public array $json = [];
         public function setJSON(array $data): self { $this->json = $data; return $this; }
         public function setStatusCode($code): self { return $this; }
@@ -177,8 +205,12 @@ namespace {
     function redirect(): Exchange { return session(); }
     function has_permission($resource, $verb): bool
     {
-        if ($verb === 'view' && in_array($resource, ['patients','appointments'], true)) {
-            return $resource === 'patients' && session()->patients;
+        if ($verb === 'view' && in_array($resource, ['patients','appointments','finance'], true)) {
+            return match ($resource) {
+                'patients' => session()->patients,
+                'finance' => session()->finance,
+                default => false,
+            };
         }
         check([$resource, $verb] === ['activity_log', 'view'], 'permission');
         return session()->allowed;
@@ -254,6 +286,159 @@ namespace {
         check(($query['format'] ?? '') === 'readable' ? $response->body === $readable->body : csvRows($response) === [$all[4]], 'workspace filters');
         echo $response->body;
         exit;
+    }
+    // Verify finance_transfer & receipt_release enforce finance:view AND clinic-scoped existence
+    // across API, readable CSV, and standard CSV, including legacy payment enrichment & bounded batching.
+    $secretMeta = json_encode([
+        'id'=>89, 'compensating_transfer_id'=>89, 'original_transfer_id'=>88,
+        'original_transfer_date'=>'2026-12-20', 'transfer_date'=>'2026-12-22',
+        'from_account'=>'bank', 'to_account'=>'safe_cash', 'amount'=>'300.00',
+        'transfer_type'=>'internal_transfer', 'booked_currency'=>'ILS',
+        'reason'=>'Wrong account selected', 'notes'=>'PRIVATE-NOTE',
+        'request_key'=>'PRIVATE-KEY', 'input_hash'=>'PRIVATE-HASH',
+    ]);
+    $missingTransferMeta = json_encode([
+        'id'=>999, 'compensating_transfer_id'=>999, 'original_transfer_id'=>997,
+        'amount'=>'777.00', 'booked_currency'=>'ILS', 'from_account'=>'bank', 'to_account'=>'safe_cash',
+        'reason'=>'FOREIGN-TRF-REASON', 'request_key'=>'PRIVATE-KEY',
+    ]);
+    $receiptMeta = json_encode([
+        'source_finance_id'=>91, 'link_id'=>77, 'booked_currency'=>'ILS', 'amount'=>'120.00',
+        'original_receipt_date'=>'2026-12-01', 'business_date'=>'2026-12-03',
+        'available_before'=>'0.00', 'available_after'=>'120.00',
+        'balances'=>[101=>['before'=>'30.00','after'=>'150.00']],
+        'reason'=>'Unlinked receipt', 'request_key'=>'PRIVATE-KEY',
+    ]);
+    $missingFinanceMeta = json_encode([
+        'source_finance_id'=>998, 'booked_currency'=>'ILS', 'amount'=>'888.00',
+        'reason'=>'FOREIGN-FIN-REASON', 'request_key'=>'PRIVATE-KEY',
+    ]);
+    $legacyPaymentMeta = json_encode(['receipt_id'=>50, 'booked_currency'=>'ILS']);
+    $finRows = [
+        ['id'=>15, 'entity_type'=>'finance_transfer', 'entity_id'=>999, 'action'=>'transfer_reverse',
+            'ip_address'=>'198.51.100.77', 'metadata'=>$missingTransferMeta],
+        ['id'=>14, 'entity_type'=>'finance', 'entity_id'=>998, 'action'=>'receipt_release',
+            'ip_address'=>'198.51.100.76', 'metadata'=>$missingFinanceMeta],
+        ['id'=>13, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment',
+            'ip_address'=>'198.51.100.75', 'metadata'=>$legacyPaymentMeta],
+        ['id'=>12, 'entity_type'=>'finance_transfer', 'entity_id'=>89, 'action'=>'transfer_reverse',
+            'ip_address'=>'2001:0db8:abcd:abcd:abcd:abcd:abcd:abcd', 'metadata'=>$secretMeta],
+        ['id'=>11, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_release',
+            'ip_address'=>'0.0.0.0', 'metadata'=>$receiptMeta],
+    ];
+    foreach ([false, true] as $canFinance) {
+        $controller->request = $controller->response = $GLOBALS['exchange'] =
+            new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+        session()->finance = $canFinance;
+        session()->financeRows = $finRows;
+        $json = $controller->api()->json;
+        check($json['success'] && count($json['activities']) === 5, 'finance activity API');
+        $missingTrf = $json['activities'][0];
+        $missingFin = $json['activities'][1];
+        $legacyPay = $json['activities'][2];
+        $trf = $json['activities'][3];
+        $rel = $json['activities'][4];
+        check($trf['ip_address'] === '2001:0db8:abcd:abcd:abcd:abcd:abcd:abcd', 'full IPv6 preserved');
+        check($rel['ip_address'] === '', 'invalid IP suppressed');
+        $encoded = json_encode($json);
+        check(!str_contains($encoded, 'PRIVATE-'), 'private transfer/receipt fields excluded');
+        foreach (['777.00', '888.00', 'FOREIGN-TRF-REASON', 'FOREIGN-FIN-REASON'] as $foreignLeak) {
+            check(!str_contains($encoded, $foreignLeak), "missing/foreign record leaked in API: $foreignLeak");
+        }
+        check($missingTrf['details'] === [] && !isset($missingTrf['entity_url']), 'missing transfer withheld in API');
+        check($missingFin['details'] === [] && !isset($missingFin['entity_url']), 'missing finance withheld in API');
+        $csvResp = $controller->export();
+        $csvText = $csvResp->body;
+        check(!str_contains($csvText, 'PRIVATE-'), 'private fields excluded from CSV');
+        foreach (['777.00', '888.00', 'FOREIGN-TRF-REASON', 'FOREIGN-FIN-REASON'] as $foreignLeak) {
+            check(!str_contains($csvText, $foreignLeak), "missing/foreign record leaked in CSV: $foreignLeak");
+        }
+        check(str_contains($csvText, '2001:0db8:abcd:abcd:abcd:abcd:abcd:abcd'), 'full IPv6 in CSV');
+        check(str_contains($csvText, lang('ActivityLog.notAvailable')), 'unknown IP in CSV');
+        if (!$canFinance) {
+            check($trf['details'] === [] && $rel['details'] === [], 'details withheld without finance:view');
+            check(!isset($trf['entity_url']) && !isset($rel['entity_url']), 'links withheld without finance:view');
+            foreach (['300.00', '120.00', '45.00', 'Wrong account', 'Unlinked receipt'] as $leak) {
+                check(!str_contains($encoded, $leak) && !str_contains($csvText, $leak), "no leak: $leak");
+            }
+        } else {
+            check(($trf['entity_url'] ?? '') === base_url('finance/transfers'), 'transfer links to transfers list');
+            check(($rel['entity_url'] ?? '') === base_url('finance/91'), 'receipt links to finance record');
+            check(str_contains($encoded, '300.00 ILS') && str_contains($encoded, '120.00 ILS'), 'amounts visible with finance:view');
+            check(str_contains($legacyPay['title'], '45.00 ILS'), 'legacy payment enriched in API');
+            check(str_contains($csvText, '45.00 ILS'), 'legacy payment enriched in readable CSV');
+            check(str_contains($csvText, 'Wrong account selected') && str_contains($csvText, 'Unlinked receipt'), 'reasons in readable CSV');
+            check(str_contains($csvText, '2026-12-20') && str_contains($csvText, '2026-12-01'), 'dates in readable CSV');
+            check(str_contains($csvText, '150.00 ILS'), 'balances in readable CSV');
+        }
+    }
+    // Verify export processes >100 rows in bounded batches (<=100 rows per availability/enrichment call).
+    $manyRows = [];
+    for ($i = 1; $i <= 105; $i++) {
+        $manyRows[] = ['id'=>100 + $i, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta];
+    }
+    ActivityLogModel::$availabilityCalls = 0;
+    ActivityLogModel::$paymentEnrichCalls = 0;
+    ActivityLogModel::$maxBatch = 0;
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+    session()->finance = true;
+    session()->financeRows = $manyRows;
+    $batchedCsv = $controller->export()->body;
+    check(ActivityLogModel::$availabilityCalls === 2 && ActivityLogModel::$paymentEnrichCalls === 2, 'bounded export batches');
+    check(ActivityLogModel::$maxBatch === 100, 'export batch capped at 100');
+    check(str_contains($batchedCsv, '45.00 ILS'), 'batched legacy payment enriched');
+
+    // Verify receipt_classify amount, prior/new classification, privacy, and standard/readable CSV compatibility.
+    $classifyAvailableMeta = json_encode([
+        'source_finance_id'=>91, 'patient_id'=>444, 'booked_currency'=>'ILS', 'total_amount'=>'250.00',
+        'previous_classification'=>'separate_income', 'classification'=>'patient_advance',
+        'previous_classification_log_id'=>77, 'receipt_terms_hash'=>'PRIVATE-TERMS-HASH',
+        'original_receipt_date'=>'2026-11-20', 'business_date'=>'2026-12-22', 'reason'=>'Reclassified advance',
+        'request_key'=>'PRIVATE-KEY', 'input_hash'=>'PRIVATE-HASH',
+    ]);
+    $classifyMissingMeta = json_encode([
+        'source_finance_id'=>998, 'booked_currency'=>'ILS', 'total_amount'=>'666.00',
+        'classification'=>'patient_advance', 'reason'=>'FOREIGN-CLASSIFY-REASON',
+        'receipt_terms_hash'=>'PRIVATE-TERMS-HASH',
+    ]);
+    $classifyRows = [
+        ['id'=>21, 'entity_type'=>'finance', 'entity_id'=>998, 'action'=>'receipt_classify',
+            'ip_address'=>'198.51.100.88', 'metadata'=>$classifyMissingMeta],
+        ['id'=>20, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_classify',
+            'ip_address'=>'198.51.100.87', 'metadata'=>$classifyAvailableMeta],
+    ];
+    foreach ([false, true] as $canFinance) {
+        session()->finance = $canFinance;
+        session()->financeRows = $classifyRows;
+        $controller->request = $controller->response = $GLOBALS['exchange'] =
+            new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+        session()->finance = $canFinance;
+        session()->financeRows = $classifyRows;
+        $json = $controller->api()->json;
+        $readableCsv = $controller->export()->body;
+        $controller->request = $controller->response = $GLOBALS['exchange'] =
+            new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+        session()->finance = $canFinance;
+        session()->financeRows = $classifyRows;
+        $standardRows = csvRows($controller->export());
+
+        $encoded = json_encode($json);
+        foreach ([$encoded, $readableCsv, json_encode($standardRows)] as $output) {
+            check(!str_contains($output, 'PRIVATE-'), 'private classify fields excluded');
+            check(!str_contains($output, '666.00') && !str_contains($output, 'FOREIGN-CLASSIFY-REASON'), 'missing finance classify withheld');
+        }
+        if (!$canFinance) {
+            check($json['activities'][1]['details'] === [] && !isset($json['activities'][1]['entity_url']), 'classify withheld without finance:view');
+            check(!str_contains($encoded, '250.00') && !str_contains($readableCsv, '250.00') && !str_contains($standardRows[1][7], '250.00'), 'classify amount withheld without finance:view');
+        } else {
+            check(($json['activities'][1]['entity_url'] ?? '') === base_url('finance/91'), 'classify links to finance record');
+            check(str_contains($json['activities'][1]['title'], '250.00 ILS'), 'classify amount in API title');
+            check(($json['activities'][1]['details'][lang('ActivityLog.previousClassification')] ?? '') === lang('ActivityLog.classification_separate_income'), 'prior classification in API');
+            check(($json['activities'][1]['details'][lang('ActivityLog.newClassification')] ?? '') === lang('ActivityLog.classification_patient_advance'), 'new classification in API');
+            check(str_contains($readableCsv, '250.00 ILS') && str_contains($readableCsv, lang('ActivityLog.previousClassification')) && str_contains($readableCsv, lang('ActivityLog.newClassification')), 'classify details in readable CSV');
+            check(str_contains($standardRows[1][7], '250.00 ILS'), 'classify amount in standard CSV description');
+        }
     }
     echo "Tenant activity export passed ($locale)\n";
 }

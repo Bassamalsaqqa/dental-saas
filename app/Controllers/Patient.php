@@ -1041,7 +1041,7 @@ class Patient extends BaseController
         ), 'id'), true);
         $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
             static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
-                || (isset($directIds[$row['finance_id']]) && $row['type'] === 'void')
+                || (isset($directIds[$row['finance_id']]) && in_array($row['type'] ?? '', ['void', 'refund'], true))
         );
 
         $patientAccount = null;

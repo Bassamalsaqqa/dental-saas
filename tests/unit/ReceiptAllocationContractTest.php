@@ -1,0 +1,774 @@
+<?php
+declare(strict_types=1);
+
+namespace Tests\Unit;
+
+use App\Services\FinanceDocumentSummary;
+use App\Services\ReceiptAllocation;
+use App\Services\StandaloneReceiptProjection;
+use CodeIgniter\Database\Migration;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Pure database-free contract checks for R1-R6 receipt allocation rules.
+ * Safe to run without SQL, sockets, or disposable MariaDB fixtures.
+ */
+final class ReceiptAllocationContractTest extends TestCase
+{
+    public function testFinanceCheckoutFlagsDefaultDisabled(): void
+    {
+        $config = new \Config\FinanceCheckout();
+        self::assertFalse($config->enabled, 'Combined checkout must stay disabled by default.');
+        self::assertTrue(
+            property_exists($config, 'receiptLinksEnabled'),
+            'Config\\FinanceCheckout::$receiptLinksEnabled must exist to gate new link writes independently of table presence (R5).'
+        );
+        self::assertFalse($config->receiptLinksEnabled, 'Receipt link writes must default to false (R5).');
+    }
+
+    public function testFundsConservesApplyMoveReleaseRefundAndVoid(): void
+    {
+        $applied = ReceiptAllocation::funds(50000, [
+            ['invoice_id' => 11, 'operation' => 'apply', 'amount_base' => '300.00'],
+        ]);
+        self::assertSame(20000, $applied['free']);
+        self::assertSame([11 => 30000], $applied['linked']);
+        self::assertFalse($applied['void']);
+
+        // Split + move (150 split 100/50 against A/B, move 50 from A to B)
+        $moved = ReceiptAllocation::funds(15000, [
+            ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '100.00'],
+            ['invoice_id' => 2, 'operation' => 'apply', 'amount_base' => '50.00'],
+            ['invoice_id' => 1, 'operation' => 'move', 'amount_base' => '-50.00'],
+            ['invoice_id' => 2, 'operation' => 'move', 'amount_base' => '50.00'],
+        ]);
+        self::assertSame(0, $moved['free']);
+        self::assertSame([1 => 5000, 2 => 10000], $moved['linked']);
+        self::assertFalse($moved['void']);
+
+        // Partial & full release restore free funds and reduce linked invoice total (R3)
+        $released = ReceiptAllocation::funds(20000, [
+            ['invoice_id' => 10, 'operation' => 'apply', 'amount_base' => '200.00'],
+            ['invoice_id' => 10, 'operation' => 'release', 'amount_base' => '-75.00'],
+        ]);
+        self::assertSame(7500, $released['free']);
+        self::assertSame([10 => 12500], $released['linked']);
+        self::assertFalse($released['void']);
+
+        $fullReleaseThenVoid = ReceiptAllocation::funds(20000, [
+            ['invoice_id' => 10, 'operation' => 'apply', 'amount_base' => '200.00'],
+            ['invoice_id' => 10, 'operation' => 'release', 'amount_base' => '-200.00'],
+            ['invoice_id' => null, 'operation' => 'void', 'amount_base' => '200.00'],
+        ]);
+        self::assertSame(0, $fullReleaseThenVoid['free']);
+        self::assertTrue($fullReleaseThenVoid['void']);
+
+        // Exact cents without float drift
+        $cents = ReceiptAllocation::funds(30, [
+            ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '0.10'],
+            ['invoice_id' => 2, 'operation' => 'apply', 'amount_base' => '0.20'],
+        ]);
+        self::assertSame(0, $cents['free']);
+        self::assertSame([1 => 10, 2 => 20], $cents['linked']);
+
+        // Genuine 200 receipt, return 50 -> at most 150 remains refundable and free (R2)
+        $refunded = ReceiptAllocation::funds(20000, [
+            ['invoice_id' => null, 'operation' => 'refund', 'amount_base' => '50.00'],
+        ]);
+        self::assertSame(15000, $refunded['free']);
+        self::assertSame(15000, $refunded['recorded_free'], 'funds() must expose recorded_free integer cents.');
+        self::assertSame(5000, $refunded['refunded'], 'funds() must track refunded cents (R2/R3).');
+        self::assertSame(15000, $refunded['refundable'], 'funds() must track remaining refundable cents (R2/R3).');
+        self::assertSame(15000, $refunded['refundable_with_release'], 'funds() must track refundable_with_release integer cents.');
+        self::assertFalse($refunded['void']);
+    }
+
+    #[DataProvider('invalidFundsHistoryProvider')]
+    public function testFundsRejectsInvalidOrInconsistentHistory(int $total, array $history): void
+    {
+        $this->expectException(\DomainException::class);
+        ReceiptAllocation::funds($total, $history);
+    }
+
+    public static function invalidFundsHistoryProvider(): array
+    {
+        return [
+            'zero amount' => [10000, [['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '0.00']]],
+            'apply exceeds receipt' => [10000, [['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '100.01']]],
+            'op after void' => [10000, [
+                ['invoice_id' => null, 'operation' => 'void', 'amount_base' => '100.00'],
+                ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '1.00'],
+            ]],
+            'void while allocated' => [10000, [
+                ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '10.00'],
+                ['invoice_id' => null, 'operation' => 'void', 'amount_base' => '100.00'],
+            ]],
+            'release exceeds linked' => [20000, [
+                ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '50.00'],
+                ['invoice_id' => 1, 'operation' => 'release', 'amount_base' => '-50.01'],
+            ]],
+            'release with positive amount' => [20000, [
+                ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '50.00'],
+                ['invoice_id' => 1, 'operation' => 'release', 'amount_base' => '10.00'],
+            ]],
+            'refund exceeds total' => [20000, [
+                ['invoice_id' => null, 'operation' => 'refund', 'amount_base' => '200.01'],
+            ]],
+            'void after partial refund' => [20000, [
+                ['invoice_id' => null, 'operation' => 'refund', 'amount_base' => '50.00'],
+                ['invoice_id' => null, 'operation' => 'void', 'amount_base' => '200.00'],
+            ]],
+            'apply refunded money' => [20000, [
+                ['invoice_id' => null, 'operation' => 'refund', 'amount_base' => '50.00'],
+                ['invoice_id' => 1, 'operation' => 'apply', 'amount_base' => '150.01'],
+            ]],
+        ];
+    }
+
+    public function testStandaloneReceiptProjectionHandlesAllOperationsAndInvalidHistory(): void
+    {
+        $receipt = [
+            'id' => 3,
+            'clinic_id' => 7,
+            'patient_id' => 4,
+            'transaction_type' => 'payment',
+            'payment_status' => 'paid',
+            'total_amount' => '200.00',
+            'currency' => 'ILS',
+            'booked_currency' => 'ILS',
+        ];
+
+        // Unlinked historical receipt must never fabricate available credit (R1).
+        self::assertNull(StandaloneReceiptProjection::position($receipt, []));
+
+        // Apply then partial release preserves net received and restores available funds (R3).
+        $released = StandaloneReceiptProjection::position($receipt, [
+            ['receipt_id' => 3, 'invoice_id' => 8, 'operation' => 'apply', 'amount_base' => '120.00', 'currency' => 'ILS'],
+            ['receipt_id' => 3, 'invoice_id' => 8, 'operation' => 'release', 'amount_base' => '-20.00', 'currency' => 'ILS'],
+        ]);
+        self::assertSame('ILS', $released['currency']);
+        self::assertSame('200.00', $released['original_base']);
+        self::assertSame('0.00', $released['void_base']);
+        self::assertSame('200.00', $released['net_base']);
+        self::assertSame('100.00', $released['allocated_base']);
+        self::assertSame('100.00', $released['available_base']);
+
+        // Refund reduces net and available without inflating allocated (R2/R3).
+        $refunded = StandaloneReceiptProjection::position($receipt, [
+            ['receipt_id' => 3, 'invoice_id' => null, 'operation' => 'refund', 'amount_base' => '50.00', 'currency' => 'ILS'],
+        ]);
+        self::assertSame('200.00', $refunded['original_base']);
+        self::assertSame('0.00', $refunded['void_base']);
+        self::assertSame('150.00', $refunded['net_base']);
+        self::assertSame('0.00', $refunded['allocated_base']);
+        self::assertSame('150.00', $refunded['available_base']);
+        self::assertSame('50.00', $refunded['refund_base'] ?? null, 'Projection should expose refund_base for readers.');
+        self::assertSame('150.00', $refunded['refundable_base'] ?? null, 'Projection should expose refundable_base for readers.');
+
+        // Mismatched currency returns unknown shape.
+        $badCurrency = StandaloneReceiptProjection::position($receipt, [
+            ['receipt_id' => 3, 'invoice_id' => 8, 'operation' => 'apply', 'amount_base' => '10.00', 'currency' => 'USD'],
+        ]);
+        self::assertNull($badCurrency['available_base']);
+        self::assertNull($badCurrency['net_base']);
+    }
+
+    public function testPatientAccountReconcilesVoidReleaseAndRefund(): void
+    {
+        $invoice = [
+            'id' => 8,
+            'transaction_type' => 'invoice',
+            'total_amount' => '500.00',
+            'payment_status' => 'pending',
+            'booked_currency' => 'ILS',
+        ];
+        $receipt = [
+            'id' => 3,
+            'transaction_type' => 'payment',
+            'total_amount' => '200.00',
+            'payment_status' => 'paid',
+            'booked_currency' => 'ILS',
+        ];
+
+        // Void counted once
+        $voided = $receipt + [
+            'standalone_receipt' => [
+                'currency' => 'ILS',
+                'original_base' => '200.00',
+                'void_base' => '200.00',
+                'net_base' => '0.00',
+                'allocated_base' => '0.00',
+                'available_base' => '0.00',
+            ],
+        ];
+        $voidEvent = ['finance_id' => 3, 'transaction_type' => 'payment', 'type' => 'void', 'amount' => '200.00', 'booked_unit' => 'ILS'];
+        $account = FinanceDocumentSummary::patientAccount(
+            [$voided, $invoice],
+            [$voidEvent],
+            [8 => ['id' => 8, 'payment_count' => 0, 'remaining' => '500.00', 'currency' => 'ILS', 'history_unknown' => 0]],
+            'ILS',
+            '2026-12-22'
+        )['amounts'];
+        self::assertSame('200.00 ILS', $account['Finance.moneyReceived']);
+        self::assertSame('200.00 ILS', $account['Finance.refundsAndVoids']);
+        self::assertSame('0.00 ILS', $account['Finance.netCashReceived']);
+        self::assertSame('500.00 ILS', $account['Finance.balanceDue']);
+
+        // Refund of 50 counted once (no void)
+        $refunded = $receipt + [
+            'standalone_receipt' => [
+                'currency' => 'ILS',
+                'original_base' => '200.00',
+                'void_base' => '0.00',
+                'refund_base' => '50.00',
+                'refundable_base' => '150.00',
+                'net_base' => '150.00',
+                'allocated_base' => '0.00',
+                'available_base' => '150.00',
+            ],
+        ];
+        $refundEvent = ['finance_id' => 3, 'transaction_type' => 'payment', 'type' => 'refund', 'amount' => '50.00', 'booked_unit' => 'ILS'];
+        $refundAccount = FinanceDocumentSummary::patientAccount(
+            [$refunded, $invoice],
+            [$refundEvent],
+            [8 => ['id' => 8, 'payment_count' => 0, 'remaining' => '500.00', 'currency' => 'ILS', 'history_unknown' => 0]],
+            'ILS',
+            '2026-12-22'
+        )['amounts'];
+        self::assertSame('200.00 ILS', $refundAccount['Finance.moneyReceived']);
+        self::assertSame('50.00 ILS', $refundAccount['Finance.refundsAndVoids']);
+        self::assertSame('150.00 ILS', $refundAccount['Finance.netCashReceived']);
+        self::assertSame('500.00 ILS', $refundAccount['Finance.balanceDue']);
+    }
+
+    public function testMigrationDownRefusesToDropTableStaticGuard(): void
+    {
+        // Static guard only; populated recovery across reads/writes is verified in ReceiptAllocationTest::testR5RecoverySwitchAndMigrationSafety().
+        require_once APPPATH . 'Database/Migrations/2026-12-22-000001_LinkStandaloneReceipts.php';
+        $ref = new \ReflectionClass(\App\Database\Migrations\LinkStandaloneReceipts::class);
+        self::assertTrue($ref->isSubclassOf(Migration::class));
+        $migration = $ref->newInstanceWithoutConstructor();
+        $this->expectException(\LogicException::class);
+        $migration->down();
+    }
+
+    public function testReceiptLinkTranslationsHaveParityAndNoEncodingReplacements(): void
+    {
+        $enPath = dirname(__DIR__, 2) . '/app/Language/en/ReceiptLink.php';
+        $arPath = dirname(__DIR__, 2) . '/app/Language/ar/ReceiptLink.php';
+        foreach ([$enPath, $arPath] as $path) {
+            $raw = (string) file_get_contents($path);
+            self::assertSame(1, preg_match('//u', $raw), basename($path) . ' must be valid UTF-8.');
+            self::assertDoesNotMatchRegularExpression('/\?{2,}|\x{FFFD}/u', $raw, basename($path) . ' contains encoding replacements.');
+        }
+
+        $en = require $enPath;
+        $ar = require $arPath;
+        $enKeys = array_keys($en);
+        $arKeys = array_keys($ar);
+        sort($enKeys);
+        sort($arKeys);
+        self::assertSame($enKeys, $arKeys, 'EN and AR ReceiptLink language keys must match.');
+
+        $required = [
+            'apply', 'move', 'release', 'refund', 'void',
+            'applied', 'moved', 'released', 'refunded', 'voided',
+            'confirm_apply', 'confirm_move', 'confirm_release', 'confirm_refund', 'confirm_void',
+            'writesDisabled', 'restrictedTitle', 'restrictedNoRefund', 'noEligibleActions',
+            'originalReceiptDate', 'effectiveDate', 'recordedAt',
+            'available', 'recordedRemainder', 'refundable', 'alreadyLinked', 'alreadyRefunded', 'netBacked',
+            'linkRefund', 'locked', 'restricted',
+        ];
+        foreach ($required as $key) {
+            self::assertArrayHasKey($key, $en, "Missing EN key ReceiptLink.$key");
+            self::assertArrayHasKey($key, $ar, "Missing AR key ReceiptLink.$key");
+            self::assertNotSame('', trim((string) $en[$key]), "Empty EN value ReceiptLink.$key");
+            self::assertNotSame('', trim((string) $ar[$key]), "Empty AR value ReceiptLink.$key");
+        }
+    }
+
+    public function testReceiptLinkAndApiFinanceRoutesPreserveAuthAndPermissions(): void
+    {
+        $routesSource = (string) file_get_contents(APPPATH . 'Config/Routes.php');
+        self::assertStringContainsString(
+            "\$routes->post('(:num)/receipt-link', 'Finance::receiptLink/\$1', ['filter' => 'permission:finance,edit']);",
+            $routesSource
+        );
+        self::assertStringContainsString(
+            "\$routes->group('v1', ['filter' => 'apiv1'], function (\$routes) {",
+            $routesSource
+        );
+        foreach ([
+            "get('finances', 'Api\\Finance::index', ['filter' => 'permission:finance,view'])",
+            "get('finances/(:segment)', 'Api\\Finance::show/\$1', ['filter' => 'permission:finance,view'])",
+            "post('finances', 'Api\\Finance::create', ['filter' => 'permission:finance,create'])",
+            "put('finances/(:segment)', 'Api\\Finance::update/\$1', ['filter' => 'permission:finance,edit'])",
+            "delete('finances/(:segment)', 'Api\\Finance::delete/\$1', ['filter' => 'permission:finance,delete'])",
+        ] as $route) {
+            self::assertStringContainsString($route, $routesSource, "Missing expected API finance route: $route");
+        }
+    }
+
+    public static function validSchemaDdlProvider(): array
+    {
+        $migrationDdl = <<<'SQL'
+CREATE TABLE `finance_receipt_links` (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    clinic_id INT UNSIGNED NOT NULL,
+    receipt_id INT UNSIGNED NOT NULL,
+    invoice_id INT UNSIGNED NULL,
+    void_payment_id INT UNSIGNED NULL,
+    actor_id INT UNSIGNED NOT NULL,
+    request_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    input_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+    leg TINYINT UNSIGNED NOT NULL,
+    operation ENUM('apply','move','release','refund','void') NOT NULL,
+    amount_base DECIMAL(12,2) NOT NULL,
+    currency CHAR(3) NOT NULL,
+    reason VARCHAR(240) NOT NULL,
+    business_date DATE NOT NULL,
+    created_at DATETIME NOT NULL,
+    UNIQUE KEY uq_receipt_leg (clinic_id, request_key, leg),
+    UNIQUE KEY receipt_void (clinic_id, void_payment_id),
+    KEY receipt_history (clinic_id, receipt_id, id),
+    KEY invoice_history (clinic_id, invoice_id, business_date),
+    CHECK ((operation IN ('void','refund')) = (void_payment_id IS NOT NULL)),
+    CHECK (invoice_id IS NULL OR invoice_id <> receipt_id),
+    CHECK (leg >= 1 AND amount_base <> 0),
+    CHECK ((operation IN ('void','refund') AND invoice_id IS NULL AND amount_base>0)
+        OR (operation='apply' AND invoice_id IS NOT NULL AND amount_base>0)
+        OR (operation='release' AND invoice_id IS NOT NULL AND amount_base<0)
+        OR (operation='move' AND invoice_id IS NOT NULL AND leg IN (1,2) AND
+            ((leg=1 AND amount_base<0) OR (leg=2 AND amount_base>0))))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+SQL;
+
+        $mariaDb118Ddl = <<<'SQL'
+CREATE TABLE `finance_receipt_links` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `clinic_id` int(10) unsigned NOT NULL,
+  `receipt_id` int(10) unsigned NOT NULL,
+  `invoice_id` int(10) unsigned DEFAULT NULL,
+  `void_payment_id` int(10) unsigned DEFAULT NULL,
+  `actor_id` int(10) unsigned NOT NULL,
+  `request_key` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  `input_hash` char(64) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL,
+  `leg` tinyint(3) unsigned NOT NULL,
+  `operation` enum('apply','move','release','refund','void') NOT NULL,
+  `amount_base` decimal(12,2) NOT NULL,
+  `currency` char(3) NOT NULL,
+  `reason` varchar(240) NOT NULL COMMENT 'check (fake comment)',
+  `business_date` date NOT NULL,
+  `created_at` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`),
+  UNIQUE KEY `receipt_void` (`clinic_id`,`void_payment_id`),
+  KEY `receipt_history` (`clinic_id`,`receipt_id`,`id`),
+  KEY `invoice_history` (`clinic_id`,`invoice_id`,`business_date`),
+  CONSTRAINT `CONSTRAINT_1` CHECK (`operation` in ('void','refund') = (`void_payment_id` is not null)),
+  CONSTRAINT `CONSTRAINT_2` CHECK (`invoice_id` is null or `invoice_id` <> `receipt_id`),
+  CONSTRAINT `CONSTRAINT_3` CHECK (`leg` >= 1 and `amount_base` <> 0),
+  CONSTRAINT `CONSTRAINT_4` CHECK (`operation` in ('void','refund') and `invoice_id` is null and `amount_base` > 0 or `operation` = 'apply' and `invoice_id` is not null and `amount_base` > 0 or `operation` = 'release' and `invoice_id` is not null and `amount_base` < 0 or `operation` = 'move' and `invoice_id` is not null and `leg` in (1,2) and (`leg` = 1 and `amount_base` < 0 or `leg` = 2 and `amount_base` > 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+SQL;
+
+        $mariaDbIntroducerAndReordered = <<<'SQL'
+CREATE TABLE `finance_receipt_links` (
+  `operation` enum('apply','move','release','refund','void') NOT NULL,
+  UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`),
+  UNIQUE KEY `receipt_void` (`clinic_id`,`void_payment_id`),
+  CONSTRAINT `chk_1` CHECK ((`void_payment_id` is not null) = (`operation` in (_utf8mb4'refund', _utf8mb4'void'))),
+  CONSTRAINT `chk_2` CHECK (`receipt_id` != `invoice_id` or `invoice_id` is null),
+  CONSTRAINT `chk_3` CHECK (`amount_base` != 0.00 and 1 <= `leg`),
+  CONSTRAINT `chk_4` CHECK ((`operation` = _utf8mb4'move' and `invoice_id` is not null and `leg` in (2, 1) and ((`leg` = 2 and `amount_base` > 0.00) or (`leg` = 1 and `amount_base` < 0.00)))
+    or (`operation` = _utf8mb4'release' and `invoice_id` is not null and `amount_base` < 0)
+    or (`operation` = _utf8mb4'apply' and `invoice_id` is not null and `amount_base` > 0)
+    or (`operation` in (_utf8mb4'refund', _utf8mb4'void') and `invoice_id` is null and `amount_base` > 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+SQL;
+
+        return [
+            'migration DDL' => [$migrationDdl],
+            'MariaDB 11.8.6 SHOW CREATE TABLE' => [$mariaDb118Ddl],
+            'charset introducers and reordered clauses' => [$mariaDbIntroducerAndReordered],
+        ];
+    }
+
+    #[DataProvider('validSchemaDdlProvider')]
+    public function testCompatibleDefinitionAcceptsValidMariaDbSchemas(string $ddl): void
+    {
+        self::assertTrue(ReceiptAllocation::compatibleDefinition($ddl));
+    }
+
+    public static function invalidSchemaDdlProvider(): array
+    {
+        $base = <<<'SQL'
+CREATE TABLE `finance_receipt_links` (
+  `operation` enum('apply','move','release','refund','void') NOT NULL,
+  UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`),
+  UNIQUE KEY `receipt_void` (`clinic_id`,`void_payment_id`),
+  CONSTRAINT `CONSTRAINT_1` CHECK (`operation` in ('void','refund') = (`void_payment_id` is not null)),
+  CONSTRAINT `CONSTRAINT_2` CHECK (`invoice_id` is null or `invoice_id` <> `receipt_id`),
+  CONSTRAINT `CONSTRAINT_3` CHECK (`leg` >= 1 and `amount_base` <> 0),
+  CONSTRAINT `CONSTRAINT_4` CHECK (`operation` in ('void','refund') and `invoice_id` is null and `amount_base` > 0 or `operation` = 'apply' and `invoice_id` is not null and `amount_base` > 0 or `operation` = 'release' and `invoice_id` is not null and `amount_base` < 0 or `operation` = 'move' and `invoice_id` is not null and `leg` in (1,2) and (`leg` = 1 and `amount_base` < 0 or `leg` = 2 and `amount_base` > 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+SQL;
+
+        $preRelease2417 = <<<'SQL'
+CREATE TABLE `finance_receipt_links` (
+  `operation` enum('apply','move','void') NOT NULL,
+  UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`),
+  UNIQUE KEY `receipt_void` (`clinic_id`,`void_payment_id`),
+  CONSTRAINT `CONSTRAINT_1` CHECK ((`operation` = 'void') = (`void_payment_id` is not null)),
+  CONSTRAINT `CONSTRAINT_2` CHECK (`leg` in (1,2) and `amount_base` <> 0),
+  CONSTRAINT `CONSTRAINT_3` CHECK (`operation` = 'void' and `invoice_id` is null and `amount_base` > 0 or `operation` = 'apply' and `invoice_id` is not null and `amount_base` > 0 or `operation` = 'move' and `invoice_id` is not null and (`leg` = 1 and `amount_base` < 0 or `leg` = 2 and `amount_base` > 0))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+SQL;
+
+        return [
+            'pre-release 2417a4bf draft' => [$preRelease2417],
+            'partly updated void-only void_payment_id + new matrix' => [
+                str_replace(
+                    "CHECK (`operation` in ('void','refund') = (`void_payment_id` is not null))",
+                    "CHECK ((`operation` = 'void') = (`void_payment_id` is not null))",
+                    $base
+                ),
+            ],
+            'valid void_payment_id plus leftover draft void-only check' => [
+                str_replace(
+                    ') ENGINE=InnoDB',
+                    ",\n  CONSTRAINT `CONSTRAINT_5` CHECK ((`operation` = 'void') = (`void_payment_id` is not null))\n) ENGINE=InnoDB",
+                    $base
+                ),
+            ],
+            'missing move leg in (1,2)' => [
+                str_replace("and `leg` in (1,2) ", '', $base),
+            ],
+            'missing move invoice_id is not null' => [
+                str_replace("`operation` = 'move' and `invoice_id` is not null", "`operation` = 'move'", $base),
+            ],
+            'flipped move leg signs' => [
+                str_replace(
+                    "(`leg` = 1 and `amount_base` < 0 or `leg` = 2 and `amount_base` > 0)",
+                    "(`leg` = 1 and `amount_base` > 0 or `leg` = 2 and `amount_base` < 0)",
+                    $base
+                ),
+            ],
+            'missing move leg sign check' => [
+                str_replace("and (`leg` = 1 and `amount_base` < 0 or `leg` = 2 and `amount_base` > 0)", '', $base),
+            ],
+            'wrong sign on release' => [
+                str_replace(
+                    "`operation` = 'release' and `invoice_id` is not null and `amount_base` < 0",
+                    "`operation` = 'release' and `invoice_id` is not null and `amount_base` > 0",
+                    $base
+                ),
+            ],
+            'missing release invoice_id is not null' => [
+                str_replace("`operation` = 'release' and `invoice_id` is not null", "`operation` = 'release'", $base),
+            ],
+            'missing release branch' => [
+                str_replace(" or `operation` = 'release' and `invoice_id` is not null and `amount_base` < 0", '', $base),
+            ],
+            'wrong sign on apply' => [
+                str_replace(
+                    "`operation` = 'apply' and `invoice_id` is not null and `amount_base` > 0",
+                    "`operation` = 'apply' and `invoice_id` is not null and `amount_base` < 0",
+                    $base
+                ),
+            ],
+            'leftover draft leg in (1,2) and amount_base <> 0' => [
+                str_replace("`leg` >= 1 and `amount_base` <> 0", "`leg` in (1,2) and `amount_base` <> 0", $base),
+            ],
+            'extra leftover leg in (1,2) check' => [
+                str_replace(') ENGINE=InnoDB', ",\n  CONSTRAINT `CONSTRAINT_5` CHECK (`leg` in (1,2))\n) ENGINE=InnoDB", $base),
+            ],
+            'self-ref missing invoice_id is null' => [
+                str_replace("`invoice_id` is null or `invoice_id` <> `receipt_id`", "`invoice_id` <> `receipt_id`", $base),
+            ],
+            'extra conflicting amount_base check' => [
+                str_replace(') ENGINE=InnoDB', ",\n  CONSTRAINT `CONSTRAINT_5` CHECK (`amount_base` <= 1000)\n) ENGINE=InnoDB", $base),
+            ],
+            'wrong engine' => [str_replace('ENGINE=InnoDB', 'ENGINE=MyISAM', $base)],
+            'missing refund enum value' => [str_replace(",'refund'", '', $base)],
+            'missing unique key uq_receipt_leg' => [str_replace('UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`),', '', $base)],
+            'non-unique receipt_void index' => [str_replace('UNIQUE KEY `receipt_void`', 'KEY `receipt_void`', $base)],
+            'unbalanced paren in check' => [str_replace("(`leg` = 1 and `amount_base` < 0", "((`leg` = 1 and `amount_base` < 0", $base)],
+        ];
+    }
+
+    #[DataProvider('invalidSchemaDdlProvider')]
+    public function testCompatibleDefinitionRejectsDraftAndIncompleteSchemas(string $ddl): void
+    {
+        self::assertFalse(ReceiptAllocation::compatibleDefinition($ddl));
+    }
+
+    public function testSharedConflictMappingCoversMaterialReasonsAndReusedByWebAndApi(): void
+    {
+        $en = require dirname(__DIR__, 2) . '/app/Language/en/ReceiptLink.php';
+        $ar = require dirname(__DIR__, 2) . '/app/Language/ar/ReceiptLink.php';
+        $expected = [
+            'RECEIPT_LINKS_DISABLED' => 'writesDisabled',
+            'RECEIPT_LINKS_SCHEMA_REQUIRED' => 'schemaRequired',
+            'RECEIPT_ALREADY_VOIDED' => 'alreadyVoided',
+            'RECEIPT_UNAUTHORIZED' => 'unauthorized',
+            'RECEIPT_DATE_BACKDATE_FORBIDDEN' => 'date',
+            'RECEIPT_EVIDENCE_MISMATCH' => 'evidenceMismatch',
+            'SETTLEMENT_NOT_FOUND' => 'receiptNotFound',
+            'RECEIPT_CLASSIFICATION_REQUIRED' => 'classifyNeeded',
+            'RECEIPT_CLASSIFICATION_LOCKED' => 'classificationLocked',
+            'RECEIPT_CLASSIFICATION_EDIT_LOCKED' => 'classificationEditLocked',
+            'RECEIPT_AMBIGUOUS_REFUND' => 'evidence_review_patient_refunds',
+            'RECEIPT_CLASSIFIED_SEPARATE_INCOME' => 'class_classified_income',
+            'RECEIPT_PARTIALLY_REFUNDED' => 'restrictedNoRefund',
+            'RECEIPT_RESTRICTED' => 'restricted',
+            'RECEIPT_FUNDS_INSUFFICIENT' => 'amountExceedsFree',
+            'RECEIPT_LINKED_INSUFFICIENT' => 'amountExceedsLinked',
+            'RECEIPT_DUE_EXCEEDED' => 'amountExceedsDue',
+            'RECEIPT_REFUND_EXCEEDED' => 'amountExceedsRefundable',
+            'RECEIPT_REASON_REQUIRED' => 'reasonRequired',
+            'RECEIPT_INVALID_AMOUNT' => 'invalidAmount',
+            'RECEIPT_SAME_INVOICE' => 'sameInvoiceError',
+            'RECEIPT_UNSUPPORTED_OPERATION' => 'unsupportedAction',
+            'RECEIPT_INVALID_METHOD_ACCOUNT' => 'selectAccount',
+            'SETTLEMENT_STALE' => 'staleReview',
+            'SETTLEMENT_IDENTITY_CONFLICT' => 'identityConflict',
+            'SETTLEMENT_CONTEXT_REQUIRED' => 'contextRequired',
+            'UNKNOWN_FUTURE_REASON' => 'locked',
+        ];
+        foreach ($expected as $reason => $key) {
+            self::assertSame($key, ReceiptAllocation::conflictMessageKey($reason), "Unexpected mapping for $reason");
+            self::assertArrayHasKey($key, $en, "Missing EN ReceiptLink.$key for $reason");
+            self::assertArrayHasKey($key, $ar, "Missing AR ReceiptLink.$key for $reason");
+            self::assertNotSame('', trim((string) $en[$key]));
+            self::assertNotSame('', trim((string) $ar[$key]));
+            foreach ([(string) $en[$key], (string) $ar[$key]] as $text) {
+                self::assertDoesNotMatchRegularExpression('/finance_receipt_links|finance_payments|SHOW CREATE|SELECT |migration|CHECK \(/i', $text);
+            }
+        }
+
+        $webController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
+        $apiController = (string) file_get_contents(APPPATH . 'Controllers/Api/Finance.php');
+        self::assertStringContainsString('ReceiptAllocation::conflictMessageKey($e->reason)', $webController);
+        self::assertStringContainsString('ReceiptAllocation::conflictMessageKey($e->reason)', $apiController);
+        self::assertStringContainsString(
+            "if (\$saved['message'] !== null && \$saved['message'] !== '') {\n                            \$panel['message'] = \$saved['message'];\n                        }",
+            $webController,
+            'buildReceiptPanel must preserve flash message when draft message is null/empty.'
+        );
+        self::assertStringContainsString(
+            "if (\$e->reason === 'RECEIPT_LINKS_DISABLED') {\n                return \$this->response->setStatusCode(403)->setBody(esc(lang('ReceiptLink.writesDisabled')));",
+            $webController
+        );
+        self::assertStringContainsString("(\$terms['operation'] ?? '') === 'classify'", $webController);
+        self::assertStringContainsString('$service->classify(', $webController);
+        self::assertStringNotContainsString(
+            "['operation','target','second','from','amount','split','reason','payment_method','liquidity_account','classification']",
+            $webController,
+            'storeCorrectionDraft must never retain classification attestation.'
+        );
+        $serviceSource = (string) file_get_contents(APPPATH . 'Services/ReceiptAllocation.php');
+        self::assertStringContainsString("'previous_classification' => \$priorClassification", $serviceSource);
+        self::assertStringContainsString("'previous_classification_log_id' => \$priorAuditId ?: null", $serviceSource);
+        self::assertStringContainsString('RECEIPT_CLASSIFICATION_LOCKED', $serviceSource);
+        self::assertStringContainsString('$priorClassEvidence', $serviceSource);
+        self::assertStringContainsString("'receipt_terms_hash' => self::classificationTermsHash(\$receipt)", $serviceSource);
+        self::assertStringContainsString('ReceiptAllocation::hasClassification', $webController);
+        self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $webController);
+        self::assertStringContainsString("'classificationEditLocked'", $webController);
+        $apiMutation = (string) file_get_contents(APPPATH . 'Services/FinanceApiMutationService.php');
+        self::assertStringContainsString('ReceiptAllocation::hasClassification', $apiMutation);
+        self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $apiMutation);
+        self::assertStringContainsString('ReceiptAllocation::latestClassificationId', $apiController);
+    }
+
+    public function testClassificationTermsHashDetectsMaterialChangesAndAllowsNotesOnly(): void
+    {
+        $base = [
+            'clinic_id' => 1,
+            'patient_id' => 10,
+            'examination_id' => null,
+            'source_entity_type' => null,
+            'source_entity_id' => null,
+            'transaction_type' => 'payment',
+            'payment_status' => 'paid',
+            'currency' => 'ILS',
+            'exchange_rate' => '1.000000',
+            'amount' => '200.00',
+            'amount_original' => '200.00',
+            'total_amount' => '200.00',
+            'amount_paid' => '200.00',
+            'balance_due' => '0.00',
+            'discount_amount' => '0.00',
+            'tax_percentage' => '0.00',
+            'tax_amount' => '0.00',
+            'payment_method' => 'cash',
+            'liquidity_account' => 'safe_cash',
+            'paid_date' => '2026-12-21',
+            'transaction_date' => '2026-12-21',
+            'notes' => 'Original note',
+            'description' => 'Receipt',
+        ];
+
+        // Safe metadata & equivalent formatting changes do NOT alter classified terms.
+        foreach ([
+            'notes only' => ['notes' => 'Updated note'],
+            'description only' => ['description' => 'Updated desc'],
+            'service fields' => ['service_type' => 'treatment', 'service_details' => 'Crown'],
+            'equivalent formatting' => [
+                'patient_id' => '10',
+                'examination_id' => '',
+                'exchange_rate' => 1,
+                'amount' => 200,
+                'discount_amount' => '',
+                'tax_percentage' => 0,
+            ],
+        ] as $label => $change) {
+            self::assertFalse(ReceiptAllocation::changesClassifiedTerms($base, $change), "Should allow $label");
+        }
+
+        // Every ownership & financial term change MUST be detected.
+        foreach ([
+            'patient_id' => ['patient_id' => 11],
+            'examination_id' => ['examination_id' => 42],
+            'source_entity_type' => ['source_entity_type' => 'legacy'],
+            'source_entity_id' => ['source_entity_id' => 9],
+            'transaction_type' => ['transaction_type' => 'invoice'],
+            'payment_status' => ['payment_status' => 'pending'],
+            'currency' => ['currency' => 'USD'],
+            'exchange_rate' => ['exchange_rate' => '3.700000'],
+            'amount' => ['amount' => '201.00'],
+            'amount_original' => ['amount_original' => '201.00'],
+            'total_amount' => ['total_amount' => '201.00'],
+            'amount_paid' => ['amount_paid' => '199.00'],
+            'balance_due' => ['balance_due' => '1.00'],
+            'discount_amount' => ['discount_amount' => '5.00'],
+            'tax_percentage' => ['tax_percentage' => '17.00'],
+            'tax_amount' => ['tax_amount' => '34.00'],
+            'payment_method' => ['payment_method' => 'card'],
+            'liquidity_account' => ['liquidity_account' => 'bank_main'],
+            'paid_date' => ['paid_date' => '2026-12-20'],
+            'transaction_date' => ['transaction_date' => '2026-12-20'],
+        ] as $label => $change) {
+            self::assertTrue(ReceiptAllocation::changesClassifiedTerms($base, $change), "Must block $label change");
+        }
+    }
+
+    public function testDisplayHistoryScopesMultiLegNotesAndPrintHistoryNeverExposesNotes(): void
+    {
+        $linkRows = [
+            ['id' => 101, 'clinic_id' => 1, 'receipt_id' => 50, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'apply', 'amount_base' => '60.00', 'currency' => 'ILS', 'reason' => 'Split apply', 'business_date' => '2026-12-22'],
+            ['id' => 102, 'clinic_id' => 1, 'receipt_id' => 50, 'invoice_id' => 12, 'actor_id' => 9, 'operation' => 'apply', 'amount_base' => '40.00', 'currency' => 'ILS', 'reason' => 'Split apply', 'business_date' => '2026-12-22'],
+            ['id' => 201, 'clinic_id' => 1, 'receipt_id' => 50, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '-20.00', 'currency' => 'ILS', 'reason' => 'Move between', 'business_date' => '2026-12-22'],
+            ['id' => 202, 'clinic_id' => 1, 'receipt_id' => 50, 'invoice_id' => 12, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '20.00', 'currency' => 'ILS', 'reason' => 'Move between', 'business_date' => '2026-12-22'],
+            ['id' => 301, 'clinic_id' => 1, 'receipt_id' => 51, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '-10.00', 'currency' => 'ILS', 'reason' => 'Legacy move', 'business_date' => '2026-12-22'],
+            ['id' => 302, 'clinic_id' => 1, 'receipt_id' => 51, 'invoice_id' => 12, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '10.00', 'currency' => 'ILS', 'reason' => 'Legacy move', 'business_date' => '2026-12-22'],
+            ['id' => 401, 'clinic_id' => 1, 'receipt_id' => 52, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'release', 'amount_base' => '-15.00', 'currency' => 'ILS', 'reason' => 'Voided receipt', 'business_date' => '2026-12-22'],
+        ];
+        $logRows = [
+            ['entity_id' => 50, 'action' => 'receipt_apply', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 102, 'link_ids' => [101, 102], 'note' => 'Split note'])],
+            ['entity_id' => 50, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 202, 'link_ids' => [201, 202], 'note' => 'Move note'])],
+            // Legacy entry with link_id only: applies to 302 only, never guessed onto 301.
+            ['entity_id' => 51, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 51, 'link_id' => 302, 'note' => 'Legacy leg 2 note'])],
+            // Spoofed cross-receipt / wrong-source / wrong-action log entries MUST be ignored.
+            ['entity_id' => 50, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 50, 'link_ids' => [301], 'note' => 'Wrong receipt spoof'])],
+            ['entity_id' => 51, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 999, 'link_ids' => [301], 'note' => 'Wrong source_finance_id spoof'])],
+            ['entity_id' => 51, 'action' => 'receipt_apply', 'metadata' => json_encode(['source_finance_id' => 51, 'link_ids' => [301], 'note' => 'Wrong action spoof'])],
+            // Void releasing invoice 11 link 401.
+            ['entity_id' => 52, 'action' => 'void', 'metadata' => json_encode(['source_finance_id' => 52, 'link_id' => 402, 'link_ids' => [401, 402], 'note' => 'Void release note'])],
+        ];
+        $db = $this->stubReceiptDb($linkRows, $logRows);
+
+        $inv11 = array_column(ReceiptAllocation::displayHistory($db, 1, 11), 'note', 'id');
+        $inv12 = array_column(ReceiptAllocation::displayHistory($db, 1, 12), 'note', 'id');
+        self::assertSame('Split note', $inv11[101]);
+        self::assertSame('Split note', $inv12[102]);
+        self::assertSame('Move note', $inv11[201]);
+        self::assertSame('Move note', $inv12[202]);
+        self::assertNull($inv11[301]);
+        self::assertSame('Legacy leg 2 note', $inv12[302]);
+        self::assertSame('Void release note', $inv11[401]);
+
+        foreach (ReceiptAllocation::printHistory($db, 1, 11) as $printed) {
+            self::assertArrayNotHasKey('note', $printed);
+            self::assertArrayNotHasKey('reason', $printed);
+            self::assertArrayNotHasKey('actor_name', $printed);
+        }
+    }
+
+    /** Minimal offline BaseConnection stub for displayHistory()/printHistory() contract tests. */
+    private function stubReceiptDb(array $links, array $logs): \CodeIgniter\Database\BaseConnection
+    {
+        $finances = [
+            ['id' => 11, 'transaction_id' => 'INV-11'],
+            ['id' => 12, 'transaction_id' => 'INV-12'],
+            ['id' => 50, 'transaction_id' => 'PAY-50'],
+            ['id' => 51, 'transaction_id' => 'PAY-51'],
+            ['id' => 52, 'transaction_id' => 'PAY-52'],
+        ];
+        $users = [['id' => 9, 'first_name' => 'Staff', 'last_name' => 'User']];
+
+        $makeResult = static fn(array $rows): object => new class($rows) {
+            public function __construct(private array $rows) {}
+            public function getResultArray(): array { return $this->rows; }
+        };
+        $makeBuilder = static function (string $table) use ($links, $logs, $finances, $users, $makeResult): object {
+            return new class($table, $links, $logs, $finances, $users, $makeResult) {
+                private array $filters = [];
+                public function __construct(
+                    private string $table,
+                    private array $links,
+                    private array $logs,
+                    private array $finances,
+                    private array $users,
+                    private \Closure $makeResult,
+                ) {}
+                public function select(...$args): self { return $this; }
+                public function where($key, $val = null): self {
+                    if (is_array($key)) {
+                        foreach ($key as $k => $v) $this->filters[$k] = $v;
+                    } elseif ($val !== null) {
+                        $this->filters[$key] = $val;
+                    }
+                    return $this;
+                }
+                public function whereIn(string $key, array $vals): self { $this->filters['in:' . $key] = $vals; return $this; }
+                public function groupStart(): self { return $this; }
+                public function orWhere($key, $val = null): self { $this->filters['or:' . $key] = $val; return $this; }
+                public function groupEnd(): self { return $this; }
+                public function orderBy(...$args): self { return $this; }
+                public function getCompiledSelect(): string {
+                    return json_encode(['table' => $this->table, 'filters' => $this->filters], JSON_THROW_ON_ERROR);
+                }
+                public function get(): object {
+                    $rows = match ($this->table) {
+                        'finances' => array_values(array_filter($this->finances, fn(array $r): bool => in_array($r['id'], $this->filters['in:id'] ?? [], true))),
+                        'users' => array_values(array_filter($this->users, fn(array $r): bool => in_array($r['id'], $this->filters['in:id'] ?? [], true))),
+                        'activity_logs' => array_values(array_filter($this->logs, fn(array $r): bool =>
+                            in_array($r['entity_id'], $this->filters['in:entity_id'] ?? [], true)
+                            && in_array($r['action'], $this->filters['in:action'] ?? [], true))),
+                        default => [],
+                    };
+                    return ($this->makeResult)($rows);
+                }
+            };
+        };
+
+        $db = $this->getMockBuilder(\CodeIgniter\Database\BaseConnection::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['tableExists', 'table', 'query', 'initialize', '_escapeString', 'connect', 'reconnect', 'setDatabase', 'getVersion', 'getFieldNames', 'getIndexData', 'getForeignKeyData', '_fieldData', '_indexData', '_foreignKeyData', '_listTables', '_listColumns', 'affectedRows', 'insertID', 'error', 'escapeIdentifiers', '_close', 'execute', '_transBegin', '_transCommit', '_transRollback'])
+            ->getMock();
+        $db->method('tableExists')->willReturnCallback(static fn(string $t): bool => $t === ReceiptAllocation::TABLE);
+        $db->method('table')->willReturnCallback(static fn(string $t): object => $makeBuilder($t));
+        $db->method('query')->willReturnCallback(static function (string $sql) use ($links, $makeResult): object {
+            $spec = json_decode($sql, true, flags: JSON_THROW_ON_ERROR);
+            $f = $spec['filters'];
+            $rows = array_values(array_filter($links, static fn(array $r): bool =>
+                $r['clinic_id'] === ($f['clinic_id'] ?? null)
+                && ($r['receipt_id'] === ($f['receipt_id'] ?? null) || $r['invoice_id'] === ($f['or:invoice_id'] ?? null))));
+            return $makeResult($rows);
+        });
+        return $db;
+    }
+}

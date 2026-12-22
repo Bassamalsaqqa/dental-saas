@@ -1,4 +1,20 @@
+<?php
+if (!isset($v4Can) || !is_callable($v4Can)) {
+    if (defined('APPPATH') && function_exists('session') && isset($this) && method_exists($this, 'getData')) {
+        include APPPATH . 'Views/layouts/partials/view_permissions.php';
+    } else {
+        $v4Can = function_exists('has_permission')
+            ? static fn(string $module, string $action): bool => (bool) has_permission($module, $action)
+            : static fn(string $module, string $action): bool => false;
+    }
+}
+$detailsError = function_exists('session') ? session('error') : null;
+$detailsError = is_string($detailsError) && $detailsError !== '' ? $detailsError : null;
+?>
 <div id="details-content" class="tab-content" role="tabpanel" aria-labelledby="details-tab">
+    <?php if (empty($patientWorkspaceErrorShown) && $detailsError !== null): ?>
+        <p class="form-notice form-notice--error" role="alert"><?= esc($detailsError) ?></p>
+    <?php endif ?>
     <div class="patient-details-layout">
         <div class="patient-details-main">
             <?php if ($hasStructuredMedicalAlerts || ($patient['medical_history'] ?? '') !== ''
@@ -135,31 +151,59 @@
                 <?php endif ?>
             </section>
             <?php if ($v4Can('patients', 'edit')):
-                $archive = ($patient['status'] ?? '') === 'active' && !empty($removal_revision);
-                $restore = ($patient['status'] ?? '') === 'inactive' && !empty($restore_revision);
+                $patientStatus = strtolower((string) ($patient['status'] ?? 'active'));
+                $canDeletePatient = $v4Can('patients', 'delete');
+                $archive = $patientStatus === 'active' && !empty($removal_revision) && $canDeletePatient;
+                $restore = $patientStatus === 'inactive' && !empty($restore_revision) && $canDeletePatient;
+                $summaryKey = $patientStatus === 'inactive'
+                    ? ($restore ? 'PatientRecovery.restore' : 'PatientRecovery.inactiveTitle')
+                    : 'PatientRecovery.review';
             ?>
-                <details class="patient-compact-card">
-                    <summary class="button secondary"><?= esc(lang($restore ? 'PatientRecovery.restore' : 'PatientRecovery.review')) ?></summary>
-                    <p><?= esc(lang('PatientRecovery.separate')) ?></p>
-                    <p><?= esc(lang('PatientRecovery.linked')) ?></p>
-                    <?php if (($archive || $restore) && $v4Can('patients', 'delete')): ?>
-                        <form class="patient-form-stack" method="post" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
-                            <input type="hidden" name="record_revision" value="<?= esc($archive ? $removal_revision : $restore_revision, 'attr') ?>">
-                            <input type="hidden" name="file_action" value="<?= $archive ? 'archive' : 'restore' ?>">
-                            <strong><bdi><?= esc($fullName) ?></bdi> · <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi></strong>
-                            <p><?= esc(lang($archive ? 'PatientRecovery.archiveEffect' : 'PatientRecovery.restoreEffect')) ?></p>
-                            <?php if ($archive): ?>
+                <details class="patient-compact-card"<?= $detailsError !== null ? ' open' : '' ?>>
+                    <summary class="button secondary"><?= esc(lang($summaryKey)) ?></summary>
+                    <?php if ($patientStatus === 'inactive'): ?>
+                        <p><?= esc(lang('PatientRecovery.inactiveNote')) ?></p>
+                        <?php if ($restore): ?>
+                            <form class="patient-form-stack" method="post" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+                                <input type="hidden" name="record_revision" value="<?= esc($restore_revision, 'attr') ?>">
+                                <input type="hidden" name="file_action" value="restore">
+                                <strong><bdi><?= esc($fullName) ?></bdi> · <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi></strong>
+                                <p><?= esc(lang('PatientRecovery.restoreEffect')) ?></p>
+                                <button type="submit" class="button secondary"><?= esc(lang('PatientRecovery.restore')) ?></button>
+                            </form>
+                        <?php elseif (!$canDeletePatient): ?>
+                            <p><?= esc(lang('PatientRecovery.needRestorePermission')) ?></p>
+                        <?php else: ?>
+                            <p><?= esc(lang('PatientRecovery.restoreUnavailable')) ?></p>
+                        <?php endif ?>
+                    <?php else: ?>
+                        <p><?= esc(lang('PatientRecovery.separate')) ?></p>
+                        <p><?= esc(lang('PatientRecovery.linked')) ?></p>
+                        <?php if ($archive): ?>
+                            <form class="patient-form-stack" method="post" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>">
+                                <?= csrf_field() ?>
+                                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+                                <input type="hidden" name="record_revision" value="<?= esc($removal_revision, 'attr') ?>">
+                                <input type="hidden" name="file_action" value="archive">
+                                <strong><bdi><?= esc($fullName) ?></bdi> · <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi></strong>
+                                <p><?= esc(lang('PatientRecovery.archiveEffect')) ?></p>
                                 <label for="archive-reason"><?= esc(lang('PatientRecovery.reason')) ?></label>
                                 <select name="archive_reason" id="archive-reason" required>
                                     <option value=""><?= esc(lang('PatientRecovery.choose')) ?></option>
                                     <option value="duplicate"><?= esc(lang('PatientRecovery.duplicate')) ?></option>
                                     <option value="mistake"><?= esc(lang('PatientRecovery.mistake')) ?></option>
                                 </select>
-                            <?php endif ?>
-                            <button type="submit" class="button secondary"><?= esc(lang($archive ? 'PatientRecovery.archive' : 'PatientRecovery.restore')) ?></button>
-                        </form>
+                                <button type="submit" class="button secondary"><?= esc(lang('PatientRecovery.archive')) ?></button>
+                            </form>
+                        <?php elseif ($patientStatus === 'active' && !$canDeletePatient): ?>
+                            <p><?= esc(lang('PatientRecovery.needArchivePermission')) ?></p>
+                        <?php elseif ($patientStatus === 'active'): ?>
+                            <p><?= esc(lang('PatientRecovery.cannotArchiveLinked')) ?></p>
+                        <?php else: ?>
+                            <p><?= esc(lang('PatientRecovery.statusNotArchivable')) ?></p>
+                        <?php endif ?>
                     <?php endif ?>
                 </details>
             <?php endif ?>

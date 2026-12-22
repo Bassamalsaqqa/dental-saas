@@ -29,6 +29,17 @@ class FinanceLiquidityTransferModel extends TenantAwareModel
     protected $createdField = 'created_at';
     protected $updatedField = 'updated_at';
 
+    public function recentWithCurrency(int $clinic): array
+    {
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->transfer($clinic, $table);
+        return $this->forClinic($clinic)
+            ->select("{$table}.*, NULLIF({$unit}, 'UNKNOWN') AS booked_currency", false)
+            ->orderBy('transfer_date', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->findAll(100);
+    }
+
     protected $validationRules = [
         'from_account' => 'required|in_list[safe_cash,bank,undeposited_checks]',
         'to_account' => 'required|in_list[safe_cash,bank,undeposited_checks]',

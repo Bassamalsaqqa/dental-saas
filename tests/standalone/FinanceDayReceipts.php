@@ -4,7 +4,7 @@ use App\Services\FinanceCashReadService;
 
 if (PHP_SAPI !== 'cli') exit(2);
 function lang($key) { return $key; }
-foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary'] as $name) {
+foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
     require dirname(__DIR__, 2) . "/app/Services/$name.php";
 }
 $cash = ['booked_currency' => 'ILS', 'method' => 'cash', 'total_amount' => '100.00',
@@ -101,3 +101,82 @@ foreach ([[$posted, $gap], [$gap, $posted]] as $pair) {
     $check($actual === ['2026-01'=>null,'2026-02'=>40.0,'2026-03'=>0.0]);
 }
 echo "Monthly collections preserve missing evidence in either order\n";
+
+$baseLedger = [
+    'reporting_currency' => 'ILS',
+    'summary' => ['undated_expense_accounts' => []],
+    'rows' => [
+        // Cash collection: +100.00
+        [
+            'event_type' => 'payment', 'event_source' => 'invoice_settlement', 'patient_id' => 1,
+            'liquidity_account' => 'safe_cash', 'payment_method' => 'cash', 'external_direction' => 'in',
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '100.00', 'signed_amount_base' => '100.00', 'reference' => 'P-1',
+        ],
+        // Original transfer: safe_cash -> bank (-60.25 out, +60.25 in)
+        [
+            'event_type' => 'transfer_out', 'event_source' => 'liquidity_transfer',
+            'liquidity_account' => 'safe_cash', 'payment_method' => null, 'external_direction' => null,
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '60.25', 'signed_amount_base' => '-60.25', 'reference' => 'TRF-1',
+        ],
+        [
+            'event_type' => 'transfer_in', 'event_source' => 'liquidity_transfer',
+            'liquidity_account' => 'bank', 'payment_method' => null, 'external_direction' => null,
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '60.25', 'signed_amount_base' => '60.25', 'reference' => 'TRF-1',
+        ],
+        // Compensating reversal: bank -> safe_cash (-60.25 out, +60.25 in)
+        [
+            'event_type' => 'transfer_out', 'event_source' => 'liquidity_transfer',
+            'liquidity_account' => 'bank', 'payment_method' => null, 'external_direction' => null,
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '60.25', 'signed_amount_base' => '-60.25', 'reference' => 'TRF-2',
+        ],
+        [
+            'event_type' => 'transfer_in', 'event_source' => 'liquidity_transfer',
+            'liquidity_account' => 'safe_cash', 'payment_method' => null, 'external_direction' => null,
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '60.25', 'signed_amount_base' => '60.25', 'reference' => 'TRF-2',
+        ],
+        // Prior-day cash void: movement must stay 0 in today's drawer
+        [
+            'event_type' => 'void', 'event_source' => 'invoice_settlement', 'patient_id' => 1,
+            'original_id' => 9, 'original_date' => '2026-11-30',
+            'original_method' => 'cash', 'original_account' => 'safe_cash',
+            'liquidity_account' => 'safe_cash', 'payment_method' => 'cash', 'external_direction' => 'out',
+            'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+            'amount_original' => '25.00', 'signed_amount_base' => '-25.00', 'reference' => 'V-1',
+        ],
+    ],
+];
+$day = App\Services\FinanceDaySummary::project($baseLedger, '2026-12-01');
+$check($day['cash'] === ['cashIn' => 10000, 'cashOut' => 0, 'cashTransfers' => 0, 'cashCorrections' => 0]);
+$check($day['totals']['transfersIn'] === 12050 && $day['totals']['transfersOut'] === 12050);
+$check($day['totals']['earlier'] === 2500 && $day['earlier'] === 1);
+$check($day['totals']['gross'] === 10000 && $day['totals']['net'] === 10000);
+$check($day['excluded'] === 0);
+
+// Unlinked void forces cashGap (cash === null) and nulls corrections/earlier/net
+$unlinkedLedger = $baseLedger;
+$unlinkedLedger['rows'][] = [
+    'event_type' => 'void', 'event_source' => 'invoice_settlement', 'patient_id' => 1,
+    'original_id' => null, 'original_date' => null,
+    'liquidity_account' => 'safe_cash', 'payment_method' => 'cash', 'external_direction' => 'out',
+    'currency' => 'ILS', 'base_currency' => 'ILS', 'exchange_rate' => 1.0,
+    'amount_original' => '15.00', 'signed_amount_base' => '-15.00', 'reference' => 'V-ORPHAN',
+];
+$unlinkedDay = App\Services\FinanceDaySummary::project($unlinkedLedger, '2026-12-01');
+$check($unlinkedDay['cash'] === null && $unlinkedDay['totals']['net'] === null && $unlinkedDay['excluded'] === 1);
+
+// FX-mismatched cash payment forces cashGap (cash === null)
+$fxLedger = $baseLedger;
+$fxLedger['rows'][] = [
+    'event_type' => 'payment', 'event_source' => 'invoice_settlement', 'patient_id' => 1,
+    'liquidity_account' => 'safe_cash', 'payment_method' => 'cash', 'external_direction' => 'in',
+    'currency' => 'USD', 'base_currency' => 'ILS', 'exchange_rate' => 3.5,
+    'amount_original' => '10.00', 'signed_amount_base' => '35.00', 'reference' => 'P-FX',
+];
+$fxDay = App\Services\FinanceDaySummary::project($fxLedger, '2026-12-01');
+$check($fxDay['cash'] === null && $fxDay['excluded'] === 1);
+echo "Day summary drawer transfers, prior-day cash voids and cashGap passed\n";

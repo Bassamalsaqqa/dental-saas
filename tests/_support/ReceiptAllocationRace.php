@@ -66,8 +66,13 @@ final class ReceiptAllocationRace extends PhaseBFixture
             self::assertSame([$requests[$winner][0]['key'], $invoice, $actor, $amount . '.00'],
                 [$link['request_key'], (int) $link['invoice_id'], (int) $link['actor_id'], $link['amount_base']]);
             self::assertSame((int) $link['id'], (int) $results[$winner]['id']);
-            self::assertSame($round === 0 ? ['replayed' => true, 'id' => (int) $link['id']] : ['rejected' => true],
-                $results[1 - $winner]);
+            if ($round === 0) {
+                self::assertTrue($results[1 - $winner]['replayed'] ?? false);
+                self::assertSame((int) $link['id'], (int) ($results[1 - $winner]['id'] ?? 0));
+                self::assertSame('apply', $results[1 - $winner]['operation'] ?? null);
+            } else {
+                self::assertSame(['rejected' => true, 'reason'=>'RECEIPT_FUNDS_INSUFFICIENT'], $results[1 - $winner]);
+            }
             $free = $round === 0 ? 12500 : 0;
             self::assertSame($free, ReceiptAllocation::funds(20000, $history)['free']);
             self::assertSame(30000 + $free, $debt());
@@ -78,7 +83,7 @@ final class ReceiptAllocationRace extends PhaseBFixture
         }
     }
 
-    private static function race($db, int $clinic, int $actor, int $receipt, array $requests): array
+    public static function race($db, int $clinic, int $actor, int $receipt, array $requests): array
     {
         $observer = Database::connect('tests', false);
         $workers = $pipes = $ids = $results = [];
@@ -151,12 +156,38 @@ final class ReceiptAllocationRace extends PhaseBFixture
         [$this->clinic, $this->actor, $receipt, $input, $revision] =
             json_decode(fgets(STDIN), true, flags: JSON_THROW_ON_ERROR);
         $this->email = $db->table('users')->where('id', $this->actor)->get()->getRow('email');
+        $operation = (string) ($input['operation'] ?? '');
+        $financeIds = [$receipt];
+        foreach (['target', 'second', 'from'] as $field) {
+            if (isset($input[$field]) && $input[$field] !== '') {
+                $id = \App\Services\ClinicSchedulingSettings::positiveInt($input[$field]);
+                if (!$id || $id === $receipt) exit(2);
+                $financeIds[] = $id;
+            }
+        }
+        foreach (['amount', 'split'] as $field) {
+            if (!isset($input[$field])) continue;
+            if (!is_string($input[$field]) || !preg_match('/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/D', $input[$field])
+                || \App\Services\InvoiceCorrectionMoney::cents($input[$field]) < 1) exit(2);
+        }
+        if ($operation !== 'void' && !isset($input['amount'])) exit(2);
+        if ($operation === 'void') {
+            foreach (ReceiptAllocation::history($db, $this->clinic, $receipt) as $link) {
+                if ($link['invoice_id']) $financeIds[] = (int)$link['invoice_id'];
+            }
+        }
+        $financeIds = array_values(array_unique($financeIds));
         if (!preg_match('/^(phaseb_[a-f0-9]{12})_0@example\.test$/D', $this->email, $match)
             || $db->table('clinics')->where(['id' => $this->clinic, 'slug' => $match[1] . 'a'])->countAllResults() !== 1
-            || $input['operation'] !== 'apply' || !in_array($input['amount'], ['75', '125'], true)
+            || !in_array($operation, ['apply', 'move', 'release', 'refund', 'void'], true)
             || $db->table('finances')->where(['clinic_id' => $this->clinic, 'created_by' => $this->actor])
-                ->whereIn('id', [$receipt, $input['target']])->countAllResults() !== 2) {
+                ->whereIn('id', $financeIds)->countAllResults() !== count($financeIds)) {
             exit(2);
+        }
+        $checkoutConfig = config('FinanceCheckout');
+        $originalFlag = property_exists($checkoutConfig, 'receiptLinksEnabled') ? $checkoutConfig->receiptLinksEnabled : null;
+        if ($originalFlag !== null) {
+            $checkoutConfig->receiptLinksEnabled = true;
         }
         $this->login();
         $db->query('SET SESSION innodb_lock_wait_timeout = 10');
@@ -165,14 +196,17 @@ final class ReceiptAllocationRace extends PhaseBFixture
         try {
             try {
                 $result = (new ReceiptAllocation($db))->execute($this->clinic, $this->actor, $receipt, $input, $revision);
-            } catch (\DomainException) {
-                $result = ['rejected' => true];
+            } catch (\App\Services\FinanceSettlementConflict $e) {
+                $result = ['rejected' => true, 'reason'=>$e->reason];
             }
             if ($db->transDepth !== 0 || !$db->transStatus()) {
                 throw new \RuntimeException('Allocation left an open or failed transaction.');
             }
             echo json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
         } finally {
+            if ($originalFlag !== null) {
+                $checkoutConfig->receiptLinksEnabled = $originalFlag;
+            }
             if ($db->transDepth > 0) {
                 $db->transRollback();
             }

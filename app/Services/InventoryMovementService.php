@@ -135,9 +135,12 @@ class InventoryMovementService
             $quantity = InventoryStockService::integer($input['adjustment'] ?? null);
             $code = $input['correction_reason'] ?? null;
             $note = is_string($input['reason'] ?? '') ? trim($input['reason'] ?? '') : null;
-            if (!$review || $quantity > $review['limit']
-                || !in_array($code, InventoryCorrection::choices($review['source']), true) || $note === null || mb_strlen($note) > 180) {
-                throw new \DomainException(lang('StockCorrection.'.($review['blocked'] ?? 'blocked')));
+            if (!$review) {
+                throw new \DomainException(lang('StockCorrection.blocked'));
+            }
+            $invalidKey = InventoryCorrection::invalidInputKey($review, $quantity, $code, $note);
+            if ($invalidKey !== null) {
+                throw new \DomainException(lang('StockCorrection.'.$invalidKey));
             }
             $source = $review['source'];
             $reason = lang('StockCorrection.'.$code).($note === '' ? '' : ' · '.$note);
@@ -178,7 +181,17 @@ class InventoryMovementService
                 }
             }
             $this->requireTransaction();
-            return ['movement_id'=>$movement, 'new_quantity'=>$after, 'delta'=>$delta, 'reason'=>$reason];
+            return [
+                'movement_id' => $movement,
+                'new_quantity' => $after,
+                'delta' => $delta,
+                'reason' => $reason,
+                'correction_reason' => $code,
+                'quantity_only' => true,
+                'reentry_required' => InventoryCorrection::requiresReentry($code),
+                'unit_cost' => $cost,
+                'total_cost' => $total,
+            ];
         });
     }
 

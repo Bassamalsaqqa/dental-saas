@@ -54,7 +54,17 @@ $figures = static function (array $values) use ($label, $money): void { ?>
             <details id="finance-day-rows" <?= $summary['showRows'] ? 'open' : '' ?>>
                 <summary><?= $label('rows') ?> <bdi>(<?= (int) $summary['count'] ?>)</bdi></summary>
                 <ul>
-                    <?php foreach ($summary['rows'] as $row):
+                    <?php
+                    $voidedFinanceIds = is_array($summary['voided_finance_ids'] ?? null) ? $summary['voided_finance_ids'] : [];
+                    foreach ($summary['rows'] as $candidate) {
+                        if (($candidate['group'] ?? '') === 'corrections') {
+                            if (!empty($candidate['finance_id'])) $voidedFinanceIds[(int) $candidate['finance_id']] = true;
+                            if (($candidate['event_source'] ?? '') === 'direct_transaction' && !empty($candidate['original_id'])) {
+                                $voidedFinanceIds[(int) $candidate['original_id']] = true;
+                            }
+                        }
+                    }
+                    foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
                         $method = $row['payment_method'];
@@ -67,7 +77,12 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                                     <small><?= $label('original') ?> <bdi dir="ltr">#<?= (int) $row['original_id'] ?> · <?= esc($row['original_date']) ?></bdi></small>
                                 <?php endif ?>
                             </span>
-                            <a href="<?= esc(site_url($url), 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
+                            <div class="finance-day-ref">
+                                <a href="<?= esc(site_url($url), 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
+                                <?php if (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']) && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])): ?>
+                                    <a class="finance-day-correct" href="<?= esc(site_url('finance/' . (int) $row['finance_id'] . '?correct=1#receipt-links'), 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                <?php endif ?>
+                            </div>
                             <span>
                                 <?php if (!$transfer): ?><?= esc(FinanceDocumentSummary::method($method)) ?><?php endif ?>
                                 <?php if (in_array($account, FinanceTreasuryService::ACCOUNTS, true)): ?>

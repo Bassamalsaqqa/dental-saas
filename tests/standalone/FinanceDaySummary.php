@@ -131,15 +131,44 @@ function lang($key, $args = []) {
 function formatDate($day) { return $day; }
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function site_url($path) { return '/' . $path; }
-function renderDay($receipts) {
+function renderDay($receipts, bool $canCorrect = false) {
     global $day, $root;
     ob_start();
     include "$root/app/Views/finance/partials/receipts_today.php";
     return ob_get_clean();
 }
+$crossPageVoided = ['event_source' => 'direct_transaction', 'finance_id' => 77, 'id' => 77, 'reference' => 'PAY-77'] + $payment;
+$crossPageActive = ['event_source' => 'direct_transaction', 'finance_id' => 78, 'id' => 78, 'reference' => 'PAY-78'] + $payment;
+$crossPageRows = [$crossPageVoided, $crossPageActive, ...array_fill(0, 99, $payment)];
+$crossPageRows[] = ['finance_id' => 77, 'original_id' => 77, 'reference' => 'PAY-77 / PMT-1'] + $directVoid;
+// Invoice payment void on page 2 with original_id matching standalone 78 (different finance_id) must NOT suppress receipt 78.
+$crossPageRows[] = ['finance_id' => 999, 'original_id' => 78, 'reference' => 'INV-999 / PMT-78'] + $void;
+$crossPageSummary = $project($crossPageRows, [], 1);
+same(2, $crossPageSummary['pages']);
+same(100, count($crossPageSummary['rows']));
+same(true, !empty($crossPageSummary['voided_finance_ids'][77]));
+same(false, !empty($crossPageSummary['voided_finance_ids'][78]));
+
+// Authoritative batched projection marks cross-day/link-voided/exhausted/clinical receipts while keeping partial-refunded ones eligible.
+$projectedDay = FinanceDaySummary::withAuthoritativeVoidStatus($project([
+    ['event_source' => 'direct_transaction', 'finance_id' => 81, 'id' => 81, 'reference' => 'PAY-81'] + $payment,
+    ['event_source' => 'direct_transaction', 'finance_id' => 82, 'id' => 82, 'reference' => 'PAY-82'] + $payment,
+    ['event_source' => 'direct_transaction', 'finance_id' => 83, 'id' => 83, 'reference' => 'PAY-83'] + $payment,
+    ['event_source' => 'direct_transaction', 'finance_id' => 84, 'id' => 84, 'reference' => 'PAY-84'] + $payment,
+], [], 1), [
+    ['id' => 81, 'patient_id' => 5, 'transaction_type' => 'payment', 'payment_status' => 'paid', 'standalone_receipt' => ['original_base' => '200.00', 'void_base' => '200.00', 'refund_base' => '0.00', 'net_base' => '0.00']],
+    ['id' => 82, 'patient_id' => 5, 'transaction_type' => 'payment', 'payment_status' => 'paid', 'standalone_receipt' => ['original_base' => '200.00', 'void_base' => '0.00', 'refund_base' => '50.00', 'net_base' => '150.00']],
+    ['id' => 83, 'patient_id' => 5, 'transaction_type' => 'payment', 'payment_status' => 'paid', 'examination_id' => 12],
+    // 84 intentionally omitted (e.g. missing/other clinic) -> fails closed
+]);
+same(true, !empty($projectedDay['voided_finance_ids'][81]));
+same(false, !empty($projectedDay['voided_finance_ids'][82]));
+same(true, !empty($projectedDay['voided_finance_ids'][83]));
+same(true, !empty($projectedDay['voided_finance_ids'][84]));
+
 $keys = null;
 foreach (['en', 'ar'] as $locale) {
-    foreach (['FinanceDay','Finance'] as $dictionary) {
+    foreach (['FinanceDay', 'Finance', 'ReceiptLink'] as $dictionary) {
         $labels[$dictionary] = require "$root/app/Language/$locale/$dictionary.php";
     }
     $keys ??= array_keys($labels['FinanceDay']);
@@ -154,5 +183,9 @@ foreach (['en', 'ar'] as $locale) {
     same(true, str_contains(renderDay(['day'=>$paged] + $gross), 'day_page=1'));
     same(false, str_contains(renderDay(['day'=>$bad] + $gross), 'data-day-count='));
     same(false, str_contains(renderDay(null), '0.00'));
+
+    $crossPageHtml = renderDay(['day' => $crossPageSummary] + $gross, true);
+    same(false, str_contains($crossPageHtml, 'finance/77?correct=1#receipt-links'));
+    same(true, str_contains($crossPageHtml, 'finance/78?correct=1#receipt-links'));
 }
 echo "Finance day summary passed $checks checks\n";

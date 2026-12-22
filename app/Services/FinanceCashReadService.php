@@ -417,25 +417,44 @@ final class FinanceCashReadService
         if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
             throw new \LogicException('Report clinic changed.');
         }
+        return $this->consistentRead(fn () => $this->ownerDay($clinic, $date, $page));
+    }
+
+    public function drawerSnapshot(int $clinic, string $date): array
+    {
+        return $this->consistentRead(function () use ($clinic, $date) {
+            $reader = new self($this->db, $clinic);
+            return [$reader->ledger($clinic, null, $date), $reader->ownerDay($clinic, $date, 0)];
+        });
+    }
+
+    private function ownerDay(int $clinic, string $date, int $page): ?array
+    {
+        $gross = $this->dailyReceipts($clinic, $date);
+        if ($gross !== null) {
+            $ledger = $this->readLedger($clinic, $date, $date, null, null, $gross['currency']);
+            if ($ledger !== null) {
+                $gross['day'] = FinanceDaySummary::project($ledger, $date, $page);
+            } else {
+                $gross['day_limit'] = true;
+            }
+        }
+        return $gross;
+    }
+
+    private function consistentRead(callable $read): ?array
+    {
         if ($this->db->transDepth !== 0 || !$this->db->transStatus()
             || !$this->db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
             || !$this->db->transBegin()) {
             throw new \RuntimeException('Daily receipts require a consistent read.');
         }
         try {
-            $gross = $this->dailyReceipts($clinic, $date);
-            if ($gross !== null) {
-                $ledger = $this->readLedger($clinic, $date, $date, null, null, $gross['currency']);
-                if ($ledger !== null) {
-                    $gross['day'] = FinanceDaySummary::project($ledger, $date, $page);
-                } else {
-                    $gross['day_limit'] = true;
-                }
-            }
+            $result = $read();
             if (!$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException('Daily receipts read failed.');
             }
-            return $gross;
+            return $result;
         } finally {
             if ($this->db->transDepth > 0) {
                 $this->db->transRollback();
@@ -543,7 +562,7 @@ final class FinanceCashReadService
         ?array $keys, ?string $dayUnit = null): ?array
     {
         $baseCurrency = $dayUnit ?? $this->ledgerUnit($clinicId);
-        $transferCurrency = (new FinanceBookedCurrency($this->db))->at($clinicId, 'ft.created_at');
+        $transferCurrency = (new FinanceBookedCurrency($this->db))->transfer($clinicId, 'ft');
         $rows = [];
         $sources = $this->sources($clinicId, $startDate, $endDate, $account);
         $limit = $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT;
@@ -679,7 +698,7 @@ final class FinanceCashReadService
         }
 
         $transferRowsBuilder = $this->db->table('finance_liquidity_transfers ft')
-            ->select("ft.*, {$transferCurrency} AS booked_currency")
+            ->select("ft.*, {$transferCurrency} AS booked_currency", false)
             ->where('ft.clinic_id', $clinicId);
         if ($startDate !== null && $startDate !== '') {
             $transferRowsBuilder = $transferRowsBuilder->where('ft.transfer_date >=', $startDate);
@@ -865,7 +884,7 @@ final class FinanceCashReadService
                 $signedAmount = $amountBase;
                 $normalizedType = 'payment';
             }
-            $direct = $financeTransactionType === 'payment' && $type === 'void';
+            $direct = $financeTransactionType === 'payment' && in_array($type, ['void', 'refund'], true);
             $eventSource = $direct ? 'direct_transaction' : 'invoice_settlement';
             $document = $row['invoice_transaction_id'] ?? ($direct ? 'F-' . $row['finance_id'] : 'Invoice');
             $reference = $document . ' / PMT-' . ($row['id'] ?? '');

@@ -70,7 +70,7 @@
         const code = [activity.entity_type, activity.action].filter(Boolean).join(' · ');
         const factsToShow = [
             [words.time, activity.created_at, 'ltr'],
-            [words.zone, activity.zone || words.zoneUnknown],
+            [words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'],
             [words.user, activity.user_name],
             [words.entity, activity.record],
             [words.result, activity.result],
@@ -97,7 +97,7 @@
     function rowFor(activity) {
         const row = document.createElement('tr');
         const time = row.insertCell();
-        time.append(element('bdi', activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown));
+        time.append(element('bdi', activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
         row.insertCell().append(element('bdi', activity.user_name));
         const heading = row.insertCell();
         const title = activity.title || words.unknownEvent;
