@@ -516,6 +516,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint',
                 'testInvoiceEvidenceInBothLanguagesAndPrint',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
+                'testVoidDuplicateRestoresInvoiceAndBlocksUnsupportedExcess',
                 'testRefundRequiresAnExactReceiptAndCompatibleOutgoingAccountAfterReplay',
                 'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
                 'testWebPrecisionIsCheckedAfterExactPaymentReplay',

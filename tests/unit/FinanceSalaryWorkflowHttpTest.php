@@ -613,6 +613,45 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testVoidDuplicateRestoresInvoiceAndBlocksUnsupportedExcess(): void
+    {
+        $day = \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();
+        $this->db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient,
+            'transaction_id'=>'DUE'.bin2hex(random_bytes(7)), 'transaction_type'=>'invoice',
+            'amount'=>500, 'total_amount'=>500, 'amount_original'=>500, 'currency'=>'ILS', 'exchange_rate'=>1,
+            'amount_paid'=>0, 'balance_due'=>500, 'payment_status'=>'pending', 'payment_method'=>'cash',
+            'transaction_date'=>$day, 'created_at'=>$day.' 00:00:00', 'created_by'=>$this->actor,
+        ]);
+        $id = (int)$this->db->insertID();
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        $issue = fn(string $op) => array_intersect_key($requests->issue($this->clinic, $this->actor, $op, [$id]),
+            array_flip(['request_key','settlement_revision']));
+        $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $id)['outstanding_cents'];
+        $url = "/finance/$id/payments";
+        $terms = ['currency'=>'ILS','payment_method'=>'cash','payment_date'=>$day];
+        $response = $this->postFinance($url, ['amount'=>'200.00'] + $terms + $issue('payment'));
+        $response->assertJSONFragment(['success'=>true]);
+        $payment = json_decode($response->getJSON(),true)['settlement_result']['receipts']['finance'][0]['id'];
+        self::assertSame(30000, $due());
+        $void = ['notes'=>'Entered twice'] + $issue('void');
+        $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['success'=>true]);
+        $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['request_replayed'=>true]);
+        self::assertSame(50000, $due());
+        $rows = fn() => $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$id])
+            ->orderBy('id')->get()->getResultArray();
+        self::assertSame(['payment','void'], array_column($rows(), 'type'));
+        self::assertSame((int)$payment, (int)$rows()[1]['related_payment_id']);
+        $totals = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic,$day)['day']['totals'];
+        self::assertSame([20000,20000,0,0], [$totals['gross'],$totals['corrections'],$totals['refunds'],$totals['net']]);
+        $this->postFinance($url, ['amount'=>'300.00'] + $terms + $issue('payment'))->assertJSONFragment(['success'=>true]);
+        self::assertSame(20000, $due());
+        $before = $rows();
+        $this->postFinance($url, ['amount'=>'250.00'] + $terms + $issue('payment'))->assertJSONFragment(['success'=>false]);
+        self::assertSame($before, $rows());
+        self::assertSame(20000, $due());
+    }
+
     public function testRefundRequiresAnExactReceiptAndCompatibleOutgoingAccountAfterReplay(): void
     {
         $this->db->table('finances')->insert([
