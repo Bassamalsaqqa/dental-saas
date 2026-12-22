@@ -13,6 +13,7 @@ use App\Models\TreatmentModel;
 use App\Models\TreatmentContractModel;
 use App\Services\ActivityLogger;
 use App\Services\ClinicalAppointmentContextService;
+use App\Services\ClinicalRecordChanged;
 use App\Services\ClinicalDocumentationQueueService;
 use App\Services\ExaminationNoteGovernanceService;
 use App\Services\MoneyTrailService;
@@ -389,7 +390,8 @@ class Examination extends BaseController
             'examination_invoiceable_charge_lines' => $invoiceableChargeLines,
             'chart_invalid' => $chartInvalid ?? false,
             'odontogram' => $chart,
-            'treatments' => $this->treatmentModel->where('clinic_id', $clinicId)->getTreatmentsByExamination($id),
+            'treatments' => $this->treatmentModel->where('clinic_id', $clinicId)
+                ->where('patient_id', $examination['patient_id'])->where('deleted_at', null)->getTreatmentsByExamination($id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getGet('return_to'), (int) ($examination['appointment_id'] ?? 0)),
             'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
@@ -461,6 +463,9 @@ class Examination extends BaseController
         $revision = ExaminationNoteGovernanceService::revision($examination);
         // Never attach an earlier draft to a newer review, including after a language switch.
         if ($retry && !RecordRevision::matches($retry['record_revision'] ?? null, $revision)) {
+            if (ClinicSchedulingSettings::positiveInt($retry['draft']['patient_id'] ?? null) === (int) $examination['patient_id']) {
+                $conflict = $retry['draft'];
+            }
             $retry['draft'] = [];
             $retry['errors'] = [];
             $retry['error'] = lang('Studio.recordNeedsReview');
@@ -488,6 +493,7 @@ class Examination extends BaseController
             'examination' => $examination,
             'record_revision' => $revision,
             'editDraft' => $fields,
+            'conflictDraft' => $patient ? ($conflict ?? []) : [],
             'editErrors' => $retry['errors'] ?? [],
             'languageRetryPath' => $path,
             'languageRetry' => $retry['languageRetry'] ?? null,
@@ -538,6 +544,27 @@ class Examination extends BaseController
         return $patch;
     }
 
+    /** The caller holds the clinic and examination locks for a patient change or removal. */
+    private function assertNoLinkedEvidence(int $clinic, int $id): void
+    {
+        foreach ([
+            'odontograms' => 'examination_id=?',
+            'patient_odontogram_snapshots' => "source_type='examination' AND source_id=?",
+            'treatment_contracts' => 'examination_id=?',
+            'treatments' => 'examination_id=?',
+            'clinical_procedures' => 'examination_id=?',
+            'clinical_charge_lines' => 'examination_id=?',
+            'finances' => 'examination_id=?',
+            'file_attachments' => "entity_type='examination' AND entity_id=?",
+        ] as $name => $predicate) {
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable($name));
+            if ($this->db->query("SELECT id FROM $table WHERE clinic_id=? AND $predicate LIMIT 1 FOR UPDATE NOWAIT",
+                [$clinic, $id])->getRowArray()) {
+                throw new ClinicalRecordChanged();
+            }
+        }
+    }
+
     public function update($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -576,12 +603,12 @@ class Examination extends BaseController
 
         // The session's previous URL and old input can belong to another open note.
         $reviewed = $this->reviewedRecordRevision();
-        $retry = function (array $errors = [], ?string $error = null) use ($path, $examination, $returnTo, $query, $reviewed) {
+        $retry = function (array $errors = [], ?string $error = null, bool $conflict = false) use ($path, $examination, $returnTo, $query, $reviewed) {
             $input = $this->request->getPost();
             $fields = array_intersect_key($input, $examination);
             $draft = ClinicalFormRetry::doctorRetry($examination, $input, [
                 'record_patient_id' => (int) $examination['patient_id'],
-                'record_revision' => $reviewed,
+                'record_revision' => $conflict ? null : $reviewed,
                 'return_to' => $returnTo,
                 'draft' => array_filter($fields, 'is_scalar'),
                 'errors' => $errors,
@@ -591,9 +618,15 @@ class Examination extends BaseController
             $response = redirect()->to(base_url($path) . '?' . http_build_query($query));
             return $error === null ? $response : $response->with('error', $error);
         };
+        $conflict = function () use ($retry, $path, $query) {
+            if ($this->request->getPost('compare_conflict') === '1' && !$this->request->isAJAX()) {
+                return $retry(conflict: true);
+            }
+            return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
+        };
         if (!$this->validate($rules)) {
             if (!RecordRevision::matches($reviewed, ExaminationNoteGovernanceService::revision($examination))) {
-                return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
+                return $conflict();
             }
             return $retry($this->validator->getErrors());
         }
@@ -620,6 +653,9 @@ class Examination extends BaseController
             $newlyCompleted = $this->noteGovernanceService->updateUnsignedWithLock(
                 (int) $clinicId, (int) $id, (int) $examinationData['patient_id'], $reviewed,
                 function (array $locked) use ($clinicId, $id, $examinationData, $actorUserId): bool {
+                    if ((int) $locked['patient_id'] !== (int) $examinationData['patient_id']) {
+                        $this->assertNoLinkedEvidence((int) $clinicId, (int) $id);
+                    }
                     $previousStatus = (string) $locked['status'];
                     $examinationData['status'] ??= $previousStatus;
                     $examinationData += self::medicalHistoryPatch($locked, $this->request->getPost());
@@ -644,8 +680,11 @@ class Examination extends BaseController
                     return $completed;
                 }
             );
+        } catch (ClinicalRecordChanged) {
+            return redirect()->to(base_url($path . ($query ? '?' . http_build_query($query) : '')))
+                ->with('error', lang('ClinicalReview.linked'));
         } catch (RecordChanged) {
-            return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
+            return $conflict();
         } catch (\Throwable $e) {
             log_message('error', 'Examination update could not be confirmed: event=EXAM_UPDATE_UNCONFIRMED id={id} exception={exception}', [
                 'id' => (int) $id, 'exception' => get_class($e),
@@ -1289,6 +1328,7 @@ class Examination extends BaseController
             $guard->deleteExamination((int) $clinicId, (int) $id, function (array $locked) use ($clinicId, $id, $reviewed) {
                 $this->noteGovernanceService->assertUnsignedInTransaction((int) $clinicId, (int) $id);
                 (new ParentRemovalReview($this->examinationModel->db))->check('examinations', $locked, $reviewed);
+                $this->assertNoLinkedEvidence((int) $clinicId, (int) $id);
                 $deleted = $this->examinationModel->where('clinic_id', $clinicId)->delete($id);
                 if (!$deleted || $this->examinationModel->db->affectedRows() !== 1) {
                     $errors = $this->examinationModel->errors();
@@ -1299,9 +1339,10 @@ class Examination extends BaseController
             });
 
             return $this->response->setJSON(['success' => true, 'message' => 'Examination deleted successfully']);
-        } catch (RecordChanged $e) {
+        } catch (RecordChanged|ClinicalRecordChanged $e) {
             return $this->response->setStatusCode(409)->setJSON([
-                'success' => false, 'requires_review' => true, 'message' => lang('Studio.recordNeedsReview'),
+                'success' => false, 'requires_review' => true,
+                'message' => $e instanceof ClinicalRecordChanged ? lang('ClinicalReview.linked') : lang('Studio.recordNeedsReview'),
             ]);
         } catch (\App\Services\FinancialParentDeletionException $e) {
             return $this->response->setStatusCode(409)->setJSON([

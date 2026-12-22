@@ -16,7 +16,7 @@ $typeKey = (string) ($treatment['treatment_type'] ?? '');
 $typeLabel = \App\Libraries\TreatmentCatalog::displayName($typeKey);
 $chargeLine = $charge_line ?? null;
 $chargeLineId = (int) ($chargeLine['id'] ?? 0);
-$chargeLineAmount = (float) ($chargeLine['net_production_amount'] ?? 0);
+$chargeLineAmount = $chargeLine['net_production_amount'] ?? null;
 $chargeLineCurrency = (string) ($chargeLine['currency'] ?? '');
 $chargeLineIsOpen = empty($charge_protected) && $chargeLineId > 0 && \App\Models\ClinicalChargeLineModel::isOpen($chargeLine);
 $treatmentReturnTarget = 'treatment/' . (int) ($treatment['id'] ?? 0);
@@ -41,14 +41,32 @@ if ($procedureStatus !== '' && $procedureStatusLabel === 'Treatment.procedure_st
     $procedureStatusLabel = ucfirst(str_replace('_', ' ', $procedureStatus));
 }
 
-$canEdit = $v4Can('treatments', 'edit');
-$canDelete = !$procedureLifecycle && $v4Can('treatments', 'delete');
-$canComplete = $statusRaw === 'active' && $canEdit
-    && !in_array($procedureStatus, ['rejected', 'referred', 'cancelled'], true);
-$canViewFinance = $v4Can('finance', 'view');
-$mayInvoice = $chargeLineIsOpen && $v4Can('finance', 'create');
-$identity = [$patientName, $treatment['patient_number'] ?? '', $treatment['treatment_id'] ?? ''];
+$careMode = $careMode ?? 'review';
+$canEdit = $v4Can('treatments', 'edit') && $careMode !== 'review';
+$canDelete = !empty($removable) && $v4Can('treatments', 'delete');
+$canComplete = $statusRaw === 'active' && $canEdit && $careMode === 'edit';
+$editLabel = $careMode === 'supplement' ? lang('ClinicalReview.supplement') : $tr('edit_treatment');
+$tooth = trim((string) ($treatment['tooth_number'] ?? ''));
 $recordName = \App\Libraries\TreatmentCatalog::recordName($treatment) ?: $tr('treatment_details');
+$careIdentity = [
+    $recordName,
+    $tooth !== '' ? $tr('tooth_number').' '.$tooth : '',
+    $doctorName !== '' ? lang('DoctorScheduleSettings.treating').' '.$doctorName : '',
+];
+$canViewFinance = $v4Can('finance', 'view');
+$mayInvoice = $careMode !== 'review' && $chargeLineIsOpen && $v4Can('finance', 'create');
+$invoiceStatus = null;
+if ($canViewFinance && $linkedInvoiceUrl !== '') {
+    foreach ($money_trail['finance_rows'] ?? [] as $invoice) {
+        if ((int) ($invoice['id'] ?? 0) === (int) $chargeLine['finance_id']
+            && (int) ($invoice['patient_id'] ?? 0) === (int) $treatment['patient_id']
+            && ($invoice['transaction_type'] ?? '') === 'invoice') {
+            $invoiceStatus = $invoice['payment_status'] ?? null;
+            break;
+        }
+    }
+}
+$identity = [$patientName, $treatment['patient_number'] ?? '', $treatment['treatment_id'] ?? ''];
 $editUrl = $canEdit ? workflow_context_url($treatmentReturnTarget.'/edit', $return_to ?? null) : '';
 $context = [
     [$tr('patient'), $patientName],
@@ -86,7 +104,7 @@ $timeline = [
         <nav class="clinical-actions">
             <a class="button secondary" href="<?= esc(workflow_back('treatments', $return_to ?? null), 'attr') ?>"><?= esc($tr('back')) ?></a>
             <?php if ($canEdit): ?>
-                <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($tr('edit_treatment')) ?></a>
+                <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($editLabel) ?></a>
             <?php endif ?>
             <?php if ($v4Can('treatments', 'view')): ?>
                 <?= view('components/clinical_print', ['printPath' => $treatmentReturnTarget]) ?>
@@ -166,10 +184,18 @@ $timeline = [
                     <?php if (!empty($examination_target)): ?>
                         <a class="button secondary" href="<?= esc(workflow_context_url($examination_target, $treatmentReturnTarget), 'attr') ?>"><?= esc(lang('Examination.examination_details')) ?></a>
                     <?php endif ?>
+                    <?php if ($careMode === 'supplement' && $v4Can('appointments', 'create')): ?>
+                        <a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?' . http_build_query([
+                            'patient_id' => (int) $treatment['patient_id'], 'appointment_type' => 'follow_up',
+                        ]), $treatmentReturnTarget), 'attr') ?>"><?= esc(lang('ClinicalReview.followUp')) ?></a>
+                    <?php endif ?>
                     <?php if ($canComplete): ?>
                         <button class="button primary" type="button" data-dialog="treatment-complete-dialog"><?= esc($tr('mark_as_completed')) ?></button>
                     <?php endif ?>
                 </nav>
+                <?php if ($careMode !== 'edit'): ?>
+                    <p class="clinical-note-message"><?= esc(lang('ClinicalReview.locked')) ?></p>
+                <?php endif ?>
                 <?php if ($procedureLifecycle): ?>
                     <section class="clinical-history-entry">
                         <h3><?= esc($tr('procedure_lifecycle')) ?></h3>
@@ -185,7 +211,7 @@ $timeline = [
                                 <input type="hidden" name="return_to" value="<?= esc($treatmentReturnTarget, 'attr') ?>">
                                 <button class="button primary" type="submit"><?= esc($tr('accept_for_scheduling')) ?></button>
                             </form>
-                        <?php elseif ($procedureStatus === 'accepted' && $v4Can('appointments', 'create')):
+                        <?php elseif ($careMode === 'edit' && $procedureStatus === 'accepted' && $v4Can('appointments', 'create')):
                             $scheduleUrl = base_url('appointment/create?'.http_build_query([
                                 'patient_id' => (int) $treatment['patient_id'],
                                 'clinical_procedure_id' => (int) $procedureLifecycle['id'],
@@ -197,10 +223,38 @@ $timeline = [
                     </section>
                 <?php endif ?>
             </section>
+            <?php if (!$canDelete): ?>
+                <details class="record-panel">
+                    <summary><?= esc(lang('ClinicalReview.review')) ?></summary>
+                    <dl class="settings-summary">
+                        <div><dt><?= esc(lang('DoctorScheduleSettings.treating')) ?></dt><dd><bdi><?= esc($doctorName ?: '—') ?></bdi></dd></div>
+                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= count($usage_records ?? []) ?></bdi></dd></div>
+                        <?php if ($canViewFinance): ?>
+                            <div><dt><?= esc($tr('billing_state')) ?></dt><dd><?= esc($billingStateLabel) ?></dd></div>
+                            <?php if ($chargeLineId > 0): ?>
+                                <div><dt><?= esc($tr('captured_charge')) ?></dt><dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLineAmount, $chargeLineCurrency)) ?></bdi></dd></div>
+                            <?php endif ?>
+                        <?php endif ?>
+                        <?php if ($canViewFinance && !empty($chargeLine['provider_name_snapshot'])): ?>
+                            <div><dt><?= esc(lang('Finance.provider')) ?></dt><dd><bdi><?= esc($chargeLine['provider_name_snapshot']) ?></bdi></dd></div>
+                        <?php endif ?>
+                    </dl>
+                    <p><?= esc(lang('ClinicalReview.effects')) ?></p>
+                </details>
+            <?php endif ?>
             <?php if ($canViewFinance || $mayInvoice): ?>
                 <section class="record-panel">
                     <header><h2><?= esc($tr('patient_billing')) ?></h2></header>
                     <p class="clinical-note-message <?= $chargeLineIsOpen ? 'clinical-note-message--warning' : '' ?>"><?= esc($billingStateLabel) ?></p>
+                    <?php if ($billThisTreatmentUrl !== '' && $careMode === 'supplement'): ?>
+                        <p><?= esc(lang('ClinicalReview.ready')) ?></p>
+                    <?php elseif ($linkedInvoiceUrl !== ''): ?>
+                        <?php if (in_array($invoiceStatus, ['paid', 'partial', 'pending', 'overdue', 'cancelled'], true)): ?>
+                            <p><?= esc(lang('ClinicalReview.invoiceStatus')) ?> · <strong><?= esc($invoiceStatus === 'cancelled'
+                                ? $tr('procedure_status_cancelled') : lang('Finance.' . $invoiceStatus)) ?></strong></p>
+                        <?php endif ?>
+                        <p><?= esc(lang('ClinicalReview.payment')) ?></p>
+                    <?php endif ?>
                     <?php if ($chargeLineId > 0): ?>
                         <dl class="settings-summary">
                             <div><dt><?= esc($tr('captured_charge')) ?></dt><dd><bdi><?= esc($chargeLine['procedure_name'] ?? $treatment['treatment_name'] ?? '') ?></bdi></dd></div>
@@ -213,7 +267,7 @@ $timeline = [
                             <a class="button secondary" href="<?= esc($linkedInvoiceUrl, 'attr') ?>"><?= esc($tr('open_linked_invoice')) ?></a>
                         <?php endif ?>
                     <?php elseif (empty($charge_protected) && $canEdit): ?>
-                        <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($tr('edit_to_capture_charge')) ?></a>
+                        <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($careMode === 'supplement' ? $editLabel : $tr('edit_to_capture_charge')) ?></a>
                     <?php endif ?>
                 </section>
             <?php endif ?>
@@ -229,7 +283,7 @@ $timeline = [
         <?= view('components/record_action_dialog', ['studioIcon' => $studioIcon, 'command' => [
             'id' => 'treatment-delete', 'revision' => $command_revision ?? null, 'method' => 'DELETE',
             'url' => base_url($treatmentReturnTarget), 'return' => workflow_back('treatments', $return_to ?? null),
-            'identity' => [...$identity, $recordName], 'headerOnly' => true,
+            'identity' => [...$identity, ...$careIdentity], 'headerOnly' => true,
             'prompt' => $tr('confirm_delete_treatment'), 'label' => $tr('delete_treatment'),
             'failed' => lang('Studio.deleteFailed'),
         ]]) ?>
@@ -238,8 +292,9 @@ $timeline = [
         <?= view('components/record_action_dialog', ['studioIcon' => $studioIcon, 'command' => [
             'id' => 'treatment-complete', 'revision' => $command_revision ?? null, 'method' => 'POST',
             'url' => base_url($treatmentReturnTarget.'/complete'), 'return' => workflow_back('treatments', $return_to ?? null),
-            'identity' => [...$identity, $recordName, $procedureName === $recordName ? '' : $procedureName,
-                $procedureTeeth !== '' ? $tr('tooth_number').' '.$procedureTeeth : ''], 'headerOnly' => true,
+            'identity' => [...$identity, ...$careIdentity, $procedureName === $recordName ? '' : $procedureName,
+                $procedureTeeth !== '' && $procedureTeeth !== $tooth ? $tr('tooth_number').' '.$procedureTeeth : '',
+                lang('ClinicalReview.complete')], 'headerOnly' => true,
             'prompt' => $tr('confirm_mark_completed'), 'label' => $tr('mark_as_completed'),
             'failed' => $tr('completionFailed'),
         ]]) ?>

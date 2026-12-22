@@ -13,7 +13,7 @@ $medicines = PrescriptionMedicines::rows($row);
 $code = trim((string) ($row['patient_number'] ?? ''));
 $reference = $row['prescription_id'] ?? ('RX-' . str_pad($row['id'], 6, '0', STR_PAD_LEFT));
 $path = 'prescription/' . (int) $row['id'];
-$canDelete = $v4Can('prescriptions','delete');
+$canDelete = empty($hasFiles) && $v4Can('prescriptions','delete');
 ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
@@ -44,6 +44,9 @@ $canDelete = $v4Can('prescriptions','delete');
             <?php endif ?>
         </nav>
     </header>
+    <?php if (!empty($hasFiles)): ?>
+        <p class="form-notice"><?= esc(lang('ClinicalReview.linked')) ?></p>
+    <?php endif ?>
     <section class="record-panel">
         <dl class="record-rx-context">
             <?php foreach (['prescribed_date','expiry_date'] as $key): ?>

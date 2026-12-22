@@ -8,12 +8,18 @@
 <?php if ($editing && (!empty($reviewRequired) || session('error') === lang('Studio.recordNeedsReview'))): ?>
 <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
 <?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $message): ?><li><?= esc($message) ?></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php if ($editing && !empty($conflictDraft) && !empty($patients[0])): ?>
+    <?= view('examination/partials/clinical_conflict', [
+        'kind' => 'prescription', 'submitted' => $conflictDraft, 'owner' => $patients[0],
+    ]) ?>
+<?php endif ?>
 <?php $canSubmit = $editing || !empty($treatingDoctors); ?>
 <?php if ($canSubmit): ?>
 <form class="studio-form" id="prescription-form" method="post" action="<?= base_url($editing?'prescription/'.(int)$prescription['id'].'/update':'prescription/store') ?>" data-unsaved-form<?= !empty($languageRetry) && !empty(session('_ci_old_input')['post']) ? ' data-recovered' : '' ?>><?= csrf_field() ?>
 <?= view('components/studio_context') ?>
 <?php else: ?><div class="studio-form"><?php endif ?>
 <?php if ($editing && isset($record_revision)): ?>
+<input type="hidden" name="compare_conflict" value="1">
 <input type="hidden" name="record_revision" value="<?= esc($record_revision, 'attr') ?>">
 <?php endif ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>

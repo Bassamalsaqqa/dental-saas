@@ -14,16 +14,21 @@ $focus = $draft['focus'] ?? null;
             <?= esc($tr($signed ? 'note_signed_locked' : 'note_unsigned')) ?>
         </span>
     </header>
-    <?php if ($signed && $signature): ?>
+    <?php if ($signed && !$signature): ?>
+        <p class="form-notice form-notice--error" role="alert"><?= esc($tr('evidence_unavailable')) ?></p>
+    <?php elseif ($signed): ?>
         <p class="clinical-note-message"><?= esc($tr('signed_note_help')) ?></p>
+        <p class="clinical-note-message clinical-note-message--warning"><?= esc(lang('ClinicalReview.wrongPatient')) ?></p>
+        <?php if (!$canEdit): ?><p><?= esc(lang('ClinicalReview.askClinician')) ?></p><?php endif ?>
         <dl class="settings-summary">
             <div><dt><?= esc($tr('signed_by')) ?></dt><dd><bdi><?= esc($signature['signed_by_name'] ?? '') ?></bdi></dd></div>
             <div><dt><?= esc($tr('signed_at')) ?></dt><dd><bdi><?= esc(formatDateTime($signature['signed_at'] ?? '')) ?></bdi></dd></div>
         </dl>
         <?php if ($addenda): ?>
             <h3><?= esc($tr('note_addenda')) ?></h3>
-            <?php foreach ($addenda as $addendum): ?>
-                <article class="clinical-addendum">
+            <?php foreach ($addenda as $index => $addendum): ?>
+                <article class="clinical-addendum"<?= $index === array_key_last($addenda) ? ' id="latest-addendum" tabindex="-1"' : '' ?>>
+                    <?php if ($index === array_key_last($addenda)): ?><h4><?= esc(lang('ClinicalReview.latest')) ?></h4><?php endif ?>
                     <header>
                         <strong dir="auto"><?= esc($addendum['reason'] ?? '') ?></strong>
                         <small><bdi><?= esc($addendum['added_by_name'] ?? '') ?></bdi> · <bdi><?= esc(formatDateTime($addendum['created_at'] ?? '')) ?></bdi></small>
@@ -38,6 +43,11 @@ $focus = $draft['focus'] ?? null;
                   <?= !empty($draft) ? 'data-recovered' : '' ?>>
                 <?= csrf_field() ?>
                 <h3><?= esc($tr('add_note_addendum')) ?></h3>
+                <p>
+                    <strong><bdi><?= esc(trim(($examination['first_name'] ?? '').' '.($examination['last_name'] ?? ''))) ?></bdi>
+                    <bdi dir="ltr"><?= esc($examination['patient_number'] ?? '') ?></bdi></strong>
+                    <?= esc(lang('ClinicalReview.correction')) ?>
+                </p>
                 <?php if (!empty($draft)): ?>
                     <p id="addendum-feedback" role="alert" class="form-notice form-notice--error"
                        tabindex="-1"<?= $focus === 'addendum-feedback' ? ' autofocus' : '' ?>><?= esc($tr('addendum_not_confirmed')) ?></p>

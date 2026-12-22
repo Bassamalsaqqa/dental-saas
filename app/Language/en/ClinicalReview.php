@@ -1,0 +1,23 @@
+<?php
+return [
+    'unsaved' => 'Your unsaved text',
+    'compare' => 'Compare this text with the saved form below. Re-enter only the changes you still want. Check all selections again before saving.',
+    'wrongPatient' => 'Wrong patient? Stop and ask the responsible clinician to review both file numbers and the signed original. Do not copy or move the note.',
+    'askClinician' => 'Ask a clinician with examination edit access to review any correction here.',
+    'correction' => 'For this patient only, explain what changed and why. Your name and the time will appear with the addendum. If a new signature is required, refer the correction to the responsible clinician.',
+    'latest' => 'Latest addendum',
+    'original' => 'Signed original',
+    'linked' => 'This record has linked history. Keep it with the original patient and ask the responsible clinician to review it.',
+    'locked' => 'The clinical details are locked. Ask the responsible clinician to review any correction with the original record.',
+    'supplement' => 'Review materials and charge',
+    'saveSupplement' => 'Save materials and charge',
+    'review' => 'Review cancellation or reopening',
+    'effects' => 'Check the procedure, tooth, doctor and materials with the responsible clinician. Ask the cashier to check charges and provider payments. Nothing is cancelled, reopened or returned here.',
+    'stock' => 'Recorded material entries',
+    'complete' => 'Completing care does not issue an invoice, collect payment or book a visit.',
+    'ready' => 'Ready for the cashier to invoice',
+    'invoiceStatus' => 'Recorded invoice status',
+    'payment' => 'Check the invoice and receipts to confirm payment.',
+    'followUp' => 'Book follow-up (optional)',
+    'updateFailed' => 'Could not confirm the update. Review the record before trying again.',
+];

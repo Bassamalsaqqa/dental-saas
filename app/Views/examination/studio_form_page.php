@@ -4,7 +4,14 @@
 <?= $this->section('content') ?>
 <?php $examination=$examination??[];$tr=static fn(string $key)=>lang('Examination.'.$key);$back=isset($copyBack)?(!empty($return_to)?workflow_context_url($copyBack,$return_to):base_url($copyBack)):workflow_cancel($editing?'examination/'.(int)$examination['id']:'examinations',$return_to??null);$errors=is_array(session('errors'))?session('errors'):[];$validation=session('validation');if($validation instanceof \CodeIgniter\Validation\Validation)$errors=array_merge($errors,$validation->getErrors()); ?>
 <div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc(isset($copyToken)?lang('Studio.copyExam'):$tr($editing?'edit_examination_title':'new_examination_title')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
-<?php if ($editing) $errors = $editErrors ?? []; if($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php if ($editing) $errors = $editErrors ?? []; if ($editing && session('error') === lang('Studio.recordNeedsReview')): ?>
+<section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
+<?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php if ($editing && !empty($conflictDraft) && !empty($patients[0])): ?>
+    <?= view('examination/partials/clinical_conflict', [
+        'kind' => 'examination', 'submitted' => $conflictDraft, 'owner' => $patients[0],
+    ]) ?>
+<?php endif ?>
 <?php $canSubmit = $editing || !empty($treatingDoctors); ?>
 <?php if (!empty($visit['id']) && !empty($selected_patient)): ?>
     <div class="clinical-visit-context">
@@ -28,6 +35,7 @@
 <?= view('components/studio_context') ?>
 <?php else: ?><div class="studio-form"><?php endif ?>
 <?php if ($editing): ?>
+<input type="hidden" name="compare_conflict" value="1">
 <input type="hidden" name="record_revision" value="<?= esc($record_revision ?? '', 'attr') ?>">
 <?php endif ?>
 <?php if($canSubmit && isset($copyToken)): ?>

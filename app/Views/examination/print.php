@@ -44,8 +44,8 @@ if ($signature) {
         'Examination.digest' => $signature['content_hash'],
     ]];
 }
-foreach ($entries as $entry) {
-    $sections[] = [$tr('note_addenda'), [
+foreach ($entries as $index => $entry) {
+    $sections[] = [$tr('note_addenda') . ($index === array_key_last($entries) ? ' · ' . lang('ClinicalReview.latest') : ''), [
         'Examination.digest_actor' => '#' . $entry['added_by_user_id'],
         'Examination.added_name' => $entry['added_by_name'],
         'Examination.created' => $entry['created_at'],
@@ -64,6 +64,7 @@ foreach ($chart as $tooth) {
 foreach ($treatments as $treatment) {
     $sections[] = [$tr('associated_treatments'), [
         'Treatment.treatment_name' => $treatment['treatment_name'],
+        'Treatment.tooth_number' => $treatment['tooth_number'] ?? null,
         'Treatment.treatment_description' => $treatment['treatment_description'],
         'Examination.status' => lang('Treatment.status_values')[$treatment['status']] ?? $treatment['status'],
     ]];
@@ -81,6 +82,7 @@ if ($contract) {
     ]];
 }
 echo view('layouts/clinical_print', [
+    'locale' => $locale, 'is_rtl' => $is_rtl,
     'heading' => $tr('examination_report'), 'reference' => $note['examination_id'],
     'clinic' => $clinic, 'sections' => $sections,
 ]);
