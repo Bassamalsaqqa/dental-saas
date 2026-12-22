@@ -1,4 +1,4 @@
-<header class="patient-identity">
+<header class="patient-identity" data-patient-context-url="<?= esc(base_url('patient'), 'attr') ?>">
     <div class="patient-identity-name">
         <span class="patient-identity-avatar" aria-hidden="true"><?= esc(ui_initials($patient['first_name'] ?? '', $patient['last_name'] ?? '', 'P')) ?></span>
         <div>

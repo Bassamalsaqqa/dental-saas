@@ -101,7 +101,8 @@
         try {
             const pending = JSON.parse(sessionStorage.getItem('patientHistorySwitch'));
             sessionStorage.removeItem('patientHistorySwitch');
-            if (pending?.path === location.pathname && pending.tab === initialTab && initialTab === requestedPatientTab) {
+            if (pending?.context && pending.context === window.StudioHeaders?.['X-Studio-Context']
+                && pending.path === location.pathname && pending.tab === initialTab && initialTab === requestedPatientTab) {
                 const tab = document.getElementById(initialTab + '-tab');
                 tab?.focus({preventScroll:true});
                 if (Number.isFinite(pending.top)) {
@@ -144,7 +145,7 @@
             }
             try {
                 sessionStorage.setItem('patientHistorySwitch', JSON.stringify({
-                    path: url.pathname, tab: tabName, top: shortcut ? null : window.scrollY,
+                    context: window.StudioHeaders?.['X-Studio-Context'], path: url.pathname, tab: tabName, top: shortcut ? null : window.scrollY,
                 }));
             } catch {
                 url.hash = tabName + '-tab';

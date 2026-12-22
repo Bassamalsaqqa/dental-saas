@@ -232,7 +232,7 @@ class Kiosk extends BaseController
         $choices = [];
         $ambiguous = false;
         if (!$selected) {
-            $rows = $this->patientModel->kioskPhoneMatches($clinicId, $normalizedPhone, end($cursors));
+            $rows = $this->patientModel->where('status', 'active')->kioskPhoneMatches($clinicId, $normalizedPhone, end($cursors));
             if (count($rows) > PatientModel::KIOSK_MATCH_LIMIT) {
                 array_pop($rows);
                 $cursors['next'] = (int) end($rows)['id'];
@@ -245,7 +245,7 @@ class Kiosk extends BaseController
             if (count($rows) === 1 && count($cursors) === 1) {
                 $selected = $rows[0];
             } else {
-                $others = count($cursors) > 1 ? $this->patientModel->kioskOtherLabels($clinicId, $normalizedPhone, $rows) : [];
+                $others = count($cursors) > 1 ? $this->patientModel->where('status', 'active')->kioskOtherLabels($clinicId, $normalizedPhone, $rows) : [];
                 $choices = $this->distinctChoices($rows, $others);
                 $ambiguous = count($choices) !== count($rows);
                 if (!$choices && count($cursors) === 1) {
@@ -262,7 +262,7 @@ class Kiosk extends BaseController
                 ->select('appointments.id, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.status, patients.id as patient_id, patients.first_name, patients.last_name')
                 ->join('patients', 'patients.id = appointments.patient_id')
                 ->where('appointments.clinic_id', (int) $clinic['id'])
-                ->where('patients.clinic_id', (int) $clinic['id'])
+                ->where('patients.clinic_id', (int) $clinic['id'])->where('patients.status', 'active')->where('patients.deleted_at', null)
                 ->whereIn('appointments.patient_id', $allowedPatients)
                 ->where('appointments.appointment_date', $today)
                 ->where('appointments.status', 'scheduled')
@@ -409,7 +409,7 @@ class Kiosk extends BaseController
             ->where('appointments.patient_id', $patient['id'])
             ->where('appointments.appointment_date', $today)
             ->where('appointments.status', 'scheduled')
-            ->where('patients.clinic_id', (int) $clinic['id'])
+            ->where('patients.clinic_id', (int) $clinic['id'])->where('patients.status', 'active')->where('patients.deleted_at', null)
             ->get()->getRowArray();
 
         if (!$appointment) {
@@ -460,9 +460,17 @@ class Kiosk extends BaseController
         }
 
         $patientId = (int) $patient['id'];
-        $phone = SettingsService::normalizeToLatinDigits(trim((string) $this->request->getPost('phone')));
-        $email = trim((string) $this->request->getPost('email'));
-        if ($phone !== '' && !preg_match('/^[0-9\s\-()+]{6,20}$/', $phone)) {
+        $posted = $this->request->getPost('phone') ?? '';
+        $email = $this->request->getPost('email') ?? '';
+        if (!is_string($posted) || !is_string($email)) {
+            return $this->respondKioskError($clinic, $this->tr('detailsHint'), 'correct');
+        }
+        $raw = SettingsService::normalizeToLatinDigits(trim($posted));
+        $phone = $this->normalizePhone($raw);
+        $email = trim($email);
+        // Accept the separators shown on the keypad page, then validate the
+        // stored digits against the same rule as the patient model.
+        if ($raw !== '' && (!preg_match('/^[0-9\s\-()+]{6,20}$/D', $raw) || !preg_match('/^[0-9]{9,15}$/D', $phone))) {
             return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'), 'correct');
         }
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -470,19 +478,20 @@ class Kiosk extends BaseController
         }
 
         $changes = array_filter(compact('phone', 'email'), static fn($value) => $value !== '');
-        if (!$changes || ($phone !== '' && $this->normalizePhone($phone) === '')) {
+        if (!$changes) {
             return $this->respondKioskError($clinic, $this->tr('detailsHint'), 'correct');
         }
         $updated = $this->patientModel->where('clinic_id', (int) $clinic['id'])
+            ->where('status', 'active')->where('deleted_at', null)
             ->where('phone', $patient['phone'])->update($patientId, $changes);
 
         if (!$updated || (db_connect()->affectedRows() !== 1
-            && !$this->patientModel->where('clinic_id', (int) $clinic['id'])->where($changes)->find($patientId))) {
+            && !$this->patientModel->where('clinic_id', (int) $clinic['id'])->where('status', 'active')->where('deleted_at', null)->where($changes)->find($patientId))) {
             return $this->respondKioskError($clinic, $this->tr('msgUnableUpdateDetailsNow'));
         }
 
         if ($phone !== '') {
-            session()->set('kiosk_last_phone', $this->normalizePhone($phone));
+            session()->set('kiosk_last_phone', $phone);
         }
         return $this->respondKioskSuccess($clinic, $this->tr('msgDetailsUpdated'));
     }
@@ -574,6 +583,8 @@ class Kiosk extends BaseController
             return $this->respondKioskError($clinic, $this->tr('signUncertain'));
         }
 
+        // A completed review cannot authorize another signature.
+        session()->remove(['kiosk_revision', 'kiosk_allowed_contracts', 'kiosk_draft']);
         return $this->respondKioskSuccess($clinic, $this->tr('msgContractSigned'), [
             'contract_id' => $contractId,
         ]);
@@ -721,7 +732,7 @@ class Kiosk extends BaseController
     private function matchedPatient(int $clinicId, int $id): ?array
     {
         $row = $this->patientModel->select('id, first_name, last_name, phone')
-            ->where('clinic_id', $clinicId)->where('id', $id)->where('deleted_at', null)->first();
+            ->where('clinic_id', $clinicId)->where('id', $id)->where('status', 'active')->where('deleted_at', null)->first();
         return $row && $this->normalizePhone((string) $row['phone']) === session()->get('kiosk_last_phone') ? $row : null;
     }
 

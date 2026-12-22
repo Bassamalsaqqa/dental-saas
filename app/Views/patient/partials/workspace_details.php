@@ -134,6 +134,35 @@
                     <p><?= esc(lang('UI.patientNoChartSnapshots')) ?></p>
                 <?php endif ?>
             </section>
+            <?php if ($v4Can('patients', 'edit')):
+                $archive = ($patient['status'] ?? '') === 'active' && !empty($removal_revision);
+                $restore = ($patient['status'] ?? '') === 'inactive' && !empty($restore_revision);
+            ?>
+                <details class="patient-compact-card">
+                    <summary class="button secondary"><?= esc(lang($restore ? 'PatientRecovery.restore' : 'PatientRecovery.review')) ?></summary>
+                    <p><?= esc(lang('PatientRecovery.separate')) ?></p>
+                    <p><?= esc(lang('PatientRecovery.linked')) ?></p>
+                    <?php if (($archive || $restore) && $v4Can('patients', 'delete')): ?>
+                        <form class="patient-form-stack" method="post" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+                            <input type="hidden" name="record_revision" value="<?= esc($archive ? $removal_revision : $restore_revision, 'attr') ?>">
+                            <input type="hidden" name="file_action" value="<?= $archive ? 'archive' : 'restore' ?>">
+                            <strong><bdi><?= esc($fullName) ?></bdi> · <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi></strong>
+                            <p><?= esc(lang($archive ? 'PatientRecovery.archiveEffect' : 'PatientRecovery.restoreEffect')) ?></p>
+                            <?php if ($archive): ?>
+                                <label for="archive-reason"><?= esc(lang('PatientRecovery.reason')) ?></label>
+                                <select name="archive_reason" id="archive-reason" required>
+                                    <option value=""><?= esc(lang('PatientRecovery.choose')) ?></option>
+                                    <option value="duplicate"><?= esc(lang('PatientRecovery.duplicate')) ?></option>
+                                    <option value="mistake"><?= esc(lang('PatientRecovery.mistake')) ?></option>
+                                </select>
+                            <?php endif ?>
+                            <button type="submit" class="button secondary"><?= esc(lang($archive ? 'PatientRecovery.archive' : 'PatientRecovery.restore')) ?></button>
+                        </form>
+                    <?php endif ?>
+                </details>
+            <?php endif ?>
         </aside>
     </div>
 </div>

@@ -192,8 +192,19 @@ class Patient extends BaseController
         return sprintf('%s_%s_%s_%03d%s', $patientCode, $datePart, $categoryCode, $sequence, $extension);
     }
 
+    private function checkPatientContext()
+    {
+        if ($this->request->getGet('verify_context') !== '1' || !$this->request->isAJAX()) {
+            return null;
+        }
+        return $this->response->setHeader('Cache-Control', 'no-store')->setJSON(['context' => StudioContext::marker()]);
+    }
+
     public function index()
     {
+        if ($check = $this->checkPatientContext()) {
+            return $check;
+        }
         if ($this->request->isAJAX()) {
             return $this->getData();
         }
@@ -285,7 +296,7 @@ class Patient extends BaseController
                     ->orLike('last_name', $searchValue)
                     ->orLike('CONCAT(first_name, " ", last_name)', $searchValue)
                     ->orLike('email', $searchValue)
-                    ->orLike('phone', $searchValue)
+                    ->orLike('phone', SettingsService::normalizeToLatinDigits($searchValue))
                     ->orLike('patient_id', $searchValue)
                     ->orLike('city', $searchValue)
                     ->groupEnd();
@@ -394,6 +405,9 @@ class Patient extends BaseController
 
     public function create()
     {
+        if ($check = $this->checkPatientContext()) {
+            return $check;
+        }
         $retry = FormRetry::take(session(), 'patient/create', $this->request->getGet('retry'));
         $returnTo = $retry === null
             ? $this->registrationReturnTo($this->request->getGet('return_to'))
@@ -436,11 +450,75 @@ class Patient extends BaseController
                 ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number', 'post_submit_action',
             ]);
+            if (is_string($data['draft']['phone'] ?? null)) {
+                $data['draft']['phone'] = SettingsService::normalizeToLatinDigits($data['draft']['phone']);
+            }
             $data['returnTo'] = $this->registrationReturnTo($this->request->getPost('return_to'));
             $data['locale'] = $this->request->getLocale();
         }
         $token = FormRetry::issue(session(), 'patient/create', $data);
         return redirect()->to(base_url('patient/create?retry=' . $token));
+    }
+
+    private function registrationSaved(int $patientId)
+    {
+        if ($this->request->isAJAX()) {
+            return $this->response->setJSON([
+                'success' => true,
+                'message' => 'Patient added successfully',
+                'patient_id' => $patientId,
+                'csrf_token' => csrf_hash()
+            ]);
+        }
+
+        $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
+
+        $postSubmitAction = (string) $this->request->getPost('post_submit_action');
+        if ($postSubmitAction === 'save_and_book') {
+            if ($this->hasPermission('appointments', 'create')) {
+                $booking = 'appointment/create?patient_id=' . $patientId . '&return_to='
+                    . ($this->hasPermission('patients', 'view') ? 'patient/' . $patientId : 'dashboard');
+                // Only schedule preferences may follow a new patient into booking.
+                [$path, $query] = array_pad(explode('?', (string) $returnTo, 2), 2, '');
+                if (in_array($path, ['appointment/create', 'appointments/create'], true)) {
+                    parse_str($query, $preferences);
+                    foreach (['date', 'appointment_date', 'appointment_time', 'provider_user_id'] as $field) {
+                        if (is_string($preferences[$field] ?? null)) {
+                            $booking .= '&' . $field . '=' . rawurlencode($preferences[$field]);
+                        }
+                    }
+                }
+                return $this->redirectAfterWorkflow(
+                    $booking,
+                    self::REGISTRATION_RETURNS,
+                    null,
+                    false
+                )
+                    ->with('success', lang('Studio.noticePatientAddedBook'));
+            }
+
+            // The posted destination may be the booking page that is no longer available.
+            $destination = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'patient/create';
+            return $this->redirectAfterWorkflow($destination, [], null, false)
+                ->with('success', lang('Studio.noticePatientAddedNoBooking'));
+        }
+
+        if (!$this->hasPermission('patients', 'view')
+            && ($returnTo === null || preg_match('~^patients?(?:[/?]|$)~', $returnTo))) {
+            $returnTo = 'patient/create';
+        }
+        return $this->redirectAfterWorkflow($returnTo ?? 'patient', [], null, false)
+            ->with('success', lang('Studio.noticePatientAdded'));
+    }
+
+    private function unresolvedRegistration()
+    {
+        if (!$this->request->isAJAX()) {
+            return $this->retryRegistration('Studio.createUnconfirmed');
+        }
+        return $this->response->setStatusCode(409)->setJSON([
+            'success' => false, 'uncertain' => true, 'message' => lang('Studio.createUnconfirmed'),
+        ]);
     }
 
     public function store()
@@ -459,6 +537,32 @@ class Patient extends BaseController
 
         if ($this->request->isAJAX()) {
             $this->response->setContentType('application/json');
+        }
+
+        // One key per explicit registration, never per phone. Legacy clients without
+        // a form key retain their original contract. CI serializes the session writes.
+        $attempt = $this->request->getPost('registration_key');
+        if ($attempt !== null) {
+            if (!is_string($attempt) || !preg_match('/^[a-f0-9]{32}$/D', $attempt)) {
+                return $this->unresolvedRegistration();
+            }
+            $attempts = session()->get('patient_registrations') ?? [];
+            $fields = FormRetry::fields($this->request, [
+                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                'insurance_provider', 'insurance_number',
+            ]);
+            $fingerprint = hash('sha256', serialize([StudioContext::marker(), $fields]));
+            if (isset($attempts[$attempt])) {
+                $saved = $attempts[$attempt];
+                if ($saved['fingerprint'] !== $fingerprint || !$saved['patient']) {
+                    return $this->unresolvedRegistration();
+                }
+                $current = $this->patientModel->findByClinic($clinicId, $saved['patient']);
+                if (($current['status'] ?? null) !== 'active' || !empty($current['deleted_at'])) {
+                    return $this->unresolvedRegistration();
+                }
+                return $this->registrationSaved($saved['patient']);
+            }
         }
 
         $db = null;
@@ -485,6 +589,9 @@ class Patient extends BaseController
             $validationMessages = $this->getPatientValidationMessages();
             
             $validationData = $this->request->getPost();
+            if (is_string($validationData['phone'] ?? null)) {
+                $validationData['phone'] = SettingsService::normalizeToLatinDigits($validationData['phone']);
+            }
             $validationData['email'] = trim((string) ($validationData['email'] ?? ''));
             if (!$this->validateData($validationData, $rules, $validationMessages)) {
                 if (!$db->transRollback() || (int) $db->transDepth !== 0) {
@@ -509,11 +616,13 @@ class Patient extends BaseController
             }
 
             $phone = (string) $validationData['phone'];
+            $confirmation = $validationData['confirm_shared_phone'] ?? null;
+            $confirmed = is_string($confirmation) && SettingsService::normalizeToLatinDigits($confirmation) === $phone;
             $errors = [];
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
                 $errors['email'] = lang('UI.patientEmailInClinic');
-            } elseif (($validationData['review_phone'] ?? null) === '1'
-                && ($validationData['confirm_shared_phone'] ?? null) !== $phone
+            } elseif (($attempt !== null || ($validationData['review_phone'] ?? null) === '1')
+                && !$confirmed
                 && $this->hasPermission('patients', 'view')
                 && $this->patientModel->activePhoneInClinic((int) $clinicId, $phone)) {
                 $errors['confirm_shared_phone'] = lang('Studio.phoneAlreadyUsed');
@@ -590,7 +699,7 @@ class Patient extends BaseController
                 'first_name' => $this->request->getPost('first_name'),
                 'last_name' => $this->request->getPost('last_name'),
                 'email' => $email,
-                'phone' => $this->request->getPost('phone'),
+                'phone' => $phone,
                 'date_of_birth' => $this->normalizePostedDateOnly('date_of_birth'),
                 'gender' => $this->request->getPost('gender'),
                 'city' => $this->request->getPost('city'),
@@ -635,44 +744,23 @@ class Patient extends BaseController
                     throw new \RuntimeException('Patient creation audit or transaction state invalid.');
                 }
 
+                if ($attempt !== null) {
+                    // An uncertain commit must not become a fresh insert on retry.
+                    $attempts[$attempt] = ['fingerprint' => $fingerprint, 'patient' => null];
+                    $attempts = array_slice($attempts, -64, null, true);
+                    session()->set('patient_registrations', $attempts);
+                }
                 $commitAttempted = true;
                 if (!$db->transCommit() || $db->transStatus() === false || (int) $db->transDepth !== 0) {
                     $transStarted = (int) $db->transDepth > 0;
                     throw new \RuntimeException('Unable to confirm patient creation commit.');
                 }
                 $transStarted = false;
-                // Check if this is an AJAX request
-                if ($this->request->isAJAX()) {
-                    return $this->response->setJSON([
-                        'success' => true,
-                        'message' => 'Patient added successfully',
-                        'patient_id' => $patientId
-                    ]);
+                if ($attempt !== null) {
+                    $attempts[$attempt]['patient'] = $patientId;
+                    session()->set('patient_registrations', $attempts);
                 }
-
-                $returnTo = $this->registrationReturnTo($this->request->getPost('return_to'));
-
-                $postSubmitAction = (string) $this->request->getPost('post_submit_action');
-                if ($postSubmitAction === 'save_and_book') {
-                    if ($this->hasPermission('appointments', 'create')) {
-                        return $this->redirectAfterWorkflow(
-                            'appointment/create?patient_id=' . (int) $patientId . '&return_to='
-                                . ($this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'dashboard'),
-                            self::REGISTRATION_RETURNS,
-                            null,
-                            false
-                        )
-                            ->with('success', lang('Studio.noticePatientAddedBook'));
-                    }
-
-                    // The posted destination may be the booking page that is no longer available.
-                    $destination = $this->hasPermission('patients', 'view') ? 'patient/' . (int) $patientId : 'patient/create';
-                    return $this->redirectAfterWorkflow($destination, [], null, false)
-                        ->with('success', lang('Studio.noticePatientAddedNoBooking'));
-                }
-
-                return $this->redirectAfterWorkflow($returnTo ?? 'patient', [], null, false)
-                    ->with('success', lang('Studio.noticePatientAdded'));
+                return $this->registrationSaved($patientId);
             } else {
                 if (!$db->transRollback() || (int) $db->transDepth !== 0) {
                     $rollbackFailed = true;
@@ -1021,6 +1109,12 @@ class Patient extends BaseController
             'expired' => $historyExpired,
         ];
 
+        // Inactivity alone is not evidence that this workflow archived the file.
+        if (($patient['status'] ?? null) === 'inactive' && has_permission('patients', 'edit')
+            && has_permission('patients', 'delete') && $this->archivedHere((int) $clinicId, (int) $id)) {
+            $reviews = (new ParentRemovalReview($this->patientModel->db))->patientDirectory([$patient]);
+            $data['restore_revision'] = $reviews[(int) $id] ?? null;
+        }
         return $this->view('patient/show', $data);
     }
 
@@ -1160,8 +1254,18 @@ class Patient extends BaseController
         ] + $saved);
     }
 
+    /** Older clients without a marker retain the route and record checks. */
+    private function stalePatientForm(): bool
+    {
+        $context = $this->request->getPost('rendered_context');
+        return $context !== null && $context !== StudioContext::marker();
+    }
+
     public function uploadAttachment($patientId)
     {
+        if ($this->stalePatientForm()) {
+            return redirect()->to(base_url('dashboard'))->with('error', lang('Studio.contextChanged'));
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
@@ -1263,6 +1367,9 @@ class Patient extends BaseController
 
     public function deleteAttachment($patientId, $attachmentId)
     {
+        if ($this->stalePatientForm()) {
+            return redirect()->to(base_url('dashboard'))->with('error', lang('Studio.contextChanged'));
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
@@ -1445,6 +1552,9 @@ class Patient extends BaseController
 
     public function edit($id)
     {
+        if ($check = $this->checkPatientContext()) {
+            return $check;
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
@@ -1487,11 +1597,98 @@ class Patient extends BaseController
         return $this->view('patient/edit', $data);
     }
 
+    private function archivedHere(int $clinicId, int $id): bool
+    {
+        try {
+            $last = $this->patientModel->db->table('activity_logs')->select('description')
+                ->where('clinic_id', $clinicId)->where('entity_type', 'patient')->where('entity_id', $id)
+                ->where('action', 'status')->orderBy('id', 'DESC')->limit(1)->get()->getRowArray();
+            return in_array($last['description'] ?? null, ['patient.archive.duplicate', 'patient.archive.mistake'], true);
+        } catch (\Throwable $error) {
+            log_message('error', 'Patient archive review unavailable: {type}', ['type' => get_class($error)]);
+            return false;
+        }
+    }
+
+    /** The existing edit route owns the POST. Keep the stronger removal review
+     * and history restrictions for unused files. Never delete or move a record. */
+    private function changeFileStatus(int $clinicId, int $id, mixed $action)
+    {
+        $reason = $this->request->getPost('archive_reason');
+        if (!StudioContext::matchesSubmission($this->request) || !$this->hasPermission('patients', 'view')
+            || !$this->hasPermission('patients', 'edit') || !$this->hasPermission('patients', 'delete')
+            || !in_array($action, ['archive', 'restore'], true)
+            || ($action === 'archive' && !in_array($reason, ['duplicate', 'mistake'], true))) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+
+        $path = base_url('patient/' . $id);
+        $db = $this->patientModel->db;
+        $reviewed = $this->reviewedRecordRevision();
+        $write = function (array $row) use ($db, $id, $clinicId, $reviewed, $action, $reason): bool {
+            (new ParentRemovalReview($db))->check('patients', $row, $reviewed);
+            $archive = $action === 'archive';
+            if (($row['status'] ?? null) !== ($archive ? 'active' : 'inactive')) {
+                throw new RecordChanged();
+            }
+            if (!$archive) {
+                if (!$this->archivedHere($clinicId, $id)) throw new RecordChanged();
+                $this->planGuard->assertQuota($clinicId, 'patients_active_max', 1);
+            }
+            return $this->patientModel->where('clinic_id', $clinicId)->where('deleted_at', null)
+                ->where('status', $row['status'])->update($id, ['status' => $archive ? 'inactive' : 'active'])
+                && $db->affectedRows() === 1
+                && $this->activityLogger->logPatientActivity('status', $id, $archive ? 'patient.archive.' . $reason : 'patient.restore');
+        };
+
+        try {
+            if ($action === 'archive') {
+                (new \App\Services\FinancialParentDeletionGuard($db))->deletePatient($clinicId, $id, $write);
+            } else {
+                // PatientWriteLock intentionally excludes inactive rows. Keep the
+                // same lock order for the one transition that needs such a row.
+                if ($db->transDepth || !$db->transStatus() || !$db->transBegin()) {
+                    throw new \RuntimeException();
+                }
+                try {
+                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
+                        || !($row = $this->patientModel->lockLivePatient($clinicId, $id))) {
+                        throw new RecordChanged();
+                    }
+                    if (!$write($row) || $db->transDepth !== 1 || !$db->transStatus()
+                        || !$db->transCommit() || $db->transDepth !== 0 || !$db->transStatus()) {
+                        throw new \RuntimeException();
+                    }
+                } catch (\Throwable $error) {
+                    if ($db->transDepth === 1) $db->transRollback();
+                    throw $error;
+                }
+            }
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $denied) {
+            throw $denied;
+        } catch (RecordChanged | \App\Services\FinancialParentDeletionException $blocked) {
+            return redirect()->to($path)->with('error', lang('PatientRecovery.blocked'));
+        } catch (\Throwable $error) {
+            return redirect()->to($path)->with('error', lang('UI.patientWriteUnconfirmed'));
+        }
+
+        return redirect()->to($path)->with('success', lang($action === 'archive'
+            ? 'PatientRecovery.archived' : 'PatientRecovery.restored'));
+    }
+
     public function update($id)
     {
+        if ($this->stalePatientForm()) {
+            return redirect()->to(base_url('dashboard'))->with('error', lang('Studio.contextChanged'));
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
+        }
+
+        $action = $this->request->getPost('file_action');
+        if ($action !== null) {
+            return $this->changeFileStatus((int) $clinicId, (int) $id, $action);
         }
 
         $patient = $this->patientModel->findByClinic($clinicId, $id);
@@ -1720,19 +1917,12 @@ class Patient extends BaseController
              return redirect()->to('/clinic/select');
         }
 
-        $searchTerm = $this->request->getGet('q');
-        
-        if (empty($searchTerm)) {
-            return redirect()->to('/patient');
-        }
-
-        $data = [
-            'title' => 'Search Results for: ' . $searchTerm,
-            'patients' => $this->patientModel->searchPatientsByClinic($clinicId, $searchTerm),
-            'search_term' => $searchTerm
-        ];
-
-        return $this->view('patient/search', $data);
+        // Both legacy aliases point at this action. Reuse the paged directory
+        // and keep the search text out of the destination URL.
+        $term = $this->request->getGet('q');
+        $term = is_string($term) ? trim($term) : '';
+        $ref = $term !== '' ? PatientHistoryReturn::rememberDirectory(session(), $term, 0, 100, 'desc') : null;
+        return redirect()->to(base_url('patient' . ($ref ? '?list_ref=' . $ref : '')));
     }
 
     public function getPatientData($id)

@@ -465,8 +465,9 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             $patientEditFormId = 'patientProfileEditDrawerForm';
             ob_start();
             ?>
-            <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" class="patient-form-stack">
+            <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" autocomplete="off" class="patient-form-stack">
                 <?= csrf_field() ?>
+                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                 <input type="hidden" name="record_revision" value="<?= esc(\App\Libraries\PatientProfileReview::revision($patient), 'attr') ?>">
                 <input type="hidden" name="return_to" data-patient-return value="<?= esc('patient/' . (int) $patient['id']) ?>">
                 <section class="patient-edit-fields">
@@ -771,9 +772,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
 <?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
-<?php if ($v4Can('patients', 'edit')): ?>
 <?= view('patient/partials/create_form_script') ?>
-<?php endif ?>
 <?php if ($v4Can('treatments', 'create')): ?>
 <script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>
 <script src="<?= base_url('assets/js/studio-treatment-form.js') ?>?v=<?= esc(asset_version('assets/js/studio-treatment-form.js')) ?>"></script>

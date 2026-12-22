@@ -50,7 +50,7 @@ if ($bookFirst) {
 </section>
 <?php endif ?>
 <?php if (empty($intakeUnconfirmed)): ?>
-<form action="<?= base_url('patient/store') ?>" method="POST" class="studio-form" data-patient-create-form data-unsaved-form<?= !empty($intakeDraft) ? ' data-recovered' : '' ?> data-pending-text="<?= esc(lang('Studio.submittingForm'),'attr') ?>">
+<form action="<?= base_url('patient/store') ?>" method="POST" class="studio-form" data-patient-create-form autocomplete="off" data-unsaved-form<?= !empty($intakeDraft) ? ' data-recovered' : '' ?> data-pending-text="<?= esc(lang('Studio.submittingForm'),'attr') ?>">
 <?= csrf_field() ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('patient/partials/studio_create_fields',[

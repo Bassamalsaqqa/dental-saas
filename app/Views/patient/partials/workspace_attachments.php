@@ -88,6 +88,7 @@ foreach ($files as $file) {
                         <?php if ($canManageFiles): ?>
                             <form method="post" action="<?= base_url('patient/'.$patientKey.'/attachments/'.$fileId.'/delete') ?>">
                                 <?= csrf_field() ?>
+                                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                                 <input type="hidden" name="record_revision" value="<?= esc($file['record_revision'], 'attr') ?>">
                                 <button type="submit" class="button destructive" disabled data-remove-file
                                         data-confirm-message="<?= esc(lang('UI.attachmentDeletePrompt', [$filename]), 'attr') ?>"

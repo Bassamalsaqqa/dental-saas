@@ -22,8 +22,9 @@ $editError = isset($retry['message']) ? lang($retry['message']) : session('error
     <?php endif ?>
 </section>
 <?php endif ?>
-<form action="<?= base_url('patient/'.(int)$patient['id'].'/update') ?>" method="POST" class="studio-form" data-patient-create-form data-unsaved-form<?= !empty($retry['draft']) ? ' data-recovered' : '' ?>>
+<form action="<?= base_url('patient/'.(int)$patient['id'].'/update') ?>" method="POST" class="studio-form" data-patient-create-form autocomplete="off" data-unsaved-form<?= !empty($retry['draft']) ? ' data-recovered' : '' ?>>
 <?= csrf_field() ?>
+<input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
 <input type="hidden" name="record_revision" value="<?= esc($record_revision, 'attr') ?>">
 <input type="hidden" name="edit_alerts" value="1">
 <input type="hidden" name="alert_revision" value="<?= esc($alert_revision, 'attr') ?>">

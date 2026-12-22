@@ -45,6 +45,7 @@ $medicalAlerts=[
 <?php $lookup = !$studioEditing && $v4Can('patients','view'); ?>
 <?php if (!$studioEditing): ?>
 <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+<input type="hidden" name="registration_key" value="<?= bin2hex(random_bytes(16)) ?>">
 <?php endif ?>
 <section class="form-section registration-basics"<?= $studioEditing ? '' : ' data-intake-identity' ?> aria-labelledby="patient-basics">
     <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
@@ -56,7 +57,7 @@ $medicalAlerts=[
             if ($name === 'phone'): ?>
         <div class="form-field form-field--phone">
             <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <span aria-hidden="true">*</span></label>
-            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="<?= $studioEditing ? '[0-9٠-٩۰-۹]' : '[0-9]' ?>{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
+            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
             <?php if(isset($studioFormErrors['phone'])): ?><p class="field-error" id="phone-error"><?= esc($studioFormErrors['phone']) ?></p><?php endif; ?>
             <?php if ($lookup): ?>
                 <input type="hidden" name="review_phone" value="1">
@@ -94,7 +95,7 @@ $medicalAlerts=[
         <?php endif; endforeach ?>
         <div class="form-field form-field--date">
             <label for="date_of_birth"><?= esc(lang('UI.patientDateOfBirth')) ?> <span aria-hidden="true">*</span></label>
-            <input id="date_of_birth" name="date_of_birth" type="date" data-clinic-date="1" autocomplete="bday" required value="<?= esc($dobValue,'attr') ?>" aria-invalid="<?= isset($studioFormErrors['date_of_birth'])?'true':'false' ?>" <?= isset($studioFormErrors['date_of_birth'])?'aria-describedby="date_of_birth-error"':'' ?>>
+            <input id="date_of_birth" name="date_of_birth" type="date" data-clinic-date="1" autocomplete="off" required value="<?= esc($dobValue,'attr') ?>" aria-invalid="<?= isset($studioFormErrors['date_of_birth'])?'true':'false' ?>" <?= isset($studioFormErrors['date_of_birth'])?'aria-describedby="date_of_birth-error"':'' ?>>
             <?php if(isset($studioFormErrors['date_of_birth'])): ?><p class="field-error" id="date_of_birth-error"><?= esc($studioFormErrors['date_of_birth']) ?></p><?php endif; ?>
             <?php if($dob!==''&&$dobValue===''): ?><p class="field-error"><?= esc(lang('Studio.previousEntry',['value'=>$dob])) ?></p><?php endif; ?>
         </div>
@@ -121,7 +122,7 @@ $medicalAlerts=[
                     <?php foreach($studioContactFields as $name=>$label): ?>
                     <div class="form-field">
                         <label for="<?= $name ?>"><?= esc(lang('UI.'.$label)) ?></label>
-                        <input id="<?= $name ?>" name="<?= $name ?>" type="<?= $name==='email'?'email':'text' ?>" <?= $name==='email'?'autocomplete="email"':($name==='city'?'autocomplete="address-level2"':'') ?> value="<?= esc($studioValue($name),'attr') ?>" aria-invalid="<?= isset($studioFormErrors[$name])?'true':'false' ?>" <?= isset($studioFormErrors[$name])?'aria-describedby="'.$name.'-error"':'' ?>>
+                        <input id="<?= $name ?>" name="<?= $name ?>" type="<?= $name==='email'?'email':'text' ?>" autocomplete="off" value="<?= esc($studioValue($name),'attr') ?>" aria-invalid="<?= isset($studioFormErrors[$name])?'true':'false' ?>" <?= isset($studioFormErrors[$name])?'aria-describedby="'.$name.'-error"':'' ?>>
                         <?php if(isset($studioFormErrors[$name])): ?><p class="field-error" id="<?= $name ?>-error"><?= esc($studioFormErrors[$name]) ?></p><?php endif; ?>
                     </div>
                     <?php endforeach; ?>

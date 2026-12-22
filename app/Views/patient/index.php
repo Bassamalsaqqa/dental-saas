@@ -24,7 +24,7 @@ $directory['headings']=[lang('UI.patientName'),lang('Studio.contactDetails'),lan
 <?php if($v4Can($module,'create')): ?><a class="button primary" data-patient-create-open href="<?= base_url('patient/create?return_to=patients') ?>"><?= $studioIcon('plus') ?><?= esc(lang('Studio.register')) ?></a><?php endif; ?></div></header>
 <?php if(session('error')): ?><div class="directory-error" role="alert"><?= esc(session('error')) ?></div><?php endif; ?>
 <p id="directory-deleted" role="status" class="form-notice" hidden><?= esc(lang('Studio.noticePatientDeleted')) ?></p>
-<section id="directory-panel" class="directory-panel" data-initial-loading="true" aria-label="<?= esc($directoryTitle,'attr') ?>">
+<section id="directory-panel" data-patient-context-url="<?= esc(base_url('patient'), 'attr') ?>" class="directory-panel" data-initial-loading="true" aria-label="<?= esc($directoryTitle,'attr') ?>">
 <?php if (!empty($directory_expired)): ?>
     <p class="form-notice" role="status"><?= esc(lang('Studio.patientSearchExpired')) ?></p>
 <?php endif ?>
@@ -96,6 +96,7 @@ $directory['headings']=[lang('UI.patientName'),lang('Studio.contactDetails'),lan
     </footer>
 </dialog>
 <script type="application/json" id="directory-config"><?= json_encode($directory,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
+<?php if (!$v4Can('patients','create')): ?><?= view('patient/partials/create_form_script') ?><?php endif ?>
 <?= view('patient/partials/studio_intake_dialog',['studioIcon'=>$studioIcon]) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?><script src="<?= base_url('assets/js/studio-directory.js') ?>?v=<?= esc(asset_version('assets/js/studio-directory.js')) ?>" defer></script><?= $this->endSection() ?>

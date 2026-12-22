@@ -50,7 +50,27 @@ $plainInputClass = $plainInputClass ?? 'w-full px-4 py-3 bg-white border border-
         <span><?= esc(lang('UI.patientRequiredInformation')) ?></span>
     </h4>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div>
+            <label for="phone" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientPhoneNumber')) ?> *</label>
+            <input
+                id="phone"
+                name="phone"
+                type="tel"
+                required
+                minlength="9"
+                maxlength="15"
+                inputmode="numeric"
+                pattern="[0-9٠-٩۰-۹]{9,15}" dir="ltr" autocomplete="off"
+                value="<?= old('phone') ?>"
+                aria-invalid="<?= $fieldError('phone') !== '' ? 'true' : 'false' ?>"
+                class="<?= esc($inputClass) ?> <?= $fieldError('phone') !== '' ? 'border-red-500' : 'border-gray-300' ?>"
+            >
+            <?php if ($fieldError('phone') !== ''): ?>
+                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('phone')) ?></p>
+            <?php endif; ?>
+        </div>
+
         <div>
             <label for="first_name" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientFirstName')) ?> *</label>
             <input id="first_name" name="first_name" type="text" required value="<?= old('first_name') ?>" aria-invalid="<?= $fieldError('first_name') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('first_name') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
@@ -68,27 +88,7 @@ $plainInputClass = $plainInputClass ?? 'w-full px-4 py-3 bg-white border border-
         </div>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mt-6">
-        <div>
-            <label for="phone" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientPhoneNumber')) ?> *</label>
-            <input
-                id="phone"
-                name="phone"
-                type="tel"
-                required
-                minlength="9"
-                maxlength="15"
-                inputmode="numeric"
-                pattern="\d{9,15}"
-                value="<?= old('phone') ?>"
-                aria-invalid="<?= $fieldError('phone') !== '' ? 'true' : 'false' ?>"
-                class="<?= esc($inputClass) ?> <?= $fieldError('phone') !== '' ? 'border-red-500' : 'border-gray-300' ?>"
-            >
-            <?php if ($fieldError('phone') !== ''): ?>
-                <p class="text-red-500 text-sm mt-2"><?= esc($fieldError('phone')) ?></p>
-            <?php endif; ?>
-        </div>
-
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
         <div>
             <label for="date_of_birth" class="block text-sm font-bold text-gray-700 mb-2"><?= esc(lang('UI.patientDateOfBirth')) ?> *</label>
             <input id="date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= old('date_of_birth') ?>" aria-invalid="<?= $fieldError('date_of_birth') !== '' ? 'true' : 'false' ?>" class="<?= esc($inputClass) ?> <?= $fieldError('date_of_birth') !== '' ? 'border-red-500' : 'border-gray-300' ?>">
