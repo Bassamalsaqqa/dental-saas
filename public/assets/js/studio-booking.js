@@ -4,6 +4,13 @@ const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
 const booking = time.form;
+const suggestion = document.getElementById('booking-slot-suggestion');
+suggestion?.addEventListener('click', () => {
+    if (time.disabled || suggestion.hidden) return;
+    time.value = suggestion.value;
+    time.dispatchEvent(new Event('change', {bubbles: true}));
+    time.focus();
+});
 const review = booking?.querySelector?.('[data-booking-review]');
 const patient = booking?.elements?.namedItem?.('patient_id');
 const appointmentType = booking?.elements?.namedItem?.('appointment_type');
@@ -21,7 +28,7 @@ function reviewLine(tag, parts) {
 function describeBooking() {
     if (!review) return;
     const label = field => field?.value && field.selectedOptions?.[0]?.textContent.trim();
-    const identity = label(patient);
+    const identity = patient?.dataset?.bookingPatientLabel || label(patient);
     const visit = [label(appointmentType), label(resource), label(room)];
     const slot = [config.manualTime ? time.value : label(time), label(duration)];
     review.hidden = time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
@@ -55,6 +62,8 @@ async function load(event) {
  syncPastDateHint();
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
  const checkingConflict = event?.type === 'studio:refresh-slots';
+ if (suggestion) suggestion.hidden = true;
+ const rejectedTime = checkingConflict ? normalizeValidTime(time.value) : '';
  // Availability is a view-only endpoint. Staff granted create alone can
  // submit an explicit time to the same locked availability check on save.
  if (config.manualTime) {
@@ -100,9 +109,19 @@ async function load(event) {
   const slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
   if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
   options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;markReady();
-  if(!config.editing&&desiredTime&&!time.value){
-   feedback.textContent=config.labels.timeUnavailable;
+  if((checkingConflict || desiredTime) && !time.value){
+   feedback.textContent=slots.length ? config.labels.timeUnavailable : config.labels.empty;
    feedback.hidden=false;
+   if (suggestion && slots.length) {
+    const requested = rejectedTime || desiredTime;
+    const choices = slots.filter(slot => normalizeValidTime(slot.value) && slot.value !== requested);
+    const next = choices.find(slot => slot.value > requested) || choices.at(-1);
+    if (next) {
+     suggestion.value = next.value;
+     suggestion.textContent = config.labels.suggest + ' · \u2066' + (next.label || next.display || next.value) + '\u2069';
+     suggestion.hidden = false;
+    }
+   }
   }
  }catch(error){
   if(error.name==='AbortError'||version!==request)return;
@@ -115,9 +134,10 @@ async function load(event) {
  }
 }
 time.addEventListener('change',()=>{
+ if(suggestion) suggestion.hidden=true;
+ if(time.value)feedback.hidden=true;
  if(config.editing)return;
  if(config.selectedTime)preferredTime=normalizeValidTime(time.value);
- if(time.value)feedback.hidden=true;
 });
 booking?.addEventListener?.('studio:refresh-slots',load);
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});

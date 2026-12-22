@@ -88,8 +88,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
         <a class="button secondary" href="<?= esc(workflow_back('appointments',$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
         <?= view('components/clinical_print', ['printPath' => 'appointment/'.(int)$appointment['id']]) ?>
 <?php if (in_array($currentVisitStage, ['cancelled', 'no_show'], true) && (int) ($appointment['patient_id'] ?? 0) > 0 && $v4Can('appointments', 'create')): ?>
-    <?php $bookingReturn = preg_match('#^appointments?(?:[?]|$)#', $return_to ?? '') ? $return_to : ''; ?>
-    <a class="button primary" href="<?= esc(workflow_context_url('appointment/create?patient_id=' . (int) $appointment['patient_id'], $bookingReturn), 'attr') ?>"><?= esc(lang('Studio.rebook')) ?></a>
+    <a class="button primary" href="<?= esc(workflow_context_url('appointment/create?rebook_from=' . (int) $appointment['id'], ($return_to ?? null) ?: $returnToContext), 'attr') ?>"><?= esc(lang('AppointmentRebooking.title')) ?></a>
 <?php endif ?>
 <?php if ($v4Can('appointments','edit')): ?>
     <a class="button secondary" href="<?= esc(workflow_context_url('appointment/' . (int) $appointment['id'] . '/edit', $visitDestination), 'attr') ?>"><?= esc(lang('UI.appointmentEdit')) ?></a>

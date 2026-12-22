@@ -210,6 +210,11 @@ class AppointmentSchedulingService
     private function localizeResult(array $result, bool $webEdit = false): array
     {
         $code=$result['code']??'';
+        if ($code === 'REBOOK_CHANGED' || $code === 'REBOOK_PAST') {
+            $result['message_key'] = $code === 'REBOOK_CHANGED' ? 'Studio.recordNeedsReview' : 'AppointmentRebooking.upcoming';
+            $result['message'] = lang($result['message_key']);
+            return $result;
+        }
         if ($result['success']??false) $key=$code==='CREATED'?'created':'updated';
         elseif (in_array($code,['FORBIDDEN','SUBSCRIPTION_INACTIVE','CLINIC_INACTIVE'],true)) $key='forbidden';
         elseif ($code==='SCHEMA_NOT_READY') $key='schema';
@@ -255,6 +260,11 @@ class AppointmentSchedulingService
 
         // 4. Initial permission check (before lock)
         $action = ($id !== null) ? 'edit' : 'create';
+        $rebooking = array_key_exists('rebook_from', $input) || array_key_exists('rebook_revision', $input);
+        if ($rebooking && ($id !== null || $context !== 'session'
+            || !$this->permissionService->hasPermission($validActorId, 'appointments', 'view'))) {
+            return ['success' => false, 'code' => 'FORBIDDEN'];
+        }
         if (!$this->permissionService->hasPermission($validActorId, 'appointments', $action)) {
             return ['success' => false, 'code' => 'FORBIDDEN', 'message' => "Actor does not have permission to {$action} appointments."];
         }
@@ -335,6 +345,24 @@ class AppointmentSchedulingService
             if ($actorError !== null) {
                 $this->db->transRollback();
                 return $actorError;
+            }
+
+            // The original stays terminal. Recheck its effective schedule and patient
+            // under the same clinic lock used by every new reservation.
+            $source = null;
+            if ($rebooking) {
+                $viewError = $this->revalidateActorUnderLock($validClinicId, $validActorId, 'view');
+                if ($viewError !== null) {
+                    $this->db->transRollback();
+                    return $viewError;
+                }
+                $sourceId = ClinicSchedulingSettings::positiveInt($input['rebook_from'] ?? null);
+                $source = $sourceId ? (new \App\Models\AppointmentModel($this->db))
+                    ->findForUpdateByClinic($validClinicId, $sourceId) : null;
+                if (!AppointmentRebooking::matches($source, $validClinicId, $input)) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'REBOOK_CHANGED'];
+                }
             }
 
             // 12. If updating, retrieve and lock existing appointment
@@ -429,7 +457,7 @@ class AppointmentSchedulingService
             }
 
             $patient = $this->db->query(
-                'SELECT id, first_name, last_name, status FROM patients WHERE id = ? AND clinic_id = ? FOR UPDATE',
+                'SELECT id, first_name, last_name, status FROM patients WHERE id = ? AND clinic_id = ? AND deleted_at IS NULL FOR UPDATE',
                 [$patientId, $validClinicId]
             )->getRowArray();
 
@@ -555,6 +583,10 @@ class AppointmentSchedulingService
                     'code'    => 'INVALID_DATE',
                     'message' => 'Valid appointment date and time required.',
                 ];
+            }
+            if ($rebooking && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+                $this->db->transRollback();
+                return ['success' => false, 'code' => 'REBOOK_PAST'];
             }
             if ($reservesSlot && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING
                 && ($id === null
@@ -788,7 +820,11 @@ class AppointmentSchedulingService
                 return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
             }
 
-            $metadata = null;
+            $metadata = $source === null ? null : [
+                'rebooked_from' => (int) $source['id'],
+                'original_status' => $source['status'],
+                'original_schedule_revision' => (int) ($source['schedule_revision'] ?? 0),
+            ];
             if ($existing !== null) {
                 $scheduleFields = array_flip([
                     'appointment_date', 'appointment_time', 'duration', 'appointment_type',

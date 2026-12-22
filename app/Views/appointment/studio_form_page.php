@@ -2,6 +2,7 @@
 $amending_schedule = $editing && !empty($amending_schedule);
 $can_amend_schedule = $editing && !empty($can_amend_schedule);
 $heading = $amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentEdit' : 'UI.appointmentNew');
+if (!empty($rebook_source)) $heading = 'AppointmentRebooking.title';
 $bookingIntake = !$editing && empty($selected_patient)
     && empty($examination_id) && empty($clinical_procedure_id);
 $recovery = $editing ? ($edit_retry ?? null) : ($booking_retry ?? null);
@@ -57,7 +58,26 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <form class="studio-form booking-form" method="post" action="<?= base_url($editing?'appointment/'.(int)$appointment['id'].'/update':'appointment/store') ?>" data-unsaved-form<?= !empty($recovery['draft']) ? ' data-recovered' : '' ?>><?= csrf_field() ?>
 <?= view('components/studio_context') ?>
 <?php foreach(['return_to','examination_id','clinical_procedure_id'] as $key): $value = $$key ?? null; if(!empty($value)): ?><input type="hidden" name="<?= $key ?>" value="<?= esc($value,'attr') ?>"><?php endif;endforeach; ?>
-<?php if (!empty($amending_schedule)): ?>
+<?php if (!empty($rebook_source)): ?>
+    <input type="hidden" name="rebook_from" value="<?= (int) $rebook_source['id'] ?>">
+    <input type="hidden" name="rebook_revision" value="<?= esc(\App\Services\AppointmentStageReview::revision($rebook_source), 'attr') ?>">
+    <section class="form-section">
+        <h2><?= esc(lang('DoctorSchedulingOutcome.originalSchedule')) ?>
+            <a href="<?= esc(base_url('appointment/' . (int) $rebook_source['id']), 'attr') ?>"><bdi><?= esc($rebook_source['appointment_id']) ?></bdi></a>
+        </h2>
+        <p><?= esc(lang(\App\Libraries\AppointmentLabels::stageKey($rebook_source['status']))) ?>
+            · <bdi dir="ltr"><?= esc(formatDate($rebook_source['appointment_date']) . ' · ' . formatTime($rebook_source['appointment_time'])) ?></bdi>
+            · <bdi><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($rebook_source['provider_user_id'] ?? null, $rebook_source['chair_name'] ?? '') ?: lang('Studio.notAssigned')) ?></bdi>
+            · <bdi><?= esc(\App\Libraries\AppointmentRoomLabel::forAppointment($rebook_source) ?: lang('Studio.notAssigned')) ?></bdi>
+        </p>
+        <p><?= esc(lang('AppointmentRebooking.explain')) ?></p>
+        <?php if (!empty($next_booking) && !isset($next_booking['deleted_at'])): ?>
+            <p class="booking-warning"><?= esc(lang('UI.patientNextAppointment')) ?>
+                <a href="<?= esc(base_url('appointment/' . (int) $next_booking['id']), 'attr') ?>"><bdi dir="ltr"><?= esc(formatDate($next_booking['appointment_date']) . ' · ' . formatTime($next_booking['appointment_time'])) ?></bdi></a>
+            </p>
+        <?php endif ?>
+    </section>
+<?php elseif (!empty($amending_schedule)): ?>
     <input type="hidden" name="amendment_key" value="<?= esc($amendment_key, 'attr') ?>">
     <input type="hidden" name="amendment_revision" value="<?= esc($amendment_revision, 'attr') ?>">
     <input type="hidden" name="appointment_type" value="<?= esc($original_appointment['appointment_type'], 'attr') ?>">
