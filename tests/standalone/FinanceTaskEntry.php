@@ -3,6 +3,7 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
 foreach (['ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary'] as $class) {

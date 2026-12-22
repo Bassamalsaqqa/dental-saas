@@ -45,10 +45,10 @@ if (!$groups) return;
         <bdi dir="ltr"><?= esc($owner['patient_id'] ?? '') ?></bdi></strong></p>
     <p><?= esc(lang('ClinicalReview.compare')) ?></p>
     <?php foreach ($groups as $group): ?>
-        <dl>
+        <dl class="clinical-summary">
             <?php foreach ($group as $label => $text): ?>
                 <div><dt><strong><?= esc(lang($label)) ?></strong></dt>
-                    <dd dir="auto" class="whitespace-pre-wrap break-words"><?= esc($text) ?></dd></div>
+                    <dd dir="auto"><bdi><?= esc($text) ?></bdi></dd></div>
             <?php endforeach ?>
         </dl>
     <?php endforeach ?>

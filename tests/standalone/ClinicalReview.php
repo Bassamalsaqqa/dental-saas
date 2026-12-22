@@ -2,7 +2,6 @@
 // Reuse the synthetic session, model doubles and transaction boundary. No framework or database.
 if (PHP_SAPI !== 'cli') exit(2);
 require __DIR__.'/TreatmentRecovery.php';
-require APPPATH.'Libraries/TreatmentTimeline.php';
 require APPPATH.'Controllers/Prescription.php';
 require APPPATH.'Controllers/Examination.php';
 require APPPATH.'Services/PrescriptionMedicines.php';
@@ -195,7 +194,7 @@ foreach (['examination'=>'diagnosis','prescription'=>'instructions'] as $kind=>$
     $draft = [$field=>'Unsaved <note>', 'medicines'=>[['name'=>'Test medication', 'dosage'=>'Demo']]];
     clinicalHtml(view("$kind/edit", [$kind=>$exam, 'patients'=>[$patients[101]], 'record_revision'=>'new',
         'conflictDraft'=>$draft, 'reviewRequired'=>true, 'treatingDoctors'=>$doctors]), [
-        '//dd[.="Unsaved <note>"]', 'not(//form[contains(.,"Unsaved")] | //note)',
+        '//dl[@class="clinical-summary"]//dd[@dir="auto"]/bdi[.="Unsaved <note>"]', 'not(//form[contains(.,"Unsaved")] | //note)',
         'not(//input[@value="Test medication"])', '//input[@name="compare_conflict"]',
         'count(//dd[.="Test medication"])='.($kind === 'prescription' ? 1 : 0),
     ]);
