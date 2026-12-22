@@ -1,11 +1,12 @@
-<?php helper('asset'); include APPPATH . 'Views/layouts/partials/view_permissions.php'; ?>
+<?php helper('asset'); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-management.css') ?>?v=<?= esc(asset_version('assets/css/studio-management.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-activity.css') ?>?v=<?= esc(asset_version('assets/css/studio-activity.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?= view('components/studio_activity_workspace',array_merge($this->getData(),['activity_plane'=>'tenant', 'v4Can'=>$v4Can])) ?>
+<?= view('components/studio_activity_workspace',array_merge($this->getData(),['activity_plane'=>'tenant'])) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <script src="<?= base_url('assets/js/studio-activity.js') ?>?v=<?= esc(asset_version('assets/js/studio-activity.js')) ?>" defer>

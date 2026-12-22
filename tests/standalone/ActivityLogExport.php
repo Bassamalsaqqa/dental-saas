@@ -8,6 +8,7 @@ namespace App\Controllers {
     {
         public object $request;
         public object $response;
+        public function view(string $view, array $data): string { return $view; }
     }
 }
 
@@ -15,6 +16,16 @@ namespace App\Models {
     class ActivityLogModel
     {
         public static int $reads = 0;
+        public function getFiltersByClinic(int $clinic): array
+        {
+            self::$reads++;
+            return [];
+        }
+        public function availableRecords(int $clinic, array $rows, array $links): array
+        {
+            check($clinic === 17 && !isset($links['appointment']), 'no unauthorized record lookup');
+            return isset($links['patient']) ? ['patient'=>[33=>33]] : [];
+        }
 
         public function builder(): object
         {
@@ -92,7 +103,20 @@ namespace {
             return $this;
         }
         public function orLike($key, $value): self { return $this->like($key, $value); }
+        public function countAllResults(): int { return count($this->getResultArray()); }
+        public function limit(int $limit, int $offset): self
+        {
+            check($limit === 100 && $offset === 0, 'bounded activity list');
+            return $this;
+        }
         public function get(): self { return $this; }
+        private ?array $results = null;
+        public function getUnbufferedRow(string $type): ?array
+        {
+            check($type === 'array', 'array output');
+            $this->results ??= $this->getResultArray();
+            return array_shift($this->results);
+        }
         public function getResultArray(): array
         {
             check($this->order === [['activity_logs.created_at', 'DESC'], ['activity_logs.id', 'DESC']], 'stable audit order');
@@ -134,6 +158,10 @@ namespace {
 
     final class Exchange
     {
+        public bool $patients = false;
+        public array $json = [];
+        public function setJSON(array $data): self { $this->json = $data; return $this; }
+        public function setStatusCode($code): self { return $this; }
         public array $headers = [];
         public string $body = '';
         public string $location = '';
@@ -149,6 +177,9 @@ namespace {
     function redirect(): Exchange { return session(); }
     function has_permission($resource, $verb): bool
     {
+        if ($verb === 'view' && in_array($resource, ['patients','appointments'], true)) {
+            return $resource === 'patients' && session()->patients;
+        }
         check([$resource, $verb] === ['activity_log', 'view'], 'permission');
         return session()->allowed;
     }
@@ -166,7 +197,25 @@ namespace {
     ] as $target => $response) {
         check($response->location === $target && !$response->headers && $response->body === '', $target);
     }
+    $controller = new ActivityLog();
+    foreach ([[null,17,true], [7,null,true], [7,17,false]] as [$user,$clinic,$allowed]) {
+        $controller->request = $controller->response = $GLOBALS['exchange'] =
+            new Exchange(['user_id'=>$user,'active_clinic_id'=>$clinic], $allowed, []);
+        check($controller->index()->location !== '', 'page refused');
+        check(empty($controller->api()->json['success']), 'JSON and details refused');
+    }
     check(ActivityLogModel::$reads === 0, 'no reads on denial');
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['limit'=>'9000']);
+    check($controller->index() === 'activity_log/index', 'authorized page');
+    foreach ([false,true] as $canOpen) {
+        session()->patients = $canOpen;
+        $data = $controller->api()->json;
+        check($data['success'] && count($data['activities']) === 5, 'tenant page scoped');
+        check(!str_contains(json_encode($data), 'second line') && !str_contains(json_encode($data), 'staff@'), 'JSON privacy');
+        check(!isset($data['activities'][0]['entity_url']) && isset($data['activities'][1]['entity_url']) === $canOpen, 'record access');
+        check($data['activities'][2]['user_name'] === lang('ActivityLog.patientKiosk'), 'kiosk details');
+    }
 
     function csvRows(Exchange $response): array
     {
@@ -182,22 +231,27 @@ namespace {
         fclose($stream);
         check(array_shift($rows) === ['ID','Date','User','Email','Action','Entity Type','Entity ID','Description','IP Address','User Agent'], 'columns');
         foreach ($rows as $row) {
-            check(count($row) === 10 && $row[7] === DESCRIPTION, 'CSV round trip');
+            check(count($row) === 10 && $row[7] !== DESCRIPTION && $row[7] !== '' && $row[3] === '' && $row[9] === '', 'localized description and private columns withheld');
         }
         return $rows;
     }
     $all = csvRows(runExport(['clinic_id'=>18]));
     check(array_column($all, 0) === ['5','4','3','2','1'], 'scope');
-    check($all[2][2] === lang('ActivityLog.patientKiosk') && $all[3][2] === 'System', 'actor attribution');
+    check($all[2][2] === lang('ActivityLog.patientKiosk') && $all[3][2] === lang('ActivityLog.unknownActor'), 'actor attribution');
     $filters = ['entity_type'=>'patient', 'action'=>'update'];
     foreach ([['user'=>'تجربة'], ['user_id'=>'9'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
         check(csvRows(runExport($filters + $actor)) === [$all[4]], 'filtered rows');
     }
     check(csvRows(runExport(['user'=>'absent'])) === [], 'empty');
+    $readable = runExport(['format'=>'readable'] + $filters + ['user'=>'تجربة']);
+    check(str_starts_with($readable->body, "\xEF\xBB\xBF") && str_contains($readable->body, lang('ActivityLog.ipAddress'))
+        && str_contains($readable->body, 'Test تجربة') && str_contains($readable->body, '192.0.2.1')
+        && !str_contains($readable->body, 'staff@') && !str_contains($readable->body, 'second line')
+        && !str_contains($readable->body, 'controlplane/example'), 'localized, safe export');
     if (isset($argv[2])) {
         parse_str($argv[2], $query);
         $response = runExport($query);
-        check(csvRows($response) === [$all[4]], 'workspace filters');
+        check(($query['format'] ?? '') === 'readable' ? $response->body === $readable->body : csvRows($response) === [$all[4]], 'workspace filters');
         echo $response->body;
         exit;
     }

@@ -27,9 +27,9 @@ final class ActivityLogActorPresentationTest extends CIUnitTestCase
                     $dto = $format->invoke($controller, $row);
                     self::assertNotSame($label, $dto['title']);
                     self::assertSame(lang($label), $dto['title']);
-                    self::assertSame($row['description'], $dto['description']);
+                    self::assertSame(lang($label), $dto['description']);
                     self::assertSame($row['action'], $dto['action']);
-                    self::assertSame(['currency'=>'ILS'], $dto['metadata']);
+                    self::assertNull($dto['metadata']);
                 }
                 self::assertNotSame(lang('UI.notificationTitleFinanceCreate'), lang('Finance.paymentRecorded'));
             }
@@ -42,7 +42,6 @@ final class ActivityLogActorPresentationTest extends CIUnitTestCase
     {
         $controller = (new \ReflectionClass(ActivityLog::class))->newInstanceWithoutConstructor();
         $format = new \ReflectionMethod(ActivityLog::class, 'formatActivity');
-        $actor = new \ReflectionMethod(ActivityLog::class, 'activityActorName');
         $base = ['id'=>1, 'user_id'=>null, 'first_name'=>null, 'last_name'=>null, 'email'=>null,
             'action'=>'contract_sign', 'entity_type'=>'patient', 'entity_id'=>2,
             'description'=>'Signed contract', 'ip_address'=>'127.0.0.1', 'user_agent'=>'Synthetic',
@@ -74,9 +73,9 @@ final class ActivityLogActorPresentationTest extends CIUnitTestCase
                 foreach ($cases as $name=>[$row, $expected]) {
                     $before = $row;
                     $dto = $format->invoke($controller, $row);
+                    if ($expected === '') $expected = lang('ActivityLog.unknownActor') . (($row['user_id'] ?? null) === 7 ? ' #7' : '');
                     self::assertSame($expected ?? $label, $dto['user_name'], "$locale/$name DTO");
-                    self::assertSame($dto['user_name'], $actor->invoke($controller, $row), "$locale/$name CSV actor");
-                    self::assertSame($row['metadata'] ? json_decode($row['metadata'], true) : null, $dto['metadata']);
+                    self::assertNull($dto['metadata']);
                     self::assertSame($before, $row, 'Presentation must preserve source evidence');
                 }
             }

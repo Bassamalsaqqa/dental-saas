@@ -9,7 +9,9 @@ namespace Config {
 }
 namespace App\Models {
     // Only isolates ORM construction; the production method below is loaded unchanged.
-    class TenantAwareModel {}
+    class TenantAwareModel {
+        public function insert(array $data): array { return $this->recordContext(['data'=>$data])['data']; }
+    }
 }
 namespace {
     if (PHP_SAPI !== 'cli') { exit(2); }
@@ -63,7 +65,27 @@ namespace {
         $request->setGlobal('server', []);
         \Config\Services::$syntheticRequest = $request;
         if ($method->invoke($model) !== '0.0.0.0') { throw new \RuntimeException('Canonical CLI no-peer attribution'); }
+        $background = $model->logActivity(7, 'create', 'examination', 4, 'PRIVATE chief complaint');
+        if ($background['ip_address'] !== null || str_contains(json_encode($background), 'PRIVATE')
+            || json_decode($background['metadata'], true)['audit_context']['channel'] !== 'cli') {
+            throw new \RuntimeException('No invented address or private complaint in background activity');
+        }
+        \Config\Services::$syntheticRequest = new class {
+            public function getIPAddress(): string { return '2001:db8::2'; }
+            public function getPath(): string { return 'app-api/v1/patients'; }
+        };
+        $patient = $model->logActivity(7, 'update', 'patient', 4, 'PRIVATE name');
+        $context = json_decode($patient['metadata'], true)['audit_context'];
+        if ($context['channel'] !== 'api' || !(new \DateTimeImmutable($context['at']))->format('P')
+            || $patient['ip_address'] !== '2001:db8::2' || str_contains(json_encode($patient), 'PRIVATE')) {
+            throw new \RuntimeException('Request attribution and minimal event');
+        }
+        foreach ([['appointment','status',null], ['finance','payment',['receipt_id'=>2]],
+            ['patient','contract_sign',['actor_type'=>'kiosk','staff_user_id'=>null]]] as [$type,$action,$meta]) {
+            $row = $model->logActivity(7, $action, $type, 4, 'Evidence', $meta);
+            if ($row['metadata'] !== ($meta ? json_encode($meta) : null)) throw new \RuntimeException('Evidence shape changed');
+        }
     } finally { $_SERVER = $serverBefore; }
-    echo json_encode(['status' => 'PASS', 'checks' => count($cases) + 1,
+    echo json_encode(['status' => 'PASS', 'checks' => count($cases) + 6,
         'scope' => 'Actual IncomingRequest/CLIRequest canonical trusted-proxy IP resolution through actual ActivityLogModel method; no historical rows read or rewritten.']), PHP_EOL;
 }

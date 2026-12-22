@@ -3,6 +3,7 @@
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-management.css') ?>?v=<?= esc(asset_version('assets/css/studio-management.css')) ?>">
+<link rel="stylesheet" href="<?= base_url('assets/css/studio-activity.css') ?>?v=<?= esc(asset_version('assets/css/studio-activity.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?= view('components/studio_activity_workspace',array_merge($this->getData(),['activity_plane'=>'platform'])) ?>

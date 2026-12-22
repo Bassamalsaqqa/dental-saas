@@ -66,7 +66,7 @@ final class ActivityPresentation
     public static function describe(string $type, string $action, bool $notification = false): array
     {
         $name = $type . '.' . $action;
-        if ($name === 'appointment.status') $name = 'appointment.update';
+        if ($notification && $name === 'appointment.status') $name = 'appointment.update';
         if (isset(self::EVENTS[$name])) {
             [$key,$icon,$color] = self::EVENTS[$name];
             return ['title'=>lang($key), 'icon'=>'fas fa-' . $icon, 'color'=>$color];
@@ -82,7 +82,6 @@ final class ActivityPresentation
     {
         return match ($type) {
             'appointment', 'patient', 'examination', 'finance', 'treatment', 'inventory' => lang('UI.notificationType' . ucfirst($type)),
-            'auth' => lang('UI.notificationTypeSystem'),
             default => self::label('entity', $type),
         };
     }
@@ -99,10 +98,321 @@ final class ActivityPresentation
 
     private static function label(string $group, string $code): string
     {
-        if (!preg_match('/^[a-z0-9_]+$/D', $code)) return $code;
+        $fallback = lang($group === 'entity' ? 'ActivityLog.unknownEntity' : 'ActivityLog.unknownEvent');
+        if (!preg_match('/^[a-z0-9_]+$/D', $code)) return $fallback;
         $key = 'ActivityLog.' . $group . '_' . $code;
         $label = lang($key);
-        return $label === $key ? ucfirst(str_replace('_', ' ', $code)) : $label;
+        return $label === $key ? $fallback : $label;
+    }
+
+    public static function code(string $code): string
+    {
+        return preg_match('/^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/D', $code) ? $code : '';
+    }
+
+    public static function id(mixed $value): ?int
+    {
+        return (is_string($value) || is_int($value)) && (int) $value > 0 && (string) (int) $value === (string) $value
+            ? (int) $value : null;
+    }
+
+    public static function metadata(array $row): array
+    {
+        $data = json_decode((string) ($row['metadata_json'] ?? $row['metadata'] ?? ''), true);
+        return is_array($data) ? $data : [];
+    }
+
+    private static function result(string $event, array $meta): string
+    {
+        if ($event === 'controlplane_whatsapp_test_send') {
+            $status = match ($meta['notification_status'] ?? null) {
+                'sent', 'delivered', 'read' => $meta['notification_status'],
+                'failed', 'failed_permanent' => 'failed',
+                'blocked', 'rate_limited' => 'blocked',
+                'processing', 'pending' => 'pending',
+                default => 'attempt',
+            };
+        } elseif (preg_match('/(?:^|_)(?:denied|blocked|forbidden)$/', $event)) {
+            $status = 'blocked';
+        } elseif (preg_match('/(?:^|_)(?:fail|failed|failure)$/', $event)) {
+            $status = 'failed';
+        } else {
+            $status = match ($meta['result'] ?? null) {
+                'denied', 'blocked' => 'blocked',
+                'failed', 'failure' => 'failed',
+                'pending' => 'pending',
+                default => in_array($event, ['onboarding_attempt','surface_get'], true) ? 'attempt' : 'recorded',
+            };
+        }
+        return lang('ActivityLog.' . $status);
+    }
+
+    /** Only the exact historical clinic detail route identifies a clinic when a page request lacks metadata. */
+    public static function platformClinic(array $row): ?int
+    {
+        $meta = self::metadata($row);
+        if (array_key_exists('clinic_id', $meta)) return self::id($meta['clinic_id']);
+        if ($row['event_type'] === 'surface_get' && preg_match('~^/controlplane/clinics/([1-9][0-9]*)$~D', $row['route'] ?? '', $matches)) {
+            return self::id($matches[1]);
+        }
+        return null;
+    }
+
+    private static function surface(string $route): string
+    {
+        $key = match ($route) {
+            '/controlplane/dashboard' => 'menuDashboard',
+            '/controlplane/clinics' => 'cpClinics',
+            '/controlplane/users' => 'cpUsers',
+            '/controlplane/settings' => 'cpSettings',
+            '/controlplane/plans' => 'cpPlans',
+            '/controlplane/plan-requests' => 'cpRequests',
+            '/controlplane/operations' => 'cpOperations',
+            '/controlplane/whatsapp' => 'cpWhatsAppOps',
+            '/controlplane/email-templates' => 'cpTemplates',
+            '/controlplane/onboarding/clinic/create' => 'cpOnboarding',
+            default => 'cpPlatform',
+        };
+        return lang('UI.' . $key);
+    }
+
+    /** Never pass the general audit payload, request path or stored prose to the client. */
+    public static function present(array $row, bool $platform, bool $canInspect = false, array $clinics = []): array
+    {
+        $meta = self::metadata($row);
+        $type = self::code((string) ($platform ? $row['event_type'] : $row['entity_type']));
+        $action = self::code((string) ($platform ? ($row['method'] ?? '') : $row['action']));
+        $event = $platform ? $type : $action;
+        $id = $platform ? null : self::id($row['entity_id'] ?? null);
+        $actorId = $row[$platform ? 'actor_user_id' : 'user_id'] ?? null;
+        $name = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
+        $kiosk = !$platform && array_key_exists('user_id', $row) && $actorId === null
+            && $type === 'patient' && $action === 'contract_sign' && ($meta['actor_type'] ?? '') === 'kiosk'
+            && array_key_exists('staff_user_id', $meta) && $meta['staff_user_id'] === null;
+        $system = $actorId === null && (($meta['actor_type'] ?? '') === 'system' || ($platform && $action === 'CLI')
+            || ($meta['audit_context']['channel'] ?? '') === 'cli');
+        $actor = match (true) {
+            $kiosk => lang('ActivityLog.patientKiosk'),
+            $system => lang('ActivityLog.system'),
+            !$platform && $type === 'auth' && $action === 'password_reset_failed' => lang('ActivityLog.unknownActor'),
+            $name !== '' => $name,
+            default => lang('ActivityLog.unknownActor') . (self::id($actorId) ? ' #' . $actorId : ''),
+        };
+        $ip = (string) ($row[$platform ? 'ip' : 'ip_address'] ?? '');
+        if (!filter_var($ip, FILTER_VALIDATE_IP) || trim((string) inet_pton($ip), "\0") === '') $ip = '';
+
+        $config = $platform ? ['title'=>self::platform($type), 'icon'=>'fas fa-history', 'color'=>'gray']
+            : self::describe($type, $action);
+        $details = [];
+        if ($platform) {
+            $record = self::platformRecord($row, $event, $meta, $clinics, $details);
+        } else {
+            $record = ($type === 'inventory' && $action === 'usage' ? lang('ActivityLog.usageRecord') : self::entity($type))
+                . ($id ? ' #' . $id : '');
+            if ($type === 'finance' && $action === 'payment' && self::id($meta['provider_payout_id'] ?? null)) {
+                $config['title'] = lang('ActivityLog.providerPayment');
+            }
+            if ($type === 'auth' && $action === 'password_reset_failed') {
+                $reason = match ($meta['reason'] ?? null) {
+                    'MULTIPLE_CLINICS'=>'authMultiple', 'SMTP_NOT_CONFIGURED','SMTP_FROM_MISSING'=>'authSetup',
+                    'SMTP_SEND_FAILED'=>'authSend', default=>null,
+                };
+                if ($reason) $details[lang('ActivityLog.reason')] = lang('ActivityLog.' . $reason);
+            }
+            if ($canInspect) {
+                // Only exact, server-emitted templates for an already known event may supply a delta.
+                $description = (string) ($row['description'] ?? '');
+                if ($type === 'appointment' && $action === 'status'
+                    && preg_match('/^Appointment visit stage changed from ([a-z_]+) to ([a-z_]+)(?:; checkout acknowledged \[|$)/D', $description, $stages)) {
+                    $meta['stage_before'] = $stages[1];
+                    $meta['stage_after'] = $stages[2];
+                }
+                if (in_array($type, ['treatment','examination','prescription'], true) && $action === 'update'
+                    && preg_match('/^Treating doctor #([0-9]+) → #([0-9]+)$/Du', $description, $doctors)) {
+                    $config['title'] = lang('ActivityLog.doctorCorrection');
+                    self::references($details, $doctors, [1=>'before', 2=>'after']);
+                }
+                if ($type === 'finance' && $action === 'payment' && isset($row['receipt_amount'])) {
+                    $meta['amount_base'] = $row['receipt_amount'];
+                }
+                self::clinicDetails($details, $type, $action, $meta);
+            }
+            if (isset($details[lang('ActivityLog.amount')])) {
+                $config['title'] .= ' · ' . $details[lang('ActivityLog.amount')];
+            }
+        }
+        $result = self::result($event, $meta);
+        if (in_array($meta['result'] ?? null, ['failed','failure','blocked','denied'], true)) {
+            $config['title'] = $result . ' · ' . $record;
+        }
+        $context = $meta['audit_context'] ?? [];
+        $channel = match (true) {
+            $kiosk => 'patientKiosk', $system => 'system',
+            ($context['channel'] ?? null) === 'api' => 'api',
+            ($context['channel'] ?? null) === 'cli' => 'system',
+            ($context['channel'] ?? $meta['source'] ?? null) === 'web' => 'web',
+            default => 'notAvailable',
+        };
+        $stamp = $row['created_at'] ?? '';
+        $zoned = $context['at'] ?? '';
+        $offset = is_string($zoned) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/D', $zoned)
+            && str_replace('T', ' ', substr($zoned, 0, 19)) === $stamp ? 'UTC' . substr($zoned, -6) : '';
+        return $config + [
+            'id'=>$row['id'], 'user_name'=>$actor, 'user_email'=>'', 'entity_id'=>$id, 'entity_type'=>$type,
+            'action'=>$action, 'description'=>$config['title'], 'record'=>$record, 'result'=>$result,
+            'ip_address'=>$ip, 'user_agent'=>'', 'metadata'=>null, 'details'=>$details,
+            'channel'=>lang('ActivityLog.' . $channel), 'created_at'=>$stamp, 'zone'=>$offset,
+            'formatted_time'=>$stamp,
+        ];
+    }
+
+    private static function platformRecord(array $row, string $event, array $meta, array $clinics, array &$details): string
+    {
+        $clinic = self::platformClinic($row);
+        $record = $clinic ? ($clinics[$clinic] ?? lang('ActivityLog.entity_clinic')) . ' #' . $clinic
+            : ($event === 'surface_get' ? self::surface($row['route'] ?? '') : lang('ActivityLog.platform'));
+        self::references($details, $meta, [
+            'invoice_id'=>'invoice', 'payment_id'=>'platformPayment', 'subscription_id'=>'subscription',
+            'requested_plan_id'=>'plan', 'admin_user_id'=>'entity_user', 'target_user_id'=>'entity_user', 'request_id'=>'request', 'plan_id'=>'plan', 'room_id'=>'room',
+        ]);
+        if ($details) $record .= ' · ' . array_key_first($details) . ' #' . reset($details);
+        if ($event === 'clinic_member_role_update' || $event === 'membership_role_update') {
+            self::references($details, $meta, ['previous_role_id'=>'before', 'new_role_id'=>'after']);
+        }
+        if ($event === 'clinic_admin_replaced') {
+            self::references($details, $meta, ['previous_user_id'=>'before', 'new_user_id'=>'after']);
+        }
+        if (in_array($event, ['clinic_admin_replaced','clinic_admin_assigned','clinic_admin_restored','subscription_cancel'], true)) {
+            $reason = $meta['reason'] ?? null;
+            $generated = ['manual_cancel','Assigned by control-plane operator','Replaced by control-plane operator',
+                'Restored by control-plane operator','Restored via control plane UI','Assigned via control plane UI',
+                'Replaced via control plane UI','Restored via user profile UI','Designated via user profile UI'];
+            if (is_string($reason) && $reason !== '' && !in_array($reason, $generated, true)) {
+                $details[lang('ActivityLog.enteredReason')] = $reason;
+            }
+        }
+        if ($event === 'clinic_room_rename') {
+            foreach (['before'=>'before', 'changes'=>'after'] as $side=>$label) {
+                $room = $meta[$side]['name'] ?? null;
+                if (is_string($room)) $details[lang('ActivityLog.' . $label)] = $room;
+            }
+        }
+        if ($event === 'onboarding_fail') {
+            $key = match ($meta['reason_code'] ?? null) {
+                'PLAN_CHANGED'=>'Studio.planChanged', 'INVALID_PLAN'=>'UI.onboardingInvalidPlan',
+                'SUPERADMIN_FORBIDDEN'=>'UI.onboardingSuperadminForbidden', 'USER_INACTIVE'=>'UI.onboardingUserInactive',
+                'ACCOUNT_CHANGED'=>'UI.onboardingAccountChanged', 'VALIDATION_FAILED'=>'UI.onboardingInvalidDetails',
+                default => 'UI.onboardingFailed',
+            };
+            $details[lang('ActivityLog.reason')] = lang($key);
+        }
+        if (in_array($event, ['invoice_paid','invoice_payment'], true)) {
+            self::amount($details, $meta['amount'] ?? null, $meta['currency'] ?? null);
+        }
+        return $record;
+    }
+
+    private static function references(array &$details, array $meta, array $labels): void
+    {
+        foreach ($labels as $field=>$key) {
+            if ($id = self::id($meta[$field] ?? null)) $details[lang('ActivityLog.' . $key)] = (string) $id;
+        }
+    }
+
+    private static function amount(array &$details, mixed $amount, mixed $unit, string $label = 'amount'): void
+    {
+        if (is_string($unit) && preg_match('/^[A-Z]{3}$/D', $unit) && is_numeric($amount) && is_finite((float) $amount)) {
+            $details[lang('ActivityLog.' . $label)] = \App\Services\FinanceWebMoney::amount($amount) . ' ' . $unit;
+        }
+    }
+
+    private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
+    {
+        if ($type === 'finance') {
+            self::references($details, $meta, [
+                'receipt_id'=>'receipt', 'approval_id'=>'approval',
+                'correction_id'=>'correction', 'target_finance_id'=>'target', 'application_id'=>'application',
+                'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
+                'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
+            ]);
+            self::amount($details, $meta['amount_base'] ?? $meta['amount'] ?? null, $meta['booked_currency'] ?? null);
+            if (in_array($action, ['receipt_apply','receipt_move'], true) && is_array($meta['balances'] ?? null)) {
+                foreach ($meta['balances'] as $id=>$balance) {
+                    if (!self::id($id) || !is_array($balance)) continue;
+                    $changes = [];
+                    foreach (['before','after'] as $side) {
+                        self::amount($changes, $balance[$side] ?? null, $meta['booked_currency'] ?? null, $side);
+                    }
+                    foreach ($changes as $label=>$value) {
+                        $details[lang('ActivityLog.invoice') . ' #' . $id . ' · ' . $label] = $value;
+                    }
+                }
+            }
+            if (in_array($action, ['void','refund','write_off','receipt_apply','receipt_move'], true)) {
+                self::amount($details, $meta['due_before'] ?? null, $meta['booked_currency'] ?? null, 'dueBefore');
+                self::amount($details, $meta['due_after'] ?? null, $meta['booked_currency'] ?? null, 'dueAfter');
+                if (is_string($meta['reason'] ?? null)) $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+            }
+            $before = $meta['finance_before'] ?? [];
+            $after = $meta['finance_after'] ?? [];
+            if (isset($before['amount_original'], $after['amount_original'])
+                && ($before['amount_original'] !== $after['amount_original'] || ($before['currency'] ?? null) !== ($after['currency'] ?? null))) {
+                foreach (['before'=>$before, 'after'=>$after] as $key=>$snapshot) {
+                    self::amount($details, $snapshot['amount_original'], $snapshot['currency'] ?? null, $key);
+                }
+            }
+        }
+        if ($type === 'appointment') {
+            if ($action === 'status') {
+                foreach (['before','after'] as $side) {
+                    $stage = $meta['stage_' . $side] ?? null;
+                    if (is_string($stage) && ($key = AppointmentLabels::stageKey($stage))) {
+                        $details[lang('ActivityLog.' . $side)] = lang($key);
+                    }
+                }
+            }
+            if ($action === 'create') self::references($details, $meta, ['rebooked_from'=>'originalVisit']);
+            if (($action === 'status' && ($meta['checkout_override'] ?? false) === true || $action === 'schedule_amendment')
+                && is_string($meta['reason'] ?? null)) {
+                $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+            }
+            if (!in_array($action, ['update','reschedule','schedule_amendment'], true)) return;
+            foreach (['before','after'] as $side) {
+                $snapshot = $meta[$side] ?? [];
+                $date = $snapshot['appointment_date'] ?? '';
+                $time = $snapshot['appointment_time'] ?? '';
+                $parts = [];
+                if (is_string($date) && preg_match('/^\d{4}-\d\d-\d\d$/D', $date)) $parts[] = $date;
+                if (is_string($time) && preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D', $time)) $parts[] = $time;
+                foreach (['duration'=>'duration','room_id'=>'room','provider_user_id'=>'doctor'] as $field=>$label) {
+                    if ($id = self::id($snapshot[$field] ?? null)) $parts[] = lang('ActivityLog.' . $label) . ' ' . $id;
+                }
+                if ($parts) $details[lang('ActivityLog.' . $side)] = implode(' · ', $parts);
+            }
+        }
+    }
+
+    /** Keep integration columns stable. Studio explicitly requests the localized version. */
+    public static function csv($handle, array $cells): void
+    {
+        $safe = array_map(static function ($value): string {
+            $text = (string) $value;
+            return preg_match('/^[\p{Z}\p{C}]*[=+@\-＝＋＠－]/u', $text) ? "'" . $text : $text;
+        }, $cells);
+        if (fputcsv($handle, $safe, ',', '"', '') === false) throw new \RuntimeException('Activity export failed');
+    }
+
+    public static function readableCsv($handle, ?array $event = null): void
+    {
+        if (!$event) {
+            fwrite($handle, "\xEF\xBB\xBF");
+            self::csv($handle, array_map(static fn ($key) => lang('ActivityLog.' . $key),
+                ['activityId','time','zone','user','activity','entity','result','ipAddress','channel']));
+            return;
+        }
+        self::csv($handle, [$event['id'], $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
+            $event['user_name'], $event['title'], $event['record'], $event['result'],
+            $event['ip_address'] ?: lang('ActivityLog.notAvailable'), $event['channel']]);
     }
 
     public static function relativeTime(?string $value): string

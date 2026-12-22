@@ -10,7 +10,7 @@ const script = platform ? 'PlatformActivityExport' : 'ActivityLogExport';
 const fixture = (locale, arg) => execFileSync('php',
     [`tests/standalone/${script}.php`, locale, arg], {encoding:'utf8'});
 const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'studio-security',
-    'studio-controls', 'studio-forms', 'studio-management']
+    'studio-controls', 'studio-forms', 'studio-management', 'studio-activity']
     .map(name => readFileSync('public/assets/css/' + name + '.css', 'utf8')).join('\n');
 
 (async () => {
@@ -22,7 +22,7 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
             const dir = locale === 'ar' ? 'rtl' : 'ltr';
             const html = `<!doctype html><html lang="${locale}" dir="${dir}"><meta charset="utf-8">
                 <style>${css}</style><body class="studio"><main>${fixture(locale, 'workspace')}</main>
-                <script src="/activity.js"></script></body></html>`;
+                <script src="/grid.js"></script><script src="/activity.js"></script></body></html>`;
             for (const width of [320, 390, 768, 1280]) {
                 const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width, height:900}});
                 page.setDefaultTimeout(4000);
@@ -36,13 +36,15 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                         switch (url.pathname) {
                             case path:
                                 return route.fulfill({contentType:'text/html', body:html});
+                            case '/grid.js':
+                                return route.fulfill({contentType:'text/javascript', path:'public/assets/js/studio-grid.js'});
                             case '/activity.js':
                                 return route.fulfill({contentType:'text/javascript', path:'public/assets/js/studio-activity.js'});
                             case path + '/api':
                                 if ([1, 4].includes(++attempts)) return route.fulfill({status:503});
                                 apiQuery = url.searchParams;
                                 const activities = apiQuery.get(platform ? 'event_type' : 'action') === 'update'
-                                    ? [{user_name:'Test تجربة', action:'update', entity_type:'patient', description:'Edit'}] : [];
+                                    ? [{user_name:'Test تجربة', action:'update', entity_type:'patient', title:'Edit', record:'Record #17', ip_address:'2001:0db8:abcd:abcd:abcd:abcd:abcd:abcd', description:'PRIVATE'}] : [];
                                 return route.fulfill({json:{success:true, activities, ...(platform ? {total:activities.length} : {total_filtered:activities.length, total_all:5})}});
                             case path + '/export':
                                 return route.fulfill({contentType:'text/plain; charset=utf-8', body:fixture(locale, url.search.slice(1))});
@@ -68,6 +70,12 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                 await page.locator('#activitiesTableBody').getByText('Test تجربة').waitFor();
                 const link = page.locator('[data-activity-export]');
                 const row = page.locator('tbody tr');
+                const address = row.locator('.activity-ip bdi');
+                assert.equal(await address.textContent(), '2001:0db8:abcd:abcd:abcd:abcd:abcd:abcd');
+                assert.equal(await address.getAttribute('dir'), 'ltr');
+                await row.locator('.activity-ip[data-field-label]').waitFor();
+                assert(await address.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1));
+                assert(!(await row.innerText()).includes('PRIVATE'));
                 const detail = row.locator('.activity-read');
                 await detail.press('Enter');
                 await page.locator('dialog[open]').getByText('Edit', {exact:true}).waitFor();
@@ -84,7 +92,7 @@ const css = ['studio', 'studio-theme', 'studio-workspace', 'studio-scale', 'stud
                 const url = new URL(await link.getAttribute('href'));
                 assert.equal(url.pathname, path + '/export');
                 const filters = platform ? {event_type:'update', user:'تجربة'} : {entity_type:'patient', action:'update', user:'تجربة'};
-                assert.deepEqual(Object.fromEntries(url.searchParams), filters);
+                assert.deepEqual(Object.fromEntries(url.searchParams), {...filters, format:'readable'});
                 assert.deepEqual(Object.fromEntries(apiQuery), {...filters, limit:'100', offset:'0'});
                 assert.equal(await link.evaluate(el => getComputedStyle(el).direction), dir);
                 const box = await link.boundingBox();

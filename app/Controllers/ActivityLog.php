@@ -45,7 +45,7 @@ class ActivityLog extends BaseController
         if (!session()->get('user_id')) {
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Not authenticated'
+                'message' => lang('ActivityLog.denied')
             ]);
         }
 
@@ -53,7 +53,7 @@ class ActivityLog extends BaseController
         if (!has_permission('activity_log', 'view')) {
             return $this->response->setJSON([
                 'success' => false,
-                'message' => 'Permission denied'
+                'message' => lang('ActivityLog.denied')
             ]);
         }
 
@@ -65,11 +65,8 @@ class ActivityLog extends BaseController
 
         $limitRaw = $this->request->getGet('limit');
         $offsetRaw = $this->request->getGet('offset');
-        $limit = (is_numeric($limitRaw) ? (int) $limitRaw : 50);
+        $limit = min(100, ActivityPresentation::id($limitRaw) ?? 100);
         $offset = (is_numeric($offsetRaw) ? (int) $offsetRaw : 0);
-        if ($limit <= 0) {
-            $limit = 50;
-        }
         if ($offset < 0) {
             $offset = 0;
         }
@@ -80,9 +77,32 @@ class ActivityLog extends BaseController
             $all = $filtered ? $this->activityLogModel->builder()
                 ->where('activity_logs.clinic_id', $clinicId)->countAllResults() : $total;
 
-            return $this->response->setJSON([
+            $links = ActivityPresentation::links('has_permission', array_column($rows, 'entity_type'));
+            $available = $this->activityLogModel->availableRecords((int) $clinicId, $rows, $links);
+            if (isset($links['finance'])) {
+                $rows = $this->activityLogModel->withPaymentAmounts((int) $clinicId, $rows);
+            }
+            $canSeeCheckout = null;
+            $activities = [];
+            foreach ($rows as $row) {
+                $type = $row['entity_type'];
+                $id = $row['entity_id'];
+                $inspect = isset($available[$type][$id]);
+                if ($inspect && $type === 'appointment' && $row['action'] === 'status') {
+                    $canSeeCheckout ??= has_permission('finance', 'view');
+                    if (!$canSeeCheckout) $row['metadata'] = null;
+                }
+                $activity = $this->formatActivity($row, $inspect);
+                if (isset($available[$type][$id]) && $row['action'] !== 'delete'
+                    && !($type === 'inventory' && $row['action'] === 'usage')) {
+                    $activity['entity_url'] = rtrim($links[$type], '/') . '/' . $id;
+                }
+                $activities[] = $activity;
+            }
+
+            return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
                 'success' => true,
-                'activities' => array_map([$this, 'formatActivity'], $rows),
+                'activities' => $activities,
                 'total_all' => $all,
                 'total_filtered' => $total,
             ]);
@@ -107,7 +127,10 @@ class ActivityLog extends BaseController
         [$userId, $userQuery] = $this->parseUserFilter($userFilter);
 
         $builder = $this->activityLogModel->builder();
-        $builder->select('activity_logs.*, users.first_name, users.last_name, users.email');
+        $builder->select('activity_logs.id, activity_logs.user_id, activity_logs.action, activity_logs.entity_type,
+            activity_logs.entity_id, activity_logs.ip_address, activity_logs.metadata, activity_logs.created_at,
+            activity_logs.description,
+            users.first_name, users.last_name');
         $builder->join('users', 'users.id = activity_logs.user_id', 'left');
         $builder->where('activity_logs.clinic_id', $clinicId);
 
@@ -147,37 +170,26 @@ class ActivityLog extends BaseController
         }
 
         [$builder] = $this->activityQuery($clinicId);
-        $rows = $builder->get()->getResultArray();
+        $result = $builder->get();
         $filename = 'activity_log_' . date('Ymd_His') . '.csv';
 
         $handle = fopen('php://temp', 'w+');
-        fputcsv($handle, [
-            'ID',
-            'Date',
-            'User',
-            'Email',
-            'Action',
-            'Entity Type',
-            'Entity ID',
-            'Description',
-            'IP Address',
-            'User Agent'
-        ], ',', '"', '');
-
-        foreach ($rows as $row) {
-            $userName = $this->activityActorName($row);
-            fputcsv($handle, [
-                $row['id'],
-                $row['created_at'],
-                $userName !== '' ? $userName : 'System',
-                $row['email'] ?? '',
-                $row['action'],
-                $row['entity_type'],
-                $row['entity_id'],
-                $row['description'],
-                $row['ip_address'],
-                $row['user_agent']
-            ], ',', '"', '');
+        $readable = $this->request->getGet('format') === 'readable';
+        if ($readable) {
+            ActivityPresentation::readableCsv($handle);
+        } else {
+            ActivityPresentation::csv($handle, ['ID','Date','User','Email','Action','Entity Type','Entity ID',
+                'Description','IP Address','User Agent']);
+        }
+        while ($row = $result->getUnbufferedRow('array')) {
+            $activity = $this->formatActivity($row);
+            if ($readable) {
+                ActivityPresentation::readableCsv($handle, $activity);
+            } else {
+                ActivityPresentation::csv($handle, [$activity['id'], $activity['created_at'], $activity['user_name'],
+                    '', $activity['action'], $activity['entity_type'], $activity['entity_id'], $activity['title'],
+                    $activity['ip_address'], '']);
+            }
         }
 
         rewind($handle);
@@ -185,45 +197,15 @@ class ActivityLog extends BaseController
         fclose($handle);
 
         return $this->response
+            ->setHeader('Cache-Control', 'private, no-store')
             ->setHeader('Content-Type', 'text/csv; charset=UTF-8')
             ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
             ->setBody($csv);
     }
 
-    private function formatActivity($activity)
+    private function formatActivity(array $activity, bool $canInspect = false): array
     {
-        $actionConfig = ActivityPresentation::describe((string) $activity['entity_type'], (string) $activity['action']);
-
-        return [
-            'id' => $activity['id'],
-            'user_name' => $this->activityActorName($activity),
-            'user_email' => $activity['email'],
-            'action' => $activity['action'],
-            'entity_type' => $activity['entity_type'],
-            'entity_id' => $activity['entity_id'],
-            'description' => $activity['description'] ?? $actionConfig['title'],
-            'title' => $actionConfig['title'],
-            'icon' => $actionConfig['icon'],
-            'color' => $actionConfig['color'],
-            'ip_address' => $activity['ip_address'],
-            'user_agent' => $activity['user_agent'],
-            'metadata' => $activity['metadata'] ? json_decode($activity['metadata'], true) : null,
-            'created_at' => $activity['created_at'],
-            'formatted_time' => ActivityPresentation::relativeTime($activity['created_at'])
-        ];
-    }
-
-    private function activityActorName(array $activity): string
-    {
-        $meta = json_decode((string) ($activity['metadata'] ?? ''), true);
-        if (array_key_exists('user_id', $activity) && $activity['user_id'] === null
-            && ($activity['action'] ?? '') === 'contract_sign'
-            && ($activity['entity_type'] ?? '') === 'patient'
-            && is_array($meta) && ($meta['actor_type'] ?? '') === 'kiosk'
-            && array_key_exists('staff_user_id', $meta) && $meta['staff_user_id'] === null) {
-            return lang('ActivityLog.patientKiosk');
-        }
-        return trim(($activity['first_name'] ?? '') . ' ' . ($activity['last_name'] ?? ''));
+        return ActivityPresentation::present($activity, false, $canInspect);
     }
 
     private function getFilters(int $clinicId): ?array
@@ -239,21 +221,23 @@ class ActivityLog extends BaseController
     public function getEntityActivities($entityType, $entityId, $limit = 20)
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        if (!$clinicId || !session()->get('user_id') || !has_permission('activity_log', 'view')) {
             return [];
         }
 
-        return $this->activityLogModel->getEntityActivities($entityType, $entityId, $limit, $clinicId);
+        return array_map([$this, 'formatActivity'],
+            $this->activityLogModel->getEntityActivities($entityType, $entityId, $limit, $clinicId));
     }
 
     public function getUserActivities($userId, $limit = 50)
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        if (!$clinicId || !session()->get('user_id') || !has_permission('activity_log', 'view')) {
             return [];
         }
 
-        return $this->activityLogModel->getUserActivities($userId, $limit, $clinicId);
+        return array_map([$this, 'formatActivity'],
+            $this->activityLogModel->getUserActivities($userId, $limit, $clinicId));
     }
 
     private function parseUserFilter($userFilter): array
