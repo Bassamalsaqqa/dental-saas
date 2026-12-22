@@ -1,4 +1,7 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$tr=static fn(string $key,array $params=[])=>lang('Inventory.'.$key,$params); ?>
+<?php
+use App\Services\SupplierBillReview;
+
+helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$tr=static fn(string $key,array $params=[])=>lang('Inventory.'.$key,$params); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-directory.css') ?>?v=<?= esc(asset_version('assets/css/studio-directory.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-records.css') ?>?v=<?= esc(asset_version('assets/css/studio-records.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
@@ -6,9 +9,50 @@
 <?php $currencySymbol=(string)($currency_symbol??settings()->getCurrencySymbol());$currencyPosition=(string)($currency_position??'before');$formatMoney=static function($value)use($currencySymbol,$currencyPosition){if ($value === null) return lang('Finance.historicalBalanceUnavailable'); $number=number_format((float)$value,2);return $currencyPosition==='after'?$number.' '.$currencySymbol:$currencySymbol.$number;};$canPay=$v4Can('finance','edit') && in_array(true,array_column($expenses??[],'can_record_payment'),true); ?>
 <section class="form-section"><header class="records-actions"><h2><?= esc($supplier['name']) ?></h2><?php if(!empty($supplier['phone'])): ?><a class="button secondary" href="tel:<?= esc($supplier['phone'],'attr') ?>"><?= esc($supplier['phone']) ?></a><?php endif; ?><?php if(!empty($supplier['email'])): ?><a class="button secondary" href="mailto:<?= esc($supplier['email'],'attr') ?>"><?= esc($supplier['email']) ?></a><?php endif; ?></header><dl class="supplier-profile"><?php foreach(['contact_person'=>'contactPerson','address'=>'address','notes'=>'notes'] as $key=>$label):if(!empty($supplier[$key])): ?><div><dt><?= esc($tr($label)) ?></dt><dd><?= esc($supplier[$key]) ?></dd></div><?php endif;endforeach; ?></dl></section>
 <?php if ($v4Can('finance', 'view')): ?>
+<?php
+$supplierReturn = 'inventory/suppliers/' . (int) $supplier['id'];
+$matches = SupplierBillReview::groups($expenses ?? []);
+$billStatus = static fn(array $bill) => lang(match ($bill['payment_status'] ?? '') {
+    'partial' => 'SupplierBills.partial',
+    'pending' => 'Finance.unpaid',
+    default => 'Finance.' . ($bill['payment_status'] ?? 'pending'),
+});
+?>
+<div class="records-actions">
 <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=supplier&account=' . (int) $supplier['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
+<?php if (!empty($supplier['is_active']) && $v4Can('finance', 'create')): ?>
+    <a class="button primary" href="<?= esc(workflow_context_url('finance/expenses/create?supplier_id=' . (int) $supplier['id'], $supplierReturn), 'attr') ?>"><?= esc(lang('Finance.recordBill')) ?></a>
+<?php endif ?>
+</div>
+<?php if ($matches): ?>
+<section class="form-section">
+    <header><h2><?= esc(lang('SupplierBills.review')) ?></h2><p><?= esc(lang('SupplierBills.help')) ?></p></header>
+    <?php foreach ($matches as $match): ?>
+        <details>
+            <summary><?= esc(lang('SupplierBills.' . $match['reason'])) ?> · <bdi><?= esc(implode(' · ', array_column($match['bills'], 'transaction_id'))) ?></bdi></summary>
+            <ul>
+            <?php foreach ($match['bills'] as $bill): ?>
+                <li>
+                    <a href="<?= esc(workflow_context_url('finance/' . (int) $bill['id'], $supplierReturn), 'attr') ?>"><bdi><?= esc($bill['transaction_id']) ?></bdi></a>
+                    · <bdi><?= esc($bill['transaction_date'] ?? '—') ?></bdi>
+                    · <bdi><?= esc($formatMoney($bill['gross'])) ?></bdi>
+                    · <?= esc($billStatus($bill)) ?> · <bdi><?= esc($bill['description'] ?? '') ?></bdi>
+                    <?php if ($receiptId = SupplierBillReview::receipt($bill)): ?>
+                        · <?= esc(lang('Inventory.stockReceipt')) ?> <bdi>#<?= $receiptId ?></bdi>
+                    <?php endif ?>
+                </li>
+            <?php endforeach ?>
+            </ul>
+        </details>
+    <?php endforeach ?>
+</section>
+<?php endif ?>
 <dl class="workspace-counts operational-counts"><?php foreach(['total_bills'=>'totalBills','total_paid'=>'totalPaid','open_payables'=>'payableBalance'] as $key=>$label): ?><div><dt><?= esc($tr($label)) ?></dt><dd><?= esc($formatMoney($summary[$key]??null)) ?></dd></div><?php endforeach; ?></dl>
-<section class="form-section records-surface"><header><h2><?= esc($tr('supplierPayablesSubtitle')) ?></h2></header><div class="records-controls"><div class="form-field records-search"><label for="records-search"><?= esc(lang('Studio.searchDirectory')) ?></label><input type="search" id="records-search"></div><div class="form-field"><label for="records-size"><?= esc(lang('Studio.pageSize')) ?></label><select id="records-size"><?php include APPPATH . 'Views/components/page_sizes.php'; ?></select></div></div><div class="records-table-scroll"><table data-stack-records class="studio-grid directory-table records-table supplier-expenses"><thead><tr><?php foreach(['transactionId','date','description','amount','paidAmount','balanceDue','status','actions'] as $key): ?><th scope="col"><?= esc(lang('Finance.'.$key)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach($expenses??[] as $row): $supplierContext=esc(json_encode(['transaction'=>$row['transaction_id'],'amount'=>$formatMoney($row['gross']),'paid'=>$formatMoney($row['settled_total']),'due'=>$formatMoney($row['open_balance'])],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE),'attr'); ?><tr><td><a data-record-link href="<?= esc(workflow_context_url('finance/'.(int)$row['id'],'inventory/suppliers/'.(int)$supplier['id']),'attr') ?>"><?= esc($row['transaction_id']) ?></a></td><td><?= esc($row['transaction_date']??$row['paid_date']??'—') ?></td><td><?= esc($row['description']??'') ?><small><?= esc($row['expense_category']??'') ?></small></td><td><?= esc($formatMoney($row['gross'])) ?></td><td><?= esc($formatMoney($row['settled_total'])) ?></td><td><?= esc($formatMoney($row['open_balance'])) ?></td><td><?= esc(lang('Finance.'.($row['payment_status']??'pending'))) ?></td><td><div class="records-actions"><a class="button secondary" href="<?= esc(workflow_context_url('finance/'.(int)$row['id'],'inventory/suppliers/'.(int)$supplier['id']),'attr') ?>"><?= esc(lang('Studio.openRecord')) ?></a><?php if($canPay&&!empty($row['can_record_payment'])): ?><button class="button primary" type="button" data-supplier-pay="<?= (int)$row['id'] ?>" data-supplier-context="<?= $supplierContext ?>" data-balance="<?= esc(number_format((float)$row['open_balance'],2,'.',''),'attr') ?>"><?= esc(lang('Finance.recordPayment')) ?></button><button class="button secondary" type="button" data-supplier-paid="<?= (int)$row['id'] ?>" data-supplier-context="<?= $supplierContext ?>"><?= esc(lang('Finance.markExpenseAsFullyPaid')) ?></button><?php endif; ?></div></td></tr><?php endforeach; ?></tbody></table></div></section>
+<section class="form-section records-surface"><header><h2><?= esc($tr('supplierPayablesSubtitle')) ?></h2></header><div class="records-controls"><div class="form-field records-search"><label for="records-search"><?= esc(lang('Studio.searchDirectory')) ?></label><input type="search" id="records-search"></div><div class="form-field"><label for="records-size"><?= esc(lang('Studio.pageSize')) ?></label><select id="records-size"><?php include APPPATH . 'Views/components/page_sizes.php'; ?></select></div></div><div class="records-table-scroll"><table data-stack-records class="studio-grid directory-table records-table supplier-expenses"><thead><tr><?php foreach(['transactionId','date','description','amount','paidAmount','balanceDue','status','actions'] as $key): ?><th scope="col"><?= esc(lang('Finance.'.$key)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach($expenses??[] as $row): $supplierContext=esc(json_encode(['transaction'=>$row['transaction_id'],'amount'=>$formatMoney($row['gross']),'paid'=>$formatMoney($row['settled_total']),'due'=>$formatMoney($row['open_balance'])],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE),'attr'); ?><tr><td><a data-record-link href="<?= esc(workflow_context_url('finance/'.(int)$row['id'],'inventory/suppliers/'.(int)$supplier['id']),'attr') ?>"><?= esc($row['transaction_id']) ?></a>
+<?php if ($receiptId = SupplierBillReview::receipt($row)): ?>
+    <small><?= esc(lang('Inventory.stockReceipt')) ?> <bdi>#<?= $receiptId ?></bdi></small>
+<?php endif ?>
+</td><td><?= esc($row['transaction_date']??$row['paid_date']??'—') ?></td><td><?= esc($row['description']??'') ?><small><?= esc($row['expense_category']??'') ?></small></td><td><?= esc($formatMoney($row['gross'])) ?></td><td><?= esc($formatMoney($row['settled_total'])) ?></td><td><?= esc($formatMoney($row['open_balance'])) ?></td><td><?= esc($billStatus($row)) ?></td><td><div class="records-actions"><a class="button secondary" href="<?= esc(workflow_context_url('finance/'.(int)$row['id'],'inventory/suppliers/'.(int)$supplier['id']),'attr') ?>"><?= esc(lang('Studio.openRecord')) ?></a><?php if($canPay&&!empty($row['can_record_payment'])): ?><button class="button primary" type="button" data-supplier-pay="<?= (int)$row['id'] ?>" data-supplier-context="<?= $supplierContext ?>" data-balance="<?= esc(number_format((float)$row['open_balance'],2,'.',''),'attr') ?>"><?= esc(lang('Finance.recordPayment')) ?></button><button class="button secondary" type="button" data-supplier-paid="<?= (int)$row['id'] ?>" data-supplier-context="<?= $supplierContext ?>"><?= esc(lang('Finance.markExpenseAsFullyPaid')) ?></button><?php endif; ?></div></td></tr><?php endforeach; ?></tbody></table></div></section>
 <section class="form-section records-surface"><header><h2><?= esc(lang('Studio.recentSupplierPayments')) ?></h2><p><?= esc(lang('Studio.paymentCount',['count'=>(int)($summary['payment_count']??0)])) ?> · <?= esc($tr('lastPaymentDate')) ?>: <?= esc($summary['last_payment_date']??'—') ?></p></header><div class="supplier-payments"><?php if(empty($payment_rows)): ?><p><?= esc(lang('Finance.noPaymentsYet')) ?></p><?php endif; ?><?php foreach(array_slice($payment_rows??[],0,5) as $row): ?><article><a href="<?= esc(workflow_context_url('finance/'.(int)$row['finance_id'],'inventory/suppliers/'.(int)$supplier['id']),'attr') ?>"><strong><?= esc($row['transaction_id']) ?></strong></a><p><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['amount'], $row['booked_currency'])) ?></bdi></p><small><?= esc($row['payment_date']) ?> · <?= esc(lang('Finance.'.$row['payment_method'])) ?></small><?php if(!empty($row['liquidity_account'])): ?><small><?= esc(lang('Finance.liquidityAccount.'.$row['liquidity_account'])) ?></small><?php endif; ?><?php if(!empty($row['notes'])): ?><p><?= esc($row['notes']) ?></p><?php endif; ?></article><?php endforeach; ?></div></section>
 <?php if($canPay): ?>
 <?php $supplierToday=(new DateTimeImmutable('now',new DateTimeZone(settings()->get('timezone','Asia/Hebron'))))->format('Y-m-d'); ?>

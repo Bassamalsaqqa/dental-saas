@@ -137,8 +137,15 @@ function render(panel, data, requested) {
         columns.forEach((column, index) => {
             const cell = document.createElement('td');
             const content = document.createElement(index === 0 && record.row_href ? 'a' : 'span');
-            if (content.tagName === 'A') content.href = record.row_href;
             content.textContent = displayValue(column.key, record[column.key] ?? '');
+            if (content.tagName === 'A') {
+                content.href = record.row_href;
+                content.target = '_blank';
+                content.rel = 'noopener';
+                content.title = L.open;
+                if (!content.textContent) content.textContent = L.open;
+                else content.setAttribute('aria-label', content.textContent + ' · ' + L.open);
+            }
             cell.append(content);
             row.append(cell);
         });
@@ -182,7 +189,14 @@ async function load(panel, page = 1, changes = {}) {
         clearTimeout(state.timer);
         state.timer = null;
     }
-    const requested = {...state.applied, ...changes};
+    // A sort or drill during the search debounce must include what the user just typed.
+    if (state.draftSearch !== undefined) {
+        changes = {search: state.draftSearch, ...changes};
+        page = 1;
+    }
+    // Keep a pending chart selection if typing interrupts its request.
+    const requested = {...state.applied, ...state.pending, ...changes};
+    state.pending = requested;
     state.controller?.abort();
     const controller = state.controller = new AbortController();
     const version = ++state.version;
@@ -226,15 +240,21 @@ async function load(panel, page = 1, changes = {}) {
         if (!response.ok || !data.table || !Array.isArray(data.rows)) throw Error();
         if (data.table.id !== panel.dataset.panel || !data.pagination ||
             (data.drill?.query ?? '') !== (selection?.query ?? '')) throw Error();
+        const previous = state.applied.drill;
         render(panel, data, requested);
+        delete state.draftSearch;
+        if (previous && !selection && !panel.hidden) previous.source.focus();
         feedback(panel, '');
     } catch (error) {
         if (error.name === 'AbortError' || version !== state.version) return;
-        state.retry = () => load(panel, page, changes);
+        state.retry = () => load(panel, page, requested);
         panel.querySelector('[data-report-retry]').hidden = false;
         feedback(panel, L.failed, true);
     } finally {
-        if (version === state.version) panel.removeAttribute('aria-busy');
+        if (version === state.version) {
+            state.pending = null;
+            panel.removeAttribute('aria-busy');
+        }
     }
 }
 for (const panel of panels) {
@@ -243,10 +263,17 @@ for (const panel of panels) {
     const size = panel.querySelector('[data-report-size]');
     panel.querySelector('[data-report-retry]').addEventListener('click', () => state.retry?.());
     search.addEventListener('input', () => {
+        state.draftSearch = search.value;
         state.controller?.abort();
         state.version++;
+        panel.querySelector('[data-report-retry]').hidden = true;
         clearTimeout(state.timer);
         state.timer = setTimeout(() => load(panel, 1, {search: search.value}), 300);
+    });
+    search.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented) return;
+        event.preventDefault();
+        load(panel, 1, {search: search.value});
     });
     size.addEventListener('change', () => load(panel, 1, {size: size.value}));
     panel.querySelector('[data-report-prev]').addEventListener('click', () => load(panel, Math.max(1, state.page - 1)));
@@ -265,16 +292,29 @@ document.querySelectorAll('[data-report-table]').forEach(button => button.addEve
 document.querySelectorAll('[data-report-drill]').forEach(button => button.addEventListener('click', () => {
     const panel = panels.find(p => p.dataset.panel === button.dataset.reportDrill);
     if (!panel) return;
-    const drill = {table:panel.dataset.panel, query:button.dataset.query, label:button.querySelector('span').textContent};
+    const state = states.get(panel.dataset.panel);
+    const drill = {
+        table: panel.dataset.panel, query: button.dataset.query, label: button.querySelector('span').textContent,
+        source: button, returnPage: state.applied.drill?.returnPage ?? state.page,
+    };
     active(drill.table);
     load(panel, 1, {drill});
+    panel.querySelector('h3').focus({preventScroll:true});
     panel.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 }));
 document.querySelector('[data-report-clear]')?.addEventListener('click', () => {
     const panel = panels.find(p => !p.hidden);
-    if (panel) return load(panel, 1, {drill: null});
+    if (!panel) return;
+    const {drill} = states.get(panel.dataset.panel).applied;
+    if (drill) return load(panel, drill.returnPage, {drill: null});
 });
-document.querySelector('.reports-workspace').addEventListener('click',event=>{const row=event.target.closest('tr[data-href]');if(!row||!row.dataset.href||event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea')||String(getSelection()).trim())return;const href=window.workflowContextUrl?window.workflowContextUrl(row.dataset.href):row.dataset.href;if(event.ctrlKey||event.metaKey||event.shiftKey)window.open(href,'_blank','noopener');else location.assign(href);});
+// Keep the report, applied filters, scroll and focus in the original tab.
+workspace.addEventListener('click', event => {
+    const row = event.target.closest('tr[data-href]');
+    if (!row?.dataset.href || event.defaultPrevented || event.button !== 0 ||
+        event.target.closest('a,button,input,select,textarea') || String(getSelection()).trim()) return;
+    row.querySelector('a[href]')?.click();
+});
 document.querySelector('[data-report-print]').addEventListener('click', () => { if (!retired) print(); });
 document.querySelectorAll('[data-report-export]').forEach(button => button.addEventListener('click', () => {
     if (retired) return;
