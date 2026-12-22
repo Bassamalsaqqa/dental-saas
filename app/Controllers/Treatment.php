@@ -594,6 +594,12 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
+        $path = 'treatment/' . (int) $id;
+        $comparison = ClinicalFormRetry::take(session(), $path, $this->request->getGet('retry'));
+        if ($comparison && $comparison['record_patient_id'] !== (int) $treatment['patient_id']) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
+        }
+
         $usageModel = new InventoryUsageModel();
         $usageRecords = $usageModel->where('clinic_id', $clinicId)
             ->where('treatment_id', $id)
@@ -610,6 +616,9 @@ class Treatment extends BaseController
         $procedure = $this->treatmentProcedureService->getForTreatment((int) $clinicId, (int) $id);
         $data = [
             'title' => lang('Treatment.treatment_details'),
+            'conflictDraft' => $comparison['comparison'] ?? [],
+            'languageRetryPath' => $path,
+            'languageRetry' => $comparison['languageRetry'] ?? null,
             'command_revision' => ClinicalActionRevision::forRecord('treatment', $treatment, $procedure, $usageRecords),
             'careMode' => $this->careMode($treatment, $procedure),
             'removable' => has_permission('treatments', 'delete')
@@ -809,6 +818,11 @@ class Treatment extends BaseController
         $patient = $patientId ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId) : null;
         if ($state['careMode'] === 'review' || ($state['careMode'] === 'supplement' && !$patient)) {
             $target = has_permission('treatments', 'view') ? "treatment/$id" : 'dashboard';
+            if ($target !== 'dashboard' && $patient && !empty($conflict)) {
+                $target .= '?retry=' . ClinicalFormRetry::issue(session(), $target, [
+                    'record_patient_id' => $patientId, 'comparison' => $conflict,
+                ]);
+            }
             return redirect()->to(base_url($target))->with('error', lang('ClinicalReview.locked'));
         }
         $data = [

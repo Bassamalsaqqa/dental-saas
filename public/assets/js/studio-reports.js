@@ -8,6 +8,11 @@ const dates = [...form.querySelectorAll('[type=date]')];
 const options = form.querySelector('.report-options');
 const periodError = document.getElementById('report-period-error');
 let retired = false;
+let suspended = false;
+let generation = 0;
+let fallback;
+let printing = false;
+let printHint;
 function validatePeriod(focus = false) {
     const invalid = dates.filter(input => dateMode.value === 'custom' && (!input.value || !input.validity.valid));
     periodError.hidden = invalid.length === 0;
@@ -60,7 +65,7 @@ for (const input of dates) {
     });
 }
 form.addEventListener('submit', event => {
-    if (retired || !validatePeriod(true)) event.preventDefault();
+    if (retired || suspended || !validatePeriod(true)) event.preventDefault();
 });
 
 // An invalid period renders the correction form without any applied report data.
@@ -78,6 +83,8 @@ const states = new Map(panels.map(panel => [panel.dataset.panel, {
 // Reopen at the report root so a former clinic's patient filter is never replayed.
 function retire(message, rejectedRequest = null) {
     retired = true;
+    ++generation;
+    fallback?.remove();
     for (const state of states.values()) {
         state.version++;
         if (state.timer !== null) clearTimeout(state.timer);
@@ -93,10 +100,70 @@ function retire(message, rejectedRequest = null) {
     const notice = access.querySelector('p');
     if (message) notice.textContent = message;
     access.hidden = false;
+    document.body.style.visibility = '';
     notice.focus();
 }
 const detailHeaders = {...window.StudioHeaders, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json'};
 if (!detailHeaders['X-Studio-Context']) return retire(access.dataset.context);
+// A record opens separately. Cover even the grid reader and printable panels
+// until the original operator, clinic and report permissions are confirmed.
+function conceal() {
+    if (retired) return;
+    ++generation;
+    suspended = true;
+    fallback?.remove();
+    printHint?.remove();
+    printHint = null;
+    document.body.style.visibility = 'hidden';
+}
+async function verify(printReport = false) {
+    if (retired || document.hidden || printHint) return;
+    const current = ++generation;
+    fallback?.remove();
+    try {
+        const response = await fetch(c.verifyUrl, {
+            headers: detailHeaders, credentials: 'same-origin', cache: 'no-store',
+            redirect: 'manual', signal: AbortSignal.timeout(10000),
+        });
+        if (current !== generation) return;
+        if (response.type === 'opaqueredirect' || response.redirected || [401,403,404,422].includes(response.status)) {
+            return retire(response.status === 401 ? access.dataset.session : access.dataset.context);
+        }
+        if (!response.ok) throw Error();
+        const result = await response.json();
+        if (current !== generation || document.hidden) return;
+        if (result?.context !== detailHeaders['X-Studio-Context'] ||
+            (c.finance && !result.finance) || (c.patients && !result.patients)) {
+            return retire(access.dataset.context);
+        }
+    } catch {
+        if (current !== generation) return;
+        conceal();
+        fallback = document.createElement('dialog');
+        fallback.className = 'help-dialog';
+        fallback.style.visibility = 'visible';
+        const retry = document.createElement('button');
+        retry.className = 'button primary';
+        retry.textContent = L.retry;
+        retry.addEventListener('click', () => verify(printReport));
+        fallback.addEventListener('cancel', event => event.preventDefault());
+        fallback.append(L.verifyFailed, retry);
+        document.body.append(fallback);
+        fallback.showModal();
+        return;
+    }
+    suspended = false;
+    document.body.style.visibility = '';
+    if (printReport) {
+        printing = true;
+        try { print(); } finally { printing = false; }
+    }
+}
+window.addEventListener('pagehide', conceal);
+window.addEventListener('pageshow', event => { if (event.persisted) verify(); });
+document.addEventListener('visibilitychange', () => document.hidden ? conceal() : verify());
+if (document.hidden) conceal();
+
 function updateNotice(panel) {
     if (panel.hidden) return;
     const drill = states.get(panel.dataset.panel).applied.drill;
@@ -315,9 +382,33 @@ workspace.addEventListener('click', event => {
         event.target.closest('a,button,input,select,textarea') || String(getSelection()).trim()) return;
     row.querySelector('a[href]')?.click();
 });
-document.querySelector('[data-report-print]').addEventListener('click', () => { if (!retired) print(); });
+function requestPrint() {
+    if (!suspended) return verify(true);
+}
+document.querySelector('[data-report-print]').addEventListener('click', requestPrint);
+document.addEventListener('keydown', event => {
+    if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        requestPrint();
+    }
+});
+// Browser menu printing cannot wait for an asynchronous permission check.
+window.addEventListener('beforeprint', () => {
+    if (printing || retired || printHint) return;
+    conceal();
+    printHint = document.createElement('p');
+    printHint.style.visibility = 'visible';
+    printHint.textContent = L.printCheck;
+    document.body.append(printHint);
+});
+window.addEventListener('afterprint', () => {
+    if (!printHint) return;
+    printHint.remove();
+    printHint = null;
+    verify();
+});
 document.querySelectorAll('[data-report-export]').forEach(button => button.addEventListener('click', () => {
-    if (retired) return;
+    if (retired || suspended) return;
     // The picker can temporarily clear patient_id while the user drafts another search.
     const values = {
         ...c.filters,

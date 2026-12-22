@@ -376,12 +376,18 @@ foreach ($specific as $name => [$label, $options]):
 </section>
 <script type="application/json" id="reports-ui-config"><?= json_encode([
     'valueLabels' => $reportValues,
+    'verifyUrl' => base_url('reports?verify_context=1'),
+    'finance' => $canSeeFinance,
+    'patients' => !empty($can_search_patients),
     'detailUrl' => base_url('reports/detail-data'),
     'exportUrl' => base_url('reports/export'),
     'filters' => $appliedFilters,
     'currency' => ['symbol' => settings()->getCurrencySymbol(), 'position' => settings()->get('currency_position', 'after')],
     'labels' => [
         'open' => lang('ReportNavigation.open'),
+        'retry' => lang('Studio.retry'),
+        'verifyFailed' => lang('Reports.verifyFailed'),
+        'printCheck' => lang('Reports.printCheck'),
         'failed' => $tm('failedLoadRowsRetry'),
         'empty' => $tm('noRowsMatchFilters'),
         'showing' => $tm('showing'),

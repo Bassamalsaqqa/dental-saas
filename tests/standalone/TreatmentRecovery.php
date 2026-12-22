@@ -77,6 +77,11 @@ namespace App\Models {
         }
         public function find($id) { return $GLOBALS['exams'][$id] ?? null; }
     }
+    class InventoryUsageModel {
+        public function where(...$args) { return $this; }
+        public function orderBy(...$args) { return $this; }
+        public function findAll() { return []; }
+    }
     class PatientModel extends ExaminationModel {
         public function find($id) {
             return $GLOBALS['patients'][$id] ?? null;
@@ -139,6 +144,8 @@ namespace {
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Controllers/Treatment.php';
+    require APPPATH.'Services/ClinicalActionRevision.php';
+    require_once APPPATH.'Libraries/TreatmentTimeline.php';
     foreach (['DoctorScheduleSettings', 'DoctorScheduling'] as $group) {
         $translations[$group] = require APPPATH."Language/$locale/$group.php";
     }
@@ -210,8 +217,13 @@ namespace {
             return $this;
         }
         public function orderBy(...$args) { return $this; }
+        public string $status = 'active';
+        public int $owner = 101;
+        public function getTreatmentWithPatientInfoByClinic($clinic, $id) {
+            return ['patient_id'=>$this->owner,'patient_number'=>'PAT101','first_name'=>'Demo','last_name'=>'One'] + $this->find($id);
+        }
         public function find($id) {
-            return ['id'=>301,'clinic_id'=>1,'status'=>'active','examination_id'=>null,'patient_id'=>101,'treating_user_id'=>$this->doctor,'treating_name_snapshot'=>'Historical',
+            return ['id'=>301,'clinic_id'=>1,'status'=>$this->status,'examination_id'=>null,'patient_id'=>101,'treating_user_id'=>$this->doctor,'treating_name_snapshot'=>'Historical',
                 'treatment_type'=>'','treatment_description'=>'Saved','treatment_notes'=>'Saved notes'];
         }
         public function findAll($limit) { if ($limit !== 2) throw new Error('Stock limit'); return [['id'=>4,'item_name'=>'Demo','quantity'=>9,'unit'=>'box','unit_price'=>'3.50']]; }
@@ -654,5 +666,30 @@ namespace {
         }
         unset($redirectDraft, $syntheticSession);
     }
+    $permissionMode = 'history-view';
+    $controller = new RecoveryController([]);
+    $controller->status = 'cancelled';
+    $compare = static function ($patient) use ($controller, $session) {
+        $controller->query = ['retry'=>App\Libraries\ClinicalFormRetry::issue($session, 'treatment/301/edit', [
+            'record_patient_id'=>101, 'patient_id'=>$patient, 'return_to'=>null,
+            'draft'=>['description'=>'Unsaved <draft>', 'treatment_notes'=>'My note', 'tooth_number'=>'16',
+                'charge_notes'=>'Private charge', 'treating_user_id'=>'999', 'usage_notes'=>'Private stock'],
+        ])];
+        return $controller->edit(301)->url;
+    };
+    if ($compare(102) !== base_url('treatment/301')) throw new Exception('Foreign draft transferred');
+    $permissionMode = 'none';
+    if ($compare(101) !== base_url('dashboard')) throw new Exception('Comparison without permission');
+    $permissionMode = 'history-view';
+    parse_str(parse_url($compare(101), PHP_URL_QUERY), $controller->query);
+    $html = $controller->show(301);
+    foreach (['Unsaved &lt;draft&gt;', 'My note', 'PAT101', 'Saved notes'] as $expected) {
+        if (!str_contains($html, $expected)) throw new Exception("Missing comparison $expected");
+    }
+    if (preg_match('/Private charge|Private stock|name="description"|<draft>/', $html)) throw new Exception('Replayed draft');
+    $denied(fn() => $controller->show(301));
+    $controller->query = ['retry'=>$controller->languageRetry];
+    $controller->owner = 102;
+    $denied(fn() => $controller->show(301));
     if (($argv[3] ?? '') !== 'render') echo "$locale linked treatment recovery passed\n";
 }

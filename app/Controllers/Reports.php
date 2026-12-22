@@ -571,6 +571,13 @@ class Reports extends BaseController
             $requestedReportType = $this->request->getGet('report_type') ?? $this->request->getGet('type');
             $grants = $this->planGuard->reportGrants($clinicId);
             $canAccessFinance = $grants['finance'] && $this->hasPermission('finance', 'reports');
+            if ($this->request->getGet('verify_context') === '1' && $this->request->isAJAX()) {
+                return $this->response->setHeader('Cache-Control', 'no-store')->setJSON([
+                    'context' => \App\Libraries\StudioContext::marker(),
+                    'finance' => $canAccessFinance,
+                    'patients' => $this->hasPermission('patients', 'view'),
+                ]);
+            }
             $legacyFinance = is_string($requestedReportType) && strtolower(trim($requestedReportType)) === 'finance';
             if ($legacyFinance && !$canAccessFinance) {
                 throw PageNotFoundException::forPageNotFound();

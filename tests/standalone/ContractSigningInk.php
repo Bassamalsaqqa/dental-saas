@@ -43,6 +43,10 @@ namespace {
         public function __construct(BaseConnection $db)
         {
             (new ReflectionProperty(parent::class, 'db'))->setValue($this, $db);
+            (new ReflectionProperty(parent::class, 'journal'))->setValue($this, new class extends App\Services\ContractDocumentJournal {
+                public function publish(int $clinicId, int $contractId, string $html, array $metadata): array { return []; }
+                public function verify(array $artifact): bool { return true; }
+            });
             (new ReflectionProperty(parent::class, 'audit'))->setValue($this, new App\Models\ActivityLogModel());
         }
 
@@ -71,7 +75,7 @@ namespace {
     $contract = ['clinic_id'=>7, 'id'=>11, 'patient_id'=>13, 'created_by'=>17, 'examination_id'=>null, 'status'=>'draft'];
     $snapshot = ['id'=>19];
     $db->rows = [
-        'clinics'=>[['id'=>7]], 'patients'=>[['id'=>13]], 'users'=>[], 'treatment_contracts'=>[$contract],
+        'clinics'=>[['id'=>7]], 'patients'=>[['id'=>13, 'status'=>'active', 'deleted_at'=>null]], 'users'=>[], 'treatment_contracts'=>[$contract],
         'treatment_contract_items'=>[], 'treatment_contract_odontogram_snapshots'=>[$snapshot],
         'treatment_contract_signatures'=>[], 'file_attachments'=>[], 'activity_logs'=>[],
     ];
@@ -117,6 +121,20 @@ namespace {
         $check('drawn canvas', $inputs[2], 'RENDER', 'staff', 17, $revision);
         exit($failed || $passed !== 3 ? 1 : 0);
     }
+    if ($decoder) {
+        try {
+            $service->sign(7, 11, 13, 'Signer', uri($ink), 'kiosk', null, '', '',
+                static function () use ($db): string {
+                    $db->rows['patients'][0]['status'] = 'inactive';
+                    return str_repeat('Synthetic', 10);
+                }, null, $revision);
+            throw new LogicException('Consent accepted after patient deactivation');
+        } catch (RuntimeException $e) {
+            if (!str_starts_with($e->getMessage(), 'SIGN_ERR_NOT_FOUND:') || $db->transDepth !== 0) throw $e;
+            ++$passed;
+        }
+        $db->rows['patients'][0]['status'] = 'active';
+    }
     foreach (['staff'=>17, 'kiosk'=>null] as $actor=>$staff) {
         $test = static fn($case, $input, $expected) => $check($case, $input, $expected, $actor, $staff, $revision);
         foreach ([
@@ -144,6 +162,13 @@ namespace {
         $check('wrong patient', uri($ink), 'SIGN_ERR_NOT_FOUND', $actor, $staff, $revision, 71);
 
         $draft = $db->rows;
+        if ($actor === 'kiosk') {
+            foreach ([['status'=>'inactive'], ['deleted_at'=>'2026-01-01'], ['status'=>null]] as $change) {
+                $db->rows['patients'][0] = $change + $draft['patients'][0];
+                $test('unavailable patient', uri($ink), 'SIGN_ERR_NOT_FOUND');
+            }
+            $db->rows['patients'][0] = ['id'=>13, 'status'=>'inactive', 'deleted_at'=>'2026-01-01'];
+        }
         $meta = ['operation'=>str_repeat('a', 32), 'source_fingerprint'=>str_repeat('b', 64),
             'actor_type'=>$actor, 'staff_user_id'=>$staff, 'signature_id'=>23, 'signer_name'=>'Signer',
             'consent_fingerprint'=>$revision, 'artifact_sha256'=>hash('sha256', 'Synthetic document')];

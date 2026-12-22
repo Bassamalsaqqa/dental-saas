@@ -123,6 +123,12 @@ $timeline = [
         <?php endforeach ?>
     </dl>
 
+    <?php if (!empty($conflictDraft)): ?>
+        <?= view('examination/partials/clinical_conflict', [
+            'kind' => 'treatment', 'submitted' => $conflictDraft,
+            'owner' => ['patient_id' => $treatment['patient_number'] ?? ''] + $treatment,
+        ]) ?>
+    <?php endif ?>
     <div class="clinical-record-layout">
         <div class="clinical-record-narrative">
             <section class="record-panel">
