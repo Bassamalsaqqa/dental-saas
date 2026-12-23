@@ -52,13 +52,28 @@ for(const body of table.tBodies) for(const row of body.rows) {
             while(td.firstChild) cell.append(td.firstChild);
             td.append(cell);
         }
-        if(!cell.querySelector('button,input,select,textarea,details')) cells.push(cell);
+        if(!cell.querySelector('button:not(.grid-cell-reader),input,select,textarea,details')) cells.push(cell);
     }
 }
+if (table.getBoundingClientRect().width < 2) return;
 // Measure the completed table together. Each intervening DOM write can force another layout.
-const clipped=cells.filter(cell=>[...cell.children].some(e=>e.scrollWidth>e.clientWidth+2)
-    || cell.scrollHeight>cell.clientHeight+2);
-for(const cell of clipped) {
+const measured=cells.map(cell=>{
+    const style=getComputedStyle(cell);
+    const clipsX=style.overflowX!=='visible';
+    const clipsY=style.overflowY!=='visible';
+    const clipped=[...cell.children].some(e=>
+        !e.classList.contains('grid-cell-reader')
+        && e.scrollWidth>e.clientWidth+2
+        && (clipsX||getComputedStyle(e).overflowX!=='visible'))
+        ||(clipsY&&cell.scrollHeight>cell.clientHeight+2);
+    return [cell,clipped,cell.querySelector(':scope>.grid-cell-reader')];
+});
+for(const [cell,clipped,existing] of measured) {
+    if(!clipped){
+        if(existing&&existing!==document.activeElement&&!(reader?.open&&readerTrigger===existing))existing.remove();
+        continue;
+    }
+    if(existing) continue;
     const button=document.createElement('button'),label=headings[cell.parentElement.cellIndex];
     button.type='button';
     button.className='grid-cell-reader';
