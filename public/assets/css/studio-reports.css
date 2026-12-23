@@ -188,6 +188,10 @@
             grid-column: 1 / -1;
             padding: 18px 12px;
         }
+        /* The open action moves below the row. Let status fill its former column. */
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:nth-last-child(2) {
+            grid-column: 7 / -1;
+        }
         .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:last-child {
             grid-column: 1 / -1;
             padding: 0 12px 14px;

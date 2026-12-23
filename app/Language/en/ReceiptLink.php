@@ -30,6 +30,7 @@ return [
     'moved' => 'Moved between invoices',
     'released' => 'Removed from invoice',
     'refunded' => 'Refunded to patient',
+    'availableAfter' => 'Usable from this receipt after confirmation',
     'available' => 'Usable now from this receipt',
     'recordedRemainder' => 'Recorded remainder',
     'refundable' => 'Refundable (unassigned)',

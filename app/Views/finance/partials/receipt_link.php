@@ -330,7 +330,7 @@ $jsConfig = [
                 </div>
             <?php endif ?>
             <?php if ($operation !== 'void' && isset($preview['available'])): ?>
-                <p class="rl-meta"><?= $t('available') ?>: <strong><bdi dir="ltr"><?= esc($preview['available'] . ' ' . $preview['unit']) ?></bdi></strong></p>
+                <p class="rl-meta"><?= $t('availableAfter') ?>: <strong><bdi dir="ltr"><?= esc($preview['available'] . ' ' . $preview['unit']) ?></bdi></strong></p>
             <?php endif ?>
             <?php if ($canConfirm): ?>
                 <p class="rl-meta"><?= $t('staleBalanceHint') ?></p>

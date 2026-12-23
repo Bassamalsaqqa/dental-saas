@@ -1,5 +1,5 @@
 <?php
-// php -n tests/standalone/ReceiptLinkView.php. Pure in-memory rendering fixture (no DB, network or framework).
+// php tests/standalone/ReceiptLinkView.php. Pure in-memory rendering fixture (no DB, network or framework).
 if (PHP_SAPI !== 'cli') exit(2);
 
 $root = dirname(__DIR__, 2);
@@ -291,6 +291,8 @@ foreach (['en', 'ar'] as $locale) {
     assertOk(str_contains($refundReviewHtml, lang('ReceiptLink.confirm_refund')), "Actual refund confirm button ($locale)");
     assertOk(str_contains($refundReviewHtml, lang('ReceiptLink.cashChanges')), "Refund shows cash leaving clinic ($locale)");
     assertOk(str_contains($refundReviewHtml, '-50.00 ILS'), "Refund shows signed outgoing amount ($locale)");
+    assertOk(!str_contains($refundReviewHtml, lang('ReceiptLink.available')), "Preview must not call the projected balance usable now ($locale)");
+    assertOk(str_contains($refundReviewHtml, lang('ReceiptLink.availableAfter')), "Preview identifies funds available after confirmation ($locale)");
     assertOk(str_contains($refundReviewHtml, '150.00 ILS'), "Refund preview shows restored balance ($locale)");
     assertOk(str_contains($refundReviewHtml, 'name="confirm" value="1"'), "Single confirm form rendered ($locale)");
     $checks++;

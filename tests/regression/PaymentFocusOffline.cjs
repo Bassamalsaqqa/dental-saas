@@ -263,6 +263,9 @@ async function checkTransferReversalReflow(browser, locale) {
             };
             const panelRect = boundsOf(panel);
             const cellRect = boundsOf(cell);
+            const row = details.closest('tr');
+            const statusCell = row.cells[row.cells.length - 2];
+            const rowEnd = getComputedStyle(row).direction === 'rtl' ? 'left' : 'right';
             const controls = [label, input, btn].map(el => ({
                 tag: el.tagName,
                 rect: boundsOf(el),
@@ -272,6 +275,7 @@ async function checkTransferReversalReflow(browser, locale) {
             }));
             return {
                 open: details.open,
+                statusEndGap: Math.abs(boundsOf(row)[rowEnd] - boundsOf(statusCell)[rowEnd]),
                 docOverflow: document.documentElement.scrollWidth - innerWidth,
                 scrollOverflow: scroll ? scroll.scrollWidth - scroll.clientWidth : 0,
                 panelRect,
@@ -284,6 +288,7 @@ async function checkTransferReversalReflow(browser, locale) {
             };
         }, enlarged);
         const tag = `${locale} ${width}x${height}${enlarged ? '@200%' : ''}`;
+        if (width === 1366) assert.ok(state.statusEndGap <= 1, `Expanded transfer leaves a gap after status (${tag})`);
         assert.equal(state.open, true, `Transfer reversal did not open via keyboard (${tag})`);
         assert.equal(state.labelForMatch, true, `Transfer reversal label not associated with input (${tag})`);
         assert.equal(state.hasPlaceholder, false, `Transfer reversal input must omit truncating placeholder (${tag})`);
