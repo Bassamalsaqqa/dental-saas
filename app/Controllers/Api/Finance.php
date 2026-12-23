@@ -361,6 +361,12 @@ class Finance extends ResourceController
     private function createReceiptRefund(int $clinicId, array $payload)
     {
         $locale = $this->request->negotiate('language', ['en', 'ar']);
+        $expectedRevision = $payload['expected_revision'] ?? null;
+        $hasValidRevision = is_string($expectedRevision) && preg_match('/^[a-f0-9]{64}$/D', $expectedRevision) === 1;
+        $requiredFields = ['source_receipt_id', 'amount', 'reason', 'request_key', 'payment_method'];
+        if (!$hasValidRevision) {
+            $requiredFields[] = 'patient_id';
+        }
         $sourceRaw = $payload['source_receipt_id'] ?? null;
         if ($sourceRaw === null || $sourceRaw === '') {
             $message = lang('ReceiptLink.linkRefund', [], $locale);
@@ -371,7 +377,7 @@ class Finance extends ResourceController
                     'message' => $message,
                     'details' => [
                         'transaction_type' => $message,
-                        'required_fields' => ['source_receipt_id', 'amount', 'reason', 'request_key', 'payment_method'],
+                        'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
                     ],
                 ],
@@ -389,7 +395,8 @@ class Finance extends ResourceController
         }
 
         $permissions = new \App\Services\PermissionService($this->model->db);
-        if (!$permissions->hasPermission($actorId, 'finance', 'view')
+        if (!$permissions->hasPermission($actorId, 'finance', 'create')
+            || !$permissions->hasPermission($actorId, 'finance', 'view')
             || !$permissions->hasPermission($actorId, 'finance', 'edit')) {
             return $this->response->setStatusCode(403)->setJSON([
                 'status' => 403,
@@ -403,11 +410,10 @@ class Finance extends ResourceController
         $reason = $payload['reason'] ?? ($payload['notes'] ?? null);
         $rawAmount = array_key_exists('amount', $payload) ? $payload['amount'] : ($payload['amount_original'] ?? null);
         $method = $payload['payment_method'] ?? null;
-        $expectedRevision = $payload['expected_revision'] ?? null;
         if ($sourceId === null || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)
             || !is_string($reason) || trim($reason) === '' || !is_string($method) || $method === ''
             || $rawAmount === null || $rawAmount === ''
-            || ($expectedRevision !== null && (!is_string($expectedRevision) || !preg_match('/^[a-f0-9]{64}$/D', $expectedRevision)))) {
+            || ($expectedRevision !== null && !$hasValidRevision)) {
             $message = lang('ReceiptLink.linkRefund', [], $locale);
             return $this->response->setStatusCode(400)->setJSON([
                 'status' => 400,
@@ -415,7 +421,7 @@ class Finance extends ResourceController
                     'code' => 'refund_proof_incomplete',
                     'message' => $message,
                     'details' => [
-                        'required_fields' => ['source_receipt_id', 'amount', 'reason', 'request_key', 'payment_method'],
+                        'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
                     ],
                 ],
@@ -466,7 +472,8 @@ class Finance extends ResourceController
                 'error' => [
                     'code' => strtolower($e->reason),
                     'message' => $message,
-                    'details' => ['reason' => $e->reason, 'next_step' => 'open_original_receipt_or_invoice'],
+                    'details' => ['reason' => $e->reason, 'next_step' => 'open_original_receipt_or_invoice']
+                        + ($e->reason === 'REFUND_PROOF_INCOMPLETE' ? ['required_fields' => $requiredFields] : []),
                 ],
                 'messages' => ['receipt' => $message],
             ]);

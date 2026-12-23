@@ -47,9 +47,10 @@ $allowedOps = array_values(array_intersect(
 ));
 $supportsOp = static fn(string $op): bool => in_array($op, $allowedOps, true);
 
-$receiptDate = (string) ($record['transaction_date'] ?? ($record['paid_date'] ?? ''));
+$receiptDate = (string) ($record['paid_date'] ?? ($record['transaction_date'] ?? ''));
 $clinicToday = (string) ($panel['clinic_today'] ?? ($clinic_today ?? ''));
-$crossDay = $receiptDate !== '' && $clinicToday !== '' && $receiptDate !== $clinicToday;
+$crossDay = $clinicToday !== '' && ($receiptDate !== '' && $receiptDate !== $clinicToday
+    || !empty($record['transaction_date']) && $record['transaction_date'] !== $clinicToday);
 
 $totalCents = isset($panel['total']) ? (int) $panel['total'] : 0;
 $linkedMap = is_array($funds['linked'] ?? null) ? array_filter($funds['linked'], static fn($v): bool => (int) $v > 0) : [];
@@ -75,6 +76,7 @@ $isVoid = !empty($funds['void']) || !empty($panel['void']);
 $netBacked = max(0, $totalCents - ($isVoid ? $totalCents : $refundedCents));
 $canApplyNow = $writesEnabled && $canEdit && $supportsOp('apply') && !$isVoid && $freeCents > 0
     && (!array_key_exists('usable_now_cents', $panel) || ($usableNowCents !== null && (int) $usableNowCents > 0));
+$canRefundNow = $writesEnabled && $canEdit && $supportsOp('refund') && !$isVoid && !$requiresClassification;
 $numbers = array_column($history, 'invoice_number', 'invoice_id');
 
 $liquidityOptions = $panel['liquidity_account_options'] ?? ($liquidity_account_options ?? []);
@@ -452,21 +454,21 @@ $jsConfig = [
                     <dd><strong><bdi dir="ltr"><?= esc(Money::decimal($freeCents) . ' ' . $unit) ?></bdi></strong></dd>
                 </div>
             <?php endif ?>
-            <?php if ($hasRefundable): ?>
+            <?php if ($canRefundNow && $hasRefundable): ?>
                 <div>
                     <dt><?= $t('refundable') ?></dt>
                     <dd><bdi dir="ltr"><?= esc(Money::decimal($refundableCents) . ' ' . $unit) ?></bdi></dd>
                 </div>
             <?php endif ?>
-            <?php if ($hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
+            <?php if ($canRefundNow && $hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
                 <div>
                     <dt><?= $t('refundableWithRelease') ?></dt>
                     <dd><bdi dir="ltr"><?= esc(Money::decimal($refundableWithReleaseCents) . ' ' . $unit) ?></bdi></dd>
                 </div>
             <?php endif ?>
         </dl>
-        <?php if ($classStatus === 'classified_advance'): ?>
-            <p class="rl-meta"><strong><?= $t('class_classified_advance') ?></strong></p>
+        <?php if ($classStatus === 'classified_advance' || (!$writesEnabled && in_array($classStatus, ['classified_income', 'unclassified_historical'], true))): ?>
+            <p class="rl-meta"><strong><?= $t('class_' . $classStatus) ?></strong></p>
         <?php endif ?>
         <?php if ($crossDay): ?>
             <p class="rl-meta"><?= $t('crossDayHelp') ?></p>

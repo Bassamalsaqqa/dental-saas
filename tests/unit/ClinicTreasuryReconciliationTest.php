@@ -70,6 +70,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         self::assertSame('USD', $check['currency']);
 
         $transfer = [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '60.25',
             'transfer_type' => 'cash_deposit_to_bank', 'transfer_date' => '2026-11-02',
         ];
@@ -128,6 +129,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $service = new FinanceTransferService($this->db);
         $clientKey = bin2hex(random_bytes(16));
         $payload = [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '40.25',
@@ -188,6 +190,112 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         ], (int) $created['id']);
     }
 
+    public function testCreateBindsRenderedCurrencyButReplaysOriginalAfterChange(): void
+    {
+        $service = new FinanceTransferService($this->db);
+        $this->login();
+        $initialPage = $this->get('/finance/transfers');
+        $initialPage->assertOK();
+        $initialBody = (string) $initialPage->getBody();
+        self::assertStringContainsString('name="expected_currency" value="ILS"', $initialBody);
+        self::assertStringContainsString('<bdi dir="ltr">ILS</bdi>', $initialBody);
+
+        $key = bin2hex(random_bytes(16));
+        $terms = [
+            'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '10.25',
+            'transfer_type' => 'internal_transfer', 'transfer_date' => '2026-11-02',
+        ];
+        $ils = ['expected_currency' => 'ILS'] + $terms;
+        $this->expectConflict('TRANSFER_CURRENCY_CHANGED', 409, fn () =>
+            $service->create($this->clinic, $this->actor, $terms, $key));
+        $original = $service->create($this->clinic, $this->actor, $ils, $key);
+
+        // Pre-binding historical completed request stored input_hash without expected_currency.
+        $legacyKey = bin2hex(random_bytes(16));
+        $legacyTerms = [
+            'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '8.50',
+            'transfer_date' => '2026-11-02', 'transfer_type' => 'internal_transfer', 'notes' => 'Legacy',
+        ];
+        $legacyDurable = FinanceTransferService::createKey($this->clinic, $this->actor, $legacyKey);
+        $legacyResult = [
+            'id' => 990001, 'operation' => FinanceTransferService::OP_CREATE,
+            'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '8.50', 'amount_cents' => 850,
+            'transfer_date' => '2026-11-02', 'transfer_type' => 'internal_transfer', 'booked_currency' => 'ILS',
+            'recorded_at' => '2026-11-02T10:00:00+00:00', 'request_key' => $legacyDurable, 'client_request_key' => $legacyKey,
+        ];
+        $legacyJson = json_encode($legacyResult, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $legacyHash = hash('sha256', json_encode([$this->actor, $legacyTerms], JSON_THROW_ON_ERROR));
+        self::assertTrue($this->db->table('finance_settlement_requests')->insert([
+            'clinic_id' => $this->clinic, 'actor_id' => $this->actor,
+            'operation' => FinanceTransferService::OP_CREATE,
+            'target_hash' => hash('sha256', json_encode([FinanceTransferService::OP_CREATE, $this->clinic], JSON_THROW_ON_ERROR)),
+            'request_key' => $legacyDurable, 'input_hash' => $legacyHash, 'expected_revision' => $legacyHash,
+            'result_json' => $legacyJson, 'terms_hash' => hash('sha256', $legacyJson),
+            'created_at' => '2026-11-02 10:00:00', 'completed_at' => '2026-11-02 10:00:00',
+        ]));
+
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
+            ->update(['setting_value' => 'USD']);
+
+        $nextKey = bin2hex(random_bytes(16));
+        $this->expectConflict('TRANSFER_CURRENCY_CHANGED', 409, fn () =>
+            $service->create($this->clinic, $this->actor, $ils, $nextKey));
+        $rejected = $this->submit('/finance/transfers/store', ['request_key' => $nextKey] + $ils);
+        $rejected->assertRedirect();
+        parse_str(parse_url($rejected->getRedirectUrl(), PHP_URL_QUERY), $query);
+        $retry = \App\Libraries\FormRetry::take(session(), 'finance/transfers', $query['retry'], true);
+        self::assertSame('FinanceTransfer.currencyChanged', $retry['errors']['amount']);
+        self::assertSame('ILS', $retry['draft']['expected_currency']);
+        self::assertSame($nextKey, $retry['draft']['request_key']);
+
+        $retryPage = $this->withSession($_SESSION)->get('/finance/transfers?retry=' . $retry['languageRetry']);
+        $retryPage->assertOK();
+        $retryBody = (string) $retryPage->getBody();
+        self::assertStringContainsString('name="expected_currency" value="USD"', $retryBody);
+        self::assertStringContainsString('<bdi dir="ltr">USD</bdi>', $retryBody);
+        self::assertStringContainsString('name="request_key" value="' . $nextKey . '"', $retryBody);
+        self::assertStringNotContainsString('value="10.25"', $retryBody);
+        self::assertStringContainsString(lang('FinanceTransfer.currencyChanged'), $retryBody);
+        self::assertStringNotContainsString('FinanceTransfer.', $retryBody);
+
+        $replay = $service->create($this->clinic, $this->actor, $ils, $key);
+        $original['replayed'] = true;
+        self::assertSame($original, $replay);
+        $usd = ['expected_currency' => 'USD'] + $terms;
+        foreach ([$usd, $terms] as $changed) {
+            $this->expectConflict('SETTLEMENT_IDENTITY_CONFLICT', 409, fn () =>
+                $service->create($this->clinic, $this->actor, $changed, $key));
+        }
+
+        // Historical pre-binding request replays without unit or with original ILS, never USD or changed terms.
+        self::assertSame($legacyResult + ['replayed' => true], $service->create($this->clinic, $this->actor, $legacyTerms, $legacyKey));
+        self::assertSame($legacyResult + ['replayed' => true], $service->create($this->clinic, $this->actor, ['expected_currency' => 'ILS'] + $legacyTerms, $legacyKey));
+        $this->expectConflict('SETTLEMENT_IDENTITY_CONFLICT', 409, fn () =>
+            $service->create($this->clinic, $this->actor, ['expected_currency' => 'USD'] + $legacyTerms, $legacyKey));
+        $this->expectConflict('SETTLEMENT_IDENTITY_CONFLICT', 409, fn () =>
+            $service->create($this->clinic, $this->actor, ['amount' => '8.75'] + $legacyTerms, $legacyKey));
+
+        self::assertSame(1, $this->db->table('finance_liquidity_transfers')->where('clinic_id', $this->clinic)->countAllResults());
+        self::assertSame('USD', $service->create($this->clinic, $this->actor, $usd, $nextKey)['booked_currency']);
+
+        // Unavailable clinic currency preserves completed replay while disabling new bookings with localized recovery.
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
+            ->update(['setting_value' => 'ZZZ']);
+        self::assertSame($original, $service->create($this->clinic, $this->actor, $ils, $key));
+        $blockedKey = bin2hex(random_bytes(16));
+        $unavailable = $this->submit('/finance/transfers/store', ['request_key' => $blockedKey] + $ils);
+        $unavailable->assertRedirect();
+        parse_str(parse_url($unavailable->getRedirectUrl(), PHP_URL_QUERY), $uQuery);
+        $uPage = $this->withSession($_SESSION)->get('/finance/transfers?retry=' . $uQuery['retry']);
+        $uPage->assertOK();
+        $uBody = (string) $uPage->getBody();
+        self::assertStringContainsString(lang('FinanceTransfer.createCurrencyUnavailable'), $uBody);
+        self::assertStringNotContainsString(lang('FinanceTransfer.currencyChanged'), $uBody);
+        self::assertStringNotContainsString('value="10.25"', $uBody);
+        self::assertStringContainsString('class="button primary" disabled>', $uBody);
+        self::assertSame(2, $this->db->table('finance_liquidity_transfers')->where('clinic_id', $this->clinic)->countAllResults());
+    }
+
     public function testTransferReversalRestoresBothLegsReplaysAndBlocksSecondActor(): void
     {
         $invoice = $this->document('invoice', 100, ['patient_id' => $this->patient]);
@@ -196,6 +304,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
 
         $service = new FinanceTransferService($this->db);
         $original = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '60.25',
@@ -316,6 +425,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         ]);
         $unrelatedLogId = (int) $this->db->insertID();
         $second = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '10.00',
@@ -348,6 +458,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $service = new FinanceTransferService($this->db);
         $today = ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();
         $original = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '25.00',
@@ -377,6 +488,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         // Inactive subscription fails cleanly under lock (never PageNotFoundException).
         $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)->update(['end_at' => '2020-01-01 00:00:00']);
         $this->expectConflict('TRANSFER_SUBSCRIPTION_INACTIVE', 403, fn () => $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '5.00',
             'transfer_date' => $today, 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16))));
@@ -412,6 +524,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         // Future-dated original blocked ahead of transfer date.
         $futureDate = (new \DateTimeImmutable($today))->modify('+2 days')->format('Y-m-d');
         $future = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '15.00',
             'transfer_date' => $futureDate, 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16)));
@@ -460,6 +573,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
 
         // Same-second transfer created at the exact timestamp of settings.currency update uses recorded booked unit provenance.
         $created = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '18.75',
@@ -490,6 +604,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
             ->update(['setting_value' => 'ILS', 'created_at' => '2026-01-01 00:00:00', 'updated_at' => '2026-01-01 00:00:00']);
         $tzTransfer = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '7.50',
             'transfer_date' => '', 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16)));
@@ -528,6 +643,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])
             ->update(['setting_value' => 'ZZZ']);
         $this->expectConflict('TRANSFER_CURRENCY_UNAVAILABLE', 409, fn () => $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '5.00',
             'transfer_date' => $clinicToday, 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16))));
@@ -553,6 +669,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         $service = new FinanceTransferService($this->db);
         $today = ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();
         $orig = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '20.00',
             'transfer_date' => $today, 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16)));
@@ -596,6 +713,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
 
         // Deleting a compensating transfer's audit row still blocks reversing it and preserves reversalMap via durable compensatingKey.
         $orig2 = $service->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash', 'to_account' => 'bank', 'amount' => '11.00',
             'transfer_date' => $today, 'transfer_type' => 'internal_transfer',
         ], bin2hex(random_bytes(16)));
@@ -662,6 +780,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
             $this->settle($invoice, $today, '100.00', 'cash', 'safe_cash');
 
             $created = (new FinanceTransferService($this->db))->create($this->clinic, $this->actor, [
+                'expected_currency' => 'ILS',
                 'from_account' => 'safe_cash',
                 'to_account' => 'bank',
                 'amount' => '30.00',
@@ -717,6 +836,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
     {
         $today = ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();
         $created = (new FinanceTransferService($this->db))->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '22.50',
@@ -758,6 +878,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         // 2. Effective date change across clinic timezone rollover with same key/transfer/reason must not overwrite preview revision.
         $pastDate = (new \DateTimeImmutable($today))->modify('-2 days')->format('Y-m-d');
         $pastTransfer = (new FinanceTransferService($this->db))->create($this->clinic, $this->actor, [
+            'expected_currency' => 'ILS',
             'from_account' => 'safe_cash',
             'to_account' => 'bank',
             'amount' => '14.00',

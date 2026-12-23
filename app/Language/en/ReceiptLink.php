@@ -3,6 +3,7 @@
 return [
     'correct' => 'Correct payment',
     'date' => 'Use today’s clinic date for this correction.',
+    'refundPatientRequired' => 'Reopen the original receipt, check the patient and include their patient ID before refunding.',
     'evidenceMismatch' => 'Check the patient, amount, currency and exchange rate against the original receipt.',
     'receiptNotFound' => 'The receipt or invoice could not be found in this clinic.',
     'linkRefund' => 'Open the original invoice and select the receipt to refund. For a separate payment, ask the clinic manager to review it.',

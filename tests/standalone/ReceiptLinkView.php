@@ -451,6 +451,43 @@ foreach (['en', 'ar'] as $locale) {
     $checks++;
 }
 
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+    foreach (['classified_income', 'classified_advance', 'unclassified_historical', 'linked_funds'] as $status) {
+        $linked = $status === 'linked_funds';
+        $paused = renderReceiptLink([
+            'funds' => ['free' => 15000, 'linked' => $linked ? [101 => 5000] : [],
+                'refundable' => 15000, 'refundable_with_release' => 20000],
+            'classification' => ['status' => $status],
+            'total' => $linked ? 20000 : 15000, 'unit' => 'ILS',
+            'writes_enabled' => false, 'can_edit' => true, 'operations' => ['refund', 'apply'],
+            'history' => $linked ? $history : [],
+        ], $baseRecord);
+        foreach (['refundable', 'refundableWithRelease', 'available'] as $label) {
+            assertOk(!str_contains($paused, lang('ReceiptLink.' . $label)), "Paused $status hides $label ($locale)");
+        }
+        assertOk(str_contains($paused, lang('ReceiptLink.writesDisabled')), "Paused $status shows disabled notice ($locale)");
+        assertOk(str_contains($paused, lang('ReceiptLink.recordedRemainder')), "Paused remainder ($locale)");
+        assertOk(str_contains($paused, $linked ? 'INV-101' : lang('ReceiptLink.class_' . $status)), "Paused $status ($locale)");
+        assertOk(!str_contains($paused, '<form'), "Paused $status has no form ($locale)");
+    }
+    foreach ([
+        ['paid_date' => '2026-12-21', 'transaction_date' => '2026-12-22'],
+        ['paid_date' => '2026-12-22', 'transaction_date' => '2026-12-21'],
+    ] as $mixedDates) {
+        $mixedHtml = renderReceiptLink([
+            'funds' => ['free' => 15000, 'linked' => [], 'void' => false],
+            'classification' => ['status' => 'unclassified_historical'],
+            'total' => 15000, 'unit' => 'ILS',
+            'writes_enabled' => false, 'can_edit' => true, 'operations' => [],
+            'history' => [], 'clinic_today' => '2026-12-22',
+        ], $mixedDates + $baseRecord);
+        assertOk(str_contains($mixedHtml, lang('ReceiptLink.crossDayHelp')), "Mixed day shows cross-day help ($locale)");
+        assertOk(str_contains($mixedHtml, lang('ReceiptLink.class_unclassified_historical')), "Mixed day keeps unclassified notice ($locale)");
+    }
+    $checks++;
+}
+
 // 13. Fully allocated receipt handles refundable (0) vs refundable_with_release (20000) & fixed clinic-today refund date
 $GLOBALS['rl_locale'] = 'en';
 $allocRefundHtml = renderReceiptLink([

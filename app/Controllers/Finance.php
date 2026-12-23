@@ -2386,7 +2386,7 @@ class Finance extends BaseController
         return $this->rejectCreation([
             'path' => 'finance/transfers',
             'draft' => FormRetry::fields($this->request, [
-                'from_account', 'to_account', 'amount', 'transfer_date', 'transfer_type', 'notes', 'request_key',
+                'from_account', 'to_account', 'amount', 'transfer_date', 'transfer_type', 'notes', 'request_key', 'expected_currency',
             ]),
             'errors' => $errors,
         ]);
@@ -3395,6 +3395,7 @@ class Finance extends BaseController
         }
 
         $payload = [
+            'expected_currency' => $this->request->getPost('expected_currency'),
             'from_account' => $from,
             'to_account' => $to,
             'amount' => (string) $this->request->getPost('amount'),
@@ -3411,7 +3412,8 @@ class Finance extends BaseController
                 'SETTLEMENT_IDENTITY_CONFLICT', 'SETTLEMENT_CONTEXT_REQUIRED' => 'FinanceTransfer.conflict',
                 'TRANSFER_ACCOUNTS_INVALID' => 'Finance.transferAccountsDiffer',
                 'TRANSFER_INVALID_AMOUNT' => 'Finance.twoDecimalAmount',
-                'TRANSFER_CURRENCY_UNAVAILABLE' => 'FinanceTransfer.currencyUnavailable',
+                'TRANSFER_CURRENCY_CHANGED' => 'FinanceTransfer.currencyChanged',
+                'TRANSFER_CURRENCY_UNAVAILABLE' => 'FinanceTransfer.createCurrencyUnavailable',
                 'TRANSFER_TYPE_INVALID' => 'FinanceTransfer.typeInvalid',
                 'TRANSFER_DATE_INVALID' => 'FinanceTransfer.dateInvalid',
                 'TRANSFER_SUBSCRIPTION_INACTIVE' => 'FinanceTransfer.subscriptionInactive',

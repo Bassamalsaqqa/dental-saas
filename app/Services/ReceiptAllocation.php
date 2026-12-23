@@ -45,6 +45,7 @@ final class ReceiptAllocation
             'RECEIPT_ALREADY_VOIDED' => 'alreadyVoided',
             'RECEIPT_UNAUTHORIZED' => 'unauthorized',
             'RECEIPT_DATE_BACKDATE_FORBIDDEN' => 'date',
+            'REFUND_PROOF_INCOMPLETE' => 'refundPatientRequired',
             'RECEIPT_EVIDENCE_MISMATCH' => 'evidenceMismatch',
             'SETTLEMENT_NOT_FOUND' => 'receiptNotFound',
             'RECEIPT_CLASSIFICATION_REQUIRED' => 'classifyNeeded',
@@ -402,6 +403,11 @@ final class ReceiptAllocation
         return $public;
     }
 
+    private static function isSameDayReceipt(array $receipt, string $today): bool
+    {
+        return ($receipt['paid_date'] ?? null) === $today && ($receipt['transaction_date'] ?? null) === $today;
+    }
+
     private static function receiptBaseIneligibility(array $receipt, string $today): ?string
     {
         $patient = (int)($receipt['patient_id'] ?? 0);
@@ -684,6 +690,10 @@ final class ReceiptAllocation
             return ['reason_code' => 'invalid_link_history', 'restricted_reason' => 'restricted'] + $base;
         }
         if ($funds !== null) {
+            if (!self::writesEnabled()) {
+                // Never quote refundable amounts while link writes are paused.
+                unset($funds['refundable'], $funds['refundable_with_release']);
+            }
             $base['funds'] = $funds;
             $base['recorded_remainder_cents'] = $funds['free'];
             if ($funds['void']) {
@@ -696,18 +706,28 @@ final class ReceiptAllocation
                 ] + $base;
             }
         }
+        $ineligible = self::receiptBaseIneligibility($receipt, $today);
+        if ($ineligible !== null) {
+            return ['reason_code' => $ineligible, 'restricted_reason' => 'restricted'] + $base;
+        }
+        $stored = $history === [] ? $this->storedClassification($clinic, $source, false) : null;
+        $classification = match (true) {
+            $history !== [] => 'linked_funds',
+            $stored !== null && !self::classificationMatchesReceipt($stored, $receipt) => 'unclassified_historical',
+            ($stored['classification'] ?? null) === 'separate_income' => 'classified_income',
+            ($stored['classification'] ?? null) === 'patient_advance' => 'classified_advance',
+            self::isSameDayReceipt($receipt, $today) => 'same_day_direct',
+            default => 'unclassified_historical',
+        };
         if (!self::writesEnabled()) {
             return [
+                'classification' => $classification,
                 'reason_code' => 'receipt_links_disabled',
                 'restricted_reason' => 'writesDisabled',
                 'evidence_needed' => 'none',
                 'reviewer_role' => null,
-                'usable_now_cents' => $history !== [] ? ($funds['free'] ?? null) : null,
+                'usable_now_cents' => 0,
             ] + $base;
-        }
-        $ineligible = self::receiptBaseIneligibility($receipt, $today);
-        if ($ineligible !== null) {
-            return ['reason_code' => $ineligible, 'restricted_reason' => 'restricted'] + $base;
         }
         if ($this->db->table('provider_payouts')->where(['clinic_id' => $clinic, 'finance_id' => $source])->limit(1)->get()->getRowArray()) {
             return ['reason_code' => 'has_provider_payouts', 'restricted_reason' => 'restricted'] + $base;
@@ -739,24 +759,7 @@ final class ReceiptAllocation
         if (($funds['refundable_with_release'] ?? 0) > 0) $operations[] = 'refund';
         if (($funds['refunded'] ?? 0) === 0) $operations[] = 'void';
 
-        $receiptDate = max((string)$receipt['paid_date'], (string)$receipt['transaction_date']);
-        $stored = $this->storedClassification($clinic, $source, false);
-        $classValid = $stored !== null && self::classificationMatchesReceipt($stored, $receipt);
-        if ($history !== []) {
-            $classification = 'linked_funds';
-        } elseif ($stored && !$classValid) {
-            return [
-                'can_classify' => true,
-                'requires_classification' => true,
-                'classification' => 'unclassified_historical',
-                'reason_code' => 'classification_terms_changed',
-                'restricted_reason' => null,
-                'evidence_needed' => 'classify_or_verify_receipt',
-                'reviewer_role' => 'finance_editor',
-                'usable_now_cents' => null,
-                'operations' => $operations,
-            ] + $base;
-        } elseif ($stored && $classValid && $stored['classification'] === 'separate_income') {
+        if ($classification === 'classified_income') {
             return [
                 'can_classify' => true,
                 'classification' => 'classified_income',
@@ -766,16 +769,13 @@ final class ReceiptAllocation
                 'reviewer_role' => 'finance_editor',
                 'usable_now_cents' => 0,
             ] + $base;
-        } elseif ($stored && $stored['classification'] === 'patient_advance') {
-            $classification = 'classified_advance';
-        } elseif ($receiptDate === $today) {
-            $classification = 'same_day_direct';
-        } else {
+        }
+        if ($classification === 'unclassified_historical') {
             return [
                 'can_classify' => true,
                 'requires_classification' => true,
                 'classification' => 'unclassified_historical',
-                'reason_code' => 'historical_unclassified',
+                'reason_code' => $stored ? 'classification_terms_changed' : 'historical_unclassified',
                 'restricted_reason' => null,
                 'evidence_needed' => 'classify_or_verify_receipt',
                 'reviewer_role' => 'finance_editor',
@@ -1052,7 +1052,7 @@ final class ReceiptAllocation
             // Membership and role writers take the clinic mutex first. Exact query preserved for race observers.
             $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
-            $this->assertAuthorized($clinic, $actor);
+            $this->assertAuthorized($clinic, $actor, $channel === 'api' && $operation === 'refund');
 
             $hash = hash('sha256', json_encode([
                 $actor, $source, $operation, $reason, $note, $legs,
@@ -1109,6 +1109,13 @@ final class ReceiptAllocation
                 throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
             }
 
+            // Preserve completed retries from clients that omitted patient_id. For new API
+            // refunds verifyRefundEvidence checks the supplied patient against the locked
+            // parent above, or the operation-specific revision must match below.
+            if ($channel === 'api' && $operation === 'refund' && $directConfirm && $revision === null && !isset($input['patient_id'])) {
+                throw new FinanceSettlementConflict('REFUND_PROOF_INCOMPLETE', 400);
+            }
+
             $date = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
             if ($requestedDate !== '' && $requestedDate !== $date) {
                 throw new FinanceSettlementConflict('RECEIPT_DATE_BACKDATE_FORBIDDEN', 409);
@@ -1151,7 +1158,6 @@ final class ReceiptAllocation
 
             $storedClass = $this->storedClassification($clinic, $source, true);
             $classValid = $storedClass !== null && self::classificationMatchesReceipt($storedClass, $receipt);
-            $receiptDate = max((string)$receipt['paid_date'], (string)$receipt['transaction_date']);
             $needsClassify = false;
             $classConflict = null;
             if ($history === []) {
@@ -1163,7 +1169,7 @@ final class ReceiptAllocation
                     }
                 } elseif ($classValid && $storedClass['classification'] === 'separate_income') {
                     throw new FinanceSettlementConflict('RECEIPT_CLASSIFIED_SEPARATE_INCOME', 409);
-                } elseif ($operation !== 'void' && $receiptDate < $date && (!$classValid || $storedClass['classification'] !== 'patient_advance')) {
+                } elseif ($operation !== 'void' && !self::isSameDayReceipt($receipt, $date) && (!$classValid || $storedClass['classification'] !== 'patient_advance')) {
                     if ($requestedClass !== 'patient_advance') {
                         $classConflict = 'RECEIPT_CLASSIFICATION_REQUIRED';
                     } else {
@@ -1228,8 +1234,8 @@ final class ReceiptAllocation
             $priorClassEvidence = [$storedClass['id'] ?? 0, $storedClass['classification'] ?? null, $classValid];
             $current = hash('sha256', json_encode([
                 $snapshot['revision'], $identity, $date, $actor, $clinic, $key, $source, $operation,
-                $legs, $releaseLegs, $reason, $note, $refundMethod, $refundAccount, $effectiveClassification,
-                $priorClassEvidence,
+                $legs, $releaseLegs, $reason, $note, $refundFrom, $refundAmount, $refundMethod, $refundAccount,
+                $effectiveClassification, $priorClassEvidence,
             ], JSON_THROW_ON_ERROR));
             if ($revision !== null && !hash_equals($current, $revision)) {
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
@@ -1506,7 +1512,7 @@ final class ReceiptAllocation
         }
     }
 
-    private function assertAuthorized(int $clinic, int $actor): void
+    private function assertAuthorized(int $clinic, int $actor, bool $requireCreate = false): void
     {
         $apiActor = \App\Libraries\ApiRuntimeContext::getUserId();
         if ($apiActor !== null) {
@@ -1520,6 +1526,7 @@ final class ReceiptAllocation
         $access = new PermissionService($this->db);
         if (!$access->hasPermission($actor, 'finance', 'view')
             || !$access->hasPermission($actor, 'finance', 'edit')
+            || ($requireCreate && !$access->hasPermission($actor, 'finance', 'create'))
             || !(new PlanGuard($this->db))->assertSubscriptionActive($clinic)['allowed']) {
             throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
         }

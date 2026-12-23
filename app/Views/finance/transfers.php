@@ -26,6 +26,26 @@ $closing = $canShowDrawer && is_array($treasury_closing ?? null) ? $treasury_clo
 $drawer = $canShowDrawer && is_array($drawer_day ?? null) ? $drawer_day : null;
 $drawerLimit = $canShowDrawer && !empty($drawer_day_limit);
 $unit = is_string($reporting_currency ?? null) && in_array($reporting_currency, $supportedUnits, true) ? $reporting_currency : '';
+if (!empty($financeRetry)) {
+    $retryErrors = is_array($financeRetry['errors'] ?? null) ? $financeRetry['errors'] : [];
+    $amountError = $retryErrors['amount'] ?? '';
+    $unitMismatch = ($fields['expected_currency'] ?? null) !== $unit;
+    if ($unit === '') {
+        if ($unitMismatch || isset($retryErrors['request_key']) || $amountError === 'FinanceTransfer.currencyChanged') {
+            unset($fields['amount']);
+            $retryErrors['amount'] = 'FinanceTransfer.createCurrencyUnavailable';
+        }
+    } elseif ($unitMismatch || isset($retryErrors['request_key']) || $amountError === 'FinanceTransfer.currencyChanged') {
+        unset($fields['amount']);
+        $retryErrors['amount'] = 'FinanceTransfer.currencyChanged';
+    }
+    foreach ($retryErrors as $field => $message) {
+        if (is_string($message) && str_starts_with($message, 'FinanceTransfer.')) {
+            $retryErrors[$field] = lang($message);
+        }
+    }
+    $financeRetry['errors'] = $retryErrors;
+}
 $formatCents = static function (int $cents): string {
     $abs = abs($cents);
     return ($cents < 0 ? '-' : '') . intdiv($abs, 100) . '.' . str_pad((string) ($abs % 100), 2, '0', STR_PAD_LEFT);
@@ -188,13 +208,15 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <form method="post" action="<?= base_url('finance/transfers/store') ?>" class="studio-form" data-unsaved-form<?= $fields ? ' data-recovered' : '' ?>><?= csrf_field() ?>
 <?= view('components/studio_context') ?>
 <input type="hidden" name="request_key" value="<?= esc($requestKey, 'attr') ?>">
+<input type="hidden" name="expected_currency" value="<?= esc($unit, 'attr') ?>">
+<?php if ($unit === ''): ?><p class="form-notice form-notice--error" role="alert"><?= esc($tt('createCurrencyUnavailable')) ?></p><?php endif ?>
 <div class="form-grid">
 <?php foreach (['from_account' => 'fromAccount', 'to_account' => 'toAccount'] as $name => $label): ?><div class="form-field"><label for="transfer-<?= $name ?>"><?= esc($tr($label)) ?></label><select id="transfer-<?= $name ?>" name="<?= $name ?>" required><option value=""><?= esc($tr('selectAccount')) ?></option><?php foreach ($liquidity_account_options ?? [] as $key => $value): ?><option value="<?= esc($key, 'attr') ?>" <?= ($fields[$name] ?? '') === $key ? 'selected' : '' ?>><?= esc($value) ?></option><?php endforeach; ?></select></div><?php endforeach; ?>
 <div class="form-field form-field--wide"><label for="transfer-type"><?= esc($tr('transferType')) ?></label><select id="transfer-type" name="transfer_type" required><?php foreach ($transferTypes as $value => $label): ?><option value="<?= esc($value, 'attr') ?>" <?= ($fields['transfer_type'] ?? '') === $value ? 'selected' : '' ?>><?= esc($tr($label)) ?></option><?php endforeach; ?></select></div>
-<div class="form-field"><label for="transfer-amount"><?= esc($tr('amount')) ?></label><input type="number" step="0.01" min="0.01" name="amount" id="transfer-amount" value="<?= esc(($fields['amount'] ?? ''), 'attr') ?>" required></div><div class="form-field"><label for="transfer-date"><?= esc($tr('date')) ?></label><input type="date" name="transfer_date" id="transfer-date" dir="ltr" value="<?= esc($fields['transfer_date'] ?? $clinicToday, 'attr') ?>" required></div>
+<div class="form-field"><label for="transfer-amount"><?= esc($tr('amount')) ?><?php if ($unit !== ''): ?> <bdi dir="ltr"><?= esc($unit) ?></bdi><?php endif ?></label><input type="number" step="0.01" min="0.01" name="amount" id="transfer-amount" value="<?= esc(($fields['amount'] ?? ''), 'attr') ?>" required></div><div class="form-field"><label for="transfer-date"><?= esc($tr('date')) ?></label><input type="date" name="transfer_date" id="transfer-date" dir="ltr" value="<?= esc($fields['transfer_date'] ?? $clinicToday, 'attr') ?>" required></div>
 <div class="form-field form-field--wide"><label for="transfer-notes"><?= esc($tr('notes')) ?></label><textarea name="notes" id="transfer-notes" rows="3"><?= esc($fields['notes'] ?? '') ?></textarea></div></div>
 <p class="report-empty"><?= esc($tt('retryIdHint')) ?></p>
-<footer class="reports-filter-actions"><button type="submit" class="button primary" <?= has_permission('finance', 'create') ? '' : 'disabled' ?>><?= esc($tr('recordTransfer')) ?></button></footer></form></section>
+<footer class="reports-filter-actions"><button type="submit" class="button primary" <?= $unit !== '' && has_permission('finance', 'create') ? '' : 'disabled' ?>><?= esc($tr('recordTransfer')) ?></button></footer></form></section>
 <aside class="record-panel treasury-transfer-context"><h2><?= esc($tr('ownerSummaryTitle')) ?></h2><dl class="workspace-counts"><div><dt><?= esc($tr('eventsLabel')) ?></dt><dd><?= number_format($transferCount) ?></dd></div><div><dt><?= esc($tt('activeTotal')) ?></dt><dd><bdi dir="ltr"><?= esc($fmtCents($activeTotalCents)) ?></bdi></dd></div></dl><p class="report-empty"><?= esc(lang('Studio.transferLoadedWindow', ['count' => $transferCount])) ?></p><?php if ($unverifiedActiveUnits): ?><p class="form-notice form-notice--error" role="status"><?= esc($tt('mixedUnitsNotice')) ?></p><?php endif; ?><?php if ($reversedPairRows > 0): ?><p class="report-empty"><?= esc($tt('reversedExcludedNote')) ?></p><?php endif; ?><p class="report-empty"><?= esc($tt('limitNote')) ?></p></aside></div>
 
 <section class="record-panel"><header><h2><?= esc($tr('recentTransfers')) ?></h2></header>

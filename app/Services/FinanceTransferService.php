@@ -236,6 +236,46 @@ final class FinanceTransferService
         return $map;
     }
 
+    private static function requireCreateCurrency(mixed $expected, string $locked): void
+    {
+        if ($expected !== $locked) {
+            throw new FinanceSettlementConflict('TRANSFER_CURRENCY_CHANGED', 409);
+        }
+    }
+
+    private static function replayCreate(array $existing, int $actor, array $normalized, mixed $expected): array
+    {
+        $json = (string) ($existing['result_json'] ?? '');
+        if (($existing['completed_at'] ?? null) === null
+            || ($existing['operation'] ?? '') !== self::OP_CREATE
+            || (int) ($existing['actor_id'] ?? 0) !== $actor
+            || $json === ''
+            || !hash_equals((string) ($existing['terms_hash'] ?? ''), hash('sha256', $json))) {
+            throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+        }
+        $result = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        $booked = is_array($result) ? ($result['booked_currency'] ?? null) : null;
+        if (!is_array($result) || !in_array($booked, self::SUPPORTED_CURRENCIES, true) || ($expected !== null && $expected !== $booked)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+        }
+
+        // Only pre-binding requests can replay without a unit. Their hash-checked result still proves the booking.
+        $stored = (string) ($existing['input_hash'] ?? '');
+        if (!hash_equals($stored, self::createInputHash($actor, $normalized))
+            && ($expected === null || !hash_equals($stored, self::createInputHash($actor, $normalized, $booked)))) {
+            throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+        }
+        return $result + ['replayed' => true];
+    }
+
+    private static function createInputHash(int $actor, array $normalized, ?string $currency = null): string
+    {
+        if ($currency !== null) {
+            $normalized['expected_currency'] = $currency;
+        }
+        return hash('sha256', json_encode([$actor, $normalized], JSON_THROW_ON_ERROR));
+    }
+
     /** Idempotent clinic-locked transfer creation. Legacy callers omitting $clientKey keep working. */
     public function create(int $clinic, int $actor, array $input, ?string $clientKey = null): array
     {
@@ -258,7 +298,7 @@ final class FinanceTransferService
             $normalized = self::validateCreateInput($input, $today);
             $amountCents = Money::nonNegative($normalized['amount']);
             $targetHash = hash('sha256', json_encode([self::OP_CREATE, $clinic], JSON_THROW_ON_ERROR));
-            $inputHash = hash('sha256', json_encode([$actor, $normalized], JSON_THROW_ON_ERROR));
+            $expected = $input['expected_currency'] ?? null;
             $durableKey = $hasClientKey
                 ? self::createKey($clinic, $actor, (string) $clientKey)
                 : ('v1.' . $clinic . '.' . $actor . '.transfer_create.srv.' . bin2hex(random_bytes(16)));
@@ -269,22 +309,15 @@ final class FinanceTransferService
                     ->getCompiledSelect();
                 $existing = $this->db->query($existingSql . ' FOR UPDATE')->getRowArray();
                 if ($existing) {
-                    $json = (string) ($existing['result_json'] ?? '');
-                    if (($existing['completed_at'] ?? null) !== null
-                        && ($existing['operation'] ?? '') === self::OP_CREATE
-                        && (int) ($existing['actor_id'] ?? 0) === $actor
-                        && hash_equals((string) ($existing['input_hash'] ?? ''), $inputHash)
-                        && $json !== ''
-                        && hash_equals((string) ($existing['terms_hash'] ?? ''), hash('sha256', $json))) {
-                        $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
-                        $this->db->transRollback();
-                        return $decoded + ['replayed' => true];
-                    }
-                    throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+                    $replay = self::replayCreate($existing, $actor, $normalized, $expected);
+                    $this->db->transRollback();
+                    return $replay;
                 }
             }
 
             $unit = $this->lockedCurrency($clinic);
+            self::requireCreateCurrency($expected, $unit);
+            $inputHash = self::createInputHash($actor, $normalized, $unit);
             $now = date('Y-m-d H:i:s');
             $recordedAt = date(DATE_ATOM);
 

@@ -2688,7 +2688,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testFinanceTransferAndIncomeRetriesUseTheirOwnRoutes(): void
     {
         $transfer = $this->retryLocation($this->postCreationTab('/finance/transfers/store', [
-            'transfer_date'=>'2026-12-01', 'transfer_type'=>'internal_transfer',
+            'expected_currency'=>'ILS', 'transfer_date'=>'2026-12-01', 'transfer_type'=>'internal_transfer',
             'from_account'=>'bank', 'to_account'=>'bank', 'amount'=>'20.00', 'notes'=>'Transfer & details',
         ]), '/finance/transfers');
         $income = $this->retryLocation($this->postCreationTab('/finance/store?origin=income', [
@@ -2932,7 +2932,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertTrue($result['success']??false);
         }
         self::assertSame($paid,$this->db->table('provider_payouts')->where('id',$id)->get()->getRowArray(),'Receiving/refunding invoice cash does not rewrite existing provider obligations or payments.');
-        $this->postFinance('/finance/transfers/store',['from_account'=>'safe_cash','to_account'=>'bank','amount'=>'50.00','transfer_date'=>'2026-11-05','transfer_type'=>'cash_deposit_to_bank','notes'=>'Synthetic transfer'])->assertRedirect();
+        $this->postFinance('/finance/transfers/store',['expected_currency'=>'ILS','from_account'=>'safe_cash','to_account'=>'bank','amount'=>'50.00','transfer_date'=>'2026-11-05','transfer_type'=>'cash_deposit_to_bank','notes'=>'Synthetic transfer'])->assertRedirect();
         self::assertSame(1,$this->db->table('finance_liquidity_transfers')->where('clinic_id',$this->clinic)->countAllResults());
         $controller=(new \ReflectionClass(\App\Controllers\Finance::class))->newInstanceWithoutConstructor();
         (new \ReflectionProperty(\App\Controllers\Finance::class,'db'))->setValue($controller,$this->db);
@@ -6894,7 +6894,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'amount'=>$amount,'type'=>$type,'payment_method'=>'cash','payment_date'=>$date,
                 'created_at'=>'2026-12-01 09:00:00','created_by'=>$this->actor]);
         }
-        $this->postFinance('/finance/transfers/store',['from_account'=>'safe_cash','to_account'=>'bank',
+        $this->postFinance('/finance/transfers/store',['expected_currency'=>'ILS','from_account'=>'safe_cash','to_account'=>'bank',
             'amount'=>'5.00','transfer_date'=>'2026-11-07','transfer_type'=>'cash_deposit_to_bank'])->assertRedirect();
         $window = [$this->clinic, '2026-11-01', '2026-11-30'];
         $finance = (new \App\Services\FinanceCashReadService($db))->ledger(...$window);

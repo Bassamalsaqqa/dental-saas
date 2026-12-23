@@ -1527,12 +1527,288 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $incompleteJson = json_decode($incompleteRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
                 self::assertSame('refund_proof_incomplete', $incompleteJson['error']['code'] ?? null);
                 self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $incompleteJson['error']['message'] ?? null);
+                self::assertContains('patient_id', $incompleteJson['error']['details']['required_fields'] ?? []);
                 self::assertSame($postCount, $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults());
             }
 
             // Cross-clinic show returns 404.
             \App\Libraries\ApiRuntimeContext::setClinicId($this->otherClinic);
             self::assertSame(404, $api->show($receipt)->getStatusCode());
+        } finally {
+            \App\Libraries\ApiRuntimeContext::clear();
+        }
+    }
+
+    public function testR4ReassignedReceiptRefundRequiresOwnershipOrRevisionProof(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+
+        $patientA = $this->patient;
+        $patientB = $this->createPatient('r4reassignb', '0599111222');
+        $receipt = $this->record(200, true, $today, ['patient_id' => $patientA, 'notes' => 'Unclassified same-day A']);
+        $receiptRev = $this->record(200, true, $today, ['patient_id' => $patientA, 'notes' => 'Revision path A']);
+        $receiptMinimal = $this->record(120, true, $today, ['patient_id' => $patientA, 'notes' => 'Minimal proof test']);
+
+        $token = (new \App\Models\ApiTokenModel())->generateToken($actor, 'r4-reassigned-refund');
+        $apiHeaders = static function (string $locale = 'en') use ($token, $clinic): array {
+            return [
+                'Authorization' => 'Bearer ' . $token,
+                'X-Clinic-Id' => (string) $clinic,
+                'Content-Type' => 'application/json',
+                'Accept-Language' => $locale,
+            ];
+        };
+        $postRefund = function (array $body, string $locale = 'en') use ($apiHeaders, $clinic, $actor) {
+            \Config\Services::resetSingle('negotiator');
+            $res = $this->withHeaders($apiHeaders($locale))
+                ->withBody(json_encode($body, JSON_THROW_ON_ERROR))
+                ->post('/api/v1/finances')->response();
+            \App\Libraries\ApiRuntimeContext::setUserId($actor);
+            \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+            return $res;
+        };
+
+        try {
+            \App\Libraries\ApiRuntimeContext::setUserId($actor);
+            \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+
+            $baseKey = bin2hex(random_bytes(16));
+            $revKey = bin2hex(random_bytes(16));
+            $baseInput = [
+                'operation' => 'refund',
+                'key' => $revKey,
+                'amount' => '50.00',
+                'reason' => 'API refund after reassign',
+                'note' => '',
+                'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash',
+                'payment_date' => $today,
+            ];
+            $staleRevision = $service->execute($clinic, $actor, $receiptRev, $baseInput, null, false, 'api')['current'];
+
+            // Authorized web edit reassigns both unclassified same-day receipts from Patient A to Patient B.
+            foreach ([$receipt, $receiptRev] as $targetReceipt) {
+                $row = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $targetReceipt])->get()->getRowArray();
+                $hash = service('security')->getHash();
+                $sec = config('Security');
+                $this->withSession()->withHeaders(['Cookie' => $sec->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash]);
+                $webPut = $this->postRenderedFields("/finance/$targetReceipt/update", [
+                    'patient_id' => (string) $patientB,
+                    'examination_id' => (string) ($row['examination_id'] ?? ''),
+                    'transaction_type' => (string) $row['transaction_type'],
+                    'amount_original' => (string) $row['amount_original'],
+                    'currency' => (string) $row['currency'],
+                    'payment_method' => (string) $row['payment_method'],
+                    'service_type' => (string) ($row['service_type'] ?? 'other'),
+                    'discount_amount' => (string) ($row['discount_amount'] ?? '0'),
+                    'tax_percentage' => (string) ($row['tax_percentage'] ?? '0'),
+                    'paid_date' => (string) $row['paid_date'],
+                    'transaction_date' => (string) $row['transaction_date'],
+                    'description' => (string) ($row['description'] ?? ''),
+                    'notes' => (string) ($row['notes'] ?? ''),
+                    'parent_version' => \App\Services\FinanceSettlementRequestService::parentVersion($row),
+                    'rendered_clinic_id' => (string) $clinic,
+                    'rendered_context' => \App\Libraries\StudioContext::marker(),
+                    $sec->tokenName => $hash,
+                ]);
+                self::assertTrue($webPut->isRedirect());
+                self::assertSame($patientB, (int) $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $targetReceipt])->get()->getRow('patient_id'));
+            }
+            \App\Libraries\ApiRuntimeContext::setUserId($actor);
+            \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+
+            $oldRequest = [
+                'transaction_type' => 'refund',
+                'source_receipt_id' => $receipt,
+                'amount' => '50.00',
+                'reason' => 'Old client refund without patient_id',
+                'request_key' => $baseKey,
+                'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash',
+                'payment_date' => $today,
+            ];
+
+            // 1. Old request without patient_id or expected_revision is refused in EN & AR with zero writes.
+            foreach (['en', 'ar'] as $locale) {
+                $this->login($locale);
+                $denied = $postRefund($oldRequest, $locale);
+                self::assertSame(400, $denied->getStatusCode());
+                $json = json_decode($denied->getBody(), true, flags: JSON_THROW_ON_ERROR);
+                self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
+                self::assertSame('REFUND_PROOF_INCOMPLETE', $json['error']['details']['reason'] ?? null);
+                self::assertSame(lang('ReceiptLink.refundPatientRequired', [], $locale), $json['error']['message'] ?? null);
+                self::assertContains('patient_id', $json['error']['details']['required_fields'] ?? []);
+                self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receipt));
+            }
+            $this->login('en');
+
+            // 2. Empty expected_revision without patient_id also returns 400 and still lists patient_id.
+            $emptyRev = $postRefund(['expected_revision' => ''] + $oldRequest);
+            self::assertSame(400, $emptyRev->getStatusCode());
+            $emptyRevJson = json_decode($emptyRev->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame('refund_proof_incomplete', $emptyRevJson['error']['code'] ?? null);
+            self::assertContains('patient_id', $emptyRevJson['error']['details']['required_fields'] ?? []);
+
+            // 3. Old request carrying stale Patient A ownership is rejected with 409 mismatch.
+            $wrongPatient = $postRefund(['patient_id' => $patientA] + $oldRequest);
+            self::assertSame(409, $wrongPatient->getStatusCode());
+            self::assertSame('receipt_evidence_mismatch', json_decode($wrongPatient->getBody(), true, flags: JSON_THROW_ON_ERROR)['error']['code'] ?? null);
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receipt));
+
+            // 4. Minimal unproven request on an unchanged same-day receipt also fails closed (400).
+            $minimalUnproven = $postRefund([
+                'transaction_type' => 'refund',
+                'source_receipt_id' => $receiptMinimal,
+                'amount' => '20.00',
+                'reason' => 'Minimal unproven refund',
+                'request_key' => bin2hex(random_bytes(16)),
+                'payment_method' => 'cash',
+            ]);
+            self::assertSame(400, $minimalUnproven->getStatusCode());
+            self::assertSame('refund_proof_incomplete', json_decode($minimalUnproven->getBody(), true, flags: JSON_THROW_ON_ERROR)['error']['code'] ?? null);
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receiptMinimal));
+
+            // 5. Stale expected_revision from before A->B reassignment fails with 409 settlement_stale.
+            $staleRes = $postRefund([
+                'transaction_type' => 'refund',
+                'source_receipt_id' => $receiptRev,
+                'expected_revision' => $staleRevision,
+                'amount' => '50.00',
+                'reason' => 'API refund after reassign',
+                'request_key' => $revKey,
+                'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash',
+                'payment_date' => $today,
+            ]);
+            self::assertSame(409, $staleRes->getStatusCode());
+            self::assertSame('settlement_stale', json_decode($staleRes->getBody(), true, flags: JSON_THROW_ON_ERROR)['error']['code'] ?? null);
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receiptRev));
+
+            // 6. Valid proof with authoritative Patient B succeeds (201) and exact replay returns 200.
+            $validPatientPayload = ['patient_id' => $patientB] + $oldRequest;
+            $okRes = $postRefund($validPatientPayload);
+            self::assertSame(201, $okRes->getStatusCode());
+            $okJson = json_decode($okRes->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertFalse($okJson['request_replayed']);
+            self::assertSame($patientB, (int) $okJson['patient_id']);
+            // Exact replay with patient_id OR legacy replay omitting patient_id returns 200 with no second write.
+            foreach ([$validPatientPayload, $oldRequest] as $replayBody) {
+                $replayRes = $postRefund($replayBody);
+                self::assertSame(200, $replayRes->getStatusCode());
+                $replayJson = json_decode($replayRes->getBody(), true, flags: JSON_THROW_ON_ERROR);
+                self::assertTrue($replayJson['request_replayed']);
+                self::assertSame($okJson['link_id'], $replayJson['link_id']);
+                self::assertSame($okJson['refund_payment_id'], $replayJson['refund_payment_id']);
+            }
+            self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $receipt, 'type' => 'refund'])->countAllResults());
+            self::assertSame(1, $this->db->table(\App\Services\ReceiptAllocation::TABLE)->where(['clinic_id' => $clinic, 'receipt_id' => $receipt, 'operation' => 'refund'])->countAllResults());
+
+            // 7. Valid proof with fresh expected_revision (omitting patient_id) succeeds (201) then replays (200).
+            $freshRevision = $service->execute($clinic, $actor, $receiptRev, $baseInput, null, false, 'api')['current'];
+            self::assertNotSame($staleRevision, $freshRevision);
+            $revPayload = [
+                'transaction_type' => 'refund',
+                'source_receipt_id' => $receiptRev,
+                'expected_revision' => $freshRevision,
+                'amount' => '50.00',
+                'reason' => 'API refund after reassign',
+                'request_key' => $revKey,
+                'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash',
+                'payment_date' => $today,
+            ];
+            $revOk = $postRefund($revPayload);
+            self::assertSame(201, $revOk->getStatusCode());
+            $revJson = json_decode($revOk->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertFalse($revJson['request_replayed']);
+            $revReplay = $postRefund($revPayload);
+            self::assertSame(200, $revReplay->getStatusCode());
+            self::assertTrue(json_decode($revReplay->getBody(), true, flags: JSON_THROW_ON_ERROR)['request_replayed']);
+            self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $receiptRev, 'type' => 'refund'])->countAllResults());
+
+            // 8. Route filter AND locked API write path require finance:create; web grants remain unchanged.
+            $createPermId = $this->db->table('permissions')->where(['module' => 'finance', 'action' => 'create'])->get()->getRow('id');
+            $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $createPermId])->update(['granted' => 0]);
+            try {
+                $noCreate = $postRefund([
+                    'transaction_type' => 'refund',
+                    'source_receipt_id' => $receiptMinimal,
+                    'patient_id' => $patientA,
+                    'amount' => '20.00',
+                    'reason' => 'Missing finance:create route permission',
+                    'request_key' => bin2hex(random_bytes(16)),
+                    'payment_method' => 'cash',
+                ]);
+                self::assertSame(403, $noCreate->getStatusCode());
+                // Simulate role revoked after route admission: locked service check MUST reject API refund.
+                $this->rejectCode(fn() => $service->execute($clinic, $actor, $receiptMinimal, [
+                    'operation' => 'refund',
+                    'key' => bin2hex(random_bytes(16)),
+                    'amount' => '20.00',
+                    'reason' => 'Revoked after route admission',
+                    'note' => '',
+                    'payment_method' => 'cash',
+                    'liquidity_account' => 'safe_cash',
+                    'payment_date' => $today,
+                    'patient_id' => $patientA,
+                ], null, true, 'api'), 'RECEIPT_UNAUTHORIZED');
+                self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receiptMinimal));
+
+                // Web refund stays authorized with finance:view + finance:edit even without finance:create.
+                \App\Libraries\ApiRuntimeContext::clear();
+                $webRefundInput = [
+                    'operation' => 'refund',
+                    'key' => bin2hex(random_bytes(16)),
+                    'amount' => '15.00',
+                    'reason' => 'Web refund without finance:create',
+                    'note' => '',
+                    'payment_method' => 'cash',
+                    'liquidity_account' => 'safe_cash',
+                    'payment_date' => $today,
+                ];
+                $webPreview = $service->execute($clinic, $actor, $receiptMinimal, $webRefundInput, null, false, 'web');
+                $webConfirmed = $service->execute($clinic, $actor, $receiptMinimal, $webRefundInput, $webPreview['current'], false, 'web');
+                self::assertFalse($webConfirmed['replayed']);
+                \App\Libraries\ApiRuntimeContext::setUserId($actor);
+                \App\Libraries\ApiRuntimeContext::setClinicId($clinic);
+            } finally {
+                $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $createPermId])->update(['granted' => 1]);
+            }
+
+            // 9. Unallocated refund amount MUST be bound in preview revision (legs remain empty).
+            $receiptAmountBind = $this->record(200, true, $today, ['patient_id' => $patientA, 'notes' => 'Revision amount bind']);
+            $bindKey = bin2hex(random_bytes(16));
+            $refund50 = [
+                'operation' => 'refund',
+                'key' => $bindKey,
+                'amount' => '50.00',
+                'reason' => 'Unallocated partial refund',
+                'note' => '',
+                'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash',
+                'payment_date' => $today,
+                'patient_id' => $patientA,
+            ];
+            $refund100 = ['amount' => '100.00'] + $refund50;
+            $preview50 = $service->execute($clinic, $actor, $receiptAmountBind, $refund50, null, false, 'api');
+            self::assertSame('50.00', $preview50['amount']);
+            $this->rejectCode(
+                fn() => $service->execute($clinic, $actor, $receiptAmountBind, $refund100, $preview50['current'], false, 'api'),
+                'SETTLEMENT_STALE'
+            );
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receiptAmountBind));
+            $confirm50 = $service->execute($clinic, $actor, $receiptAmountBind, $refund50, $preview50['current'], false, 'api');
+            self::assertFalse($confirm50['replayed']);
+            $replay50 = $service->execute($clinic, $actor, $receiptAmountBind, $refund50, $preview50['current'], false, 'api');
+            self::assertTrue($replay50['replayed']);
+            self::assertSame($confirm50['id'], $replay50['id']);
+            self::assertSame($confirm50['payment_id'], $replay50['payment_id']);
+            self::assertSame('50.00', $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'id' => $confirm50['payment_id']])->get()->getRow('amount'));
+            self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $receiptAmountBind, 'type' => 'refund'])->countAllResults());
         } finally {
             \App\Libraries\ApiRuntimeContext::clear();
         }

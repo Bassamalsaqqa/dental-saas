@@ -634,16 +634,58 @@ Limits (no durable DB receipt table is approved yet):
 
 ## Receipt-Backed Refunds on `POST /api/v1/finances`
 
-When `transaction_type` is `"refund"` on the Bearer endpoint [Api\Finance::create](../app/Controllers/Api/Finance.php), unbacked patient refunds are rejected. Callers require `finance:view` and `finance:edit` in the authorized clinic (`401 unauthenticated`, `403 forbidden`) and must supply proof tied to an existing direct receipt:
+When `transaction_type` is `"refund"` on the Bearer endpoint [Api\Finance::create](../app/Controllers/Api/Finance.php), unbacked patient refunds are rejected. The route filter in [Routes.php](../app/Config/Routes.php) requires **`finance:create`**, and both the refund handler and the locked write path inside [ReceiptAllocation](../app/Services/ReceiptAllocation.php) require **`finance:create`**, **`finance:view`**, and **`finance:edit`** in the authorized clinic (`401 unauthenticated`, `403 forbidden`). Web receipt corrections remain gated by `finance:view` and `finance:edit` (unchanged). New API refunds must supply proof tied to an existing direct receipt and its current owner under the authoritative write lock:
 
-- Required fields: `source_receipt_id` (positive integer), `amount` (or `amount_original`), `reason` (or `notes`, non-empty), `request_key` (or `key`, 32 lowercase hex characters), and `payment_method`.
-- Optional fields: `expected_revision` (64 lowercase hex characters; omit only for direct confirmation without a prior preview token), `note`, `liquidity_account`, `from` (optional linked invoice ID to release and refund from), `payment_date`, `business_date`, `paid_date`, `transaction_date`, and evidence-check fields `patient_id`, `currency`, `rate`, `exchange_rate`, `amount_original`.
-- **Classification & web handoff:** Inline `classification` is rejected with HTTP `409` (`receipt_classification_required`). Earlier-day unclassified receipts (or classified receipts whose terms changed) must be opened on the receipt details page (`GET finance/{id}#receipt-links`) and explicitly classified via the web correction form (`POST finance/{id}/receipt-link`, requiring `finance:view` + `finance:edit`, active subscription, and no impersonation or `global_mode`) before an API refund can run. When `financeCheckout.receiptLinksEnabled` is `false` (default), all link/classification writes fail closed with `403` (`receipt_links_disabled`).
+- Required fields: `source_receipt_id` (positive integer), `amount` (or `amount_original`), `reason` (or `notes`, non-empty), `request_key` (or `key`, 32 lowercase hex characters), `payment_method`, and **`patient_id`** (positive integer read from `GET /api/v1/finances/{id}` matching the locked authoritative receipt owner).
+- **Normal supported public Bearer path:** Read the receipt via `GET /api/v1/finances/{id}`, confirm its `patient_id` (and optional `currency`, `exchange_rate`, `amount_original`), and submit `patient_id` on `POST /api/v1/finances`. There is **no** public Bearer endpoint to obtain a preview `expected_revision` token; `expected_revision` (64 lowercase hex characters) is accepted only as an internal/service-issued revision precondition (for example in internal callers/tests that already hold a `ReceiptAllocation` preview token) and binds the exact refund amount, source receipt, optional release target, owner, and locked state.
+- **Missing or stale precondition:** If a new direct refund omits `patient_id` (and holds no valid internal `expected_revision`)—for example after an authorized web edit reassigns an unclassified same-day receipt from Patient A to Patient B—the server rejects it with HTTP `400` (`refund_proof_incomplete`, reason `REFUND_PROOF_INCOMPLETE`, localized `ReceiptLink.refundPatientRequired`, and `patient_id` in `error.details.required_fields`) without writing any row. A mismatched `patient_id` returns HTTP `409` (`receipt_evidence_mismatch`), and a stale or tampered internal `expected_revision` (including a changed refund amount on an unallocated receipt) returns HTTP `409` (`settlement_stale`).
+- Optional fields: `note`, `liquidity_account`, `from` (optional linked invoice ID to release and refund from), `payment_date`, `business_date`, `paid_date`, `transaction_date`, and evidence-check fields `currency`, `rate`, `exchange_rate`, `amount_original`.
+- **Replay preservation:** An exact idempotent retry of an already-committed refund (same `request_key` and matching `input_hash`) returns HTTP `200` (`request_replayed: true`) with the original result before the new-request `patient_id` precondition check, preserving retries from older clients that omitted `patient_id`.
+- **Classification & web handoff:** Inline `classification` is rejected with HTTP `409` (`receipt_classification_required`). Earlier-day receipts (where either `paid_date` or `transaction_date` differs from clinic today) or classified receipts whose terms changed must be opened on the receipt details page (`GET finance/{id}#receipt-links`) and explicitly classified via the web correction form (`POST finance/{id}/receipt-link`, requiring `finance:view` + `finance:edit`, active subscription, and no impersonation or `global_mode`) before an API refund can run. When `financeCheckout.receiptLinksEnabled` is `false` (default), all link/classification writes fail closed with `403` (`receipt_links_disabled`).
 - **Legacy incomplete proof:** Receipts with unlinked/unverified payments, unverified currency, or provider payouts fail closed (`409` `receipt_restricted`), and ambiguous same-day/later unlinked refunds fail closed (`409` `receipt_ambiguous_refund`), requiring manual review.
 - **Protected terms vs notes-only edits:** Once a receipt is classified (`receipt_classify`), `PUT /api/v1/finances/{id}` rejects changes to `patient_id`, amounts, currency/rate, payment method, liquidity account, or dates with HTTP `409` (`CONFLICT`), while notes-only updates (`notes`, `internal_note`, `description`) remain allowed while unlinked (`finance_receipt_links` absent).
+
+Supported public Bearer refund request example (read `patient_id` from `GET /api/v1/finances/{id}` first):
+
+```json
+{
+  "transaction_type": "refund",
+  "source_receipt_id": 50,
+  "patient_id": 7,
+  "amount": "50.00",
+  "reason": "Returning an overpayment",
+  "request_key": "0123456789abcdef0123456789abcdef",
+  "payment_method": "cash",
+  "liquidity_account": "safe_cash",
+  "payment_date": "2026-12-22",
+  "currency": "ILS",
+  "exchange_rate": "1.000000",
+  "amount_original": "50.00"
+}
+```
+
+Missing ownership proof error example (`HTTP 400`):
+
+```json
+{
+  "status": 400,
+  "error": {
+    "code": "refund_proof_incomplete",
+    "message": "Reopen the original receipt, check the patient and include their patient ID before refunding.",
+    "details": {
+      "reason": "REFUND_PROOF_INCOMPLETE",
+      "next_step": "open_original_receipt_or_invoice",
+      "required_fields": ["source_receipt_id", "amount", "reason", "request_key", "payment_method", "patient_id"]
+    }
+  },
+  "messages": {
+    "receipt": "Reopen the original receipt, check the patient and include their patient ID before refunding."
+  }
+}
+```
 
 Responses and errors:
 
 - Success returns HTTP `201` (or `200` with `request_replayed: true` on idempotent replay) containing the finance detail fields plus `amount_original`, `exchange_rate`, `liquidity_account`, `transaction_date`, `service_type`, `source_receipt_id`, `refund_payment_id`, `link_id`, `operation: "refund"`, `business_date`, and `request_replayed`.
-- Missing `source_receipt_id` returns HTTP `400` (`refund_receipt_required`); missing or malformed proof fields return HTTP `400` (`refund_proof_incomplete`). Both include localized `error.message`, `error.details.required_fields`, `error.details.next_step: "open_original_receipt_or_invoice"`, and `messages`.
-- Service rejections from [ReceiptAllocation](../app/Services/ReceiptAllocation.php) return the conflict HTTP status (`400`, `403`, `409`, or `503`) with `error.code` set to the lowercase reason (including `receipt_links_disabled`, `receipt_links_schema_required`, `receipt_classification_required`, `receipt_ambiguous_refund`, `receipt_classified_separate_income`, `receipt_evidence_mismatch`, `receipt_invalid_amount`, `receipt_refund_exceeded`, `receipt_partially_refunded`, `receipt_restricted`, `settlement_not_found`, and `settlement_stale`), `error.details.reason`, `error.details.next_step: "open_original_receipt_or_invoice"`, and localized `messages.receipt`. Unclassified domain rejections return HTTP `409` (`receipt_refund_rejected`).
+- Missing `source_receipt_id` returns HTTP `400` (`refund_receipt_required`); missing or malformed proof fields return HTTP `400` (`refund_proof_incomplete`). Both include localized `error.message`, `error.details.required_fields`, `error.details.next_step: "open_original_receipt_or_invoice"`, and `messages`. `required_fields` includes `patient_id` whenever a valid internal 64-hex `expected_revision` is not supplied.
+- Service rejections from [ReceiptAllocation](../app/Services/ReceiptAllocation.php) return the conflict HTTP status (`400`, `403`, `409`, or `503`) with `error.code` set to the lowercase reason (including `receipt_links_disabled`, `receipt_links_schema_required`, `receipt_classification_required`, `receipt_ambiguous_refund`, `receipt_classified_separate_income`, `receipt_evidence_mismatch`, `receipt_invalid_amount`, `receipt_refund_exceeded`, `receipt_partially_refunded`, `receipt_restricted`, `refund_proof_incomplete`, `settlement_not_found`, and `settlement_stale`), `error.details.reason`, `error.details.next_step: "open_original_receipt_or_invoice"`, and localized `messages.receipt`. Unclassified domain rejections return HTTP `409` (`receipt_refund_rejected`).

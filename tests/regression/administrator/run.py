@@ -11,6 +11,7 @@ import sys
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
+import receipt_recovery
 
 
 def workspace_timings(env, render, language):
@@ -172,14 +173,18 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--receipt-links|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+recovery_flags = tuple([flag] for flag in receipt_recovery.MODES)
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], *recovery_flags, ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--receipt-links|--receipt-recovery|--receipt-recovery-clean|--receipt-recovery-upgrade|--receipt-recovery-incompatible|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
 os.umask(0o077)
 source = Path.home()/'.denta-dec12-perf-profile-cSjbt1dM'
 baseline = json.loads((isolate.here/'mixed-v1-baseline/100-verified.json').read_bytes())
+if len(sys.argv) == 2 and sys.argv[1] in receipt_recovery.MODES:
+    receipt_recovery.run_recovery(sys.argv[1], isolate, source, baseline)
+    raise SystemExit(0)
 isolate.capacity()
 isolate.donor(source)
 assert shutil.disk_usage(source.parent).free > sum(p.stat().st_size for p in source.rglob('*')) + 512*1024**2
@@ -556,6 +561,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testTransferRollbackAndMigrationConstraints',
                 'testTransferViewerEditorWithoutReportsSeesReversalButNotDrawer',
                 'testTransferReversePreviewSameKeyCannotOverwriteChangedRevision',
+                'testCreateBindsRenderedCurrencyButReplaysOriginalAfterChange',
                 'testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied',
                 'testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan',
                 'testPreferenceChangeDoesNotRelabelRecordedBookingCurrency',

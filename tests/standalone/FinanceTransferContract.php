@@ -90,6 +90,55 @@ $validCreate = App\Services\FinanceTransferService::validateCreateInput([
 ], '2026-12-22');
 $ok($validCreate['transfer_date'] === '2026-12-22' && $validCreate['amount'] === '15.50' && $validCreate['notes'] === 'Cash drop', 'Missing transfer_date defaults to clinic-local today');
 
+// Exercise the write-time comparison and completed replay without a database.
+$requireUnit = new ReflectionMethod(App\Services\FinanceTransferService::class, 'requireCreateCurrency');
+$replay = new ReflectionMethod(App\Services\FinanceTransferService::class, 'replayCreate');
+$expectConflict = static function (string $reason, callable $attempt) use ($ok): void {
+    try {
+        $attempt();
+    } catch (App\Services\FinanceSettlementConflict $e) {
+        $ok($e->reason === $reason && $e->httpStatus === 409, $reason);
+        return;
+    }
+    throw new RuntimeException("Expected {$reason}");
+};
+$requireUnit->invoke(null, 'USD', 'USD');
+foreach (['ILS', null, '', ['USD']] as $submitted) {
+    $expectConflict('TRANSFER_CURRENCY_CHANGED', fn () => $requireUnit->invoke(null, $submitted, 'USD'));
+}
+$json = json_encode(['id' => 12, 'booked_currency' => 'ILS'], JSON_THROW_ON_ERROR);
+foreach ([true, false] as $legacy) {
+    $terms = $legacy ? $validCreate : $validCreate + ['expected_currency' => 'ILS'];
+    $row = [
+        'completed_at' => '2026-12-22 11:00:00', 'actor_id' => 3, 'operation' => 'transfer_create',
+        'input_hash' => hash('sha256', json_encode([3, $terms], JSON_THROW_ON_ERROR)),
+        'result_json' => $json, 'terms_hash' => hash('sha256', $json),
+    ];
+    $saved = $replay->invoke(null, $row, 3, $validCreate, 'ILS');
+    $ok($saved === ['id' => 12, 'booked_currency' => 'ILS', 'replayed' => true], 'Replay preserves original booked unit');
+    if ($legacy) {
+        $ok($replay->invoke(null, $row, 3, $validCreate, null) === $saved, 'Original historical request still replays');
+    } else {
+        $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $row, 3, $validCreate, null));
+    }
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $row, 3, $validCreate, 'USD'));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $row, 3, $validCreate, ''));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $row, 3, $validCreate, ['ILS']));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $row, 3, ['amount' => '16.50'] + $validCreate, 'ILS'));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, ['terms_hash' => ''] + $row, 3, $validCreate, 'ILS'));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, ['completed_at' => null] + $row, 3, $validCreate, 'ILS'));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, ['actor_id' => 99] + $row, 3, $validCreate, 'ILS'));
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, ['operation' => 'transfer_reverse'] + $row, 3, $validCreate, 'ILS'));
+}
+foreach ([json_encode(null), json_encode('bad'), json_encode(['id' => 12, 'booked_currency' => 'ZZZ'])] as $badJson) {
+    $badRow = [
+        'completed_at' => '2026-12-22 11:00:00', 'actor_id' => 3, 'operation' => 'transfer_create',
+        'input_hash' => hash('sha256', json_encode([3, $validCreate], JSON_THROW_ON_ERROR)),
+        'result_json' => $badJson, 'terms_hash' => hash('sha256', (string) $badJson),
+    ];
+    $expectConflict('SETTLEMENT_IDENTITY_CONFLICT', fn () => $replay->invoke(null, $badRow, 3, $validCreate, null));
+}
+
 // 4. EN/AR translation parity and UTF-8 cleanliness
 $en = require $root . '/app/Language/en/FinanceTransfer.php';
 $ar = require $root . '/app/Language/ar/FinanceTransfer.php';
@@ -154,7 +203,15 @@ function csrf_field(): string { return '<input type="hidden" name="csrf" value="
 function has_permission($m, $a): bool { return true; }
 function formatCurrency($a): string { return number_format((float) $a, 2) . ' ILS'; }
 function session($k = null) { return null; }
-function view($name, $data = []): string { return $name === 'components/studio_context' ? '<input type="hidden" name="rendered_context" value="ctx">' : ''; }
+function view($name, $data = []): string {
+    if ($name === 'finance/partials/creation_errors') {
+        extract($data, EXTR_SKIP);
+        ob_start();
+        require APPPATH . 'Views/finance/partials/creation_errors.php';
+        return (string) ob_get_clean();
+    }
+    return $name === 'components/studio_context' ? '<input type="hidden" name="rendered_context" value="ctx">' : '';
+}
 $render = static function (array $vars): string {
     extract($vars, EXTR_SKIP);
     $runner = function () use ($vars) {
@@ -205,6 +262,43 @@ $baseVars = [
 foreach (['en', 'ar'] as $loc) {
     $GLOBALS['t_locale'] = $loc;
     $html = $render($baseVars);
+    $ok(str_contains($html, 'name="expected_currency" value="ILS"')
+        && str_contains($html, 'for="transfer-amount">' . esc(lang('Finance.amount')) . ' <bdi dir="ltr">ILS</bdi>'), "Amount displays submitted currency ({$loc})");
+    $retryHtml = $render(['reporting_currency' => 'USD', 'financeRetry' => [
+        'draft' => ['amount' => '17.25', 'expected_currency' => 'ILS', 'notes' => 'Keep me'],
+        'errors' => ['amount' => 'FinanceTransfer.currencyChanged'],
+    ]] + $baseVars);
+    $ok(str_contains($retryHtml, 'name="expected_currency" value="USD"')
+        && !str_contains($retryHtml, 'value="17.25"') && str_contains($retryHtml, 'Keep me')
+        && str_contains($retryHtml, lang('FinanceTransfer.currencyChanged'))
+        && !str_contains($retryHtml, 'FinanceTransfer.'), "Changed currency requires re-entry ({$loc})");
+    $conflictRetryHtml = $render(['reporting_currency' => 'USD', 'financeRetry' => [
+        'draft' => ['amount' => '17.25', 'expected_currency' => 'USD', 'notes' => 'Keep conflict'],
+        'errors' => ['request_key' => 'FinanceTransfer.conflict'],
+    ]] + $baseVars);
+    $ok(!str_contains($conflictRetryHtml, 'value="17.25"') && str_contains($conflictRetryHtml, 'Keep conflict')
+        && str_contains($conflictRetryHtml, lang('FinanceTransfer.conflict'))
+        && str_contains($conflictRetryHtml, lang('FinanceTransfer.currencyChanged'))
+        && !str_contains($conflictRetryHtml, 'FinanceTransfer.'), "Request key conflict clears amount and localizes ({$loc})");
+    $unavailableRetryHtml = $render(['reporting_currency' => 'ZZZ', 'financeRetry' => [
+        'draft' => ['amount' => '17.25', 'expected_currency' => 'ILS', 'notes' => 'Keep draft'],
+        'errors' => ['amount' => 'FinanceTransfer.createCurrencyUnavailable'],
+    ]] + $baseVars);
+    $ok(str_contains($unavailableRetryHtml, lang('FinanceTransfer.createCurrencyUnavailable'))
+        && !str_contains($unavailableRetryHtml, lang('FinanceTransfer.currencyChanged'))
+        && !str_contains($unavailableRetryHtml, 'value="17.25"') && str_contains($unavailableRetryHtml, 'Keep draft')
+        && !str_contains($unavailableRetryHtml, '<bdi dir="ltr"></bdi>')
+        && str_contains($unavailableRetryHtml, 'class="button primary" disabled>')
+        && !str_contains($unavailableRetryHtml, 'FinanceTransfer.'), "Unavailable currency retry keeps unavailable notice ({$loc})");
+    $unavailableConflictHtml = $render(['reporting_currency' => 'ZZZ', 'financeRetry' => [
+        'draft' => ['amount' => '17.25', 'expected_currency' => 'ZZZ', 'notes' => 'Keep unavailable conflict'],
+        'errors' => ['request_key' => 'FinanceTransfer.conflict'],
+    ]] + $baseVars);
+    $ok(str_contains($unavailableConflictHtml, lang('FinanceTransfer.conflict'))
+        && str_contains($unavailableConflictHtml, lang('FinanceTransfer.createCurrencyUnavailable'))
+        && !str_contains($unavailableConflictHtml, lang('FinanceTransfer.currencyChanged'))
+        && !str_contains($unavailableConflictHtml, 'value="17.25"')
+        && !str_contains($unavailableConflictHtml, 'FinanceTransfer.'), "Unavailable currency conflict never prompts to check missing unit ({$loc})");
     $ok(!str_contains($html, '<script>alert(1)</script>') && str_contains($html, '&lt;script&gt;alert(1)&lt;/script&gt;'), "XSS escaped ({$loc})");
     $ok(!str_contains($html, 'Wrong drawer <x>') && str_contains($html, 'Wrong drawer &lt;x&gt;'), "Review reason escaped ({$loc})");
     $ok(!str_contains($html, 'FinanceTransfer.'), "No leaked FinanceTransfer keys ({$loc})");
@@ -225,6 +319,7 @@ $ok(str_contains($gapHtml, $en['cashGap']), 'cashGap notice rendered when drawer
 
 // Unknown reporting currency hides unverified unit, drawer figures, active total, and reverse forms
 $unknownHtml = $render(['reporting_currency' => 'ZZZ', 'transfer_review' => null] + $baseVars);
+$ok(str_contains($unknownHtml, $en['createCurrencyUnavailable']) && str_contains($unknownHtml, 'class="button primary" disabled>'), 'Unknown currency disables new transfers');
 $ok(!str_contains($unknownHtml, 'ZZZ') && str_contains($unknownHtml, $en['cashGap']) && !str_contains($unknownHtml, '55.00 ILS') && !str_contains($unknownHtml, 'action="/finance/transfers/4/reverse"'), 'Unknown reporting unit hides unit, drawer cash, total, and reverse actions');
 
 // Drawer access guard is strictly default-off AND hides legacy before/after balances even with preview open

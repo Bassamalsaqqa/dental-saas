@@ -27,6 +27,56 @@ final class ReceiptAllocationContractTest extends TestCase
         self::assertFalse($config->receiptLinksEnabled, 'Receipt link writes must default to false (R5).');
     }
 
+    public function testBothReceiptDatesMustMatchTheClinicDay(): void
+    {
+        $clock = new \App\Services\ClinicWorkflowFormatter(['timezone' => 'Asia/Jerusalem']);
+        $beforeMidnight = $clock->currentDate(new \DateTimeImmutable('2026-12-21T21:59:00Z'));
+        $today = $clock->currentDate(new \DateTimeImmutable('2026-12-21T22:01:00Z'));
+        self::assertSame('2026-12-21', $beforeMidnight);
+        self::assertSame('2026-12-22', $today);
+        $service = new ReceiptAllocation($this->stubReceiptDb([], []));
+        $receipt = [
+            'id' => 50, 'clinic_id' => 1, 'patient_id' => 7, 'transaction_type' => 'payment',
+            'payment_status' => 'paid', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+            'currency' => 'ILS', 'exchange_rate' => '1', 'amount' => '50', 'amount_paid' => '50',
+            'amount_original' => '50', 'total_amount' => '50', 'balance_due' => '0',
+            'paid_date' => $today, 'transaction_date' => $today,
+        ];
+        self::assertFalse(ReceiptAllocation::writesEnabled());
+        self::assertSame('same_day_direct', $service->inspect(1, $receipt, $today, [])['classification']);
+        self::assertSame('future_receipt_date', $service->inspect(1, $receipt, $beforeMidnight, [])['reason_code']);
+        self::assertArrayNotHasKey('refundable', $service->inspect(1, $receipt, $beforeMidnight, [])['funds']);
+        self::assertArrayNotHasKey('refundable_with_release', $service->inspect(1, $receipt, $beforeMidnight, [])['funds']);
+        foreach (['paid_date', 'transaction_date'] as $field) {
+            $partial = $receipt;
+            unset($partial[$field]);
+            $partialInfo = $service->inspect(1, $partial, $today, []);
+            self::assertSame('invalid_receipt_date', $partialInfo['reason_code']);
+            self::assertArrayNotHasKey('refundable', $partialInfo['funds']);
+            self::assertArrayNotHasKey('refundable_with_release', $partialInfo['funds']);
+            $empty = [$field => ''] + $receipt;
+            self::assertSame('invalid_receipt_date', $service->inspect(1, $empty, $today, [])['reason_code']);
+            $mixed = [$field => '2026-12-21'] + $receipt;
+            self::assertSame('unclassified_historical', $service->inspect(1, $mixed, $today, [])['classification']);
+            foreach (['patient_advance' => 'classified_advance', 'separate_income' => 'classified_income'] as $type => $status) {
+                $log = ['clinic_id' => 1, 'entity_id' => 50, 'action' => 'receipt_classify',
+                    'metadata' => json_encode(['classification' => $type,
+                        'receipt_terms_hash' => ReceiptAllocation::classificationTermsHash($mixed)], JSON_THROW_ON_ERROR)];
+                $reviewed = new ReceiptAllocation($this->stubReceiptDb([], [$log]));
+                $info = $reviewed->inspect(1, $mixed, $today, []);
+                self::assertSame($status, $info['classification']);
+                self::assertSame(5000, $info['recorded_remainder_cents']);
+                self::assertSame(0, $info['usable_now_cents']);
+                self::assertFalse($info['eligible']);
+                self::assertFalse($info['can_classify']);
+                self::assertSame([], $info['operations']);
+                self::assertArrayNotHasKey('refundable', $info['funds']);
+                self::assertArrayNotHasKey('refundable_with_release', $info['funds']);
+                self::assertSame('unclassified_historical', $reviewed->inspect(1, $receipt, $today, [])['classification']);
+            }
+        }
+    }
+
     public function testFundsConservesApplyMoveReleaseRefundAndVoid(): void
     {
         $applied = ReceiptAllocation::funds(50000, [
@@ -514,6 +564,7 @@ SQL;
             'RECEIPT_ALREADY_VOIDED' => 'alreadyVoided',
             'RECEIPT_UNAUTHORIZED' => 'unauthorized',
             'RECEIPT_DATE_BACKDATE_FORBIDDEN' => 'date',
+            'REFUND_PROOF_INCOMPLETE' => 'refundPatientRequired',
             'RECEIPT_EVIDENCE_MISMATCH' => 'evidenceMismatch',
             'SETTLEMENT_NOT_FOUND' => 'receiptNotFound',
             'RECEIPT_CLASSIFICATION_REQUIRED' => 'classifyNeeded',
@@ -697,7 +748,7 @@ SQL;
         }
     }
 
-    /** Minimal offline BaseConnection stub for displayHistory()/printHistory() contract tests. */
+    /** Minimal offline BaseConnection stub for receipt history and classification checks. */
     private function stubReceiptDb(array $links, array $logs): \CodeIgniter\Database\BaseConnection
     {
         $finances = [
@@ -711,6 +762,7 @@ SQL;
 
         $makeResult = static fn(array $rows): object => new class($rows) {
             public function __construct(private array $rows) {}
+            public function getRowArray(): ?array { return $this->rows[0] ?? null; }
             public function getResultArray(): array { return $this->rows; }
         };
         $makeBuilder = static function (string $table) use ($links, $logs, $finances, $users, $makeResult): object {
@@ -737,6 +789,7 @@ SQL;
                 public function groupStart(): self { return $this; }
                 public function orWhere($key, $val = null): self { $this->filters['or:' . $key] = $val; return $this; }
                 public function groupEnd(): self { return $this; }
+                public function limit(int $limit): self { return $this; }
                 public function orderBy(...$args): self { return $this; }
                 public function getCompiledSelect(): string {
                     return json_encode(['table' => $this->table, 'filters' => $this->filters], JSON_THROW_ON_ERROR);
@@ -761,9 +814,14 @@ SQL;
             ->getMock();
         $db->method('tableExists')->willReturnCallback(static fn(string $t): bool => $t === ReceiptAllocation::TABLE);
         $db->method('table')->willReturnCallback(static fn(string $t): object => $makeBuilder($t));
-        $db->method('query')->willReturnCallback(static function (string $sql) use ($links, $makeResult): object {
+        $db->method('query')->willReturnCallback(static function (string $sql) use ($links, $logs, $makeResult): object {
             $spec = json_decode($sql, true, flags: JSON_THROW_ON_ERROR);
             $f = $spec['filters'];
+            if ($spec['table'] === 'activity_logs') {
+                return $makeResult(array_values(array_filter($logs, static fn(array $row): bool =>
+                    $row['clinic_id'] === $f['clinic_id'] && $row['entity_id'] === $f['entity_id']
+                    && $row['action'] === $f['action'])));
+            }
             $rows = array_values(array_filter($links, static fn(array $r): bool =>
                 $r['clinic_id'] === ($f['clinic_id'] ?? null)
                 && ($r['receipt_id'] === ($f['receipt_id'] ?? null) || $r['invoice_id'] === ($f['or:invoice_id'] ?? null))));

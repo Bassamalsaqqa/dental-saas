@@ -6,7 +6,8 @@ require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
 foreach (['ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
-    'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary'] as $class) {
+    'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary',
+    'InvoiceCorrectionMoney', 'FinanceTransferService'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 set_error_handler(static fn($level, $message) => throw new ErrorException($message));
@@ -183,13 +184,39 @@ foreach (['en', 'ar'] as $locale) {
     $print = view('finance/invoice', $copy + ['finance'=>['exchange_rate'=>0] + $converted, 'booked_unit'=>'ILS']);
     check(str_contains($print, $field('exchangeRate', lang('Finance.unknown'))), 'unusable historical rate');
 
-    $transfers = view('finance/transfers', $data);
-    $transferRetry = view('finance/transfers', $data + ['financeRetry'=>[
-        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.456'], 'errors'=>['amount'=>'Finance.creationFields.amount'],
+    $transferData = $data + ['reporting_currency' => 'ILS'];
+    $transfers = view('finance/transfers', $transferData);
+    $transferRetry = view('finance/transfers', $transferData + ['financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.456', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'Finance.creationFields.amount'],
     ]]);
     check(str_contains($transferRetry, 'Bank &amp; desk') && str_contains($transferRetry, 'value="13.456"')
+        && str_contains($transferRetry, 'name="expected_currency" value="ILS"')
+        && str_contains($transferRetry, '<bdi dir="ltr">ILS</bdi>')
         && str_contains($transferRetry, 'href="#transfer-amount"') && !str_contains($transferRetry, 'Finance.creationFields.')
         && str_contains($transferRetry, esc(lang('Finance.creationFields.amount'))), 'localized transfer recovery');
+    $mismatchRetry = view('finance/transfers', $data + ['reporting_currency' => 'USD', 'financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.45', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'FinanceTransfer.currencyChanged'],
+    ]]);
+    check(str_contains($mismatchRetry, 'Bank &amp; desk') && !str_contains($mismatchRetry, 'value="13.45"')
+        && str_contains($mismatchRetry, 'name="expected_currency" value="USD"')
+        && str_contains($mismatchRetry, '<bdi dir="ltr">USD</bdi>')
+        && str_contains($mismatchRetry, esc(lang('FinanceTransfer.currencyChanged')))
+        && !str_contains($mismatchRetry, 'FinanceTransfer.'), 'transfer currency mismatch recovery');
+    $missingCurrency = view('finance/transfers', $data);
+    check(str_contains($missingCurrency, esc(lang('FinanceTransfer.createCurrencyUnavailable')))
+        && str_contains($missingCurrency, 'class="button primary" disabled>')
+        && !str_contains($missingCurrency, '<bdi dir="ltr"></bdi>'), 'missing transfer currency fails closed');
+    $unavailableRetry = view('finance/transfers', $data + ['reporting_currency' => 'ZZZ', 'financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.45', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'FinanceTransfer.createCurrencyUnavailable'],
+    ]]);
+    check(str_contains($unavailableRetry, 'Bank &amp; desk') && !str_contains($unavailableRetry, 'value="13.45"')
+        && str_contains($unavailableRetry, esc(lang('FinanceTransfer.createCurrencyUnavailable')))
+        && !str_contains($unavailableRetry, esc(lang('FinanceTransfer.currencyChanged')))
+        && str_contains($unavailableRetry, 'class="button primary" disabled>')
+        && !str_contains($unavailableRetry, 'FinanceTransfer.'), 'unavailable transfer currency recovery');
     $employees = view('finance/employees', ['title'=>'Staff', 'employees'=>[
         ['employee_id'=>5, 'display_name'=>'Demo', 'reference_code'=>'S5', 'is_active'=>true],
     ]]);
