@@ -186,7 +186,6 @@ $jsConfig = [
         'reasonLabel' => $tRaw('reason'),
         'reasonOther' => $tRaw('reasonOther'),
         'noteOptional' => $tRaw('noteOptional'),
-        'notePlaceholder' => $tRaw('notePlaceholder'),
         'savedReasonPreview' => $tRaw('savedReasonPreview'),
         'reasonCounter' => $tRaw('reasonCounter'),
         'reasonTooLong' => $tRaw('reasonTooLong'),

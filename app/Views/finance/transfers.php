@@ -219,7 +219,7 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <aside class="record-panel treasury-transfer-context"><h2><?= esc($tr('ownerSummaryTitle')) ?></h2><dl class="workspace-counts"><div><dt><?= esc($tt('loadedTransfers')) ?></dt><dd><?= number_format($transferCount) ?></dd></div><div><dt><?= esc($tt('activeTotal')) ?></dt><dd><bdi dir="ltr"><?= esc($fmtCents($activeTotalCents)) ?></bdi></dd></div></dl><p class="report-empty"><?= esc(lang('Studio.transferLoadedWindow', ['count' => $transferCount])) ?></p><?php if ($unverifiedActiveUnits): ?><p class="form-notice form-notice--error" role="status"><?= esc($tt('mixedUnitsNotice')) ?></p><?php endif; ?><?php if ($reversedPairRows > 0): ?><p class="report-empty"><?= esc($tt('reversedExcludedNote')) ?></p><?php endif; ?><p class="report-empty"><?= esc($tt('limitNote')) ?></p></aside></div>
 
 <section class="record-panel"><header><h2><?= esc($tr('recentTransfers')) ?></h2></header>
-<table data-stack-records class="studio-grid" data-grid-widths="11,17,13,13,11,12,11,12"><thead><tr>
+<table data-stack-records class="studio-grid treasury-transfers-table" data-grid-widths="11,17,13,13,11,12,11,12"><thead><tr>
 <?php foreach (['date', 'transferType', 'fromAccount', 'toAccount', 'amount', 'notes'] as $label): ?><th scope="col"><?= esc($tr($label)) ?></th><?php endforeach; ?>
 <th scope="col"><?= esc($tt('status')) ?></th>
 <th scope="col"><?= esc($tt('actions')) ?></th>
@@ -260,15 +260,19 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 </td>
 <td>
 <?php if ($eligibleForReverse): ?>
-    <details>
+    <details class="transfer-reverse-disclosure">
         <summary><?= esc($tt('reverse')) ?></summary>
-        <form method="post" action="<?= base_url('finance/transfers/' . $tid . '/reverse') ?>" class="studio-form">
+        <form method="post" action="<?= base_url('finance/transfers/' . $tid . '/reverse') ?>" class="studio-form transfer-reverse-form">
             <?= csrf_field() ?>
             <?= view('components/studio_context') ?>
             <input type="hidden" name="key" value="<?= esc(bin2hex(random_bytes(16)), 'attr') ?>">
-            <label for="reverse-reason-<?= $tid ?>"><?= esc($tt('reason')) ?></label>
-            <input id="reverse-reason-<?= $tid ?>" type="text" name="reason" maxlength="240" required placeholder="<?= esc($tt('reasonPlaceholder'), 'attr') ?>">
-            <button type="submit" class="button secondary"><?= esc($tt('reviewReverse')) ?></button>
+            <div class="transfer-reverse-field">
+                <label for="reverse-reason-<?= $tid ?>"><?= esc($tt('reason')) ?></label>
+                <input id="reverse-reason-<?= $tid ?>" type="text" name="reason" dir="auto" maxlength="240" required>
+            </div>
+            <div class="transfer-reverse-actions">
+                <button type="submit" class="button secondary"><?= esc($tt('reviewReverse')) ?></button>
+            </div>
         </form>
     </details>
 <?php elseif ($isFinanceLinked): ?>

@@ -109,7 +109,6 @@ return [
     'wrongInvoice' => 'Wrong invoice selected',
     'separate' => 'Originally recorded separately',
     'noteOptional' => 'Optional detail',
-    'notePlaceholder' => 'Add a short detail if helpful (optional)',
     'noteLabel' => 'Note',
     'savedReasonPreview' => 'Will be saved as: {text}',
     'reasonCounter' => '{used} / {max} characters',

@@ -109,7 +109,6 @@ return [
     'wrongInvoice' => 'اختيار فاتورة بالخطأ',
     'separate' => 'سُجّلت الدفعة دون ربطها بفاتورة',
     'noteOptional' => 'توضيح اختياري',
-    'notePlaceholder' => 'أضف توضيحًا مختصرًا إن لزم (اختياري)',
     'noteLabel' => 'ملاحظة',
     'savedReasonPreview' => 'سيُحفظ السبب كالتالي: {text}',
     'reasonCounter' => '{used} / {max} حرف',

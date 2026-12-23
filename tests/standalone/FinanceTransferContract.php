@@ -281,6 +281,10 @@ foreach (['en', 'ar'] as $loc) {
         && str_contains($html, 'Bank ' . lang('FinanceTransfer.toAccountConnector') . ' Safe Cash')
         && !str_contains($html, ' → '), "Reversal preview uses localized connector instead of bidi-fragile arrow ({$loc})");
     $ok(str_contains($html, '-30.00 ILS') && str_contains($html, '+30.00 ILS') && str_contains($html, 'name="confirm" value="1"'), "Reversal deltas and confirm preserved ({$loc})");
+    // Reversal reason keeps its persistent associated label and omits a redundant truncating placeholder.
+    $ok(str_contains($html, '<label for="reverse-reason-4">' . esc(lang('FinanceTransfer.reason')) . '</label>')
+        && preg_match('/<input\b[^>]*\bid="reverse-reason-4"[^>]*>/', $html, $reasonInput) === 1
+        && !str_contains($reasonInput[0], 'placeholder='), "Reversal reason uses persistent label without placeholder ({$loc})");
     // Quick Summary uses plain capitalized count label and avoids database implementation jargon.
     $ok(str_contains($html, '<dt>' . esc(lang('FinanceTransfer.loadedTransfers')) . '</dt>')
         && !str_contains($html, '<dt>events</dt>'), "Quick Summary uses plain loaded-transfers label ({$loc})");

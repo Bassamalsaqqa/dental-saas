@@ -389,6 +389,10 @@ test('hydrated draft reason populates choice + detail and triggers dirty guard o
   const dInp = h.form.children.flatMap(c => c.children).flatMap(c => c.children).find(el => el.dataset?.rlDetailInput === '1');
   assert.equal(rSel.value, 'Originally recorded separately');
   assert.equal(dInp.value, 'Follow-up');
+  assert.ok(!dInp.placeholder, 'Optional detail relies on its persistent label rather than a truncating placeholder');
+  const dLabel = dInp.parentElement.querySelector('label');
+  assert.equal(dLabel?.htmlFor, dInp.id, 'Optional detail label is associated with input');
+  assert.equal(dLabel?.textContent, 'Optional detail');
 
   const pageEv = new Event('click', { cancelable: true });
   pageEv.button = 0;

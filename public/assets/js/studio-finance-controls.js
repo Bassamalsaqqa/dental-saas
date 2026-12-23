@@ -262,7 +262,6 @@
         detailInput.type = 'text';
         detailInput.maxLength = maxReasonLen;
         detailInput.dir = 'auto';
-        detailInput.placeholder = labels.notePlaceholder || '';
         detailInput.dataset.rlDetailInput = '1';
         detailField.append(detailLabel, detailInput);
 

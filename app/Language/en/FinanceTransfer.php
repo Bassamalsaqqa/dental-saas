@@ -19,7 +19,6 @@ return [
     'confirmReverse' => 'Confirm reversal',
     'reviewReverse' => 'Review reversal',
     'reason' => 'Reason for reversal',
-    'reasonPlaceholder' => 'Explain why this transfer is being reversed',
     'reasonRequired' => 'Enter a clear reason (up to 240 characters) before reversing this transfer.',
     'originalTransfer' => 'Original transfer',
     'compensatingLegs' => 'Compensating entry (both legs restored)',

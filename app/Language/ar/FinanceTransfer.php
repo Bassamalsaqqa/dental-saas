@@ -19,7 +19,6 @@ return [
     'confirmReverse' => 'تأكيد العكس',
     'reviewReverse' => 'مراجعة العكس',
     'reason' => 'سبب العكس',
-    'reasonPlaceholder' => 'وضّح سبب عكس هذا التحويل',
     'reasonRequired' => 'أدخل سببًا واضحًا (حتى 240 حرفًا) قبل عكس هذا التحويل.',
     'originalTransfer' => 'التحويل الأصلي',
     'compensatingLegs' => 'القيد العكسي (استعادة الطرفين)',
