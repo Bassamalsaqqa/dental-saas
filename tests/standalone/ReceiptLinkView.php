@@ -465,7 +465,7 @@ foreach (['en', 'ar'] as $locale) {
             'writes_enabled' => false, 'can_edit' => true, 'operations' => ['refund', 'apply'],
             'history' => $linked ? $history : [],
         ], $baseRecord);
-        foreach (['refundable', 'refundableWithRelease', 'available'] as $label) {
+        foreach (['refundable', 'refundableWithRelease', 'refundableTotalAcrossSources', 'refundMultiSourceHint', 'available'] as $label) {
             assertOk(!str_contains($paused, lang('ReceiptLink.' . $label)), "Paused $status hides $label ($locale)");
         }
         assertOk(str_contains($paused, lang('ReceiptLink.writesDisabled')), "Paused $status shows disabled notice ($locale)");
@@ -1067,6 +1067,103 @@ foreach (['en', 'ar'] as $locale) {
     assertOk(str_contains($classifyPreviewHtml, lang('ReceiptLink.previousClassification')), "Classify preview shows previous classification ($locale)");
     assertOk(str_contains($classifyPreviewHtml, lang('ReceiptLink.noCashChanges')), "Classify preview states no cash changes ($locale)");
     assertOk(!str_contains($classifyPreviewHtml, 'ReceiptLink.'), "No leaked keys in classify preview ($locale)");
+    $checks++;
+}
+
+// 20. R7 multi-source refundable balance presentation (EN & AR): no selection, each invoice selected, free=0 multi-invoice, single source
+$splitHistory = [
+    ['id' => 1, 'operation' => 'apply', 'business_date' => '2026-12-21', 'amount_base' => '100.00', 'currency' => 'ILS', 'invoice_id' => 101, 'invoice_number' => 'INV-101', 'receipt_id' => 42, 'receipt_number' => 'PAY-42', 'reason' => 'Split A'],
+    ['id' => 2, 'operation' => 'apply', 'business_date' => '2026-12-21', 'amount_base' => '50.00', 'currency' => 'ILS', 'invoice_id' => 102, 'invoice_number' => 'INV-102', 'receipt_id' => 42, 'receipt_number' => 'PAY-42', 'reason' => 'Split B'],
+];
+$extractHelp = static function (string $html): string {
+    $part = explode('id="rl-refund-amount-help"', $html)[1] ?? '';
+    return trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(explode('</small>', $part)[0] ? substr($part, strpos($part, '>') + 1, strpos($part, '</small>') - strpos($part, '>') - 1) : ''), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+};
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+
+    // 20a. Exact R7 reproducer: 50 free + 100 INV-101 + 50 INV-102 = 200 total across sources
+    $r7BasePanel = [
+        'funds' => [
+            'free' => 5000, 'recorded_free' => 5000,
+            'linked' => [101 => 10000, 102 => 5000],
+            'refunded' => 0, 'net' => 20000,
+            'refundable' => 5000, 'refundable_with_release' => 20000,
+            'void' => false,
+        ],
+        'total' => 20000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'move', 'release', 'refund', 'void'],
+        'choices' => $choices, 'history' => $splitHistory,
+        'clinic_today' => '2026-12-22',
+    ];
+    $r7NoSelHtml = renderReceiptLink($r7BasePanel, $baseRecord);
+    assertOk(str_contains($r7NoSelHtml, esc(lang('ReceiptLink.refundableTotalAcrossSources'))), "R7 labels combined total as across sources ($locale)");
+    assertOk(!str_contains($r7NoSelHtml, esc(lang('ReceiptLink.refundableWithRelease'))), "R7 does not use single-invoice label for multiple sources ($locale)");
+    assertOk(str_contains($r7NoSelHtml, esc(lang('ReceiptLink.refundMultiSourceHint'))), "R7 summary explains single-source rule and releasing first ($locale)");
+    assertOk(str_contains($r7NoSelHtml, 'aria-describedby="rl-refund-amount-help"'), "R7 amount input stays associated with help ($locale)");
+    assertOk(str_contains($r7NoSelHtml, 'aria-live="polite"'), "R7 refund help announces dynamic source limit changes ($locale)");
+    assertOk(str_contains($r7NoSelHtml, 'data-rl-refundable-cents="5000"') && str_contains($r7NoSelHtml, 'data-rl-refundable-with-release-cents="20000"'), "R7 preserves server data caps ($locale)");
+    $noSelHelp = $extractHelp($r7NoSelHtml);
+    assertOk(str_contains($noSelHelp, '50.00 ILS') && !str_contains($noSelHelp, '200.00 ILS'), "R7 initial help shows 50.00 ILS unassigned limit, not 200.00 ILS ($locale)");
+    assertOk(str_contains($noSelHelp, str_replace('{amount}', '50.00 ILS', lang('ReceiptLink.refundUnassignedLimitHelp'))), "R7 initial help matches localized unassigned template ($locale)");
+    $r7VisibleHtml = preg_replace('#<script\b[^>]*>.*?</script>#s', '', $r7NoSelHtml) ?? $r7NoSelHtml;
+    assertOk(!str_contains($r7VisibleHtml, '{amount}') && !str_contains($r7VisibleHtml, 'ReceiptLink.'), "R7 no unsubstituted placeholders or leaked keys in rendered HTML ($locale)");
+    $cfgJson = explode('</script>', explode('id="receipt-link-config">', $r7NoSelHtml)[1] ?? '')[0];
+    $cfg = json_decode($cfgJson, true, 512, JSON_THROW_ON_ERROR);
+    foreach (['refundUnassignedLimitHelp', 'refundChooseSourceHelp', 'refundSelectedInvoiceLimitHelp'] as $jsKey) {
+        assertOk(($cfg['labels'][$jsKey] ?? '') === lang('ReceiptLink.' . $jsKey), "R7 passes $jsKey to JS config ($locale)");
+    }
+
+    // 20b. SSR with draft pre-selecting INV-101 (100.00 ILS) and INV-102 (50.00 ILS)
+    foreach ([101 => '100.00 ILS', 102 => '50.00 ILS'] as $invId => $expectedLimit) {
+        $selPanel = $r7BasePanel;
+        $selPanel['draft'] = ['operation' => 'refund', 'from' => (string) $invId, 'amount' => '10.00'];
+        $selHtml = renderReceiptLink($selPanel, $baseRecord);
+        $selHelp = $extractHelp($selHtml);
+        assertOk(str_contains($selHelp, $expectedLimit) && !str_contains($selHelp, '200.00 ILS'), "R7 SSR draft INV-$invId shows $expectedLimit, not 200.00 ILS ($locale)");
+        assertOk(str_contains($selHelp, str_replace('{amount}', $expectedLimit, lang('ReceiptLink.refundSelectedInvoiceLimitHelp'))), "R7 SSR draft INV-$invId matches localized selected-invoice template ($locale)");
+    }
+
+    // 20c. Fully allocated across 2 invoices (free=0, INV-101=100, INV-102=50): initial help hides combined 150.00 ILS
+    $zeroFreeMultiHtml = renderReceiptLink([
+        'funds' => [
+            'free' => 0, 'recorded_free' => 0,
+            'linked' => [101 => 10000, 102 => 5000],
+            'refunded' => 0, 'net' => 15000,
+            'refundable' => 0, 'refundable_with_release' => 15000,
+            'void' => false,
+        ],
+        'total' => 15000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['move', 'release', 'refund', 'void'],
+        'choices' => $choices, 'history' => $splitHistory,
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(str_contains($zeroFreeMultiHtml, esc(lang('ReceiptLink.refundableTotalAcrossSources'))), "Zero-free multi-invoice labels total across sources ($locale)");
+    assertOk(str_contains($zeroFreeMultiHtml, esc(lang('ReceiptLink.refundMultiSourceHint'))), "Zero-free multi-invoice explains release first ($locale)");
+    assertOk(str_contains($zeroFreeMultiHtml, 'name="from" required'), "Zero-free multi-invoice keeps from required ($locale)");
+    $zeroFreeHelp = $extractHelp($zeroFreeMultiHtml);
+    assertOk(!str_contains($zeroFreeHelp, '150.00 ILS'), "Zero-free multi-invoice initial help hides combined 150.00 ILS ($locale)");
+    assertOk($zeroFreeHelp === lang('ReceiptLink.refundChooseSourceHelp'), "Zero-free multi-invoice prompts selecting one invoice first ($locale)");
+
+    // 20d. Single unassigned source (free=200, no linked invoices) keeps simple summary and help
+    $singleFreeHtml = renderReceiptLink([
+        'funds' => [
+            'free' => 20000, 'recorded_free' => 20000, 'linked' => [],
+            'refunded' => 0, 'net' => 20000,
+            'refundable' => 20000, 'refundable_with_release' => 20000,
+            'void' => false,
+        ],
+        'total' => 20000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'refund', 'void'],
+        'choices' => $choices, 'history' => [],
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(!str_contains($singleFreeHtml, esc(lang('ReceiptLink.refundableTotalAcrossSources'))), "Single free source hides combined total row ($locale)");
+    assertOk(!str_contains($singleFreeHtml, esc(lang('ReceiptLink.refundMultiSourceHint'))), "Single free source hides multi-source hint ($locale)");
+    assertOk(str_contains($extractHelp($singleFreeHtml), '200.00 ILS'), "Single free source keeps 200.00 ILS help ($locale)");
     $checks++;
 }
 

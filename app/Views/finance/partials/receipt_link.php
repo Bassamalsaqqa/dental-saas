@@ -24,6 +24,18 @@ $isInvoiceRecord = ($record['transaction_type'] ?? '') === 'invoice';
 $review = $panel['review'] ?? null;
 $choices = $panel['choices'] ?? null;
 $unit = (string) ($panel['unit'] ?? ($record['currency'] ?? ''));
+$renderAmountTemplate = static function (string $key, ?int $cents) use ($tRaw, $unit): string {
+    $template = $tRaw($key);
+    if ($cents === null) {
+        return esc($template);
+    }
+    $formatted = '<bdi dir="ltr">' . esc(Money::decimal($cents) . ' ' . $unit) . '</bdi>';
+    $parts = explode('{amount}', $template, 2);
+    if (count($parts) === 2) {
+        return esc($parts[0]) . $formatted . esc($parts[1]);
+    }
+    return esc($template) . ' (' . $formatted . ')';
+};
 $funds = $panel['funds'] ?? null;
 $history = is_array($panel['history'] ?? null) ? $panel['history'] : [];
 
@@ -61,6 +73,7 @@ $refundableCents = $hasRefundable ? max(0, (int) $funds['refundable']) : 0;
 $hasRefundableWithRelease = isset($funds['refundable_with_release']);
 $refundableWithReleaseCents = $hasRefundableWithRelease ? max(0, (int) $funds['refundable_with_release']) : $refundableCents;
 $freeCents = (int) ($funds['free'] ?? 0);
+$hasMultipleRefundSources = (($refundableCents > 0 ? 1 : 0) + count($linkedMap)) > 1;
 $recordedFreeCents = array_key_exists('recorded_remainder_cents', $panel) && $panel['recorded_remainder_cents'] !== null
     ? (int) $panel['recorded_remainder_cents']
     : (isset($funds['recorded_free']) ? (int) $funds['recorded_free'] : $freeCents);
@@ -199,6 +212,9 @@ $jsConfig = [
         'splitAmountRequired' => $tRaw('splitAmountRequired'),
         'amountExceedsRefundable' => $tRaw('amountExceedsRefundable'),
         'refundAmountHelp' => $tRaw('refundAmountHelp'),
+        'refundUnassignedLimitHelp' => $tRaw('refundUnassignedLimitHelp'),
+        'refundChooseSourceHelp' => $tRaw('refundChooseSourceHelp'),
+        'refundSelectedInvoiceLimitHelp' => $tRaw('refundSelectedInvoiceLimitHelp'),
         'refundFromRequired' => $tRaw('refundFromRequired'),
         'sameInvoiceError' => $tRaw('sameInvoiceError'),
         'applyNextStep' => $tRaw('applyNextStep'),
@@ -461,11 +477,14 @@ $jsConfig = [
             <?php endif ?>
             <?php if ($canRefundNow && $hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
                 <div>
-                    <dt><?= $t('refundableWithRelease') ?></dt>
+                    <dt><?= $t($hasMultipleRefundSources ? 'refundableTotalAcrossSources' : 'refundableWithRelease') ?></dt>
                     <dd><bdi dir="ltr"><?= esc(Money::decimal($refundableWithReleaseCents) . ' ' . $unit) ?></bdi></dd>
                 </div>
             <?php endif ?>
         </dl>
+        <?php if ($canRefundNow && $hasMultipleRefundSources && $hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
+            <p class="rl-meta"><?= $t('refundMultiSourceHint') ?></p>
+        <?php endif ?>
         <?php if ($classStatus === 'classified_advance' || (!$writesEnabled && in_array($classStatus, ['classified_income', 'unclassified_historical'], true))): ?>
             <p class="rl-meta"><strong><?= $t('class_' . $classStatus) ?></strong></p>
         <?php endif ?>
@@ -710,7 +729,28 @@ $jsConfig = [
 
                     <?php if ($op !== 'void'):
                         $refundFromRequired = $op === 'refund' && $linkedMap && $hasRefundable && $refundableCents === 0 && $refundableWithReleaseCents > 0;
-                        $initialRefundCap = $refundFromRequired ? $refundableWithReleaseCents : $refundableCents;
+                        $refundHelpKey = 'refundAmountHelp';
+                        $initialRefundCap = $refundableCents;
+                        if ($op === 'refund') {
+                            $selectedFromLinked = ($selectedFrom !== null && isset($linkedMap[$selectedFrom]))
+                                ? (int) $linkedMap[$selectedFrom]
+                                : null;
+                            if ($selectedFromLinked !== null) {
+                                $refundHelpKey = $hasMultipleRefundSources ? 'refundSelectedInvoiceLimitHelp' : 'refundAmountHelp';
+                                $initialRefundCap = $selectedFromLinked;
+                            } elseif ($refundFromRequired) {
+                                if ($hasMultipleRefundSources) {
+                                    $refundHelpKey = 'refundChooseSourceHelp';
+                                    $initialRefundCap = null;
+                                } else {
+                                    $refundHelpKey = 'refundFromRequired';
+                                    $initialRefundCap = $refundableWithReleaseCents;
+                                }
+                            } elseif ($hasMultipleRefundSources) {
+                                $refundHelpKey = 'refundUnassignedLimitHelp';
+                                $initialRefundCap = $refundableCents;
+                            }
+                        }
                     ?>
                         <div class="rl-field">
                             <label for="rl-<?= $op ?>-amount">
@@ -721,9 +761,8 @@ $jsConfig = [
                                    <?php if ($draftAmount !== ''): ?>value="<?= esc($draftAmount, 'attr') ?>"<?php endif ?>
                                    <?php if ($op === 'refund' && ($hasRefundable || $hasRefundableWithRelease)): ?>aria-describedby="rl-refund-amount-help"<?php endif ?>>
                             <?php if ($op === 'refund' && ($hasRefundable || $hasRefundableWithRelease)): ?>
-                                <small id="rl-refund-amount-help" class="rl-meta" data-rl-refund-help>
-                                    <?= $t($refundFromRequired ? 'refundFromRequired' : 'refundAmountHelp') ?>
-                                    (<bdi dir="ltr"><?= esc(Money::decimal($initialRefundCap) . ' ' . $unit) ?></bdi>)
+                                <small id="rl-refund-amount-help" class="rl-meta" data-rl-refund-help aria-live="polite">
+                                    <?= $renderAmountTemplate($refundHelpKey, $initialRefundCap) ?>
                                 </small>
                             <?php endif ?>
                         </div>

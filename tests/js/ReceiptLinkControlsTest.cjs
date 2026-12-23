@@ -108,6 +108,7 @@ class El extends EventTarget {
       if (s === 'input[name="amount"]') return el.tagName === 'INPUT' && el.name === 'amount';
       if (s === 'input[name="split"]') return el.tagName === 'INPUT' && el.name === 'split';
       if (s === '[data-rl-feedback]') return el.dataset.rlFeedback !== undefined;
+      if (s === '[data-rl-refund-help]') return el.dataset.rlRefundHelp !== undefined;
       if (s === '[data-rl-submit]') return el.dataset.rlSubmit !== undefined;
       if (s === '[data-rl-reason-container]') return el.dataset.rlReasonContainer !== undefined;
       if (s === '[data-rl-reason-input]') return el.dataset.rlReasonInput !== undefined;
@@ -122,7 +123,9 @@ class El extends EventTarget {
       return false;
     };
     const walk = node => {
+      if (!node || !Array.isArray(node.children)) return;
       for (const c of node.children) {
+        if (!c || typeof c !== 'object') continue;
         if (parts.some(p => match(c, p))) out.push(c);
         walk(c);
       }
@@ -461,4 +464,175 @@ test('classify radio selection marks form dirty without pre-checking attestation
   assert.equal(beforeUnload().defaultPrevented, true, 'Selecting a classification radio marks form dirty');
   r2.checked = false;
   assert.equal(beforeUnload().defaultPrevented, false, 'Clearing selection restores clean state');
+});
+
+test('R7 refund help and validation track unassigned vs each selected invoice in EN and AR', () => {
+  const nodeText = node => {
+    if (typeof node === 'string') return node;
+    if (!node) return '';
+    return (node.children || []).map(child => typeof child === 'string' ? child : (child.children?.length ? nodeText(child) : (child.textContent || ''))).join('');
+  };
+
+  const locales = [
+    {
+      name: 'en',
+      labels: {
+        refundAmountHelp: 'Up to the remaining refundable balance from this receipt.',
+        refundUnassignedLimitHelp: 'Unassigned funds limit: {amount}. Select one linked invoice to refund from it instead. To combine funds for one larger refund, remove invoice links first.',
+        refundChooseSourceHelp: 'Choose one linked invoice to see its refund limit. To combine funds across invoices for one larger refund, remove their links first.',
+        refundSelectedInvoiceLimitHelp: 'Selected invoice limit: {amount}. Each refund uses one source only; to refund more at once, remove invoice links first.',
+        refundFromRequired: 'Choose the linked invoice to release and refund from.',
+        amountExceedsRefundable: 'Amount exceeds what can still be refunded from this receipt.',
+        amountExceedsLinked: 'Amount exceeds the amount linked to this invoice.',
+        invalidAmount: 'Invalid amount',
+      },
+    },
+    {
+      name: 'ar',
+      labels: {
+        refundAmountHelp: 'بحد أقصى المبلغ المتبقي القابل للردّ من هذا الإيصال.',
+        refundUnassignedLimitHelp: 'حدّ الرصيد غير المربوط: {amount}. اختر فاتورة مربوطة واحدة للردّ منها بدلًا من ذلك. لجمع المبالغ في ردّ واحد أكبر، ألغِ ربط الفواتير أولًا.',
+        refundChooseSourceHelp: 'اختر فاتورة مربوطة واحدة لعرض حدّ الردّ الخاص بها. لجمع المبالغ من عدة فواتير في ردّ واحد أكبر، ألغِ ربطها أولًا.',
+        refundSelectedInvoiceLimitHelp: 'حدّ الفاتورة المختارة: {amount}. يستخدم كل ردّ مصدرًا واحدًا فقط؛ لردّ مبلغ أكبر دفعة واحدة، ألغِ ربط الفواتير أولًا.',
+        refundFromRequired: 'اختر الفاتورة المربوطة لإلغاء ربطها وردّ المبلغ منها.',
+        amountExceedsRefundable: 'المبلغ يتجاوز المتبقي القابل للردّ من هذا الإيصال.',
+        amountExceedsLinked: 'المبلغ يتجاوز المبلغ المربوط بهذه الفاتورة.',
+        invalidAmount: 'أدخل مبلغًا صحيحًا بحد أقصى خانتين عشريتين.',
+      },
+    },
+  ];
+
+  const mountRefund = ({ labels, freeCents, withReleaseCents, linked, fromRequired = false }) => {
+    const docCallbacks = new Map();
+    const root = new El('section', { id: 'receipt-links' });
+    const configEl = new El('script', {
+      id: 'receipt-link-config',
+      textContent: JSON.stringify({ unit: 'ILS', maxReasonLen: 240, labels, reasonOptions: {} }),
+    });
+    const form = new El('form');
+    form.dataset.rlForm = 'refund';
+    form.dataset.rlRefundableCents = String(freeCents);
+    form.dataset.rlRefundableWithReleaseCents = String(withReleaseCents);
+
+    let fromSelect = null;
+    if (linked.length) {
+      fromSelect = new El('select', { name: 'from', required: fromRequired });
+      fromSelect.add(new El('option', { value: '', textContent: '—' }));
+      for (const [id, cents] of linked) {
+        const opt = new El('option', { value: String(id), textContent: `INV-${id}` });
+        opt.dataset.linkedCents = String(cents);
+        fromSelect.add(opt);
+      }
+      fromSelect.value = '';
+      form.append(fromSelect);
+    }
+
+    const amountInput = new El('input', { name: 'amount', required: true, value: '' });
+    const helpEl = new El('small', { id: 'rl-refund-amount-help' });
+    helpEl.dataset.rlRefundHelp = '';
+    helpEl.replaceChildren = function (...nodes) { this.children = nodes; };
+    const feedback = new El('p');
+    feedback.dataset.rlFeedback = '';
+    const submitBtn = new El('button', { type: 'submit' });
+    submitBtn.dataset.rlSubmit = '';
+    form.append(amountInput, helpEl, feedback, submitBtn);
+    root.append(form);
+
+    vm.runInNewContext(source, {
+      URL,
+      Event,
+      location: { href: 'https://clinic.test/finance/42?correct=1', origin: 'https://clinic.test', pathname: '/finance/42', search: '?correct=1', hash: '', assign: () => {} },
+      history: { state: null, replaceState: () => {} },
+      requestAnimationFrame: cb => cb(),
+      document: {
+        body: {},
+        activeElement: {},
+        referrer: '',
+        addEventListener: (name, cb) => { if (!docCallbacks.has(name)) docCallbacks.set(name, []); docCallbacks.get(name).push(cb); },
+        getElementById: id => id === 'receipt-links' ? root : id === 'receipt-link-config' ? configEl : null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: tag => new El(tag),
+      },
+      window: { addEventListener: () => {} },
+      Option: function Option(text, value) { return new El('option', { textContent: text, value }); },
+    });
+    for (const cb of docCallbacks.get('DOMContentLoaded') || []) cb();
+    return { fromSelect, amountInput, helpEl, feedback };
+  };
+
+  for (const { name, labels } of locales) {
+    // 1. Exact R7 scenario: 50 free + 100 INV-101 + 50 INV-102 (200 total across sources)
+    const r7 = mountRefund({
+      labels, freeCents: 5000, withReleaseCents: 20000,
+      linked: [[101, 10000], [102, 5000]], fromRequired: false,
+    });
+    assert.equal(nodeText(r7.helpEl), labels.refundUnassignedLimitHelp.replace('{amount}', '50.00 ILS'), `Initial help shows unassigned 50.00 ILS (${name})`);
+    assert.ok(!nodeText(r7.helpEl).includes('200.00 ILS'), `Initial help never advertises combined 200.00 ILS (${name})`);
+    assert.equal(r7.helpEl.children.find(c => c?.tagName === 'BDI')?.dir, 'ltr', `Amount wrapped in LTR bdi (${name})`);
+
+    r7.amountInput.value = '75.00';
+    r7.amountInput.dispatchEvent(new Event('input'));
+    assert.equal(r7.amountInput.customError, labels.amountExceedsRefundable, `Blocks 75.00 on unassigned 50.00 (${name})`);
+
+    // Select INV-101 (100.00 ILS)
+    r7.fromSelect.value = '101';
+    r7.fromSelect.dispatchEvent(new Event('change'));
+    assert.equal(nodeText(r7.helpEl), labels.refundSelectedInvoiceLimitHelp.replace('{amount}', '100.00 ILS'), `INV-101 shows 100.00 ILS limit (${name})`);
+    assert.equal(r7.amountInput.customError, '', `75.00 allowed when INV-101 selected (${name})`);
+    r7.amountInput.value = '120.00';
+    r7.amountInput.dispatchEvent(new Event('input'));
+    assert.equal(r7.amountInput.customError, labels.amountExceedsLinked, `Blocks 120.00 on INV-101 100.00 (${name})`);
+
+    // Select INV-102 (50.00 ILS)
+    r7.fromSelect.value = '102';
+    r7.fromSelect.dispatchEvent(new Event('change'));
+    assert.equal(nodeText(r7.helpEl), labels.refundSelectedInvoiceLimitHelp.replace('{amount}', '50.00 ILS'), `INV-102 shows 50.00 ILS limit (${name})`);
+    assert.equal(r7.amountInput.customError, labels.amountExceedsLinked, `Blocks 120.00 on INV-102 50.00 (${name})`);
+    r7.amountInput.value = '50.00';
+    r7.amountInput.dispatchEvent(new Event('input'));
+    assert.equal(r7.amountInput.customError, '', `Allows 50.00 on INV-102 (${name})`);
+
+    // Switch back to unassigned ('')
+    r7.amountInput.value = '75.00';
+    r7.fromSelect.value = '';
+    r7.fromSelect.dispatchEvent(new Event('change'));
+    assert.equal(nodeText(r7.helpEl), labels.refundUnassignedLimitHelp.replace('{amount}', '50.00 ILS'), `Resetting selection restores unassigned 50.00 ILS limit (${name})`);
+    assert.equal(r7.amountInput.customError, labels.amountExceedsRefundable, `Blocks 75.00 after clearing selection (${name})`);
+
+    // 2. Zero free + 2 linked invoices (100 + 50 = 150 total): hides 150.00 ILS until one invoice is chosen
+    const zeroMulti = mountRefund({
+      labels, freeCents: 0, withReleaseCents: 15000,
+      linked: [[101, 10000], [102, 5000]], fromRequired: true,
+    });
+    assert.equal(nodeText(zeroMulti.helpEl), labels.refundChooseSourceHelp, `Zero-free multi-invoice hides combined cap (${name})`);
+    assert.ok(!nodeText(zeroMulti.helpEl).includes('150.00 ILS'), `Never shows 150.00 ILS before selecting invoice (${name})`);
+    assert.equal(zeroMulti.fromSelect.customError, labels.refundFromRequired, `Requires invoice selection before refund (${name})`);
+
+    zeroMulti.fromSelect.value = '101';
+    zeroMulti.fromSelect.dispatchEvent(new Event('change'));
+    assert.equal(nodeText(zeroMulti.helpEl), labels.refundSelectedInvoiceLimitHelp.replace('{amount}', '100.00 ILS'), `Zero-free INV-101 shows 100.00 ILS (${name})`);
+
+    zeroMulti.fromSelect.value = '102';
+    zeroMulti.fromSelect.dispatchEvent(new Event('change'));
+    assert.equal(nodeText(zeroMulti.helpEl), labels.refundSelectedInvoiceLimitHelp.replace('{amount}', '50.00 ILS'), `Zero-free INV-102 shows 50.00 ILS (${name})`);
+
+    // 3. Single linked invoice (free=0, INV-101=200): 200.00 ILS IS valid single-action cap
+    const singleLinked = mountRefund({
+      labels, freeCents: 0, withReleaseCents: 20000,
+      linked: [[101, 20000]], fromRequired: true,
+    });
+    assert.ok(nodeText(singleLinked.helpEl).includes('200.00 ILS'), `Single linked invoice shows 200.00 ILS (${name})`);
+    assert.ok(nodeText(singleLinked.helpEl).startsWith(labels.refundFromRequired), `Single linked invoice prompts selection (${name})`);
+    singleLinked.fromSelect.value = '101';
+    singleLinked.fromSelect.dispatchEvent(new Event('change'));
+    assert.ok(nodeText(singleLinked.helpEl).startsWith(labels.refundAmountHelp) && nodeText(singleLinked.helpEl).includes('200.00 ILS'), `Single linked invoice keeps clean 200.00 ILS cap (${name})`);
+
+    // 4. Single unassigned source (free=200, no linked invoices)
+    const singleFree = mountRefund({
+      labels, freeCents: 20000, withReleaseCents: 20000,
+      linked: [], fromRequired: false,
+    });
+    assert.ok(nodeText(singleFree.helpEl).startsWith(labels.refundAmountHelp) && nodeText(singleFree.helpEl).includes('200.00 ILS'), `Single free source keeps 200.00 ILS help (${name})`);
+  }
 });

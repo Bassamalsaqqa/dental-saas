@@ -154,22 +154,51 @@
         openContainingDetails(event.target);
       }, true);
 
+      const renderRefundHelp = (template, capCents) => {
+        if (capCents === null || capCents === undefined || Number.isNaN(capCents)) {
+          refundHelp.replaceChildren(template);
+          return;
+        }
+        const bdi = document.createElement('bdi');
+        bdi.dir = 'ltr';
+        bdi.textContent = formatCents(capCents, unit);
+        const marker = '{amount}';
+        const idx = template.indexOf(marker);
+        if (idx === -1) {
+          refundHelp.replaceChildren(template + ' (', bdi, ')');
+          return;
+        }
+        refundHelp.replaceChildren(template.slice(0, idx), bdi, template.slice(idx + marker.length));
+      };
+
       const syncRefundHelp = () => {
         if (op !== 'refund' || !refundHelp) return;
         const fromLinked = fromSelect?.value ? fromSelect.selectedOptions?.[0]?.dataset?.linkedCents : null;
-        let text = labels.refundAmountHelp || '';
-        let cap = refundableCents;
+        const linkedCount = fromSelect
+          ? Array.from(fromSelect.options).filter(option => option.value !== '').length
+          : 0;
+        const hasMultipleSources = linkedCount > 1 || (linkedCount >= 1 && (refundableCents ?? 0) > 0);
+
         if (fromSelect?.value && fromLinked !== null && fromLinked !== undefined) {
-          cap = Number(fromLinked);
-        } else if (fromSelect?.required) {
-          text = labels.refundFromRequired || text;
-          cap = refundableWithReleaseCents;
+          const text = hasMultipleSources
+            ? (labels.refundSelectedInvoiceLimitHelp || labels.refundAmountHelp || '')
+            : (labels.refundAmountHelp || '');
+          renderRefundHelp(text, Number(fromLinked));
+          return;
         }
-        refundHelp.replaceChildren(text + ' (');
-        const bdi = document.createElement('bdi');
-        bdi.dir = 'ltr';
-        bdi.textContent = formatCents(cap ?? 0, unit);
-        refundHelp.append(bdi, ')');
+        if (fromSelect?.required) {
+          if (hasMultipleSources) {
+            renderRefundHelp(labels.refundChooseSourceHelp || labels.refundFromRequired || '', null);
+          } else {
+            renderRefundHelp(labels.refundFromRequired || labels.refundAmountHelp || '', refundableWithReleaseCents);
+          }
+          return;
+        }
+        if (hasMultipleSources) {
+          renderRefundHelp(labels.refundUnassignedLimitHelp || labels.refundAmountHelp || '', refundableCents);
+          return;
+        }
+        renderRefundHelp(labels.refundAmountHelp || '', refundableCents);
       };
 
       const prefillReleaseAmount = () => {
