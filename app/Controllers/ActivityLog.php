@@ -77,8 +77,9 @@ class ActivityLog extends BaseController
             $all = $filtered ? $this->activityLogModel->builder()
                 ->where('activity_logs.clinic_id', $clinicId)->countAllResults() : $total;
 
-            $canViewFinance = null;
-            $activities = $this->presentBatch((int) $clinicId, $rows, $canViewFinance);
+            $permissions = [];
+            $availableCache = [];
+            $activities = $this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, true);
 
             return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
                 'success' => true,
@@ -161,7 +162,8 @@ class ActivityLog extends BaseController
             ActivityPresentation::csv($handle, ['ID','Date','User','Email','Action','Entity Type','Entity ID',
                 'Description','IP Address','User Agent']);
         }
-        $canViewFinance = null;
+        $permissions = [];
+        $availableCache = [];
         do {
             $rows = [];
             while (count($rows) < 100 && ($row = $result->getUnbufferedRow('array'))) {
@@ -170,7 +172,7 @@ class ActivityLog extends BaseController
             if ($rows === []) {
                 break;
             }
-            foreach ($this->presentBatch((int) $clinicId, $rows, $canViewFinance) as $activity) {
+            foreach ($this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, $readable) as $activity) {
                 if ($readable) {
                     ActivityPresentation::readableCsv($handle, $activity);
                 } else {
@@ -192,22 +194,69 @@ class ActivityLog extends BaseController
             ->setBody($csv);
     }
 
-    /** Resolve clinic-scoped references and legacy payment amounts in one bounded batch. */
-    private function presentBatch(int $clinicId, array $rows, ?bool &$canViewFinance = null): array
+    /** Standard CSV only prints title deltas; readable CSV and API inspect all permitted details and links. */
+    private function needsInspection(array $row, bool $includeDetails): bool
     {
+        if ($includeDetails) {
+            return true;
+        }
+        $type = $row['entity_type'] ?? '';
+        return in_array($type, ['finance', 'finance_transfer'], true)
+            || (in_array($type, ['treatment', 'examination', 'prescription'], true) && ($row['action'] ?? '') === 'update');
+    }
+
+    /** Resolve clinic-scoped references and legacy payment amounts in one bounded batch. */
+    private function presentBatch(
+        int $clinicId,
+        array $rows,
+        array &$permissions = [],
+        array &$availableCache = [],
+        bool $includeDetails = true
+    ): array {
         if ($rows === []) {
             return [];
         }
-        $types = array_values(array_unique(array_column($rows, 'entity_type')));
-        $links = ActivityPresentation::links('has_permission', $types);
+        $can = static function (string $module, string $action) use (&$permissions): bool {
+            $key = $module . ':' . $action;
+            return $permissions[$key] ??= (bool) has_permission($module, $action);
+        };
+        $inspectRows = $includeDetails ? $rows : array_values(array_filter(
+            $rows,
+            fn (array $row): bool => $this->needsInspection($row, false)
+        ));
+        $types = array_values(array_unique(array_column($inspectRows, 'entity_type')));
+        $links = $types === [] ? [] : ActivityPresentation::links($can, $types);
         $lookupLinks = $links;
-        if (in_array('finance_transfer', $types, true)) {
-            $canViewFinance ??= has_permission('finance', 'view');
-            if ($canViewFinance) {
-                $lookupLinks['finance_transfer'] = base_url('finance/transfers');
+        if (in_array('finance_transfer', $types, true) && $can('finance', 'view')) {
+            $lookupLinks['finance_transfer'] = base_url('finance/transfers');
+        }
+        $unresolvedRows = [];
+        $unresolvedLinks = [];
+        foreach ($inspectRows as $row) {
+            $type = $row['entity_type'] ?? '';
+            $idKey = ActivityPresentation::id($row['entity_id'] ?? null);
+            if ($idKey === null || !isset($lookupLinks[$type]) || array_key_exists($idKey, $availableCache[$type] ?? [])) {
+                continue;
+            }
+            $unresolvedRows[] = $row;
+            $unresolvedLinks[$type] = $lookupLinks[$type];
+        }
+        $batchAvailable = [];
+        if ($unresolvedRows !== []) {
+            $fetched = $this->activityLogModel->availableRecords($clinicId, $unresolvedRows, $unresolvedLinks);
+            foreach ($unresolvedRows as $row) {
+                $type = $row['entity_type'] ?? '';
+                $idKey = ActivityPresentation::id($row['entity_id'] ?? null);
+                if ($idKey === null || !isset($unresolvedLinks[$type])) {
+                    continue;
+                }
+                $found = isset($fetched[$type][$idKey]);
+                $batchAvailable[$type][$idKey] = $found;
+                if (count($availableCache[$type] ?? []) < 2000 || array_key_exists($idKey, $availableCache[$type] ?? [])) {
+                    $availableCache[$type][$idKey] = $found;
+                }
             }
         }
-        $available = $this->activityLogModel->availableRecords($clinicId, $rows, $lookupLinks);
         if (isset($links['finance'])) {
             $rows = $this->activityLogModel->withPaymentAmounts($clinicId, $rows);
         }
@@ -215,19 +264,19 @@ class ActivityLog extends BaseController
         foreach ($rows as $row) {
             $type = $row['entity_type'] ?? '';
             $idKey = ActivityPresentation::id($row['entity_id'] ?? null);
-            $inspect = $idKey !== null && isset($available[$type][$idKey]);
-            if ($inspect && $type === 'appointment' && ($row['action'] ?? '') === 'status') {
-                $canViewFinance ??= has_permission('finance', 'view');
-                if (!$canViewFinance) {
-                    $row['metadata'] = null;
-                }
+            $inspect = $idKey !== null && isset($lookupLinks[$type])
+                && ($availableCache[$type][$idKey] ?? $batchAvailable[$type][$idKey] ?? false);
+            if ($includeDetails && $inspect && $type === 'appointment' && ($row['action'] ?? '') === 'status' && !$can('finance', 'view')) {
+                $row['metadata'] = null;
             }
             $activity = $this->formatActivity($row, $inspect);
-            if ($type === 'finance_transfer' && $inspect) {
-                $activity['entity_url'] = base_url('finance/transfers');
-            } elseif ($inspect && isset($links[$type]) && ($row['action'] ?? '') !== 'delete'
-                && !($type === 'inventory' && ($row['action'] ?? '') === 'usage')) {
-                $activity['entity_url'] = rtrim($links[$type], '/') . '/' . $idKey;
+            if ($includeDetails) {
+                if ($type === 'finance_transfer' && $inspect) {
+                    $activity['entity_url'] = base_url('finance/transfers');
+                } elseif ($inspect && isset($links[$type]) && ($row['action'] ?? '') !== 'delete'
+                    && !($type === 'inventory' && ($row['action'] ?? '') === 'usage')) {
+                    $activity['entity_url'] = rtrim($links[$type], '/') . '/' . $idKey;
+                }
             }
             $activities[] = $activity;
         }

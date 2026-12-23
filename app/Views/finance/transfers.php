@@ -111,7 +111,6 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <div class="record-workspace">
 <header class="record-heading"><div><h1><?= esc($tr('treasuryTransfers')) ?></h1></div><nav><a class="button secondary" data-form-cancel href="<?= base_url('finance') ?>"><?= esc($tr('finance')) ?></a><?php if (!empty($can_access_finance_reports)): ?><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc($tr('backToReports')) ?></a><?php endif; ?></nav></header>
 <?= view('components/studio_workflow_navigation', ['workflowArea' => 'money', 'can_access_finance_reports' => $can_access_finance_reports ?? false]) ?>
-<?php if (session('success')): ?><p class="form-notice form-notice--success" role="status"><?= esc(session('success')) ?></p><?php endif; ?>
 <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 
 <?php if ($canShowDrawer && ($closing !== null || $drawer !== null || $drawerLimit)): ?>
@@ -163,10 +162,10 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 ?>
 <section class="record-panel" id="transfer-review" tabindex="-1" aria-label="<?= esc($tt('reverseTitle')) ?>">
 <header><h2><?= esc($tt('reverseTitle')) ?> · <bdi dir="ltr">TRF-<?= $origId ?></bdi></h2></header>
-<p class="form-notice form-notice--error" role="status"><?= esc($tt('noMoneyChanged')) ?></p>
+<p class="form-notice" role="status"><?= esc($tt('noMoneyChanged')) ?></p>
 <dl class="workspace-counts">
-<div><dt><?= esc($tt('originalTransfer')) ?></dt><dd><bdi dir="ltr">TRF-<?= $origId ?> · <?= esc($pvAmount) ?></bdi> · <?= esc($accountLabel($pv['original_from_account'] ?? null)) ?> → <?= esc($accountLabel($pv['original_to_account'] ?? null)) ?></dd></div>
-<div><dt><?= esc($tt('compensatingLegs')) ?></dt><dd><bdi dir="ltr"><?= esc($pvAmount) ?></bdi> · <?= esc($accountLabel($pv['from_account'] ?? null)) ?> → <?= esc($accountLabel($pv['to_account'] ?? null)) ?></dd></div>
+<div><dt><?= esc($tt('originalTransfer')) ?></dt><dd><bdi dir="ltr">TRF-<?= $origId ?> · <?= esc($pvAmount) ?></bdi> · <?= esc($accountLabel($pv['original_from_account'] ?? null)) ?> <?= esc($tt('toAccountConnector')) ?> <?= esc($accountLabel($pv['original_to_account'] ?? null)) ?></dd></div>
+<div><dt><?= esc($tt('compensatingLegs')) ?></dt><dd><bdi dir="ltr"><?= esc($pvAmount) ?></bdi> · <?= esc($accountLabel($pv['from_account'] ?? null)) ?> <?= esc($tt('toAccountConnector')) ?> <?= esc($accountLabel($pv['to_account'] ?? null)) ?></dd></div>
 <div><dt><?= esc($tt('originalDate')) ?></dt><dd><bdi dir="ltr"><?= esc((string) ($pv['original_transfer_date'] ?? '—')) ?></bdi></dd></div>
 <div><dt><?= esc($tt('effectiveDate')) ?></dt><dd><bdi dir="ltr"><?= esc((string) ($pv['effective_date'] ?? $clinicToday)) ?></bdi></dd></div>
 <div><dt><?= esc($tt('reason')) ?></dt><dd><bdi><?= esc((string) ($pv['reason'] ?? '')) ?></bdi></dd></div>
@@ -217,7 +216,7 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <div class="form-field form-field--wide"><label for="transfer-notes"><?= esc($tr('notes')) ?></label><textarea name="notes" id="transfer-notes" rows="3"><?= esc($fields['notes'] ?? '') ?></textarea></div></div>
 <p class="report-empty"><?= esc($tt('retryIdHint')) ?></p>
 <footer class="reports-filter-actions"><button type="submit" class="button primary" <?= $unit !== '' && has_permission('finance', 'create') ? '' : 'disabled' ?>><?= esc($tr('recordTransfer')) ?></button></footer></form></section>
-<aside class="record-panel treasury-transfer-context"><h2><?= esc($tr('ownerSummaryTitle')) ?></h2><dl class="workspace-counts"><div><dt><?= esc($tr('eventsLabel')) ?></dt><dd><?= number_format($transferCount) ?></dd></div><div><dt><?= esc($tt('activeTotal')) ?></dt><dd><bdi dir="ltr"><?= esc($fmtCents($activeTotalCents)) ?></bdi></dd></div></dl><p class="report-empty"><?= esc(lang('Studio.transferLoadedWindow', ['count' => $transferCount])) ?></p><?php if ($unverifiedActiveUnits): ?><p class="form-notice form-notice--error" role="status"><?= esc($tt('mixedUnitsNotice')) ?></p><?php endif; ?><?php if ($reversedPairRows > 0): ?><p class="report-empty"><?= esc($tt('reversedExcludedNote')) ?></p><?php endif; ?><p class="report-empty"><?= esc($tt('limitNote')) ?></p></aside></div>
+<aside class="record-panel treasury-transfer-context"><h2><?= esc($tr('ownerSummaryTitle')) ?></h2><dl class="workspace-counts"><div><dt><?= esc($tt('loadedTransfers')) ?></dt><dd><?= number_format($transferCount) ?></dd></div><div><dt><?= esc($tt('activeTotal')) ?></dt><dd><bdi dir="ltr"><?= esc($fmtCents($activeTotalCents)) ?></bdi></dd></div></dl><p class="report-empty"><?= esc(lang('Studio.transferLoadedWindow', ['count' => $transferCount])) ?></p><?php if ($unverifiedActiveUnits): ?><p class="form-notice form-notice--error" role="status"><?= esc($tt('mixedUnitsNotice')) ?></p><?php endif; ?><?php if ($reversedPairRows > 0): ?><p class="report-empty"><?= esc($tt('reversedExcludedNote')) ?></p><?php endif; ?><p class="report-empty"><?= esc($tt('limitNote')) ?></p></aside></div>
 
 <section class="record-panel"><header><h2><?= esc($tr('recentTransfers')) ?></h2></header>
 <table data-stack-records class="studio-grid" data-grid-widths="11,17,13,13,11,12,11,12"><thead><tr>

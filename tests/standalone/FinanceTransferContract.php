@@ -143,6 +143,13 @@ foreach ([json_encode(null), json_encode('bad'), json_encode(['id' => 12, 'booke
 $en = require $root . '/app/Language/en/FinanceTransfer.php';
 $ar = require $root . '/app/Language/ar/FinanceTransfer.php';
 $ok(array_keys($en) === array_keys($ar), 'EN and AR FinanceTransfer keys match exactly');
+// Drawer account names match canonical Finance.liquidityAccount.* labels for the same three accounts.
+$finEn = require $root . '/app/Language/en/Finance.php';
+$finAr = require $root . '/app/Language/ar/Finance.php';
+foreach (['safeCash' => 'safe_cash', 'bank' => 'bank', 'undepositedChecks' => 'undeposited_checks'] as $tk => $acc) {
+    $ok($en[$tk] === $finEn['liquidityAccount.' . $acc], "EN {$tk} matches Finance.liquidityAccount.{$acc}");
+    $ok($ar[$tk] === $finAr['liquidityAccount.' . $acc], "AR {$tk} matches Finance.liquidityAccount.{$acc}");
+}
 foreach (['en' => $en, 'ar' => $ar] as $loc => $map) {
     foreach ($map as $k => $v) {
         $ok(is_string($v) && $v !== '' && mb_check_encoding($v, 'UTF-8') && !str_contains($v, "\u{FFFD}") && !str_contains($v, '??'),
@@ -202,7 +209,8 @@ function asset_version($p): string { return 'test'; }
 function csrf_field(): string { return '<input type="hidden" name="csrf" value="syn">'; }
 function has_permission($m, $a): bool { return true; }
 function formatCurrency($a): string { return number_format((float) $a, 2) . ' ILS'; }
-function session($k = null) { return null; }
+$GLOBALS['t_session'] = [];
+function session($k = null) { return $k === null ? null : ($GLOBALS['t_session'][$k] ?? null); }
 function view($name, $data = []): string {
     if ($name === 'finance/partials/creation_errors') {
         extract($data, EXTR_SKIP);
@@ -261,7 +269,26 @@ $baseVars = [
 ];
 foreach (['en', 'ar'] as $loc) {
     $GLOBALS['t_locale'] = $loc;
+    $GLOBALS['t_session'] = ['success' => 'Saved <ok>', 'error' => 'Error <bad>'];
     $html = $render($baseVars);
+    $GLOBALS['t_session'] = [];
+    // layouts/studio.php owns session('success'); transfers.php must not duplicate it while keeping session('error').
+    $ok(!str_contains($html, 'Saved &lt;ok&gt;') && !str_contains($html, 'form-notice--success'), "No duplicate success banner inside transfers view ({$loc})");
+    $ok(str_contains($html, 'class="form-notice form-notice--error" role="alert">Error &lt;bad&gt;</p>'), "Error notice still rendered and escaped ({$loc})");
+    // Reversal preview stays neutral (not error red), keeps deltas/confirm/cancel, and uses plain connector text.
+    $ok(str_contains($html, '<p class="form-notice" role="status">' . esc(lang('FinanceTransfer.noMoneyChanged')) . '</p>'), "Reversal neutrality notice uses neutral surface ({$loc})");
+    $ok(str_contains($html, 'Safe Cash ' . lang('FinanceTransfer.toAccountConnector') . ' Bank')
+        && str_contains($html, 'Bank ' . lang('FinanceTransfer.toAccountConnector') . ' Safe Cash')
+        && !str_contains($html, ' → '), "Reversal preview uses localized connector instead of bidi-fragile arrow ({$loc})");
+    $ok(str_contains($html, '-30.00 ILS') && str_contains($html, '+30.00 ILS') && str_contains($html, 'name="confirm" value="1"'), "Reversal deltas and confirm preserved ({$loc})");
+    // Quick Summary uses plain capitalized count label and avoids database implementation jargon.
+    $ok(str_contains($html, '<dt>' . esc(lang('FinanceTransfer.loadedTransfers')) . '</dt>')
+        && !str_contains($html, '<dt>events</dt>'), "Quick Summary uses plain loaded-transfers label ({$loc})");
+    $allCopy = implode("\n", $loc === 'en' ? $en : $ar);
+    foreach (['foreign-key', 'idempotency', 'settlement requests', 'immutable audit', 'settlement schema', 'request key',
+              'مفتاح أجنبي', 'طلبات التسوية', 'سجلات التدقيق الثابتة', 'مخطط التسويات', 'مفتاح طلب'] as $jargon) {
+        $ok(stripos($allCopy, $jargon) === false && stripos($html, $jargon) === false, "No technical jargon '{$jargon}' ({$loc})");
+    }
     $ok(str_contains($html, 'name="expected_currency" value="ILS"')
         && str_contains($html, 'for="transfer-amount">' . esc(lang('Finance.amount')) . ' <bdi dir="ltr">ILS</bdi>'), "Amount displays submitted currency ({$loc})");
     $retryHtml = $render(['reporting_currency' => 'USD', 'financeRetry' => [

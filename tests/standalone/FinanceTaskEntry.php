@@ -40,6 +40,7 @@ function has_permission($module, $action) { return in_array("$module:$action", $
 function old($key, $default = '') { return $GLOBALS['post'][$key] ?? $default; }
 function session($key = null) {
     if ($key === '_ci_old_input') return ['post' => $GLOBALS['post']];
+    if ($key !== null && isset($GLOBALS['flash']) && array_key_exists($key, $GLOBALS['flash'])) return $GLOBALS['flash'][$key];
     if ($key !== null) return null;
     return new class {
         function get() { return null; }
@@ -217,9 +218,15 @@ foreach (['en', 'ar'] as $locale) {
         && !str_contains($unavailableRetry, esc(lang('FinanceTransfer.currencyChanged')))
         && str_contains($unavailableRetry, 'class="button primary" disabled>')
         && !str_contains($unavailableRetry, 'FinanceTransfer.'), 'unavailable transfer currency recovery');
+    $flash = ['success' => 'Employee saved <ok>', 'error' => 'Employee error <bad>'];
     $employees = view('finance/employees', ['title'=>'Staff', 'employees'=>[
         ['employee_id'=>5, 'display_name'=>'Demo', 'reference_code'=>'S5', 'is_active'=>true],
     ]]);
+    $flash = [];
+    // layouts/studio.php owns session('success'); employees.php must not duplicate it while keeping session('error').
+    check(!str_contains($employees, 'Employee saved &lt;ok&gt;')
+        && str_contains($employees, 'class="money-warning" role="alert">Employee error &lt;bad&gt;</p>'),
+        'employees view avoids duplicate success banner and keeps error alert');
     check(substr_count($transfers, $context) === 1 && substr_count($employees, $context) === 1,
         'transfer and new employee carry context once');
     $grants = ['inventory:view', 'inventory:edit'];

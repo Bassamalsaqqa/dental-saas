@@ -19,6 +19,7 @@ namespace App\Models {
         public static int $availabilityCalls = 0;
         public static int $paymentEnrichCalls = 0;
         public static int $maxBatch = 0;
+        public static array $queriedIds = [];
         public function getFiltersByClinic(int $clinic): array
         {
             self::$reads++;
@@ -28,7 +29,24 @@ namespace App\Models {
         {
             self::$availabilityCalls++;
             self::$maxBatch = max(self::$maxBatch, count($rows));
-            check($clinic === 17 && !isset($links['appointment']), 'no unauthorized record lookup');
+            $expectedClinic = session()->expectedClinic ?? 17;
+            check($clinic === $expectedClinic, 'clinic scoped availability lookup');
+            if (session()->customAvailable !== null) {
+                $available = [];
+                foreach ($rows as $row) {
+                    $type = $row['entity_type'] ?? '';
+                    $id = (int) ($row['entity_id'] ?? 0);
+                    if ($id <= 0 || !isset($links[$type])) {
+                        continue;
+                    }
+                    self::$queriedIds[$type][] = $id;
+                    if (isset(session()->customAvailable[$clinic][$type][$id])) {
+                        $available[$type][$id] = $id;
+                    }
+                }
+                return $available;
+            }
+            check(!isset($links['appointment']), 'no unauthorized record lookup');
             $available = [];
             if (isset($links['patient'])) $available['patient'] = [33=>33];
             if (isset($links['finance'])) $available['finance'] = [91=>91];
@@ -42,11 +60,20 @@ namespace App\Models {
         {
             self::$paymentEnrichCalls++;
             self::$maxBatch = max(self::$maxBatch, count($rows));
-            check($clinic === 17, 'payment enrichment clinic scoped');
+            $expectedClinic = session()->expectedClinic ?? 17;
+            check($clinic === $expectedClinic, 'payment enrichment clinic scoped');
             foreach ($rows as &$row) {
-                if (($row['entity_type'] ?? '') === 'finance' && ($row['action'] ?? '') === 'payment'
-                    && (int) ($row['entity_id'] ?? 0) === 91) {
-                    $row['receipt_amount'] = '45.00';
+                if (($row['entity_type'] ?? '') === 'finance' && ($row['action'] ?? '') === 'payment') {
+                    $id = (int) ($row['entity_id'] ?? 0);
+                    if (session()->customAvailable !== null) {
+                        $meta = \App\Libraries\ActivityPresentation::metadata($row);
+                        if (isset($meta['receipt_id']) && !isset($meta['amount']) && !isset($meta['amount_base'])
+                            && isset(session()->customAvailable[$clinic]['finance'][$id])) {
+                            $row['receipt_amount'] = '45.00';
+                        }
+                    } elseif ($id === 91) {
+                        $row['receipt_amount'] = '45.00';
+                    }
                 }
             }
             return $rows;
@@ -71,6 +98,7 @@ namespace {
     require APPPATH . 'Controllers/ActivityLog.php';
     $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
     require APPPATH . 'Libraries/ActivityPresentation.php';
+    require APPPATH . 'Libraries/AppointmentLabels.php';
     require APPPATH . 'Services/FinanceWebMoney.php';
     $labels = [];
     foreach (['ActivityLog', 'Studio', 'UI'] as $file) {
@@ -146,7 +174,8 @@ namespace {
         public function getResultArray(): array
         {
             check($this->order === [['activity_logs.created_at', 'DESC'], ['activity_logs.id', 'DESC']], 'stable audit order');
-            check(!$this->group && ($this->conditions['activity_logs.clinic_id'] ?? null) === 17, 'session clinic');
+            $expectedClinic = session()->expectedClinic ?? 17;
+            check(!$this->group && ($this->conditions['activity_logs.clinic_id'] ?? null) === $expectedClinic, 'session clinic');
             $base = [
                 'clinic_id'=>17, 'user_id'=>9, 'first_name'=>'Test', 'last_name'=>'تجربة',
                 'email'=>'staff@example.invalid', 'action'=>'update', 'entity_type'=>'patient',
@@ -186,6 +215,10 @@ namespace {
     {
         public bool $patients = false;
         public bool $finance = false;
+        public ?int $expectedClinic = null;
+        public ?array $customAvailable = null;
+        public ?array $customPermissions = null;
+        public array $permissionCalls = [];
         public ?array $financeRows = null;
         public array $json = [];
         public function setJSON(array $data): self { $this->json = $data; return $this; }
@@ -205,6 +238,11 @@ namespace {
     function redirect(): Exchange { return session(); }
     function has_permission($resource, $verb): bool
     {
+        $key = $resource . ':' . $verb;
+        session()->permissionCalls[$key] = (session()->permissionCalls[$key] ?? 0) + 1;
+        if (session()->customPermissions !== null && $resource !== 'activity_log') {
+            return (bool) (session()->customPermissions[$key] ?? false);
+        }
         if ($verb === 'view' && in_array($resource, ['patients','appointments','finance'], true)) {
             return match ($resource) {
                 'patients' => session()->patients,
@@ -372,7 +410,8 @@ namespace {
             check(str_contains($csvText, '150.00 ILS'), 'balances in readable CSV');
         }
     }
-    // Verify export processes >100 rows in bounded batches (<=100 rows per availability/enrichment call).
+    // Verify export processes >100 rows in bounded batches (<=100 rows per enrichment call),
+    // deduplicates repeated ID lookups across batches, and still resolves new IDs in later batches.
     $manyRows = [];
     for ($i = 1; $i <= 105; $i++) {
         $manyRows[] = ['id'=>100 + $i, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta];
@@ -385,9 +424,48 @@ namespace {
     session()->finance = true;
     session()->financeRows = $manyRows;
     $batchedCsv = $controller->export()->body;
-    check(ActivityLogModel::$availabilityCalls === 2 && ActivityLogModel::$paymentEnrichCalls === 2, 'bounded export batches');
+    check(ActivityLogModel::$availabilityCalls === 1 && ActivityLogModel::$paymentEnrichCalls === 2, 'repeated IDs deduplicated across export batches');
     check(ActivityLogModel::$maxBatch === 100, 'export batch capped at 100');
     check(str_contains($batchedCsv, '45.00 ILS'), 'batched legacy payment enriched');
+
+    // Distinct missing ID in batch 2 must still be queried and fail closed without leaking.
+    $distinctRows = $manyRows;
+    $distinctRows[104] = ['id'=>905, 'entity_type'=>'finance', 'entity_id'=>998, 'action'=>'receipt_release', 'metadata'=>$missingFinanceMeta];
+    ActivityLogModel::$availabilityCalls = 0;
+    ActivityLogModel::$paymentEnrichCalls = 0;
+    ActivityLogModel::$maxBatch = 0;
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+    session()->finance = true;
+    session()->financeRows = $distinctRows;
+    $distinctCsv = $controller->export()->body;
+    check(ActivityLogModel::$availabilityCalls === 2 && ActivityLogModel::$paymentEnrichCalls === 2, 'distinct ID in later batch checked');
+    check(ActivityLogModel::$maxBatch === 100, 'distinct export batch capped at 100');
+    check(!str_contains($distinctCsv, '888.00') && !str_contains($distinctCsv, 'FOREIGN-FIN-REASON'), 'later batch foreign record withheld');
+    check((session()->permissionCalls['finance:view'] ?? 0) === 1, 'finance permission memoized across export batches');
+
+    // Standard CSV skips non-title lookups (patient/appointment/inventory) and memoizes shared finance:view.
+    ActivityLogModel::$availabilityCalls = 0;
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+    session()->patients = true;
+    session()->finance = true;
+    session()->financeRows = null;
+    $plainRows = csvRows($controller->export());
+    check(count($plainRows) === 5 && ActivityLogModel::$availabilityCalls === 0
+        && !isset(session()->permissionCalls['patients:view']) && !isset(session()->permissionCalls['appointments:view']),
+        'standard CSV skips non-title availability and permission lookups');
+
+    ActivityLogModel::$availabilityCalls = 0;
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+    session()->finance = true;
+    session()->financeRows = $finRows;
+    $stdFinRows = csvRows($controller->export());
+    check((session()->permissionCalls['finance:view'] ?? 0) === 1, 'finance permission memoized for finance and finance_transfer');
+    check(str_contains($stdFinRows[3][7], '300.00 ILS') && str_contains($stdFinRows[2][7], '45.00 ILS')
+        && !str_contains($stdFinRows[0][7], '777.00') && !str_contains($stdFinRows[1][7], '888.00'),
+        'standard CSV enriches authorized financial titles and withholds missing/foreign');
 
     // Verify receipt_classify amount, prior/new classification, privacy, and standard/readable CSV compatibility.
     $classifyAvailableMeta = json_encode([
@@ -440,5 +518,226 @@ namespace {
             check(str_contains($standardRows[1][7], '250.00 ILS'), 'classify amount in standard CSV description');
         }
     }
+    // Byte-for-byte CSV parity across all supported modules/actions (authorized vs restricted),
+    // comparing optimized export() output directly against full ActivityPresentation::present().
+    $parityRows = [
+        ['id'=>501, 'entity_type'=>'patient', 'entity_id'=>33, 'action'=>'create', 'metadata'=>'{}'],
+        ['id'=>502, 'entity_type'=>'patient', 'entity_id'=>33, 'action'=>'update', 'metadata'=>'{}'],
+        ['id'=>503, 'entity_type'=>'patient', 'entity_id'=>33, 'action'=>'contract_sign', 'user_id'=>null, 'first_name'=>null, 'last_name'=>null, 'metadata'=>'{"actor_type":"kiosk","staff_user_id":null}'],
+        ['id'=>504, 'entity_type'=>'patient', 'entity_id'=>33, 'action'=>'attachment_upload', 'metadata'=>'{}'],
+        ['id'=>505, 'entity_type'=>'appointment', 'entity_id'=>44, 'action'=>'create', 'metadata'=>'{"rebooked_from":41}'],
+        ['id'=>506, 'entity_type'=>'appointment', 'entity_id'=>44, 'action'=>'status', 'description'=>'Appointment visit stage changed from scheduled to arrived', 'metadata'=>'{"checkout_override":true,"reason":"Verified arrival"}'],
+        ['id'=>507, 'entity_type'=>'appointment', 'entity_id'=>44, 'action'=>'reschedule', 'metadata'=>'{"before":{"appointment_date":"2026-12-01","appointment_time":"10:00:00"},"after":{"appointment_date":"2026-12-02","appointment_time":"11:00:00"}}'],
+        ['id'=>508, 'entity_type'=>'appointment', 'entity_id'=>44, 'action'=>'schedule_amendment', 'metadata'=>'{"before":{"duration":30},"after":{"duration":45}}'],
+        ['id'=>509, 'entity_type'=>'treatment', 'entity_id'=>55, 'action'=>'create', 'description'=>'Treating doctor #1 → #7', 'metadata'=>'{}'],
+        ['id'=>510, 'entity_type'=>'treatment', 'entity_id'=>55, 'action'=>'update', 'description'=>'Treating doctor #1 → #7', 'metadata'=>'{}'],
+        ['id'=>511, 'entity_type'=>'treatment', 'entity_id'=>55, 'action'=>'update', 'description'=>'Routine note edit', 'metadata'=>'{}'],
+        ['id'=>512, 'entity_type'=>'examination', 'entity_id'=>66, 'action'=>'create', 'metadata'=>'{}'],
+        ['id'=>513, 'entity_type'=>'examination', 'entity_id'=>66, 'action'=>'update', 'description'=>'Treating doctor #2 → #9', 'metadata'=>'{}'],
+        ['id'=>514, 'entity_type'=>'examination', 'entity_id'=>66, 'action'=>'sign_note', 'metadata'=>'{}'],
+        ['id'=>515, 'entity_type'=>'prescription', 'entity_id'=>77, 'action'=>'create', 'metadata'=>'{}'],
+        ['id'=>516, 'entity_type'=>'prescription', 'entity_id'=>77, 'action'=>'update', 'description'=>'Treating doctor #3 → #8', 'metadata'=>'{}'],
+        ['id'=>517, 'entity_type'=>'inventory', 'entity_id'=>88, 'action'=>'usage', 'metadata'=>'{}'],
+        ['id'=>518, 'entity_type'=>'inventory', 'entity_id'=>88, 'action'=>'receive_stock', 'metadata'=>'{}'],
+        ['id'=>519, 'entity_type'=>'supplier', 'entity_id'=>99, 'action'=>'update', 'metadata'=>'{}'],
+        ['id'=>520, 'entity_type'=>'contract', 'entity_id'=>111, 'action'=>'create', 'metadata'=>'{}'],
+        ['id'=>521, 'entity_type'=>'user', 'entity_id'=>122, 'action'=>'update', 'metadata'=>'{}'],
+        ['id'=>522, 'entity_type'=>'auth', 'entity_id'=>null, 'action'=>'password_reset_failed', 'metadata'=>'{"reason":"SMTP_SEND_FAILED"}'],
+        ['id'=>523, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta],
+        ['id'=>524, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'void', 'metadata'=>'{"amount_base":"50.00","booked_currency":"ILS","reason":"Duplicate entry"}'],
+        ['id'=>525, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_apply', 'metadata'=>'{"amount":"100.00","booked_currency":"ILS","balances":{"101":{"before":"200.00","after":"100.00"}}}'],
+        ['id'=>526, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_move', 'metadata'=>'{"amount":"50.00","booked_currency":"ILS","balances":{"101":{"before":"100.00","after":"150.00"}}}'],
+        ['id'=>527, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_release', 'metadata'=>$receiptMeta],
+        ['id'=>528, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_classify', 'metadata'=>$classifyAvailableMeta],
+        ['id'=>529, 'entity_type'=>'finance', 'entity_id'=>998, 'action'=>'receipt_classify', 'metadata'=>$classifyMissingMeta],
+        ['id'=>530, 'entity_type'=>'finance_transfer', 'entity_id'=>89, 'action'=>'transfer_create', 'metadata'=>'{"amount":"180.00","booked_currency":"ILS","from_account":"safe_cash","to_account":"bank"}'],
+        ['id'=>531, 'entity_type'=>'finance_transfer', 'entity_id'=>89, 'action'=>'transfer_reverse', 'metadata'=>$secretMeta],
+        ['id'=>532, 'entity_type'=>'finance_transfer', 'entity_id'=>999, 'action'=>'transfer_reverse', 'metadata'=>$missingTransferMeta],
+    ];
+    $fullModules = [
+        'patients:view'=>'patient', 'appointments:view'=>'appointment', 'treatments:view'=>'treatment',
+        'examinations:view'=>'examination', 'prescriptions:view'=>'prescription', 'inventory:view'=>'inventory',
+        'users:view'=>'user', 'finance:view'=>'finance',
+    ];
+    $parityAvailable = [
+        17 => [
+            'patient'=>[33=>33], 'appointment'=>[44=>44], 'treatment'=>[55=>55],
+            'examination'=>[66=>66], 'prescription'=>[77=>77], 'inventory'=>[88=>88],
+            'supplier'=>[99=>99], 'contract'=>[111=>111], 'user'=>[122=>122],
+            'finance'=>[91=>91], 'finance_transfer'=>[89=>89],
+        ],
+    ];
+    $refCsv = static function (array $rows, array $permMap, array $avail, bool $readable): string {
+        $base = [
+            'clinic_id'=>17, 'user_id'=>9, 'first_name'=>'Test', 'last_name'=>'تجربة',
+            'email'=>'staff@example.invalid', 'action'=>'update', 'entity_type'=>'patient',
+            'entity_id'=>33, 'created_at'=>'2026-01-02 03:04:05', 'description'=>DESCRIPTION,
+            'ip_address'=>'192.0.2.1', 'user_agent'=>'Synthetic',
+        ];
+        $handle = fopen('php://temp', 'w+');
+        if ($readable) {
+            \App\Libraries\ActivityPresentation::readableCsv($handle);
+        } else {
+            \App\Libraries\ActivityPresentation::csv($handle, ['ID','Date','User','Email','Action','Entity Type','Entity ID','Description','IP Address','User Agent']);
+        }
+        $typeModules = [
+            'patient'=>'patients:view', 'appointment'=>'appointments:view', 'treatment'=>'treatments:view',
+            'examination'=>'examinations:view', 'prescription'=>'prescriptions:view', 'inventory'=>'inventory:view',
+            'supplier'=>'inventory:view', 'contract'=>'patients:view', 'user'=>'users:view',
+            'finance'=>'finance:view', 'finance_transfer'=>'finance:view',
+        ];
+        foreach ($rows as $row) {
+            $row += $base;
+            $type = $row['entity_type'];
+            $id = (int) ($row['entity_id'] ?? 0);
+            $allowed = isset($typeModules[$type]) && !empty($permMap[$typeModules[$type]]);
+            $inspect = $allowed && $id > 0 && isset($avail[17][$type][$id]);
+            if ($inspect && $type === 'finance' && $row['action'] === 'payment') {
+                $row['receipt_amount'] = '45.00';
+            }
+            if ($inspect && $type === 'appointment' && $row['action'] === 'status' && empty($permMap['finance:view'])) {
+                $row['metadata'] = null;
+            }
+            $activity = \App\Libraries\ActivityPresentation::present($row, false, $inspect);
+            if ($readable) {
+                \App\Libraries\ActivityPresentation::readableCsv($handle, $activity);
+            } else {
+                \App\Libraries\ActivityPresentation::csv($handle, [$activity['id'], $activity['created_at'], $activity['user_name'],
+                    '', $activity['action'], $activity['entity_type'], $activity['entity_id'], $activity['title'],
+                    $activity['ip_address'], '']);
+            }
+        }
+        rewind($handle);
+        $csv = stream_get_contents($handle);
+        fclose($handle);
+        return $csv;
+    };
+    $restrictedPerms = array_fill_keys(array_keys($fullModules), false);
+    $authorizedPerms = array_fill_keys(array_keys($fullModules), true);
+    $clinicalNoFinancePerms = $authorizedPerms;
+    $clinicalNoFinancePerms['finance:view'] = false;
+    foreach ([$restrictedPerms, $clinicalNoFinancePerms, $authorizedPerms] as $permCase) {
+        foreach ([false, true] as $isReadable) {
+            $controller->request = $controller->response = $GLOBALS['exchange'] =
+                new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, $isReadable ? ['format'=>'readable'] : []);
+            session()->customPermissions = $permCase;
+            session()->customAvailable = $parityAvailable;
+            session()->financeRows = $parityRows;
+            ActivityLogModel::$availabilityCalls = 0;
+            $actual = $controller->export()->body;
+            $expected = $refCsv($parityRows, $permCase, $parityAvailable, $isReadable);
+            check($actual === $expected, 'byte-for-byte CSV parity mismatch (readable=' . ($isReadable ? '1' : '0') . ')');
+            foreach ($permCase as $permKey => $flag) {
+                check((session()->permissionCalls[$permKey] ?? 0) <= 1, "permission memoized: $permKey");
+            }
+        }
+    }
+
+    // Same controller instance must NOT reuse permissions or availability across requests or clinics.
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+    session()->expectedClinic = 17;
+    session()->customPermissions = $authorizedPerms;
+    session()->customAvailable = [
+        17 => ['finance'=>[91=>91], 'finance_transfer'=>[89=>89]],
+        18 => ['finance'=>[200=>200]],
+    ];
+    session()->financeRows = [
+        ['id'=>601, 'clinic_id'=>17, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta],
+        ['id'=>602, 'clinic_id'=>17, 'entity_type'=>'finance_transfer', 'entity_id'=>89, 'action'=>'transfer_reverse', 'metadata'=>$secretMeta],
+    ];
+    $req1 = $controller->export()->body;
+    check(str_contains($req1, '45.00 ILS') && str_contains($req1, '300.00 ILS'), 'request 1 clinic 17 authorized');
+
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+    session()->expectedClinic = 17;
+    session()->customPermissions = $restrictedPerms;
+    session()->customAvailable = [17 => ['finance'=>[91=>91], 'finance_transfer'=>[89=>89]]];
+    session()->financeRows = [
+        ['id'=>601, 'clinic_id'=>17, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta],
+        ['id'=>602, 'clinic_id'=>17, 'entity_type'=>'finance_transfer', 'entity_id'=>89, 'action'=>'transfer_reverse', 'metadata'=>$secretMeta],
+    ];
+    $req2 = $controller->export()->body;
+    $api2 = json_encode($controller->api()->json);
+    check(!str_contains($req2, '45.00') && !str_contains($req2, '300.00') && !str_contains($api2, '45.00') && !str_contains($api2, '300.00'),
+        'revoked permission not reused on same controller');
+    check((session()->permissionCalls['finance:view'] ?? 0) === 2, 'finance permission rechecked per request');
+
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>18], true, ['format'=>'readable']);
+    session()->expectedClinic = 18;
+    session()->customPermissions = $authorizedPerms;
+    session()->customAvailable = [
+        17 => ['finance'=>[91=>91]],
+        18 => ['finance'=>[200=>200]],
+    ];
+    session()->financeRows = [
+        ['id'=>603, 'clinic_id'=>18, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta],
+        ['id'=>604, 'clinic_id'=>18, 'entity_type'=>'finance', 'entity_id'=>200, 'action'=>'payment', 'metadata'=>$legacyPaymentMeta],
+    ];
+    $req3Rows = [];
+    $s3 = fopen('php://memory', 'w+');
+    fwrite($s3, $controller->export()->body);
+    rewind($s3);
+    fgetcsv($s3, null, ',', '"', '');
+    while (($r = fgetcsv($s3, null, ',', '"', '')) !== false) $req3Rows[$r[0]] = $r;
+    fclose($s3);
+    check(!str_contains(implode('|', $req3Rows['603']), '45.00') && str_contains(implode('|', $req3Rows['604']), '45.00 ILS'),
+        'clinic 17 availability not reused for clinic 18');
+
+    // 2,000-entry availability cache cap must NOT drop permitted results in later batches.
+    $overflowAvailable = [17 => ['finance' => [1005=>1005, 3050=>3050, 3105=>3105]]];
+    $overflowRows = [];
+    for ($i = 1; $i <= 2105; $i++) {
+        $eid = 1000 + $i; // 1001..3105 (2,105 distinct IDs across 22 batches)
+        $overflowRows[] = [
+            'id' => 10000 + $i,
+            'clinic_id' => 17,
+            'entity_type' => 'finance',
+            'entity_id' => $eid,
+            'action' => 'payment',
+            'metadata' => json_encode(['booked_currency'=>'ILS', 'amount'=>sprintf('%d.00', $i)]),
+        ];
+    }
+    // Repeat cached ID 1005 in the final batch to prove early cache entries remain deduplicated.
+    $overflowRows[] = [
+        'id' => 12106,
+        'clinic_id' => 17,
+        'entity_type' => 'finance',
+        'entity_id' => 1005,
+        'action' => 'payment',
+        'metadata' => json_encode(['booked_currency'=>'ILS', 'amount'=>'5.00']),
+    ];
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+    session()->expectedClinic = 17;
+    session()->customPermissions = $authorizedPerms;
+    session()->customAvailable = $overflowAvailable;
+    session()->financeRows = $overflowRows;
+    ActivityLogModel::$availabilityCalls = 0;
+    ActivityLogModel::$maxBatch = 0;
+    ActivityLogModel::$queriedIds = [];
+    $overflowById = [];
+    foreach (csvRows($controller->export()) as $r) {
+        $overflowById[$r[0]] = $r[7];
+    }
+    check(count($overflowById) === 2106, 'all 2106 overflow rows exported');
+    check(str_contains($overflowById['10005'], '5.00 ILS'), 'cached permitted row enriched');
+    check(str_contains($overflowById['12106'], '5.00 ILS'), 'repeated cached permitted row in batch 22 enriched');
+    check(str_contains($overflowById['12050'], '2050.00 ILS'), 'overflow permitted row #2050 NOT dropped');
+    check(str_contains($overflowById['12105'], '2105.00 ILS'), 'overflow permitted row #2105 on final batch NOT dropped');
+    check(!str_contains($overflowById['12051'], '2051.00') && !str_contains($overflowById['12104'], '2104.00'),
+        'overflow missing/foreign rows withheld');
+    check(count(array_keys(ActivityLogModel::$queriedIds['finance'] ?? [], 1005, true)) === 1,
+        'cached ID 1005 queried only once across 22 batches');
+    check(ActivityLogModel::$maxBatch === 100 && (session()->permissionCalls['finance:view'] ?? 0) === 1,
+        'bounded batch size and single permission check across 22 batches');
+
+    // Reset stubs cleanly
+    session()->expectedClinic = null;
+    session()->customAvailable = null;
+    session()->customPermissions = null;
+
     echo "Tenant activity export passed ($locale)\n";
 }

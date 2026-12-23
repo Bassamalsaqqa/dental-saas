@@ -82,6 +82,10 @@ if ($inventoryRows) {
                 $verified = $invoice_positions[$financeId] ?? null;
                 $settled = $verified ? $verified['settled'] : ($row['amount_paid'] ?? null);
                 $due = $verified ? $verified['due'] : ($row['balance_due'] ?? null);
+                $position = is_array($row['correction_position'] ?? null) ? $row['correction_position'] : null;
+                $incoming = ($isInvoice && $position && is_numeric($position['incoming_base'] ?? null)) ? (float) $position['incoming_base'] : 0.0;
+                $effective = ($isInvoice && $position && is_numeric($position['effective_settlement'] ?? null)) ? (float) $position['effective_settlement'] : null;
+                $showEffectiveNote = $isInvoice && is_numeric($due) && is_numeric($settled) && $incoming > 0.0 && $effective !== null;
             ?>
                 <tr>
                     <td>
@@ -90,7 +94,7 @@ if ($inventoryRows) {
                     </td>
                     <td><?= esc($row['description'] ?? $row['service_type'] ?? lang('UI.patientNa')) ?></td>
                     <td dir="ltr"><?= esc($formatMoney($financeRowAmount($row), $unit)) ?></td>
-                    <?php foreach ([$settled, $due] as $amount): ?>
+                    <?php foreach ([[$settled, $showEffectiveNote], [$due, false]] as [$amount, $withEffective]): ?>
                         <td>
                             <?php if (!$isInvoice): ?>
                                 <?= esc(lang('UI.patientNa')) ?>
@@ -98,6 +102,9 @@ if ($inventoryRows) {
                                 <?= esc(lang('Finance.historicalBalanceUnavailable')) ?>
                             <?php else: ?>
                                 <bdi dir="ltr"><?= esc($formatMoney($amount, $unit)) ?></bdi>
+                                <?php if ($withEffective): ?>
+                                    <small><?= esc(lang('Finance.settledAfterTransfers')) ?> <bdi dir="ltr"><?= esc($formatMoney($effective, $unit)) ?></bdi></small>
+                                <?php endif ?>
                             <?php endif ?>
                         </td>
                     <?php endforeach ?>

@@ -27,6 +27,44 @@ final class ReceiptAllocationContractTest extends TestCase
         self::assertFalse($config->receiptLinksEnabled, 'Receipt link writes must default to false (R5).');
     }
 
+    public function testFinanceCheckoutEnvKeyLowercasePrefixContract(): void
+    {
+        $root = dirname(__DIR__, 2);
+        $cases = [
+            'default' => ['env' => null, 'receiptLinksEnabled' => false, 'enabled' => false],
+            'camel_ignored' => ['env' => ['financeCheckout.receiptLinksEnabled' => 'true'], 'receiptLinksEnabled' => false, 'enabled' => false],
+            'lower_enabled' => ['env' => ['financecheckout.receiptLinksEnabled' => 'true'], 'receiptLinksEnabled' => true, 'enabled' => false],
+            'underscore_lower_enabled' => ['env' => ['financecheckout_receiptLinksEnabled' => 'true'], 'receiptLinksEnabled' => true, 'enabled' => false],
+            'lower_false' => ['env' => ['financecheckout.receiptLinksEnabled' => 'false'], 'receiptLinksEnabled' => false, 'enabled' => false],
+        ];
+        $script = 'require "system/Test/bootstrap.php"; $c = new Config\FinanceCheckout(); '
+            . 'echo json_encode(["enabled" => $c->enabled, "receiptLinksEnabled" => $c->receiptLinksEnabled], JSON_THROW_ON_ERROR);';
+
+        foreach ($cases as $label => $case) {
+            $env = getenv();
+            foreach (array_keys($env) as $k) {
+                if (stripos($k, 'financecheckout') === 0 || stripos($k, 'Config\\FinanceCheckout') === 0) {
+                    unset($env[$k]);
+                }
+            }
+            if ($case['env'] !== null) {
+                $env = $case['env'] + $env;
+            }
+            $pipes = [];
+            $proc = proc_open([PHP_BINARY, '-r', $script], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
+            self::assertIsResource($proc, "Failed to spawn fresh PHP process for {$label}.");
+            $stdout = stream_get_contents($pipes[1]);
+            $stderr = stream_get_contents($pipes[2]);
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $exit = proc_close($proc);
+            self::assertSame(0, $exit, "Fresh config check {$label} failed: {$stderr}");
+            $actual = json_decode((string) $stdout, true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame($case['receiptLinksEnabled'], $actual['receiptLinksEnabled'], "receiptLinksEnabled mismatch for {$label}");
+            self::assertSame($case['enabled'], $actual['enabled'], "combined checkout enabled must remain false for {$label}");
+        }
+    }
+
     public function testBothReceiptDatesMustMatchTheClinicDay(): void
     {
         $clock = new \App\Services\ClinicWorkflowFormatter(['timezone' => 'Asia/Jerusalem']);
@@ -632,6 +670,12 @@ SQL;
         self::assertStringContainsString('ReceiptAllocation::hasClassification', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::latestClassificationId', $apiController);
+        self::assertStringNotContainsString("['corrections']['receipt_links'] ?? []", $serviceSource);
+        self::assertSame(
+            2,
+            substr_count($serviceSource, '$history = self::history($this->db, $clinic, $source, true);'),
+            'Both classify() and execute() must retain the authoritative locked history() read rather than treating an omitted snapshot key as empty.'
+        );
     }
 
     public function testClassificationTermsHashDetectsMaterialChangesAndAllowsNotesOnly(): void

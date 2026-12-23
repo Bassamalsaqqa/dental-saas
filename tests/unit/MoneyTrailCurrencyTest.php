@@ -414,4 +414,50 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         $financeController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $financeController);
     }
+
+    public function testMoneyTrailShowsEffectiveSettlementForLinkedReceipts(): void
+    {
+        $linkedInvoice = [
+            'id' => 400,
+            'clinic_id' => 0,
+            'transaction_id' => 'INV-WALK-400',
+            'transaction_type' => 'invoice',
+            'booked_currency' => 'ILS',
+            'total_amount' => '400.00',
+            'amount_paid' => '0.00',
+            'balance_due' => '250.00',
+            'payment_status' => 'partial',
+            'correction_position' => [
+                'incoming_base' => '150.00',
+                'effective_settlement' => '150.00',
+                'ledger_settled' => '0.00',
+                'remaining_base' => '250.00',
+            ],
+        ];
+        $trail = $this->buildTrail([], [$linkedInvoice]);
+        $noteLabel = lang('Finance.settledAfterTransfers');
+
+        $panelHtml = view('components/money_trail_panel', [
+            'money_trail' => $trail,
+            'invoice_positions' => [400 => ['settled' => 0.0, 'due' => 250.0]],
+            'is_rtl' => false,
+            'return_to' => null,
+        ]);
+        self::assertStringContainsString('<bdi dir="ltr">0.00 ILS</bdi>', $panelHtml);
+        self::assertStringContainsString('<small>' . $noteLabel . ' <bdi dir="ltr">150.00 ILS</bdi></small>', $panelHtml);
+        self::assertStringContainsString('<bdi dir="ltr">250.00 ILS</bdi>', $panelHtml);
+
+        $studioHtml = $this->renderTrail($trail, false);
+        self::assertStringContainsString('<small>' . $noteLabel . ' <bdi dir="ltr">150.00 ILS</bdi></small>', $studioHtml);
+
+        // Fail closed: unverified due hides effective settlement note.
+        $unverifiedHtml = view('components/money_trail_panel', [
+            'money_trail' => $trail,
+            'invoice_positions' => [400 => ['settled' => null, 'due' => null]],
+            'is_rtl' => false,
+            'return_to' => null,
+        ]);
+        self::assertStringNotContainsString($noteLabel, $unverifiedHtml);
+        self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $unverifiedHtml);
+    }
 }
