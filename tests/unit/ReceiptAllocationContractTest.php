@@ -873,4 +873,221 @@ SQL;
         });
         return $db;
     }
+
+    public function testR8ApiRefundBilingualErrorsAndUncertainCompletionGuidance(): void
+    {
+        $en = require dirname(__DIR__, 2) . '/app/Language/en/ReceiptLink.php';
+        $ar = require dirname(__DIR__, 2) . '/app/Language/ar/ReceiptLink.php';
+        foreach (['refundAuthRequired', 'refundForbidden', 'refundNotFoundVerify', 'refundServerError'] as $key) {
+            self::assertArrayHasKey($key, $en, "Missing EN ReceiptLink.$key");
+            self::assertArrayHasKey($key, $ar, "Missing AR ReceiptLink.$key");
+            self::assertNotSame('', trim((string) $en[$key]));
+            self::assertNotSame('', trim((string) $ar[$key]));
+            foreach ([(string) $en[$key], (string) $ar[$key]] as $text) {
+                self::assertDoesNotMatchRegularExpression('/finance_receipt_links|finance_payments|SHOW CREATE|SELECT |migration|CHECK \(/i', $text);
+            }
+        }
+        // Verify new EN/AR keys exist, are non-empty, plain-text, and guide retry verification.
+        self::assertSame('Authentication required.', $en['refundAuthRequired']);
+        self::assertNotSame($en['refundAuthRequired'], $ar['refundAuthRequired']);
+        self::assertNotSame($en['refundForbidden'], $ar['refundForbidden']);
+        self::assertStringContainsString('before trying again', strtolower($en['refundNotFoundVerify']));
+        self::assertStringContainsString('قبل المحاولة مرة أخرى', $ar['refundNotFoundVerify']);
+        self::assertStringContainsString('before attempting another refund', strtolower($en['refundServerError']));
+        self::assertStringContainsString('قبل محاولة استرداد آخر', $ar['refundServerError']);
+
+        $makeDb = function (bool $grantPermission, bool $throwSecret, bool $failTransBegin): object {
+            $db = $this->getMockBuilder(\CodeIgniter\Database\BaseConnection::class)
+                ->disableOriginalConstructor()
+                ->onlyMethods([
+                    'tableExists', 'table', 'query', 'initialize', '_escapeString', 'connect', 'reconnect',
+                    'setDatabase', 'getVersion', 'getFieldNames', 'getIndexData', 'getForeignKeyData',
+                    '_fieldData', '_indexData', '_foreignKeyData', '_listTables', '_listColumns',
+                    'affectedRows', 'insertID', 'error', 'escapeIdentifiers', '_close', 'execute',
+                    '_transBegin', '_transCommit', '_transRollback', 'transBegin',
+                ])
+                ->getMock();
+            (new \ReflectionProperty(\CodeIgniter\Database\BaseConnection::class, 'transDepth'))->setValue($db, 0);
+            $makeQueryBuilder = static fn(?array $row, bool $hasRow = false): object => new class($row, $hasRow) {
+                public function __construct(private ?array $row, private bool $hasRow) {}
+                public function __call(string $name, array $args): self { return $this; }
+                public function get($limit = null): object {
+                    return new class($this->row) {
+                        public function __construct(private ?array $row) {}
+                        public function getRow(): ?object { return $this->row === null ? null : (object) $this->row; }
+                        public function getRowArray(): ?array { return $this->row; }
+                        public function getResultArray(): array { return $this->row === null ? [] : [$this->row]; }
+                    };
+                }
+                public function countAllResults(): int { return $this->hasRow ? 1 : 0; }
+            };
+            $emptyBuilder = $makeQueryBuilder(null);
+            $db->method('table')->willReturnCallback(static fn(string $table): object => match (true) {
+                $grantPermission && $table === 'clinic_users cu' => $makeQueryBuilder([
+                    'role_id' => 9, 'user_active' => 1, 'clinic_status' => 'active',
+                    'validated_role_id' => 9, 'role_active' => 1, 'role_slug' => 'owner', 'role_clinic_id' => 7,
+                ], true),
+                $grantPermission && $table === 'roles' => $makeQueryBuilder(['id' => 9, 'clinic_id' => 7, 'is_active' => 1, 'slug' => 'owner'], true),
+                $grantPermission && $table === 'role_permissions rp' => $makeQueryBuilder(['granted' => 1], true),
+                default => $emptyBuilder,
+            });
+            $db->method('tableExists')->willReturnCallback(static function () use ($throwSecret): bool {
+                if ($throwSecret) {
+                    throw new \RuntimeException('SENTINEL_DB_SECRET');
+                }
+                return true;
+            });
+            $db->method('getFieldNames')->willReturn(['currency', 'amount_original', 'exchange_rate']);
+            $db->method('escapeIdentifiers')->willReturnCallback(static fn(string $id): string => $id);
+            $db->method('query')->willReturnCallback(static function (string $sql): object {
+                $row = stripos($sql, 'SHOW CREATE TABLE') === 0 ? [
+                    'Create Table' => "CREATE TABLE `finance_receipt_links` ("
+                        . "`id` int NOT NULL, "
+                        . "`operation` enum('apply','move','release','refund','void') NOT NULL, "
+                        . "`amount_base` decimal(12,2) NOT NULL, "
+                        . "`leg` int NOT NULL, "
+                        . "`void_payment_id` int DEFAULT NULL, "
+                        . "`receipt_id` int NOT NULL, "
+                        . "`invoice_id` int DEFAULT NULL, "
+                        . "UNIQUE KEY `uq_receipt_leg` (`clinic_id`,`request_key`,`leg`), "
+                        . "UNIQUE KEY `receipt_void` (`clinic_id`,`void_payment_id`), "
+                        . "CHECK ((`operation` IN ('void','refund')) = (`void_payment_id` IS NOT NULL)), "
+                        . "CHECK (`invoice_id` IS NULL OR `invoice_id` <> `receipt_id`), "
+                        . "CHECK (`leg` >= 1 AND `amount_base` <> 0), "
+                        . "CHECK (((`operation` IN ('void','refund') AND `invoice_id` IS NULL AND `amount_base` > 0) "
+                        . "OR (`operation` = 'apply' AND `invoice_id` IS NOT NULL AND `amount_base` > 0) "
+                        . "OR (`operation` = 'release' AND `invoice_id` IS NOT NULL AND `amount_base` < 0) "
+                        . "OR (`operation` = 'move' AND `invoice_id` IS NOT NULL AND `leg` IN (1,2) AND ((`leg` = 1 AND `amount_base` < 0) OR (`leg` = 2 AND `amount_base` > 0)))))"
+                        . ") ENGINE=InnoDB",
+                ] : null;
+                return new class($row) {
+                    public function __construct(private ?array $row) {}
+                    public function getRowArray(): ?array { return $this->row; }
+                    public function getResultArray(): array { return []; }
+                };
+            });
+            $db->method('transBegin')->willReturn(!$failTransBegin);
+            return $db;
+        };
+
+        $invoke = static function (array $payload, ?string $acceptLang, ?int $actorId, object $db): array {
+            \Config\Services::resetSingle('negotiator');
+            $request = \Config\Services::incomingrequest(null, false);
+            $request->setMethod('post');
+            $request->setHeader('Content-Type', 'application/json');
+            if ($acceptLang !== null) {
+                $request->setHeader('Accept-Language', $acceptLang);
+            }
+            $request->setBody(json_encode($payload, JSON_THROW_ON_ERROR));
+
+            $controller = new \App\Controllers\Api\Finance();
+            $controller->initController($request, \Config\Services::response(null, false), \Config\Services::logger());
+            (new \ReflectionProperty($controller, 'model'))->setValue($controller, new class($db) {
+                public function __construct(public object $db) {}
+            });
+
+            \App\Libraries\ApiRuntimeContext::clear();
+            \App\Libraries\ApiRuntimeContext::setClinicId(7);
+            if ($actorId !== null) {
+                \App\Libraries\ApiRuntimeContext::setUserId($actorId);
+            }
+            try {
+                $res = $controller->create();
+                return [$res->getStatusCode(), json_decode($res->getBody(), true, flags: JSON_THROW_ON_ERROR), $res->getBody()];
+            } finally {
+                \App\Libraries\ApiRuntimeContext::clear();
+            }
+        };
+
+        $validPayload = [
+            'transaction_type' => 'refund',
+            'source_receipt_id' => 50,
+            'patient_id' => 11,
+            'amount' => '10.00',
+            'reason' => 'Returning overpayment',
+            'request_key' => '0123456789abcdef0123456789abcdef',
+            'payment_method' => 'cash',
+        ];
+        $locales = [
+            ['header' => 'en', 'expected' => 'en'],
+            ['header' => 'ar', 'expected' => 'ar'],
+            ['header' => 'ar-SA,en;q=0.5', 'expected' => 'ar'],
+            ['header' => 'fr-FR', 'expected' => 'en'],
+            ['header' => null, 'expected' => 'en'],
+        ];
+
+        $denyDb = $makeDb(false, false, false);
+        $grantThrowDb = $makeDb(true, true, false);
+        $grantDomainDb = $makeDb(true, false, true);
+
+        foreach ($locales as $case) {
+            $loc = $case['expected'];
+            $hdr = $case['header'];
+
+            // 400 refund_receipt_required
+            [$status, $json] = $invoke(['transaction_type' => 'refund'], $hdr, 12, $denyDb);
+            $msg = lang('ReceiptLink.linkRefund', [], $loc);
+            self::assertSame(400, $status);
+            self::assertSame('refund_receipt_required', $json['error']['code'] ?? null);
+            self::assertSame($msg, $json['error']['message'] ?? null);
+            self::assertSame($msg, $json['messages']['transaction_type'] ?? null);
+
+            // 401 unauthenticated (after locale negotiation inside refund branch)
+            [$status, $json] = $invoke($validPayload, $hdr, null, $denyDb);
+            $msg = lang('ReceiptLink.refundAuthRequired', [], $loc);
+            self::assertSame(401, $status);
+            self::assertSame([
+                'status' => 401,
+                'error' => ['code' => 'unauthenticated', 'message' => $msg, 'details' => []],
+                'messages' => ['receipt' => $msg],
+            ], $json);
+
+            // 403 forbidden
+            [$status, $json] = $invoke($validPayload, $hdr, 12, $denyDb);
+            $msg = lang('ReceiptLink.refundForbidden', [], $loc);
+            self::assertSame(403, $status);
+            self::assertSame([
+                'status' => 403,
+                'error' => ['code' => 'forbidden', 'message' => $msg, 'details' => []],
+                'messages' => ['receipt' => $msg],
+            ], $json);
+
+            // 400 refund_proof_incomplete
+            [$status, $json] = $invoke(['transaction_type' => 'refund', 'source_receipt_id' => 50], $hdr, 12, $grantThrowDb);
+            $msg = lang('ReceiptLink.linkRefund', [], $loc);
+            self::assertSame(400, $status);
+            self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
+            self::assertSame($msg, $json['error']['message'] ?? null);
+            self::assertSame($msg, $json['messages']['receipt'] ?? null);
+
+            // 409 receipt_classification_required (FinanceSettlementConflict)
+            [$status, $json] = $invoke(['classification' => 'patient_advance'] + $validPayload, $hdr, 12, $grantThrowDb);
+            $msg = lang('ReceiptLink.classifyNeeded', [], $loc);
+            self::assertSame(409, $status);
+            self::assertSame('receipt_classification_required', $json['error']['code'] ?? null);
+            self::assertSame($msg, $json['error']['message'] ?? null);
+            self::assertSame($msg, $json['messages']['receipt'] ?? null);
+
+            // 409 receipt_refund_rejected (DomainException)
+            [$status, $json] = $invoke($validPayload, $hdr, 12, $grantDomainDb);
+            $msg = lang('ReceiptLink.locked', [], $loc);
+            self::assertSame(409, $status);
+            self::assertSame([
+                'status' => 409,
+                'error' => ['code' => 'receipt_refund_rejected', 'message' => $msg, 'details' => []],
+                'messages' => ['receipt' => $msg],
+            ], $json);
+
+            // 500 via CI4 ResponseTrait::failServerError() — exact pre-change shape, no secret leak
+            [$status, $json, $raw] = $invoke($validPayload, $hdr, 12, $grantThrowDb);
+            $msg = lang('ReceiptLink.refundServerError', [], $loc);
+            self::assertSame(500, $status);
+            self::assertSame([
+                'status' => 500,
+                'error' => 500,
+                'messages' => ['error' => $msg],
+            ], $json);
+            self::assertStringNotContainsString('SENTINEL_DB_SECRET', $raw);
+        }
+    }
 }

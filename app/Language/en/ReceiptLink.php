@@ -167,4 +167,8 @@ return [
     'discardAndContinue' => 'Discard & continue',
     'staleDraftTarget' => 'The previously selected invoice is no longer open or is on another page. Choose an invoice below before reviewing.',
     'staleDraftFrom' => 'The previously selected source invoice is no longer linked to this receipt. Choose a linked invoice below.',
+    'refundAuthRequired' => 'Authentication required.',
+    'refundForbidden' => 'You do not have permission to record a receipt refund.',
+    'refundNotFoundVerify' => 'The receipt could not be reloaded after processing. Check the original refund request and receipt history before trying again.',
+    'refundServerError' => 'We could not confirm whether the refund completed. Check the original request and receipt history before attempting another refund.',
 ];

@@ -387,10 +387,11 @@ class Finance extends ResourceController
 
         $actorId = (int) (\App\Libraries\ApiRuntimeContext::getUserId() ?? 0);
         if ($actorId <= 0) {
+            $message = lang('ReceiptLink.refundAuthRequired', [], $locale);
             return $this->response->setStatusCode(401)->setJSON([
                 'status' => 401,
-                'error' => ['code' => 'unauthenticated', 'message' => 'Authentication required.', 'details' => []],
-                'messages' => ['receipt'=>'Authentication required.'],
+                'error' => ['code' => 'unauthenticated', 'message' => $message, 'details' => []],
+                'messages' => ['receipt' => $message],
             ]);
         }
 
@@ -398,10 +399,11 @@ class Finance extends ResourceController
         if (!$permissions->hasPermission($actorId, 'finance', 'create')
             || !$permissions->hasPermission($actorId, 'finance', 'view')
             || !$permissions->hasPermission($actorId, 'finance', 'edit')) {
+            $message = lang('ReceiptLink.refundForbidden', [], $locale);
             return $this->response->setStatusCode(403)->setJSON([
                 'status' => 403,
-                'error' => ['code' => 'forbidden', 'message' => 'Insufficient permissions for receipt refund.', 'details' => []],
-                'messages' => ['receipt'=>'Insufficient permissions for receipt refund.'],
+                'error' => ['code' => 'forbidden', 'message' => $message, 'details' => []],
+                'messages' => ['receipt' => $message],
             ]);
         }
 
@@ -451,7 +453,7 @@ class Finance extends ResourceController
             $result = $service->execute($clinicId, $actorId, $sourceId, $input, $expectedRevision, $expectedRevision === null, 'api');
             $row = $this->model->where('clinic_id', $clinicId)->find($sourceId);
             if (!$row) {
-                return $this->failNotFound('Receipt not found');
+                return $this->failNotFound(lang('ReceiptLink.refundNotFoundVerify', [], $locale));
             }
             $detail = $this->detail($row);
             return $this->response->setStatusCode($result['replayed'] ? 200 : 201)->setJSON($detail + array_intersect_key($row, array_flip([
@@ -486,7 +488,7 @@ class Finance extends ResourceController
             ]);
         } catch (\Throwable $e) {
             log_message('error', 'API_RECEIPT_REFUND_FAILED');
-            return $this->failServerError('Failed to record receipt refund');
+            return $this->failServerError(lang('ReceiptLink.refundServerError', [], $locale));
         }
     }
 }
