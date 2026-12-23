@@ -149,7 +149,7 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
                 ['event_source' => 'direct_transaction', 'group' => 'gross', 'finance_id' => 82, 'reference' => 'REC-WALK-PARTIAL', 'amount' => 20000, 'movement' => 20000, 'review' => false, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'currency' => 'ILS', 'amount_original' => '200.00'],
                 ['event_source' => 'direct_transaction', 'group' => 'gross', 'finance_id' => 83, 'reference' => 'REC-BAD', 'amount' => 20000, 'movement' => 20000, 'review' => false, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'currency' => 'ILS', 'amount_original' => '200.00'],
             ],
-            'voided_finance_ids' => [],
+            'voided_finance_ids' => [81 => true],
             'page' => 1, 'pages' => 1, 'count' => 3, 'earlier' => 0, 'excluded' => 0, 'cash' => null, 'undated' => false, 'showRows' => true,
         ];
         $records = [
@@ -180,6 +180,8 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
             self::assertStringContainsString(lang('ReceiptLink.voided'), $html);
             self::assertStringContainsString(lang('ReceiptLink.partiallyRefunded'), $html);
             self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $html);
+            self::assertStringContainsString(lang('Finance.linkedRefund') . ' <bdi dir="ltr">50.00 ILS</bdi>', $html);
+            self::assertStringContainsString(lang('ReceiptLink.netBacked') . ' <bdi dir="ltr">0.00 ILS</bdi>', $html);
             self::assertStringContainsString('150.00 ILS', $html);
             self::assertStringContainsString('200.00 ILS', $html);
         });

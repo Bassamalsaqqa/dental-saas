@@ -98,6 +98,9 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             </span>
                             <strong><bdi dir="ltr"><?= $money($row['amount']) ?></bdi>
                                 <?php if (is_array($rowReceiptStatus) && !empty($rowReceiptStatus['effective']) && empty($rowReceiptStatus['unknown'])): ?>
+                                    <?php if ($rowReceiptStatus['refund_base'] !== '0.00'): ?>
+                                        <small><?= esc(lang('Finance.linkedRefund')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($rowReceiptStatus['refund_base'], $rowReceiptStatus['currency'])) ?></bdi></small>
+                                    <?php endif ?>
                                     <small><?= esc(lang('ReceiptLink.netBacked')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($rowReceiptStatus['net_base'], $rowReceiptStatus['currency'])) ?></bdi></small>
                                 <?php endif ?>
                                 <?php if ($row['movement'] === 0 && in_array($row['group'], ['earlier', 'supplierEarlier'], true)): ?>

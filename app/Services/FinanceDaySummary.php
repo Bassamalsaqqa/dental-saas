@@ -90,16 +90,14 @@ final class FinanceDaySummary
         ];
     }
 
-    /** Unique clinic-visible direct gross receipt IDs not already proven voided on the day ledger. */
+    /** Project every visible gross receipt, including those already excluded from correction. */
     public static function visibleDirectFinanceIds(array $day): array
     {
-        $voided = is_array($day['voided_finance_ids'] ?? null) ? $day['voided_finance_ids'] : [];
         $ids = [];
         foreach ($day['rows'] ?? [] as $row) {
             if (($row['event_source'] ?? '') === 'direct_transaction'
                 && ($row['group'] ?? '') === 'gross'
-                && !empty($row['finance_id'])
-                && empty($voided[(int) $row['finance_id']])) {
+                && !empty($row['finance_id'])) {
                 $ids[] = (int) $row['finance_id'];
             }
         }
