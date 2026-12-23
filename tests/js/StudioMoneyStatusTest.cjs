@@ -209,6 +209,7 @@ function runLocale(locale) {
                 for (const sm of partialSmalls) {
                     assert.notEqual(sm.dir, 'ltr', `${locale}: small wrapper must not force dir=ltr on localized label`);
                     const bdi = (sm.children || []).find((n) => n.tagName === 'BDI');
+                    assert.equal(bdi.className, 'money-native-amount', 'keep digits and currency on the same line');
                     assert.ok(bdi && bdi.dir === 'ltr', `${locale}: monetary substring must be isolated in <bdi dir="ltr">`);
                 }
 

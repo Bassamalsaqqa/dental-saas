@@ -59,7 +59,7 @@ if(['payables','payouts'].includes(c.mode)){
 function reviewLink(row,text){const href=detailLink(row),node=element(href?'a':'button',text||'—','money-review');if(href)node.href=href;else node.type='button';node.dataset.moneyReview=String(row.id);return node;}
 const originalAmount=row=>row.amount_original_formatted+' @ '+row.rate_display;
 const moneyText=(tag,value)=>{const node=element(tag,value);node.dir='ltr';return node;};
-const labeledMoney=(label,value,numeric=true)=>{const wrap=element('small'),bdi=element('bdi',value);if(numeric)bdi.dir='ltr';wrap.append(label+': ',bdi);return wrap;};
+const labeledMoney=(label,value,numeric=true)=>{const wrap=element('small'),bdi=element('bdi',value);if(numeric){bdi.dir='ltr';bdi.className='money-native-amount';}wrap.append(label+': ',bdi);return wrap;};
 const positiveId=value=>Number.isSafeInteger(value)&&value>0||
     typeof value==='string'&&/^[1-9]\d*$/.test(value)&&Number.isSafeInteger(Number(value));
 const nonblank=value=>typeof value==='string'&&value.trim()!=='';

@@ -104,6 +104,20 @@ final class StandaloneReceiptProjection
         }
     }
 
+    /** Detail already has the document rows, even when correction writes are paused. */
+    public static function hasUnlinkedReversal(array $panel, array $payments): bool
+    {
+        if (!empty($panel['history'])) {
+            return false;
+        }
+        foreach ($payments as $payment) {
+            if (in_array($payment['type'] ?? null, ['refund', 'void', '', null], true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Single canonical effective payment status and 2-decimal breakdown for standalone receipts. */
     public static function status(array $row, ?string $baseCurrency = null, bool $hasReversalLink = false): array
     {

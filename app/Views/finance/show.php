@@ -31,7 +31,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $paymentStatusKey = $currentInvoice['status'] ?? $finance['payment_status'] ?? 'pending';
     $isPayment = ($finance['transaction_type'] ?? '') === 'payment';
     $receiptStatus = null;
-    if ($isPayment && !empty($receipt_panel)) {
+    if ($isPayment && \App\Services\StandaloneReceiptProjection::hasUnlinkedReversal($receipt_panel ?? [], $payments ?? [])) {
+        // An empty link ledger cannot establish the remaining funds after a legacy reversal.
+        $receiptStatus = \App\Services\StandaloneReceiptProjection::status($finance, $documentUnit, true);
+        unset($receipt_panel['funds'], $receipt_panel['recorded_remainder_cents'], $receipt_panel['usable_now_cents']);
+    } elseif ($isPayment && !empty($receipt_panel)) {
         if (!empty($receipt_panel['funds']) && is_array($receipt_panel['funds']) && isset($receipt_panel['total'])) {
             $rf = $receipt_panel['funds'];
             $rTotal = (int) $receipt_panel['total'];
@@ -61,18 +65,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     true
                 );
             }
-        }
-    } elseif ($isPayment && !empty($payments)) {
-        $hasUnlinkedReversal = (bool) array_filter(
-            $payments,
-            static fn($p): bool => is_array($p) && !in_array(strtolower(trim((string) ($p['type'] ?? ''))), ['payment', 'adjustment'], true)
-        );
-        if ($hasUnlinkedReversal) {
-            $receiptStatus = \App\Services\StandaloneReceiptProjection::status(
-                $finance + ['total_amount' => $totalAmount],
-                $documentUnit,
-                true
-            );
         }
     }
     $paymentStatusLabel = ($receiptStatus && $receiptStatus['effective'])

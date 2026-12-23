@@ -482,6 +482,18 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         });
     }
 
+    public function testUnlinkedDetailDoesNotTrustAnEmptyLinkLedgerWithWritesPaused(): void
+    {
+        $panel = ['writes_enabled' => false, 'history' => [], 'funds' => ['net' => 12000, 'free' => 12000]];
+        foreach (['void', 'refund', '', null] as $type) {
+            self::assertTrue(StandaloneReceiptProjection::hasUnlinkedReversal($panel, [['type' => $type]]));
+        }
+        self::assertFalse(StandaloneReceiptProjection::hasUnlinkedReversal($panel, []));
+        self::assertFalse(StandaloneReceiptProjection::hasUnlinkedReversal($panel, [['type' => 'payment']]));
+        $panel['history'] = [['operation' => 'refund']];
+        self::assertFalse(StandaloneReceiptProjection::hasUnlinkedReversal($panel, [['type' => 'refund']]));
+    }
+
     public function testRefundTerminologyIsConsistentAcrossReceiptPanelAndSummary(): void
     {
         foreach (['en', 'ar'] as $locale) {
