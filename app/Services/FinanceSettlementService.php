@@ -84,6 +84,23 @@ class FinanceSettlementService
         )->getResultArray();
     }
 
+    /** Single canonical bounded FX rounding tolerance check shared by writers and read projections. */
+    public static function withinRoundingTolerance(float $amountOriginal, float $rate, float $amountBase): bool
+    {
+        if (!is_finite($amountOriginal) || !is_finite($rate) || !is_finite($amountBase)
+            || $amountOriginal <= 0.0 || $rate <= 0.0 || $amountBase < 0.0) {
+            return false;
+        }
+        try {
+            $reconciledBase = \App\Models\FinanceModel::convertedAmount($amountOriginal, $rate);
+            $deltaBase = round($reconciledBase - $amountBase, 2);
+            $maxToleratedDelta = max(0.05, round($rate * 0.01 + 0.01, 2));
+            return abs($deltaBase) <= $maxToleratedDelta;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
     /**
      * Checks whether finance_payments schema supports foreign exchange fields.
      */
@@ -421,8 +438,7 @@ class FinanceSettlementService
                     // Honest bounded rounding policy: verify minor-unit rounding delta
                     $reconciledBase = \App\Models\FinanceModel::convertedAmount($amountOriginal, $rate);
                     $deltaBase = round($reconciledBase - $amountBase, 2);
-                    $maxToleratedDelta = max(0.05, round($rate * 0.01 + 0.01, 2));
-                    if (abs($deltaBase) > $maxToleratedDelta) {
+                    if (!self::withinRoundingTolerance($amountOriginal, $rate, $amountBase)) {
                         throw new \DomainException('Settlement currency conversion rounding delta exceeds allowable tolerance for transaction #' . $id . '.');
                     }
                 }

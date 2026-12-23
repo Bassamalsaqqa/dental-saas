@@ -67,7 +67,7 @@ return [
     'class_classified_advance' => 'Verified patient advance',
     'class_unclassified_historical' => 'Unclassified earlier-day receipt (not usable automatically)',
     'alreadyLinked' => 'Linked to invoices',
-    'alreadyRefunded' => 'Already refunded',
+    'alreadyRefunded' => 'Amount refunded',
     'netBacked' => 'Net received',
     'originalReceiptDate' => 'Original receipt date',
     'effectiveDate' => 'Effective date',

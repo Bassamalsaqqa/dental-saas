@@ -395,4 +395,99 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         self::assertFalse($annotated['rows'][1]['eligible']);
         self::assertSame('destHasProviderPayout', $annotated['rows'][1]['ineligible_reason']);
     }
+
+    public function testUnlinkedLegacyReversalIsAmbiguousAcrossSurfacesWhileCleanUnlinkedStaysPaid(): void
+    {
+        $fakeResult = static fn(array $rows) => new class($rows) {
+            public function __construct(private array $rows) {}
+            public function getResultArray(): array { return $this->rows; }
+        };
+        $queries = [];
+        $fakeBuilder = static function (string $table, array $rows) use ($fakeResult, &$queries) {
+            return new class($table, $rows, $fakeResult, $queries) {
+                private array $where = [];
+                private array $whereIn = [];
+                public function __construct(private string $table, private array $rows, private $mk, private array &$queries) {}
+                public function select(...$a): self { return $this; }
+                public function distinct(): self { return $this; }
+                public function where($k, $v = null, $e = null): self { $this->where[$k] = $v; return $this; }
+                public function whereIn($k, $v): self { $this->whereIn[$k] = $v; return $this; }
+                public function groupStart(): self { return $this; }
+                public function orWhere(...$a): self { return $this; }
+                public function groupEnd(): self { return $this; }
+                public function orderBy(...$a): self { return $this; }
+                public function get() {
+                    $this->queries[] = ['table' => $this->table, 'where' => $this->where, 'whereIn' => $this->whereIn];
+                    return ($this->mk)($this->rows);
+                }
+            };
+        };
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('tableExists')->willReturnCallback(static fn(string $t): bool => in_array($t, ['finance_receipt_links', 'finance_payments'], true));
+        $db->method('table')->willReturnCallback(static function (string $t) use ($fakeBuilder) {
+            return $t === 'finance_payments'
+                ? $fakeBuilder($t, [['finance_id' => 5204]])
+                : $fakeBuilder($t, []);
+        });
+
+        $rows = [
+            ['id' => 5204, 'clinic_id' => 7, 'patient_id' => 2958, 'transaction_type' => 'payment', 'transaction_id' => 'REC-WALK-UNK-VOID',
+                'payment_status' => 'paid', 'total_amount' => '120.00', 'currency' => 'ILS', 'booked_currency' => 'ILS'],
+            ['id' => 5205, 'clinic_id' => 7, 'patient_id' => 2958, 'transaction_type' => 'payment', 'transaction_id' => 'REC-CLEAN-UNLINKED',
+                'payment_status' => 'paid', 'total_amount' => '100.00', 'currency' => 'ILS', 'booked_currency' => 'ILS'],
+            ['id' => 5299, 'clinic_id' => 9, 'patient_id' => 2958, 'transaction_type' => 'payment', 'transaction_id' => 'REC-FOREIGN-CLINIC',
+                'payment_status' => 'paid', 'total_amount' => '100.00', 'currency' => 'ILS', 'booked_currency' => 'ILS'],
+        ];
+        $projected = (new StandaloneReceiptProjection($db))->withBalances($rows, 7);
+        self::assertCount(2, $queries);
+        foreach ($queries as $q) {
+            self::assertSame(7, $q['where']['clinic_id'] ?? null, "Query on {$q['table']} must be scoped to clinic 7");
+        }
+        self::assertSame([5204, 5205], $queries[1]['whereIn']['finance_id'] ?? null, 'Only unlinked clinic-7 receipt IDs queried');
+        self::assertTrue(!empty($projected[0]['standalone_receipt_ambiguous']));
+        self::assertArrayNotHasKey('standalone_receipt', $projected[0]);
+        self::assertArrayNotHasKey('standalone_receipt_ambiguous', $projected[1]);
+        self::assertArrayNotHasKey('standalone_receipt_ambiguous', $projected[2]);
+
+        $unkStatus = StandaloneReceiptProjection::status($projected[0], 'ILS');
+        $cleanStatus = StandaloneReceiptProjection::status($projected[1], 'ILS');
+        self::assertSame('unknown', $unkStatus['key']);
+        self::assertTrue($unkStatus['unknown']);
+        self::assertSame('Finance.historicalBalanceUnavailable', $unkStatus['label_key']);
+        self::assertSame('paid', $cleanStatus['key']);
+        self::assertFalse($cleanStatus['effective']);
+
+        // Daily receipts suppresses Correct payment & shows unavailable for REC-WALK-UNK-VOID.
+        $day = FinanceDaySummary::withAuthoritativeVoidStatus([
+            'totals' => ['gross' => 12000, 'corrections' => 0, 'refunds' => 0, 'net' => 12000],
+            'rows' => [
+                ['event_source' => 'direct_transaction', 'group' => 'gross', 'finance_id' => 5204, 'reference' => 'REC-WALK-UNK-VOID',
+                    'amount' => 12000, 'movement' => 12000, 'review' => false, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'currency' => 'ILS', 'amount_original' => '120.00'],
+            ],
+            'voided_finance_ids' => [],
+            'page' => 1, 'pages' => 1, 'count' => 1, 'earlier' => 0, 'excluded' => 0, 'cash' => null, 'undated' => false, 'showRows' => true,
+        ], $projected);
+        self::assertTrue(!empty($day['voided_finance_ids'][5204]));
+        self::assertSame('unknown', $day['receipt_statuses'][5204]['key']);
+
+        $this->bilingual(function (string $locale) use ($day): void {
+            $html = view('finance/partials/receipts_today', [
+                'day' => '2026-12-23',
+                'receipts' => ['day' => $day, 'currency' => 'ILS', 'total' => 120, 'cash' => 120, 'methods' => [], 'count' => 1],
+                'period' => ['start_date' => '2026-12-01', 'end_date' => '2026-12-23'],
+                'canCorrect' => true,
+            ]);
+            self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $html);
+            self::assertStringNotContainsString('finance-day-correct', $html);
+        });
+    }
+
+    public function testRefundTerminologyIsConsistentAcrossReceiptPanelAndSummary(): void
+    {
+        foreach (['en', 'ar'] as $locale) {
+            $rl = require APPPATH . "Language/$locale/ReceiptLink.php";
+            $fin = require APPPATH . "Language/$locale/Finance.php";
+            self::assertSame($fin['linkedRefund'], $rl['alreadyRefunded'], "alreadyRefunded must match linkedRefund ($locale)");
+        }
+    }
 }

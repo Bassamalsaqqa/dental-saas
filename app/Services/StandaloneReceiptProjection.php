@@ -19,24 +19,48 @@ final class StandaloneReceiptProjection
                 $ids[] = (int) $row['id'];
             }
         }
-        if ($clinic <= 0 || !$ids || !$this->db->tableExists(ReceiptAllocation::TABLE)) {
+        if ($clinic <= 0 || !$ids) {
             return $rows;
         }
 
         $history = [];
-        foreach (array_chunk($ids, 500) as $batch) {
-            $links = $this->db->table(ReceiptAllocation::TABLE)
-                ->select('receipt_id, invoice_id, operation, amount_base, currency')
-                ->where('clinic_id', $clinic)->whereIn('receipt_id', $batch)
-                ->orderBy('id')->get()->getResultArray();
-            foreach ($links as $link) {
-                $history[$link['receipt_id']][] = $link;
+        if ($this->db->tableExists(ReceiptAllocation::TABLE)) {
+            foreach (array_chunk($ids, 500) as $batch) {
+                $links = $this->db->table(ReceiptAllocation::TABLE)
+                    ->select('receipt_id, invoice_id, operation, amount_base, currency')
+                    ->where('clinic_id', $clinic)->whereIn('receipt_id', $batch)
+                    ->orderBy('id')->get()->getResultArray();
+                foreach ($links as $link) {
+                    $history[$link['receipt_id']][] = $link;
+                }
+            }
+        }
+        $unlinkedIds = array_values(array_diff($ids, array_map('intval', array_keys($history))));
+        $ambiguousIds = [];
+        if ($unlinkedIds && $this->db->tableExists('finance_payments')) {
+            foreach (array_chunk($unlinkedIds, 500) as $batch) {
+                $reversals = $this->db->table('finance_payments')
+                    ->select('finance_id')->distinct()
+                    ->where('clinic_id', $clinic)->whereIn('finance_id', $batch)
+                    ->groupStart()
+                        ->whereIn('type', ['void', 'refund', ''])
+                        ->orWhere('type IS NULL', null, false)
+                    ->groupEnd()
+                    ->get()->getResultArray();
+                foreach ($reversals as $rev) {
+                    $ambiguousIds[(int) $rev['finance_id']] = true;
+                }
             }
         }
         foreach ($rows as $key => $row) {
-            if (isset($history[$row['id']]) && (int) ($row['clinic_id'] ?? $clinic) === $clinic
-                && $row['transaction_type'] === 'payment') {
-                $rows[$key]['standalone_receipt'] = self::position($row, $history[$row['id']]);
+            $rid = (int) ($row['id'] ?? 0);
+            if ((int) ($row['clinic_id'] ?? $clinic) !== $clinic || ($row['transaction_type'] ?? '') !== 'payment') {
+                continue;
+            }
+            if (isset($history[$rid])) {
+                $rows[$key]['standalone_receipt'] = self::position($row, $history[$rid]);
+            } elseif (isset($ambiguousIds[$rid])) {
+                $rows[$key]['standalone_receipt_ambiguous'] = true;
             }
         }
         return $rows;
@@ -101,7 +125,7 @@ final class StandaloneReceiptProjection
         }
         $sr = array_key_exists('standalone_receipt', $row) ? $row['standalone_receipt'] : null;
         if ($sr === null) {
-            if ($hasReversalLink) {
+            if ($hasReversalLink || !empty($row['standalone_receipt_ambiguous'])) {
                 return [
                     'key' => 'unknown',
                     'label_key' => 'Finance.historicalBalanceUnavailable',

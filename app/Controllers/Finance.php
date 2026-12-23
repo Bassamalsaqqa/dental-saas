@@ -4881,15 +4881,20 @@ class Finance extends BaseController
 
         $receiptLinks = \App\Services\ReceiptAllocation::printHistory($this->db, (int)$clinicId, (int)$id);
         $standaloneReceipt = null;
-        if ($finance['transaction_type'] === 'payment' && $receiptLinks) {
-            $payments = array_map(static function (array $row): array {
-                // Keep internal correction reasons/notes off patient-facing printouts.
-                $row['notes'] = null;
-                return $row;
-            }, $this->documentPayments((int)$clinicId, (int)$finance['id']));
-            $standaloneReceipt = \App\Services\StandaloneReceiptProjection::position(
-                $finance + ['booked_currency' => $bookedUnit], $receiptLinks
-            );
+        if ($finance['transaction_type'] === 'payment') {
+            if ($receiptLinks) {
+                $payments = array_map(static function (array $row): array {
+                    // Keep internal correction reasons/notes off patient-facing printouts.
+                    $row['notes'] = null;
+                    return $row;
+                }, $this->documentPayments((int)$clinicId, (int)$finance['id']));
+                $standaloneReceipt = \App\Services\StandaloneReceiptProjection::position(
+                    $finance + ['booked_currency' => $bookedUnit], $receiptLinks
+                );
+            } else {
+                $finance = (new \App\Services\StandaloneReceiptProjection($this->db))
+                    ->withBalances([$finance + ['booked_currency' => $bookedUnit]], (int) $clinicId)[0];
+            }
         }
         $data = [
             'receipt_links' => $receiptLinks,

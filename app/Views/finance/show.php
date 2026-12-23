@@ -48,9 +48,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 $finance + ['total_amount' => $totalAmount, 'standalone_receipt' => $srForStatus],
                 $documentUnit
             );
-        } elseif (!empty($receipt_panel['history'])) {
-            $hasReversalWithoutFunds = (bool) array_filter(
-                $receipt_panel['history'],
+        } elseif (!empty($receipt_panel['history']) || ($receipt_panel['classification']['reason_code'] ?? '') === 'has_unlinked_payments') {
+            $hasUnlinkedPayments = ($receipt_panel['classification']['reason_code'] ?? '') === 'has_unlinked_payments';
+            $hasReversalWithoutFunds = $hasUnlinkedPayments || (bool) array_filter(
+                $receipt_panel['history'] ?? [],
                 static fn($link): bool => is_array($link) && in_array($link['operation'] ?? '', ['void', 'refund'], true)
             );
             if ($hasReversalWithoutFunds) {
@@ -60,6 +61,18 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     true
                 );
             }
+        }
+    } elseif ($isPayment && !empty($payments)) {
+        $hasUnlinkedReversal = (bool) array_filter(
+            $payments,
+            static fn($p): bool => is_array($p) && !in_array(strtolower(trim((string) ($p['type'] ?? ''))), ['payment', 'adjustment'], true)
+        );
+        if ($hasUnlinkedReversal) {
+            $receiptStatus = \App\Services\StandaloneReceiptProjection::status(
+                $finance + ['total_amount' => $totalAmount],
+                $documentUnit,
+                true
+            );
         }
     }
     $paymentStatusLabel = ($receiptStatus && $receiptStatus['effective'])

@@ -386,6 +386,9 @@ class MoneyTrailService
             $clinicId = (int) ($financeRows[0]['clinic_id'] ?? 0);
             $model = new \App\Models\FinanceModel($this->db);
             $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
+            if ($clinicId > 0) {
+                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId);
+            }
         }
         $summary['credited'] = 0.0;
         $summary['patient_credit'] = 0.0;
@@ -399,32 +402,54 @@ class MoneyTrailService
             }
         }
         $mismatchedFinanceIds = [];
+        $unverifiedPaymentFinanceIds = [];
         $cashEntries = [];
         $adjustmentEntries = [];
         $paidEntries = [];
         $refundedEntries = [];
-        foreach ($paymentRows as $row) {
+        foreach ($paymentRows as &$row) {
             $type = strtolower(trim((string) ($row['type'] ?? '')));
             $rawAmount = $row['amount'] ?? null;
             $validAmount = is_numeric($rawAmount) && is_finite((float) $rawAmount) ? max(0, (float) $rawAmount) : null;
             $unit = ProviderCurrencySummary::currency($row['booked_unit'] ?? null);
             $financeId = (int) ($row['finance_id'] ?? 0);
+            $tenderUnit = ProviderCurrencySummary::currency($row['currency'] ?? null);
+            $fxUnverified = false;
+            if ($tenderUnit !== 'UNKNOWN' && $unit !== 'UNKNOWN' && $tenderUnit !== $unit) {
+                $origAmt = is_numeric($row['amount_original'] ?? null) && is_finite((float) $row['amount_original']) ? (float) $row['amount_original'] : null;
+                $fxRate = is_numeric($row['exchange_rate'] ?? null) && is_finite((float) $row['exchange_rate']) ? (float) $row['exchange_rate'] : null;
+                if ($origAmt === null || $origAmt <= 0 || $fxRate === null || $fxRate <= 0 || $validAmount === null
+                    || !FinanceSettlementService::withinRoundingTolerance($origAmt, $fxRate, $validAmount)) {
+                    $fxUnverified = true;
+                    $row['fx_unverified'] = true;
+                    if ($financeId > 0) {
+                        $mismatchedFinanceIds[$financeId] = $financeId;
+                    }
+                }
+            }
             if ($financeId > 0 && isset($invoiceUnits[$financeId])
                 && ($unit === 'UNKNOWN' || $invoiceUnits[$financeId] === 'UNKNOWN' || $unit !== $invoiceUnits[$financeId])) {
                 $mismatchedFinanceIds[$financeId] = $financeId;
             }
             if ($type === 'payment') {
-                $entry = ['value' => $validAmount, 'unit' => $unit];
+                $entry = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
                 $cashEntries[] = $entry;
                 $paidEntries[] = $entry;
             } elseif ($type === 'adjustment') {
-                $entry = ['value' => $validAmount, 'unit' => $unit];
+                $entry = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
                 $adjustmentEntries[] = $entry;
                 $paidEntries[] = $entry;
             } elseif (in_array($type, ['refund', 'void'], true)) {
-                $refundedEntries[] = ['value' => $validAmount, 'unit' => $unit];
+                $refundedEntries[] = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
+            } else {
+                // Unknown or blank finance_payments.type must fail closed, never be dropped or guessed.
+                if ($financeId > 0) {
+                    $unverifiedPaymentFinanceIds[$financeId] = $financeId;
+                }
+                $paidEntries[] = ['value' => null, 'unit' => $unit];
             }
         }
+        unset($row);
 
         $chargedEntries = [];
         $balanceDueEntries = [];
@@ -539,8 +564,12 @@ class MoneyTrailService
         }
         $summary['currency_mismatch'] = $hasCurrencyMismatch;
         $summary['mismatched_finance_ids'] = array_values($mismatchedFinanceIds);
+        $summary['unverified_finance_ids'] = array_values(array_unique(array_merge(
+            array_values($mismatchedFinanceIds),
+            array_values($unverifiedPaymentFinanceIds)
+        )));
         $summary['has_positive_invoice_balance'] = $hasPositiveInvoiceBalance;
-        $summary['has_unverified_invoice_balance'] = $hasUnverifiedInvoiceBalance;
+        $summary['has_unverified_invoice_balance'] = $hasUnverifiedInvoiceBalance || $unverifiedPaymentFinanceIds !== [];
         $summary['has_unverified_invoice_total'] = $hasUnverifiedInvoiceTotal;
         $summary['has_positive_invoice_total'] = $hasPositiveInvoiceTotal;
         $summary['invoice_currency_mismatch'] = $mismatchedFinanceIds !== [] || $hasUnverifiedInvoiceBalance || $hasUnverifiedInvoiceTotal;

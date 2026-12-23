@@ -59,6 +59,7 @@ if(['payables','payouts'].includes(c.mode)){
 function reviewLink(row,text){const href=detailLink(row),node=element(href?'a':'button',text||'—','money-review');if(href)node.href=href;else node.type='button';node.dataset.moneyReview=String(row.id);return node;}
 const originalAmount=row=>row.amount_original_formatted+' @ '+row.rate_display;
 const moneyText=(tag,value)=>{const node=element(tag,value);node.dir='ltr';return node;};
+const labeledMoney=(label,value,numeric=true)=>{const wrap=element('small'),bdi=element('bdi',value);if(numeric)bdi.dir='ltr';wrap.append(label+': ',bdi);return wrap;};
 const positiveId=value=>Number.isSafeInteger(value)&&value>0||
     typeof value==='string'&&/^[1-9]\d*$/.test(value)&&Number.isSafeInteger(Number(value));
 const nonblank=value=>typeof value==='string'&&value.trim()!=='';
@@ -100,7 +101,7 @@ function prepareRows(rows){
                 cell(reviewLink(row,row.transaction_id),element('small','#'+row.id)),
                 cell(element('strong',row.patient_name||row.counterparty_name||'—'),element('small',row.patient_number||row.expense_category||'')),
                 cell(element('span',kind,'money-type')),
-                cell(moneyText('strong',row.amount_formatted??row.amount),...(row.receipt_refunded_formatted?[moneyText('small',(L.linkedRefund||'Refunded')+': '+row.receipt_refunded_formatted)]:[]),...(row.receipt_net_formatted?[moneyText('small',(L.netReceived||'Net')+': '+row.receipt_net_formatted)]:[]),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),
+                cell(moneyText('strong',row.amount_formatted??row.amount),...(row.receipt_refunded_formatted?[labeledMoney(L.linkedRefund||'Refunded',row.receipt_refunded_formatted,true)]:[]),...(row.receipt_net_formatted?[labeledMoney(L.netReceived||'Net',row.receipt_net_formatted,row.payment_status!=='unknown')]:[]),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),
                 cell(status(row.payment_status,row.payment_status_label)),
                 cell(element('span',row.created_at_formatted||row.created_at||'—')),
                 cell(button)
@@ -580,7 +581,7 @@ function showTransaction(row,identity){
     facts(row.receipt_net_formatted?(L.originalAmount||L.amount):L.amount,row.amount_formatted??row.amount,true);
     if(row.receipt_voided_formatted)facts(L.linkedVoid||'Amount voided',row.receipt_voided_formatted,true);
     if(row.receipt_refunded_formatted)facts(L.linkedRefund||'Amount refunded',row.receipt_refunded_formatted,true);
-    if(row.receipt_net_formatted)facts(L.netReceived||'Net received',row.receipt_net_formatted,true);
+    if(row.receipt_net_formatted)facts(L.netReceived||'Net received',row.receipt_net_formatted,row.payment_status!=='unknown');
     if(row.has_original_currency_delta)facts(row.amount_original_currency,originalAmount(row),true);
     facts(L.reference,row.transaction_id);
     facts(L.date,row.created_at_formatted||row.created_at);

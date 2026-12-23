@@ -137,6 +137,7 @@ final class FinanceDaySummary
                 || empty($rec['patient_id'])
                 || !empty($rec['examination_id'])
                 || !empty($rec['source_entity_type'])
+                || !empty($rec['standalone_receipt_ambiguous'])
                 || $exhausted) {
                 $voided[$id] = true;
             }

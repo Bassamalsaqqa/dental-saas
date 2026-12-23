@@ -67,7 +67,7 @@ return [
     'class_classified_advance' => 'دفعة مقدّمة موثّقة للمريض',
     'class_unclassified_historical' => 'إيصال سابق غير مصنّف (غير قابل للاستخدام تلقائيًا)',
     'alreadyLinked' => 'مربوط بفواتير',
-    'alreadyRefunded' => 'مُردود سابقًا',
+    'alreadyRefunded' => 'المبلغ المسترد',
     'netBacked' => 'الصافي المقبوض',
     'originalReceiptDate' => 'تاريخ الإيصال الأصلي',
     'effectiveDate' => 'تاريخ السريان',

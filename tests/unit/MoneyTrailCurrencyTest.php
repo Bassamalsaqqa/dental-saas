@@ -580,4 +580,150 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
             self::assertStringContainsString(lang('Finance.providerCurrencyUnavailable'), $nullRevTrail['summary']['net_settled_display']);
         });
     }
+
+    public function testReopenedR10RenderedFindingsAdjFxAndRelease(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $unavailable = lang('Finance.providerCurrencyUnavailable');
+
+            // INV-R10-ADJ with blank/invalid finance_payments.type must fail closed (never "—" vs "100.00 ILS").
+            $blankTypeTrail = $this->buildTrail(
+                [],
+                [['id' => 5199, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-R10-ADJ',
+                    'booked_currency' => 'ILS', 'total_amount' => '300.00', 'amount_paid' => '100.00',
+                    'balance_due' => '200.00', 'payment_status' => 'partial']],
+                [['id' => 701, 'finance_id' => 5199, 'type' => '', 'payment_method' => 'adjustment',
+                    'amount' => '100.00', 'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
+            );
+            self::assertNull($blankTypeTrail['summary']['net_settled']);
+            self::assertSame($unavailable, $blankTypeTrail['summary']['net_settled_display']);
+            $blankTypeHtml = $this->renderTrail($blankTypeTrail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">' . $unavailable . '</bdi></dd>', $blankTypeHtml);
+            self::assertStringNotContainsString('<span>' . lang('Finance.totalSettled') . ' <bdi dir="ltr">100.00 ILS</bdi></span>', $blankTypeHtml);
+            self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">—</bdi></dd>', $blankTypeHtml);
+
+            // INV-R10-CUR: 200 ILS invoice + 50 USD @ 3.7 payment whose base amount is 50.00 (not 185.00) must NOT show Paid 50.00 ILS.
+            $badFxTrail = $this->buildTrail(
+                [],
+                [['id' => 5202, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-R10-CUR',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '200.00',
+                    'amount_paid' => '50.00', 'balance_due' => '150.00', 'payment_status' => 'partial']],
+                [['id' => 702, 'finance_id' => 5202, 'type' => 'payment', 'payment_method' => 'cash',
+                    'amount' => '50.00', 'currency' => 'USD', 'amount_original' => '50.00', 'exchange_rate' => '3.7',
+                    'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
+            );
+            self::assertNull($badFxTrail['summary']['net_settled']);
+            self::assertNull($badFxTrail['summary']['balance_due']);
+            self::assertTrue($badFxTrail['summary']['currency_mismatch']);
+            $badFxHtml = $this->renderTrail($badFxTrail, $locale === 'ar');
+            self::assertStringNotContainsString('50.00 ILS', $badFxHtml);
+            self::assertStringNotContainsString('185.00 ILS', $badFxHtml);
+            self::assertStringContainsString($unavailable, $badFxHtml);
+            self::assertStringContainsString(lang('Finance.providerCurrencyWarning'), $badFxHtml);
+
+            // Legitimate FX payment (50 USD @ 3.7 = 185.00 ILS) reconciles and remains visible.
+            $goodFxTrail = $this->buildTrail(
+                [],
+                [['id' => 5210, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-FX-OK',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '200.00',
+                    'amount_paid' => '185.00', 'balance_due' => '15.00', 'payment_status' => 'partial']],
+                [['id' => 703, 'finance_id' => 5210, 'type' => 'payment', 'payment_method' => 'cash',
+                    'amount' => '185.00', 'currency' => 'USD', 'amount_original' => '50.00', 'exchange_rate' => '3.7',
+                    'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
+            );
+            self::assertSame(185.0, $goodFxTrail['summary']['net_settled']);
+            self::assertSame('185.00 ILS', $goodFxTrail['summary']['net_settled_display']);
+            self::assertFalse($goodFxTrail['summary']['currency_mismatch']);
+
+            // Canonical FX rounding (delta 0.02 at rate 5.0, exceeding naive 0.01) stays valid per FinanceSettlementService.
+            $bulkRoundedFx = $this->buildTrail(
+                [],
+                [['id' => 5211, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-FX-BULK',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '100.03',
+                    'amount_paid' => '100.03', 'balance_due' => '0.00', 'payment_status' => 'paid']],
+                [['id' => 704, 'finance_id' => 5211, 'type' => 'payment', 'payment_method' => 'cash',
+                    'amount' => '100.03', 'currency' => 'USD', 'amount_original' => '20.01', 'exchange_rate' => '5.0',
+                    'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
+            );
+            self::assertSame(100.03, $bulkRoundedFx['summary']['net_settled']);
+            self::assertFalse($bulkRoundedFx['summary']['currency_mismatch']);
+
+            // Exact full foreign-currency void reversing original booked amount (27.03 USD @ 3.7 vs 100.00 ILS, delta 0.01) yields 0.00 ILS net.
+            $fullFxVoid = $this->buildTrail(
+                [],
+                [['id' => 5212, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-FX-VOID',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '100.00',
+                    'amount_paid' => '0.00', 'balance_due' => '100.00', 'payment_status' => 'pending']],
+                [
+                    ['id' => 705, 'finance_id' => 5212, 'type' => 'payment', 'payment_method' => 'cash',
+                        'amount' => '100.00', 'currency' => 'USD', 'amount_original' => '27.03', 'exchange_rate' => '3.7',
+                        'booked_unit' => 'ILS', 'payment_date' => '2026-12-23'],
+                    ['id' => 706, 'finance_id' => 5212, 'type' => 'void', 'payment_method' => 'cash',
+                        'amount' => '100.00', 'currency' => 'USD', 'amount_original' => '27.03', 'exchange_rate' => '3.7',
+                        'booked_unit' => 'ILS', 'payment_date' => '2026-12-23'],
+                ]
+            );
+            self::assertSame(0.0, $fullFxVoid['summary']['net_settled']);
+            self::assertSame('0.00 ILS', $fullFxVoid['summary']['net_settled_display']);
+            self::assertFalse($fullFxVoid['summary']['currency_mismatch']);
+
+            // Partial FX refund/void rounding at high rate (100.49 @ 100.0 -> 1.00 original, delta 0.49 <= 1.01) stays valid.
+            $partialFxHighRate = $this->buildTrail(
+                [],
+                [['id' => 5213, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-FX-PART',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '200.00',
+                    'amount_paid' => '99.51', 'balance_due' => '100.49', 'payment_status' => 'partial']],
+                [
+                    ['id' => 707, 'finance_id' => 5213, 'type' => 'payment', 'payment_method' => 'cash',
+                        'amount' => '200.00', 'currency' => 'USD', 'amount_original' => '2.00', 'exchange_rate' => '100.0',
+                        'booked_unit' => 'ILS', 'payment_date' => '2026-12-23'],
+                    ['id' => 708, 'finance_id' => 5213, 'type' => 'refund', 'payment_method' => 'cash',
+                        'amount' => '100.49', 'currency' => 'USD', 'amount_original' => '1.00', 'exchange_rate' => '100.0',
+                        'booked_unit' => 'ILS', 'payment_date' => '2026-12-23'],
+                ]
+            );
+            self::assertSame(99.51, $partialFxHighRate['summary']['net_settled']);
+            self::assertFalse($partialFxHighRate['summary']['currency_mismatch']);
+
+            // Null payment amount must fail closed to unavailable, never zero.
+            $nullPayAmt = $this->buildTrail(
+                [],
+                [['id' => 5214, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-NULL-PAY',
+                    'currency' => 'ILS', 'booked_currency' => 'ILS', 'total_amount' => '100.00',
+                    'amount_paid' => '0.00', 'balance_due' => '100.00', 'payment_status' => 'pending']],
+                [['id' => 709, 'finance_id' => 5214, 'type' => 'payment', 'payment_method' => 'cash',
+                    'amount' => null, 'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
+            );
+            self::assertNull($nullPayAmt['summary']['net_settled']);
+            self::assertStringContainsString($unavailable, $nullPayAmt['summary']['net_settled_display']);
+
+            // INV-R10-REL: REC-R10-REL status must be localized (never raw lowercase "paid") and show 60 applied / 40 remaining.
+            $relTrail = $this->buildTrail(
+                [],
+                [
+                    ['id' => 5201, 'clinic_id' => 0, 'transaction_type' => 'payment', 'transaction_id' => 'REC-R10-REL',
+                        'booked_currency' => 'ILS', 'currency' => 'ILS', 'total_amount' => '100.00',
+                        'amount_paid' => '100.00', 'balance_due' => '0.00', 'payment_status' => 'paid',
+                        'standalone_receipt' => [
+                            'currency' => 'ILS', 'original_base' => '100.00', 'void_base' => '0.00',
+                            'refund_base' => '0.00', 'net_base' => '100.00',
+                            'allocated_base' => '60.00', 'available_base' => '40.00',
+                        ]],
+                    ['id' => 5200, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-R10-REL',
+                        'booked_currency' => 'ILS', 'currency' => 'ILS', 'total_amount' => '300.00',
+                        'amount_paid' => '0.00', 'balance_due' => '240.00', 'payment_status' => 'partial',
+                        'correction_position' => [
+                            'incoming_base' => '60.00', 'effective_settlement' => '60.00',
+                            'ledger_settled' => '0.00', 'remaining_base' => '240.00',
+                        ]],
+                ]
+            );
+            $relHtml = $this->renderTrail($relTrail, $locale === 'ar');
+            self::assertStringNotContainsString('<td>paid</td>', $relHtml);
+            self::assertStringContainsString(lang('Finance.paid'), $relHtml);
+            self::assertStringContainsString('<bdi dir="ltr">60.00 ILS</bdi>', $relHtml);
+            self::assertStringContainsString('<bdi dir="ltr">40.00 ILS</bdi>', $relHtml);
+            self::assertStringContainsString('<bdi dir="ltr">240.00 ILS</bdi>', $relHtml);
+        });
+    }
 }

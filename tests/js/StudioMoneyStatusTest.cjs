@@ -203,6 +203,27 @@ function runLocale(locale) {
                 assert.ok(partialRowText.includes(statuses.partially_refunded), `${locale}: partial status missing`);
                 assert.ok(!partialRowText.includes(statuses.paid), `${locale}: partial row must not say Paid`);
 
+                // BiDi isolation: <small> wrapper must NOT carry dir="ltr"; monetary value must sit inside <bdi dir="ltr">.
+                const partialSmalls = tbody.children[0].children[3].children.filter((n) => n.tagName === 'SMALL');
+                assert.equal(partialSmalls.length, 2, `${locale}: expected refund and net small lines`);
+                for (const sm of partialSmalls) {
+                    assert.notEqual(sm.dir, 'ltr', `${locale}: small wrapper must not force dir=ltr on localized label`);
+                    const bdi = (sm.children || []).find((n) => n.tagName === 'BDI');
+                    assert.ok(bdi && bdi.dir === 'ltr', `${locale}: monetary substring must be isolated in <bdi dir="ltr">`);
+                }
+
+                const voidSmalls = tbody.children[1].children[3].children.filter((n) => n.tagName === 'SMALL');
+                assert.equal(voidSmalls.length, 1, `${locale}: expected net small line on void row`);
+                assert.notEqual(voidSmalls[0].dir, 'ltr', `${locale}: void net small wrapper must not force dir=ltr`);
+                const voidBdi = (voidSmalls[0].children || []).find((n) => n.tagName === 'BDI');
+                assert.ok(voidBdi && voidBdi.dir === 'ltr' && voidBdi.textContent === '0.00 ILS', `${locale}: void net must be isolated in <bdi dir="ltr">`);
+
+                const unkSmalls = tbody.children[2].children[3].children.filter((n) => n.tagName === 'SMALL');
+                assert.equal(unkSmalls.length, 1, `${locale}: expected unavailable small line on unknown row`);
+                assert.notEqual(unkSmalls[0].dir, 'ltr', `${locale}: unknown small wrapper must not force dir=ltr`);
+                const unkBdi = (unkSmalls[0].children || []).find((n) => n.tagName === 'BDI');
+                assert.ok(unkBdi && unkBdi.dir !== 'ltr', `${locale}: localized unavailable text must not force dir=ltr`);
+
                 assert.match(voidRowText, /200\.00 ILS/);
                 assert.match(voidRowText, /0\.00 ILS/);
                 assert.ok(voidRowText.includes(sampleRows[1].payment_status_label), `${locale}: void status missing`);
