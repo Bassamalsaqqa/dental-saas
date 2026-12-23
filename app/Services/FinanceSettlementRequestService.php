@@ -13,9 +13,29 @@ class FinanceSettlementRequestService  {
     }
     public function requireSchema():void  {
         if($this->schemaChecked)return;
-        $table=$this->db->prefixTable('finance_settlement_requests');
-        $engine=$this->db->query('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',[$table])->getRowArray();
-        if(strtoupper((string)($engine['ENGINE']??''))!=='INNODB')throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
+        $requiredTables = array_map(
+            fn (string $name): string => $this->db->prefixTable($name),
+            ['finance_settlement_requests', 'finances', 'finance_payments', 'provider_payouts', 'provider_payout_payments', 'activity_logs']
+        );
+        $table = $requiredTables[0];
+        $placeholders = implode(',', array_fill(0, count($requiredTables), '?'));
+        $engineRows = $this->db->query(
+            "SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ({$placeholders})",
+            $requiredTables
+        )->getResultArray();
+        $engines = [];
+        foreach ($engineRows as $row) {
+            $name = (string) ($row['TABLE_NAME'] ?? '');
+            if ($name === '' || array_key_exists($name, $engines)) {
+                throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED', 503);
+            }
+            $engines[$name] = strtoupper((string) ($row['ENGINE'] ?? ''));
+        }
+        foreach ($requiredTables as $required) {
+            if (($engines[$required] ?? '') !== 'INNODB') {
+                throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED', 503);
+            }
+        }
         $fields=$this->db->query('SELECT COLUMN_NAME,IS_NULLABLE,COLUMN_TYPE,CHARACTER_MAXIMUM_LENGTH,EXTRA,COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',[$table])->getResultArray();
         $map=array_column($fields,'IS_NULLABLE','COLUMN_NAME');
         foreach(['id','clinic_id','actor_id','operation','target_hash','request_key','input_hash','expected_revision','created_at'] as $field)if(($map[$field]??'')!=='NO')throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
@@ -26,10 +46,6 @@ class FinanceSettlementRequestService  {
             if((int)($definitions[$field]['CHARACTER_MAXIMUM_LENGTH']??0)!==$length)throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
         }
         if(!str_starts_with(strtolower($definitions['id']['COLUMN_TYPE']??''),'bigint')||($definitions['id']['COLUMN_KEY']??'')!=='PRI'||!str_contains($definitions['id']['EXTRA']??'','auto_increment')||strtolower($definitions['result_json']['COLUMN_TYPE']??'')!=='longtext')throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
-        foreach(['finances','finance_payments','provider_payouts','provider_payout_payments','activity_logs'] as $parent) {
-            $parentEngine=$this->db->query('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?',[$this->db->prefixTable($parent)])->getRowArray();
-            if(strtoupper((string)($parentEngine['ENGINE']??''))!=='INNODB')throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
-        }
         $index=$this->db->query('SELECT COLUMN_NAME,NON_UNIQUE,SUB_PART FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=? ORDER BY SEQ_IN_INDEX',[$table,'uq_settlement_clinic_request'])->getResultArray();
         if(array_column($index,'COLUMN_NAME')!==['clinic_id','request_key']||array_filter($index,static fn($r)=>(int)$r['NON_UNIQUE']!==0||$r['SUB_PART']!==null))throw new FinanceSettlementConflict('SETTLEMENT_SCHEMA_REQUIRED',503);
         $this->schemaChecked=true;
