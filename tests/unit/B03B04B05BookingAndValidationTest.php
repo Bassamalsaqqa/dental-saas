@@ -982,6 +982,25 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                     $this->assertArrayHasKey($field, $errors);
                     $this->assertNotSame('', trim((string) $errors[$field]));
                 }
+                $this->assertSame(['first_name', 'last_name', 'phone', 'date_of_birth', 'gender', 'email'], array_keys($errors));
+
+                $orderMethod = new \ReflectionMethod(Patient::class, 'orderPatientValidationErrors');
+                $interleavedInput = [
+                    'alert_medications_details' => 'Med detail',
+                    'alert_allergies_details' => 'Allergy detail',
+                    'alert_taking_medications' => 'Med flag',
+                    'alert_has_allergies' => 'Allergy flag',
+                    'phone' => 'Phone',
+                    'first_name' => 'First',
+                ];
+                $this->assertSame(
+                    ['phone', 'first_name', 'alert_has_allergies', 'alert_allergies_details', 'alert_taking_medications', 'alert_medications_details'],
+                    array_keys($orderMethod->invoke($controller, $interleavedInput, false))
+                );
+                $this->assertSame(
+                    ['first_name', 'phone', 'alert_has_allergies', 'alert_allergies_details', 'alert_taking_medications', 'alert_medications_details'],
+                    array_keys($orderMethod->invoke($controller, $interleavedInput, true))
+                );
 
                 if ($locale === 'ar') {
                     $this->assertNotSame('Please review the highlighted fields and try again.', $notice);
@@ -1028,7 +1047,15 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 $this->assertSame('UI.validationReviewHighlightedFields', $storeRetry['message']);
                 $this->assertSame($locale, $storeRetry['locale']);
                 $this->assertEquals($invalidPayload, $storeRetry['draft']);
-                $this->assertSame($errors, $storeRetry['errors']);
+                $expectedCreateOrder = [
+                    'phone' => $errors['phone'],
+                    'first_name' => $errors['first_name'],
+                    'last_name' => $errors['last_name'],
+                    'date_of_birth' => $errors['date_of_birth'],
+                    'gender' => $errors['gender'],
+                    'email' => $errors['email'],
+                ];
+                $this->assertSame($expectedCreateOrder, $storeRetry['errors']);
 
                 $registration = new class extends Patient {
                     public array $data;
@@ -1048,16 +1075,17 @@ final class B03B04B05BookingAndValidationTest extends CIUnitTestCase
                 $this->assertNull($registration->data['return_to']);
                 $this->assertEquals($invalidPayload, $registration->data['intakeDraft']);
                 $this->assertSame(lang('UI.patientValidationPhoneFormat', [], $other), $registration->data['intakeErrors']['phone']);
+                $this->assertSame(['phone', 'first_name', 'last_name', 'date_of_birth', 'gender', 'email'], array_keys($registration->data['intakeErrors']));
                 $this->assertNotSame($storeRetry['languageRetry'], $registration->data['languageRetry']);
 
-                // 3. Patient::store() AJAX invalid preserves contract message='Validation failed' + localized errors
+                // 3. Patient::store() AJAX invalid preserves contract message='Validation failed' + localized errors in visible order
                 Services::resetSingle('validation');
                 $this->attachRequest($controller, 'patient/store', $intake, [], true, $locale);
                 $ajaxResp = $controller->store();
                 $ajaxJson = json_decode((string) $ajaxResp->getBody(), true, 512, JSON_THROW_ON_ERROR);
                 $this->assertFalse($ajaxJson['success']);
                 $this->assertSame('Validation failed', $ajaxJson['message']);
-                $this->assertSame($errors, $ajaxJson['errors']);
+                $this->assertSame($expectedCreateOrder, $ajaxJson['errors']);
 
                 // 4. Duplicate email in EN & AR on update()
                 Services::resetSingle('validation');

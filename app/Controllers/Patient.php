@@ -427,8 +427,7 @@ class Patient extends BaseController
             $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
             $errors = $this->validator->getErrors();
         }
-
-        return $this->view('patient/create', [
+        $errors = $this->orderPatientValidationErrors($errors, false); return $this->view('patient/create', [
             'title' => 'Add New Patient',
             'intakeDraft' => $retry['draft'] ?? [],
             'intakeErrors' => $errors,
@@ -608,16 +607,16 @@ class Patient extends BaseController
                     $rollbackFailed = true;
                     throw new \RuntimeException('Unable to confirm patient transaction rollback.');
                 }
-                $transStarted = false;
+                $transStarted = false; $orderedErrors = $this->orderPatientValidationErrors($this->validator->getErrors(), false);
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON([
                         'success' => false,
                         'message' => 'Validation failed',
-                        'errors' => $this->validator->getErrors()
+                        'errors' => $orderedErrors
                     ]);
                 }
-                return $this->retryRegistration('UI.validationReviewHighlightedFields', $this->validator->getErrors());
+                return $this->retryRegistration('UI.validationReviewHighlightedFields', $orderedErrors);
             }
 
             $email = trim((string) $this->request->getPost('email'));
@@ -642,7 +641,7 @@ class Patient extends BaseController
                     $rollbackFailed = true;
                     throw new \RuntimeException('Unable to confirm patient transaction rollback.');
                 }
-                $transStarted = false;
+                $transStarted = false; $errors = $this->orderPatientValidationErrors($errors, false);
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON(['success' => false, 'message' => 'Validation failed', 'errors' => $errors]);
                 }
@@ -784,7 +783,7 @@ class Patient extends BaseController
                 log_message('error', 'Patient creation failed: event=PATIENT_CREATE_FAILED fields={fields}', [
                     'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
                 ]);
-                $safeErrors = $this->filterSafeModelValidationErrors($errors);
+                $safeErrors = $this->orderPatientValidationErrors($this->filterSafeModelValidationErrors($errors), false);
                 // Check if this is an AJAX request
                 if ($this->request->isAJAX()) {
                     return $this->response->setJSON([
@@ -1599,6 +1598,7 @@ class Patient extends BaseController
                 $retry['errors'] = $this->validator->getErrors();
             }
         }
+        if (!empty($retry['errors'])) { $retry['errors'] = $this->orderPatientValidationErrors($retry['errors'], true); }
         $data = [
             'record_revision' => $revision,
             'alert_revision' => $alertRevision,
@@ -1753,7 +1753,7 @@ class Patient extends BaseController
             $patientData['email'] = trim($patientData['email']);
         }
         if (!$this->validateData($patientData, $this->getPatientValidationRules(), $this->getPatientValidationMessages())) {
-            return $retry('UI.validationReviewHighlightedFields', $this->validator->getErrors());
+            return $retry('UI.validationReviewHighlightedFields', $this->orderPatientValidationErrors($this->validator->getErrors(), true));
         }
         if ($this->patientModel->emailExistsInClinic($patientData['email'] ?? '', (int) $clinicId, (int) $id)) {
             return $retry('UI.patientEmailInClinic', ['email' => lang('UI.patientEmailInClinic')]);
@@ -2165,6 +2165,28 @@ class Patient extends BaseController
             return $this->response->setStatusCode(404)->setJSON([]);
         }
         return $this->response->setJSON($data);
+    }
+
+    /** Align validation summary keys with visible form order (phone first on create). */
+    private function orderPatientValidationErrors(array $errors, bool $editing = false): array
+    {
+        if (count($errors) <= 1) {
+            return $errors;
+        }
+        $order = $editing
+            ? ['first_name', 'last_name', 'phone', 'date_of_birth', 'gender', 'email', 'city', 'notes']
+            : ['phone', 'confirm_shared_phone', 'first_name', 'last_name', 'date_of_birth', 'gender', 'email', 'city', 'insurance_provider', 'insurance_number', 'notes'];
+        foreach (self::ALERT_FIELDS as $flag => $detail) {
+            $order[] = $flag;
+            $order[] = $detail;
+        }
+        $ordered = [];
+        foreach ($order as $field) {
+            if (array_key_exists($field, $errors)) {
+                $ordered[$field] = $errors[$field];
+            }
+        }
+        return $ordered + $errors;
     }
 
 }

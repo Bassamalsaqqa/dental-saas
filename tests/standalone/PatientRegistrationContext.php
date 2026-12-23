@@ -257,6 +257,20 @@ namespace {
                 throw new RuntimeException('Single-use retry reopened');
             } catch (CodeIgniter\Exceptions\PageNotFoundException $expected) {}
         }
+
+        // Unchecked alerts ('0') must not expand optional details, and summary errors follow visible order (phone first).
+        $state->data = $base;
+        $request->retry = App\Libraries\FormRetry::issue($state, 'patient/create', [
+            'draft' => ['alert_diabetes' => '0'],
+            'errors' => ['first_name' => 'First', 'phone' => 'Phone'],
+            'locale' => $locale,
+        ]);
+        $uncheckedHtml = $patient->create();
+        verify(str_contains($uncheckedHtml, 'id="optionalEnabled" class="button secondary" aria-expanded="false"'), 'Unchecked alert_diabetes=0 expanded optionalSection');
+        $phonePos = strpos($uncheckedHtml, 'href="#phone"');
+        $firstPos = strpos($uncheckedHtml, 'href="#first_name"');
+        verify($phonePos !== false && $firstPos !== false && $phonePos < $firstPos, 'Summary error links did not follow phone-first visible order');
+        $request->retry = null;
     }
     $request->search = '٠٥٩٨١٢٣٤٥٦';
     $url = $patient->search()->path;

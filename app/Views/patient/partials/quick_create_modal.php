@@ -42,6 +42,9 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
     .patient-create-modal [data-medical-alert-item] {
         align-self: start;
     }
+    .patient-create-modal .overflow-y-auto {
+        scroll-padding-block: 12px;
+    }
     @media (prefers-reduced-motion: reduce) {
         .patient-create-modal__backdrop,
         .patient-create-modal__panel {

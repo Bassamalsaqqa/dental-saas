@@ -18,8 +18,11 @@ $studioChecked=static function(string $name)use($studioPatient,$skipOldInput):bo
 };
 $studioContactFields=['email'=>'patientEmail','city'=>'patientCity'];
 if(!$studioEditing)$studioContactFields+=['insurance_provider'=>'patientInsuranceProvider','insurance_number'=>'patientInsuranceNumber'];
-$optionalKeys=['email','city','insurance_provider','insurance_number','notes','alert_has_allergies','alert_allergies_details','alert_taking_medications','alert_medications_details','alert_blood_thinners','alert_blood_thinners_details','alert_diabetes','alert_diabetes_details','alert_high_blood_pressure','alert_blood_pressure_details','alert_heart_condition','alert_heart_condition_details','alert_pregnant','alert_pregnancy_details','alert_anesthesia_problem','alert_anesthesia_problem_details'];
-$optionalEnabled=$studioEditing;foreach($optionalKeys as $key){if($studioValue($key)!==''){$optionalEnabled=true;break;}}
+$optionalTextKeys=['email','city','insurance_provider','insurance_number','notes','alert_allergies_details','alert_medications_details','alert_blood_thinners_details','alert_diabetes_details','alert_blood_pressure_details','alert_heart_condition_details','alert_pregnancy_details','alert_anesthesia_problem_details'];
+$optionalAlertKeys=['alert_has_allergies','alert_taking_medications','alert_blood_thinners','alert_diabetes','alert_high_blood_pressure','alert_heart_condition','alert_pregnant','alert_anesthesia_problem'];
+$optionalEnabled=$studioEditing;
+foreach($optionalTextKeys as $key){if($studioValue($key)!==''){$optionalEnabled=true;break;}}
+if(!$optionalEnabled){foreach($optionalAlertKeys as $key){if($studioChecked($key)){$optionalEnabled=true;break;}}}
 $dob=$studioValue('date_of_birth');$dobValue=$dob;
 if($dob!==''&&!preg_match('/^\d{4}-\d{2}-\d{2}$/',$dob)){
  $date=\DateTimeImmutable::createFromFormat('!'.(string)settings()->get('date_format','d/m/Y'),$dob);
