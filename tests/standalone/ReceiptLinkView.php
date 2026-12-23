@@ -63,6 +63,7 @@ function view(string $name, array $data = []): string
 }
 
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
+require $root . '/app/Services/StandaloneReceiptProjection.php';
 require $root . '/app/Services/FinanceTreasuryService.php';
 require $root . '/app/Services/FinanceWebMoney.php';
 require $root . '/app/Services/ProviderCurrencySummary.php';
@@ -102,8 +103,8 @@ $history = [
 ];
 $choices = [
     'rows' => [
-        ['id' => 101, 'number' => 'INV-101', 'date' => '2026-12-10', 'due' => '150.00'],
-        ['id' => 102, 'number' => 'INV-102', 'date' => '2026-12-15', 'due' => '300.00'],
+        ['id' => 101, 'number' => 'INV-101', 'date' => '2026-12-10', 'due' => '150.00', 'eligible' => true, 'ineligible_reason' => null],
+        ['id' => 102, 'number' => 'INV-102', 'date' => '2026-12-15', 'due' => '300.00', 'eligible' => true, 'ineligible_reason' => null],
     ],
     'page' => 2, 'pages' => 3, 'count' => 215, 'total' => '950.00',
     'uncertain' => false, 'incompatible' => false,
@@ -711,7 +712,7 @@ foreach (['en', 'ar'] as $locale) {
             $historySections[] = [$secTitle, $secFields];
         }
     }
-    assertOk(is_array($detailsSection) && ($detailsSection['Finance.status'] ?? null) === lang('Finance.paid'), "Partial refund retains paid status distinct from voided ($locale)");
+    assertOk(is_array($detailsSection) && ($detailsSection['Finance.status'] ?? null) === lang('ReceiptLink.partiallyRefunded') && lang('ReceiptLink.partiallyRefunded') !== 'ReceiptLink.partiallyRefunded', "Partial refund shows partially refunded status distinct from paid and voided ($locale)");
     assertOk(is_array($summarySection) && ($summarySection['Finance.totalAmountUpper'] ?? null) === '200.00 ILS', "Shows 200 receipt ($locale)");
     assertOk(($summarySection['Finance.linkedRefund'] ?? null) === '50.00 ILS', "Shows linked refund total ($locale)");
     assertOk(($summarySection['ReceiptLink.netBacked'] ?? null) === '150.00 ILS' && lang('ReceiptLink.netBacked') !== 'ReceiptLink.netBacked', "Shows explicit 150 net ($locale)");
@@ -1164,6 +1165,111 @@ foreach (['en', 'ar'] as $locale) {
     assertOk(!str_contains($singleFreeHtml, esc(lang('ReceiptLink.refundableTotalAcrossSources'))), "Single free source hides combined total row ($locale)");
     assertOk(!str_contains($singleFreeHtml, esc(lang('ReceiptLink.refundMultiSourceHint'))), "Single free source hides multi-source hint ($locale)");
     assertOk(str_contains($extractHelp($singleFreeHtml), '200.00 ILS'), "Single free source keeps 200.00 ILS help ($locale)");
+    $checks++;
+}
+
+// 21. R12 ineligible destination choices (EN & AR): disabled option with reason, pager kept when all ineligible, draft cleared
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+
+    // 21a. Mixed page: 1 eligible + 1 payout-linked + 1 correction-linked
+    $mixedChoices = [
+        'rows' => [
+            ['id' => 101, 'number' => 'INV-101', 'date' => '2026-12-10', 'due' => '150.00', 'eligible' => true, 'ineligible_reason' => null],
+            ['id' => 102, 'number' => 'INV-102', 'date' => '2026-12-12', 'due' => '200.00', 'eligible' => false, 'ineligible_reason' => 'destHasProviderPayout'],
+            ['id' => 103, 'number' => 'INV-103', 'date' => '2026-12-13', 'due' => '90.00', 'eligible' => false, 'ineligible_reason' => 'destHasInvoiceCorrection'],
+        ],
+        'page' => 1, 'pages' => 2, 'count' => 120, 'total' => '440.00',
+        'uncertain' => false, 'incompatible' => false,
+    ];
+    $mixedHtml = renderReceiptLink([
+        'funds' => ['free' => 20000, 'linked' => [104 => 5000], 'refunded' => 0, 'void' => false],
+        'total' => 25000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'move', 'release', 'void'],
+        'choices' => $mixedChoices,
+        'history' => [
+            ['id' => 1, 'operation' => 'apply', 'business_date' => '2026-12-21', 'amount_base' => '50.00', 'currency' => 'ILS', 'invoice_id' => 104, 'invoice_number' => 'INV-104', 'receipt_id' => 42, 'receipt_number' => 'PAY-42', 'reason' => 'A'],
+        ],
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(str_contains($mixedHtml, 'data-rl-ineligible="1"'), "Marks ineligible option with data-rl-ineligible ($locale)");
+    assertOk(str_contains($mixedHtml, 'disabled data-rl-ineligible="1"'), "Disables ineligible option ($locale)");
+    assertOk(str_contains($mixedHtml, esc(lang('ReceiptLink.destHasProviderPayout'))), "Shows provider payout reason ($locale)");
+    assertOk(str_contains($mixedHtml, esc(lang('ReceiptLink.destHasInvoiceCorrection'))), "Shows correction reason ($locale)");
+    assertOk(str_contains($mixedHtml, esc(lang('ReceiptLink.destSomeUnavailable', ['count' => 2]))), "Shows restricted count notice ($locale)");
+    assertOk(str_contains($mixedHtml, 'data-rl-op="apply"') && str_contains($mixedHtml, 'data-rl-op="move"'), "Keeps Apply/Move available when eligible choice exists ($locale)");
+    assertOk(!str_contains($mixedHtml, 'name="second"'), "Hides split when only 1 eligible invoice remains ($locale)");
+    assertOk(!str_contains($mixedHtml, 'ReceiptLink.'), "No leaked R12 keys ($locale)");
+
+    // 21b. Page with ONLY payout-linked invoices across multiple pages: hides Apply/Move, keeps notice + pager
+    $allBadChoices = [
+        'rows' => [
+            ['id' => 201, 'number' => 'INV-201', 'date' => '2026-12-10', 'due' => '150.00', 'eligible' => false, 'ineligible_reason' => 'destHasProviderPayout'],
+        ],
+        'page' => 1, 'pages' => 2, 'count' => 101, 'total' => '150.00',
+        'uncertain' => false, 'incompatible' => false,
+    ];
+    $allBadHtml = renderReceiptLink([
+        'funds' => ['free' => 20000, 'linked' => [104 => 5000], 'refunded' => 0, 'void' => false],
+        'total' => 25000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'move', 'release', 'void'],
+        'choices' => $allBadChoices,
+        'history' => $history,
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(!str_contains($allBadHtml, 'data-rl-op="apply"'), "Omits Apply when no invoice on page is eligible ($locale)");
+    assertOk(!str_contains($allBadHtml, 'data-rl-op="move"'), "Omits Move when no invoice on page is eligible ($locale)");
+    assertOk(str_contains($allBadHtml, esc(lang('ReceiptLink.destPageUnavailable'))), "Explains page has no eligible destinations ($locale)");
+    assertOk(str_contains($allBadHtml, esc(lang('ReceiptLink.destHasProviderPayout'))), "Shows specific restricted reason even when no select renders ($locale)");
+    assertOk(str_contains($allBadHtml, 'data-rl-pager-link'), "Keeps pager visible to reach page 2 ($locale)");
+
+    // 21e. Missing eligibility annotation MUST fail closed (never silently selectable).
+    $missingEligibleChoices = [
+        'rows' => [
+            ['id' => 301, 'number' => 'INV-301', 'date' => '2026-12-10', 'due' => '150.00'],
+        ],
+        'page' => 1, 'pages' => 1, 'count' => 1, 'total' => '150.00',
+        'uncertain' => false, 'incompatible' => false,
+    ];
+    $missingEligibleHtml = renderReceiptLink([
+        'funds' => ['free' => 20000, 'linked' => [], 'refunded' => 0, 'void' => false],
+        'total' => 20000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'void'],
+        'choices' => $missingEligibleChoices,
+        'history' => [],
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(!str_contains($missingEligibleHtml, 'data-rl-op="apply"'), "Missing eligibility annotation never opens Apply ($locale)");
+    assertOk(str_contains($missingEligibleHtml, esc(lang('ReceiptLink.destRestricted'))), "Missing eligibility annotation explains destRestricted ($locale)");
+
+    // 21c. Single open invoice on page, ineligible -> must NOT auto-select or open Apply
+    $singleBadHtml = renderReceiptLink([
+        'funds' => ['free' => 20000, 'linked' => [], 'refunded' => 0, 'void' => false],
+        'total' => 20000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'void'],
+        'choices' => ['rows' => $allBadChoices['rows'], 'page' => 1, 'pages' => 1, 'count' => 1, 'total' => '150.00', 'uncertain' => false, 'incompatible' => false],
+        'history' => [],
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(!str_contains($singleBadHtml, 'data-rl-op="apply"'), "Single ineligible invoice never opens Apply ($locale)");
+
+    // 21d. Draft pointing to a now-ineligible invoice (e.g., payout created after preview) clears selection and warns
+    $draftBadHtml = renderReceiptLink([
+        'funds' => ['free' => 20000, 'linked' => [], 'refunded' => 0, 'void' => false],
+        'total' => 20000, 'unit' => 'ILS',
+        'can_edit' => true, 'writes_enabled' => true,
+        'operations' => ['apply', 'void'],
+        'choices' => $mixedChoices,
+        'draft' => ['operation' => 'apply', 'target' => '102', 'amount' => '50.00'],
+        'history' => [],
+        'clinic_today' => '2026-12-22',
+    ], $baseRecord);
+    assertOk(str_contains($draftBadHtml, esc(lang('ReceiptLink.destDraftIneligible'))), "Warns when draft target became ineligible ($locale)");
+    assertOk(!str_contains($draftBadHtml, 'value="102" dir="ltr" data-due="200.00" data-due-cents="20000" disabled data-rl-ineligible="1" data-rl-ineligible-reason="' . esc(lang('ReceiptLink.destHasProviderPayout'), 'attr') . '" selected'), "Never leaves ineligible draft target selected ($locale)");
     $checks++;
 }
 

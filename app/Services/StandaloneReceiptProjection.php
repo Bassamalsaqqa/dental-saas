@@ -79,4 +79,109 @@ final class StandaloneReceiptProjection
             return $unknown;
         }
     }
+
+    /** Single canonical effective payment status and 2-decimal breakdown for standalone receipts. */
+    public static function status(array $row, ?string $baseCurrency = null, bool $hasReversalLink = false): array
+    {
+        $rawStatus = strtolower(trim((string) ($row['payment_status'] ?? '')));
+        $rawLabelKey = $rawStatus !== '' ? 'Finance.' . $rawStatus : 'UI.patientNa';
+        $passthrough = [
+            'key' => $rawStatus,
+            'label_key' => $rawLabelKey,
+            'effective' => false,
+            'unknown' => false,
+            'currency' => null,
+            'original_base' => null,
+            'void_base' => null,
+            'refund_base' => null,
+            'net_base' => null,
+        ];
+        if (strtolower(trim((string) ($row['transaction_type'] ?? ''))) !== 'payment') {
+            return $passthrough;
+        }
+        $sr = array_key_exists('standalone_receipt', $row) ? $row['standalone_receipt'] : null;
+        if ($sr === null) {
+            if ($hasReversalLink) {
+                return [
+                    'key' => 'unknown',
+                    'label_key' => 'Finance.historicalBalanceUnavailable',
+                    'effective' => true,
+                    'unknown' => true,
+                    'currency' => null,
+                    'original_base' => null,
+                    'void_base' => null,
+                    'refund_base' => null,
+                    'net_base' => null,
+                ];
+            }
+            return $passthrough;
+        }
+        $unknown = [
+            'key' => 'unknown',
+            'label_key' => 'Finance.historicalBalanceUnavailable',
+            'effective' => true,
+            'unknown' => true,
+            'currency' => null,
+            'original_base' => null,
+            'void_base' => null,
+            'refund_base' => null,
+            'net_base' => null,
+        ];
+        if (!is_array($sr)) {
+            return $unknown;
+        }
+        try {
+            $unit = ProviderCurrencySummary::currency($sr['currency'] ?? null);
+            $expectedUnit = ProviderCurrencySummary::currency($baseCurrency ?? ($row['booked_currency'] ?? null));
+            if ($unit === 'UNKNOWN' || ($expectedUnit !== 'UNKNOWN' && $unit !== $expectedUnit)) {
+                return $unknown;
+            }
+            if (array_key_exists('total_amount', $row) && $row['total_amount'] !== null && $row['total_amount'] !== '') {
+                $rowTotal = Money::nonNegative($row['total_amount']);
+            } elseif (isset($row['amount']) && is_numeric($row['amount'])) {
+                $rowTotal = Money::nonNegative((float) $row['amount'] - (float) ($row['discount_amount'] ?? 0) + (float) ($row['tax_amount'] ?? 0));
+            } else {
+                return $unknown;
+            }
+            $orig = array_key_exists('original_base', $sr) ? Money::nonNegative($sr['original_base']) : $rowTotal;
+            if ($orig !== $rowTotal || $orig <= 0 || !array_key_exists('net_base', $sr) || $sr['net_base'] === null || $sr['net_base'] === '') {
+                return $unknown;
+            }
+            $net = Money::nonNegative($sr['net_base']);
+            $void = array_key_exists('void_base', $sr) ? Money::nonNegative($sr['void_base']) : 0;
+            $refund = array_key_exists('refund_base', $sr) ? Money::nonNegative($sr['refund_base']) : 0;
+            $allocated = array_key_exists('allocated_base', $sr) ? Money::nonNegative($sr['allocated_base']) : null;
+            $available = array_key_exists('available_base', $sr) ? Money::nonNegative($sr['available_base']) : null;
+            $amounts = [
+                'currency' => $unit,
+                'original_base' => Money::decimal($orig),
+                'void_base' => Money::decimal($void),
+                'refund_base' => Money::decimal($refund),
+                'net_base' => Money::decimal($net),
+            ];
+            if ($void > 0) {
+                if ($void !== $orig || $net !== 0 || $refund !== 0
+                    || ($allocated !== null && $allocated !== 0)
+                    || ($available !== null && $available !== 0)) {
+                    return $unknown;
+                }
+                return ['key' => 'void', 'label_key' => 'ReceiptLink.voided', 'effective' => true, 'unknown' => false] + $amounts;
+            }
+            if ($refund > 0) {
+                if ($refund + $net !== $orig) {
+                    return $unknown;
+                }
+                if ($refund === $orig && $net === 0) {
+                    return ['key' => 'refunded', 'label_key' => 'ReceiptLink.fullyRefunded', 'effective' => true, 'unknown' => false] + $amounts;
+                }
+                return ['key' => 'partially_refunded', 'label_key' => 'ReceiptLink.partiallyRefunded', 'effective' => true, 'unknown' => false] + $amounts;
+            }
+            if ($net !== $orig) {
+                return $unknown;
+            }
+            return ['key' => $rawStatus, 'label_key' => $rawLabelKey, 'effective' => false, 'unknown' => false] + $amounts;
+        } catch (\DomainException) {
+            return $unknown;
+        }
+    }
 }

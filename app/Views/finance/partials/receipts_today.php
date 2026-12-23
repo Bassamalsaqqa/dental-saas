@@ -56,6 +56,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                 <ul>
                     <?php
                     $voidedFinanceIds = is_array($summary['voided_finance_ids'] ?? null) ? $summary['voided_finance_ids'] : [];
+                    $receiptStatuses = is_array($summary['receipt_statuses'] ?? null) ? $summary['receipt_statuses'] : [];
                     foreach ($summary['rows'] as $candidate) {
                         if (($candidate['group'] ?? '') === 'corrections') {
                             if (!empty($candidate['finance_id'])) $voidedFinanceIds[(int) $candidate['finance_id']] = true;
@@ -69,10 +70,16 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
                         $method = $row['payment_method'];
                         $account = $row['liquidity_account'];
+                        $rowReceiptStatus = ($row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']))
+                            ? ($receiptStatuses[(int) $row['finance_id']] ?? null)
+                            : null;
                     ?>
                         <li>
                             <span><?= $label($row['group']) ?>
                                 <?php if (!empty($row['patient_label'])): ?> · <bdi><?= esc($row['patient_label']) ?></bdi><?php endif ?>
+                                <?php if (is_array($rowReceiptStatus) && !empty($rowReceiptStatus['effective'])): ?>
+                                    <small><?= esc(lang($rowReceiptStatus['label_key'])) ?></small>
+                                <?php endif ?>
                                 <?php if (!empty($row['original_id'])): ?>
                                     <small><?= $label('original') ?> <bdi dir="ltr">#<?= (int) $row['original_id'] ?> · <?= esc($row['original_date']) ?></bdi></small>
                                 <?php endif ?>
@@ -90,6 +97,9 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                                 <?php endif ?>
                             </span>
                             <strong><bdi dir="ltr"><?= $money($row['amount']) ?></bdi>
+                                <?php if (is_array($rowReceiptStatus) && !empty($rowReceiptStatus['effective']) && empty($rowReceiptStatus['unknown'])): ?>
+                                    <small><?= esc(lang('ReceiptLink.netBacked')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($rowReceiptStatus['net_base'], $rowReceiptStatus['currency'])) ?></bdi></small>
+                                <?php endif ?>
                                 <?php if ($row['movement'] === 0 && in_array($row['group'], ['earlier', 'supplierEarlier'], true)): ?>
                                     <small><?= $label('drawer') ?> <bdi dir="ltr"><?= $money($row['movement']) ?></bdi></small>
                                 <?php endif ?>

@@ -1085,7 +1085,7 @@ class Finance extends BaseController
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
                 $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'));
                 if ($ids = \App\Services\FinanceDaySummary::visibleDirectFinanceIds($receipts['day'] ?? [])) {
-                    $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,total_amount,currency,examination_id,source_entity_type')->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
+                    $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,total_amount,currency,examination_id,source_entity_type')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
                     $receipts['day'] = \App\Services\FinanceDaySummary::withAuthoritativeVoidStatus($receipts['day'], (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($recs, (int) $clinicId));
                 }
             } catch (\Throwable $e) { $receiptDay ??= $this->clinicToday()->format('Y-m-d'); log_message('warning', 'Daily finance receipts unavailable.'); }
@@ -5034,6 +5034,7 @@ class Finance extends BaseController
 
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
+            $finances = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($finances, (int) $clinicId);
 
             $expenses = array_filter($finances, static fn($row) => $row['transaction_type'] === 'expense');
             $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($expenses, 'id'));
@@ -5044,13 +5045,15 @@ class Finance extends BaseController
                 $isOutflow = in_array($type, ['refund', 'expense'], true);
                 $signedAmount = $isOutflow ? -$amount : $amount;
                 $booked = \App\Services\ProviderCurrencySummary::currency($finance['booked_currency'] ?? null);
+                $receiptStatus = \App\Services\StandaloneReceiptProjection::status($finance, $booked);
+                $effectiveStatus = $receiptStatus['effective'] ? $receiptStatus['key'] : ($finance['payment_status'] ?? '');
                 [$amountOriginal, $originalCurrency, $exchangeRate, $hasOriginalCurrencyDelta]
                     = FinanceWebMoney::original($finance, $amount, $booked);
                 $displayName = trim(($finance['first_name'] ?? '') . ' ' . ($finance['last_name'] ?? ''));
                 if ($displayName === '') {
                     $displayName = (string) ($finance['counterparty_name'] ?? 'General');
                 }
-                $data[] = [
+                $rowData = [
                     'id' => intval($finance['id'] ?? 0),
                     'transaction_id' => $finance['transaction_id'] ?? ('TXN-' . str_pad($finance['id'], 6, '0', STR_PAD_LEFT)),
                     'patient_name' => $displayName,
@@ -5067,7 +5070,7 @@ class Finance extends BaseController
                     'can_record_payment' => $type === 'expense' ? ($actions[$finance['id']] ?? false)
                         : ($type === 'invoice' && ($finance['balance_due'] ?? 0) > 0 && !in_array($finance['payment_status'], ['cancelled','void'], true)),
                     'balance_due' => isset($finance['balance_due']) ? (float) $finance['balance_due'] : null,
-                    'payment_status' => $finance['payment_status'] ?? '',
+                    'payment_status' => $effectiveStatus,
                     'description' => $finance['description'] ?? '',
                     'created_at' => $finance['created_at'] ?? '',
                     'created_at_formatted' => formatDateTime($finance['created_at'] ?? ''),
@@ -5078,6 +5081,19 @@ class Finance extends BaseController
                     'expense_category' => $finance['expense_category'] ?? '',
                     'subject_type' => ($type === 'expense') ? 'counterparty' : 'patient',
                 ];
+                if ($receiptStatus['effective']) {
+                    $rowData['payment_status_label'] = lang($receiptStatus['label_key']);
+                    $rowData['receipt_net_formatted'] = $receiptStatus['unknown']
+                        ? lang('Finance.historicalBalanceUnavailable')
+                        : \App\Services\ProviderCurrencySummary::native($receiptStatus['net_base'], $receiptStatus['currency']);
+                    if (!$receiptStatus['unknown'] && $receiptStatus['void_base'] !== '0.00') {
+                        $rowData['receipt_voided_formatted'] = \App\Services\ProviderCurrencySummary::native($receiptStatus['void_base'], $receiptStatus['currency']);
+                    }
+                    if (!$receiptStatus['unknown'] && $receiptStatus['refund_base'] !== '0.00') {
+                        $rowData['receipt_refunded_formatted'] = \App\Services\ProviderCurrencySummary::native($receiptStatus['refund_base'], $receiptStatus['currency']);
+                    }
+                }
+                $data[] = $rowData;
             }
 
             return $this->response->setJSON([
@@ -6033,9 +6049,10 @@ class Finance extends BaseController
                     }
                 }
                 if (!$isClassifiedIncome) {
-                    $panel['choices'] = (new FinanceStatementReadService($this->db))->openInvoices(
+                    $choices = (new FinanceStatementReadService($this->db))->openInvoices(
                         $clinic, (int)$patient['id'], $unit, $page
                     );
+                    $panel['choices'] = $service->annotateChoices($clinic, (int)$patient['id'], $unit, $today, $choices);
                 }
             }
             return $panel;

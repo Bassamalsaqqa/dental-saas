@@ -477,10 +477,10 @@ test('R7 refund help and validation track unassigned vs each selected invoice in
     {
       name: 'en',
       labels: {
-        refundAmountHelp: 'Up to the remaining refundable balance from this receipt.',
-        refundUnassignedLimitHelp: 'Unassigned funds limit: {amount}. Select one linked invoice to refund from it instead. To combine funds for one larger refund, remove invoice links first.',
-        refundChooseSourceHelp: 'Choose one linked invoice to see its refund limit. To combine funds across invoices for one larger refund, remove their links first.',
-        refundSelectedInvoiceLimitHelp: 'Selected invoice limit: {amount}. Each refund uses one source only; to refund more at once, remove invoice links first.',
+        refundAmountHelp: 'Up to remaining refundable balance.',
+        refundUnassignedLimitHelp: 'Unassigned limit: {amount}. Choose a linked invoice to use it instead, or remove links first for a larger refund.',
+        refundChooseSourceHelp: 'Choose one linked invoice to see its limit. Remove links first for a larger refund.',
+        refundSelectedInvoiceLimitHelp: 'Invoice limit: {amount}. Remove links first for a larger refund.',
         refundFromRequired: 'Choose the linked invoice to release and refund from.',
         amountExceedsRefundable: 'Amount exceeds what can still be refunded from this receipt.',
         amountExceedsLinked: 'Amount exceeds the amount linked to this invoice.',
@@ -490,10 +490,10 @@ test('R7 refund help and validation track unassigned vs each selected invoice in
     {
       name: 'ar',
       labels: {
-        refundAmountHelp: 'بحد أقصى المبلغ المتبقي القابل للردّ من هذا الإيصال.',
-        refundUnassignedLimitHelp: 'حدّ الرصيد غير المربوط: {amount}. اختر فاتورة مربوطة واحدة للردّ منها بدلًا من ذلك. لجمع المبالغ في ردّ واحد أكبر، ألغِ ربط الفواتير أولًا.',
-        refundChooseSourceHelp: 'اختر فاتورة مربوطة واحدة لعرض حدّ الردّ الخاص بها. لجمع المبالغ من عدة فواتير في ردّ واحد أكبر، ألغِ ربطها أولًا.',
-        refundSelectedInvoiceLimitHelp: 'حدّ الفاتورة المختارة: {amount}. يستخدم كل ردّ مصدرًا واحدًا فقط؛ لردّ مبلغ أكبر دفعة واحدة، ألغِ ربط الفواتير أولًا.',
+        refundAmountHelp: 'حتى المتبقي القابل للردّ.',
+        refundUnassignedLimitHelp: 'حدّ غير المربوط: {amount}. اختر فاتورة مربوطة بدلًا من ذلك، أو ألغِ الروابط أولًا لردّ أكبر.',
+        refundChooseSourceHelp: 'اختر فاتورة مربوطة لعرض حدّها. ألغِ الروابط أولًا لردّ أكبر.',
+        refundSelectedInvoiceLimitHelp: 'حدّ الفاتورة: {amount}. ألغِ الروابط أولًا لردّ أكبر.',
         refundFromRequired: 'اختر الفاتورة المربوطة لإلغاء ربطها وردّ المبلغ منها.',
         amountExceedsRefundable: 'المبلغ يتجاوز المتبقي القابل للردّ من هذا الإيصال.',
         amountExceedsLinked: 'المبلغ يتجاوز المبلغ المربوط بهذه الفاتورة.',
@@ -634,5 +634,95 @@ test('R7 refund help and validation track unassigned vs each selected invoice in
       linked: [], fromRequired: false,
     });
     assert.ok(nodeText(singleFree.helpEl).startsWith(labels.refundAmountHelp) && nodeText(singleFree.helpEl).includes('200.00 ILS'), `Single free source keeps 200.00 ILS help (${name})`);
+  }
+});
+
+test('R12 syncChoices never re-enables ineligible destinations and validation blocks forced selection', () => {
+  for (const op of ['move', 'apply']) {
+    const docCallbacks = new Map();
+    const root = new El('section', { id: 'receipt-links' });
+    const configEl = new El('script', {
+      id: 'receipt-link-config',
+      textContent: JSON.stringify({
+        unit: 'ILS',
+        maxReasonLen: 240,
+        labels: {
+          destRestricted: 'Cannot receive a receipt link',
+          invalidAmount: 'Invalid amount',
+          sameInvoiceError: 'Choose a different destination invoice.',
+        },
+        reasonOptions: {},
+      }),
+    });
+    const form = new El('form');
+    form.dataset.rlForm = op;
+    if (op === 'apply') form.dataset.rlFreeCents = '20000';
+
+    const primary = new El('select', { name: op === 'move' ? 'from' : 'target', required: true });
+    primary.add(new El('option', { value: '' }));
+    const pOpt1 = new El('option', { value: '101' });
+    pOpt1.dataset.linkedCents = '10000';
+    pOpt1.dataset.dueCents = '15000';
+    primary.add(pOpt1);
+
+    const secondary = new El('select', { name: op === 'move' ? 'target' : 'second', required: op === 'move' });
+    secondary.add(new El('option', { value: '' }));
+    const okOpt = new El('option', { value: '101' });
+    okOpt.dataset.dueCents = '15000';
+    const badOpt = new El('option', { value: '102', disabled: true });
+    badOpt.dataset.dueCents = '20000';
+    badOpt.dataset.rlIneligible = '1';
+    badOpt.dataset.rlIneligibleReason = 'Linked to a provider payout';
+    secondary.add(okOpt);
+    secondary.add(badOpt);
+
+    const amountInput = new El('input', { name: 'amount', required: true, value: '20.00' });
+    const feedback = new El('p');
+    feedback.dataset.rlFeedback = '';
+    const submitBtn = new El('button', { type: 'submit' });
+    submitBtn.dataset.rlSubmit = '';
+    form.append(primary, secondary, amountInput, feedback, submitBtn);
+    if (op === 'apply') {
+      const splitInput = new El('input', { name: 'split', value: '10.00' });
+      form.append(splitInput);
+    }
+    root.append(form);
+
+    vm.runInNewContext(source, {
+      URL,
+      Event,
+      location: { href: 'https://clinic.test/finance/42?correct=1', origin: 'https://clinic.test', pathname: '/finance/42', search: '?correct=1', hash: '', assign: () => {} },
+      history: { state: null, replaceState: () => {} },
+      requestAnimationFrame: cb => cb(),
+      document: {
+        body: {},
+        activeElement: {},
+        referrer: '',
+        addEventListener: (name, cb) => { if (!docCallbacks.has(name)) docCallbacks.set(name, []); docCallbacks.get(name).push(cb); },
+        getElementById: id => id === 'receipt-links' ? root : id === 'receipt-link-config' ? configEl : null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        createElement: tag => new El(tag),
+      },
+      window: { addEventListener: () => {} },
+      Option: function Option(text, value) { return new El('option', { textContent: text, value }); },
+    });
+    for (const cb of docCallbacks.get('DOMContentLoaded') || []) cb();
+
+    assert.equal(badOpt.disabled, true, `${op}: ineligible stays disabled on init`);
+    primary.value = '101';
+    primary.dispatchEvent(new Event('change'));
+    assert.equal(okOpt.disabled, true, `${op}: same invoice disabled`);
+    assert.equal(badOpt.disabled, true, `${op}: ineligible stays disabled after primary selection`);
+
+    primary.value = '';
+    primary.dispatchEvent(new Event('change'));
+    assert.equal(okOpt.disabled, false, `${op}: eligible re-enabled after clearing primary`);
+    assert.equal(badOpt.disabled, true, `${op}: ineligible MUST stay disabled after clearing primary`);
+
+    // Programmatically forced selection still blocked by validation with localized reason.
+    secondary.value = '102';
+    secondary.dispatchEvent(new Event('change'));
+    assert.equal(secondary.customError, 'Linked to a provider payout', `${op}: forced ineligible selection reports localized reason`);
   }
 });

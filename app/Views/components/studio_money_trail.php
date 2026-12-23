@@ -108,6 +108,8 @@ foreach ($financeRows as $financeRow) {
         $trailHasNonCashOrReversal = true;
     }
 }
+$hasNetSettled = array_key_exists('net_settled', $summary) || isset($summary['net_settled_display']);
+$settledStatKey = $hasNetSettled ? 'net_settled' : 'paid';
 $paidSummaryLabel = ($trailHasVerifiedPayment && !$trailHasNonCashOrReversal)
     ? $moneyLabel('moneyTrailPaid')
     : lang('Finance.totalSettled');
@@ -119,10 +121,19 @@ $balanceNeedsAttention = !empty($summary['has_positive_invoice_balance'])
 $stats = [
     ['key' => 'captured_charges', 'label' => $moneyLabel('moneyTrailCapturedWork'), 'tone' => 'indigo'],
     ['key' => 'charged', 'label' => $moneyLabel('moneyTrailCharged'), 'tone' => 'slate'],
-    ['key' => 'paid', 'label' => $paidSummaryLabel, 'tone' => 'emerald'],
+    ['key' => $settledStatKey, 'label' => $paidSummaryLabel, 'tone' => 'emerald'],
     ['key' => 'balance_due', 'label' => $moneyLabel('moneyTrailBalanceDue'), 'tone' => ($balanceNeedsAttention ? 'amber' : 'sky')],
     ['key' => 'provider_remaining', 'label' => $moneyLabel('moneyTrailProviderRemaining'), 'tone' => ((float) ($summary['provider_remaining'] ?? 0) > 0.009 ? 'violet' : 'slate')],
 ];
+if ($hasDisplayTotal('cash_received') && ($hasDisplayTotal('refunded') || $hasDisplayTotal('noncash_adjustments'))) {
+    $stats[] = ['key' => 'cash_received', 'label' => lang('Finance.grossCollected'), 'tone' => 'slate'];
+}
+if ($hasDisplayTotal('noncash_adjustments')) {
+    $stats[] = ['key' => 'noncash_adjustments', 'label' => lang('Finance.noncashWriteOff'), 'tone' => 'slate'];
+}
+if ($hasDisplayTotal('credit_applied_in')) {
+    $stats[] = ['key' => 'credit_applied_in', 'label' => lang('Finance.creditAppliedHere'), 'tone' => 'sky'];
+}
 if ($hasDisplayTotal('refunded')) {
     $stats[] = ['key' => 'refunded', 'label' => lang('Finance.refund') . ' / ' . lang('Finance.void'), 'tone' => 'rose'];
 }

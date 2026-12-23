@@ -1,0 +1,264 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const scriptPath = path.join(__dirname, '../../public/assets/js/studio-money.js');
+const scriptSource = fs.readFileSync(scriptPath, 'utf8');
+
+function makeNode(tag = 'div') {
+    const node = {
+        tagName: tag.toUpperCase(),
+        textContent: '',
+        className: '',
+        dataset: {},
+        attributes: {},
+        children: [],
+        hidden: false,
+        open: false,
+        listeners: {},
+        value: '100',
+        append(...items) {
+            for (const item of items) {
+                if (item && item.isFragment) {
+                    this.children.push(...item.children);
+                } else {
+                    this.children.push(typeof item === 'string' ? { textContent: item, children: [] } : item);
+                }
+            }
+        },
+        replaceChildren(...items) {
+            this.children = [];
+            this.append(...items);
+        },
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+        getAttribute(k) { return this.attributes[k]; },
+        removeAttribute(k) { delete this.attributes[k]; },
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        querySelector() { return makeNode(); },
+        querySelectorAll() { return []; },
+        closest() { return makeNode('table'); },
+        contains() { return false; },
+        remove() {},
+        focus() {},
+        showModal() { this.open = true; },
+        close() { this.open = false; },
+    };
+    return node;
+}
+
+function textOf(node) {
+    if (!node) return '';
+    return [node.textContent || '', ...(node.children || []).map(textOf)].join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function runLocale(locale) {
+    const ar = locale === 'ar';
+    const labels = ar
+        ? {
+            showing: 'عرض', of: 'من', open: 'فتح', review: 'مراجعة', edit: 'تعديل', delete: 'حذف',
+            amount: 'المبلغ', originalAmount: 'المبلغ الأصلي', linkedRefund: 'المبلغ المسترد',
+            linkedVoid: 'المبلغ الملغى', netReceived: 'الصافي المقبوض', reference: 'المرجع', date: 'التاريخ',
+            patient: 'المريض', empty: 'فارغ', loading: 'جارٍ التحميل', failed: 'فشل', denied: 'مرفوض',
+            previousResults: '', statsFailed: '', payment: 'دفع',
+        }
+        : {
+            showing: 'Showing', of: 'of', open: 'Open', review: 'Review', edit: 'Edit', delete: 'Delete',
+            amount: 'Amount', originalAmount: 'Original Amount', linkedRefund: 'Amount refunded',
+            linkedVoid: 'Amount voided', netReceived: 'Net received', reference: 'Reference', date: 'Date',
+            patient: 'Patient', empty: 'Empty', loading: 'Loading', failed: 'Failed', denied: 'Denied',
+            previousResults: '', statsFailed: '', payment: 'Pay',
+        };
+    const statuses = ar
+        ? { paid: 'مدفوع', void: 'ملغى', partially_refunded: 'رُدّ جزء من المبلغ', refunded: 'رُدّ المبلغ بالكامل', unknown: 'غير متوفر' }
+        : { paid: 'Paid', void: 'Void', partially_refunded: 'Partially refunded', refunded: 'Refunded in full', unknown: 'Unavailable' };
+
+    const sampleRows = [
+        {
+            id: 554, transaction_id: 'REC-WALK-PARTIAL', patient_name: 'Kareem Saeed', patient_number: 'WALK-P-001',
+            transaction_type: 'payment', amount: 200, amount_formatted: '200.00 ILS',
+            payment_status: 'partially_refunded', payment_status_label: statuses.partially_refunded,
+            receipt_refunded_formatted: '50.00 ILS', receipt_net_formatted: '150.00 ILS',
+            can_record_payment: false, created_at: '2026-12-23 06:08:00', created_at_formatted: '23/12/2026',
+        },
+        {
+            id: 555, transaction_id: 'REC-WALK-VOID', patient_name: 'Kareem Saeed', patient_number: 'WALK-P-001',
+            transaction_type: 'payment', amount: 200, amount_formatted: '200.00 ILS',
+            payment_status: 'void', payment_status_label: ar ? 'أُلغيت الدفعة ولم يُردّ أي مبلغ' : 'Voided — no money was returned',
+            receipt_voided_formatted: '200.00 ILS', receipt_net_formatted: '0.00 ILS',
+            can_record_payment: false, created_at: '2026-12-23 06:10:00', created_at_formatted: '23/12/2026',
+        },
+        {
+            id: 556, transaction_id: 'REC-WALK-UNKNOWN', patient_name: 'Kareem Saeed', patient_number: 'WALK-P-001',
+            transaction_type: 'payment', amount: 200, amount_formatted: '200.00 ILS',
+            payment_status: 'unknown', payment_status_label: statuses.unknown,
+            receipt_net_formatted: statuses.unknown,
+            can_record_payment: false, created_at: '2026-12-23 06:12:00', created_at_formatted: '23/12/2026',
+        },
+        {
+            id: 557, transaction_id: 'REC-NORMAL', patient_name: 'Kareem Saeed', patient_number: 'WALK-P-001',
+            transaction_type: 'payment', amount: 100, amount_formatted: '100.00 ILS',
+            payment_status: 'paid', can_record_payment: false,
+            created_at: '2026-12-23 06:14:00', created_at_formatted: '23/12/2026',
+        },
+    ];
+
+    const configNode = {
+        textContent: JSON.stringify({
+            mode: 'ledger', dataUrl: '/finance/getFinancesData', base: '/finance', statsUrl: null,
+            currencyUnknown: 'UNK', permissions: { view: true, edit: false, delete: false, export: false },
+            types: { payment: 'Payment' }, statuses, labels, access: {},
+        }),
+    };
+    const fakeTable = Object.assign(makeNode('table'), { tHead: { rows: [{ cells: new Array(7) }] } });
+    const tbody = Object.assign(makeNode('tbody'), { closest: () => fakeTable });
+    const drawerIdentity = makeNode('div');
+    const drawerFacts = makeNode('dl');
+    const drawerActions = makeNode('div');
+    const drawer = makeNode('dialog');
+    drawer.querySelector = (sel) => {
+        if (sel === '[data-money-record-identity]') return drawerIdentity;
+        if (sel === '.money-record-facts') return drawerFacts;
+        if (sel === '.money-record-actions') return drawerActions;
+        return makeNode();
+    };
+    const byId = {
+        'money-workspace-config': configNode,
+        'money-rows': tbody,
+        'money-record-drawer': drawer,
+        'money-confirm': makeNode('dialog'),
+        'money-search': Object.assign(makeNode('input'), { value: '' }),
+        'money-length': Object.assign(makeNode('select'), { value: '100' }),
+        'money-order': Object.assign(makeNode('select'), { value: '0:desc' }),
+    };
+    const feedback = makeNode('p');
+    const workspace = makeNode('div');
+    const queryMap = {
+        '.money-ledger-panel>.money-feedback': feedback,
+        '.money-retry': makeNode('button'),
+        '.money-stats-feedback': makeNode('p'),
+        '.money-stats-retry': makeNode('button'),
+        '[data-money-range]': makeNode('span'),
+        '[data-money-page]': makeNode('span'),
+        '[data-money-prev]': makeNode('button'),
+        '[data-money-next]': makeNode('button'),
+        '.money-workspace': workspace,
+        'meta[name=csrf-name]': { content: 'csrf_test' },
+        'meta[name=csrf-header]': { content: 'X-CSRF-TOKEN' },
+        'meta[name=csrf-token]': { content: 'tok' },
+        '[data-money-export]': null,
+        '[data-money-print]': null,
+        '[data-payout-reviews]': null,
+        '#money-order': byId['money-order'],
+        '#money-status': null,
+    };
+
+    const sandbox = {
+        console, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
+        getSelection: () => '',
+        AbortController: class { constructor() { this.signal = { aborted: false, reason: null, addEventListener() {} }; } abort(r) { this.signal.aborted = true; this.signal.reason = r; } },
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        encodeURIComponent,
+        fetch: async () => ({
+            ok: true, status: 200, redirected: false,
+            async json() { return { draw: 1, recordsTotal: sampleRows.length, recordsFiltered: sampleRows.length, data: sampleRows }; },
+        }),
+        window: {
+            StudioHeaders: { 'X-Studio-Context': 'synthetic-clinic' },
+            StudioLoading: { begin: () => () => {} },
+            addEventListener() {},
+        },
+        document: {
+            activeElement: null,
+            documentElement: { hidden: false },
+            getElementById: (id) => byId[id] || null,
+            querySelector: (sel) => Object.prototype.hasOwnProperty.call(queryMap, sel) ? queryMap[sel] : null,
+            querySelectorAll: () => [],
+            createElement: (tag) => makeNode(tag),
+            createDocumentFragment: () => {
+                const frag = { isFragment: true, children: [], append(...items) { this.children.push(...items); } };
+                return frag;
+            },
+            addEventListener() {},
+        },
+    };
+    sandbox.globalThis = sandbox;
+    vm.runInNewContext(scriptSource, sandbox, { filename: scriptPath });
+
+    return new Promise((resolve, reject) => {
+        setImmediate(() => {
+            try {
+                assert.equal(tbody.children.length, 4, `${locale}: expected 4 ledger rows`);
+                const partialRowText = textOf(tbody.children[0]);
+                const voidRowText = textOf(tbody.children[1]);
+                const unknownRowText = textOf(tbody.children[2]);
+                const normalRowText = textOf(tbody.children[3]);
+
+                assert.match(partialRowText, /200\.00 ILS/);
+                assert.match(partialRowText, /50\.00 ILS/);
+                assert.match(partialRowText, /150\.00 ILS/);
+                assert.ok(partialRowText.includes(statuses.partially_refunded), `${locale}: partial status missing`);
+                assert.ok(!partialRowText.includes(statuses.paid), `${locale}: partial row must not say Paid`);
+
+                assert.match(voidRowText, /200\.00 ILS/);
+                assert.match(voidRowText, /0\.00 ILS/);
+                assert.ok(voidRowText.includes(sampleRows[1].payment_status_label), `${locale}: void status missing`);
+                assert.ok(!voidRowText.includes(statuses.paid), `${locale}: void row must not say Paid`);
+
+                assert.ok(unknownRowText.includes(statuses.unknown), `${locale}: unknown row must show unavailable`);
+                assert.ok(!unknownRowText.includes(statuses.void), `${locale}: unknown row must not guess Void`);
+                assert.ok(!unknownRowText.includes(statuses.paid), `${locale}: unknown row must not guess Paid`);
+
+                assert.match(normalRowText, /100\.00 ILS/);
+                assert.ok(normalRowText.includes(statuses.paid), `${locale}: normal row retains Paid`);
+
+                // Verify drawer renders original, refunded/voided, net, and effective status via open click.
+                const clickHandlers = tbody.listeners.click || [];
+                assert.ok(clickHandlers.length > 0, `${locale}: missing row click handler`);
+                const makeTarget = (rowId, idx) => ({
+                    closest(sel) {
+                        if (sel === '[data-money-review]' || sel === 'a,button') return { dataset: { moneyReview: String(rowId) }, tagName: 'BUTTON', isConnected: true };
+                        if (sel === 'tr[data-review-key]') return { dataset: { reviewKey: String(idx) } };
+                        return null;
+                    },
+                });
+                clickHandlers[0]({ target: makeTarget(554, 0), button: 0, preventDefault() {} });
+                const partialDrawerText = textOf(drawerIdentity) + ' | ' + textOf(drawerFacts);
+                assert.ok(partialDrawerText.includes(statuses.partially_refunded), `${locale}: drawer partial status missing`);
+                assert.ok(partialDrawerText.includes(labels.originalAmount), `${locale}: drawer original label missing`);
+                assert.ok(partialDrawerText.includes(labels.linkedRefund), `${locale}: drawer refund label missing`);
+                assert.ok(partialDrawerText.includes(labels.netReceived), `${locale}: drawer net label missing`);
+                assert.match(partialDrawerText, /200\.00 ILS/);
+                assert.match(partialDrawerText, /50\.00 ILS/);
+                assert.match(partialDrawerText, /150\.00 ILS/);
+
+                clickHandlers[0]({ target: makeTarget(555, 1), button: 0, preventDefault() {} });
+                const voidDrawerText = textOf(drawerIdentity) + ' | ' + textOf(drawerFacts);
+                assert.ok(voidDrawerText.includes(labels.linkedVoid), `${locale}: drawer void amount label missing`);
+                assert.match(voidDrawerText, /0\.00 ILS/);
+                assert.ok(voidDrawerText.includes(sampleRows[1].payment_status_label), `${locale}: drawer void status missing`);
+
+                clickHandlers[0]({ target: makeTarget(556, 2), button: 0, preventDefault() {} });
+                const unknownDrawerText = textOf(drawerIdentity) + ' | ' + textOf(drawerFacts);
+                assert.ok(unknownDrawerText.includes(statuses.unknown), `${locale}: drawer unknown status missing`);
+                assert.ok(!unknownDrawerText.includes(statuses.void), `${locale}: drawer must not guess Void`);
+
+                resolve();
+            } catch (err) {
+                reject(err);
+            }
+        });
+    });
+}
+
+(async () => {
+    await runLocale('en');
+    await runLocale('ar');
+    console.log('StudioMoneyStatusTest passed (EN/AR list and drawer).');
+})().catch((err) => {
+    console.error(err);
+    process.exit(1);
+});

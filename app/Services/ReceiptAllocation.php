@@ -804,6 +804,185 @@ final class ReceiptAllocation
         return $this->inspect($clinic, $receipt, $date)['eligible'] === true;
     }
 
+    /**
+     * Annotate Apply/Move correction choices with batched, read-only destination eligibility
+     * mirroring execute()'s lock-time checks. Keeps valid debt counts/totals intact.
+     * Confirmation always rechecks under the write lock.
+     */
+    public function annotateChoices(int $clinic, int $patient, string $unit, string $today, array $choices): array
+    {
+        $rows = is_array($choices['rows'] ?? null) ? $choices['rows'] : [];
+        if (!$rows) {
+            return $choices;
+        }
+        $markAllRestricted = static function (array $items) use ($choices): array {
+            foreach ($items as &$item) {
+                $item['eligible'] = false;
+                $item['ineligible_reason'] = 'destRestricted';
+            }
+            unset($item);
+            $choices['rows'] = $items;
+            return $choices;
+        };
+        if ($clinic <= 0 || $patient <= 0 || !preg_match('/^[A-Z]{3}$/D', $unit)
+            || !ClinicSchedulingSettings::validDate($today)) {
+            return $markAllRestricted($rows);
+        }
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+        }
+        $idList = array_keys($ids);
+        if (!$idList) {
+            return $markAllRestricted($rows);
+        }
+
+        $finances = [];
+        foreach ($this->db->table('finances')
+            ->select('id, clinic_id, patient_id, transaction_type, payment_status, currency, transaction_date, total_amount, amount, discount_amount, tax_amount, amount_paid, balance_due, created_at')
+            ->where('clinic_id', $clinic)
+            ->whereIn('id', $idList)
+            ->get()->getResultArray() as $fin) {
+            $finances[(int)$fin['id']] = $fin;
+        }
+
+        $hasPayout = [];
+        if ($this->db->tableExists('provider_payouts')) {
+            foreach ($this->db->table('provider_payouts')
+                ->select('finance_id')->distinct()
+                ->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $idList)
+                ->get()->getResultArray() as $payout) {
+                $hasPayout[(int)$payout['finance_id']] = true;
+            }
+        }
+
+        $hasCorrection = [];
+        if ($this->db->tableExists('invoice_corrections')) {
+            foreach ($this->db->table('invoice_corrections')
+                ->select('finance_id')->distinct()
+                ->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $idList)
+                ->get()->getResultArray() as $corr) {
+                $hasCorrection[(int)$corr['finance_id']] = true;
+            }
+        }
+        if ($this->db->tableExists('invoice_credit_applications')) {
+            foreach ($this->db->table('invoice_credit_applications')
+                ->select('source_finance_id, target_finance_id')
+                ->where('clinic_id', $clinic)
+                ->groupStart()
+                    ->whereIn('source_finance_id', $idList)
+                    ->orWhereIn('target_finance_id', $idList)
+                ->groupEnd()
+                ->get()->getResultArray() as $app) {
+                $src = (int)($app['source_finance_id'] ?? 0);
+                $tgt = (int)($app['target_finance_id'] ?? 0);
+                if (isset($ids[$src])) $hasCorrection[$src] = true;
+                if (isset($ids[$tgt])) $hasCorrection[$tgt] = true;
+            }
+        }
+
+        $reasons = [];
+        $candidates = [];
+        foreach ($idList as $id) {
+            $fin = $finances[$id] ?? null;
+            if (!$fin
+                || (int)($fin['clinic_id'] ?? 0) !== $clinic
+                || (int)($fin['patient_id'] ?? 0) !== $patient
+                || ($fin['transaction_type'] ?? '') !== 'invoice'
+                || ($fin['payment_status'] ?? '') === 'cancelled') {
+                $reasons[$id] = 'destRestricted';
+                continue;
+            }
+            if (!empty($hasPayout[$id])) {
+                $reasons[$id] = 'destHasProviderPayout';
+                continue;
+            }
+            if (!empty($hasCorrection[$id])) {
+                $reasons[$id] = 'destHasInvoiceCorrection';
+                continue;
+            }
+            if (($fin['currency'] ?? null) !== $unit) {
+                $reasons[$id] = 'destCurrencyUnverified';
+                continue;
+            }
+            $txnDate = $fin['transaction_date'] ?? null;
+            if (!ClinicSchedulingSettings::validDate($txnDate)) {
+                $reasons[$id] = 'destInvalidDate';
+                continue;
+            }
+            if ($txnDate > $today) {
+                $reasons[$id] = 'destFutureDate';
+                continue;
+            }
+            $candidates[$id] = $fin;
+        }
+
+        if ($candidates) {
+            $candidateIds = array_keys($candidates);
+            $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, array_values($candidates), $unit);
+            $projectionSql = (new InvoiceCorrectionReadService($this->db))
+                ->datedReceivableProjection($clinic, '9999-12-31', ids: $candidateIds, patient: $patient);
+            $projections = [];
+            foreach ($this->db->query($projectionSql)->getResultArray() as $proj) {
+                $projections[(int)$proj['id']] = $proj;
+            }
+            foreach ($candidates as $id => $fin) {
+                if (empty($compatible[$id])) {
+                    $reasons[$id] = 'destCurrencyUnverified';
+                    continue;
+                }
+                $proj = $projections[$id] ?? null;
+                if (!$proj || (int)($proj['invalid'] ?? 1) !== 0) {
+                    $reasons[$id] = 'destRestricted';
+                    continue;
+                }
+                try {
+                    $grossCents = Money::nonNegative($proj['gross'] ?? null);
+                    $cachedPaidCents = Money::nonNegative($proj['cached_paid'] ?? null);
+                    $cachedBalCents = Money::cents($proj['cached_balance'] ?? null);
+                    $remainingCents = Money::cents($proj['remaining'] ?? null);
+                    $creditCents = Money::cents($proj['patient_credit'] ?? 0);
+                    $settledCents = Money::cents($proj['ledger_settled'] ?? 0);
+                    $legacyUnproven = (int)($proj['all_payment_count'] ?? 0) === 0
+                        && $cachedPaidCents > 0
+                        && $cachedPaidCents >= $grossCents
+                        && ($fin['payment_status'] ?? '') === 'paid';
+                    if ($legacyUnproven
+                        || $creditCents !== 0
+                        || $cachedBalCents !== $remainingCents
+                        || $cachedPaidCents !== $settledCents
+                        || $remainingCents <= 0
+                        || Money::cents($fin['balance_due'] ?? null) !== $remainingCents
+                        || Money::cents($fin['amount_paid'] ?? null) !== $settledCents) {
+                        $reasons[$id] = 'destRestricted';
+                    }
+                } catch (\DomainException) {
+                    $reasons[$id] = 'destRestricted';
+                }
+            }
+        }
+
+        foreach ($rows as &$row) {
+            $id = (int)($row['id'] ?? 0);
+            if ($id <= 0 || isset($reasons[$id])) {
+                $row['eligible'] = false;
+                $row['ineligible_reason'] = $reasons[$id] ?? 'destRestricted';
+            } else {
+                $row['eligible'] = true;
+                $row['ineligible_reason'] = null;
+            }
+        }
+        unset($row);
+        $choices['rows'] = $rows;
+        return $choices;
+    }
+
     public static function funds(int $total, array $history): array
     {
         if ($total < 0 || $total > Money::MAX_CENTS) {

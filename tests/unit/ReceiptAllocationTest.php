@@ -2156,6 +2156,70 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString(lang('ReceiptLink.schemaRequired'), $html);
     }
 
+    public function testR12PayoutLinkedDestinationsAcrossPagesAndPayoutAfterPreview(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $today = $this->day();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $reader = new \App\Services\FinanceStatementReadService($this->db);
+
+        // Older payout-linked invoice on page 2, newer eligible and payout-linked invoices on page 1 (103 > 100).
+        $oldPayoutInv = $this->record(100, false, $this->shiftDay($today, -60));
+        for ($i = 0; $i < 100; $i++) {
+            $this->record(10, false, $this->shiftDay($today, -15));
+        }
+        $page1PayoutInv = $this->record(120, false, $this->shiftDay($today, -2));
+        $page1EligibleInv = $this->record(150, false, $today);
+
+        foreach ([$oldPayoutInv, $page1PayoutInv] as $invId) {
+            $this->db->table('provider_payouts')->insert([
+                'clinic_id' => $clinic, 'finance_id' => $invId, 'patient_id' => $this->patient,
+                'provider_user_id' => $this->providers[0], 'provider_type' => 'user', 'split_value' => 40,
+                'gross_amount' => 100, 'provider_share_amount' => 40, 'clinic_share_amount' => 60,
+                'provider_paid_amount' => 0, 'provider_balance_due' => 40, 'status' => 'pending', 'currency' => 'ILS',
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+
+        $page1 = $service->annotateChoices($clinic, $this->patient, 'ILS', $today, $reader->openInvoices($clinic, $this->patient, 'ILS', 1));
+        $page2 = $service->annotateChoices($clinic, $this->patient, 'ILS', $today, $reader->openInvoices($clinic, $this->patient, 'ILS', 2));
+        self::assertSame(103, $page1['count'], 'Valid debt remains visible across pages.');
+        self::assertSame(2, $page1['pages']);
+
+        $p1ById = array_column($page1['rows'], null, 'id');
+        $p2ById = array_column($page2['rows'], null, 'id');
+        self::assertTrue($p1ById[$page1EligibleInv]['eligible']);
+        self::assertFalse($p1ById[$page1PayoutInv]['eligible']);
+        self::assertSame('destHasProviderPayout', $p1ById[$page1PayoutInv]['ineligible_reason']);
+        self::assertFalse($p2ById[$oldPayoutInv]['eligible']);
+        self::assertSame('destHasProviderPayout', $p2ById[$oldPayoutInv]['ineligible_reason']);
+
+        // Writer still rejects payout-linked invoice even if submitted directly.
+        $receipt = $this->record(150, true, $today);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $this->linkRequest('apply', ['target' => (string) $page1PayoutInv, 'amount' => '120.00'])),
+            'RECEIPT_RESTRICTED'
+        );
+
+        // Payout created AFTER preview must still fail under the write lock on confirmation.
+        $applyInput = $this->linkRequest('apply', ['target' => (string) $page1EligibleInv, 'amount' => '150.00']);
+        $preview = $service->execute($clinic, $actor, $receipt, $applyInput);
+        $this->db->table('provider_payouts')->insert([
+            'clinic_id' => $clinic, 'finance_id' => $page1EligibleInv, 'patient_id' => $this->patient,
+            'provider_user_id' => $this->providers[0], 'provider_type' => 'user', 'split_value' => 40,
+            'gross_amount' => 150, 'provider_share_amount' => 60, 'clinic_share_amount' => 90,
+            'provider_paid_amount' => 0, 'provider_balance_due' => 60, 'status' => 'pending', 'currency' => 'ILS',
+            'created_at' => date('Y-m-d H:i:s'),
+        ]);
+        $this->rejectCode(
+            fn() => $service->execute($clinic, $actor, $receipt, $applyInput, $preview['current']),
+            'SETTLEMENT_STALE'
+        );
+        self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $clinic, $receipt));
+    }
+
     private function rejectCode(callable $write, string $expectedCode): void
     {
         try {

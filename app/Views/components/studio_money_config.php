@@ -60,8 +60,15 @@ if ($moneyMode === 'payouts') {
 }
 $moneyConfig['labels']['previousPaid']=lang('Studio.previousPaid');
 $moneyConfig['labels']['previousUnconfirmed']=lang('Studio.previousUnconfirmed');
+$moneyConfig['labels']['originalAmount']=lang('Finance.originalAmount');
+$moneyConfig['labels']['linkedRefund']=lang('Finance.linkedRefund');
+$moneyConfig['labels']['linkedVoid']=lang('Finance.linkedVoid');
+$moneyConfig['labels']['netReceived']=lang('ReceiptLink.netBacked');
 foreach(['payment'=>'payment','invoice'=>'invoice','refund'=>'refund','adjustment'=>'adjustment','expense'=>'expenseTransaction'] as $key=>$label)$moneyConfig['types'][$key]=lang('Finance.'.$label);
 foreach(['paid','pending','partial','overdue','cancelled','unpaid','void'] as $key)$moneyConfig['statuses'][$key]=lang('Finance.'.$key);
+$moneyConfig['statuses']['partially_refunded']=lang('ReceiptLink.partiallyRefunded');
+$moneyConfig['statuses']['refunded']=lang('ReceiptLink.fullyRefunded');
+$moneyConfig['statuses']['unknown']=lang('Finance.historicalBalanceUnavailable');
 $moneyConfig['expenseCategories']=[];foreach(array_unique(array_filter(array_column($moneyBills??[],'expense_category'))) as $category){$key='Finance.expenseCategory.'.$category;$label=lang($key);if($label!==$key)$moneyConfig['expenseCategories'][$category]=$label;}
 if ($moneyMode === 'ledger') {
     $moneyConfig['labels']['financeUnconfirmed'] = lang('Studio.financeUnconfirmed');

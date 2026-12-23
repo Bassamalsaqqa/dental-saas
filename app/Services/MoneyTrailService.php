@@ -399,6 +399,8 @@ class MoneyTrailService
             }
         }
         $mismatchedFinanceIds = [];
+        $cashEntries = [];
+        $adjustmentEntries = [];
         $paidEntries = [];
         $refundedEntries = [];
         foreach ($paymentRows as $row) {
@@ -411,8 +413,14 @@ class MoneyTrailService
                 && ($unit === 'UNKNOWN' || $invoiceUnits[$financeId] === 'UNKNOWN' || $unit !== $invoiceUnits[$financeId])) {
                 $mismatchedFinanceIds[$financeId] = $financeId;
             }
-            if (in_array($type, ['payment', 'adjustment'], true)) {
-                $paidEntries[] = ['value' => $validAmount, 'unit' => $unit];
+            if ($type === 'payment') {
+                $entry = ['value' => $validAmount, 'unit' => $unit];
+                $cashEntries[] = $entry;
+                $paidEntries[] = $entry;
+            } elseif ($type === 'adjustment') {
+                $entry = ['value' => $validAmount, 'unit' => $unit];
+                $adjustmentEntries[] = $entry;
+                $paidEntries[] = $entry;
             } elseif (in_array($type, ['refund', 'void'], true)) {
                 $refundedEntries[] = ['value' => $validAmount, 'unit' => $unit];
             }
@@ -461,8 +469,14 @@ class MoneyTrailService
                     $due = isset($mismatchedFinanceIds[$fid]) ? null : $numericDue;
                     $balanceDueEntries[] = ['value' => $due, 'unit' => $unit];
                 }
-            } elseif (in_array($type, ['payment', 'adjustment'], true)) {
-                $paidEntries[] = ['value' => $amount, 'unit' => $unit];
+            } elseif ($type === 'payment') {
+                $entry = ['value' => $amount, 'unit' => $unit];
+                $cashEntries[] = $entry;
+                $paidEntries[] = $entry;
+            } elseif ($type === 'adjustment') {
+                $entry = ['value' => $amount, 'unit' => $unit];
+                $adjustmentEntries[] = $entry;
+                $paidEntries[] = $entry;
             } elseif ($type === 'refund') {
                 $refundedEntries[] = ['value' => $amount, 'unit' => $unit];
             }
@@ -477,11 +491,23 @@ class MoneyTrailService
             ];
         }
 
+        $netSettledEntries = $paidEntries;
+        foreach ($refundedEntries as $reversal) {
+            $netSettledEntries[] = [
+                'value' => $reversal['value'] === null ? null : -$reversal['value'],
+                'unit' => $reversal['unit'],
+            ];
+        }
+
         $hasCurrencyMismatch = $mismatchedFinanceIds !== [];
         foreach ([
             'charged' => $chargedEntries,
+            'cash_received' => $cashEntries,
+            'noncash_adjustments' => $adjustmentEntries,
+            'gross_settled' => $paidEntries,
             'paid' => $paidEntries,
             'refunded' => $refundedEntries,
+            'net_settled' => $netSettledEntries,
             'balance_due' => $balanceDueEntries,
             'credited' => $creditEntries['credited'],
             'patient_credit' => $creditEntries['patient_credit'],

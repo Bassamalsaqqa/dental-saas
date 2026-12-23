@@ -4,7 +4,7 @@ use App\Services\FinanceCashReadService;
 
 if (PHP_SAPI !== 'cli') exit(2);
 function lang($key) { return $key; }
-foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
+foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'StandaloneReceiptProjection', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
     require dirname(__DIR__, 2) . "/app/Services/$name.php";
 }
 $cash = ['booked_currency' => 'ILS', 'method' => 'cash', 'total_amount' => '100.00',

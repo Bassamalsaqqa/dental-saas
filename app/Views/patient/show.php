@@ -345,13 +345,19 @@ foreach ($finances as $financeItem) {
     }
 
     $sr = $financeItem['standalone_receipt'] ?? [];
+    $receiptStatus = $transactionType === 'payment'
+        ? \App\Services\StandaloneReceiptProjection::status($financeItem, $financeItem['booked_currency'] ?? null)
+        : null;
     $standaloneExhausted = !empty($sr['original_base'])
         && (($sr['void_base'] ?? null) === $sr['original_base']
             || ($sr['refund_base'] ?? null) === $sr['original_base']
             || ($sr['net_base'] ?? null) === '0.00');
+    $effectiveStatusKey = ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus['key'] : ($paymentStatus !== '' ? $paymentStatus : 'recorded');
+    $effectiveStatusLabel = ($receiptStatus && $receiptStatus['effective']) ? lang($receiptStatus['label_key']) : $financeStatusLabel($paymentStatus);
     $canCorrectPayment = $canCorrectStandalonePayments
         && $transactionType === 'payment' && $paymentStatus !== 'cancelled'
-        && empty($financeItem['examination_id']) && empty($financeItem['source_entity_type']) && !$standaloneExhausted;
+        && empty($financeItem['examination_id']) && empty($financeItem['source_entity_type']) && !$standaloneExhausted
+        && !($receiptStatus && $receiptStatus['unknown']);
     $timestamp = $documentDate ? strtotime((string) $documentDate) : false;
     $financialLedgerRows[] = [
         'row_kind' => 'finance',
@@ -366,8 +372,9 @@ foreach ($finances as $financeItem) {
         'amount' => $signedAmount,
         'booked_unit' => $financeItem['booked_currency'] ?? null,
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
-        'status_label' => $financeStatusLabel($paymentStatus),
-        'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
+        'status_label' => $effectiveStatusLabel,
+        'status_key' => $effectiveStatusKey,
+        'receipt_status' => ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus : null,
         'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
         'can_correct' => $canCorrectPayment,
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],

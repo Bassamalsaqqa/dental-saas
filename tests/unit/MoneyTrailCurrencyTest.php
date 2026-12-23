@@ -405,7 +405,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         $view = (string) file_get_contents(APPPATH . 'Views/appointment/show.php');
         self::assertStringNotContainsString('formatCurrency(', $view);
         self::assertStringContainsString('<bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi>', $view);
-        self::assertStringContainsString("'paid'=>'Finance.totalSettled'", $view);
+        self::assertStringContainsString('$visitSettledKey=>\'Finance.totalSettled\'', $view);
         self::assertStringContainsString("lang('Finance.providerCurrencyWarning')", $view);
 
         $service = (string) file_get_contents(APPPATH . 'Services/MoneyTrailService.php');
@@ -413,6 +413,8 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $service);
         $financeController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $financeController);
+        self::assertStringContainsString('$visitSettledKey', $view);
+        self::assertStringContainsString("'net_settled'", $view);
     }
 
     public function testMoneyTrailShowsEffectiveSettlementForLinkedReceipts(): void
@@ -459,5 +461,123 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         ]);
         self::assertStringNotContainsString($noteLabel, $unverifiedHtml);
         self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $unverifiedHtml);
+    }
+
+    public function testFullVoidPartialRefundAndAdjustmentDistinguishNetSettledInBothLocales(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            // 1. Fully voided 200.00 ILS invoice payment must NOT contribute 200.00 to Total Settled.
+            $voidedTrail = $this->buildTrail(
+                [],
+                [['id' => 101, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-VOID',
+                    'booked_currency' => 'ILS', 'total_amount' => '200.00', 'amount_paid' => '0.00',
+                    'balance_due' => '200.00', 'payment_status' => 'pending']],
+                [
+                    ['id' => 1, 'finance_id' => 101, 'type' => 'payment', 'amount' => '200.00', 'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-23'],
+                    ['id' => 2, 'finance_id' => 101, 'type' => 'void', 'amount' => '200.00', 'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-23'],
+                ]
+            );
+            $vs = $voidedTrail['summary'];
+            self::assertSame(200.0, $vs['cash_received']);
+            self::assertSame('200.00 ILS', $vs['cash_received_display']);
+            self::assertSame(200.0, $vs['refunded']);
+            self::assertSame('200.00 ILS', $vs['refunded_display']);
+            self::assertSame(0.0, $vs['net_settled']);
+            self::assertSame('0.00 ILS', $vs['net_settled_display']);
+            $voidHtml = $this->renderTrail($voidedTrail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">0.00 ILS</bdi></dd>', $voidHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.grossCollected') . '</dt><dd><bdi dir="ltr">200.00 ILS</bdi></dd>', $voidHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.refund') . ' / ' . lang('Finance.void') . '</dt><dd><bdi dir="ltr">200.00 ILS</bdi></dd>', $voidHtml);
+            self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">200.00 ILS</bdi></dd>', $voidHtml);
+
+            // 2. Partial refund on standalone receipt (200.00 original, 50.00 refund) subtracts ONCE -> 150.00 ILS net.
+            $partialTrail = $this->buildTrail(
+                [],
+                [['id' => 202, 'clinic_id' => 0, 'transaction_type' => 'payment', 'transaction_id' => 'REC-WALK-PARTIAL',
+                    'booked_currency' => 'ILS', 'total_amount' => '200.00', 'amount_paid' => '200.00',
+                    'balance_due' => '0.00', 'payment_status' => 'paid']],
+                [['id' => 3, 'finance_id' => 202, 'type' => 'refund', 'amount' => '50.00', 'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-23']]
+            );
+            $ps = $partialTrail['summary'];
+            self::assertSame(200.0, $ps['cash_received']);
+            self::assertSame(50.0, $ps['refunded']);
+            self::assertSame(150.0, $ps['net_settled']);
+            self::assertSame('150.00 ILS', $ps['net_settled_display']);
+            $partialHtml = $this->renderTrail($partialTrail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">150.00 ILS</bdi></dd>', $partialHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.grossCollected') . '</dt><dd><bdi dir="ltr">200.00 ILS</bdi></dd>', $partialHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.refund') . ' / ' . lang('Finance.void') . '</dt><dd><bdi dir="ltr">50.00 ILS</bdi></dd>', $partialHtml);
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailPaid') . '</dt>', $partialHtml);
+
+            // 3. Non-cash adjustment is distinguished from cash collected.
+            $adjTrail = $this->buildTrail(
+                [],
+                [['id' => 303, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-ADJ',
+                    'booked_currency' => 'ILS', 'total_amount' => '150.00', 'amount_paid' => '150.00',
+                    'balance_due' => '0.00', 'payment_status' => 'paid']],
+                [
+                    ['id' => 4, 'finance_id' => 303, 'type' => 'payment', 'amount' => '50.00', 'booked_unit' => 'ILS', 'payment_method' => 'cash', 'payment_date' => '2026-12-23'],
+                    ['id' => 5, 'finance_id' => 303, 'type' => 'adjustment', 'amount' => '100.00', 'booked_unit' => 'ILS', 'payment_method' => 'other', 'payment_date' => '2026-12-23'],
+                ]
+            );
+            $as = $adjTrail['summary'];
+            self::assertSame(50.0, $as['cash_received']);
+            self::assertSame(100.0, $as['noncash_adjustments']);
+            self::assertSame(150.0, $as['net_settled']);
+            $adjHtml = $this->renderTrail($adjTrail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.grossCollected') . '</dt><dd><bdi dir="ltr">50.00 ILS</bdi></dd>', $adjHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.noncashWriteOff') . '</dt><dd><bdi dir="ltr">100.00 ILS</bdi></dd>', $adjHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">150.00 ILS</bdi></dd>', $adjHtml);
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailPaid') . '</dt>', $adjHtml);
+
+            // 4. Applied and released standalone funds never double-count or double-subtract.
+            $linkedTrail = $this->buildTrail(
+                [],
+                [
+                    ['id' => 401, 'clinic_id' => 0, 'transaction_type' => 'payment', 'transaction_id' => 'REC-200',
+                        'booked_currency' => 'ILS', 'total_amount' => '200.00', 'amount_paid' => '200.00',
+                        'balance_due' => '0.00', 'payment_status' => 'paid'],
+                    ['id' => 402, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-400',
+                        'booked_currency' => 'ILS', 'total_amount' => '400.00', 'amount_paid' => '0.00',
+                        'balance_due' => '300.00', 'payment_status' => 'partial',
+                        'correction_position' => ['incoming_base' => '100.00', 'effective_settlement' => '100.00', 'ledger_settled' => '0.00', 'remaining_base' => '300.00']],
+                ]
+            );
+            $ls = $linkedTrail['summary'];
+            self::assertSame(200.0, $ls['cash_received']);
+            self::assertSame(200.0, $ls['net_settled']);
+            self::assertSame(100.0, $ls['credit_applied_in']);
+            self::assertSame(300.0, $ls['balance_due']);
+            $linkedHtml = $this->renderTrail($linkedTrail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.creditAppliedHere') . '</dt><dd><bdi dir="ltr">100.00 ILS</bdi></dd>', $linkedHtml);
+
+            // 5. Cross-currency or null reversal never cancels across units or turns null into zero.
+            $uncertainTrail = $this->buildTrail(
+                [],
+                [['id' => 501, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-MIX-REV',
+                    'booked_currency' => 'ILS', 'total_amount' => '200.00', 'amount_paid' => '0.00',
+                    'balance_due' => '200.00', 'payment_status' => 'pending']],
+                [
+                    ['id' => 6, 'finance_id' => 501, 'type' => 'payment', 'amount' => '200.00', 'booked_unit' => 'ILS'],
+                    ['id' => 7, 'finance_id' => 501, 'type' => 'void', 'amount' => '200.00', 'booked_unit' => 'USD'],
+                ]
+            );
+            self::assertNull($uncertainTrail['summary']['net_settled']);
+            self::assertSame('200.00 ILS · -200.00 USD', $uncertainTrail['summary']['net_settled_display']);
+            self::assertTrue($uncertainTrail['summary']['currency_mismatch']);
+
+            $nullRevTrail = $this->buildTrail(
+                [],
+                [['id' => 502, 'clinic_id' => 0, 'transaction_type' => 'invoice', 'transaction_id' => 'INV-NULL-REV',
+                    'booked_currency' => 'ILS', 'total_amount' => '200.00', 'amount_paid' => '0.00',
+                    'balance_due' => '200.00', 'payment_status' => 'pending']],
+                [
+                    ['id' => 8, 'finance_id' => 502, 'type' => 'payment', 'amount' => '200.00', 'booked_unit' => 'ILS'],
+                    ['id' => 9, 'finance_id' => 502, 'type' => 'refund', 'amount' => null, 'booked_unit' => 'ILS'],
+                ]
+            );
+            self::assertNull($nullRevTrail['summary']['net_settled']);
+            self::assertStringContainsString(lang('Finance.providerCurrencyUnavailable'), $nullRevTrail['summary']['net_settled_display']);
+        });
     }
 }

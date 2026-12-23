@@ -40,7 +40,7 @@ async function request(url,values,method='POST',signal){
     }
     return data;
 }
-const element=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined&&text!==null)node.textContent=String(text);if(cls)node.className=cls;return node;},native=(v,currency)=>Number(v??0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(/^[A-Z]{3}$/.test(String(currency))&&currency!=='UNKNOWN'?currency:c.currencyUnknown),status=value=>{const span=element('span',c.statuses[value]||value||'—','money-status');span.dataset.state=value||'';return span;},cell=(...nodes)=>{const td=element('td');td.append(...nodes);return td;};
+const element=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined&&text!==null)node.textContent=String(text);if(cls)node.className=cls;return node;},native=(v,currency)=>Number(v??0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+(/^[A-Z]{3}$/.test(String(currency))&&currency!=='UNKNOWN'?currency:c.currencyUnknown),status=(value,label)=>{const span=element('span',label||c.statuses[value]||value||'—','money-status');span.dataset.state=value||'';return span;},cell=(...nodes)=>{const td=element('td');td.append(...nodes);return td;};
 function detailLink(row){
     if(c.mode==='partners')return row.show_link?row.link:null;
     if(c.mode==='ledger')return c.base+'/'+row.id;
@@ -100,8 +100,8 @@ function prepareRows(rows){
                 cell(reviewLink(row,row.transaction_id),element('small','#'+row.id)),
                 cell(element('strong',row.patient_name||row.counterparty_name||'—'),element('small',row.patient_number||row.expense_category||'')),
                 cell(element('span',kind,'money-type')),
-                cell(moneyText('strong',row.amount_formatted??row.amount),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),
-                cell(status(row.payment_status)),
+                cell(moneyText('strong',row.amount_formatted??row.amount),...(row.receipt_refunded_formatted?[moneyText('small',(L.linkedRefund||'Refunded')+': '+row.receipt_refunded_formatted)]:[]),...(row.receipt_net_formatted?[moneyText('small',(L.netReceived||'Net')+': '+row.receipt_net_formatted)]:[]),...(row.has_original_currency_delta?[moneyText('small',originalAmount(row))]:[])),
+                cell(status(row.payment_status,row.payment_status_label)),
                 cell(element('span',row.created_at_formatted||row.created_at||'—')),
                 cell(button)
             );
@@ -576,8 +576,11 @@ async function markPaid(row,button){
     }
 }
 function showTransaction(row,identity){
-    identity.append(element('span',row.patient_name||row.counterparty_name||'—'),status(row.payment_status));
-    facts(L.amount,row.amount_formatted??row.amount,true);
+    identity.append(element('span',row.patient_name||row.counterparty_name||'—'),status(row.payment_status,row.payment_status_label));
+    facts(row.receipt_net_formatted?(L.originalAmount||L.amount):L.amount,row.amount_formatted??row.amount,true);
+    if(row.receipt_voided_formatted)facts(L.linkedVoid||'Amount voided',row.receipt_voided_formatted,true);
+    if(row.receipt_refunded_formatted)facts(L.linkedRefund||'Amount refunded',row.receipt_refunded_formatted,true);
+    if(row.receipt_net_formatted)facts(L.netReceived||'Net received',row.receipt_net_formatted,true);
     if(row.has_original_currency_delta)facts(row.amount_original_currency,originalAmount(row),true);
     facts(L.reference,row.transaction_id);
     facts(L.date,row.created_at_formatted||row.created_at);

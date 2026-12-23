@@ -5,7 +5,7 @@ use App\Services\FinanceDaySummary;
 
 if (PHP_SAPI !== 'cli') exit(2);
 $root = dirname(__DIR__, 2);
-foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceDocumentSummary', 'InvoiceCorrectionMoney', 'FinanceDaySummary'] as $service) {
+foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceDocumentSummary', 'InvoiceCorrectionMoney', 'StandaloneReceiptProjection', 'FinanceDaySummary'] as $service) {
     require "$root/app/Services/$service.php";
 }
 $checks = 0;

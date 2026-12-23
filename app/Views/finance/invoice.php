@@ -37,24 +37,20 @@ $srRequiredKnown = $sr !== null && $srUnitOk && $srOrigOk
     && (!array_key_exists('void_base', $sr) || is_numeric($sr['void_base']))
     && (!array_key_exists('refund_base', $sr) || is_numeric($sr['refund_base']))
     && isset($sr['net_base']) && is_numeric($sr['net_base']);
-$srProvenVoided = $srRequiredKnown
-    && isset($sr['void_base']) && is_numeric($sr['void_base']) && (float) $sr['void_base'] > 0
-    && is_numeric($totalAmount)
-    && number_format((float) $sr['void_base'], 2, '.', '') === number_format((float) $totalAmount, 2, '.', '')
-    && number_format((float) $sr['net_base'], 2, '.', '') === '0.00'
-    && (!isset($sr['refund_base']) || number_format((float) $sr['refund_base'], 2, '.', '') === '0.00')
-    && (!isset($sr['allocated_base']) || (is_numeric($sr['allocated_base']) && number_format((float) $sr['allocated_base'], 2, '.', '') === '0.00'))
-    && (!isset($sr['available_base']) || (is_numeric($sr['available_base']) && number_format((float) $sr['available_base'], 2, '.', '') === '0.00'));
-$hasVoidLinkWithoutProjection = $isPayment && $sr === null && (bool) array_filter(
+$hasReversalLinkWithoutProjection = $isPayment && $sr === null && (bool) array_filter(
     is_array($receipt_links ?? null) ? $receipt_links : [],
-    static fn(mixed $link): bool => is_array($link) && ($link['operation'] ?? '') === 'void'
+    static fn(mixed $link): bool => is_array($link) && in_array($link['operation'] ?? '', ['void', 'refund'], true)
 );
-$statusText = match (true) {
-    $srProvenVoided => lang('ReceiptLink.voided'),
-    ($sr !== null && (!$srRequiredKnown || (isset($sr['void_base']) && is_numeric($sr['void_base']) && (float) $sr['void_base'] > 0)))
-        || $hasVoidLinkWithoutProjection => lang('Finance.historicalBalanceUnavailable'),
-    default => $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status'])),
-};
+$srStatus = $isPayment
+    ? \App\Services\StandaloneReceiptProjection::status(
+        $finance + ['total_amount' => $totalAmount, 'standalone_receipt' => $sr],
+        $baseCurrency,
+        $hasReversalLinkWithoutProjection
+    )
+    : ['effective' => false];
+$statusText = $srStatus['effective']
+    ? lang($srStatus['label_key'])
+    : $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status']));
 
 $sections = [];
 $details = [

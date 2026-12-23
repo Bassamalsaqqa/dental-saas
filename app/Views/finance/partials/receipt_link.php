@@ -217,6 +217,7 @@ $jsConfig = [
         'refundSelectedInvoiceLimitHelp' => $tRaw('refundSelectedInvoiceLimitHelp'),
         'refundFromRequired' => $tRaw('refundFromRequired'),
         'sameInvoiceError' => $tRaw('sameInvoiceError'),
+        'destRestricted' => $tRaw('destRestricted'),
         'applyNextStep' => $tRaw('applyNextStep'),
         'discardDraftTitle' => $tRaw('discardDraftTitle'),
         'discardDraftMessage' => $tRaw('discardDraftMessage'),
@@ -509,28 +510,43 @@ $jsConfig = [
             $choicePage = max(1, (int) ($choices['page'] ?? 1));
             $choicePages = max(1, (int) ($choices['pages'] ?? 1));
             $choiceCount = (int) ($choices['count'] ?? count($choiceRows));
-            $onlyChoiceId = ($choicePages === 1 && count($choiceRows) === 1) ? (int) $choiceRows[0]['id'] : null;
+            $isChoiceEligible = static fn(array $c): bool => ($c['eligible'] ?? null) === true;
+            $eligibleChoiceRows = array_values(array_filter($choiceRows, $isChoiceEligible));
+            $eligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $eligibleChoiceRows);
+            $ineligibleChoiceRows = array_values(array_filter($choiceRows, static fn(array $c): bool => !$isChoiceEligible($c)));
+            $ineligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $ineligibleChoiceRows);
+            $onlyChoiceId = ($choicePages === 1 && count($choiceRows) === 1 && count($eligibleChoiceRows) === 1) ? (int) $eligibleChoiceRows[0]['id'] : null;
+            $choiceReasonText = static function (array $choice) use ($tRaw): string {
+                $reasonKey = is_string($choice['ineligible_reason'] ?? null) && $choice['ineligible_reason'] !== ''
+                    ? $choice['ineligible_reason']
+                    : 'destRestricted';
+                $translated = $tRaw($reasonKey);
+                return $translated !== 'ReceiptLink.' . $reasonKey ? $translated : $tRaw('destRestricted');
+            };
 
-            $options = static function (?int $exclude = null, ?int $selectedId = null) use ($choiceRows, $unit): void { ?>
+            $options = static function (?int $exclude = null, ?int $selectedId = null) use ($choiceRows, $unit, $isChoiceEligible, $choiceReasonText): void { ?>
                 <option value="">—</option>
                 <?php foreach ($choiceRows as $choice):
                     $choiceId = (int) $choice['id'];
                     if ($choiceId === $exclude) continue;
                     $dueDecimal = Money::decimal(Money::cents($choice['due']));
+                    $eligible = $isChoiceEligible($choice);
+                    $reasonText = $eligible ? '' : $choiceReasonText($choice);
                 ?>
                     <option value="<?= $choiceId ?>" dir="ltr"
                             data-due="<?= esc($dueDecimal, 'attr') ?>"
                             data-due-cents="<?= Money::cents($choice['due']) ?>"
-                            <?= $selectedId === $choiceId ? 'selected' : '' ?>>
-                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?>
+                            <?php if (!$eligible): ?>disabled data-rl-ineligible="1" data-rl-ineligible-reason="<?= esc($reasonText, 'attr') ?>"<?php endif ?>
+                            <?= ($eligible && $selectedId === $choiceId) ? 'selected' : '' ?>>
+                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?><?php if (!$eligible): ?> — <?= esc($reasonText) ?><?php endif ?>
                     </option>
                 <?php endforeach ?>
             <?php };
 
-            // Strictly driven by server-supplied $allowedOps plus required local choices.
+            // Strictly driven by server-supplied $allowedOps plus eligible destination choices.
             $tasks = [];
-            if ($supportsOp('apply') && $choiceRows && $freeCents > 0) $tasks[] = 'apply';
-            if ($supportsOp('move') && $linkedMap && array_diff(array_column($choiceRows, 'id'), [$onlySource])) $tasks[] = 'move';
+            if ($supportsOp('apply') && $eligibleChoiceRows && $freeCents > 0) $tasks[] = 'apply';
+            if ($supportsOp('move') && $linkedMap && array_diff($eligibleChoiceIds, [$onlySource])) $tasks[] = 'move';
             if ($supportsOp('release') && $linkedMap) $tasks[] = 'release';
             if ($supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0))) $tasks[] = 'refund';
             if ($supportsOp('void') && !$isVoid) $tasks[] = 'void';
@@ -541,7 +557,19 @@ $jsConfig = [
             if ($draftOp !== '') {
                 $defaultOpen = $draftOp;
             }
-            $choiceIds = array_map(static fn(array $c): int => (int) $c['id'], $choiceRows);
+            $draftTargetIneligible = false;
+            if (is_string($draft['operation'] ?? null) && in_array($draft['operation'], ['apply', 'move'], true)) {
+                foreach (['target', 'second'] as $draftField) {
+                    if ($draftField === 'second' && $draft['operation'] !== 'apply') continue;
+                    $rawDraftId = $draft[$draftField] ?? null;
+                    $candDraftId = is_scalar($rawDraftId) && preg_match('/^[1-9][0-9]*$/D', (string) $rawDraftId) ? (int) $rawDraftId : 0;
+                    if ($candDraftId > 0 && in_array($candDraftId, $ineligibleChoiceIds, true)) {
+                        $draftTargetIneligible = true;
+                        break;
+                    }
+                }
+            }
+            $choiceIds = $eligibleChoiceIds;
             $normalizeDraftAmount = static function (mixed $raw): string {
                 if (is_int($raw) || is_float($raw)) {
                     $raw = number_format((float) $raw, 2, '.', '');
@@ -561,6 +589,22 @@ $jsConfig = [
                 <p class="rl-notice rl-notice--warning"><?= $t('partial') ?></p>
             <?php elseif (!$choiceRows): ?>
                 <p class="rl-meta"><?= $t('none') ?></p>
+            <?php endif ?>
+
+            <?php if ($draftTargetIneligible): ?>
+                <p class="rl-notice rl-notice--warning" role="status"><?= $t('destDraftIneligible') ?></p>
+            <?php endif ?>
+            <?php if ($ineligibleChoiceRows): ?>
+                <p class="rl-notice rl-notice--warning" role="status">
+                    <?= $t($eligibleChoiceRows ? 'destSomeUnavailable' : 'destPageUnavailable', ['count' => count($ineligibleChoiceRows)]) ?>
+                </p>
+                <?php if (!$eligibleChoiceRows || (!in_array('apply', $tasks, true) && !in_array('move', $tasks, true))): ?>
+                    <ul class="rl-meta">
+                        <?php foreach ($ineligibleChoiceRows as $blockedChoice): ?>
+                            <li><bdi dir="ltr"><?= esc($blockedChoice['number'] . ' · ' . $blockedChoice['date'] . ' · ' . Money::decimal(Money::cents($blockedChoice['due'])) . ' ' . $unit) ?></bdi> — <?= esc($choiceReasonText($blockedChoice)) ?></li>
+                        <?php endforeach ?>
+                    </ul>
+                <?php endif ?>
             <?php endif ?>
 
             <?php if ($choicePages > 1): ?>
@@ -607,7 +651,7 @@ $jsConfig = [
                         $draftHasValues = true;
                     } else {
                         $selectedTarget = null;
-                        $staleWarnings[] = 'staleDraftTarget';
+                        $staleWarnings[] = in_array($candTarget, $ineligibleChoiceIds, true) ? 'destDraftIneligible' : 'staleDraftTarget';
                     }
                 }
 
@@ -618,7 +662,7 @@ $jsConfig = [
                         $selectedSecond = $candSecond;
                         $draftHasValues = true;
                     } else {
-                        $staleWarnings[] = 'staleDraftTarget';
+                        $staleWarnings[] = in_array($candSecond, $ineligibleChoiceIds, true) ? 'destDraftIneligible' : 'staleDraftTarget';
                     }
                 }
 
@@ -811,7 +855,7 @@ $jsConfig = [
                         </div>
                     <?php endif ?>
 
-                    <?php if ($op === 'apply' && count($choiceRows) > 1): ?>
+                    <?php if ($op === 'apply' && count($eligibleChoiceRows) > 1): ?>
                         <details class="rl-split-optional"<?= ($selectedSecond !== null || $draftSplit !== '') ? ' open' : '' ?>>
                             <summary><?= $t('split') ?></summary>
                             <div class="rl-field">

@@ -215,7 +215,8 @@
         const syncChoices = () => {
           if (primary.value && secondary.value === primary.value) secondary.value = '';
           for (const option of secondary.options) {
-            option.disabled = Boolean(primary.value && primary.value === option.value);
+            const serverIneligible = option.dataset?.rlIneligible === '1';
+            option.disabled = serverIneligible || Boolean(primary.value && primary.value === option.value);
           }
         };
         primary.addEventListener('change', syncChoices);
@@ -382,6 +383,7 @@
         const clearFieldErrors = () => {
           amountInput?.setCustomValidity('');
           splitInput?.setCustomValidity('');
+          targetSelect?.setCustomValidity('');
           secondSelect?.setCustomValidity('');
           fromSelect?.setCustomValidity('');
         };
@@ -419,15 +421,21 @@
           fail(amountInput, labels.invalidAmount || '');
         }
         if (op === 'apply') {
-          const targetDue = targetSelect?.selectedOptions?.[0]?.dataset?.dueCents;
-          const secondDue = secondSelect?.selectedOptions?.[0]?.dataset?.dueCents;
+          const targetOption = targetSelect?.selectedOptions?.[0];
+          const secondOption = secondSelect?.selectedOptions?.[0];
+          const targetDue = targetOption?.dataset?.dueCents;
+          const secondDue = secondOption?.dataset?.dueCents;
           const hasSplitIntent = Boolean(secondId || splitVal);
 
+          if (targetOption?.dataset?.rlIneligible === '1') {
+            fail(targetSelect, targetOption.dataset.rlIneligibleReason || labels.destRestricted || '');
+          }
           if (amountCents !== null && targetDue && amountCents > Number(targetDue)) {
             fail(amountInput, labels.amountExceedsDue || '');
           }
           if (hasSplitIntent) {
             if (!secondId) fail(secondSelect, labels.splitInvoiceRequired || '');
+            else if (secondOption?.dataset?.rlIneligible === '1') fail(secondSelect, secondOption.dataset.rlIneligibleReason || labels.destRestricted || '');
             else if (targetSelect?.value && secondId === targetSelect.value) fail(secondSelect, labels.sameInvoiceError || '');
 
             if (!splitVal) fail(splitInput, labels.splitAmountRequired || '');
@@ -443,14 +451,17 @@
               status = (labels.applyNextStep || '{amount}').replace('{amount}', `\u2066${left}\u2069`);
             }
           }
-        } else if (op === 'move' && amountCents !== null) {
+        } else if (op === 'move') {
+          const targetOption = targetSelect?.selectedOptions?.[0];
           const linkedCents = fromSelect?.selectedOptions?.[0]?.dataset?.linkedCents;
-          const targetDue = targetSelect?.selectedOptions?.[0]?.dataset?.dueCents;
-          if (fromSelect?.value && targetSelect?.value && fromSelect.value === targetSelect.value) {
+          const targetDue = targetOption?.dataset?.dueCents;
+          if (targetOption?.dataset?.rlIneligible === '1') {
+            fail(targetSelect, targetOption.dataset.rlIneligibleReason || labels.destRestricted || '');
+          } else if (fromSelect?.value && targetSelect?.value && fromSelect.value === targetSelect.value) {
             fail(targetSelect, labels.sameInvoiceError || '');
-          } else if (linkedCents && amountCents > Number(linkedCents)) {
+          } else if (amountCents !== null && linkedCents && amountCents > Number(linkedCents)) {
             fail(amountInput, labels.amountExceedsLinked || '');
-          } else if (targetDue && amountCents > Number(targetDue)) {
+          } else if (amountCents !== null && targetDue && amountCents > Number(targetDue)) {
             fail(amountInput, labels.amountExceedsDue || '');
           }
         } else if (op === 'release' && amountCents !== null) {

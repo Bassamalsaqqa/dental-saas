@@ -1090,4 +1090,274 @@ SQL;
             self::assertStringNotContainsString('SENTINEL_DB_SECRET', $raw);
         }
     }
+
+    public function testR12AnnotateChoicesMirrorsDestinationRulesAndBatchesQueries(): void
+    {
+        $makeResult = static fn(array $rows): object => new class($rows) {
+            public function __construct(private array $rows) {}
+            public function getResultArray(): array { return $this->rows; }
+            public function getRowArray(): ?array { return $this->rows[0] ?? null; }
+        };
+
+        $makeDb = function (array $fixtures) use ($makeResult): array {
+            $queries = [];
+            $tablesPresent = $fixtures['tables'] ?? [
+                'provider_payouts',
+                'invoice_corrections',
+                'invoice_credit_applications',
+                'finance_receipt_links',
+            ];
+            $tableData = $fixtures['data'] ?? [];
+
+            $makeBuilder = function (string $table) use (&$queries, $tableData, $makeResult): object {
+                return new class($table, $queries, $tableData, $makeResult) {
+                    private array $where = [];
+                    private array $whereIn = [];
+                    private array $orWhereIn = [];
+                    private bool $inGroup = false;
+                    public function __construct(
+                        private string $table,
+                        private array &$queries,
+                        private array $tableData,
+                        private \Closure $makeResult,
+                    ) {}
+                    public function select(string $cols): self { return $this; }
+                    public function distinct(bool $val = true): self { return $this; }
+                    public function where(string|array $key, mixed $val = null): self {
+                        if (is_array($key)) {
+                            foreach ($key as $k => $v) $this->where[$k] = $v;
+                        } else {
+                            $this->where[$key] = $val;
+                        }
+                        return $this;
+                    }
+                    public function whereIn(string $col, array $vals): self {
+                        $this->whereIn[$col] = $vals;
+                        return $this;
+                    }
+                    public function orWhereIn(string $col, array $vals): self {
+                        $this->orWhereIn[$col] = $vals;
+                        return $this;
+                    }
+                    public function groupStart(): self { $this->inGroup = true; return $this; }
+                    public function groupEnd(): self { $this->inGroup = false; return $this; }
+                    public function get(): object {
+                        $this->queries[] = ['table' => $this->table, 'where' => $this->where, 'whereIn' => $this->whereIn, 'orWhereIn' => $this->orWhereIn];
+                        $rows = $this->tableData[$this->table] ?? [];
+                        $filtered = array_values(array_filter($rows, function (array $row): bool {
+                            foreach ($this->where as $k => $v) {
+                                if (($row[$k] ?? null) != $v) return false;
+                            }
+                            if ($this->orWhereIn) {
+                                $groupHit = false;
+                                foreach ($this->whereIn as $k => $vals) {
+                                    if (in_array($row[$k] ?? null, $vals, false)) $groupHit = true;
+                                }
+                                foreach ($this->orWhereIn as $k => $vals) {
+                                    if (in_array($row[$k] ?? null, $vals, false)) $groupHit = true;
+                                }
+                                if (!$groupHit) return false;
+                            } else {
+                                foreach ($this->whereIn as $k => $vals) {
+                                    if (!in_array($row[$k] ?? null, $vals, false)) return false;
+                                }
+                            }
+                            return true;
+                        }));
+                        return ($this->makeResult)($filtered);
+                    }
+                };
+            };
+
+            $db = $this->getMockBuilder(\CodeIgniter\Database\BaseConnection::class)
+                ->disableOriginalConstructor()
+                ->onlyMethods([
+                    'tableExists', 'fieldExists', 'table', 'query', 'initialize', '_escapeString',
+                    'connect', 'reconnect', 'setDatabase', 'getVersion', 'getFieldNames', 'getIndexData',
+                    'getForeignKeyData', '_fieldData', '_indexData', '_foreignKeyData', '_listTables',
+                    '_listColumns', 'affectedRows', 'insertID', 'error', 'escapeIdentifiers', '_close',
+                    'execute', '_transBegin', '_transCommit', '_transRollback',
+                ])
+                ->getMock();
+            $db->method('tableExists')->willReturnCallback(static fn(string $t): bool => in_array($t, $tablesPresent, true));
+            $db->method('fieldExists')->willReturn(true);
+            $db->method('escapeIdentifiers')->willReturnCallback(static fn(string $id): string => $id);
+            $db->method('table')->willReturnCallback(static fn(string $t): object => $makeBuilder($t));
+            $db->method('query')->willReturnCallback(static function (string $sql) use (&$queries, $tableData, $makeResult): object {
+                $queries[] = ['sql' => $sql];
+                return ($makeResult)($tableData['__projection'] ?? []);
+            });
+            return [$db, &$queries];
+        };
+
+        $today = '2026-12-22';
+        $emptyChoices = ['rows' => [], 'count' => 0, 'page' => 1, 'pages' => 1, 'total' => '0.00', 'currency' => 'ILS', 'uncertain' => false, 'incompatible' => false];
+        [$emptyDb, $emptyQueries] = $makeDb([]);
+        self::assertSame($emptyChoices, (new ReceiptAllocation($emptyDb))->annotateChoices(7, 11, 'ILS', $today, $emptyChoices));
+        self::assertCount(0, $emptyQueries, 'Empty choice list must perform zero queries.');
+
+        // Fail closed on invalid context without querying.
+        $baseChoices = [
+            'rows' => [
+                ['id' => 101, 'number' => 'INV-101', 'date' => '2026-12-10', 'due' => '150.00'],
+            ],
+            'count' => 1, 'page' => 1, 'pages' => 1, 'total' => '150.00', 'currency' => 'ILS', 'uncertain' => false, 'incompatible' => false,
+        ];
+        foreach ([[0, 11, 'ILS', $today], [7, 0, 'ILS', $today], [7, 11, 'bad', $today], [7, 11, 'ILS', '2026-13-01']] as [$c, $p, $u, $d]) {
+            [$badDb, $badQueries] = $makeDb([]);
+            $res = (new ReceiptAllocation($badDb))->annotateChoices($c, $p, $u, $d, $baseChoices);
+            self::assertFalse($res['rows'][0]['eligible']);
+            self::assertSame('destRestricted', $res['rows'][0]['ineligible_reason']);
+            self::assertCount(0, $badQueries);
+        }
+
+        // Full matrix mirroring ReceiptAllocation::execute() destination checks.
+        $matrixIds = [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112];
+        $makeFin = static fn(int $id, array $over = []): array => $over + [
+            'id' => $id, 'clinic_id' => 7, 'patient_id' => 11, 'transaction_type' => 'invoice',
+            'payment_status' => 'pending', 'currency' => 'ILS', 'transaction_date' => '2026-12-10',
+            'total_amount' => '150.00', 'amount' => '150.00', 'discount_amount' => '0.00',
+            'tax_amount' => '0.00', 'amount_paid' => '0.00', 'balance_due' => '150.00',
+            'created_at' => '2026-12-10 10:00:00',
+        ];
+        $makeProj = static fn(int $id, array $over = []): array => $over + [
+            'id' => $id, 'invalid' => 0, 'payment_count' => 0, 'all_payment_count' => 0,
+            'cached_paid' => '0.00', 'cached_balance' => '150.00', 'gross' => '150.00',
+            'remaining' => '150.00', 'patient_credit' => '0.00', 'ledger_settled' => '0.00',
+            'payment_status' => 'pending',
+        ];
+        [$matrixDb, $matrixQueries] = $makeDb([
+            'data' => [
+                'settings' => [['clinic_id' => 7, 'setting_key' => 'currency', 'setting_value' => 'ILS', 'updated_at' => '2026-01-01 00:00:00', 'created_at' => '2026-01-01 00:00:00']],
+                'finances' => [
+                    $makeFin(101), // eligible
+                    $makeFin(102), // provider_payouts
+                    $makeFin(103), // invoice_corrections
+                    $makeFin(104), // invoice_credit_applications (source)
+                    $makeFin(105), // invoice_credit_applications (target)
+                    $makeFin(106, ['transaction_date' => '2026-12-23']), // future date
+                    $makeFin(107, ['transaction_date' => null]), // missing date
+                    $makeFin(108, ['currency' => 'USD']), // currency mismatch
+                    $makeFin(109, ['created_at' => '2025-12-01 00:00:00']), // booking currency unverified (before setting)
+                    $makeFin(110, ['patient_id' => 99]), // wrong patient
+                    $makeFin(111, ['balance_due' => '140.00']), // stale balance_due mismatch vs projection
+                    // 112 intentionally omitted from finances -> missing row fails closed
+                ],
+                'provider_payouts' => [
+                    ['clinic_id' => 7, 'finance_id' => 102],
+                    ['clinic_id' => 99, 'finance_id' => 101], // foreign clinic must NOT block clinic 7
+                ],
+                'invoice_corrections' => [
+                    ['clinic_id' => 7, 'finance_id' => 103],
+                    ['clinic_id' => 99, 'finance_id' => 101], // foreign clinic must NOT block clinic 7
+                ],
+                'invoice_credit_applications' => [
+                    ['clinic_id' => 7, 'source_finance_id' => 104, 'target_finance_id' => 999],
+                    ['clinic_id' => 7, 'source_finance_id' => 998, 'target_finance_id' => 105],
+                ],
+                'finance_payments' => [],
+                'activity_logs' => [],
+                '__projection' => array_map(static fn(int $id): array => $id === 111
+                    ? $makeProj(111, ['cached_balance' => '140.00', 'remaining' => '150.00'])
+                    : $makeProj($id), $matrixIds),
+            ],
+        ]);
+        $choices = [
+            'rows' => array_map(static fn(int $id): array => ['id' => $id, 'number' => "INV-$id", 'date' => '2026-12-10', 'due' => '150.00'], $matrixIds),
+            'count' => 125, 'page' => 1, 'pages' => 2, 'total' => '1800.00', 'currency' => 'ILS', 'uncertain' => false, 'incompatible' => false,
+        ];
+        $annotated = (new ReceiptAllocation($matrixDb))->annotateChoices(7, 11, 'ILS', $today, $choices);
+        self::assertSame(125, $annotated['count'], 'Keeps valid debt count intact.');
+        self::assertSame(2, $annotated['pages'], 'Keeps pagination intact.');
+        self::assertSame('1800.00', $annotated['total'], 'Keeps open total intact.');
+
+        $byId = array_column($annotated['rows'], null, 'id');
+        self::assertTrue($byId[101]['eligible']);
+        self::assertNull($byId[101]['ineligible_reason']);
+        self::assertFalse($byId[102]['eligible']);
+        self::assertSame('destHasProviderPayout', $byId[102]['ineligible_reason']);
+        self::assertFalse($byId[103]['eligible']);
+        self::assertSame('destHasInvoiceCorrection', $byId[103]['ineligible_reason']);
+        self::assertFalse($byId[104]['eligible']);
+        self::assertSame('destHasInvoiceCorrection', $byId[104]['ineligible_reason']);
+        self::assertFalse($byId[105]['eligible']);
+        self::assertSame('destHasInvoiceCorrection', $byId[105]['ineligible_reason']);
+        self::assertFalse($byId[106]['eligible']);
+        self::assertSame('destFutureDate', $byId[106]['ineligible_reason']);
+        self::assertFalse($byId[107]['eligible']);
+        self::assertSame('destInvalidDate', $byId[107]['ineligible_reason']);
+        self::assertFalse($byId[108]['eligible']);
+        self::assertSame('destCurrencyUnverified', $byId[108]['ineligible_reason']);
+        self::assertFalse($byId[109]['eligible']);
+        self::assertSame('destCurrencyUnverified', $byId[109]['ineligible_reason']);
+        self::assertFalse($byId[110]['eligible']);
+        self::assertSame('destRestricted', $byId[110]['ineligible_reason']);
+        self::assertFalse($byId[111]['eligible']);
+        self::assertSame('destRestricted', $byId[111]['ineligible_reason']);
+        self::assertFalse($byId[112]['eligible']);
+        self::assertSame('destRestricted', $byId[112]['ineligible_reason']);
+
+        // Constant batched query count and clinic scoping on every table query.
+        self::assertLessThanOrEqual(8, count($matrixQueries), 'annotateChoices must stay batched (O(1) queries per page).');
+        foreach ($matrixQueries as $q) {
+            if (isset($q['table'])) {
+                self::assertSame(7, $q['where']['clinic_id'] ?? null, "Table {$q['table']} query must be clinic-scoped.");
+            }
+        }
+    }
+
+    public function testRefundHelperCopyIsConciseAndPreservesSafetyContracts(): void
+    {
+        $en = require dirname(__DIR__, 2) . '/app/Language/en/ReceiptLink.php';
+        $ar = require dirname(__DIR__, 2) . '/app/Language/ar/ReceiptLink.php';
+
+        // New R12 keys exist in both locales with plain text (no SQL/schema terms).
+        foreach ([
+            'destHasProviderPayout', 'destHasInvoiceCorrection', 'destCurrencyUnverified',
+            'destInvalidDate', 'destFutureDate', 'destRestricted',
+            'destSomeUnavailable', 'destPageUnavailable', 'destDraftIneligible',
+        ] as $key) {
+            self::assertArrayHasKey($key, $en, "Missing EN ReceiptLink.$key");
+            self::assertArrayHasKey($key, $ar, "Missing AR ReceiptLink.$key");
+            self::assertNotSame('', trim($en[$key]));
+            self::assertNotSame('', trim($ar[$key]));
+            foreach ([$en[$key], $ar[$key]] as $text) {
+                self::assertDoesNotMatchRegularExpression('/finance_receipt_links|finance_payments|provider_payouts|SHOW CREATE|SELECT |migration|CHECK \(/i', $text);
+            }
+        }
+
+        // Concise length bounds on simplified EN/AR refund helper keys while retaining all meaning.
+        $maxLengths = [
+            'refundableTotalAcrossSources' => 42,
+            'refundMultiSourceHint' => 90,
+            'refundAmountHelp' => 45,
+            'refundUnassignedLimitHelp' => 120,
+            'refundChooseSourceHelp' => 90,
+            'refundSelectedInvoiceLimitHelp' => 75,
+            'refundDateFixed' => 75,
+            'refundNotFoundVerify' => 95,
+            'refundServerError' => 100,
+        ];
+        foreach ($maxLengths as $key => $maxLen) {
+            self::assertLessThanOrEqual($maxLen, mb_strlen($en[$key]), "EN ReceiptLink.$key is too verbose: {$en[$key]}");
+            self::assertLessThanOrEqual($maxLen, mb_strlen($ar[$key]), "AR ReceiptLink.$key is too verbose: {$ar[$key]}");
+        }
+        foreach (['refundUnassignedLimitHelp', 'refundSelectedInvoiceLimitHelp'] as $key) {
+            self::assertStringContainsString('{amount}', $en[$key]);
+            self::assertStringContainsString('{amount}', $ar[$key]);
+        }
+        self::assertStringContainsString('{date}', $en['refundDateFixed']);
+        self::assertStringContainsString('{date}', $ar['refundDateFixed']);
+        self::assertStringContainsString('{count}', $en['destSomeUnavailable']);
+        self::assertStringContainsString('{count}', $ar['destSomeUnavailable']);
+        // Release-before-larger-refund guidance preserved.
+        self::assertStringContainsString('remove', strtolower($en['refundMultiSourceHint']));
+        self::assertStringContainsString('ألغِ', $ar['refundMultiSourceHint']);
+        self::assertStringContainsString('remove links', strtolower($en['refundUnassignedLimitHelp']));
+        self::assertStringContainsString('ألغِ الروابط', $ar['refundUnassignedLimitHelp']);
+        self::assertStringContainsString('remove links', strtolower($en['refundChooseSourceHelp']));
+        self::assertStringContainsString('ألغِ الروابط', $ar['refundChooseSourceHelp']);
+        self::assertStringContainsString('remove links', strtolower($en['refundSelectedInvoiceLimitHelp']));
+        self::assertStringContainsString('ألغِ الروابط', $ar['refundSelectedInvoiceLimitHelp']);
+    }
 }

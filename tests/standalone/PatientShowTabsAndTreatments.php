@@ -18,6 +18,8 @@ require_once APPPATH . 'Services/InvoicePickerState.php';
 require_once APPPATH . 'Services/ProviderAllocationInput.php';
 require_once APPPATH . 'Libraries/PatientProfileReview.php';
 require_once APPPATH . 'Services/PatientWhatsAppContact.php';
+require_once APPPATH . 'Services/InvoiceCorrectionMoney.php';
+require_once APPPATH . 'Services/StandaloneReceiptProjection.php';
 
 foreach (['PatientRecovery', 'PatientHistory'] as $group) {
     $translations[$group] = require APPPATH . "Language/$locale/$group.php";

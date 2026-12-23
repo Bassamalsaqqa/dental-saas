@@ -120,6 +120,7 @@ final class FinanceDaySummary
             }
         }
         $voided = is_array($day['voided_finance_ids'] ?? null) ? $day['voided_finance_ids'] : [];
+        $receiptStatuses = is_array($day['receipt_statuses'] ?? null) ? $day['receipt_statuses'] : [];
         foreach ($visibleIds as $id) {
             $rec = $byId[$id] ?? null;
             $sr = $rec['standalone_receipt'] ?? null;
@@ -139,8 +140,22 @@ final class FinanceDaySummary
                 || $exhausted) {
                 $voided[$id] = true;
             }
+            $receiptStatuses[$id] = $rec
+                ? StandaloneReceiptProjection::status($rec, $rec['booked_currency'] ?? ($rec['currency'] ?? null))
+                : [
+                    'key' => 'unknown',
+                    'label_key' => 'Finance.historicalBalanceUnavailable',
+                    'effective' => true,
+                    'unknown' => true,
+                    'currency' => null,
+                    'original_base' => null,
+                    'void_base' => null,
+                    'refund_base' => null,
+                    'net_base' => null,
+                ];
         }
         $day['voided_finance_ids'] = $voided;
+        $day['receipt_statuses'] = $receiptStatuses;
         return $day;
     }
 
