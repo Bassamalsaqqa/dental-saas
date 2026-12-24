@@ -123,29 +123,37 @@ $balanceNeedsAttention = !empty($summary['has_positive_invoice_balance'])
     || (is_numeric($summary['balance_due'] ?? null) && (float) $summary['balance_due'] > 0.009)
     || (!array_key_exists('has_unverified_invoice_balance', $summary) && ($summary['balance_due'] ?? 0) === null && $hasDisplayTotal('balance_due'));
 $showAllocation = $hasDisplayTotal('receipt_applied');
+$showIncoming = !$showAllocation && $hasDisplayTotal('credit_applied_in');
+$settlementStats = [];
+if ($showAllocation || $showIncoming) {
+    if ($hasDisplayTotal('cash_received')) {
+        $settlementStats[] = ['key' => 'cash_received', 'label' => $moneyLabel('moneyTrailReceived'), 'tone' => 'emerald'];
+    }
+    if ($hasDisplayTotal('direct_settlement')) {
+        $settlementStats[] = ['key' => 'direct_settlement', 'label' => $moneyLabel('moneyTrailDirectSettlement'), 'tone' => 'emerald'];
+    }
+    if ($showAllocation) {
+        $settlementStats[] = ['key' => 'receipt_applied', 'label' => $moneyLabel('moneyTrailApplied'), 'tone' => 'sky'];
+        $settlementStats[] = ['key' => 'receipt_unapplied', 'label' => $moneyLabel('moneyTrailUnapplied'), 'tone' => 'slate'];
+    } else {
+        $settlementStats[] = ['key' => 'credit_applied_in', 'label' => lang('Finance.creditAppliedHere'), 'tone' => 'sky'];
+    }
+} else {
+    $settlementStats[] = ['key' => $settledStatKey, 'label' => $paidSummaryLabel, 'tone' => 'emerald'];
+}
 $stats = [
     ['key' => 'captured_charges', 'label' => $moneyLabel('moneyTrailCapturedWork'), 'tone' => 'indigo'],
     ['key' => 'charged', 'label' => $moneyLabel('moneyTrailCharged'), 'tone' => 'slate'],
-    ...($showAllocation ? [
-        ['key' => 'cash_received', 'label' => $moneyLabel('moneyTrailReceived'), 'tone' => 'emerald'],
-        ['key' => 'receipt_applied', 'label' => $moneyLabel('moneyTrailApplied'), 'tone' => 'sky'],
-        ['key' => 'receipt_unapplied', 'label' => $moneyLabel('moneyTrailUnapplied'), 'tone' => 'slate'],
-    ] : [['key' => $settledStatKey, 'label' => $paidSummaryLabel, 'tone' => 'emerald']]),
+    ...$settlementStats,
     ['key' => 'balance_due', 'label' => $moneyLabel('moneyTrailBalanceDue'), 'tone' => ($balanceNeedsAttention ? 'amber' : 'sky')],
     ['key' => 'provider_remaining', 'label' => $moneyLabel('moneyTrailProviderRemaining'), 'tone' => ((float) ($summary['provider_remaining'] ?? 0) > 0.009 ? 'violet' : 'slate')],
 ];
-if ($hasDisplayTotal('refunded') || $hasDisplayTotal('noncash_adjustments')) {
-    if ($showAllocation) {
-        $stats[] = ['key' => $settledStatKey, 'label' => lang('Finance.totalSettled'), 'tone' => 'emerald'];
-    } elseif ($hasDisplayTotal('cash_received')) {
-        $stats[] = ['key' => 'cash_received', 'label' => lang('Finance.grossCollected'), 'tone' => 'slate'];
-    }
+if (!$showAllocation && !$showIncoming && $hasDisplayTotal('cash_received')
+    && ($hasDisplayTotal('refunded') || $hasDisplayTotal('noncash_adjustments'))) {
+    $stats[] = ['key' => 'cash_received', 'label' => lang('Finance.grossCollected'), 'tone' => 'slate'];
 }
 if ($hasDisplayTotal('noncash_adjustments')) {
     $stats[] = ['key' => 'noncash_adjustments', 'label' => lang('Finance.noncashWriteOff'), 'tone' => 'slate'];
-}
-if (!$showAllocation && $hasDisplayTotal('credit_applied_in')) {
-    $stats[] = ['key' => 'credit_applied_in', 'label' => lang('Finance.creditAppliedHere'), 'tone' => 'sky'];
 }
 if ($hasDisplayTotal('refunded')) {
     $stats[] = ['key' => 'refunded', 'label' => lang('Finance.refund') . ' / ' . lang('Finance.void'), 'tone' => 'rose'];

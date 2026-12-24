@@ -437,22 +437,25 @@ class MoneyTrailService
             if ($validAmount === null && $financeId > 0) {
                 $unverifiedPaymentFinanceIds[$financeId] = $financeId;
             }
+            $entry = [
+                'value' => $fxUnverified ? null : $validAmount,
+                'unit' => $fxUnverified ? 'UNKNOWN' : $unit,
+                'invoice_id' => isset($invoiceUnits[$financeId]) ? $financeId : null,
+            ];
             if ($type === 'payment') {
-                $entry = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
                 $cashEntries[] = $entry;
                 $paidEntries[] = $entry;
             } elseif ($type === 'adjustment') {
-                $entry = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
                 $adjustmentEntries[] = $entry;
                 $paidEntries[] = $entry;
             } elseif (in_array($type, ['refund', 'void'], true)) {
-                $refundedEntries[] = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
+                $refundedEntries[] = $entry;
             } else {
                 // Unknown or blank finance_payments.type must fail closed, never be dropped or guessed.
                 if ($financeId > 0) {
                     $unverifiedPaymentFinanceIds[$financeId] = $financeId;
                 }
-                $paidEntries[] = ['value' => null, 'unit' => $unit];
+                $paidEntries[] = ['value' => null, 'unit' => $unit, 'invoice_id' => $entry['invoice_id']];
             }
         }
         unset($row);
@@ -537,16 +540,28 @@ class MoneyTrailService
 
         $netSettledEntries = $paidEntries;
         foreach ($refundedEntries as $reversal) {
-            $netSettledEntries[] = [
-                'value' => $reversal['value'] === null ? null : -$reversal['value'],
-                'unit' => $reversal['unit'],
-            ];
+            $reversal['value'] = $reversal['value'] === null ? null : -$reversal['value'];
+            $netSettledEntries[] = $reversal;
         }
 
+        // Reuse the signed ledger entries. Refunds on standalone receipts do not reverse invoice payments.
+        $directEntries = [];
+        if ($appliedEntries || $creditEntries['credit_applied_in']) {
+            foreach ($netSettledEntries as $entry) {
+                if (!isset($entry['invoice_id'])) {
+                    continue;
+                }
+                if (isset($mismatchedFinanceIds[$entry['invoice_id']]) || isset($unverifiedPaymentFinanceIds[$entry['invoice_id']])) {
+                    $entry['value'] = null;
+                }
+                $directEntries[] = $entry;
+            }
+        }
         $hasCurrencyMismatch = $mismatchedFinanceIds !== [];
         foreach ([
             'charged' => $chargedEntries,
             'cash_received' => $cashEntries,
+            'direct_settlement' => $directEntries,
             'receipt_applied' => $appliedEntries,
             'receipt_unapplied' => $unappliedEntries,
             'noncash_adjustments' => $adjustmentEntries,

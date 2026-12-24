@@ -745,12 +745,41 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
             $refunded['standalone_receipt'] = [
                 'refund_base'=>'10.00', 'net_base'=>'90.00', 'available_base'=>'30.00',
             ] + $refunded['standalone_receipt'];
-            $partial = $this->buildTrail([], [$refunded, $rows[1]], [
-                ['finance_id'=>5201, 'type'=>'refund', 'amount'=>'10.00', 'booked_unit'=>'ILS'],
-            ]);
+            $receiptRefund = ['finance_id'=>5201, 'transaction_type'=>'payment', 'type'=>'refund', 'amount'=>'10.00', 'booked_unit'=>'ILS'];
+            $partial = $this->buildTrail([], [$refunded, $rows[1]], [$receiptRefund]);
             $partialHtml = $this->renderTrail($partial, $locale === 'ar');
-            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">90.00 ILS</bdi></dd>', $partialHtml);
-            self::assertSame('30.00 ILS', $partial['summary']['receipt_unapplied_display']);
+            self::assertSame(90.0, $partial['summary']['net_settled']);
+            self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt>', $partialHtml);
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailDirectSettlement') . '</dt>', $partialHtml);
+            foreach (['moneyTrailReceived'=>100, 'moneyTrailApplied'=>60, 'moneyTrailUnapplied'=>30, 'moneyTrailBalanceDue'=>240] as $key=>$amount) {
+                self::assertStringContainsString('<dt>' . lang('UI.' . $key) . '</dt><dd><bdi dir="ltr">' . $amount . '.00 ILS</bdi></dd>', $partialHtml);
+            }
+
+            // A reversal belongs to its own parent, even when both kinds of receipts appear together.
+            $direct = ['finance_id'=>5200, 'transaction_type'=>'invoice', 'type'=>'payment', 'amount'=>'50.00', 'booked_unit'=>'ILS'];
+            foreach (['payment'=>50, 'refund'=>35, 'void'=>0] as $operation=>$net) {
+                $invoice = $rows[1];
+                $invoice['amount_paid'] = $net;
+                $invoice['balance_due'] = 240 - $net;
+                $invoice['correction_position'] = ['incoming_base'=>60, 'ledger_settled'=>$net,
+                    'effective_settlement'=>60 + $net, 'remaining_base'=>240 - $net];
+                $payments = [$direct];
+                if ($operation !== 'payment') {
+                    $payments[] = ['type'=>$operation, 'amount'=>50 - $net] + $direct;
+                    $payments[] = $receiptRefund;
+                }
+                $mixed = $this->buildTrail([], [$operation === 'payment' ? $rows[0] : $refunded, $invoice], $payments);
+                $mixedHtml = $this->renderTrail($mixed, $locale === 'ar');
+                foreach (['moneyTrailReceived'=>150, 'moneyTrailDirectSettlement'=>$net, 'moneyTrailApplied'=>60,
+                    'moneyTrailUnapplied'=>$operation === 'payment' ? 40 : 30, 'moneyTrailBalanceDue'=>240 - $net] as $key=>$amount) {
+                    self::assertStringContainsString('<dt>' . lang('UI.' . $key) . '</dt><dd><bdi dir="ltr">' . $amount . '.00 ILS</bdi></dd>', $mixedHtml);
+                }
+                self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt>', $mixedHtml);
+                self::assertStringNotContainsString('<dt>' . lang('Finance.creditAppliedHere') . '</dt>', $mixedHtml);
+            }
+            $mismatch = $this->buildTrail([], $rows, [['booked_unit'=>'USD'] + $direct]);
+            self::assertNull($mismatch['summary']['direct_settlement']);
+            self::assertNull($mismatch['summary']['balance_due']);
             $rows[0]['standalone_receipt']['available_base'] = null;
             $unknown = $this->buildTrail([], $rows)['summary'];
             self::assertNull($unknown['receipt_applied']);
@@ -763,6 +792,10 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
             self::assertSame('300.00 ILS', $visit['credit_applied_in_display']);
             self::assertSame('0.00 ILS', $visit['balance_due_display']);
             self::assertSame(0.0, $visit['cash_received']);
+            $earlier = $this->renderTrail($this->buildTrail([], [$rows[1]]), $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.creditAppliedHere') . '</dt><dd><bdi dir="ltr">300.00 ILS</bdi></dd>', $earlier);
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailReceived') . '</dt>', $earlier);
+            self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt>', $earlier);
         });
     }
 }
