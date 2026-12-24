@@ -4,6 +4,7 @@ $prefix = $inline_upload ? 'record-attachment' : 'patient-attachment';
 $selectedCategory = $inline_upload ? ($upload_draft['category'] ?? '') : '';
 $attachmentNotes = $inline_upload ? ($upload_draft['notes'] ?? '') : '';
 ?>
+<input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
 <div class="contextual-fields context-upload-fields">
     <div class="context-field context-file-field">
         <label for="<?= $prefix ?>-files"><?= esc(lang('UI.patientAttachmentFile')) ?></label>

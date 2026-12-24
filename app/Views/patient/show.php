@@ -309,6 +309,10 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
 $deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
+$receiptCheckoutConfig = config('FinanceCheckout');
+$canCorrectStandalonePayments = $canEditFinance && !session('is_impersonating') && !session('global_mode')
+    && property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
+    && $receiptCheckoutConfig->receiptLinksEnabled === true;
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 foreach ($finances as $financeItem) {
@@ -340,6 +344,20 @@ foreach ($finances as $financeItem) {
         $signedAmount *= -1;
     }
 
+    $sr = $financeItem['standalone_receipt'] ?? [];
+    $receiptStatus = $transactionType === 'payment'
+        ? \App\Services\StandaloneReceiptProjection::status($financeItem, $financeItem['booked_currency'] ?? null)
+        : null;
+    $standaloneExhausted = !empty($sr['original_base'])
+        && (($sr['void_base'] ?? null) === $sr['original_base']
+            || ($sr['refund_base'] ?? null) === $sr['original_base']
+            || ($sr['net_base'] ?? null) === '0.00');
+    $effectiveStatusKey = ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus['key'] : ($paymentStatus !== '' ? $paymentStatus : 'recorded');
+    $effectiveStatusLabel = ($receiptStatus && $receiptStatus['effective']) ? lang($receiptStatus['label_key']) : $financeStatusLabel($paymentStatus);
+    $canCorrectPayment = $canCorrectStandalonePayments
+        && $transactionType === 'payment' && $paymentStatus !== 'cancelled'
+        && empty($financeItem['examination_id']) && empty($financeItem['source_entity_type']) && !$standaloneExhausted
+        && !($receiptStatus && $receiptStatus['unknown']);
     $timestamp = $documentDate ? strtotime((string) $documentDate) : false;
     $financialLedgerRows[] = [
         'row_kind' => 'finance',
@@ -354,9 +372,11 @@ foreach ($finances as $financeItem) {
         'amount' => $signedAmount,
         'booked_unit' => $financeItem['booked_currency'] ?? null,
         'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
-        'status_label' => $financeStatusLabel($paymentStatus),
-        'status_key' => $paymentStatus !== '' ? $paymentStatus : 'recorded',
+        'status_label' => $effectiveStatusLabel,
+        'status_key' => $effectiveStatusKey,
+        'receipt_status' => ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus : null,
         'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
+        'can_correct' => $canCorrectPayment,
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
         'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
     ];
@@ -465,8 +485,9 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             $patientEditFormId = 'patientProfileEditDrawerForm';
             ob_start();
             ?>
-            <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" class="patient-form-stack">
+            <form id="<?= esc($patientEditFormId) ?>" action="<?= base_url('patient/' . (int) $patient['id'] . '/update') ?>" method="post" autocomplete="off" class="patient-form-stack">
                 <?= csrf_field() ?>
+                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
                 <input type="hidden" name="record_revision" value="<?= esc(\App\Libraries\PatientProfileReview::revision($patient), 'attr') ?>">
                 <input type="hidden" name="return_to" data-patient-return value="<?= esc('patient/' . (int) $patient['id']) ?>">
                 <section class="patient-edit-fields">
@@ -572,6 +593,14 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                 'patient_wa_revision' => \App\Services\PatientWhatsAppContact::revision($patient, $patient_whatsapp ?? null),
                 'patient_whatsapp_optout' => $patient_whatsapp_optout ?? null,
             ]) ?>
+        <?php endif ?>
+
+        <?php
+        $patientWorkspaceError = function_exists('session') ? session('error') : null;
+        $patientWorkspaceError = is_string($patientWorkspaceError) && $patientWorkspaceError !== '' ? $patientWorkspaceError : null;
+        $patientWorkspaceErrorShown = $patientWorkspaceError !== null;
+        if ($patientWorkspaceError !== null): ?>
+            <p class="form-notice form-notice--error" role="alert"><?= esc($patientWorkspaceError) ?></p>
         <?php endif ?>
 
         <div class="patient-shell">
@@ -771,9 +800,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
 <?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
-<?php if ($v4Can('patients', 'edit')): ?>
-<?= view('patient/partials/create_form_script') ?>
-<?php endif ?>
+<?= view('patient/partials/create_form_script', ['contextOnly'=>!$v4Can('patients', 'edit')]) ?>
 <?php if ($v4Can('treatments', 'create')): ?>
 <script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>
 <script src="<?= base_url('assets/js/studio-treatment-form.js') ?>?v=<?= esc(asset_version('assets/js/studio-treatment-form.js')) ?>"></script>

@@ -91,7 +91,7 @@ class ContractSigningService
         if ($capture['contract']['status'] === 'signed') {
             return $this->existing($capture, $signerName, $signatureData, $actorType, $staffUserId);
         }
-        $this->assertDraft($capture);
+        $this->assertDraft($capture, $actorType);
         // Only fresh consent needs ink. Exact retries above must keep accepting original evidence.
         $this->assertVisibleSignature($png);
         $fingerprint = $this->fingerprint($capture);
@@ -125,7 +125,7 @@ class ContractSigningService
                 if ($fresh['contract']['status'] === 'signed') {
                     return ['winner' => $fresh];
                 }
-                $this->assertDraft($fresh);
+                $this->assertDraft($fresh, $actorType);
                 if (!hash_equals($fingerprint, $this->fingerprint($fresh))) {
                     throw new \RuntimeException('SIGN_ERR_CHANGED: Draft changed during rendering.');
                 }
@@ -214,8 +214,13 @@ class ContractSigningService
             'attachments' => $this->rows("SELECT * FROM file_attachments WHERE clinic_id=? AND entity_type='contract' AND entity_id=? AND purpose='contract_pdf' ORDER BY id FOR UPDATE", [$clinicId, $contractId])];
     }
 
-    private function assertDraft(array $capture): void
+    private function assertDraft(array $capture, ?string $actor = null): void
     {
+        // Both signing captures check the locked patient row after signed replay is resolved.
+        if ($actor === self::ACTOR_KIOSK && (($capture['patient']['status'] ?? null) !== 'active'
+            || !array_key_exists('deleted_at', $capture['patient']) || $capture['patient']['deleted_at'] !== null)) {
+            throw new \RuntimeException('SIGN_ERR_NOT_FOUND: Patient unavailable.');
+        }
         $c = $capture['contract'];
         if ($c['status'] !== 'draft') { throw new \RuntimeException('SIGN_ERR_NOT_DRAFT: Draft required.'); }
         if ($capture['signatures'] || $capture['attachments'] || !empty($c['signed_attachment_id'])

@@ -29,7 +29,47 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $isInvoice = (($finance['transaction_type'] ?? '') === 'invoice');
     $supportsPaymentExchangeFields = !empty($supports_payment_exchange_fields);
     $paymentStatusKey = $currentInvoice['status'] ?? $finance['payment_status'] ?? 'pending';
-    $paymentStatusLabel = lang('Finance.' . $paymentStatusKey);
+    $isPayment = ($finance['transaction_type'] ?? '') === 'payment';
+    $receiptStatus = null;
+    if ($isPayment && \App\Services\StandaloneReceiptProjection::hasUnlinkedReversal($receipt_panel ?? [], $payments ?? [])) {
+        // An empty link ledger cannot establish the remaining funds after a legacy reversal.
+        $receiptStatus = \App\Services\StandaloneReceiptProjection::status($finance, $documentUnit, true);
+        unset($receipt_panel['funds'], $receipt_panel['recorded_remainder_cents'], $receipt_panel['usable_now_cents']);
+    } elseif ($isPayment && !empty($receipt_panel)) {
+        if (!empty($receipt_panel['funds']) && is_array($receipt_panel['funds']) && isset($receipt_panel['total'])) {
+            $rf = $receipt_panel['funds'];
+            $rTotal = (int) $receipt_panel['total'];
+            $rUnit = $receipt_panel['unit'] ?? $documentUnit;
+            $srForStatus = [
+                'currency' => $rUnit,
+                'original_base' => \App\Services\InvoiceCorrectionMoney::decimal($rTotal),
+                'void_base' => \App\Services\InvoiceCorrectionMoney::decimal(!empty($rf['void']) ? $rTotal : 0),
+                'refund_base' => \App\Services\InvoiceCorrectionMoney::decimal((int) ($rf['refunded'] ?? 0)),
+                'net_base' => \App\Services\InvoiceCorrectionMoney::decimal((int) ($rf['net'] ?? max(0, $rTotal - (!empty($rf['void']) ? $rTotal : (int) ($rf['refunded'] ?? 0))))),
+                'available_base' => \App\Services\InvoiceCorrectionMoney::decimal((int) ($rf['free'] ?? 0)),
+            ];
+            $receiptStatus = \App\Services\StandaloneReceiptProjection::status(
+                $finance + ['total_amount' => $totalAmount, 'standalone_receipt' => $srForStatus],
+                $documentUnit
+            );
+        } elseif (!empty($receipt_panel['history']) || ($receipt_panel['classification']['reason_code'] ?? '') === 'has_unlinked_payments') {
+            $hasUnlinkedPayments = ($receipt_panel['classification']['reason_code'] ?? '') === 'has_unlinked_payments';
+            $hasReversalWithoutFunds = $hasUnlinkedPayments || (bool) array_filter(
+                $receipt_panel['history'] ?? [],
+                static fn($link): bool => is_array($link) && in_array($link['operation'] ?? '', ['void', 'refund'], true)
+            );
+            if ($hasReversalWithoutFunds) {
+                $receiptStatus = \App\Services\StandaloneReceiptProjection::status(
+                    $finance + ['total_amount' => $totalAmount],
+                    $documentUnit,
+                    true
+                );
+            }
+        }
+    }
+    $paymentStatusLabel = ($receiptStatus && $receiptStatus['effective'])
+        ? lang($receiptStatus['label_key'])
+        : (!empty($receipt_panel['void']) ? lang('ReceiptLink.voided') : lang('Finance.' . $paymentStatusKey));
     if ($paymentStatusLabel === 'Finance.' . $paymentStatusKey) {
         $paymentStatusLabel = ucfirst($paymentStatusKey);
     }
@@ -135,7 +175,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $billedClinicalTreatmentCount = count($billedClinicalTreatmentIds);
     $billedClinicalExaminationCount = count($billedClinicalExaminationIds);
     $billedClinicalProviderCount = count($billedClinicalProviderNames);
-    $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang('Finance.invoiceSettlementOverview');
+    $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang($isInvoice ? 'Finance.invoiceSettlementOverview' : 'Finance.transactionSummary');
     $recordPaymentTitle = $isExpense ? lang('Finance.recordExpensePayment') : lang('Finance.recordInvoicePayment');
     $markFullyPaidLabel = $isExpense ? lang('Finance.markExpenseAsFullyPaid') : lang('Finance.markInvoiceAsFullyPaid');
     $deleteLedgerLabel = lang('Finance.deleteLedger');
@@ -351,7 +391,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <header class="fr-heading">
     <div>
         <h1><?= esc($transactionTypeLabel) ?> <bdi dir="ltr"><?= esc('#'.$finance['transaction_id']) ?></bdi></h1>
-        <?php if ($isInvoice && !empty($patient)): ?>
+        <?php if (($isInvoice || !empty($receipt_panel)) && !empty($patient)): ?>
             <strong><bdi><?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?></bdi></strong>
             <?php if (!empty($patient['patient_id'])): ?>
                 · <?= esc(lang('Finance.invoiceFileNumber')) ?> <bdi dir="ltr"><?= esc($patient['patient_id']) ?></bdi>
@@ -365,6 +405,18 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if (!empty($receiptDraft['back']) && !$canRecordPayment): ?>
+    <a class="button secondary" href="<?= esc($receiptDraft['back'],'attr') ?>"><?= esc(lang('ReceiptHandoff.back')) ?></a>
+<?php endif ?>
+<?php if (!empty($receipt_panel)): ?>
+    <?= view('finance/partials/receipt_link', [
+        'panel' => $receipt_panel,
+        'record' => $finance,
+        'can_edit' => $v4Can('finance', 'edit'),
+        'clinic_today' => $clinic_today ?? null,
+        'liquidity_account_options' => $liquidity_account_options ?? [],
+    ]) ?>
+<?php endif ?>
 <?php if (!empty($settlementNotice)): ?>
     <?php
     $receipt = (int) $settlementNotice['receipt'];
@@ -397,6 +449,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <p class="form-notice"><?= esc(lang('Finance.reconcileInvoice')) ?></p>
             <?php endif ?>
             <?php $renderEntryAction('payment'); ?>
+            <?php if ($canRecordPayment && $balanceDue > 0): ?>
+                <button type="button" class="button secondary" data-finance-close-balance="<?= (int) $finance['id'] ?>"><?= esc(lang('ReceiptLink.waive')) ?></button>
+            <?php endif ?>
         </div>
         <dl class="fr-invoice-totals">
             <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
@@ -851,21 +906,34 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <section id="finance-settlement" class="fr-panel fr-settlement" tabindex="-1">
         <h2><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : $settlementCardTitle) ?></h2>
         <dl class="fr-position">
-            <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div>
-            <?php if ($isExpense): ?>
-                <?php foreach ($expenseRows as $label => $value): ?>
-                    <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd dir="ltr"><?= esc($value) ?></dd></div>
-                <?php endforeach ?>
+            <?php if ($receiptStatus && $receiptStatus['effective']): ?>
+                <div><dt><?= esc(lang('Finance.originalAmount')) ?></dt><dd dir="ltr"><?= number_format((float) $totalAmount, 2) ?> <?= esc($documentUnit) ?></dd></div>
+                <?php if (!$receiptStatus['unknown'] && $receiptStatus['void_base'] !== '0.00'): ?>
+                    <div><dt><?= esc(lang('Finance.linkedVoid')) ?></dt><dd dir="ltr"><?= esc(ProviderCurrencySummary::native($receiptStatus['void_base'], $receiptStatus['currency'])) ?></dd></div>
+                <?php endif ?>
+                <?php if (!$receiptStatus['unknown'] && $receiptStatus['refund_base'] !== '0.00'): ?>
+                    <div><dt><?= esc(lang('Finance.linkedRefund')) ?></dt><dd dir="ltr"><?= esc(ProviderCurrencySummary::native($receiptStatus['refund_base'], $receiptStatus['currency'])) ?></dd></div>
+                <?php endif ?>
+                <div><dt><?= esc(lang('ReceiptLink.netBacked')) ?></dt><dd dir="ltr"><?= esc($receiptStatus['unknown'] ? lang('Finance.historicalBalanceUnavailable') : ProviderCurrencySummary::native($receiptStatus['net_base'], $receiptStatus['currency'])) ?></dd></div>
             <?php else: ?>
-                <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format($paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
-                <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
+                <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></dd></div>
+                <?php if ($isExpense): ?>
+                    <?php foreach ($expenseRows as $label => $value): ?>
+                        <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd dir="ltr"><?= esc($value) ?></dd></div>
+                    <?php endforeach ?>
+                <?php else: ?>
+                    <div><dt><?= esc(lang('Finance.paidToDate')) ?></dt><dd dir="ltr"><?= number_format(!empty($receipt_panel['void']) ? 0 : $paidSoFar,2) ?> <?= esc($documentUnit) ?></dd></div>
+                    <div><dt><?= esc(lang('Finance.balanceDue')) ?></dt><dd dir="ltr"><?= esc($dueText) ?></dd></div>
+                <?php endif ?>
             <?php endif ?>
         </dl>
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
 <?php $renderEntryAction($isInvoice ? 'refund' : 'payment'); ?>
+<?php if ($v4Can('finance','edit') && empty($receipt_panel['history'])): ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($ui['edit']) ?></a>
+<?php endif ?>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
 <a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>

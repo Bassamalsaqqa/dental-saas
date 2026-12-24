@@ -6,6 +6,14 @@ namespace App\Controllers {
         protected function view($path, $data) { return view($path, $data); }
     }
 }
+namespace App\Services {
+    class ParentRemovalReview {
+        public function patientDirectory(array $records): array {
+            if ($records) throw new Error('Unexpected directory records');
+            return [];
+        }
+    }
+}
 namespace App\Models {
     class InventoryModel {
         public function where(...$args) { return $this; }
@@ -27,6 +35,8 @@ namespace {
     ob_start();
     require __DIR__.'/../_support/fixtures/PatientWorkflowPresenter.php';
     ob_end_clean();
+    require_once APPPATH.'Libraries/PatientHistoryReturn.php';
+    require APPPATH.'Services/SettingsService.php';
     require APPPATH.'Controllers/Patient.php';
     function log_message(...$args) {}
     class DirectoryController extends App\Controllers\Patient {
@@ -36,6 +46,8 @@ namespace {
         public function __construct() {
             $this->request = $this->response = $this->patientModel = $this->examinationModel = $this;
         }
+        public function __get($name) { if ($name === 'db') return $this; throw new Error($name); }
+        public function isLoggedIn() { return true; }
         public function isAJAX() { return $this->ajax; }
         public function getMethod() { return $this->method; }
         public function getPost($key=null) { return $this->inputs('POST',$key); }

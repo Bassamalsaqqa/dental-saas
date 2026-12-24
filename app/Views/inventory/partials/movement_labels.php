@@ -15,6 +15,7 @@ $movementReference = static function (array $movement) use ($isStockReceipt): st
     $reference = match ($movement['reference_type'] ?? '') {
         'inventory_item' => lang('Inventory.item'),
         'inventory_adjustment' => lang('Inventory.stockAdjustment'),
+        'stock_correction' => lang('StockCorrection.linked'),
         'inventory_usage' => lang('Inventory.inventoryUsage'),
         default => $movement['reference_type'] ?? '',
     };

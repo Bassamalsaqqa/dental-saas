@@ -11,6 +11,7 @@ import sys
 here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent/'perf-http'))
 import isolate
+import receipt_recovery
 
 
 def workspace_timings(env, render, language):
@@ -117,6 +118,10 @@ def workspace(work, env):
         def render(page, exercise=False):
             titles = pages[page]
             stats, html = client.request('/' + page)
+            if page == 'inventory/usage' and env.get('WORKSPACE_EDITOR') != '1':
+                # A viewer can review existing use but may not record a movement.
+                assert stats['status'] == 302 and stats['errors'] == 0, (page, language, stats)
+                return
             assert stats['status'] == 200 and stats['errors'] == 0, (page, language, stats)
             assert f'<html lang="{language}" dir="{direction}">' in html and '<main' in html, (page, language)
             heading = re.search(r'<h1\b[^>]*>([^<]*)', html)
@@ -168,14 +173,18 @@ def workspace(work, env):
 
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+recovery_flags = tuple([flag] for flag in receipt_recovery.MODES)
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], *recovery_flags, ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--adjustment'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--receipt-links|--receipt-recovery|--receipt-recovery-clean|--receipt-recovery-upgrade|--receipt-recovery-incompatible|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--adjustment|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
 os.umask(0o077)
 source = Path.home()/'.denta-dec12-perf-profile-cSjbt1dM'
 baseline = json.loads((isolate.here/'mixed-v1-baseline/100-verified.json').read_bytes())
+if len(sys.argv) == 2 and sys.argv[1] in receipt_recovery.MODES:
+    receipt_recovery.run_recovery(sys.argv[1], isolate, source, baseline)
+    raise SystemExit(0)
 isolate.capacity()
 isolate.donor(source)
 assert shutil.disk_usage(source.parent).free > sum(p.stat().st_size for p in source.rglob('*')) + 512*1024**2
@@ -222,6 +231,10 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', here/'InventoryBenchmark.php']
+    elif sys.argv[1:] == ['--receipt-links']:
+        env['DENTA_RECEIPT_TEST'] = '1'
+        command[1] = 'scripts/safe_test_runner.php'
+        command = command[:command.index('--filter')] + ['--fail-on-empty-test-suite', 'tests/unit/ReceiptAllocationTest.php']
     elif sys.argv[1:] == ['--platform']:
         cases = ('testRestoreUtcWindowWithCompetingRows', 'testDirectoryLabelUsesCanonicalPlatformAuthority',
                  'testPlatformProjectionPreservesDurationRules', 'testPlanRenamePreservesLegacyFlagsAndStaleEditorCannotWrite',
@@ -348,7 +361,7 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
         command[1] = 'scripts/safe_test_runner.php'
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/PhaseBConcurrencyTest.php']
-    elif sys.argv[1:] in (['--workflows'], ['--stock']):
+    elif sys.argv[1:] in (['--workflows'], ['--stock'], ['--clinical-money']):
         suites = ('ClinicalHandoffWorkflowHttp', 'PrescriptionWorkflow', 'PrescriptionIsolation', 'ClinicalProcedureLifecycleService',
                   'ClinicalDocumentationQueueService', 'AcceptedTreatmentQueueService',
                   'AppointmentCheckoutService', 'AppointmentReschedulabilityPolicy', 'InventoryMovementLedger', 'ReportPaging',
@@ -356,6 +369,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                   'ClinicalAppointmentContextService', 'DoctorIdentityWorkflow', 'ScheduleImpactWorkflow')
         if sys.argv[1:] == ['--stock']:
             suites = ('InventoryMovementLedger',)
+        elif sys.argv[1:] == ['--clinical-money']:
+            suites = ('ClinicalFinanceBridge', 'AppointmentCheckoutService')
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', *(f'tests/unit/{name}Test.php' for name in suites)]
         command[1] = 'scripts/safe_test_runner.php'
@@ -469,8 +484,9 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
             'testVisitToSignedNoteAndCorrection|testRemovalAliasesProtectRetainedHistory|'
             'testPatientDirectoryRemovalUsesOnlyTheReviewedRowAndDeletePermission|'
             'testPatientRemovalNeedsCurrentDetailsAndPreservesLinkedDenial|'
-            'testExaminationRemovalUsesIndependentCurrentDetailsAcrossAliases')
+            'testExaminationRemovalUsesIndependentCurrentDetailsAcrossAliases|ActivityLogAvailabilitySqlTest::test')
         command[-1] = 'tests/unit/PatientWorkflowRoutingHttpTest.php'
+        command.append('tests/unit/ActivityLogAvailabilitySqlTest.php')
         command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] == ['--registration']:
         # The audit fault case installs a trigger. Select only the DML scenarios.
@@ -490,6 +506,12 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
     elif sys.argv[1:] == ['--api']:
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/AppApiFoundationTest.php', 'tests/unit/AppApiPatientsTest.php']
+    elif sys.argv[1:] == ['--adjustment']:
+        env['ADJUSTMENT_FIXTURE'] = 'migration-47'
+        command[1] = 'scripts/safe_test_runner.php'
+        command[command.index('--filter') + 1] = '/::testAdjustmentSchemaAndPersistence$/'
+        command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
+        command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] in (['--finance-csv'], ['--finance-boundary']):
         # Other methods in this suite include DDL. Keep this selection exact.
         command[1] = 'scripts/safe_test_runner.php'
@@ -508,6 +530,8 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testDiscountedInvoiceMixedMethodPartialReceiptsAndPrint',
                 'testInvoiceEvidenceInBothLanguagesAndPrint',
                 'testLinkedRefundVoidAndClosePreserveBookedReceiptProofAndReplay',
+                'testVoidDuplicateRestoresInvoiceAndBlocksUnsupportedExcess',
+                'testRefundRequiresAnExactReceiptAndCompatibleOutgoingAccountAfterReplay',
                 'testProviderCutsPaymentAndHistoryUseRegisteredWriters',
                 'testWebPrecisionIsCheckedAfterExactPaymentReplay',
                 'testLegacyTreatmentPatientFollowsBilledAndUsageEvidence',
@@ -536,6 +560,14 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
                 'testStatementHeadingAndEligibilityShareAccountSnapshot',
                 'testSalaryStatementSelectionSurvivesModalRefreshButCannotPayRenamedBill',
                 'testTreasuryAndOwnerTotalsAtDatedCutoffs',
+                'testTransferStoreRetryMismatchAndUnchangedExternalCash',
+                'testTransferReversalRestoresBothLegsReplaysAndBlocksSecondActor',
+                'testTransferReversalDeniesStaleUnauthorizedInactiveAndFutureDate',
+                'testTransferTimezoneAndBookedUnitProvenance',
+                'testTransferRollbackAndMigrationConstraints',
+                'testTransferViewerEditorWithoutReportsSeesReversalButNotDrawer',
+                'testTransferReversePreviewSameKeyCannotOverwriteChangedRevision',
+                'testCreateBindsRenderedCurrencyButReplaysOriginalAfterChange',
                 'testFinanceViewOnlyOverviewWithReportsDisabledKeepsOtherAuthoritiesDenied',
                 'testDetailedFinanceReportPermissionDoesNotOverrideDisabledPlan',
                 'testPreferenceChangeDoesNotRelabelRecordedBookingCurrency',

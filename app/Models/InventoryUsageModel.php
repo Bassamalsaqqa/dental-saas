@@ -100,6 +100,40 @@ class InventoryUsageModel extends TenantAwareModel
         return $row ? $this->historyEvidence($clinic, [$row], $finance)[0] : null;
     }
 
+    /**
+     * Single-pass COGS provenance join shared by Finance::show() and MoneyTrailService.
+     * Caller must alias inventory_usage as `iu` and left/inner join treatments as `t`.
+     */
+    public static function attachCostUnit($builder, string $financesTable = 'finances', bool $hasDeletedAt = false)
+    {
+        $deletedGuard = $hasDeletedAt ? 'AND cogs.deleted_at IS NULL ' : '';
+        return $builder
+            ->select("CASE WHEN cogs.expense_category = 'inventory_cogs'
+                {$deletedGuard}AND iu.total_cost > 0
+                AND cogs.amount_original = iu.total_cost AND cogs.amount = iu.total_cost
+                AND cogs.exchange_rate = 1 AND cogs.transaction_date = iu.usage_date
+                AND cogs.discount_amount = 0 AND cogs.tax_amount = 0
+                AND cogs.payment_status = 'paid' AND cogs.amount_paid = iu.total_cost
+                AND cogs.balance_due = 0
+                AND ((iu.treatment_id IS NULL AND cogs.patient_id IS NULL)
+                    OR (iu.treatment_id IS NOT NULL AND t.patient_id IS NOT NULL AND cogs.patient_id = t.patient_id))
+                THEN cogs.currency END AS cost_unit", false)
+            ->join(
+                'finances cogs',
+                "cogs.clinic_id = iu.clinic_id
+                AND cogs.source_entity_type = 'inventory_usage'
+                AND cogs.source_entity_id = iu.id
+                AND cogs.transaction_type = 'expense'
+                AND NOT EXISTS (SELECT 1 FROM {$financesTable} other_cost
+                    WHERE other_cost.clinic_id = iu.clinic_id
+                    AND other_cost.source_entity_type = 'inventory_usage'
+                    AND other_cost.source_entity_id = iu.id
+                    AND other_cost.transaction_type = 'expense' AND other_cost.id <> cogs.id)",
+                'left',
+                false
+            );
+    }
+
     /** One bounded page. Only the COGS writer's matching 1:1 booking identifies source units. */
     public function historyEvidence(int $clinic, array $rows, bool $finance): array
     {

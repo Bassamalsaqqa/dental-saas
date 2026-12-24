@@ -3,9 +3,11 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
-foreach (['NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
-    'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary'] as $class) {
+foreach (['ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
+    'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary',
+    'InvoiceCorrectionMoney', 'FinanceTransferService'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 set_error_handler(static fn($level, $message) => throw new ErrorException($message));
@@ -38,6 +40,7 @@ function has_permission($module, $action) { return in_array("$module:$action", $
 function old($key, $default = '') { return $GLOBALS['post'][$key] ?? $default; }
 function session($key = null) {
     if ($key === '_ci_old_input') return ['post' => $GLOBALS['post']];
+    if ($key !== null && isset($GLOBALS['flash']) && array_key_exists($key, $GLOBALS['flash'])) return $GLOBALS['flash'][$key];
     if ($key !== null) return null;
     return new class {
         function get() { return null; }
@@ -92,15 +95,18 @@ foreach (['en', 'ar'] as $locale) {
         foreach ([$dialog, $page] as $html) {
             check(str_contains($html, 'data-payment-only') && !str_contains($html, 'data-payment-only hidden')
                 && str_contains($html, esc(lang('Finance.otherMoneyReceivedHelp'))), 'standalone receipt explanation');
+            check(!str_contains($html, '<option value="refund"'), 'fresh receipts cannot create standalone refunds');
+            check(str_contains($html, 'data-show-patient-code'), 'duplicate patient identifier');
+            check(str_contains($html, esc(lang('ReceiptHandoff.denied'))) === (count($permissions) < 2), 'permission handoff');
             check(substr_count($html, 'data-patient-statement') === (int) (count($permissions) === 2), 'settlement grants');
         }
     }
     check(str_contains($dialog, 'data-open-on-load="true"') && str_contains($dialog, 'value="payment" selected')
-        && str_contains($dialog, 'data-patient-statement href="/finance/statements?kind=patient&amp;account=73"'),
+        && str_contains($dialog, 'data-patient-statement href="/finance/statements?kind=patient&amp;task=receive&amp;account=73"'),
         'retry returns to the selected patient');
     $post['patient_id'] = '';
     check(str_contains(view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$post]]),
-        'data-patient-statement href="/finance/statements?kind=patient"'), 'cleared patient');
+        'data-patient-statement href="/finance/statements?kind=patient&amp;task=receive"'), 'cleared patient');
 
     $post = [];
     $ledger = view('finance/index', $data);
@@ -179,16 +185,48 @@ foreach (['en', 'ar'] as $locale) {
     $print = view('finance/invoice', $copy + ['finance'=>['exchange_rate'=>0] + $converted, 'booked_unit'=>'ILS']);
     check(str_contains($print, $field('exchangeRate', lang('Finance.unknown'))), 'unusable historical rate');
 
-    $transfers = view('finance/transfers', $data);
-    $transferRetry = view('finance/transfers', $data + ['financeRetry'=>[
-        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.456'], 'errors'=>['amount'=>'Finance.creationFields.amount'],
+    $transferData = $data + ['reporting_currency' => 'ILS'];
+    $transfers = view('finance/transfers', $transferData);
+    $transferRetry = view('finance/transfers', $transferData + ['financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.456', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'Finance.creationFields.amount'],
     ]]);
     check(str_contains($transferRetry, 'Bank &amp; desk') && str_contains($transferRetry, 'value="13.456"')
+        && str_contains($transferRetry, 'name="expected_currency" value="ILS"')
+        && str_contains($transferRetry, '<bdi dir="ltr">ILS</bdi>')
         && str_contains($transferRetry, 'href="#transfer-amount"') && !str_contains($transferRetry, 'Finance.creationFields.')
         && str_contains($transferRetry, esc(lang('Finance.creationFields.amount'))), 'localized transfer recovery');
+    $mismatchRetry = view('finance/transfers', $data + ['reporting_currency' => 'USD', 'financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.45', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'FinanceTransfer.currencyChanged'],
+    ]]);
+    check(str_contains($mismatchRetry, 'Bank &amp; desk') && !str_contains($mismatchRetry, 'value="13.45"')
+        && str_contains($mismatchRetry, 'name="expected_currency" value="USD"')
+        && str_contains($mismatchRetry, '<bdi dir="ltr">USD</bdi>')
+        && str_contains($mismatchRetry, esc(lang('FinanceTransfer.currencyChanged')))
+        && !str_contains($mismatchRetry, 'FinanceTransfer.'), 'transfer currency mismatch recovery');
+    $missingCurrency = view('finance/transfers', $data);
+    check(str_contains($missingCurrency, esc(lang('FinanceTransfer.createCurrencyUnavailable')))
+        && str_contains($missingCurrency, 'class="button primary" disabled>')
+        && !str_contains($missingCurrency, '<bdi dir="ltr"></bdi>'), 'missing transfer currency fails closed');
+    $unavailableRetry = view('finance/transfers', $data + ['reporting_currency' => 'ZZZ', 'financeRetry'=>[
+        'draft'=>['notes'=>'Bank & desk', 'amount'=>'13.45', 'expected_currency'=>'ILS'],
+        'errors'=>['amount'=>'FinanceTransfer.createCurrencyUnavailable'],
+    ]]);
+    check(str_contains($unavailableRetry, 'Bank &amp; desk') && !str_contains($unavailableRetry, 'value="13.45"')
+        && str_contains($unavailableRetry, esc(lang('FinanceTransfer.createCurrencyUnavailable')))
+        && !str_contains($unavailableRetry, esc(lang('FinanceTransfer.currencyChanged')))
+        && str_contains($unavailableRetry, 'class="button primary" disabled>')
+        && !str_contains($unavailableRetry, 'FinanceTransfer.'), 'unavailable transfer currency recovery');
+    $flash = ['success' => 'Employee saved <ok>', 'error' => 'Employee error <bad>'];
     $employees = view('finance/employees', ['title'=>'Staff', 'employees'=>[
         ['employee_id'=>5, 'display_name'=>'Demo', 'reference_code'=>'S5', 'is_active'=>true],
     ]]);
+    $flash = [];
+    // layouts/studio.php owns session('success'); employees.php must not duplicate it while keeping session('error').
+    check(!str_contains($employees, 'Employee saved &lt;ok&gt;')
+        && str_contains($employees, 'class="money-warning" role="alert">Employee error &lt;bad&gt;</p>'),
+        'employees view avoids duplicate success banner and keeps error alert');
     check(substr_count($transfers, $context) === 1 && substr_count($employees, $context) === 1,
         'transfer and new employee carry context once');
     $grants = ['inventory:view', 'inventory:edit'];

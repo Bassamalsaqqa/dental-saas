@@ -5,4 +5,9 @@ class FinanceCheckout extends BaseConfig
 {
     // Additive schema and separate release/activation authorization are required.
     public bool $enabled = false;
+    // Enables new receipt link, move, release, refund and void writes
+    // (env: financecheckout.receiptLinksEnabled — CI4 BaseConfig lowercases the short prefix;
+    // camelCase financeCheckout.receiptLinksEnabled is silently ignored).
+    // Readers always honor posted history regardless of this switch.
+    public bool $receiptLinksEnabled = false;
 }

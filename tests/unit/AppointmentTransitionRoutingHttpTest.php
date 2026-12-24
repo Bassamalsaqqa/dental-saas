@@ -1006,7 +1006,7 @@ PHP;
         return array_column(json_decode($slots->getJSON(), true, 512, JSON_THROW_ON_ERROR), 'value');
     }
 
-    private function bookFromPatientLink(string $href, string $returnTo, int $room, string $time): void
+    private function bookFromPatientLink(string $href, string $returnTo, int $room, string $time, ?int $sourceId = null): void
     {
         self::assertStringStartsWith(base_url('appointment/create') . '?', $href);
         $dom = $this->receptionPage('appointment/create?' . parse_url($href, PHP_URL_QUERY));
@@ -1020,6 +1020,17 @@ PHP;
             };
         }
         self::assertNotEmpty($fields[csrf_token()]);
+        if ($sourceId !== null) {
+            foreach (['patient_id', 'rebook_from', 'rebook_revision'] as $key) {
+                self::assertCount(1, $dom->query("$form//input[@type='hidden' and @name='$key' and not(@disabled)]"));
+            }
+            self::assertSame((string) $sourceId, $fields['rebook_from']);
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $fields['rebook_revision']);
+            self::assertCount(0, $dom->query("$form//select[@name='patient_id']"));
+        } else {
+            self::assertArrayNotHasKey('rebook_from', $fields);
+            self::assertArrayNotHasKey('rebook_revision', $fields);
+        }
         self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', (string) $room],
             [$fields['patient_id'], $fields['return_to'], $fields['appointment_date'], $fields['duration'], $fields['room_id']]);
         foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation'] as $key => $choice) {
@@ -1029,6 +1040,7 @@ PHP;
         self::assertArrayHasKey('appointment_time', $fields);
         $config = json_decode($dom->evaluate("string($form//script[@id='booking-config'])"), true, 512, JSON_THROW_ON_ERROR);
         self::assertSame(base_url('appointment/available-time-slots'), $config['url']);
+        self::assertSame($sourceId !== null, $config['requiresUpcoming']);
         self::assertContains($time, $this->availableTimes($room));
         $fields['appointment_time'] = $time;
 
@@ -1039,8 +1051,16 @@ PHP;
         };
         $submit([])->assertRedirectTo(base_url($returnTo));
         $duplicate = $submit(['X-Requested-With' => 'XMLHttpRequest']);
-        $duplicate->assertStatus(422);
-        $duplicate->assertJSONFragment(['success' => false, 'code' => 'SLOT_UNAVAILABLE']);
+        if ($sourceId !== null) {
+            $duplicate->assertStatus(409);
+            $duplicate->assertJSONFragment([
+                'success' => false, 'code' => 'REBOOK_ALREADY_BOOKED',
+                'replacement_id' => (int) $this->receptionVisits()[1]['id'],
+            ]);
+        } else {
+            $duplicate->assertStatus(422);
+            $duplicate->assertJSONFragment(['success' => false, 'code' => 'SLOT_UNAVAILABLE']);
+        }
         self::assertNotContains($time, $this->availableTimes($room));
     }
 
@@ -1099,10 +1119,15 @@ PHP;
         self::assertCount(0, $list->query("$row//*[@id='visit-next-$id']"));
         $link = "$row//a[contains(@class,'visit-rebook')]";
         self::assertCount(1, $list->query($link));
-        self::assertStringContainsString(lang('Studio.rebook', [], $locale), $list->evaluate("string($link)"));
-        $this->bookFromPatientLink($list->evaluate("string($link/@href)"), $path, $room, '11:30');
+        self::assertStringContainsString(lang('AppointmentRebooking.title', [], $locale), $list->evaluate("string($link)"));
+        $href = $list->evaluate("string($link/@href)");
+        parse_str(parse_url($href, PHP_URL_QUERY), $query);
+        self::assertSame(['rebook_from' => (string) $id, 'return_to' => $path], $query);
+        $this->bookFromPatientLink($href, $path, $room, '11:30', $id);
         $returned = $this->receptionPage($path);
         self::assertStringContainsString(lang('Studio.bookAnother', [], $locale), $returned->evaluate("string($link)"));
+        parse_str(parse_url($returned->evaluate("string($link/@href)"), PHP_URL_QUERY), $another);
+        self::assertSame(['patient_id' => (string) $this->patient, 'return_to' => $path], $another);
         self::assertSame(formatDate(self::VISIT_DAY) . ' · ' . formatTime('11:30:00'),
             $returned->evaluate("string($row//*[@id='visit-next-$id']/bdi)"));
 
@@ -1110,6 +1135,15 @@ PHP;
         self::assertCount(2, $visits);
         self::assertSame(array_replace($original, ['status' => $stage, 'updated_at' => $visits[0]['updated_at']]), $visits[0]);
         self::assertNotSame($original['appointment_id'], $visits[1]['appointment_id']);
+        $replacement = 'appointment/' . $visits[1]['id'];
+        $this->withSession()->withHeaders([])->get('appointment/create?' . parse_url($href, PHP_URL_QUERY))
+            ->assertRedirectTo(base_url($replacement . '?' . http_build_query(['return_to' => $path])));
+        $detail = $this->receptionPage("appointment/$id");
+        $review = "//a[@aria-describedby='replacement-visit']";
+        self::assertCount(0, $detail->query("//a[contains(@href,'rebook_from=')]"));
+        self::assertSame(lang('AppointmentRebooking.review', [], $locale), $detail->evaluate("normalize-space($review)"));
+        self::assertSame(base_url($replacement . '?' . http_build_query(['return_to' => "appointment/$id"])),
+            $detail->evaluate("string($review/@href)"));
         $audit = $this->statusAudits($id);
         self::assertSame(["Appointment visit stage changed from scheduled to $stage"], array_column($audit, 'description'));
         self::assertSame($this->actor, (int) $audit[0]['user_id']);
@@ -1187,6 +1221,12 @@ PHP;
         $now = date('Y-m-d H:i:s');
         $today = substr($now, 0, 10);
         $amount = '85.25';
+        // Provide authoritative booked-currency provenance dated prior to the inserted invoice/receipt rows.
+        $this->db->table('settings')->where(['clinic_id' => $this->clinic, 'setting_key' => 'currency'])->delete();
+        self::assertTrue($this->db->table('settings')->insert([
+            'clinic_id' => $this->clinic, 'setting_key' => 'currency', 'setting_value' => 'ILS',
+            'setting_type' => 'string', 'created_at' => '2020-01-01 00:00:00', 'updated_at' => '2020-01-01 00:00:00',
+        ]));
         // Invoice and receipt posting have their own route tests. Completing a visit must preserve both.
         $money = ['clinic_id' => $this->clinic, 'currency' => 'ILS', 'exchange_rate' => 1, 'amount' => $amount,
             'amount_original' => $amount, 'payment_method' => 'cash', 'created_by' => $this->actor,

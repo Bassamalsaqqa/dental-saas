@@ -8,6 +8,7 @@ use App\Libraries\ApiRuntimeContext;
 use App\Libraries\AppointmentEditReview;
 use App\Libraries\RecordRevision;
 use App\Libraries\IonAuth;
+use App\Models\ActivityLogModel;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 use DateTimeImmutable;
@@ -158,7 +159,7 @@ class AppointmentSchedulingService
                 throw new \RuntimeException('Contact identity unavailable.');
             }
             // Never copy factual text into notification-readable activity data.
-            $this->writeActivityLog($clinicId, $actorId, 'contact_note', $appointmentId, 'Manual contact record #'.$id.' appended.', $now);
+            $this->writeActivityLog($clinicId, $actorId, 'contact_note', $appointmentId, 'appointment.contact_note', date('Y-m-d H:i:s'), ['contact_id' => $id]);
             if ((int)$this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException('Contact commit failed.');
             }
@@ -210,6 +211,16 @@ class AppointmentSchedulingService
     private function localizeResult(array $result, bool $webEdit = false): array
     {
         $code=$result['code']??'';
+        $rebookingMessages = [
+            'REBOOK_CHANGED' => 'Studio.recordNeedsReview',
+            'REBOOK_PAST' => 'AppointmentRebooking.upcoming',
+            'REBOOK_ALREADY_BOOKED' => 'AppointmentRebooking.alreadyBooked',
+        ];
+        if (isset($rebookingMessages[$code])) {
+            $result['message_key'] = $rebookingMessages[$code];
+            $result['message'] = lang($result['message_key']);
+            return $result;
+        }
         if ($result['success']??false) $key=$code==='CREATED'?'created':'updated';
         elseif (in_array($code,['FORBIDDEN','SUBSCRIPTION_INACTIVE','CLINIC_INACTIVE'],true)) $key='forbidden';
         elseif ($code==='SCHEMA_NOT_READY') $key='schema';
@@ -255,6 +266,11 @@ class AppointmentSchedulingService
 
         // 4. Initial permission check (before lock)
         $action = ($id !== null) ? 'edit' : 'create';
+        $rebooking = array_key_exists('rebook_from', $input) || array_key_exists('rebook_revision', $input);
+        if ($rebooking && ($id !== null || $context !== 'session'
+            || !$this->permissionService->hasPermission($validActorId, 'appointments', 'view'))) {
+            return ['success' => false, 'code' => 'FORBIDDEN'];
+        }
         if (!$this->permissionService->hasPermission($validActorId, 'appointments', $action)) {
             return ['success' => false, 'code' => 'FORBIDDEN', 'message' => "Actor does not have permission to {$action} appointments."];
         }
@@ -335,6 +351,24 @@ class AppointmentSchedulingService
             if ($actorError !== null) {
                 $this->db->transRollback();
                 return $actorError;
+            }
+
+            // The original stays terminal. Recheck its effective schedule and patient
+            // under the same clinic lock used by every new reservation.
+            $source = null;
+            if ($rebooking) {
+                $viewError = $this->revalidateActorUnderLock($validClinicId, $validActorId, 'view');
+                if ($viewError !== null) {
+                    $this->db->transRollback();
+                    return $viewError;
+                }
+                $sourceId = ClinicSchedulingSettings::positiveInt($input['rebook_from'] ?? null);
+                $source = $sourceId ? (new \App\Models\AppointmentModel($this->db))
+                    ->findForUpdateByClinic($validClinicId, $sourceId) : null;
+                if (!AppointmentRebooking::matches($source, $validClinicId, $input)) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'REBOOK_CHANGED'];
+                }
             }
 
             // 12. If updating, retrieve and lock existing appointment
@@ -429,13 +463,23 @@ class AppointmentSchedulingService
             }
 
             $patient = $this->db->query(
-                'SELECT id, first_name, last_name, status FROM patients WHERE id = ? AND clinic_id = ? FOR UPDATE',
+                'SELECT id, status FROM patients WHERE id = ? AND clinic_id = ? AND deleted_at IS NULL FOR UPDATE',
                 [$patientId, $validClinicId]
             )->getRowArray();
 
             if (!$patient || ($patient['status'] ?? '') !== 'active') {
                 $this->db->transRollback();
                 return ['success' => false, 'code' => 'PATIENT_NOT_FOUND', 'message' => 'Active patient not found in this clinic.'];
+            }
+
+            if ($source !== null) {
+                // The clinic lock precedes the first snapshot. A competing booking must
+                // commit its create audit before this transaction can read the source.
+                $replacement = AppointmentRebooking::replacement($this->db, $validClinicId, $source);
+                if ($replacement !== null) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'REBOOK_ALREADY_BOOKED', 'replacement_id' => (int) $replacement['id']];
+                }
             }
 
             // 14. Reschedulability and locked-visit assessment
@@ -496,10 +540,8 @@ class AppointmentSchedulingService
                         return ['success' => false, 'code' => 'PERSISTENCE_FAILED', 'message' => 'Failed to update appointment.'];
                     }
 
-                    // Mandatory activity audit in transaction
-                    $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Patient';
-                    $logMsg = "Appointment notes updated for {$patientName} on {$existing['appointment_date']}";
-                    $this->writeActivityLog($validClinicId, $validActorId, 'update', $id, $logMsg, $now);
+                    $this->writeActivityLog($validClinicId, $validActorId, 'update', $id, 'appointment.update', $now,
+                        ['notes_changed' => $reqNotes !== (string) ($existing['notes'] ?? '')]);
 
                     $verifiedAppointment = $this->readTenantAppointment($validClinicId, $id);
                     if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
@@ -555,6 +597,10 @@ class AppointmentSchedulingService
                     'code'    => 'INVALID_DATE',
                     'message' => 'Valid appointment date and time required.',
                 ];
+            }
+            if ($rebooking && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING) {
+                $this->db->transRollback();
+                return ['success' => false, 'code' => 'REBOOK_PAST'];
             }
             if ($reservesSlot && $targetState !== ClinicTemporalPolicyService::STATE_UPCOMING
                 && ($id === null
@@ -777,29 +823,14 @@ class AppointmentSchedulingService
 
             // 20. Mandatory activity audit injected DB in transaction
             $actionLog = $amending ? 'schedule_amendment' : (($id === null) ? 'create' : 'update');
-            $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Patient';
-            $logMsg = ($id === null)
-                ? "New {$appointmentType} appointment scheduled for {$patientName} on {$date} at {$time}"
-                : "Appointment updated for {$patientName} - {$appointmentType} on {$date} at {$time}";
-
             $verifiedAppointment = $this->readTenantAppointment($validClinicId, $appointmentId);
             if ($verifiedAppointment === null || $this->db->transStatus() === false || $this->db->transDepth !== 1) {
                 $this->db->transRollback();
                 return ['success' => false, 'code' => 'COMMIT_FAILED', 'message' => 'Transaction commit failed.'];
             }
 
-            $metadata = null;
-            if ($existing !== null) {
-                $scheduleFields = array_flip([
-                    'appointment_date', 'appointment_time', 'duration', 'appointment_type',
-                    'provider_user_id', 'chair_name', 'room_id', 'room_name_snapshot',
-                ]);
-                $metadata = [
-                    'before' => array_intersect_key($existing, $scheduleFields),
-                    'after' => array_intersect_key($verifiedAppointment, $scheduleFields),
-                ];
-            }
-            $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, $logMsg, $now, $metadata);
+            $metadata = self::scheduleAuditMetadata($verifiedAppointment, $existing, $source, $amending ? $record : null);
+            $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, 'appointment.' . $actionLog, $now, $metadata);
 
             if ($this->db->transStatus() === false || !$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
             $committed = true;
@@ -1208,6 +1239,26 @@ class AppointmentSchedulingService
         return null;
     }
 
+    /** Keep staff labels, patient identity, free-text notes and replay keys out of activity history. */
+    protected static function scheduleAuditMetadata(array $saved, ?array $before, ?array $source, ?array $amendment): array
+    {
+        $fields = array_flip(['appointment_date', 'appointment_time', 'duration', 'provider_user_id', 'room_id']);
+        $metadata = ['after' => array_intersect_key($saved, $fields)];
+        if ($source !== null) {
+            $metadata['rebooked_from'] = (int) $source['id'];
+            $metadata['original_status'] = $source['status'];
+            $metadata['original_schedule_revision'] = (int) ($source['schedule_revision'] ?? 0);
+        }
+        if ($before !== null) {
+            $metadata['before'] = array_intersect_key($before, $fields);
+        }
+        if ($amendment !== null) {
+            $metadata['reason'] = $amendment['reason'];
+            $metadata['schedule_revision'] = $amendment['revision'];
+        }
+        return $metadata;
+    }
+
     /**
      * Mandatory audit activity log written directly in transaction with explicit clinic and actor.
      */
@@ -1220,7 +1271,7 @@ class AppointmentSchedulingService
         string $now,
         ?array $metadata = null
     ): void {
-        $saved = $this->db->table('activity_logs')->insert([
+        $saved = (new ActivityLogModel($this->db))->insert([
             'clinic_id'   => $clinicId,
             'user_id'     => $actorId,
             'action'      => $action,

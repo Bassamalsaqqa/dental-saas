@@ -1,0 +1,1894 @@
+<?php
+namespace App\Services;
+
+use CodeIgniter\Database\BaseConnection;
+use App\Services\InvoiceCorrectionMoney as Money;
+
+/** Standalone patient receipts across days. Links never post cash; only void/refund write finance_payments. */
+final class ReceiptAllocation
+{
+    public const TABLE = 'finance_receipt_links';
+    public const OPERATIONS = ['apply', 'move', 'release', 'refund', 'void'];
+    public const REFUND_METHODS = ['cash', 'card', 'bank_transfer', 'check', 'other'];
+    public const MAX_LEG_COUNT = 254;
+
+    public function __construct(private BaseConnection $db) {}
+
+    /** Separate write activation from table presence. Readers always honor posted history. */
+    public static function writesEnabled(): bool
+    {
+        $config = function_exists('config') ? config('FinanceCheckout') : null;
+        return is_object($config) && property_exists($config, 'receiptLinksEnabled')
+            && $config->receiptLinksEnabled === true;
+    }
+
+    /** Reject early draft tables. Never change an existing ledger in a request. */
+    private function requireWriteSchema(): void
+    {
+        if (!$this->db->tableExists(self::TABLE)
+            || array_diff(['currency','amount_original','exchange_rate'], $this->db->getFieldNames('finance_payments'))) {
+            throw new FinanceSettlementConflict('RECEIPT_LINKS_SCHEMA_REQUIRED', 503);
+        }
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable(self::TABLE));
+        $ddl = $this->db->query("SHOW CREATE TABLE {$table}")->getRowArray()['Create Table'] ?? '';
+        if (!self::compatibleDefinition($ddl)) {
+            throw new FinanceSettlementConflict('RECEIPT_LINKS_SCHEMA_REQUIRED', 503);
+        }
+    }
+
+    /** Shared ReceiptLink language key for conflict reasons across web and API. */
+    public static function conflictMessageKey(string $reason): string
+    {
+        return match ($reason) {
+            'RECEIPT_LINKS_DISABLED' => 'writesDisabled',
+            'RECEIPT_LINKS_SCHEMA_REQUIRED' => 'schemaRequired',
+            'RECEIPT_ALREADY_VOIDED' => 'alreadyVoided',
+            'RECEIPT_UNAUTHORIZED' => 'unauthorized',
+            'RECEIPT_DATE_BACKDATE_FORBIDDEN' => 'date',
+            'REFUND_PROOF_INCOMPLETE' => 'refundPatientRequired',
+            'RECEIPT_EVIDENCE_MISMATCH' => 'evidenceMismatch',
+            'SETTLEMENT_NOT_FOUND' => 'receiptNotFound',
+            'RECEIPT_CLASSIFICATION_REQUIRED' => 'classifyNeeded',
+            'RECEIPT_CLASSIFICATION_LOCKED' => 'classificationLocked',
+            'RECEIPT_CLASSIFICATION_EDIT_LOCKED' => 'classificationEditLocked',
+            'RECEIPT_CLASSIFIED_SEPARATE_INCOME' => 'class_classified_income',
+            'RECEIPT_AMBIGUOUS_REFUND' => 'evidence_review_patient_refunds',
+            'RECEIPT_RESTRICTED' => 'restricted',
+            'RECEIPT_PARTIALLY_REFUNDED' => 'restrictedNoRefund',
+            'RECEIPT_FUNDS_INSUFFICIENT' => 'amountExceedsFree',
+            'RECEIPT_LINKED_INSUFFICIENT' => 'amountExceedsLinked',
+            'RECEIPT_DUE_EXCEEDED' => 'amountExceedsDue',
+            'RECEIPT_REFUND_EXCEEDED' => 'amountExceedsRefundable',
+            'RECEIPT_REASON_REQUIRED' => 'reasonRequired',
+            'RECEIPT_INVALID_AMOUNT' => 'invalidAmount',
+            'RECEIPT_SAME_INVOICE' => 'sameInvoiceError',
+            'RECEIPT_UNSUPPORTED_OPERATION' => 'unsupportedAction',
+            'RECEIPT_INVALID_METHOD_ACCOUNT' => 'selectAccount',
+            'SETTLEMENT_STALE' => 'staleReview',
+            'SETTLEMENT_IDENTITY_CONFLICT' => 'identityConflict',
+            'SETTLEMENT_CONTEXT_REQUIRED' => 'contextRequired',
+            default => 'locked',
+        };
+    }
+
+    /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
+    public static function compatibleDefinition(string $ddl): bool
+    {
+        $compact = static fn(string $s): string => (string) preg_replace(
+            '/_(?:utf8mb4|utf8mb3|utf8|ascii|latin1)(?=\')/',
+            '',
+            strtolower((string) preg_replace('/[\s`]+/', '', $s))
+        );
+        $table = $compact($ddl);
+        foreach ([
+            "operationenum('apply','move','release','refund','void')",
+            'engine=innodb',
+            'uniquekeyuq_receipt_leg(clinic_id,request_key,leg)',
+            'uniquekeyreceipt_void(clinic_id,void_payment_id)',
+        ] as $required) {
+            if (!str_contains($table, $required)) {
+                return false;
+            }
+        }
+        $checks = self::extractChecks($ddl);
+        if ($checks === null || count($checks) < 4) {
+            return false;
+        }
+        $z = '0(?:\.0+)?';
+        $pos = "(?:amount_base>{$z}|{$z}<amount_base)";
+        $neg = "(?:amount_base<{$z}|{$z}>amount_base)";
+        $neq = '(?:<>|!=)';
+        $vr = "operationin\\('(?:void','refund|refund','void)'\\)";
+        $leg1 = "(?:(?:leg=1|1=leg)and{$neg}|{$neg}and(?:leg=1|1=leg))";
+        $leg2 = "(?:(?:leg=2|2=leg)and{$pos}|{$pos}and(?:leg=2|2=leg))";
+        $movePair = "(?:(?:\\({$leg1}\\)|{$leg1})or(?:\\({$leg2}\\)|{$leg2})|(?:\\({$leg2}\\)|{$leg2})or(?:\\({$leg1}\\)|{$leg1}))";
+        $moveSigns = "\\({$movePair}\\)";
+        $canon = static fn(string $e): string => self::stripOuterParens($compact($e));
+        $patterns = [
+            'void_payment' => "/^(?:(?:\\({$vr}\\)|{$vr})=(?:\\(void_payment_idisnotnull\\)|void_payment_idisnotnull)|(?:\\(void_payment_idisnotnull\\)|void_payment_idisnotnull)=(?:\\({$vr}\\)|{$vr}))$/D",
+            'self_ref' => "/^(?:invoice_idisnullor(?:invoice_id{$neq}receipt_id|receipt_id{$neq}invoice_id)|(?:invoice_id{$neq}receipt_id|receipt_id{$neq}invoice_id)orinvoice_idisnull)$/D",
+            'leg_nonzero' => "/^(?:(?:leg>=1|1<=leg)and(?:amount_base{$neq}{$z}|{$z}{$neq}amount_base)|(?:amount_base{$neq}{$z}|{$z}{$neq}amount_base)and(?:leg>=1|1<=leg))$/D",
+        ];
+        $matrix = [
+            'vr' => "/^(?:{$vr}andinvoice_idisnulland{$pos}|invoice_idisnulland{$vr}and{$pos}|{$pos}andinvoice_idisnulland{$vr})$/D",
+            'apply' => "/^(?:(?:operation='apply'|'apply'=operation)andinvoice_idisnotnulland{$pos})$/D",
+            'release' => "/^(?:(?:operation='release'|'release'=operation)andinvoice_idisnotnulland{$neg})$/D",
+            'move' => "/^(?:(?:operation='move'|'move'=operation)andinvoice_idisnotnullandlegin\\((?:1,2|2,1)\\)and{$moveSigns})$/D",
+        ];
+        $found = ['void_payment' => false, 'self_ref' => false, 'leg_nonzero' => false, 'matrix' => false];
+        foreach ($checks as $raw) {
+            $expr = $canon($raw);
+            $matched = false;
+            foreach ($patterns as $name => $regex) {
+                if (preg_match($regex, $expr)) {
+                    $found[$name] = true;
+                    $matched = true;
+                    break;
+                }
+            }
+            if (!$matched) {
+                $branches = self::splitTopLevelOr($raw);
+                if (count($branches) === 4) {
+                    $seen = ['vr' => false, 'apply' => false, 'release' => false, 'move' => false];
+                    $ok = true;
+                    foreach ($branches as $branch) {
+                        $b = $canon($branch);
+                        $hit = false;
+                        foreach ($matrix as $key => $regex) {
+                            if (preg_match($regex, $b)) {
+                                $seen[$key] = true;
+                                $hit = true;
+                                break;
+                            }
+                        }
+                        if (!$hit) {
+                            $ok = false;
+                            break;
+                        }
+                    }
+                    if ($ok && !in_array(false, $seen, true)) {
+                        $found['matrix'] = true;
+                        $matched = true;
+                    }
+                }
+            }
+            if (!$matched && preg_match('/\b(operation|void_payment_id|invoice_id|receipt_id|leg|amount_base)\b/i', $raw)) {
+                return false;
+            }
+        }
+        return !in_array(false, $found, true);
+    }
+
+    /** Single-pass quote/backtick-aware scanner for DDL CHECK extraction and top-level OR splitting. */
+    private static function extractChecks(string $ddl): ?array
+    {
+        $checks = [];
+        $len = strlen($ddl);
+        $inSingle = $inBacktick = false;
+        $depth = 0;
+        $checkStart = $checkDepth = -1;
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $ddl[$i];
+            if ($inSingle) {
+                if ($ch === '\\' && $i + 1 < $len) $i++;
+                elseif ($ch === "'") { if ($i + 1 < $len && $ddl[$i + 1] === "'") $i++; else $inSingle = false; }
+                continue;
+            }
+            if ($inBacktick) { if ($ch === '`') $inBacktick = false; continue; }
+            if ($ch === "'") { $inSingle = true; continue; }
+            if ($ch === '`') { $inBacktick = true; continue; }
+            if ($ch === '(') { $depth++; continue; }
+            if ($ch === ')') {
+                $depth--;
+                if ($depth < 0) return null;
+                if ($checkStart !== -1 && $depth === $checkDepth - 1) {
+                    $checks[] = substr($ddl, $checkStart, $i - $checkStart);
+                    $checkStart = $checkDepth = -1;
+                }
+                continue;
+            }
+            if ($checkStart === -1 && $i + 5 <= $len && strncasecmp(substr($ddl, $i, 5), 'check', 5) === 0
+                && ($i === 0 || (!ctype_alnum($ddl[$i - 1]) && $ddl[$i - 1] !== '_'))
+                && ($i + 5 === $len || (!ctype_alnum($ddl[$i + 5]) && $ddl[$i + 5] !== '_'))) {
+                $open = $i + 5;
+                while ($open < $len && ctype_space($ddl[$open])) $open++;
+                if ($open < $len && $ddl[$open] === '(') {
+                    $depth++;
+                    $checkStart = $open + 1;
+                    $checkDepth = $depth;
+                    $i = $open;
+                }
+            }
+        }
+        return ($inSingle || $inBacktick || $depth !== 0 || $checkStart !== -1) ? null : $checks;
+    }
+
+    private static function stripOuterParens(string $expr): string
+    {
+        $expr = trim($expr);
+        while ($expr !== '' && $expr[0] === '(' && str_ends_with($expr, ')')) {
+            $depth = 0;
+            $len = strlen($expr);
+            $inSingle = $inBacktick = false;
+            for ($i = 0; $i < $len; $i++) {
+                $ch = $expr[$i];
+                if ($inSingle) {
+                    if ($ch === '\\' && $i + 1 < $len) $i++;
+                    elseif ($ch === "'") { if ($i + 1 < $len && $expr[$i + 1] === "'") $i++; else $inSingle = false; }
+                    continue;
+                }
+                if ($inBacktick) { if ($ch === '`') $inBacktick = false; continue; }
+                if ($ch === "'") $inSingle = true;
+                elseif ($ch === '`') $inBacktick = true;
+                elseif ($ch === '(') $depth++;
+                elseif ($ch === ')' && --$depth === 0 && $i < $len - 1) return $expr;
+            }
+            if ($depth !== 0) return $expr;
+            $expr = trim(substr($expr, 1, -1));
+        }
+        return $expr;
+    }
+
+    /** @return list<string> */
+    private static function splitTopLevelOr(string $expr): array
+    {
+        $expr = self::stripOuterParens($expr);
+        $parts = [];
+        $start = $depth = 0;
+        $len = strlen($expr);
+        $inSingle = $inBacktick = false;
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $expr[$i];
+            if ($inSingle) {
+                if ($ch === '\\' && $i + 1 < $len) $i++;
+                elseif ($ch === "'") { if ($i + 1 < $len && $expr[$i + 1] === "'") $i++; else $inSingle = false; }
+                continue;
+            }
+            if ($inBacktick) { if ($ch === '`') $inBacktick = false; continue; }
+            if ($ch === "'") $inSingle = true;
+            elseif ($ch === '`') $inBacktick = true;
+            elseif ($ch === '(') $depth++;
+            elseif ($ch === ')') $depth--;
+            elseif ($depth === 0 && $i + 2 <= $len && strncasecmp(substr($expr, $i, 2), 'or', 2) === 0
+                && ($i === 0 || (!ctype_alnum($expr[$i - 1]) && $expr[$i - 1] !== '_'))
+                && ($i + 2 === $len || (!ctype_alnum($expr[$i + 2]) && $expr[$i + 2] !== '_'))) {
+                $parts[] = trim(substr($expr, $start, $i - $start));
+                $i += 1;
+                $start = $i + 1;
+            }
+        }
+        $parts[] = trim(substr($expr, $start));
+        return $parts;
+    }
+
+    /** Append only proven reversals/refunds of the same clinic's direct receipt, using f/fp aliases. */
+    public static function includeVoids(BaseConnection $db, \CodeIgniter\Database\BaseBuilder $query): void
+    {
+        if (!$db->tableExists(self::TABLE)) return;
+        $links = $db->escapeIdentifiers($db->prefixTable(self::TABLE));
+        $query->orGroupStart()->where('f.transaction_type', 'payment')->whereIn('fp.type', ['void', 'refund'])
+            ->where("EXISTS (SELECT 1 FROM {$links} l WHERE l.clinic_id=fp.clinic_id
+                AND l.receipt_id=fp.finance_id
+                AND ((l.operation='void' AND fp.type='void') OR (l.operation='refund' AND fp.type='refund'))
+                AND l.void_payment_id=fp.id
+                AND l.amount_base=fp.amount AND BINARY l.currency=BINARY fp.currency)", null, false)->groupEnd();
+    }
+
+    public static function history(BaseConnection $db, int $clinic, int $id, bool $lock = false): array
+    {
+        if (!$db->tableExists(self::TABLE)) return [];
+        $sql = $db->table(self::TABLE)->where('clinic_id', $clinic)
+            ->groupStart()->where('receipt_id', $id)->orWhere('invoice_id', $id)->groupEnd()
+            ->orderBy('id')->getCompiledSelect();
+        return $db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getResultArray();
+    }
+
+    /** Keep display references out of the locked revision snapshot. */
+    public static function displayHistory(BaseConnection $db, int $clinic, int $id): array
+    {
+        $rows = self::history($db, $clinic, $id);
+        if (!$rows) return [];
+        $ids = array_values(array_unique(array_filter([...array_column($rows, 'invoice_id'), ...array_column($rows, 'receipt_id')])));
+        $records = $ids ? $db->table('finances')->select('id,transaction_id')->where('clinic_id', $clinic)
+            ->whereIn('id', $ids)->get()->getResultArray() : [];
+        $numbers = array_column($records, 'transaction_id', 'id');
+
+        $actorIds = array_values(array_unique(array_filter(array_map('intval', array_column($rows, 'actor_id')))));
+        $actors = [];
+        if ($actorIds) {
+            foreach ($db->table('users')->select('id,first_name,last_name')->whereIn('id', $actorIds)->get()->getResultArray() as $user) {
+                $name = trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''));
+                if ($name !== '') $actors[(int)$user['id']] = $name;
+            }
+        }
+
+        $notesByLink = [];
+        $receiptIds = array_values(array_unique(array_filter(array_map('intval', array_column($rows, 'receipt_id')))));
+        if ($receiptIds) {
+            $logs = $db->table('activity_logs')->select('entity_id, action, metadata')
+                ->where(['clinic_id' => $clinic, 'entity_type' => 'finance'])
+                ->whereIn('entity_id', $receiptIds)
+                ->whereIn('action', ['receipt_apply', 'receipt_move', 'receipt_release', 'void', 'refund'])
+                ->orderBy('id', 'ASC')
+                ->get()->getResultArray();
+            foreach ($logs as $log) {
+                $logReceiptId = (int)($log['entity_id'] ?? 0);
+                $action = (string)($log['action'] ?? '');
+                $meta = json_decode((string)($log['metadata'] ?? ''), true);
+                if ($logReceiptId <= 0 || !is_array($meta) || !is_string($meta['note'] ?? null)) {
+                    continue;
+                }
+                if (array_key_exists('source_finance_id', $meta) && (int)$meta['source_finance_id'] !== $logReceiptId) {
+                    continue;
+                }
+                $trimmedNote = trim($meta['note']);
+                if ($trimmedNote === '') {
+                    continue;
+                }
+                $matchedIds = [];
+                if (isset($meta['link_ids']) && is_array($meta['link_ids'])) {
+                    foreach ($meta['link_ids'] as $lid) {
+                        if (is_int($lid) && $lid > 0) {
+                            $matchedIds[] = $lid;
+                        } elseif (is_string($lid) && preg_match('/^[1-9][0-9]*$/D', $lid)) {
+                            $matchedIds[] = (int)$lid;
+                        }
+                    }
+                }
+                if (isset($meta['link_id'])) {
+                    $legacyId = $meta['link_id'];
+                    if (is_int($legacyId) && $legacyId > 0) {
+                        $matchedIds[] = $legacyId;
+                    } elseif (is_string($legacyId) && preg_match('/^[1-9][0-9]*$/D', $legacyId)) {
+                        $matchedIds[] = (int)$legacyId;
+                    }
+                }
+                foreach (array_unique($matchedIds) as $lid) {
+                    $notesByLink[$logReceiptId][$action][$lid] = $trimmedNote;
+                }
+            }
+        }
+
+        $allowedActionsByOp = [
+            'apply' => ['receipt_apply'],
+            'move' => ['receipt_move'],
+            'release' => ['receipt_release', 'void', 'refund'],
+            'refund' => ['refund'],
+            'void' => ['void'],
+        ];
+        foreach ($rows as &$row) {
+            $row['invoice_number'] = $numbers[$row['invoice_id']] ?? null;
+            $row['receipt_number'] = $numbers[$row['receipt_id']] ?? null;
+            $row['actor_name'] = $actors[(int)($row['actor_id'] ?? 0)] ?? null;
+            $rowReceiptId = (int)($row['receipt_id'] ?? 0);
+            $rowLinkId = (int)($row['id'] ?? 0);
+            $rowOp = (string)($row['operation'] ?? '');
+            $note = null;
+            foreach ($allowedActionsByOp[$rowOp] ?? [] as $allowedAction) {
+                if (isset($notesByLink[$rowReceiptId][$allowedAction][$rowLinkId])) {
+                    $note = $notesByLink[$rowReceiptId][$allowedAction][$rowLinkId];
+                    break;
+                }
+            }
+            $row['note'] = $note;
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /** Patient-safe printout history: never expose internal reasons, notes, actor details or keys. */
+    public static function printHistory(BaseConnection $db, int $clinic, int $id): array
+    {
+        $rows = self::history($db, $clinic, $id);
+        if (!$rows) return [];
+        $ids = array_values(array_unique(array_filter([...array_column($rows, 'invoice_id'), ...array_column($rows, 'receipt_id')])));
+        $records = $ids ? $db->table('finances')->select('id,transaction_id')->where('clinic_id', $clinic)
+            ->whereIn('id', $ids)->get()->getResultArray() : [];
+        $numbers = array_column($records, 'transaction_id', 'id');
+        $public = [];
+        foreach ($rows as $row) {
+            $public[] = [
+                'id' => (int)$row['id'],
+                'receipt_id' => (int)$row['receipt_id'],
+                'invoice_id' => $row['invoice_id'] !== null ? (int)$row['invoice_id'] : null,
+                'void_payment_id' => isset($row['void_payment_id']) ? (int)$row['void_payment_id'] : null,
+                'invoice_number' => $numbers[$row['invoice_id']] ?? null,
+                'receipt_number' => $numbers[$row['receipt_id']] ?? null,
+                'operation' => (string)$row['operation'],
+                'amount_base' => (string)$row['amount_base'],
+                'currency' => (string)$row['currency'],
+                'business_date' => (string)$row['business_date'],
+            ];
+        }
+        return $public;
+    }
+
+    private static function isSameDayReceipt(array $receipt, string $today): bool
+    {
+        return ($receipt['paid_date'] ?? null) === $today && ($receipt['transaction_date'] ?? null) === $today;
+    }
+
+    private static function receiptBaseIneligibility(array $receipt, string $today): ?string
+    {
+        $patient = (int)($receipt['patient_id'] ?? 0);
+        if (!$patient || ($receipt['transaction_type'] ?? '') !== 'payment' || ($receipt['payment_status'] ?? '') !== 'paid') {
+            return 'invalid_status';
+        }
+        $paidDate = $receipt['paid_date'] ?? null;
+        $txnDate = $receipt['transaction_date'] ?? null;
+        if (!ClinicSchedulingSettings::validDate($paidDate) || !ClinicSchedulingSettings::validDate($txnDate)) {
+            return 'invalid_receipt_date';
+        }
+        if ($paidDate > $today || $txnDate > $today) {
+            return 'future_receipt_date';
+        }
+        if (!empty($receipt['examination_id']) || !empty($receipt['source_entity_type'])) {
+            return 'has_clinical_link';
+        }
+        if (!in_array($receipt['payment_method'] ?? '', ['cash', 'card', 'bank_transfer'], true)
+            || !(new FinanceTreasuryService())->isCompatibleLiquidityAccount(
+                (string)$receipt['payment_method'], 'in', (string)($receipt['liquidity_account'] ?? ''), 'payment'
+            )) {
+            return 'unsupported_method';
+        }
+        if (!preg_match('/^1(?:\.0+)?$/D', (string)($receipt['exchange_rate'] ?? ''))) {
+            return 'fx_converted';
+        }
+        try {
+            $total = Money::nonNegative($receipt['total_amount'] ?? null);
+            if (!$total || Money::cents($receipt['amount_paid'] ?? null) !== $total
+                || Money::cents($receipt['amount_original'] ?? null) !== $total
+                || Money::cents($receipt['amount'] ?? null) !== $total
+                || Money::cents($receipt['balance_due'] ?? null) !== 0) {
+                return 'ledger_mismatch';
+            }
+            if (Money::cents($receipt['tax_amount'] ?? 0) || Money::cents($receipt['discount_amount'] ?? 0)) {
+                return 'has_discount_or_tax';
+            }
+        } catch (\DomainException) {
+            return 'ledger_mismatch';
+        }
+        return null;
+    }
+
+    /** Exact 1:1 bijection between finance_payments on a direct receipt and void/refund links. */
+    private static function verifyReceiptPayments(int $clinic, int $source, string $unit, array $payments, array $history): bool
+    {
+        $expected = [];
+        foreach ($history as $leg) {
+            if ((int)($leg['clinic_id'] ?? 0) !== $clinic || (int)($leg['receipt_id'] ?? 0) !== $source
+                || ($leg['currency'] ?? null) !== $unit) {
+                return false;
+            }
+            if (!in_array($leg['operation'] ?? '', ['void', 'refund'], true)) {
+                continue;
+            }
+            $pid = (int)($leg['void_payment_id'] ?? 0);
+            if ($pid <= 0 || isset($expected[$pid])) {
+                return false;
+            }
+            try {
+                $expected[$pid] = [
+                    'operation' => $leg['operation'],
+                    'date' => $leg['business_date'],
+                    'amount' => Money::nonNegative($leg['amount_base'] ?? null),
+                ];
+            } catch (\DomainException) {
+                return false;
+            }
+        }
+        foreach ($payments as $payment) {
+            $pid = (int)($payment['id'] ?? 0);
+            if ((int)($payment['clinic_id'] ?? 0) !== $clinic || (int)($payment['finance_id'] ?? 0) !== $source
+                || !isset($expected[$pid]) || ($payment['type'] ?? '') !== $expected[$pid]['operation']) {
+                return false;
+            }
+            try {
+                if (Money::nonNegative($payment['amount'] ?? null) !== $expected[$pid]['amount']
+                    || Money::nonNegative($payment['amount_original'] ?? null) !== $expected[$pid]['amount']
+                    || ($payment['payment_date'] ?? null) !== $expected[$pid]['date']) {
+                    return false;
+                }
+            } catch (\DomainException) {
+                return false;
+            }
+            if (($payment['currency'] ?? null) !== $unit || !preg_match('/^1(?:\.0+)?$/D', (string)($payment['exchange_rate'] ?? ''))) {
+                return false;
+            }
+            unset($expected[$pid]);
+        }
+        return $expected === [];
+    }
+
+    /** Only provably unrelated refunds (explicitly linked elsewhere or strictly prior in id, date & created_at) are skipped. */
+    private function ambiguousLegacyRefund(int $clinic, array $receipt, bool $lock = false): ?array
+    {
+        $patient = (int)($receipt['patient_id'] ?? 0);
+        $receiptId = (int)($receipt['id'] ?? 0);
+        $paidDate = $receipt['paid_date'] ?? null;
+        $txnDate = $receipt['transaction_date'] ?? null;
+        $receiptMinDate = ClinicSchedulingSettings::validDate($paidDate) && ClinicSchedulingSettings::validDate($txnDate)
+            ? min($paidDate, $txnDate) : null;
+        $receiptCreated = (string)($receipt['created_at'] ?? '');
+
+        $sql = $this->db->table('finances')
+            ->select('id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
+            ->where(['clinic_id' => $clinic, 'patient_id' => $patient, 'transaction_type' => 'refund'])
+            ->where('payment_status !=', 'cancelled')
+            ->orderBy('id')->getCompiledSelect();
+        $refunds = $this->db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getResultArray();
+        foreach ($refunds as $ref) {
+            $srcType = (string)($ref['source_entity_type'] ?? '');
+            $srcId = (int)($ref['source_entity_id'] ?? 0);
+            if (in_array($srcType, ['finance', 'receipt'], true) && $srcId > 0) {
+                if ($srcId !== $receiptId) {
+                    continue;
+                }
+                return $ref;
+            }
+            $refPaid = $ref['paid_date'] ?? null;
+            $refTxn = $ref['transaction_date'] ?? null;
+            $refCreated = (string)($ref['created_at'] ?? '');
+            // Same-day unlinked refunds need manager review. The legacy dates
+            // are editable, and insertion order alone cannot identify backing.
+            $strictlyPrior = $receiptMinDate !== null
+                && (int)$ref['id'] < $receiptId
+                && $srcId !== $receiptId
+                && ClinicSchedulingSettings::validDate($refPaid)
+                && ClinicSchedulingSettings::validDate($refTxn)
+                && $refPaid < $receiptMinDate
+                && $refTxn < $receiptMinDate
+                && $refCreated !== ''
+                && $receiptCreated !== ''
+                && $refCreated < $receiptCreated;
+            if ($strictlyPrior) {
+                continue;
+            }
+            return $ref;
+        }
+        return null;
+    }
+
+    /** Material receipt ownership and financial terms bound to explicit classification evidence. */
+    public static function classificationTerms(array $receipt): array
+    {
+        $normMoney = static function (mixed $v, bool $emptyAsZero = false): ?string {
+            if ($v === null || $v === '') {
+                return $emptyAsZero ? '0.00' : null;
+            }
+            try {
+                return Money::decimal(Money::cents($v));
+            } catch (\DomainException) {
+                return (string)$v;
+            }
+        };
+        $rate = $receipt['exchange_rate'] ?? null;
+        $normRate = ($rate === null || $rate === '') ? null
+            : (preg_match('/^1(?:\.0+)?$/D', (string)$rate) ? '1' : (string)$rate);
+        return [
+            'clinic_id' => (int)($receipt['clinic_id'] ?? 0),
+            'patient_id' => (int)($receipt['patient_id'] ?? 0),
+            'examination_id' => !empty($receipt['examination_id']) ? (int)$receipt['examination_id'] : null,
+            'source_entity_type' => ($receipt['source_entity_type'] ?? '') !== '' ? (string)$receipt['source_entity_type'] : null,
+            'source_entity_id' => !empty($receipt['source_entity_id']) ? (int)$receipt['source_entity_id'] : null,
+            'transaction_type' => (string)($receipt['transaction_type'] ?? ''),
+            'payment_status' => (string)($receipt['payment_status'] ?? ''),
+            'currency' => (string)($receipt['currency'] ?? ''),
+            'exchange_rate' => $normRate,
+            'amount' => $normMoney($receipt['amount'] ?? null),
+            'amount_original' => $normMoney($receipt['amount_original'] ?? null),
+            'total_amount' => $normMoney($receipt['total_amount'] ?? null),
+            'amount_paid' => $normMoney($receipt['amount_paid'] ?? null),
+            'balance_due' => $normMoney($receipt['balance_due'] ?? null),
+            'discount_amount' => $normMoney($receipt['discount_amount'] ?? 0, true),
+            'tax_percentage' => $normMoney($receipt['tax_percentage'] ?? 0, true),
+            'tax_amount' => $normMoney($receipt['tax_amount'] ?? 0, true),
+            'payment_method' => (string)($receipt['payment_method'] ?? ''),
+            'liquidity_account' => (string)($receipt['liquidity_account'] ?? ''),
+            'paid_date' => ($receipt['paid_date'] ?? '') !== '' ? $receipt['paid_date'] : null,
+            'transaction_date' => ($receipt['transaction_date'] ?? '') !== '' ? $receipt['transaction_date'] : null,
+        ];
+    }
+
+    public static function classificationTermsHash(array $receipt): string
+    {
+        return hash('sha256', json_encode(self::classificationTerms($receipt), JSON_THROW_ON_ERROR));
+    }
+
+    public static function changesClassifiedTerms(array $before, array $after): bool
+    {
+        return self::classificationTermsHash($before) !== self::classificationTermsHash(array_merge($before, $after));
+    }
+
+    public static function latestClassificationId(BaseConnection $db, int $clinic, int $id, bool $lock = false): ?int
+    {
+        if ($clinic <= 0 || $id <= 0 || !$db->tableExists('activity_logs')) {
+            return null;
+        }
+        $sql = $db->table('activity_logs')->select('id')
+            ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $id, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'DESC')->limit(1)->getCompiledSelect();
+        $row = $db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getRowArray();
+        return $row ? (int)$row['id'] : null;
+    }
+
+    public static function hasClassification(BaseConnection $db, int $clinic, int $id, bool $lock = false): bool
+    {
+        return self::latestClassificationId($db, $clinic, $id, $lock) !== null;
+    }
+
+    /** Require a verified 64-hex receipt_terms_hash binding; legacy partial metadata fails closed. */
+    private static function classificationMatchesReceipt(array $stored, array $receipt): bool
+    {
+        $hash = $stored['receipt_terms_hash'] ?? null;
+        return is_string($hash)
+            && preg_match('/^[a-f0-9]{64}$/D', $hash) === 1
+            && hash_equals($hash, self::classificationTermsHash($receipt));
+    }
+
+    private function storedClassification(int $clinic, int $source, bool $lock = false): ?array
+    {
+        $sql = $this->db->table('activity_logs')->select('id, user_id, metadata, created_at')
+            ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $source, 'action' => 'receipt_classify'])
+            ->orderBy('id', 'DESC')->limit(1)->getCompiledSelect();
+        $row = $this->db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getRowArray();
+        if (!$row) return null;
+        $meta = json_decode((string)($row['metadata'] ?? ''), true);
+        if (!is_array($meta) || !in_array($meta['classification'] ?? '', ['patient_advance', 'separate_income'], true)) {
+            return null;
+        }
+        return [
+            'id' => (int)($row['id'] ?? 0),
+            'classification' => $meta['classification'],
+            'actor_id' => (int)($row['user_id'] ?? 0),
+            'reason' => is_string($meta['reason'] ?? null) ? $meta['reason'] : null,
+            'recorded_at' => $row['created_at'] ?? null,
+            'receipt_terms_hash' => is_string($meta['receipt_terms_hash'] ?? null) ? $meta['receipt_terms_hash'] : null,
+            'patient_id' => isset($meta['patient_id']) ? (int)$meta['patient_id'] : null,
+            'total_amount' => is_string($meta['total_amount'] ?? null) ? $meta['total_amount'] : null,
+            'booked_currency' => is_string($meta['booked_currency'] ?? null) ? $meta['booked_currency'] : null,
+            'original_receipt_date' => is_string($meta['original_receipt_date'] ?? null) ? $meta['original_receipt_date'] : null,
+            'original_transaction_date' => is_string($meta['original_transaction_date'] ?? null) ? $meta['original_transaction_date'] : null,
+        ];
+    }
+
+    /** Single diagnostic source of truth for eligibility, classification, remainder vs usable funds, and valid actions. */
+    public function inspect(int $clinic, array $receipt, string $today, ?array $history = null, ?array $payments = null): array
+    {
+        $source = (int)($receipt['id'] ?? 0);
+        $unit = (string)($receipt['currency'] ?? '');
+        $recordedAt = date(DATE_ATOM);
+        $base = [
+            'eligible' => false,
+            'can_classify' => false,
+            'requires_classification' => false,
+            'classification' => 'restricted',
+            'reason_code' => null,
+            'restricted_reason' => null,
+            'evidence_needed' => 'manager_reconciliation',
+            'reviewer_role' => 'clinic_manager',
+            'funds' => null,
+            'recorded_remainder_cents' => null,
+            'usable_now_cents' => null,
+            'operations' => [],
+            'original_receipt_date' => $receipt['paid_date'] ?? null,
+            'original_transaction_date' => $receipt['transaction_date'] ?? null,
+            'business_date' => $today,
+            'recorded_at' => $recordedAt,
+        ];
+        if ((int)($receipt['clinic_id'] ?? 0) !== $clinic || $source <= 0) {
+            return ['reason_code' => 'clinic_mismatch', 'restricted_reason' => 'restricted'] + $base;
+        }
+        $history ??= self::history($this->db, $clinic, $source);
+        $funds = null;
+        try {
+            $total = Money::nonNegative($receipt['total_amount'] ?? null);
+            if ($total > 0) {
+                $funds = self::funds($total, $history);
+            }
+        } catch (\DomainException) {
+            return ['reason_code' => 'invalid_link_history', 'restricted_reason' => 'restricted'] + $base;
+        }
+        if ($funds !== null) {
+            if (!self::writesEnabled()) {
+                // Never quote refundable amounts while link writes are paused.
+                unset($funds['refundable'], $funds['refundable_with_release']);
+            }
+            $base['funds'] = $funds;
+            $base['recorded_remainder_cents'] = $funds['free'];
+            if ($funds['void']) {
+                return [
+                    'classification' => 'voided',
+                    'reason_code' => 'already_voided',
+                    'evidence_needed' => 'none',
+                    'reviewer_role' => null,
+                    'usable_now_cents' => 0,
+                ] + $base;
+            }
+        }
+        $ineligible = self::receiptBaseIneligibility($receipt, $today);
+        if ($ineligible !== null) {
+            return ['reason_code' => $ineligible, 'restricted_reason' => 'restricted'] + $base;
+        }
+        $stored = $history === [] ? $this->storedClassification($clinic, $source, false) : null;
+        $classification = match (true) {
+            $history !== [] => 'linked_funds',
+            $stored !== null && !self::classificationMatchesReceipt($stored, $receipt) => 'unclassified_historical',
+            ($stored['classification'] ?? null) === 'separate_income' => 'classified_income',
+            ($stored['classification'] ?? null) === 'patient_advance' => 'classified_advance',
+            self::isSameDayReceipt($receipt, $today) => 'same_day_direct',
+            default => 'unclassified_historical',
+        };
+        if (!self::writesEnabled()) {
+            return [
+                'classification' => $classification,
+                'reason_code' => 'receipt_links_disabled',
+                'restricted_reason' => 'writesDisabled',
+                'evidence_needed' => 'none',
+                'reviewer_role' => null,
+                'usable_now_cents' => 0,
+            ] + $base;
+        }
+        if ($this->db->table('provider_payouts')->where(['clinic_id' => $clinic, 'finance_id' => $source])->limit(1)->get()->getRowArray()) {
+            return ['reason_code' => 'has_provider_payouts', 'restricted_reason' => 'restricted'] + $base;
+        }
+        $payments ??= $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $source])->orderBy('id')->get()->getResultArray();
+        if (!self::verifyReceiptPayments($clinic, $source, $unit, $payments, $history)) {
+            return ['reason_code' => 'has_unlinked_payments', 'restricted_reason' => 'restricted'] + $base;
+        }
+        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, [$receipt], $unit);
+        if (empty($compatible[$source])) {
+            return ['reason_code'=>'currency_unverified', 'restricted_reason'=>'restricted'] + $base;
+        }
+        if ($this->ambiguousLegacyRefund($clinic, $receipt, false) !== null) {
+            return [
+                'reason_code' => 'ambiguous_legacy_refund',
+                'restricted_reason' => 'restricted',
+                'evidence_needed' => 'review_patient_refunds',
+                'reviewer_role' => 'clinic_manager',
+            ] + $base;
+        }
+
+        $hasLinked = !empty(array_filter($funds['linked'] ?? [], static fn(int $v): bool => $v > 0));
+        $operations = [];
+        if (($funds['free'] ?? 0) > 0) $operations[] = 'apply';
+        if ($hasLinked) {
+            $operations[] = 'move';
+            $operations[] = 'release';
+        }
+        if (($funds['refundable_with_release'] ?? 0) > 0) $operations[] = 'refund';
+        if (($funds['refunded'] ?? 0) === 0) $operations[] = 'void';
+
+        if ($classification === 'classified_income') {
+            return [
+                'can_classify' => true,
+                'classification' => 'classified_income',
+                'reason_code' => 'classified_separate_income',
+                'restricted_reason' => 'class_classified_income',
+                'evidence_needed' => 'none',
+                'reviewer_role' => 'finance_editor',
+                'usable_now_cents' => 0,
+            ] + $base;
+        }
+        if ($classification === 'unclassified_historical') {
+            return [
+                'can_classify' => true,
+                'requires_classification' => true,
+                'classification' => 'unclassified_historical',
+                'reason_code' => $stored ? 'classification_terms_changed' : 'historical_unclassified',
+                'restricted_reason' => null,
+                'evidence_needed' => 'classify_or_verify_receipt',
+                'reviewer_role' => 'finance_editor',
+                'usable_now_cents' => null,
+                'operations' => $operations,
+            ] + $base;
+        }
+
+        return [
+            'eligible' => true,
+            'can_classify' => $history === [] && $classification === 'classified_advance',
+            'classification' => $classification,
+            'evidence_needed' => 'none',
+            'reviewer_role' => null,
+            'usable_now_cents' => $funds['free'] ?? null,
+            'operations' => $operations,
+        ] + $base;
+    }
+
+    /** Advisory only. Confirmation independently rechecks all dependencies under lock. */
+    public function canOffer(int $clinic, array $receipt, string $date): bool
+    {
+        if (!self::writesEnabled() || (int)($receipt['clinic_id'] ?? 0) !== $clinic) {
+            return false;
+        }
+        return $this->inspect($clinic, $receipt, $date)['eligible'] === true;
+    }
+
+    /**
+     * Annotate Apply/Move correction choices with batched, read-only destination eligibility
+     * mirroring execute()'s lock-time checks. Keeps valid debt counts/totals intact.
+     * Confirmation always rechecks under the write lock.
+     */
+    public function annotateChoices(int $clinic, int $patient, string $unit, string $today, array $choices): array
+    {
+        $rows = is_array($choices['rows'] ?? null) ? $choices['rows'] : [];
+        if (!$rows) {
+            return $choices;
+        }
+        $markAllRestricted = static function (array $items) use ($choices): array {
+            foreach ($items as &$item) {
+                $item['eligible'] = false;
+                $item['ineligible_reason'] = 'destRestricted';
+            }
+            unset($item);
+            $choices['rows'] = $items;
+            return $choices;
+        };
+        if ($clinic <= 0 || $patient <= 0 || !preg_match('/^[A-Z]{3}$/D', $unit)
+            || !ClinicSchedulingSettings::validDate($today)) {
+            return $markAllRestricted($rows);
+        }
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+        }
+        $idList = array_keys($ids);
+        if (!$idList) {
+            return $markAllRestricted($rows);
+        }
+
+        $finances = [];
+        foreach ($this->db->table('finances')
+            ->select('id, clinic_id, patient_id, transaction_type, payment_status, currency, transaction_date, total_amount, amount, discount_amount, tax_amount, amount_paid, balance_due, created_at')
+            ->where('clinic_id', $clinic)
+            ->whereIn('id', $idList)
+            ->get()->getResultArray() as $fin) {
+            $finances[(int)$fin['id']] = $fin;
+        }
+
+        $hasPayout = [];
+        if ($this->db->tableExists('provider_payouts')) {
+            foreach ($this->db->table('provider_payouts')
+                ->select('finance_id')->distinct()
+                ->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $idList)
+                ->get()->getResultArray() as $payout) {
+                $hasPayout[(int)$payout['finance_id']] = true;
+            }
+        }
+
+        $hasCorrection = [];
+        if ($this->db->tableExists('invoice_corrections')) {
+            foreach ($this->db->table('invoice_corrections')
+                ->select('finance_id')->distinct()
+                ->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $idList)
+                ->get()->getResultArray() as $corr) {
+                $hasCorrection[(int)$corr['finance_id']] = true;
+            }
+        }
+        if ($this->db->tableExists('invoice_credit_applications')) {
+            foreach ($this->db->table('invoice_credit_applications')
+                ->select('source_finance_id, target_finance_id')
+                ->where('clinic_id', $clinic)
+                ->groupStart()
+                    ->whereIn('source_finance_id', $idList)
+                    ->orWhereIn('target_finance_id', $idList)
+                ->groupEnd()
+                ->get()->getResultArray() as $app) {
+                $src = (int)($app['source_finance_id'] ?? 0);
+                $tgt = (int)($app['target_finance_id'] ?? 0);
+                if (isset($ids[$src])) $hasCorrection[$src] = true;
+                if (isset($ids[$tgt])) $hasCorrection[$tgt] = true;
+            }
+        }
+
+        $reasons = [];
+        $candidates = [];
+        foreach ($idList as $id) {
+            $fin = $finances[$id] ?? null;
+            if (!$fin
+                || (int)($fin['clinic_id'] ?? 0) !== $clinic
+                || (int)($fin['patient_id'] ?? 0) !== $patient
+                || ($fin['transaction_type'] ?? '') !== 'invoice'
+                || ($fin['payment_status'] ?? '') === 'cancelled') {
+                $reasons[$id] = 'destRestricted';
+                continue;
+            }
+            if (!empty($hasPayout[$id])) {
+                $reasons[$id] = 'destHasProviderPayout';
+                continue;
+            }
+            if (!empty($hasCorrection[$id])) {
+                $reasons[$id] = 'destHasInvoiceCorrection';
+                continue;
+            }
+            if (($fin['currency'] ?? null) !== $unit) {
+                $reasons[$id] = 'destCurrencyUnverified';
+                continue;
+            }
+            $txnDate = $fin['transaction_date'] ?? null;
+            if (!ClinicSchedulingSettings::validDate($txnDate)) {
+                $reasons[$id] = 'destInvalidDate';
+                continue;
+            }
+            if ($txnDate > $today) {
+                $reasons[$id] = 'destFutureDate';
+                continue;
+            }
+            $candidates[$id] = $fin;
+        }
+
+        if ($candidates) {
+            $candidateIds = array_keys($candidates);
+            $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, array_values($candidates), $unit);
+            $projectionSql = (new InvoiceCorrectionReadService($this->db))
+                ->datedReceivableProjection($clinic, '9999-12-31', ids: $candidateIds, patient: $patient);
+            $projections = [];
+            foreach ($this->db->query($projectionSql)->getResultArray() as $proj) {
+                $projections[(int)$proj['id']] = $proj;
+            }
+            foreach ($candidates as $id => $fin) {
+                if (empty($compatible[$id])) {
+                    $reasons[$id] = 'destCurrencyUnverified';
+                    continue;
+                }
+                $proj = $projections[$id] ?? null;
+                if (!$proj || (int)($proj['invalid'] ?? 1) !== 0) {
+                    $reasons[$id] = 'destRestricted';
+                    continue;
+                }
+                try {
+                    $grossCents = Money::nonNegative($proj['gross'] ?? null);
+                    $cachedPaidCents = Money::nonNegative($proj['cached_paid'] ?? null);
+                    $cachedBalCents = Money::cents($proj['cached_balance'] ?? null);
+                    $remainingCents = Money::cents($proj['remaining'] ?? null);
+                    $creditCents = Money::cents($proj['patient_credit'] ?? 0);
+                    $settledCents = Money::cents($proj['ledger_settled'] ?? 0);
+                    $legacyUnproven = (int)($proj['all_payment_count'] ?? 0) === 0
+                        && $cachedPaidCents > 0
+                        && $cachedPaidCents >= $grossCents
+                        && ($fin['payment_status'] ?? '') === 'paid';
+                    if ($legacyUnproven
+                        || $creditCents !== 0
+                        || $cachedBalCents !== $remainingCents
+                        || $cachedPaidCents !== $settledCents
+                        || $remainingCents <= 0
+                        || Money::cents($fin['balance_due'] ?? null) !== $remainingCents
+                        || Money::cents($fin['amount_paid'] ?? null) !== $settledCents) {
+                        $reasons[$id] = 'destRestricted';
+                    }
+                } catch (\DomainException) {
+                    $reasons[$id] = 'destRestricted';
+                }
+            }
+        }
+
+        foreach ($rows as &$row) {
+            $id = (int)($row['id'] ?? 0);
+            if ($id <= 0 || isset($reasons[$id])) {
+                $row['eligible'] = false;
+                $row['ineligible_reason'] = $reasons[$id] ?? 'destRestricted';
+            } else {
+                $row['eligible'] = true;
+                $row['ineligible_reason'] = null;
+            }
+        }
+        unset($row);
+        $choices['rows'] = $rows;
+        return $choices;
+    }
+
+    public static function funds(int $total, array $history): array
+    {
+        if ($total < 0 || $total > Money::MAX_CENTS) {
+            throw new \DomainException();
+        }
+        $free = $total;
+        $linked = [];
+        $refunded = 0;
+        $void = false;
+        foreach ($history as $leg) {
+            $amount = Money::cents($leg['amount_base'] ?? null);
+            $id = (int)($leg['invoice_id'] ?? 0);
+            $op = (string)($leg['operation'] ?? '');
+            if ($void || !$amount) throw new \DomainException();
+            if ($op === 'void') {
+                if ($id || $amount !== $total || $refunded !== 0 || $free !== $total) throw new \DomainException();
+                $void = true;
+                $free = 0;
+            } elseif ($op === 'refund') {
+                if ($id || $amount <= 0 || $amount > $free) throw new \DomainException();
+                $refunded = Money::sum($refunded, $amount);
+                $free = Money::sum($free, -$amount);
+            } elseif (in_array($op, ['apply', 'move', 'release'], true)) {
+                if ($id <= 0) throw new \DomainException();
+                if ($op === 'apply' && $amount <= 0) throw new \DomainException();
+                if ($op === 'release' && $amount >= 0) throw new \DomainException();
+                $linked[$id] = Money::sum($linked[$id] ?? 0, $amount);
+                if ($linked[$id] < 0) throw new \DomainException();
+                $free = Money::sum($free, -$amount);
+                if ($free < 0 || $free > Money::sum($total, -$refunded)) throw new \DomainException();
+            } else {
+                throw new \DomainException();
+            }
+        }
+        $allocated = 0;
+        foreach ($linked as $cents) {
+            $allocated = Money::sum($allocated, $cents);
+        }
+        $net = $void ? 0 : Money::sum($total, -$refunded);
+        if (!$void && Money::sum($allocated, $free) !== $net) {
+            throw new \DomainException();
+        }
+        return [
+            'free' => $free,
+            'recorded_free' => $free,
+            'linked' => $linked,
+            'void' => $void,
+            'refunded' => $refunded,
+            'net' => $net,
+            'refundable' => $void ? 0 : $free,
+            'refundable_with_release' => $void ? 0 : Money::sum($free, $allocated),
+        ];
+    }
+
+    /** Explicit authorized classification of a clean historical unlinked receipt. */
+    public function classify(int $clinic, int $actor, int $source, string $classification, string $reason, string $key, ?string $revision = null): array
+    {
+        $reason = trim($reason);
+        if ($clinic < 1 || $actor < 1 || $source < 1
+            || !in_array($classification, ['patient_advance', 'separate_income'], true)
+            || !preg_match('/[^\s\p{C}]/u', $reason) || mb_strlen($reason) > 240
+            || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            throw new FinanceSettlementConflict('RECEIPT_REASON_REQUIRED', 400);
+        }
+        if (!self::writesEnabled() && $revision === null) {
+            throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+        }
+        $this->requireWriteSchema();
+        if ($this->db->transDepth || !$this->db->transBegin()) {
+            throw new \DomainException();
+        }
+        try {
+            $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
+            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
+            $this->assertAuthorized($clinic, $actor);
+            $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, [$source]);
+            $hash = hash('sha256', json_encode([$actor, $source, 'classify', $classification, $reason, $revision], JSON_THROW_ON_ERROR));
+            $priorSql = $this->db->table('activity_logs')->select('id, metadata')
+                ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $source, 'action' => 'receipt_classify'])
+                ->orderBy('id', 'DESC')->getCompiledSelect();
+            $existingRows = $this->db->query($priorSql . ' FOR UPDATE')->getResultArray();
+            foreach ($existingRows as $existingRow) {
+                $meta = json_decode((string)($existingRow['metadata'] ?? ''), true);
+                if (is_array($meta) && ($meta['request_key'] ?? null) === $key) {
+                    if ($revision === null || !hash_equals((string)($meta['input_hash'] ?? ''), $hash)) {
+                        throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+                    }
+                    $this->db->transRollback();
+                    return ['replayed' => true, 'id' => (int)$existingRow['id'], 'classification' => $meta['classification']];
+                }
+            }
+            if (!self::writesEnabled()) {
+                throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+            }
+            $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+            $entry = $snapshot['state'][0];
+            $receipt = $entry['parent'];
+            if (self::receiptBaseIneligibility($receipt, $today) !== null || $entry['payouts']) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+            $patient = (int)$receipt['patient_id'];
+            // Legacy refund edits lock the finance row before its patient.
+            if ($this->ambiguousLegacyRefund($clinic, $receipt, true) !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_AMBIGUOUS_REFUND', 409);
+            }
+            $patientSql = $this->db->table('patients')->where(['clinic_id' => $clinic, 'id' => $patient])->getCompiledSelect();
+            $person = $this->db->query($patientSql . ' FOR UPDATE')->getRowArray();
+            if (!$person || !empty($person['deleted_at'])) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+            $history = self::history($this->db, $clinic, $source, true);
+            if ($history !== []) {
+                throw new FinanceSettlementConflict('RECEIPT_CLASSIFICATION_LOCKED', 409);
+            }
+            if (!self::verifyReceiptPayments($clinic, $source, (string)$receipt['currency'], $entry['payments'], $history)) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+            (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, $source, (string)$receipt['currency']);
+            $priorAuditId = $existingRows ? (int)$existingRows[0]['id'] : 0;
+            $priorClassification = null;
+            if ($existingRows) {
+                $latest = json_decode((string)($existingRows[0]['metadata'] ?? ''), true);
+                if (is_array($latest) && in_array($latest['classification'] ?? '', ['patient_advance', 'separate_income'], true)) {
+                    $priorClassification = $latest['classification'];
+                }
+            }
+            $current = hash('sha256', json_encode([
+                $snapshot['revision'], $today, $actor, $clinic, $key, $source,
+                'classify', $classification, $reason, $priorAuditId, $priorClassification,
+            ], JSON_THROW_ON_ERROR));
+            if ($revision !== null && !hash_equals($current, $revision)) {
+                throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
+            }
+            $recordedAt = date(DATE_ATOM);
+            $now = date('Y-m-d H:i:s');
+            if ($revision === null) {
+                $this->db->transRollback();
+                return [
+                    'current' => $current,
+                    'identity' => [$person['patient_id'], $person['first_name'], $person['last_name']],
+                    'operation' => 'classify',
+                    'classification' => $classification,
+                    'previous_classification' => $priorClassification,
+                    'reason' => $reason,
+                    'amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
+                    'unit' => (string)$receipt['currency'],
+                    'number' => $receipt['transaction_id'],
+                    'receipt_date' => $receipt['paid_date'],
+                    'original_receipt_date' => $receipt['paid_date'],
+                    'original_transaction_date' => $receipt['transaction_date'],
+                    'business_date' => $today,
+                    'effective_date' => $today,
+                    'recorded_at' => $recordedAt,
+                    'changes' => [],
+                    'available' => $classification === 'patient_advance' ? Money::decimal(Money::nonNegative($receipt['total_amount'])) : '0.00',
+                    'released_links' => [],
+                ];
+            }
+            $meta = [
+                'audit_context' => ['channel' => $this->channel(), 'at' => $recordedAt],
+                'request_key' => $key,
+                'input_hash' => $hash,
+                'classification' => $classification,
+                'previous_classification' => $priorClassification,
+                'previous_classification_log_id' => $priorAuditId ?: null,
+                'source_finance_id' => $source,
+                'patient_id' => (int)$receipt['patient_id'],
+                'total_amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
+                'receipt_terms_hash' => self::classificationTermsHash($receipt),
+                'booked_currency' => $receipt['currency'],
+                'original_receipt_date' => $receipt['paid_date'],
+                'original_transaction_date' => $receipt['transaction_date'],
+                'business_date' => $today,
+                'recorded_at' => $recordedAt,
+                'reason' => $reason,
+            ];
+            if (!$this->db->table('activity_logs')->insert([
+                'clinic_id' => $clinic, 'user_id' => $actor, 'action' => 'receipt_classify',
+                'entity_type' => 'finance', 'entity_id' => $source, 'description' => 'receipt_classify',
+                'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
+                'ip_address' => $this->requestIp(), 'created_at' => $now, 'updated_at' => $now,
+            ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException();
+            }
+            return ['id' => (int)$this->db->insertID(), 'replayed' => false, 'classification' => $classification];
+        } catch (\Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
+    }
+
+    /** A preview and its confirmation both start with a fresh ordered lock set. */
+    public function execute(int $clinic, int $actor, int $source, array $input, ?string $revision = null, bool $directConfirm = false, string $channel = 'web'): array
+    {
+        $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+        $note = $input['note'] ?? '';
+        $key = $input['key'] ?? '';
+        $operation = $input['operation'] ?? '';
+        if ($clinic < 1 || $actor < 1 || $source < 1 || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED', 400);
+        }
+        if (!in_array($operation, self::OPERATIONS, true)) {
+            throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+        }
+        if (!preg_match('/[^\s\p{C}]/u', $reason) || mb_strlen($reason) > 240) {
+            throw new FinanceSettlementConflict('RECEIPT_REASON_REQUIRED', 400);
+        }
+        if (!is_string($note) || ($note !== '' && (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', $note) || mb_strlen(trim($note)) > 160))) {
+            throw new FinanceSettlementConflict('RECEIPT_REASON_REQUIRED', 400);
+        }
+        $note = trim($note);
+        if (!in_array($channel, ['web', 'api'], true)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED', 400);
+        }
+        if (!self::writesEnabled() && $revision === null && !$directConfirm) {
+            throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+        }
+        $this->requireWriteSchema();
+
+        $requestedClass = $input['classification'] ?? '';
+        if ($requestedClass === null) $requestedClass = '';
+        if (!is_string($requestedClass) || ($requestedClass !== '' && $requestedClass !== 'patient_advance')) {
+            throw new FinanceSettlementConflict('RECEIPT_CLASSIFICATION_REQUIRED', 400);
+        }
+        $requestedDate = '';
+        foreach (['business_date', 'payment_date', 'paid_date', 'transaction_date'] as $field) {
+            $value = $input[$field] ?? null;
+            if ($value === null || $value === '') continue;
+            if (!ClinicSchedulingSettings::validDate($value) || ($requestedDate !== '' && $value !== $requestedDate)) {
+                throw new FinanceSettlementConflict('RECEIPT_DATE_BACKDATE_FORBIDDEN', 409);
+            }
+            $requestedDate = $value;
+        }
+
+        [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount] = self::parseInputs($operation, $source, $input);
+        $explicitInvoiceIds = array_keys($legs);
+        if ($refundFrom !== null) $explicitInvoiceIds[] = $refundFrom;
+        if (in_array($source, $explicitInvoiceIds, true)) {
+            throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
+        }
+
+        if ($this->db->transDepth || !$this->db->transBegin()) {
+            throw new \DomainException();
+        }
+        try {
+            // Membership and role writers take the clinic mutex first. Exact query preserved for race observers.
+            $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
+            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
+            $this->assertAuthorized($clinic, $actor, $channel === 'api' && $operation === 'refund');
+
+            $hash = hash('sha256', json_encode([
+                $actor, $source, $operation, $reason, $note, $legs,
+                $refundFrom, $refundAmount, $refundMethod, $refundAccount,
+                $requestedDate, $requestedClass, $revision,
+            ], JSON_THROW_ON_ERROR));
+
+            $snapshotIds = [$source, ...$explicitInvoiceIds];
+            if ($operation === 'void') {
+                // Discover currently linked invoices under the clinic mutex before locking sorted parents.
+                $amount = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $source])
+                    ->get()->getRow('total_amount');
+                if ($amount === null) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND', 404);
+                }
+                $discovery = self::funds(Money::nonNegative($amount), self::history($this->db, $clinic, $source));
+                foreach ($discovery['linked'] as $invId => $linked) {
+                    if ($linked > 0) $snapshotIds[] = $invId;
+                    if (count($snapshotIds) > self::MAX_LEG_COUNT + 1) {
+                        throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                    }
+                }
+            }
+            $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, $snapshotIds);
+
+            if ($operation === 'refund') {
+                self::verifyRefundEvidence($input, $snapshot['parents'][$source], $refundAmount);
+            }
+
+            $previous = $this->db->table(self::TABLE)->where(['clinic_id' => $clinic, 'request_key' => $key])->getCompiledSelect();
+            $priorRows = $this->db->query($previous . ' ORDER BY leg FOR UPDATE')->getResultArray();
+            if ($priorRows) {
+                $matched = ($revision !== null || $directConfirm) && hash_equals((string)$priorRows[0]['input_hash'], $hash);
+                if (!$matched) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+                }
+                $resultRow = $priorRows[0];
+                foreach ($priorRows as $row) {
+                    if ($row['operation'] === $operation) {
+                        $resultRow = $row;
+                    }
+                }
+                $this->db->transRollback();
+                return [
+                    'replayed' => true,
+                    'id' => (int)$resultRow['id'],
+                    'payment_id' => $resultRow['void_payment_id'] !== null ? (int)$resultRow['void_payment_id'] : null,
+                    'business_date' => (string)$resultRow['business_date'],
+                    'operation' => (string)$resultRow['operation'],
+                ];
+            }
+
+            if (!self::writesEnabled()) {
+                throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+            }
+
+            // Preserve completed retries from clients that omitted patient_id. For new API
+            // refunds verifyRefundEvidence checks the supplied patient against the locked
+            // parent above, or the operation-specific revision must match below.
+            if ($channel === 'api' && $operation === 'refund' && $directConfirm && $revision === null && !isset($input['patient_id'])) {
+                throw new FinanceSettlementConflict('REFUND_PROOF_INCOMPLETE', 400);
+            }
+
+            $date = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+            if ($requestedDate !== '' && $requestedDate !== $date) {
+                throw new FinanceSettlementConflict('RECEIPT_DATE_BACKDATE_FORBIDDEN', 409);
+            }
+            $receipt = $snapshot['parents'][$source];
+            $patient = (int)$receipt['patient_id'];
+            $unit = (string)$receipt['currency'];
+            if (self::receiptBaseIneligibility($receipt, $date) !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+            $total = Money::nonNegative($receipt['total_amount']);
+
+            // Legacy refund edits lock the finance row before its patient.
+            if ($this->ambiguousLegacyRefund($clinic, $receipt, true) !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_AMBIGUOUS_REFUND', 409);
+            }
+            $patientSql = $this->db->table('patients')->where(['clinic_id' => $clinic, 'id' => $patient])->getCompiledSelect();
+            $person = $this->db->query($patientSql . ' FOR UPDATE')->getRowArray();
+            if (!$person || !empty($person['deleted_at'])) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+
+            $history = self::history($this->db, $clinic, $source, true);
+            $state = self::funds($total, $history);
+            if ($state['void']) {
+                throw new FinanceSettlementConflict('RECEIPT_ALREADY_VOIDED', 409);
+            }
+
+            $sourceEntry = null;
+            foreach ($snapshot['state'] as $entry) {
+                if ((int)$entry['parent']['id'] === $source) {
+                    $sourceEntry = $entry;
+                    break;
+                }
+            }
+            if (!$sourceEntry || $sourceEntry['payouts']
+                || !self::verifyReceiptPayments($clinic, $source, $unit, $sourceEntry['payments'], $history)) {
+                throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            }
+
+            $storedClass = $this->storedClassification($clinic, $source, true);
+            $classValid = $storedClass !== null && self::classificationMatchesReceipt($storedClass, $receipt);
+            $needsClassify = false;
+            $classConflict = null;
+            if ($history === []) {
+                if ($storedClass !== null && !$classValid) {
+                    if ($operation !== 'void' && $requestedClass !== 'patient_advance') {
+                        $classConflict = 'RECEIPT_CLASSIFICATION_REQUIRED';
+                    } else {
+                        $needsClassify = $operation !== 'void';
+                    }
+                } elseif ($classValid && $storedClass['classification'] === 'separate_income') {
+                    throw new FinanceSettlementConflict('RECEIPT_CLASSIFIED_SEPARATE_INCOME', 409);
+                } elseif ($operation !== 'void' && !self::isSameDayReceipt($receipt, $date) && (!$classValid || $storedClass['classification'] !== 'patient_advance')) {
+                    if ($requestedClass !== 'patient_advance') {
+                        $classConflict = 'RECEIPT_CLASSIFICATION_REQUIRED';
+                    } else {
+                        $needsClassify = true;
+                    }
+                }
+            }
+            // Fresh requests fail fast on missing/invalid classification; stale confirmations check revision first.
+            if ($classConflict !== null && $revision === null) {
+                throw new FinanceSettlementConflict($classConflict, 409);
+            }
+            $effectiveClassification = $history !== [] ? 'linked_funds'
+                : ($classValid ? $storedClass['classification'] : ($operation === 'void' ? 'mistaken_entry' : ($needsClassify ? 'patient_advance' : 'same_day_direct')));
+
+            $releaseLegs = [];
+            if ($operation === 'apply') {
+                if (array_sum($legs) > $state['free']) {
+                    throw new FinanceSettlementConflict('RECEIPT_FUNDS_INSUFFICIENT', 409);
+                }
+            } elseif ($operation === 'move') {
+                $fromId = array_key_first(array_filter($legs, static fn(int $v): bool => $v < 0));
+                if (($state['linked'][$fromId] ?? 0) < -$legs[$fromId]) {
+                    throw new FinanceSettlementConflict('RECEIPT_LINKED_INSUFFICIENT', 409);
+                }
+            } elseif ($operation === 'release') {
+                $fromId = array_key_first($legs);
+                if (($state['linked'][$fromId] ?? 0) < -$legs[$fromId]) {
+                    throw new FinanceSettlementConflict('RECEIPT_LINKED_INSUFFICIENT', 409);
+                }
+            } elseif ($operation === 'refund') {
+                if ($refundFrom !== null) {
+                    if (($state['linked'][$refundFrom] ?? 0) < $refundAmount) {
+                        throw new FinanceSettlementConflict('RECEIPT_LINKED_INSUFFICIENT', 409);
+                    }
+                    $releaseLegs[$refundFrom] = -$refundAmount;
+                } elseif ($refundAmount > $state['free']) {
+                    throw new FinanceSettlementConflict('RECEIPT_REFUND_EXCEEDED', 409);
+                }
+            } elseif ($operation === 'void') {
+                if ($state['refunded'] > 0) {
+                    throw new FinanceSettlementConflict('RECEIPT_PARTIALLY_REFUNDED', 409);
+                }
+                $activeLinked = array_filter($state['linked'], static fn(int $v): bool => $v > 0);
+                ksort($activeLinked, SORT_NUMERIC);
+                if (count($activeLinked) > self::MAX_LEG_COUNT) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                foreach ($activeLinked as $invId => $cents) {
+                    if (!isset($snapshot['parents'][$invId])) {
+                        throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
+                    }
+                    $releaseLegs[$invId] = -$cents;
+                }
+            }
+
+            $invoiceDeltas = $legs;
+            foreach ($releaseLegs as $invId => $delta) {
+                $invoiceDeltas[$invId] = Money::sum($invoiceDeltas[$invId] ?? 0, $delta);
+            }
+
+            $identity = [$person['patient_id'], $person['first_name'], $person['last_name']];
+            $priorClassEvidence = [$storedClass['id'] ?? 0, $storedClass['classification'] ?? null, $classValid];
+            $current = hash('sha256', json_encode([
+                $snapshot['revision'], $identity, $date, $actor, $clinic, $key, $source, $operation,
+                $legs, $releaseLegs, $reason, $note, $refundFrom, $refundAmount, $refundMethod, $refundAccount,
+                $effectiveClassification, $priorClassEvidence,
+            ], JSON_THROW_ON_ERROR));
+            if ($revision !== null && !hash_equals($current, $revision)) {
+                throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
+            }
+            if ($classConflict !== null) {
+                throw new FinanceSettlementConflict($classConflict, 409);
+            }
+
+            $changes = [];
+            foreach ($snapshot['state'] as $entry) {
+                $row = $entry['parent'];
+                $id = (int)$row['id'];
+                if ((int)$row['patient_id'] !== $patient || $entry['payouts']
+                    || array_filter(array_diff_key($entry['corrections'], ['receipt_links' => true]))
+                    || $row['currency'] !== $unit || !ClinicSchedulingSettings::validDate($row['transaction_date'] ?? null)
+                    || $row['transaction_date'] > $date) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                (new FinanceBookedCurrency($this->db))->requireCompatible($clinic, $id, $unit);
+                if ($id === $source) {
+                    continue;
+                }
+                $delta = $invoiceDeltas[$id] ?? 0;
+                if ($delta === 0) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                if ($row['transaction_type'] !== 'invoice' || $row['payment_status'] === 'cancelled') {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                $position = (new InvoiceCorrectionService($this->db))->position($clinic, $id, true);
+                $before = $position['outstanding_cents'];
+                $after = $before - $delta;
+                if ($position['legacy_unproven_cash'] || $position['patient_credit_cents']
+                    || Money::cents($row['balance_due']) !== $before
+                    || Money::cents($row['amount_paid']) !== $position['ledger_settled_cents']) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                if ($after < 0) {
+                    throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED', 409);
+                }
+                if ($after > $position['gross_cents']) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+                }
+                $changes[$id] = ['number' => $row['transaction_id'], 'before' => Money::decimal($before), 'after' => Money::decimal($after)];
+            }
+
+            $availableCents = match ($operation) {
+                'apply' => Money::sum($state['free'], -array_sum($legs)),
+                'move' => $state['free'],
+                'release' => Money::sum($state['free'], -$legs[array_key_first($legs)]),
+                'refund' => $refundFrom !== null ? $state['free'] : Money::sum($state['free'], -$refundAmount),
+                'void' => 0,
+            };
+            $opAmountCents = match ($operation) {
+                'apply' => array_sum($legs),
+                'move', 'release' => array_sum(array_map('abs', array_filter($legs, static fn(int $v): bool => $v < 0))),
+                'refund' => $refundAmount,
+                'void' => $total,
+            };
+            $refundedAfterCents = $operation === 'refund' ? Money::sum($state['refunded'], $refundAmount) : $state['refunded'];
+            $recordedAt = date(DATE_ATOM);
+            $effectiveMethod = $operation === 'refund' ? $refundMethod : ($operation === 'void' ? (string)$receipt['payment_method'] : null);
+            $effectiveAccount = $operation === 'refund' ? $refundAccount : ($operation === 'void' ? (string)$receipt['liquidity_account'] : null);
+            $releasedSummary = [];
+            foreach ($releaseLegs as $invId => $negCents) {
+                $releasedSummary[] = [
+                    'invoice_id' => $invId,
+                    'invoice_number' => $snapshot['parents'][$invId]['transaction_id'] ?? null,
+                    'amount' => Money::decimal(-$negCents),
+                ];
+            }
+
+            $preview = [
+                'identity' => $identity,
+                'current' => $current,
+                'changes' => $changes,
+                'available' => Money::decimal($availableCents),
+                'unit' => $unit,
+                'operation' => $operation,
+                'reason' => $reason,
+                'note' => $note,
+                'amount' => Money::decimal($opAmountCents),
+                'number' => $receipt['transaction_id'],
+                'business_date' => $date,
+                'effective_date' => $date,
+                'receipt_date' => $receipt['paid_date'],
+                'original_receipt_date' => $receipt['paid_date'],
+                'original_transaction_date' => $receipt['transaction_date'],
+                'recorded_at' => $recordedAt,
+                'payment_method' => $effectiveMethod,
+                'liquidity_account' => $effectiveAccount,
+                'classification' => $effectiveClassification,
+                'refunded_after' => Money::decimal($refundedAfterCents),
+                'refundable_after' => Money::decimal($operation === 'void' ? 0 : $availableCents),
+                'released_links' => $releasedSummary,
+            ];
+            if ($revision === null && !$directConfirm) {
+                $this->db->transRollback();
+                return $preview;
+            }
+
+            $now = date('Y-m-d H:i:s');
+            $ip = $this->requestIp();
+
+            if ($needsClassify) {
+                $classMeta = [
+                    'audit_context' => ['channel' => $channel, 'at' => $recordedAt],
+                    'request_key' => $key,
+                    'input_hash' => $hash,
+                    'classification' => 'patient_advance',
+                    'source_finance_id' => $source,
+                    'patient_id' => (int)$receipt['patient_id'],
+                    'total_amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
+                    'receipt_terms_hash' => self::classificationTermsHash($receipt),
+                    'booked_currency' => $unit,
+                    'original_receipt_date' => $receipt['paid_date'],
+                    'original_transaction_date' => $receipt['transaction_date'],
+                    'business_date' => $date,
+                    'recorded_at' => $recordedAt,
+                    'reason' => $reason,
+                ];
+                if (!$this->db->table('activity_logs')->insert([
+                    'clinic_id' => $clinic, 'user_id' => $actor, 'action' => 'receipt_classify',
+                    'entity_type' => 'finance', 'entity_id' => $source, 'description' => 'receipt_classify',
+                    'metadata' => json_encode($classMeta, JSON_THROW_ON_ERROR),
+                    'ip_address' => $ip, 'created_at' => $now, 'updated_at' => $now,
+                ])) {
+                    throw new \RuntimeException();
+                }
+            }
+
+            $paymentId = null;
+            if ($operation === 'void' || $operation === 'refund') {
+                $payNote = $note !== '' ? ($reason . "\n" . $note) : $reason;
+                $payment = [
+                    'clinic_id' => $clinic,
+                    'finance_id' => $source,
+                    'amount' => Money::decimal($opAmountCents),
+                    'type' => $operation,
+                    'payment_method' => $effectiveMethod,
+                    'liquidity_account' => $effectiveAccount,
+                    'payment_date' => $date,
+                    'notes' => $payNote,
+                    'created_by' => $actor,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+                if ($this->db->fieldExists('currency', 'finance_payments')
+                    && $this->db->fieldExists('amount_original', 'finance_payments')
+                    && $this->db->fieldExists('exchange_rate', 'finance_payments')) {
+                    $payment['currency'] = $unit;
+                    $payment['amount_original'] = Money::decimal($opAmountCents);
+                    $payment['exchange_rate'] = $receipt['exchange_rate'];
+                }
+                if (!$this->db->table('finance_payments')->insert($payment)) {
+                    throw new \RuntimeException();
+                }
+                $paymentId = (int)$this->db->insertID();
+            }
+
+            $rowsToInsert = [];
+            if ($operation === 'apply') {
+                ksort($legs, SORT_NUMERIC);
+                foreach ($legs as $invId => $cents) {
+                    $rowsToInsert[] = [$invId, $cents, 'apply', null];
+                }
+            } elseif ($operation === 'move') {
+                $fromId = array_key_first(array_filter($legs, static fn(int $v): bool => $v < 0));
+                $toId = array_key_first(array_filter($legs, static fn(int $v): bool => $v > 0));
+                $rowsToInsert[] = [$fromId, $legs[$fromId], 'move', null];
+                $rowsToInsert[] = [$toId, $legs[$toId], 'move', null];
+            } elseif ($operation === 'release') {
+                $fromId = array_key_first($legs);
+                $rowsToInsert[] = [$fromId, $legs[$fromId], 'release', null];
+            } elseif ($operation === 'refund') {
+                foreach ($releaseLegs as $invId => $negCents) {
+                    $rowsToInsert[] = [$invId, $negCents, 'release', null];
+                }
+                $rowsToInsert[] = [null, $refundAmount, 'refund', $paymentId];
+            } elseif ($operation === 'void') {
+                foreach ($releaseLegs as $invId => $negCents) {
+                    $rowsToInsert[] = [$invId, $negCents, 'release', null];
+                }
+                $rowsToInsert[] = [null, $total, 'void', $paymentId];
+            }
+
+            $leg = 0;
+            $result = 0;
+            $linkIds = [];
+            foreach ($rowsToInsert as [$invId, $cents, $legOp, $legPayId]) {
+                if (!$this->db->table(self::TABLE)->insert([
+                    'clinic_id' => $clinic,
+                    'receipt_id' => $source,
+                    'invoice_id' => $invId,
+                    'void_payment_id' => $legPayId,
+                    'actor_id' => $actor,
+                    'request_key' => $key,
+                    'input_hash' => $hash,
+                    'leg' => ++$leg,
+                    'operation' => $legOp,
+                    'amount_base' => Money::decimal($cents),
+                    'currency' => $unit,
+                    'reason' => $reason,
+                    'business_date' => $date,
+                    'created_at' => $now,
+                ])) {
+                    throw new \RuntimeException();
+                }
+                $insertedId = (int)$this->db->insertID();
+                $linkIds[] = $insertedId;
+                if ($leg === 1 || $legOp === $operation) {
+                    $result = $insertedId;
+                }
+            }
+
+            foreach ($changes as $invId => $change) {
+                $row = $snapshot['parents'][$invId];
+                $balance = $change['after'];
+                $balanceCents = Money::cents($balance);
+                $totalCents = Money::nonNegative($row['total_amount']);
+                $status = $balance === '0.00' ? 'paid'
+                    : (!empty($row['due_date']) && $row['due_date'] < $date ? 'overdue'
+                        : ($balanceCents < $totalCents ? 'partial' : 'pending'));
+                if (!$this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $invId])
+                    ->update(['balance_due' => $balance, 'payment_status' => $status, 'updated_at' => $now])) {
+                    throw new \RuntimeException();
+                }
+            }
+
+            // Use 'void' and 'refund' for finance_payments rows so FinanceBookedCurrency proves booked_currency.
+            $event = in_array($operation, ['void', 'refund'], true) ? $operation : 'receipt_' . $operation;
+            $meta = [
+                'audit_context' => ['channel' => $channel, 'at' => $recordedAt],
+                'receipt_id' => $paymentId,
+                'booked_currency' => $unit,
+                'source_finance_id' => $source,
+                'link_id' => $result,
+                'link_ids' => $linkIds,
+                'reason' => $reason,
+                'note' => $note !== '' ? $note : null,
+                'balances' => $changes,
+                'amount' => Money::decimal($opAmountCents),
+                'amount_base' => Money::decimal($opAmountCents),
+                'original_receipt_date' => $receipt['paid_date'],
+                'original_transaction_date' => $receipt['transaction_date'],
+                'business_date' => $date,
+                'recorded_at' => $recordedAt,
+                'available_before' => Money::decimal($state['free']),
+                'available_after' => Money::decimal($availableCents),
+                'refunded_after' => Money::decimal($refundedAfterCents),
+                'classification' => $effectiveClassification,
+                'payment_method' => $effectiveMethod,
+                'liquidity_account' => $effectiveAccount,
+                'released_links' => $releasedSummary,
+            ];
+            if (!$this->db->table('activity_logs')->insert([
+                'clinic_id' => $clinic, 'user_id' => $actor, 'action' => $event,
+                'entity_type' => 'finance', 'entity_id' => $source, 'description' => $event,
+                'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
+                'ip_address' => $ip, 'created_at' => $now, 'updated_at' => $now,
+            ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new \RuntimeException();
+            }
+            return [
+                'id' => $result,
+                'replayed' => false,
+                'payment_id' => $paymentId,
+                'business_date' => $date,
+                'operation' => $operation,
+            ];
+        } catch (\Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
+    }
+
+    private function assertAuthorized(int $clinic, int $actor, bool $requireCreate = false): void
+    {
+        $apiActor = \App\Libraries\ApiRuntimeContext::getUserId();
+        if ($apiActor !== null) {
+            if (\App\Libraries\ApiRuntimeContext::getClinicId() !== $clinic || $apiActor !== $actor) {
+                throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
+            }
+        } elseif ((int)session('active_clinic_id') !== $clinic || (int)session('user_id') !== $actor
+            || session('is_impersonating') || session('global_mode')) {
+            throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
+        }
+        $access = new PermissionService($this->db);
+        if (!$access->hasPermission($actor, 'finance', 'view')
+            || !$access->hasPermission($actor, 'finance', 'edit')
+            || ($requireCreate && !$access->hasPermission($actor, 'finance', 'create'))
+            || !(new PlanGuard($this->db))->assertSubscriptionActive($clinic)['allowed']) {
+            throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
+        }
+    }
+
+    private function channel(): string
+    {
+        return \App\Libraries\ApiRuntimeContext::getUserId() !== null ? 'api' : 'web';
+    }
+
+    private function requestIp(): ?string
+    {
+        try {
+            $ip = service('request')->getIPAddress();
+            return (!is_string($ip) || $ip === '' || $ip === '0.0.0.0') ? null : $ip;
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array{0: array<int,int>, 1: ?int, 2: int, 3: ?string, 4: ?string} */
+    private static function parseInputs(string $operation, int $source, array $input): array
+    {
+        $legs = [];
+        $refundFrom = null;
+        $refundAmount = 0;
+        $refundMethod = null;
+        $refundAccount = null;
+
+        if ($operation === 'void') {
+            foreach (['target', 'from', 'second', 'split', 'targets', 'amount', 'payment_method', 'liquidity_account'] as $extra) {
+                $val = $input[$extra] ?? null;
+                if ($val !== null && $val !== '' && $val !== []) {
+                    throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+                }
+            }
+            return [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount];
+        }
+
+        if ($operation === 'refund') {
+            foreach (['target', 'second', 'split', 'targets'] as $extra) {
+                $val = $input[$extra] ?? null;
+                if ($val !== null && $val !== '' && $val !== []) {
+                    throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+                }
+            }
+            $refundAmount = self::amount($input['amount'] ?? null);
+            if (($input['from'] ?? '') !== '' && $input['from'] !== null) {
+                $refundFrom = self::id($input['from']);
+                if ($refundFrom === $source) {
+                    throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
+                }
+            }
+            $method = $input['payment_method'] ?? null;
+            if (!is_string($method) || !in_array($method, self::REFUND_METHODS, true)) {
+                throw new FinanceSettlementConflict('RECEIPT_INVALID_METHOD_ACCOUNT', 400);
+            }
+            $treasury = new FinanceTreasuryService();
+            $accounts = array_values(array_filter(FinanceTreasuryService::ACCOUNTS,
+                static fn(string $acc): bool => $treasury->isCompatibleLiquidityAccount($method, 'out', $acc, 'refund')));
+            $account = $input['liquidity_account'] ?? null;
+            if (($account === null || $account === '') && count($accounts) === 1) {
+                $account = $accounts[0];
+            }
+            if (!is_string($account) || !in_array($account, $accounts, true)) {
+                throw new FinanceSettlementConflict('RECEIPT_INVALID_METHOD_ACCOUNT', 400);
+            }
+            return [$legs, $refundFrom, $refundAmount, $method, $account];
+        }
+
+        foreach (['payment_method', 'liquidity_account'] as $extra) {
+            if (($input[$extra] ?? '') !== '' && $input[$extra] !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+            }
+        }
+
+        if ($operation === 'apply') {
+            foreach (['from', 'targets'] as $extra) {
+                $val = $input[$extra] ?? null;
+                if ($val !== null && $val !== '' && $val !== []) {
+                    throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+                }
+            }
+            $target = self::id($input['target'] ?? null);
+            $legs[$target] = self::amount($input['amount'] ?? null);
+            if (($input['second'] ?? '') !== '' && $input['second'] !== null) {
+                $second = self::id($input['second']);
+                if ($target === $second) {
+                    throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
+                }
+                $legs[$second] = self::amount($input['split'] ?? null);
+            } elseif (($input['split'] ?? '') !== '' && $input['split'] !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', 400);
+            }
+            ksort($legs, SORT_NUMERIC);
+            return [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount];
+        }
+
+        if ($operation === 'release') {
+            foreach (['target', 'second', 'split', 'targets'] as $extra) {
+                $val = $input[$extra] ?? null;
+                if ($val !== null && $val !== '' && $val !== []) {
+                    throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+                }
+            }
+            $from = self::id($input['from'] ?? null);
+            $amount = self::amount($input['amount'] ?? null);
+            $legs[$from] = -$amount;
+            return [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount];
+        }
+
+        // move
+        foreach (['second', 'split', 'targets'] as $extra) {
+            $val = $input[$extra] ?? null;
+            if ($val !== null && $val !== '' && $val !== []) {
+                throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+            }
+        }
+        $from = self::id($input['from'] ?? null);
+        $target = self::id($input['target'] ?? null);
+        if ($from === $target) {
+            throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
+        }
+        $amount = self::amount($input['amount'] ?? null);
+        $legs[$from] = -$amount;
+        $legs[$target] = $amount;
+        return [$legs, $refundFrom, $refundAmount, $refundMethod, $refundAccount];
+    }
+
+    private static function id(mixed $value): int
+    {
+        if (is_int($value) && $value >= 1 && $value <= 2147483647) {
+            return $value;
+        }
+        if (!is_string($value) || !preg_match('/^[1-9][0-9]{0,9}$/D', $value) || (float)$value > 2147483647) {
+            throw new FinanceSettlementConflict('RECEIPT_SAME_INVOICE', 400);
+        }
+        return (int)$value;
+    }
+
+    private static function verifyRefundEvidence(array $input, array $receipt, int $amount): void
+    {
+        if (array_key_exists('amount_original', $input) && self::amount($input['amount_original']) !== $amount) {
+            throw new FinanceSettlementConflict('RECEIPT_EVIDENCE_MISMATCH', 409);
+        }
+        if ((array_key_exists('patient_id', $input)
+                && ClinicSchedulingSettings::positiveInt($input['patient_id']) !== (int)$receipt['patient_id'])
+            || (array_key_exists('currency', $input) && $input['currency'] !== $receipt['currency'])) {
+            throw new FinanceSettlementConflict('RECEIPT_EVIDENCE_MISMATCH', 409);
+        }
+        // Direct receipt refunds support only proven base-unit bookings.
+        foreach (['exchange_rate', 'rate'] as $name) {
+            if (!array_key_exists($name, $input)) continue;
+            $rate = $input[$name];
+            if ((!is_string($rate) && !is_int($rate) && !is_float($rate))
+                || !preg_match('/^1(?:\.0{1,6})?$/D', (string)$rate)
+                || (is_float($rate) && $rate !== 1.0)
+                || !preg_match('/^1(?:\.0+)?$/D', (string)$receipt['exchange_rate'])) {
+                throw new FinanceSettlementConflict('RECEIPT_EVIDENCE_MISMATCH', 409);
+            }
+        }
+    }
+
+    private static function amount(mixed $value): int
+    {
+        if (is_int($value) || is_float($value)) {
+            try {
+                $value = Money::decimal(Money::nonNegative($value));
+            } catch (\DomainException) {
+                throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', 400);
+            }
+        }
+        if (is_string($value)) {
+            $value = strtr(trim($value),
+                array_combine(mb_str_split('٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫'), str_split('01234567890123456789.')));
+        }
+        if (!is_string($value) || !preg_match('/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/D', $value)) {
+            throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', 400);
+        }
+        $amount = Money::nonNegative($value);
+        if (!$amount) {
+            throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', 400);
+        }
+        return $amount;
+    }
+}

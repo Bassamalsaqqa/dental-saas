@@ -128,9 +128,290 @@ async function check(browser, locale, width) {
     console.log(locale, width, 'payment reopen, late response and keyboard focus passed');
 }
 
+async function checkFinanceRecordReflow(browser, locale) {
+    const ar = locale === 'ar';
+    const labels = ar
+        ? ['الحالة', 'مدفوع', 'التاريخ', 'طريقة الدفع', 'نقد', 'العملة', 'ملخص المعاملة', 'إجمالي المبلغ', 'المدفوع حتى الآن', 'الرصيد المستحق']
+        : ['Status', 'Paid', 'Date', 'Payment Method', 'Cash', 'Currency', 'Transaction Summary', 'Total Amount', 'Paid So Far', 'Amount Left'];
+    const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width:320,height:640}});
+    page.setDefaultTimeout(5000);
+    const origin = 'http://127.0.0.1:57526';
+    await page.route('**/*', route => route.abort());
+    await page.setContent(
+        '<!doctype html><html lang="'+locale+'" dir="'+(ar?'rtl':'ltr')+'"><body class="studio">' +
+        '<div class="application"><main class="canvas"><div class="finance-record">' +
+        '<dl class="fr-context">' +
+        '<div><dt>'+labels[0]+'</dt><dd>'+labels[1]+'</dd></div>' +
+        '<div><dt>'+labels[2]+'</dt><dd>23/12/2026</dd></div>' +
+        '<div><dt>'+labels[3]+'</dt><dd>'+labels[4]+'</dd></div>' +
+        '<div><dt>'+labels[5]+'</dt><dd>ILS</dd></div>' +
+        '</dl>' +
+        '<section class="fr-panel fr-settlement"><h2>'+labels[6]+'</h2><dl class="fr-position">' +
+        '<div><dt>'+labels[7]+'</dt><dd dir="ltr">200.00 ILS</dd></div>' +
+        '<div><dt>'+labels[8]+'</dt><dd dir="ltr">200.00 ILS</dd></div>' +
+        '<div><dt>'+labels[9]+'</dt><dd dir="ltr">0.00 ILS</dd></div>' +
+        '</dl></section>' +
+        '<section class="fr-panel"><div class="fr-person"><div class="fr-avatar">KS</div><div>Kareem Saeed</div></div></section>' +
+        '</div></main></div></body></html>'
+    );
+    for (const name of ['studio-theme','studio-scale','studio','studio-forms','studio-finance-record','studio-controls']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    for (const [width, height, enlarged] of [[1366, 768, false], [390, 844, false], [320, 640, true]]) {
+        await page.setViewportSize({width, height});
+        const state = await page.evaluate(async large => {
+            document.documentElement.style.fontSize = large ? '200%' : '';
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const ctx = document.querySelector('.fr-context');
+            const ctxRect = ctx.getBoundingClientRect();
+            const dds = [...ctx.querySelectorAll('dd')];
+            const dateDd = dds[1];
+            const dateRange = document.createRange();
+            dateRange.selectNodeContents(dateDd);
+            const dateLines = [...dateRange.getClientRects()].filter(r => r.width > 0);
+            const amountDd = document.querySelector('.fr-position dd');
+            const amtRange = document.createRange();
+            amtRange.setStart(amountDd.firstChild, 0);
+            amtRange.setEnd(amountDd.firstChild, 6); // "200.00"
+            const amtLines = [...amtRange.getClientRects()].filter(r => r.width > 0);
+            const avatar = document.querySelector('.fr-avatar');
+            const avRange = document.createRange();
+            avRange.selectNodeContents(avatar);
+            const avLines = [...avRange.getClientRects()].filter(r => r.width > 0);
+            return {
+                docOverflow: document.documentElement.scrollWidth - innerWidth,
+                ctxOverflow: ctx.scrollWidth - ctx.clientWidth,
+                ddOutside: dds.some(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.left < ctxRect.left - 1 || r.right > ctxRect.right + 1;
+                }),
+                dateSingleLine: dateLines.length > 0 && dateLines.every(r => Math.abs(r.top - dateLines[0].top) < 2),
+                amtSingleLine: amtLines.length > 0 && amtLines.every(r => Math.abs(r.top - amtLines[0].top) < 2),
+                avatarSingleLine: avLines.length > 0 && avLines.every(r => Math.abs(r.top - avLines[0].top) < 2),
+                ctxClipped: getComputedStyle(ctx).overflowX === 'hidden' || getComputedStyle(ctx).overflowX === 'clip',
+            };
+        }, enlarged);
+        assert.ok(state.docOverflow <= 1, `Finance record overflow ${locale} ${width}${enlarged?'@200%':''}: ${JSON.stringify(state)}`);
+        assert.ok(state.ctxOverflow <= 1 && !state.ddOutside, `fr-context overflow/outside ${locale} ${width}${enlarged?'@200%':''}: ${JSON.stringify(state)}`);
+        assert.equal(state.ctxClipped, false, `fr-context must not clip overflow ${locale} ${width}`);
+        assert.equal(state.dateSingleLine, true, `Date split mid-value ${locale} ${width}${enlarged?'@200%':''}`);
+        assert.equal(state.amtSingleLine, true, `Amount split mid-value ${locale} ${width}${enlarged?'@200%':''}`);
+        assert.equal(state.avatarSingleLine, true, `Avatar split ${locale} ${width}${enlarged?'@200%':''}`);
+    }
+    await page.close();
+    console.log(locale, 'finance record 1366/390/320@200% reflow passed');
+}
+
+async function checkTransferReversalReflow(browser, locale) {
+    const ar = locale === 'ar';
+    const labels = ar
+        ? ['التاريخ', 'نوع التحويل', 'من حساب', 'إلى حساب', 'المبلغ', 'ملاحظات', 'الحالة', 'الإجراءات', 'عكس التحويل', 'سبب العكس', 'مراجعة العكس', 'تحويل داخلي', 'نقد الصندوق', 'الرصيد البنكي', 'ساري']
+        : ['Date', 'Transfer Type', 'From Account', 'To Account', 'Amount', 'Notes', 'Status', 'Actions', 'Reverse transfer', 'Reason for reversal', 'Review reversal', 'Internal Transfer', 'Cash Box', 'Bank', 'Active'];
+    const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width:1366, height:768}});
+    page.setDefaultTimeout(5000);
+    await page.setContent(
+        '<!doctype html><html lang="'+locale+'" dir="'+(ar?'rtl':'ltr')+'"><body class="studio">' +
+        '<div class="application"><main class="canvas"><div class="record-workspace">' +
+        '<section class="record-panel"><header><h2>Recent transfers</h2></header>' +
+        '<table data-stack-records class="studio-grid treasury-transfers-table" data-grid-widths="11,17,13,13,11,12,11,12">' +
+        '<thead><tr>' + labels.slice(0, 8).map(h => '<th scope="col">'+h+'</th>').join('') + '</tr></thead>' +
+        '<tbody><tr>' +
+        '<td><bdi dir="ltr">2026-12-23</bdi></td>' +
+        '<td>'+labels[11]+'</td>' +
+        '<td>'+labels[12]+'</td>' +
+        '<td>'+labels[13]+'</td>' +
+        '<td><bdi dir="ltr">120.00 ILS</bdi></td>' +
+        '<td><bdi>Synthetic transfer</bdi></td>' +
+        '<td><span>'+labels[14]+'</span></td>' +
+        '<td><details class="transfer-reverse-disclosure">' +
+        '<summary>'+labels[8]+'</summary>' +
+        '<form method="post" action="/finance/transfers/1/reverse" class="studio-form transfer-reverse-form">' +
+        '<div class="transfer-reverse-field">' +
+        '<label for="reverse-reason-1">'+labels[9]+'</label>' +
+        '<input id="reverse-reason-1" type="text" name="reason" dir="auto" maxlength="240" required>' +
+        '</div>' +
+        '<div class="transfer-reverse-actions">' +
+        '<button type="submit" class="button secondary">'+labels[10]+'</button>' +
+        '</div></form></details></td>' +
+        '</tr></tbody></table></section></div></main></div></body></html>'
+    );
+    for (const name of ['studio-theme','studio-scale','studio','studio-workspace','studio-forms','studio-reports','studio-controls']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    await page.addScriptTag({path:'public/assets/js/studio-grid.js'});
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    for (const [width, height, enlarged] of [[1366, 768, false], [820, 1180, false], [390, 844, false], [320, 640, true]]) {
+        await page.setViewportSize({width, height});
+        const summary = page.locator('table details > summary').first();
+        await summary.focus();
+        await page.keyboard.press('Enter');
+        const state = await page.evaluate(async large => {
+            document.documentElement.style.fontSize = large ? '200%' : '';
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const details = document.querySelector('table details');
+            const panel = details.closest('section.record-panel');
+            const scroll = details.closest('.grid-scroll');
+            const cell = details.closest('.grid-cell') || details.closest('td');
+            const form = details.querySelector('form');
+            const label = form.querySelector('label');
+            const input = form.querySelector('input[name="reason"]');
+            const btn = form.querySelector('button[type="submit"]');
+            const boundsOf = el => {
+                const r = el.getBoundingClientRect();
+                return {left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width};
+            };
+            const panelRect = boundsOf(panel);
+            const cellRect = boundsOf(cell);
+            const row = details.closest('tr');
+            const statusCell = row.cells[row.cells.length - 2];
+            const rowEnd = getComputedStyle(row).direction === 'rtl' ? 'left' : 'right';
+            const controls = [label, input, btn].map(el => ({
+                tag: el.tagName,
+                rect: boundsOf(el),
+                clippedByPanel: el.getBoundingClientRect().left < panelRect.left - 1 || el.getBoundingClientRect().right > panelRect.right + 1 || el.getBoundingClientRect().bottom > panelRect.bottom + 1,
+                clippedByCell: el.getBoundingClientRect().left < cellRect.left - 1 || el.getBoundingClientRect().right > cellRect.right + 1 || el.getBoundingClientRect().bottom > cellRect.bottom + 1,
+                textOverflow: el.tagName === 'BUTTON' || el.tagName === 'LABEL' ? el.scrollWidth - el.clientWidth : 0,
+            }));
+            return {
+                open: details.open,
+                statusEndGap: Math.abs(boundsOf(row)[rowEnd] - boundsOf(statusCell)[rowEnd]),
+                docOverflow: document.documentElement.scrollWidth - innerWidth,
+                scrollOverflow: scroll ? scroll.scrollWidth - scroll.clientWidth : 0,
+                panelRect,
+                cellRect,
+                inputWidth: input.getBoundingClientRect().width,
+                labelForMatch: label.htmlFor === input.id && label.textContent.trim().length > 0,
+                hasPlaceholder: Boolean(input.getAttribute('placeholder')),
+                btnRect: boundsOf(btn),
+                controls,
+            };
+        }, enlarged);
+        const tag = `${locale} ${width}x${height}${enlarged ? '@200%' : ''}`;
+        if (width === 1366) assert.ok(state.statusEndGap <= 1, `Expanded transfer leaves a gap after status (${tag})`);
+        assert.equal(state.open, true, `Transfer reversal did not open via keyboard (${tag})`);
+        assert.equal(state.labelForMatch, true, `Transfer reversal label not associated with input (${tag})`);
+        assert.equal(state.hasPlaceholder, false, `Transfer reversal input must omit truncating placeholder (${tag})`);
+        assert.ok(state.docOverflow <= 1, `Transfer reversal doc overflow (${tag}): ${JSON.stringify(state)}`);
+        assert.ok(state.scrollOverflow <= 1, `Transfer reversal table horizontal overflow (${tag}): ${JSON.stringify(state)}`);
+        for (const c of state.controls) {
+            assert.equal(c.clippedByPanel, false, `Control ${c.tag} clipped by panel (${tag}): ${JSON.stringify(c)} vs ${JSON.stringify(state.panelRect)}`);
+            assert.equal(c.clippedByCell, false, `Control ${c.tag} clipped by cell (${tag}): ${JSON.stringify(c)} vs ${JSON.stringify(state.cellRect)}`);
+            assert.ok(c.textOverflow <= 1, `Control ${c.tag} text clipped (${tag}): ${JSON.stringify(c)}`);
+        }
+        assert.ok(state.inputWidth >= 140, `Reason input too narrow (${tag}): ${state.inputWidth}`);
+        await summary.focus();
+        await page.keyboard.press('Enter');
+        const closed = await page.evaluate(() => !document.querySelector('table details').open);
+        assert.equal(closed, true, `Transfer reversal did not close via keyboard (${tag})`);
+    }
+    await page.close();
+    console.log(locale, 'transfer reversal 1366/820/390/320@200% reflow passed');
+}
+
+async function checkMoneyOverviewSummaryReflow(browser, locale) {
+    const ar = locale === 'ar';
+    const items = ar
+        ? [
+            ['الأموال المستلمة', '01/12/2026 · 23/12/2026', '2,330.00 ILS'],
+            ['الأموال المدفوعة', '01/12/2026 · 23/12/2026', '130.00 ILS'],
+            ['الأموال المسجلة', 'حتى 23/12/2026', '2,200.00 ILS'],
+            ['مستحقات على المرضى', 'حتى 23/12/2026', '11,610.00 ILS'],
+            ['مستحقات على العيادة', 'حتى 23/12/2026', '0.00 ILS'],
+        ]
+        : [
+            ['Money received', '01/12/2026 · 23/12/2026', '2,330.00 ILS'],
+            ['Money paid', '01/12/2026 · 23/12/2026', '130.00 ILS'],
+            ['Recorded funds', 'As of 23/12/2026', '2,200.00 ILS'],
+            ['Patients owe', 'As of 23/12/2026', '11,610.00 ILS'],
+            ['Clinic owes', 'As of 23/12/2026', '0.00 ILS'],
+        ];
+    const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width:1366, height:768}});
+    page.setDefaultTimeout(5000);
+    await page.setContent(
+        '<!doctype html><html lang="'+locale+'" dir="'+(ar?'rtl':'ltr')+'"><body class="studio">' +
+        '<div id="application" class="application clinic-shell with-dock"><div id="studio-workspace" class="workspace">' +
+        '<main id="main" class="canvas"><div class="money-workspace money-overview">' +
+        '<section class="money-summary-panel" aria-labelledby="money-overview-title">' +
+        '<header><h2 id="money-overview-title">'+(ar?'ملخص مالية العيادة':'Clinic finances')+'</h2></header>' +
+        '<dl>' + items.map(([label, date, amount]) =>
+            '<div><dt>'+label+'<small class="money-summary-date">'+date+'</small></dt><dd dir="ltr">'+amount+'</dd></div>'
+        ).join('') + '</dl>' +
+        '</section></div></main></div></div></body></html>'
+    );
+    for (const name of ['studio-theme','studio-scale','studio','studio-workspace','studio-money']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    for (const [width, height, enlarged, expectedCols] of [[1366, 768, false, 5], [390, 844, false, 2], [320, 640, true, 1]]) {
+        await page.setViewportSize({width, height});
+        const state = await page.evaluate(async large => {
+            document.documentElement.style.fontSize = large ? '200%' : '';
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const panel = document.querySelector('.money-summary-panel');
+            const dl = panel.querySelector('dl');
+            const cards = [...dl.children];
+            const cols = getComputedStyle(dl).gridTemplateColumns.trim().split(/\s+/).length;
+            const range = document.createRange();
+            const textViolations = [];
+            const cardOverflows = [];
+            for (const card of cards) {
+                const cr = card.getBoundingClientRect();
+                const dd = card.querySelector('dd');
+                if (card.scrollWidth > card.clientWidth + 1 || dd.scrollWidth > dd.clientWidth + 1) {
+                    cardOverflows.push({text: dd.textContent.trim(), cardSw: card.scrollWidth, cardCw: card.clientWidth, ddSw: dd.scrollWidth, ddCw: dd.clientWidth});
+                }
+                for (const el of [card.querySelector('dt'), card.querySelector('.money-summary-date'), dd]) {
+                    if (!el) continue;
+                    for (const child of el.childNodes) {
+                        if (child.nodeType !== 3 || !child.nodeValue.trim()) continue;
+                        range.selectNodeContents(child);
+                        for (const tr of range.getClientRects()) {
+                            if (tr.left < cr.left - 1 || tr.right > cr.right + 1 || tr.left < -1 || tr.right > innerWidth + 1) {
+                                textViolations.push({text: child.nodeValue.trim(), left: Math.round(tr.left*10)/10, right: Math.round(tr.right*10)/10, cardLeft: Math.round(cr.left*10)/10, cardRight: Math.round(cr.right*10)/10, innerWidth});
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            const beforeX = document.scrollingElement.scrollLeft;
+            window.scrollTo(50, 0);
+            const scrolledX = window.scrollX;
+            window.scrollTo(0, 0);
+            return {
+                cols,
+                docOverflow: document.documentElement.scrollWidth - innerWidth,
+                bodyOverflow: document.body.scrollWidth - innerWidth,
+                panelOverflow: panel.scrollWidth - panel.clientWidth,
+                dlOverflow: dl.scrollWidth - dl.clientWidth,
+                scrolledX,
+                beforeX,
+                cardOverflows,
+                textViolations,
+            };
+        }, enlarged);
+        const tag = `${locale} ${width}x${height}${enlarged ? '@200%' : ''}`;
+        assert.ok(state.docOverflow <= 1, `Money summary doc overflow (${tag}): ${JSON.stringify(state)}`);
+        assert.ok(state.bodyOverflow <= 1, `Money summary body overflow (${tag}): ${JSON.stringify(state)}`);
+        assert.equal(state.scrolledX, 0, `Money summary horizontally scrollable (${tag}): ${JSON.stringify(state)}`);
+        assert.ok(state.panelOverflow <= 1, `Money summary panel overflow (${tag}): ${JSON.stringify(state)}`);
+        assert.ok(state.dlOverflow <= 1, `Money summary dl overflow (${tag}): ${JSON.stringify(state)}`);
+        assert.deepEqual(state.cardOverflows, [], `Money summary card/dd overflow (${tag}): ${JSON.stringify(state.cardOverflows)}`);
+        assert.deepEqual(state.textViolations, [], `Money summary text outside bounds (${tag}): ${JSON.stringify(state.textViolations)}`);
+        assert.equal(state.cols, expectedCols, `Money summary column count mismatch (${tag}): ${state.cols} !== ${expectedCols}`);
+    }
+    await page.close();
+    console.log(locale, 'money overview summary 1366/390/320@200% reflow passed');
+}
+
 (async () => {
     const browser = await chromium.launch({chromiumSandbox:true, executablePath:process.env.CHROMIUM});
     try {
-        for (const locale of ['en','ar']) for (const width of [390,1366]) await check(browser, locale, width);
+        for (const locale of ['en','ar']) {
+            for (const width of [390,1366]) await check(browser, locale, width);
+            await checkFinanceRecordReflow(browser, locale);
+            await checkTransferReversalReflow(browser, locale);
+            await checkMoneyOverviewSummaryReflow(browser, locale);
+        }
     } finally { await browser.close(); }
 })();

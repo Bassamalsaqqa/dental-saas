@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Libraries\ApiRuntimeContext;
 use CodeIgniter\Database\BaseConnection;
 use App\Models\InventoryStockMovementModel;
+use App\Models\InventoryBatchModel;
 
 class InventoryMovementService
 {
@@ -90,16 +91,7 @@ class InventoryMovementService
             'created_by' => $createdBy,
         ];
 
-        if (!$this->movementModel->insert($payload) || $this->db->affectedRows() !== 1) {
-            $rawErrors = $this->movementModel->errors();
-            $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
-            log_message('error', 'Inventory movement insert failed: event=INVENTORY_MOVEMENT_INSERT_FAILED fields={fields}', [
-                'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
-            ]);
-            throw new \RuntimeException('Failed to record inventory movement.');
-        }
-
-        $movementId = InventoryStockService::integer($this->movementModel->getInsertID());
+        $movementId = $this->insertMovement($payload);
         if ($batchId !== null || $quantityAfter === 0) {
             // At zero no lot can still have stock. A mixed withdrawal still has no single batch ID.
             $balances = $this->db->table('inventory_batches')->where([
@@ -117,6 +109,90 @@ class InventoryMovementService
         }
         $this->requireTransaction();
         return $movementId;
+    }
+
+    private function insertMovement(array $payload): int
+    {
+        if (!$this->movementModel->insert($payload) || $this->db->affectedRows() !== 1) {
+            $rawErrors = $this->movementModel->errors();
+            $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+            log_message('error', 'Inventory movement insert failed: event=INVENTORY_MOVEMENT_INSERT_FAILED fields={fields}', [
+                'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+            ]);
+            throw new \RuntimeException('Failed to record inventory movement.');
+        }
+
+        return InventoryStockService::integer($this->movementModel->getInsertID());
+    }
+
+    public function correct(int $clinicId, int $id, array $input): array
+    {
+        $stock = new InventoryStockService($this->db);
+        return $stock->transaction($clinicId, function () use ($stock, $clinicId, $id, $input) {
+            $item = $stock->lockReviewedRow($clinicId, $id, $input['record_revision'] ?? null);
+            $sourceId = InventoryStockService::integer($input['source_movement_id'] ?? null);
+            $review = (new InventoryCorrection($this->db))->review($item, $sourceId);
+            $quantity = InventoryStockService::integer($input['adjustment'] ?? null);
+            $code = $input['correction_reason'] ?? null;
+            $note = is_string($input['reason'] ?? '') ? trim($input['reason'] ?? '') : null;
+            if (!$review) {
+                throw new \DomainException(lang('StockCorrection.blocked'));
+            }
+            $invalidKey = InventoryCorrection::invalidInputKey($review, $quantity, $code, $note);
+            if ($invalidKey !== null) {
+                throw new \DomainException(lang('StockCorrection.'.$invalidKey));
+            }
+            $source = $review['source'];
+            $reason = lang('StockCorrection.'.$code).($note === '' ? '' : ' · '.$note);
+            $delta = (int) $source['quantity_change'] > 0 ? -$quantity : $quantity;
+            $after = (int) $item['quantity'] + $delta;
+            $this->requireTransaction();
+            if ($source['movement_type'] === 'usage_consume') {
+                $this->requireUsage($clinicId, (int) $source['reference_id'], $id, -(int) $source['quantity_change']);
+            }
+            $cost = InventoryStockService::unitCost($source['unit_cost']);
+            $total = round($quantity * $cost, 2);
+            if ($total > 9999999999.99) {
+                throw new \DomainException(lang('StockCorrection.blocked'));
+            }
+            $stock->writeQuantity($clinicId, $item, $after);
+            $movement = $this->insertMovement([
+                'clinic_id'=>$clinicId, 'inventory_id'=>$id, 'batch_id'=>$source['batch_id'],
+                'movement_type'=>$delta > 0 ? 'manual_adjust_in' : 'manual_adjust_out',
+                'quantity_before'=>(int) $item['quantity'], 'quantity_change'=>$delta, 'quantity_after'=>$after,
+                'unit_cost'=>$cost, 'total_cost'=>$total, 'reference_type'=>'stock_correction',
+                'reference_id'=>$sourceId, 'notes'=>$reason, 'created_by'=>InventoryStockService::actor(),
+            ]);
+            if ($source['batch_id'] !== null) {
+                $batch = $review['batch'];
+                $remaining = (int) $batch['remaining_qty'] + $delta;
+                $ok = $this->db->table('inventory_batches')->where([
+                    'clinic_id'=>$clinicId, 'inventory_id'=>$id, 'id'=>$batch['id'], 'remaining_qty'=>$batch['remaining_qty'],
+                ])->update(['remaining_qty'=>$remaining, 'updated_at'=>date('Y-m-d H:i:s')]);
+                if (!$ok || $this->db->affectedRows() !== 1) {
+                    throw new \RuntimeException('Inventory batch changed.');
+                }
+                // Legacy unassigned withdrawals can cap a lot below its stored quantity.
+                if ($remaining > 0) {
+                    $updated = (new InventoryBatchModel($this->db))->correctionBatch($clinicId, $id, (int) $batch['id']);
+                    if ((int) ($updated['balance_qty'] ?? -1) !== $remaining) {
+                        throw new \DomainException(lang('StockCorrection.blocked'));
+                    }
+                }
+            }
+            $this->requireTransaction();
+            return [
+                'movement_id' => $movement,
+                'new_quantity' => $after,
+                'delta' => $delta,
+                'reason' => $reason,
+                'correction_reason' => $code,
+                'quantity_only' => true,
+                'reentry_required' => InventoryCorrection::requiresReentry($code),
+                'unit_cost' => $cost,
+                'total_cost' => $total,
+            ];
+        });
     }
 
     /** Under the stock lock, follow only an uninterrupted chain from one receipt into empty stock. */
@@ -138,7 +214,14 @@ class InventoryMovementService
                 AND NOT EXISTS (
                     SELECT 1 FROM $moves d
                     WHERE d.clinic_id = b.clinic_id AND d.inventory_id = b.inventory_id AND d.id > r.id
-                      AND (d.quantity_change >= 0 OR d.batch_id IS NULL OR d.batch_id <> b.id)
+                      AND (d.batch_id IS NULL OR d.batch_id <> b.id OR (d.quantity_change >= 0 AND NOT EXISTS (
+                          SELECT 1 FROM $moves original
+                          WHERE d.reference_type = 'stock_correction' AND d.movement_type = 'manual_adjust_in'
+                            AND original.id = d.reference_id AND original.clinic_id = d.clinic_id
+                            AND original.inventory_id = d.inventory_id AND original.batch_id = d.batch_id
+                            AND original.id > r.id AND original.id < d.id AND original.quantity_change < 0
+                            AND d.quantity_change BETWEEN 1 AND -original.quantity_change
+                      )))
                 )
              WHERE m.clinic_id = ? AND m.inventory_id = ?
              ORDER BY m.id DESC LIMIT 1 FOR UPDATE NOWAIT",

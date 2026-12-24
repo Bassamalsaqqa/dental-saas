@@ -113,7 +113,9 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
 
     private function localizedReport(string $locale, string $method, mixed ...$args): mixed
     {
-        $controller = new Reports();
+        $controller = new class extends Reports {
+            protected function hasPermission($module, $action) { return false; }
+        };
         $request = $this->createStub(\CodeIgniter\HTTP\IncomingRequest::class);
         $request->method('getLocale')->willReturn($locale);
         (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);

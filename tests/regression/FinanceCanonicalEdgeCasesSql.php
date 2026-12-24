@@ -1108,6 +1108,7 @@ try {
 
     // Test B3: Validation rejection when from_account === to_account
     $sameAccountPayload = [
+        'expected_currency' => 'ILS',
         'from_account' => 'safe_cash',
         'to_account' => 'safe_cash',
         'amount' => '400.00',
@@ -1122,6 +1123,7 @@ try {
 
     // Test B4: First deliberate transfer write (400.00 safe_cash -> bank)
     $validTransferPayload = [
+        'expected_currency' => 'ILS',
         'from_account' => 'safe_cash',
         'to_account' => 'bank',
         'amount' => '400.00',
@@ -1145,6 +1147,7 @@ try {
     // Context: Current application design has no policy or constraint prohibiting negative book balances on liquidity accounts.
     // Transfers record factual liquidity movements. Transferring 10,000.00 from safe_cash succeeds even though safe_cash has only 1,000.00 balance.
     $overdraftPayload = [
+        'expected_currency' => 'ILS',
         'from_account' => 'safe_cash',
         'to_account' => 'bank',
         'amount' => '10000.00',

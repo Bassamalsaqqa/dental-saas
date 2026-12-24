@@ -27,37 +27,43 @@
             </noscript>
         </div>
     </form>
-<?php else: ?>
+<?php else:
+    $open = $statement['open_invoices'];
+    $single = $open['count'] === 1;
+?>
     <section class="record-panel receive-invoices">
         <header>
-            <h2 tabindex="-1" autofocus><bdi><?= esc($account['name']) ?></bdi> · <bdi dir="ltr"><?= esc($account['code']) ?></bdi></h2>
-            <a class="button secondary" href="<?= esc($url(['account' => '', 'q' => '']), 'attr') ?>"><?= esc(lang('Finance.receiveOtherPatient')) ?></a>
+            <h2 id="receive-patient" tabindex="-1" <?= !$open['count'] ? 'autofocus' : '' ?>><bdi><?= esc($account['name']) ?></bdi> · <bdi dir="ltr"><?= esc($account['code']) ?></bdi></h2>
+            <a class="button secondary" href="<?= esc($url(['account' => '', 'q' => '', 'page' => null]), 'attr') ?>"><?= esc(lang('Finance.receiveOtherPatient')) ?></a>
         </header>
-        <?php if ($current_settlements): ?>
-            <h3><?= esc(lang('Finance.receiveSelectInvoice')) ?></h3>
+        <?php if ($open['uncertain']): ?><p class="money-warning"><?= esc(lang('ReceiptHandoff.uncertain')) ?></p><?php endif ?>
+        <?php if ($open['incompatible']): ?><p class="money-warning"><?= esc(lang('ReceiptHandoff.incompatible')) ?></p><?php endif ?>
+        <?php if ($open['count']): ?>
+            <h3 tabindex="-1" <?= $single ? '' : 'autofocus' ?> aria-describedby="receive-patient"><?= esc(lang('Finance.receiveSelectInvoice')) ?></h3>
+            <p><?= esc(lang('ReceiptHandoff.summary', ['count' => $open['count'],
+                'total' => "\u{2066}" . $open['total'] . ' ' . $open['currency'] . "\u{2069}"])) ?></p>
             <ul>
-                <?php foreach ($statement['rows'] as $row): ?>
+                <?php foreach ($open['rows'] as $row): ?>
                     <?php
-                    if (!isset($current_settlements[$row['id']])) continue;
                     $from = 'finance/statements?' . http_build_query(['kind' => 'patient', 'task' => 'receive',
                         'account' => $filters['account'], 'page' => $page]);
-                    $invoice = workflow_context_url('finance/' . $row['finance_id'], $from);
+                    $invoice = workflow_context_url('finance/' . $row['id'], $from);
                     ?>
                     <li>
                         <div id="receive-invoice-<?= (int) $row['id'] ?>">
                             <a href="<?= esc($invoice . '#finance-settlement', 'attr') ?>">
-                                <bdi><?= esc($row['reference']) ?></bdi> · <bdi dir="ltr"><?= esc(formatDate($row['document_date'])) ?></bdi>
+                                <bdi><?= esc($row['number']) ?></bdi> · <bdi dir="ltr"><?= esc(formatDate($row['date'])) ?></bdi>
                             </a>
-                            <div><?= esc(lang('Finance.remainingNow')) ?> <strong><bdi dir="ltr"><?= esc($current_settlements[$row['id']]) ?></bdi></strong></div>
+                            <div><?= esc(lang('Finance.remainingNow')) ?> <strong><bdi dir="ltr"><?= esc($row['due'] . ' ' . $open['currency']) ?></bdi></strong></div>
                         </div>
-                        <a class="button primary" href="<?= esc($invoice . '#record-payment', 'attr') ?>" aria-describedby="receive-invoice-<?= (int) $row['id'] ?>">
+                        <a class="button primary" href="<?= esc($invoice . '#record-payment', 'attr') ?>" <?= $single ? 'autofocus' : '' ?> aria-describedby="receive-patient receive-invoice-<?= (int) $row['id'] ?>">
                             <?= esc(lang('Finance.receiveInvoicePayment')) ?>
                         </a>
                     </li>
                 <?php endforeach ?>
             </ul>
-        <?php else: ?>
-            <p><?= esc(lang('Finance.receiveCheckPage')) ?></p>
+        <?php elseif (!$open['uncertain'] && !$open['incompatible']): ?>
+            <p><?= esc(lang('ReceiptHandoff.none')) ?></p>
         <?php endif ?>
     </section>
 <?php endif ?>

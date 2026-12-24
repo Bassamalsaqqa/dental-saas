@@ -298,6 +298,13 @@ class FinanceApiMutationService
                 return $existing;
             }
 
+            if (ReceiptAllocation::history($this->db, $clinicId, $id, true)) {
+                throw new FinanceValidationException(['receipt'=>lang('ReceiptLink.locked')]);
+            }
+            $hasClassification = ReceiptAllocation::hasClassification($this->db, $clinicId, $id, true);
+            if ($hasClassification && ReceiptAllocation::changesClassifiedTerms($existing, $payload)) {
+                throw new FinanceConflictException(lang('ReceiptLink.classificationEditLocked'));
+            }
             InvoiceLifecyclePolicy::assertCanUpdate($existing, array_keys($payload));
 
             $historyFields = self::HISTORY_SENSITIVE_FIELDS;
@@ -495,6 +502,9 @@ class FinanceApiMutationService
 
             if (empty($cleanUpdate)) {
                 $cleanUpdate = ['updated_at' => date('Y-m-d H:i:s')];
+            }
+            if ($hasClassification && ReceiptAllocation::changesClassifiedTerms($existing, $cleanUpdate)) {
+                throw new FinanceConflictException(lang('ReceiptLink.classificationEditLocked'));
             }
 
             if (!$this->model->where('clinic_id', $clinicId)->update($id, $cleanUpdate)) {

@@ -125,13 +125,14 @@ namespace {
     define('APPPATH', __DIR__ . '/../../app/');
     require APPPATH . 'Controllers/BaseController.php';
     require APPPATH . 'Controllers/Reports.php';
+    require APPPATH . 'Libraries/StudioContext.php';
     require APPPATH . 'Services/FinanceDocumentSummary.php';
     require APPPATH . 'Libraries/TreatmentCatalog.php';
     require APPPATH . 'Libraries/ReportOptions.php';
     require APPPATH . 'Libraries/AppointmentLabels.php';
     require APPPATH . 'Services/AppointmentVisitStageService.php';
     function check(bool $ok, string $case) { if (!$ok) throw new RuntimeException($case); }
-    function session() { return $GLOBALS['fixture']; }
+    function session($key = null) { return $key === null ? $GLOBALS['fixture'] : $GLOBALS['fixture']->get($key); }
     function service($name) { return session(); }
     function redirect() { return session(); }
     function settings() { return session(); }
@@ -195,6 +196,11 @@ namespace {
         public function getPath() { return '/reports'; }
         public function getCurrencySymbol() { return 'X'; }
         public function setStatusCode($code) { $this->status = $code; return $this; }
+        public function isAJAX() { return true; }
+        public function setHeader($key, $value) {
+            check($key === 'Cache-Control' && $value === 'no-store', 'uncached verification');
+            return $this;
+        }
         public function setJSON($data) { return [$this->status, $data]; }
         protected function view(string $name, array $data = [], array $options = []): string {
             return view('reports/content', $data);
@@ -220,6 +226,12 @@ namespace {
         foreach (['Reports', 'TenantMisc', 'Studio', 'Finance', 'Treatment', 'UI', 'Examination'] as $file) {
             foreach (require APPPATH . "Language/$locale/$file.php" as $key => $label) $labels["$file.$key"] = $label;
         }
+        $fixture = new Fixture();
+        $fixture->query = ['verify_context'=>'1'];
+        $fixture->permission = $fixture->directory = false;
+        check($fixture->index() === [200, ['context'=>App\Libraries\StudioContext::marker(),
+            'finance'=>false, 'patients'=>false]], 'return checks current permissions');
+        check(!$fixture->patientReads && !$fixture->financialReads && !$fixture->reportReads, 'context only');
         $fixture = new Fixture();
         $fixture->query = ['report_type'=>'appointments', 'date_mode'=>'custom', 'date_range'=>'',
             'custom_from'=>'2026-01-31', 'custom_to'=>'2026-01-01', 'patient_id'=>'71',

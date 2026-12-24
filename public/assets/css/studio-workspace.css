@@ -117,6 +117,8 @@
             display: grid;
             grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
             align-items: baseline;
+            max-width: none;
+            width: auto;
             height: auto;
             gap: 4px 12px;
             padding: 2px;

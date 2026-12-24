@@ -14,6 +14,8 @@ return [
     'value' => 'Value',
     'allDates' => 'All dates',
     'through' => 'Total through {date}',
+    'printCheck' => 'Use “Print current page” in the report so we can verify clinic access before printing.',
+    'verifyFailed' => 'We couldn’t verify access to this report.',
     'contextChanged' => 'The clinic or account changed. Reopen reports and check the clinic before applying filters.',
     'reopen' => 'Reopen reports',
     'total_examinations' => 'Examinations across all dates',

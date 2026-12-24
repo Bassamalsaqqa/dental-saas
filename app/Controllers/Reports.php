@@ -15,7 +15,7 @@ use CodeIgniter\Exceptions\PageNotFoundException;
 class Reports extends BaseController
 {
     private const ALLOWED_REPORT_TYPES = ['overview', 'patients', 'examinations', 'appointments', 'treatments'];
-    private const ALLOWED_DATE_RANGES = ['7', '30', '90', '365'];
+    private const ALLOWED_DATE_RANGES = ['1', '7', 'month', '30', '90', '365'];
     private const ALLOWED_EXPORT_FORMATS = ['pdf', 'excel', 'csv'];
     private const ALLOWED_DATE_MODES = ['relative', 'custom'];
     private const ALLOWED_COMPARE_MODES = ['none', 'previous_period'];
@@ -62,6 +62,9 @@ class Reports extends BaseController
     private function getReportWindow(string $dateRange): array
     {
         $end = new \DateTimeImmutable('today');
+        if ($dateRange === 'month') {
+            return [$end->format('Y-m-01'), $end->format('Y-m-d')];
+        }
         $offset = (int) $dateRange - 1;
         return [$end->modify("-{$offset} days")->format('Y-m-d'), $end->format('Y-m-d')];
     }
@@ -177,7 +180,7 @@ class Reports extends BaseController
             'invalid_fields' => $invalidFields,
             'filter_error' => !$validPeriod ? 'TenantMisc.reportDatesRequired'
                 : ($invalid ? 'Reports.invalid' : ($patientId === -1 ? 'TenantMisc.reportPatientRequired' : null)),
-            'period_label' => !$validPeriod ? '' : ($dateMode === 'custom'
+            'period_label' => !$validPeriod ? '' : (in_array($dateRange, ['1', 'month'], true) || $dateMode === 'custom'
                 ? lang('TenantMisc.customPeriodLabel', ['from' => $startDate, 'to' => $endDate])
                 : lang('TenantMisc.relativePeriodLabel', ['days' => $dateRange, 'from' => $startDate, 'to' => $endDate])),
         ];
@@ -431,7 +434,14 @@ class Reports extends BaseController
                 continue;
             }
             $query->groupStart();
-            foreach ($fields as $field) {
+            $labels = ReportOptions::labels($type);
+            foreach ($fields as $key => $field) {
+                // Search the visible localized statuses and procedure names as well as stored keys.
+                foreach ($labels[$key] ?? [] as $code => $label) {
+                    if (stripos($label, $term) !== false) {
+                        $query->orWhere($field, $code);
+                    }
+                }
                 $query->orLike(new \CodeIgniter\Database\RawSql($field), $term);
             }
             $query->groupEnd();
@@ -479,6 +489,17 @@ class Reports extends BaseController
                 $row['total_amount'] = $event['signed_amount_base'];
                 foreach (['currency', 'base_currency', 'amount_original', 'exchange_rate', 'event_source'] as $key) {
                     $row[$key] = $event[$key];
+                }
+            }
+            unset($row);
+        } elseif (!$cash && $rows && $this->hasPermission($type, 'view')) {
+            $route = match ($type) {
+                'patients' => 'patient', 'appointments' => 'appointment',
+                'examinations' => 'examination', 'treatments' => 'treatment',
+            };
+            foreach ($rows as &$row) {
+                if ((int) ($row['id'] ?? 0) > 0) {
+                    $row['row_href'] = base_url($route . '/' . (int) $row['id']);
                 }
             }
             unset($row);
@@ -550,6 +571,13 @@ class Reports extends BaseController
             $requestedReportType = $this->request->getGet('report_type') ?? $this->request->getGet('type');
             $grants = $this->planGuard->reportGrants($clinicId);
             $canAccessFinance = $grants['finance'] && $this->hasPermission('finance', 'reports');
+            if ($this->request->getGet('verify_context') === '1' && $this->request->isAJAX()) {
+                return $this->response->setHeader('Cache-Control', 'no-store')->setJSON([
+                    'context' => \App\Libraries\StudioContext::marker(),
+                    'finance' => $canAccessFinance,
+                    'patients' => $this->hasPermission('patients', 'view'),
+                ]);
+            }
             $legacyFinance = is_string($requestedReportType) && strtolower(trim($requestedReportType)) === 'finance';
             if ($legacyFinance && !$canAccessFinance) {
                 throw PageNotFoundException::forPageNotFound();

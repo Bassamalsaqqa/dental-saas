@@ -58,6 +58,12 @@ $missing = [];
             <?php if ($canViewFile): ?>
                 <a class="button primary" href="<?= $recordLink('odontogram/' . $patientId . '?examination_id=' . $examId) ?>"><?= $studioIcon('tooth') ?><?= esc($tr('open_visit_chart')) ?></a>
             <?php endif ?>
+            <?php if ($clinicalNoteSigned && $clinicalNoteAddenda): ?>
+                <a class="button secondary" href="#latest-addendum"><?= esc(lang('ClinicalReview.latest')) ?></a>
+            <?php endif ?>
+            <?php if ($canAddendum): ?>
+                <a class="button secondary" href="#clinical-review"><?= esc($tr('add_note_addendum')) ?></a>
+            <?php endif ?>
             <?php if ($canReviewNote): ?>
                 <a class="button secondary" href="#clinical-review"><?= esc($tr('review_note')) ?></a>
             <?php endif ?>
@@ -88,6 +94,7 @@ $missing = [];
     <div class="clinical-record-layout">
         <div class="clinical-record-narrative">
             <section class="record-panel">
+                <?php if ($clinicalNoteSigned): ?><p class="clinical-record-status"><?= esc(lang('ClinicalReview.original')) ?></p><?php endif ?>
                 <header><h2><?= esc($tr('chief_complaint')) ?></h2></header>
                 <p class="clinical-narrative clinical-primary-narrative" dir="auto"><?= esc(($examination['chief_complaint'] ?? '') !== '' ? $examination['chief_complaint'] : $tr('na')) ?></p>
             </section>
@@ -147,7 +154,11 @@ $missing = [];
                         <?php $status = $row['status'] ?? ''; $label = lang('Treatment.status_values')[$status] ?? $status; ?>
                         <?php if ($v4Can('treatments', 'view')): ?>
                             <a href="<?= $recordLink('treatment/' . (int) $row['id']) ?>">
-                                <strong><bdi><?= esc($row['treatment_name'] ?? '') ?></bdi></strong><span><?= esc($label) ?></span>
+                                <strong><bdi><?= esc($row['treatment_name'] ?? '') ?></bdi>
+                                    <?php if (trim((string) ($row['tooth_number'] ?? '')) !== ''): ?>
+                                        · <?= esc($tr('tooth')) ?> <bdi dir="ltr"><?= esc($row['tooth_number']) ?></bdi>
+                                    <?php endif ?>
+                                </strong><span><?= esc($label) ?></span>
                             </a>
                         <?php else: ?>
                             <p><bdi><?= esc($row['treatment_name'] ?? '') ?></bdi> · <?= esc($label) ?></p>
@@ -175,7 +186,7 @@ $missing = [];
                             <a class="button secondary" href="<?= $recordLink('finance/create?' . http_build_query(['patient_id' => $patientId, 'transaction_type' => 'invoice', 'clinical_charge_line_ids' => $invoiceableChargeLineIds])) ?>"><?= esc($tr('create_invoice_from_work')) ?> · <bdi><?= esc($invoiceableChargeTotal) ?></bdi></a>
                         <?php endif ?>
                         <?php if ($v4Can('appointments', 'create')): ?>
-                            <a class="button secondary" href="<?= $recordLink('appointment/create?' . http_build_query(['patient_id' => $patientId, 'appointment_type' => 'follow_up', 'examination_id' => $examId])) ?>"><?= esc($tr('schedule_follow_up')) ?></a>
+                            <a class="button secondary" href="<?= $recordLink('appointment/create?' . http_build_query(['patient_id' => $patientId, 'appointment_type' => 'follow_up', 'examination_id' => $examId])) ?>"><?= esc(lang('ClinicalReview.followUp')) ?></a>
                         <?php endif ?>
                     </nav>
                 </section>

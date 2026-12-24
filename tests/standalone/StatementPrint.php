@@ -37,10 +37,10 @@ namespace App\Services {
         public const PAGE_SIZE = 100;
         public function accounts(...$args): array { session()->reads++; return []; }
         public function selectedStatement($clinic, $kind, $id, $anchor, $start, $end, $edit, $page,
-            $eventPage, $currency, $emit, $tag): array
+            $eventPage, $currency, $emit, $tag = null, bool $receive = false): array
         {
             session()->reads++;
-            check($clinic === session()->clinic && !$edit, 'session scope and read only');
+            check($clinic === session()->clinic && !$edit && !$receive, 'session scope and read only');
             $directory = [31 => [42 => 'Synthetic & تجربة', 44 => 'Empty'], 99 => [43 => 'Other clinic']];
             if (!isset($directory[$clinic][$id])) return [];
             $account = ['id'=>$id, 'name'=>$directory[$clinic][$id]];

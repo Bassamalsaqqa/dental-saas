@@ -24,7 +24,7 @@ $listTitle = lang($recent ? 'Studio.recentMissed' : 'Studio.allVisits');
                     $date = formatDate($row['appointment_date']);
                     $time = formatTime($row['appointment_time']);
                     $stage = $stageLabels[$row['status']] ?? $row['status'];
-                    $canRebook = $canBook && $patientId > 0 && in_array($row['status'], ['cancelled', 'no_show'], true);
+                    $canRebook = $canBook && $canView && $patientId > 0 && in_array($row['status'], ['cancelled', 'no_show'], true);
                     $next = $recent && $canView && $patientId > 0 ? ($row['next_appointment'] ?? null) : null;
                     ?>
                     <tr>
@@ -47,8 +47,8 @@ $listTitle = lang($recent ? 'Studio.recentMissed' : 'Studio.allVisits');
                             <?php if ($canRebook): ?>
                                 <a class="button secondary visit-rebook"
                                    aria-describedby="visit-patient-<?= $visitId ?> visit-when-<?= $visitId ?> visit-stage-<?= $visitId ?><?= $next ? ' visit-next-'.$visitId : '' ?>"
-                                   href="<?= esc(workflow_context_url('appointment/create?patient_id='.$patientId, $listReturn), 'attr') ?>">
-                                    <?= $studioIcon('plus') ?><?= esc(lang($next ? 'Studio.bookAnother' : 'Studio.rebook')) ?>
+                                   href="<?= esc(workflow_context_url($next ? 'appointment/create?patient_id='.$patientId : 'appointment/create?rebook_from='.$visitId, $listReturn), 'attr') ?>">
+                                    <?= $studioIcon('plus') ?><?= esc(lang($next ? 'Studio.bookAnother' : 'AppointmentRebooking.title')) ?>
                                 </a>
                             <?php endif ?>
                         </td>

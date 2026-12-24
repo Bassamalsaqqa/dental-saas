@@ -42,6 +42,9 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
     .patient-create-modal [data-medical-alert-item] {
         align-self: start;
     }
+    .patient-create-modal .overflow-y-auto {
+        scroll-padding-block: 12px;
+    }
     @media (prefers-reduced-motion: reduce) {
         .patient-create-modal__backdrop,
         .patient-create-modal__panel {
@@ -66,9 +69,11 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
     <div id="newPatientModal" class="app-scale-modal patient-create-modal fixed inset-0 z-[2147483600] hidden overflow-hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="newPatientModalTitle" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
         <div class="patient-create-modal__backdrop fixed inset-0 bg-slate-950/45 backdrop-blur-sm" data-patient-create-modal-close></div>
         <div class="patient-create-modal__shell relative z-10 flex h-full items-center justify-center p-4" data-patient-create-modal-close>
-            <form id="newPatientQuickCreateForm" action="<?= base_url('patient/store') ?>" method="POST" class="patient-create-modal__panel flex w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" data-patient-create-form data-select2-dropdown-parent onclick="event.stopPropagation()">
+            <form id="newPatientQuickCreateForm" action="<?= base_url('patient/store') ?>" method="POST" class="patient-create-modal__panel flex w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" data-patient-create-form autocomplete="off" data-select2-dropdown-parent onclick="event.stopPropagation()">
                 <?= csrf_field() ?>
                 <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+                <input type="hidden" name="registration_contract" value="issued">
+                <input type="hidden" name="registration_key" value="<?= \App\Libraries\PatientRegistrationKey::issue() ?>">
                 <input type="hidden" name="return_to" value="<?= esc($modalReturnTo) ?>">
                 <input type="hidden" name="source_modal" value="patient_quick_create">
                 <?php if (has_permission('patients', 'view')): ?>
@@ -209,7 +214,7 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
             });
             window.setTimeout(function () {
                 initializeNewPatientModalContent(modal);
-                const firstField = modal.querySelector('#first_name');
+                const firstField = modal.querySelector('#phone');
                 if (firstField && typeof firstField.focus === 'function') {
                     firstField.focus({ preventScroll: true });
                 }

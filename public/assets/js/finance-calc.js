@@ -112,12 +112,17 @@
       for (const [link, key] of [[statement, 'account'], [fullPage, 'patient_id']]) {
         if (!link) continue;
         const url = new URL(link.href);
+        if (link === statement) {
+          url.searchParams.delete('account');
+          url.searchParams.set('task', 'receive');
+        }
         if (selected) url.searchParams.set(key, patient.value);
         else url.searchParams.delete(key);
         link.href = url.href;
       }
     };
     patient.addEventListener('change', sync);
+    patient.addEventListener('patientselection', sync);
     // A replacement search clears the select silently. Escape restores it and stops bubbling.
     form.addEventListener('input', event => {
       if (event.target.id === patient.id + '-search') sync();

@@ -17,7 +17,6 @@ $pageUrl = static fn(int $number) => $directoryUrl . '?' . http_build_query(['se
         <a class="button secondary" href="<?= site_url('finance/statements?kind=employee') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
     </header>
     <?php if (session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
-    <?php if (session('success')): ?><p role="status"><?= esc(session('success')) ?></p><?php endif; ?>
     <form method="post" action="<?= esc($directoryUrl, 'attr') ?>" class="record-panel analysis-period">
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>

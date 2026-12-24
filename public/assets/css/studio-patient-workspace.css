@@ -290,6 +290,11 @@
 
 /* Keep financial tables inside their scroll region in both text directions. */
 .patient-finance-workspace .patient-form-stack{grid-template-columns:minmax(0,1fr)}
+.patient-workspace .patient-finance-workspace .record-scroll{width:100%;min-width:0}
+.patient-workspace .patient-finance-workspace .patient-record-table[data-record-type="finances"] .grid-cell{height:auto;max-height:none;overflow:visible}
+.patient-workspace .patient-finance-workspace .patient-record-table[data-record-type="finances"] td .grid-cell>bdi{white-space:normal;overflow-wrap:break-word;align-self:flex-start;max-width:100%}
+.patient-workspace .patient-finance-workspace .patient-record-table[data-record-type="finances"] .grid-cell-reader{position:static;align-self:flex-end;margin-top:4px;min-width:44px;min-height:44px}
+.patient-workspace .patient-finance-workspace .patient-record-table[data-record-type="finances"] .patient-table-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .patient-timeline-list{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
 .patient-timeline-link{display:grid;grid-template-columns:minmax(0,1fr) fit-content(45%);gap:4px 12px;align-items:baseline;padding:14px 16px;border-radius:12px;background:var(--color-surface-raised);color:var(--color-ink);overflow-wrap:anywhere;line-height:1.5;font-size:var(--studio-font-17,17px)}
 .patient-timeline-title{font-weight:750}

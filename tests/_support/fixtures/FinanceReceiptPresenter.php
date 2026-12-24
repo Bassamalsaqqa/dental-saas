@@ -5,7 +5,7 @@ define('APPPATH', dirname(__DIR__, 3) . '/app/');
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
 $expense = ($argv[2] ?? '') === 'expense';
 $canEdit = ($argv[2] ?? '') !== 'viewer';
-foreach (['Finance', 'Studio', 'UI'] as $group) {
+foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
 foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
@@ -13,9 +13,11 @@ foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencyS
 }
 function helper($name) {}
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
-function lang($key) {
+function lang($key, $params = []) {
     [$group, $name] = explode('.', $key, 2);
-    return $GLOBALS['labels'][$group][$name] ?? $key;
+    $message = $GLOBALS['labels'][$group][$name] ?? $key;
+    foreach ($params as $field => $value) $message = str_replace('{' . $field . '}', $value, $message);
+    return $message;
 }
 function view($name, $data = []) { return ''; }
 function config($name) { return (object) ['enabled' => false]; }
@@ -61,11 +63,22 @@ class ReceiptView
             $rows = [['id'=>17, 'finance_id'=>17, 'document_date'=>'2026-12-10', 'reference'=>'SYN-17',
                 'currency'=>'ILS', 'opening'=>0, 'movement'=>250, 'closing'=>250]];
             $statement = ['rows'=>$rows, 'totals'=>[], 'undated_expense_cash'=>false];
+            if ($mode === 'receive') {
+                $statement = ['open_invoices' => ['count'=>1, 'total'=>'174.50', 'currency'=>'ILS',
+                    'uncertain'=>false, 'incompatible'=>false, 'page'=>1, 'pages'=>1,
+                    'rows'=>[['id'=>17, 'number'=>'SYN-17', 'date'=>'2026-12-10', 'due'=>'174.50']]]];
+                $current_settlements = [];
+            }
             $events = [];
             require APPPATH . 'Views/finance/partials/' . ($mode === 'receive' ? 'receive_payment' : 'statement_results') . '.php';
             return;
         }
         $patient = $examination = null;
+        if ($mode === 'receipt-draft') {
+            $receiptDraft = ['base'=>'ILS', 'back'=>'/finance/create?retry=synthetic',
+                'draft'=>['payment_method'=>'card', 'currency'=>'USD', 'amount_original'=>'25.35',
+                    'exchange_rate'=>'3.77', 'paid_date'=>'2026-12-11', 'notes'=>'<safe> & نور']];
+        }
         $base_currency = $booked_unit = 'ILS';
         $currency_options = ['ILS', 'USD', 'EUR'];
         $supports_payment_exchange_fields = $expense_payable = true;

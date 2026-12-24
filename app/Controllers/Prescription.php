@@ -258,7 +258,7 @@ class Prescription extends BaseController
         };
     }
 
-    private function retryPrescription(string|array $problem, ?array $prescription = null)
+    private function retryPrescription(string|array $problem, ?array $prescription = null, bool $conflict = false)
     {
         $post = $this->request->getPost();
         $path = 'prescription/create';
@@ -291,8 +291,8 @@ class Prescription extends BaseController
         $token = ClinicalFormRetry::issue(session(), $path, [
             'patient_id' => ClinicSchedulingSettings::positiveInt($post['patient_id'] ?? null),
             'record_patient_id' => (int) ($prescription['patient_id'] ?? 0),
-            // The update path already matched this exact row before validating fields.
-            'record_revision' => $prescription ? PrescriptionModel::editRevision($prescription) : null,
+            // Never issue a fresh review for a rejected edit.
+            'record_revision' => $prescription && !$conflict ? PrescriptionModel::editRevision($prescription) : null,
             'appointment_id' => $prescription ? $prescription['source_appointment_id'] : $appointment,
             'source_provider_user_id' => $postedString('source_provider_user_id'),
             'source_schedule_revision' => $postedString('source_schedule_revision'),
@@ -455,6 +455,13 @@ class Prescription extends BaseController
         return $record ?: throw new \CodeIgniter\Exceptions\PageNotFoundException('Prescription not found');
     }
 
+    private function hasPrescriptionFiles(int $clinic, int $id, bool $lock): bool
+    {
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('file_attachments'));
+        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
+            . ($lock ? ' FOR UPDATE NOWAIT' : ''), [$clinic, $id])->getRowArray() !== null;
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -467,6 +474,7 @@ class Prescription extends BaseController
         $data = [
             'title' => lang('Prescription.details_title'),
             'prescription' => $prescription,
+            'hasFiles' => has_permission('prescriptions', 'delete') && $this->hasPrescriptionFiles((int) $clinicId, (int) $id, false),
             'command_revision' => \App\Services\ClinicalActionRevision::forRecord('prescription', $prescription),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'prescriptions')
                 ?? $this->resolveReturnTo((int) $prescription['patient_id'], $this->request->getGet('return_to')),
@@ -524,6 +532,9 @@ class Prescription extends BaseController
         $languageRetry = $retry['languageRetry'] ?? null;
         $reviewRequired = $retry && !RecordRevision::matches($retry['record_revision'] ?? null, $revision);
         if ($reviewRequired) {
+            if ($retry['patient_id'] === (int) $prescription['patient_id']) {
+                $conflict = $retry['draft'];
+            }
             $retry = null;
         }
         $owner = $this->resolveActiveClinicPatient((int) $clinicId, $prescription['patient_id']);
@@ -543,6 +554,7 @@ class Prescription extends BaseController
         }
         $data = [
             'reviewRequired' => $reviewRequired,
+            'conflictDraft' => $owner ? ($conflict ?? []) : [],
             'languageRetry' => $languageRetry,
             'record_revision' => $owner ? $revision : null,
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic((int) $clinicId),
@@ -588,8 +600,11 @@ class Prescription extends BaseController
         ClinicalFormRetry::checkPatient($prescription, $input);
         $returnTo = $this->editDestination((int) $id, (int) ($owner['id'] ?? 0), $input['return_to'] ?? null);
         $reviewPath = 'prescription/' . (int) $id . '/edit' . ($returnTo ? '?' . http_build_query(['return_to'=>$returnTo]) : '');
+        $conflict = fn() => $owner && ($input['compare_conflict'] ?? '') === '1' && !$this->request->isAJAX()
+            ? $this->retryPrescription([], $prescription, conflict: true)
+            : $this->clinicalCommandFailure($reviewPath);
         if (!RecordRevision::matches($input['record_revision'], PrescriptionModel::editRevision($prescription))) {
-            return $this->clinicalCommandFailure($reviewPath);
+            return $conflict();
         }
 
         $rules = [
@@ -637,7 +652,7 @@ class Prescription extends BaseController
             'dosage' => '', // Not used in new structure
             'frequency' => '', // Not used in new structure
             'duration' => '', // Not used in new structure
-            'instructions' => $this->request->getPost('instructions'),
+            'instructions' => $this->request->getPost('instructions') ?? $prescription['instructions'] ?? null,
             'prescribed_date' => $this->normalizePostedDateOnly('prescribed_date'),
             'status' => $this->request->getPost('status'),
         ];
@@ -648,7 +663,11 @@ class Prescription extends BaseController
         try {
             $updated = $this->prescriptionModel->updateForPatient(
                 (int) $clinicId, (int) $id, $prescriptionData, $input,
-                function ($id) use ($patient, $medicines, $prescriptionData) {
+                function ($id) use ($patient, $medicines, $prescriptionData, $prescription, $clinicId) {
+                    if ((int) $prescription['patient_id'] !== (int) $patient['id']
+                        && $this->hasPrescriptionFiles((int) $clinicId, (int) $id, true)) {
+                        throw new \App\Services\ClinicalRecordChanged();
+                    }
                     $patientName = trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')) ?: 'Unknown Patient';
 
                     // Count medicines for description
@@ -662,8 +681,10 @@ class Prescription extends BaseController
                     );
                 }
             );
+        } catch (\App\Services\ClinicalRecordChanged) {
+            return redirect()->to(base_url($reviewPath))->with('error', lang('ClinicalReview.linked'));
         } catch (RecordChanged) {
-            return $this->clinicalCommandFailure($reviewPath);
+            return $conflict();
         } catch (\DomainException $e) {
             return $this->retryPrescription($e->getMessage(), $prescription);
         }
@@ -705,6 +726,9 @@ class Prescription extends BaseController
                     throw new \App\Services\ClinicalRecordChanged();
                 }
                 \App\Services\ClinicalActionRevision::check($revision, 'prescription', $locked);
+                if ($this->hasPrescriptionFiles($clinicId, $id, true)) {
+                    throw new \App\Services\ClinicalRecordChanged();
+                }
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
                 $name = trim(($patient['first_name'] ?? '').' '.($patient['last_name'] ?? ''));
                 if (!$this->prescriptionModel->where('clinic_id', $clinicId)->delete($id)

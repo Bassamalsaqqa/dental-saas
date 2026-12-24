@@ -40,8 +40,10 @@ def navigation(path, form, status, locations):
         assert status in (302,303) and locations in (['/settings'],[origin+'/settings'])
     elif path == '/auth/login' and form:
         assert status in (302,303) and locations in (['/dashboard'],[origin+'/dashboard'])
+    elif path == '/inventory/usage' and status == 302 and form is None:
+        assert locations in (['/inventory/usage-history'], [origin+'/inventory/usage-history'])
     else:
-        assert not locations
+        assert not locations, (path.split('?')[0], status)
 
 
 class Client:

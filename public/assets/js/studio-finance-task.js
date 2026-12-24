@@ -144,6 +144,7 @@
       // A stale tab may have switched clinics, invoice or accounting unit.
       const limit = form.id === 'invoiceRefundForm' ? context.facts?.refundable : context.facts?.due;
       if (record && (String(context.finance_id) !== record || context.currency !== form.dataset.bookingCurrency
+          || (form.dataset.receiptVersion && context.parent_version !== form.dataset.receiptVersion)
           || !/^\d+\.\d{2}$/.test(limit))) {
         throw Error('Settlement scope changed');
       }
@@ -158,15 +159,16 @@
       window.StudioSettlement.bind(form,context);
       window.StudioSettlement.present(form,context);
       controls.forEach(([field,disabled])=>field.disabled=disabled);
-      preparing.hidden=true;task.phase='idle';task.baseline=snapshot(form);
+      preparing.hidden=true;task.phase='idle';
       if (record) {
         delete form.dataset.receiptState;
         form.dataset.verifiedLimit = limit;
-        window.syncSettlementForm?.(form);
+        window.syncSettlementForm?.(form, context);
         const amount = form.querySelector('[data-receipt-amount]');
         if (amount && (!modal.contains(document.activeElement) || document.activeElement === modal
             || document.activeElement.matches('[data-finance-close]'))) amount.focus();
       }
+      task.baseline=snapshot(form);
     } catch {
       if (task.contextVersion !== contextVersion || !modal.open) return;
       task.phase='context_error';

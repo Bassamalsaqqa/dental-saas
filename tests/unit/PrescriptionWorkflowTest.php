@@ -639,6 +639,7 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         $foreign = (string)$this->db->insertID();
         $rejected = $this->submit('/prescription/store', ['patient_id'=>$foreign] + $data);
         self::assertStringContainsString('Selected patient does not belong to the active clinic.', $this->retryHtml($rejected->getRedirectUrl(), 'prescription/create'));
+        $originalData = $data;
         $create = $this->submit('/prescriptions/store', $data);
         $create->assertRedirect();
         self::assertSame('Prescription has been created successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
@@ -724,6 +725,14 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
                 self::assertSame($raw, $read()['medication_name']);
             }
         }
+        // Printing has attached evidence. Only an unprinted record may be removed.
+        self::assertStringNotContainsString('id="rx-delete"', $this->get("/prescription/$id")->response()->getBody());
+        $printed = $read();
+        $this->submit('/prescriptions/store', $originalData)->assertRedirect();
+        $id = (int) $this->db->table('prescriptions')->where('clinic_id', $this->clinic)
+            ->where('id !=', $printed['id'])->get()->getRow('id');
+        self::assertGreaterThan(0, $id);
+        $read = fn() => $this->db->table('prescriptions')->where(['clinic_id'=>$this->clinic,'id'=>$id])->get()->getRowArray();
         $path = "/prescription/$id";
         $revision = $this->reviewedRevision($path, 'rx-delete');
         $probe = \Config\Database::connect('tests', false);
@@ -752,6 +761,6 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertNotSame($revision, $current);
         $this->submit("/prescription/remove/$id", ['record_revision'=>$current])->assertRedirect();
         self::assertSame(1, $deletions());
-        self::assertSame(0, $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->where('deleted_at',null)->countAllResults());
+        self::assertSame([$printed], $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->where('deleted_at',null)->get()->getResultArray());
     }
 }

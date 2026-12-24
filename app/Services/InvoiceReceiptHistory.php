@@ -25,9 +25,8 @@ final class InvoiceReceiptHistory
             // A correction or credit application has its own posting order. Do not reconstruct
             // that order from payment dates, the current balance or a historical cutoff.
             $corrections = new InvoiceCorrectionService($this->db);
-            if ($corrections->supportsSchema()
-                ? $corrections->hasEffects($clinic, $id)
-                : !$corrections->schemaAbsent()) {
+            if ($corrections->hasEffects($clinic, $id)
+                || (!$corrections->supportsSchema() && !$corrections->schemaAbsent())) {
                 return [];
             }
             $events = $this->db->table('activity_logs')

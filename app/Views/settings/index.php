@@ -89,6 +89,9 @@ if (isset($settingsRecovery['success'])): ?>
         <?= view('settings/partials/' . $partial, $settingsViewData) ?>
     </div>
 </div>
+<?php if ($settingsEdit && in_array($settingsTab, ['clinic', 'subscription'], true)): ?>
+    <?php require __DIR__ . '/partials/change_review.php' ?>
+<?php endif ?>
 <dialog class="help-dialog" id="settings-confirm" aria-labelledby="settings-confirm-title"><header><h2 id="settings-confirm-title"><?= esc(lang('Studio.confirmAction')) ?></h2><button type="button" class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="settings-confirm-body"><p id="settings-confirm-message"></p><p id="settings-check-progress" role="status" tabindex="-1" hidden><?= esc(lang('UI.toastProcessingTitle')) ?></p><p id="settings-confirm-error" class="form-notice form-notice--error" role="alert" hidden></p><footer><button type="button" class="button secondary" data-close><?= esc(lang('Studio.cancel')) ?></button><button type="button" class="button primary" id="settings-confirm-proceed"><?= esc(lang('Studio.confirmAction')) ?></button></footer></div></dialog>
 <dialog class="help-dialog" id="settings-discard" aria-labelledby="settings-discard-title"><header><h2 id="settings-discard-title"><?= esc(lang('Studio.discardTitle')) ?></h2><button type="button" class="icon-button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="settings-confirm-body">
     <p data-other-edits hidden><?= esc(lang('Studio.settingsOtherEdits')) ?></p>

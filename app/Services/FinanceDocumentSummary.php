@@ -76,6 +76,8 @@ final class FinanceDocumentSummary
     public static function patientAccount(array $documents, array $settlements, array $positions, string $baseCurrency, string $today): array
     {
         $invoices = $received = $returned = $current = $details = [];
+        $direct = $voids = $directRefunds = [];
+        $cashUnknown = false;
         $counts = array_count_values(array_column($settlements, 'finance_id'));
         $incomplete = false;
         $open = 0;
@@ -99,15 +101,68 @@ final class FinanceDocumentSummary
                     }
                     $invoices[] = $entry + ['due' => $position['remaining'] ?? null];
                     break;
-                case 'payment': $received[] = $entry; break;
+                case 'payment':
+                    $received[] = $entry;
+                    $direct[$row['id']] = $row;
+                    break;
                 case 'refund': $returned[] = $entry; break;
             }
         }
         foreach ($settlements as $row) {
+            if (($row['transaction_type'] ?? '') === 'payment' && in_array($row['type'] ?? '', ['void', 'refund'], true)) {
+                $id = $row['finance_id'];
+                if (!isset($direct[$id])) continue;
+                $source = $direct[$id];
+                try {
+                    $amount = InvoiceCorrectionMoney::nonNegative($row['amount'] ?? null);
+                    $sourceTotal = InvoiceCorrectionMoney::nonNegative($source['total_amount'] ?? null);
+                    if (!$amount || ($source['booked_currency'] ?? null) !== ($row['booked_unit'] ?? null)) {
+                        $cashUnknown = true;
+                    } elseif ($row['type'] === 'void') {
+                        if (isset($voids[$id]) || isset($directRefunds[$id]) || $amount !== $sourceTotal) {
+                            $cashUnknown = true;
+                        }
+                        $voids[$id] = true;
+                    } else {
+                        $directRefunds[$id] = InvoiceCorrectionMoney::sum($directRefunds[$id] ?? 0, $amount);
+                        if (isset($voids[$id]) || $directRefunds[$id] > $sourceTotal) {
+                            $cashUnknown = true;
+                        }
+                    }
+                } catch (\DomainException) {
+                    $cashUnknown = true;
+                }
+                $returned[] = ['value' => $row['amount'] ?? null, 'unit' => $row['booked_unit'] ?? null];
+                continue;
+            }
             if (($row['transaction_type'] ?? '') !== 'invoice') continue;
             $entry = ['value' => $row['amount'] ?? null, 'unit' => $row['booked_unit'] ?? null];
             if ($row['type'] === 'payment') $received[] = $entry;
             if (in_array($row['type'], ['refund','void'], true)) $returned[] = $entry;
+        }
+        // A direct void or refund has two records but only one monetary effect.
+        foreach ($direct as $id => $source) {
+            if (!isset($source['standalone_receipt'])) continue;
+            $void = $source['standalone_receipt']['void_base'] ?? null;
+            $hasRefundBase = array_key_exists('refund_base', $source['standalone_receipt']);
+            $refundBase = $source['standalone_receipt']['refund_base'] ?? null;
+            try {
+                if ($void === null || ($void !== '0.00') !== isset($voids[$id])) {
+                    $cashUnknown = true;
+                } elseif ($hasRefundBase) {
+                    if ($refundBase === null || InvoiceCorrectionMoney::nonNegative($refundBase) !== ($directRefunds[$id] ?? 0)) {
+                        $cashUnknown = true;
+                    }
+                } elseif (!empty($directRefunds[$id])) {
+                    $cashUnknown = true;
+                }
+            } catch (\DomainException) {
+                $cashUnknown = true;
+            }
+        }
+        $net = $received;
+        foreach ($returned as $refund) {
+            $net[] = ['value' => is_numeric($refund['value']) ? -$refund['value'] : null, 'unit' => $refund['unit']];
         }
         // Do not turn two unknown units into a combined balance or present an incomplete subtotal.
         $total = static function (array $entries, string $column = 'value'): string {
@@ -128,7 +183,8 @@ final class FinanceDocumentSummary
                 'Finance.balanceDue' => $incomplete ? $unknown : $total($invoices, 'due'),
                 'UI.patientTotalBilled' => $total($invoices),
                 'Finance.moneyReceived' => $incomplete ? $unknown : $total($received),
-                'Finance.refundsAndVoids' => $incomplete ? $unknown : $total($returned),
+                'Finance.refundsAndVoids' => $incomplete || $cashUnknown ? $unknown : $total($returned),
+                'Finance.netCashReceived' => $incomplete || $cashUnknown ? $unknown : $total($net),
             ],
         ];
     }

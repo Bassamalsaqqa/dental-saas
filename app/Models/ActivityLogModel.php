@@ -42,14 +42,43 @@ class ActivityLogModel extends TenantAwareModel
     protected $skipValidation = false;
     protected $cleanValidationRules = true;
 
-    protected $beforeInsert = ['setClinicId'];
+    protected $beforeInsert = ['setClinicId', 'recordContext'];
     protected $afterInsert = [];
-    protected $beforeUpdate = [];
+    protected $beforeUpdate = ['rejectChange'];
+    protected $beforeUpdateBatch = ['rejectChange'];
     protected $afterUpdate = [];
-    protected $beforeDelete = [];
+    protected $beforeDelete = ['rejectChange'];
     protected $afterDelete = [];
-    protected $beforeFind = [];
+    protected $beforeFind = ['enforceTenantScope'];
     protected $afterFind = [];
+
+    protected function rejectChange(array $event): array
+    {
+        throw new \LogicException('Activity history is append-only.');
+    }
+
+    /** Capture the request once, including direct staff and kiosk contract inserts. */
+    protected function recordContext(array $event): array
+    {
+        $row = &$event['data'];
+        $ip = $this->getClientIP();
+        $row['ip_address'] ??= $ip === '0.0.0.0' ? null : $ip;
+        // Settlement, contract and checkout reconciliation own the exact shape, including null.
+        if ($row['entity_type'] === 'finance' || str_starts_with($row['action'], 'contract_')
+            || ($row['entity_type'] === 'appointment' && $row['action'] === 'status')) return $event;
+        $meta = isset($row['metadata']) ? json_decode($row['metadata'], true, 512, JSON_THROW_ON_ERROR) : [];
+        if (!is_array($meta) || ($meta && array_is_list($meta))) return $event;
+        $request = \Config\Services::request();
+        $channel = match (true) {
+            $request instanceof \CodeIgniter\HTTP\CLIRequest => 'cli',
+            preg_match('~^/?(?:app-)?api/~', $request->getPath()) === 1 => 'api',
+            default => 'web',
+        };
+        $now = new \DateTimeImmutable();
+        $meta['audit_context'] = ['channel'=>$channel, 'at'=>$now->format(DATE_ATOM)];
+        $row['metadata'] = json_encode($meta, JSON_THROW_ON_ERROR);
+        return $event;
+    }
 
     /** No cache: an old or incompatible schema must fail before document publication. */
     public function supportsKioskContractSigning(): bool
@@ -99,15 +128,24 @@ class ActivityLogModel extends TenantAwareModel
      */
     public function logActivity($userId, $action, $entityType, $entityId = null, $description = '', $metadata = null)
     {
+        // Keep the exact doctor correction evidence and file audit contract. Routine CRUD
+        // needs no patient name, medication count, diagnosis or chief complaint.
+        $doctorCorrection = $action === 'update' && is_string($description)
+            && preg_match('/^Treating doctor #[0-9]+ → #[0-9]+$/Du', $description);
+        if (!$doctorCorrection && ((in_array($entityType, ['patient','examination','treatment','prescription'], true)
+            && in_array($action, ['create','update','delete'], true))
+            || ($entityType === 'appointment' && $action === 'delete')
+            || ($entityType === 'treatment' && $action === 'complete')
+            || ($entityType === 'inventory' && $action === 'usage'))) {
+            $description = $entityType . '.' . $action;
+        }
         $data = [
             'user_id' => $userId,
             'action' => $action,
             'entity_type' => $entityType,
             'entity_id' => $entityId,
             'description' => $description,
-            'ip_address' => $this->getClientIP(),
-            'user_agent' => $this->getUserAgent(),
-            'metadata' => $metadata ? json_encode($metadata) : null,
+            'metadata' => $metadata ? json_encode($metadata, JSON_THROW_ON_ERROR) : null,
             'created_at' => date('Y-m-d H:i:s')
         ];
 
@@ -133,6 +171,7 @@ class ActivityLogModel extends TenantAwareModel
             ->join('users u', 'u.id = al.user_id', 'left')
             ->where('al.clinic_id', $clinicId)
             ->orderBy('al.created_at', 'DESC')
+            ->orderBy('al.id', 'DESC')
             ->limit($limit, $offset);
 
         if ($entityType) {
@@ -196,6 +235,62 @@ class ActivityLogModel extends TenantAwareModel
         ];
     }
 
+    /** A permission alone does not prove that a historical reference still resolves in this clinic. */
+    public function availableRecords(int $clinicId, array $rows, array $links): array
+    {
+        if ($clinicId < 1) return [];
+        $tables = ['patient'=>'patients', 'appointment'=>'appointments', 'treatment'=>'treatments',
+            'examination'=>'examinations', 'prescription'=>'prescriptions', 'finance'=>'finances',
+            'finance_transfer'=>'finance_liquidity_transfers', 'inventory'=>'inventory'];
+        $ids = $available = [];
+        foreach ($rows as $row) {
+            $type = $row['entity_type'];
+            $id = ActivityPresentation::id($row['entity_id']);
+            if ($id && isset($links[$type], $tables[$type])) $ids[$type][$id] = $id;
+        }
+        foreach ($ids as $type=>$values) {
+            $query = $this->db->table($tables[$type] . ' r')->select('r.id')
+                ->where('r.clinic_id', $clinicId)->whereIn('r.id', array_values($values));
+            if (!in_array($type, ['finance','finance_transfer','inventory'], true)) {
+                $query->where('r.deleted_at', null);
+                if ($type !== 'patient') {
+                    $query->join('patients p', 'p.id = r.patient_id AND p.clinic_id = r.clinic_id')
+                        ->where('p.deleted_at', null);
+                }
+            }
+            $available[$type] = array_column($query->get()->getResultArray(), 'id', 'id');
+        }
+        return $available;
+    }
+
+    /** Supplement older payment events only from the exact clinic, finance, actor and receipt match. */
+    public function withPaymentAmounts(int $clinicId, array $rows): array
+    {
+        $receipts = [];
+        foreach ($rows as $index=>$row) {
+            if ($row['entity_type'] !== 'finance' || $row['action'] !== 'payment') continue;
+            $meta = ActivityPresentation::metadata($row);
+            $id = ActivityPresentation::id($meta['receipt_id'] ?? null);
+            if ($id && !isset($meta['amount']) && !isset($meta['amount_base']) && !isset($meta['provider_payout_id'])
+                && isset($meta['booked_currency'])) {
+                $receipts[$index] = $id;
+            }
+        }
+        if (!$receipts || $clinicId < 1) return $rows;
+        $payments = $this->db->table('finance_payments')->select('id, finance_id, amount, created_by')
+            ->where('clinic_id', $clinicId)->where('type', 'payment')->whereIn('id', array_values($receipts))
+            ->get()->getResultArray();
+        $byId = array_column($payments, null, 'id');
+        foreach ($receipts as $index=>$id) {
+            $payment = $byId[$id] ?? null;
+            if ($payment && (int) $payment['finance_id'] === ActivityPresentation::id($rows[$index]['entity_id'])
+                && (int) $payment['created_by'] === ActivityPresentation::id($rows[$index]['user_id'])) {
+                $rows[$index]['receipt_amount'] = $payment['amount'];
+            }
+        }
+        return $rows;
+    }
+
     /** Resolve only the visible records, in one query for each kind on this page. */
     public function getRecentActivities(int $clinicId, callable $can, int $limit = 20): array
     {
@@ -204,7 +299,7 @@ class ActivityLogModel extends TenantAwareModel
         }
 
         $activities = $this->db->table('activity_logs al')
-            ->select('al.id, al.entity_type, al.entity_id, al.action, al.created_at, al.description, u.first_name, u.last_name')
+            ->select('al.id, al.entity_type, al.entity_id, al.action, al.created_at, u.first_name, u.last_name')
             ->join('users u', 'u.id = al.user_id', 'left')
             ->where('al.clinic_id', $clinicId)
             ->orderBy('al.created_at', 'DESC')
@@ -223,7 +318,7 @@ class ActivityLogModel extends TenantAwareModel
                 continue;
             }
             $visible[] = $row;
-            if ($id > 0 && isset(self::DETAIL_MESSAGES[$type][$row['action']])) {
+            if (isset($links[$type]) && $id > 0 && isset(self::DETAIL_MESSAGES[$type][$row['action']])) {
                 $byType[$type][$id] = $id;
             }
         }
@@ -329,15 +424,10 @@ class ActivityLogModel extends TenantAwareModel
 
         $messageKey = $messageKeys[$activity['entity_type'] . '.' . $activity['action']] ?? 'notificationMessageSystemActivity';
         $fallbackMessage = lang('UI.' . $messageKey, ['name' => $displayName]);
-        $description = trim((string) ($activity['description'] ?? ''));
         $structuredMessage = $this->buildStructuredMessage($activity, $displayName, $record);
 
         if ($structuredMessage !== null) {
             return $structuredMessage;
-        }
-
-        if ($description !== '' && $this->shouldUseActivityDescriptionForLocale($description)) {
-            return $description;
         }
 
         return $fallbackMessage;
@@ -443,18 +533,6 @@ class ActivityLogModel extends TenantAwareModel
         return ucwords(str_replace('_', ' ', $examinationType));
     }
 
-    private function shouldUseActivityDescriptionForLocale(string $description): bool
-    {
-        $locale = service('request')->getLocale();
-        $isArabic = preg_match('/[\x{0600}-\x{06FF}]/u', $description) === 1;
-
-        if ($locale === 'ar') {
-            return $isArabic;
-        }
-
-        return !$isArabic;
-    }
-
     /**
      * Get client IP address
      */
@@ -463,14 +541,6 @@ class ActivityLogModel extends TenantAwareModel
         // Reuse the same socket-peer/proxy allowlist semantics as authentication.
         // Untrusted Client-IP/X-Forwarded-For headers must not rewrite audit attribution.
         return \Config\Services::request()->getIPAddress();
-    }
-
-    /**
-     * Get user agent
-     */
-    private function getUserAgent()
-    {
-        return $_SERVER['HTTP_USER_AGENT'] ?? 'Unknown';
     }
 
     /**
@@ -489,6 +559,7 @@ class ActivityLogModel extends TenantAwareModel
             ->where('al.entity_type', $entityType)
             ->where('al.entity_id', $entityId)
             ->orderBy('al.created_at', 'DESC')
+            ->orderBy('al.id', 'DESC')
             ->limit($limit)
             ->get()
             ->getResultArray();
@@ -509,6 +580,7 @@ class ActivityLogModel extends TenantAwareModel
             ->where('al.clinic_id', $clinicId)
             ->where('al.user_id', $userId)
             ->orderBy('al.created_at', 'DESC')
+            ->orderBy('al.id', 'DESC')
             ->limit($limit)
             ->get()
             ->getResultArray();

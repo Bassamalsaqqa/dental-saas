@@ -215,10 +215,10 @@ async function checkPanel(browser, lang, invoice) {
     }
     const actions = invoice ? [
         ['.receipt-copy[href="/finance/17/invoice?receipt=3107"]',ar?'عرض الإيصال #3107':'Open receipt #3107'],
-        ['[data-finance-void-payment="3107"]',ar?'إلغاء الدفعة':'Void Payment']
+        ['[data-finance-void-payment="3107"]',ar?'إلغاء دفعة سُجّلت بالخطأ':'Void mistaken payment']
     ] : [
         ['[data-record-link][href*="appointment/301"]',ar?'Demo One APT-301 · عرض':'Demo One APT-301 · View'],
-        ['.visit-rebook[href*="patient_id=101"]',ar?'حجز موعد جديد':'Book a new appointment'],
+        ['.visit-rebook[href*="rebook_from=301"]',ar?'حجز موعد بديل':'Book a replacement'],
         ['.care-actions a[href*="appointment/301/edit"]',ar?'تعديل':'Edit'],
         ['[data-clinical-print] button',ar?'طباعة':'Print']
     ];

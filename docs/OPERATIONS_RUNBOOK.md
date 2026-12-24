@@ -114,6 +114,7 @@ Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT
 
 | Installed release | Private recovery reference | Recovery tree |
 |---|---|---|
+| `c2cd9906` | `refs/recovery/c2cd9906` | `5b98ed4162179cbf8ebec0484b9730e92f29717f` |
 | `d10afd1b` | `refs/recovery/d10afd1b` | `eaee996c0dcaf988a871ff9d7c89f7bfae720872` |
 | `5b69670e` | `refs/recovery/5b69670e` | `000f91bf4132cce98c9305b9f600c7a6d33db406` |
 | `ef936f02` | `refs/recovery/ef936f02` | `dc9799531b4d77dcc9b04422844af07403e768c8` |
@@ -121,6 +122,21 @@ Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT
 | `f475a10b` | `refs/recovery/f475a10b` | `f85fd2ce` |
 
 Retain `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. The pre-expansion tree `0ddaf268` is ineligible. Never reuse release attestations. Match named foreign keys by exact definition when MariaDB changes their order during isolated restore. Preserve protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+
+### PR 34 receipt-link rollout and recovery
+
+See [the work register](WORK_PROGRAM.md#money-evidence-and-rollout) for isolated rehearsal scope and open acceptance gates. Production migration, rollout, and write activation are not authorized by this runbook.
+
+- **Default-off write switch:** [FinanceCheckout](../app/Config/FinanceCheckout.php) sets `$receiptLinksEnabled = false` (env: `financecheckout.receiptLinksEnabled`; CI4 `BaseConfig` lowercases the short class prefix, so camelCase `financeCheckout.receiptLinksEnabled` is silently ignored). Leaving it `false` blocks all new `apply`, `move`, `release`, `refund`, `void`, and `classify` writes (including direct API/controller requests, returning `403 RECEIPT_LINKS_DISABLED`), while readers (`ReceiptAllocation` history/voids, `StandaloneReceiptProjection`, and the read-only Web `finance/{id}` panel) continue honoring posted `finance_receipt_links` and classification state.
+- **Authorization, unlinked Web classification & API handoff:** `ReceiptAllocation` mutations and Web submissions (`POST finance/{id}/receipt-link`, opened from `GET finance/{id}#receipt-links`) require an active clinic, active subscription, and both `finance:view` and `finance:edit` (Web also rejects impersonation and `global_mode`). When writes are enabled, unlinked earlier-day receipts (`historical_unclassified`) or receipts whose terms drifted (`classification_terms_changed`) require explicit Web classification (`patient_advance` or `separate_income`) before allocation or API refund (`409 receipt_classification_required` on `POST /api/v1/finances`). Receipts classified as `separate_income` remain blocked from allocation/refund (`409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`) unless reclassified while still unlinked.
+- **Protected terms vs notes-only edits:** Once a receipt has a `receipt_classify` audit, `ReceiptAllocation::changesClassifiedTerms()` blocks edits to `patient_id`, amounts, currency/rate, payment method, liquidity account, and dates (`409 CONFLICT` on API `PUT /api/v1/finances/{id}`; rolled-back retry error on Web `Finance::update`), while notes-only edits remain allowed while unlinked.
+- **Compatible schema prerequisite & early-draft stop:** Writes require `2026-12-22-000001_LinkStandaloneReceipts` (`finance_receipt_links` matching `ReceiptAllocation::compatibleDefinition()`, plus `currency`, `amount_original`, and `exchange_rate` on `finance_payments`). Earlier incompatible draft tables (such as pre-release `2417a4bf` with `CHECK (leg IN (1, 2))`) stop all writes with `503 RECEIPT_LINKS_SCHEMA_REQUIRED` before mutating any row. Never alter an existing ledger in a request or run an old writer over populated links.
+- **After first use & forward recovery:** `LinkStandaloneReceipts::down()` refuses destructive rollback. Before the first link row is written, an empty table can stay in place while older code reads unchanged records. Once `finance_receipt_links` has posted rows, keep writes paused (`receiptLinksEnabled = false`), keep link-aware readers active to preserve posted balances and history, reconcile posted links/payments/audits, and fix forward under separate authorization. Never roll back to an incompatible reader or restore an older database over subsequent activity.
+- **Legacy incomplete proof & ambiguous refunds:** `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) when a patient has an unlinked non-cancelled refund on the same day or later (not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`). Leave these restricted for manual `clinic_manager` / `finance_editor` review.
+
+### PR 33 source recovery
+
+After reopening at `c2cd9906`, preserve the recovery ref and bundle as evidence. The previous writer cannot safely handle new partial subscription settlements. Fix forward from the installed tree under separate authorization. The [Hostinger-only checkpoint exception](PROJECT_STATE.md#recovery-and-evidence) expired with this release. Future releases require a fresh checkpoint under the standard procedure. Exclude the dormant role-name migration from routine operations.
 
 ### PR 32 source recovery
 

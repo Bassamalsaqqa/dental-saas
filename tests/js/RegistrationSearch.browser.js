@@ -191,22 +191,52 @@ async(page)=>{
     contentType:'application/json',
     body:JSON.stringify({
      success:false,
-     errors:{first_name:'First name must be at least 3 characters',phone:'Phone number format is invalid'}
+     errors:{first_name:'First name must be at least 3 characters',phone:'Phone number format is invalid',email:'Please enter a valid email address'}
     })
    }));
 
+   await intakeDialog.evaluate(()=>{
+    window.__intakeSummaryFocused=false;
+    document.getElementById('intake-feedback')?.addEventListener('focus',()=>{window.__intakeSummaryFocused=true;},{once:true});
+   });
    await intakeForm.locator('[value=save_only]').click();
    const feedback=intakeDialog.locator('[data-create-feedback]');
    await p.waitForFunction(()=>!document.querySelector('[data-create-feedback]').hidden);
-   assert(await feedback.evaluate(f=>f===document.activeElement),'Error feedback did not receive focus');
+   assert(await p.evaluate(()=>window.__intakeSummaryFocused),'Error feedback was not announced via focus');
+   assert(JSON.stringify(await feedback.locator('ul li a').evaluateAll(links=>links.map(a=>a.getAttribute('href'))))===JSON.stringify(['#phone','#first_name','#email']),
+    'Validation summary links were not ordered by visible registration order');
+   assert(await intakeForm.locator('#phone').evaluate(f=>f===document.activeElement),'First invalid visible input (#phone) did not receive focus');
    assert(await intakeForm.locator('[name=first_name]').inputValue()==='Al','Field value lost on validation error');
    assert(await intakeForm.locator('[name=phone]').inputValue()==='0599111222','Phone value lost on validation error');
+   assert(await intakeForm.locator('#phone').getAttribute('aria-invalid')==='true','aria-invalid not set on invalid phone');
    assert(await intakeForm.locator('#first_name').getAttribute('aria-invalid')==='true','aria-invalid not set on invalid field');
 
    const firstNameLink=feedback.locator('a[href="#first_name"]');
    assert(await firstNameLink.isVisible(),'Field error link missing');
    await firstNameLink.click();
    assert(await intakeForm.locator('#first_name').evaluate(f=>f===document.activeElement),'Clicking error link did not focus input');
+   await feedback.locator('a[href="#email"]').click();
+   assert(await intakeForm.locator('#optionalEnabled').getAttribute('aria-expanded')==='true','Optional disclosure did not expand for email error link');
+   assert(await intakeForm.locator('#email').evaluate(f=>f===document.activeElement),'Clicking email error link did not focus #email');
+   await p.unroute(storeUrl);
+
+   // Disclosure-only validation error must expand #optionalSection and focus #email.
+   await load(locale,'dialog');
+   await p.locator('[data-patient-create-open]').click();
+   await intakeForm.locator('[name=first_name]').fill('Al');
+   await intakeForm.locator('[name=last_name]').fill('Tester');
+   await intakeForm.locator('[name=phone]').fill('0599111222');
+   await intakeForm.locator('[name=date_of_birth]').fill('1990-01-01');
+   await intakeForm.locator('[name=gender]').selectOption('male');
+   await p.route(storeUrl,route=>route.fulfill({
+    status:422,
+    contentType:'application/json',
+    body:JSON.stringify({success:false,errors:{email:'Please enter a valid email address'}})
+   }));
+   await intakeForm.locator('[value=save_only]').click();
+   await p.waitForFunction(()=>!document.querySelector('[data-create-feedback]').hidden);
+   assert(await intakeForm.locator('#optionalEnabled').getAttribute('aria-expanded')==='true','Disclosure did not open for disclosure-only validation error');
+   assert(await intakeForm.locator('#email').evaluate(f=>f===document.activeElement),'Disclosure error did not focus #email');
    await p.unroute(storeUrl);
   }
 

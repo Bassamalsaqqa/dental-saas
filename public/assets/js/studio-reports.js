@@ -8,6 +8,11 @@ const dates = [...form.querySelectorAll('[type=date]')];
 const options = form.querySelector('.report-options');
 const periodError = document.getElementById('report-period-error');
 let retired = false;
+let suspended = false;
+let generation = 0;
+let fallback;
+let printing = false;
+let printHint;
 function validatePeriod(focus = false) {
     const invalid = dates.filter(input => dateMode.value === 'custom' && (!input.value || !input.validity.valid));
     periodError.hidden = invalid.length === 0;
@@ -60,7 +65,7 @@ for (const input of dates) {
     });
 }
 form.addEventListener('submit', event => {
-    if (retired || !validatePeriod(true)) event.preventDefault();
+    if (retired || suspended || !validatePeriod(true)) event.preventDefault();
 });
 
 // An invalid period renders the correction form without any applied report data.
@@ -78,6 +83,8 @@ const states = new Map(panels.map(panel => [panel.dataset.panel, {
 // Reopen at the report root so a former clinic's patient filter is never replayed.
 function retire(message, rejectedRequest = null) {
     retired = true;
+    ++generation;
+    fallback?.remove();
     for (const state of states.values()) {
         state.version++;
         if (state.timer !== null) clearTimeout(state.timer);
@@ -93,10 +100,70 @@ function retire(message, rejectedRequest = null) {
     const notice = access.querySelector('p');
     if (message) notice.textContent = message;
     access.hidden = false;
+    document.body.style.visibility = '';
     notice.focus();
 }
 const detailHeaders = {...window.StudioHeaders, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json'};
 if (!detailHeaders['X-Studio-Context']) return retire(access.dataset.context);
+// A record opens separately. Cover even the grid reader and printable panels
+// until the original operator, clinic and report permissions are confirmed.
+function conceal() {
+    if (retired) return;
+    ++generation;
+    suspended = true;
+    fallback?.remove();
+    printHint?.remove();
+    printHint = null;
+    document.body.style.visibility = 'hidden';
+}
+async function verify(printReport = false) {
+    if (retired || document.hidden || printHint) return;
+    const current = ++generation;
+    fallback?.remove();
+    try {
+        const response = await fetch(c.verifyUrl, {
+            headers: detailHeaders, credentials: 'same-origin', cache: 'no-store',
+            redirect: 'manual', signal: AbortSignal.timeout(10000),
+        });
+        if (current !== generation) return;
+        if (response.type === 'opaqueredirect' || response.redirected || [401,403,404,422].includes(response.status)) {
+            return retire(response.status === 401 ? access.dataset.session : access.dataset.context);
+        }
+        if (!response.ok) throw Error();
+        const result = await response.json();
+        if (current !== generation || document.hidden) return;
+        if (result?.context !== detailHeaders['X-Studio-Context'] ||
+            (c.finance && !result.finance) || (c.patients && !result.patients)) {
+            return retire(access.dataset.context);
+        }
+    } catch {
+        if (current !== generation) return;
+        conceal();
+        fallback = document.createElement('dialog');
+        fallback.className = 'help-dialog';
+        fallback.style.visibility = 'visible';
+        const retry = document.createElement('button');
+        retry.className = 'button primary';
+        retry.textContent = L.retry;
+        retry.addEventListener('click', () => verify(printReport));
+        fallback.addEventListener('cancel', event => event.preventDefault());
+        fallback.append(L.verifyFailed, retry);
+        document.body.append(fallback);
+        fallback.showModal();
+        return;
+    }
+    suspended = false;
+    document.body.style.visibility = '';
+    if (printReport) {
+        printing = true;
+        try { print(); } finally { printing = false; }
+    }
+}
+window.addEventListener('pagehide', conceal);
+window.addEventListener('pageshow', event => { if (event.persisted) verify(); });
+document.addEventListener('visibilitychange', () => document.hidden ? conceal() : verify());
+if (document.hidden) conceal();
+
 function updateNotice(panel) {
     if (panel.hidden) return;
     const drill = states.get(panel.dataset.panel).applied.drill;
@@ -137,8 +204,15 @@ function render(panel, data, requested) {
         columns.forEach((column, index) => {
             const cell = document.createElement('td');
             const content = document.createElement(index === 0 && record.row_href ? 'a' : 'span');
-            if (content.tagName === 'A') content.href = record.row_href;
             content.textContent = displayValue(column.key, record[column.key] ?? '');
+            if (content.tagName === 'A') {
+                content.href = record.row_href;
+                content.target = '_blank';
+                content.rel = 'noopener';
+                content.title = L.open;
+                if (!content.textContent) content.textContent = L.open;
+                else content.setAttribute('aria-label', content.textContent + ' · ' + L.open);
+            }
             cell.append(content);
             row.append(cell);
         });
@@ -182,7 +256,14 @@ async function load(panel, page = 1, changes = {}) {
         clearTimeout(state.timer);
         state.timer = null;
     }
-    const requested = {...state.applied, ...changes};
+    // A sort or drill during the search debounce must include what the user just typed.
+    if (state.draftSearch !== undefined) {
+        changes = {search: state.draftSearch, ...changes};
+        page = 1;
+    }
+    // Keep a pending chart selection if typing interrupts its request.
+    const requested = {...state.applied, ...state.pending, ...changes};
+    state.pending = requested;
     state.controller?.abort();
     const controller = state.controller = new AbortController();
     const version = ++state.version;
@@ -226,15 +307,21 @@ async function load(panel, page = 1, changes = {}) {
         if (!response.ok || !data.table || !Array.isArray(data.rows)) throw Error();
         if (data.table.id !== panel.dataset.panel || !data.pagination ||
             (data.drill?.query ?? '') !== (selection?.query ?? '')) throw Error();
+        const previous = state.applied.drill;
         render(panel, data, requested);
+        delete state.draftSearch;
+        if (previous && !selection && !panel.hidden) previous.source.focus();
         feedback(panel, '');
     } catch (error) {
         if (error.name === 'AbortError' || version !== state.version) return;
-        state.retry = () => load(panel, page, changes);
+        state.retry = () => load(panel, page, requested);
         panel.querySelector('[data-report-retry]').hidden = false;
         feedback(panel, L.failed, true);
     } finally {
-        if (version === state.version) panel.removeAttribute('aria-busy');
+        if (version === state.version) {
+            state.pending = null;
+            panel.removeAttribute('aria-busy');
+        }
     }
 }
 for (const panel of panels) {
@@ -243,10 +330,17 @@ for (const panel of panels) {
     const size = panel.querySelector('[data-report-size]');
     panel.querySelector('[data-report-retry]').addEventListener('click', () => state.retry?.());
     search.addEventListener('input', () => {
+        state.draftSearch = search.value;
         state.controller?.abort();
         state.version++;
+        panel.querySelector('[data-report-retry]').hidden = true;
         clearTimeout(state.timer);
         state.timer = setTimeout(() => load(panel, 1, {search: search.value}), 300);
+    });
+    search.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented) return;
+        event.preventDefault();
+        load(panel, 1, {search: search.value});
     });
     size.addEventListener('change', () => load(panel, 1, {size: size.value}));
     panel.querySelector('[data-report-prev]').addEventListener('click', () => load(panel, Math.max(1, state.page - 1)));
@@ -265,19 +359,56 @@ document.querySelectorAll('[data-report-table]').forEach(button => button.addEve
 document.querySelectorAll('[data-report-drill]').forEach(button => button.addEventListener('click', () => {
     const panel = panels.find(p => p.dataset.panel === button.dataset.reportDrill);
     if (!panel) return;
-    const drill = {table:panel.dataset.panel, query:button.dataset.query, label:button.querySelector('span').textContent};
+    const state = states.get(panel.dataset.panel);
+    const drill = {
+        table: panel.dataset.panel, query: button.dataset.query, label: button.querySelector('span').textContent,
+        source: button, returnPage: state.applied.drill?.returnPage ?? state.page,
+    };
     active(drill.table);
     load(panel, 1, {drill});
+    panel.querySelector('h3').focus({preventScroll:true});
     panel.scrollIntoView({block:'start', behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
 }));
 document.querySelector('[data-report-clear]')?.addEventListener('click', () => {
     const panel = panels.find(p => !p.hidden);
-    if (panel) return load(panel, 1, {drill: null});
+    if (!panel) return;
+    const {drill} = states.get(panel.dataset.panel).applied;
+    if (drill) return load(panel, drill.returnPage, {drill: null});
 });
-document.querySelector('.reports-workspace').addEventListener('click',event=>{const row=event.target.closest('tr[data-href]');if(!row||!row.dataset.href||event.defaultPrevented||event.button!==0||event.target.closest('a,button,input,select,textarea')||String(getSelection()).trim())return;const href=window.workflowContextUrl?window.workflowContextUrl(row.dataset.href):row.dataset.href;if(event.ctrlKey||event.metaKey||event.shiftKey)window.open(href,'_blank','noopener');else location.assign(href);});
-document.querySelector('[data-report-print]').addEventListener('click', () => { if (!retired) print(); });
+// Keep the report, applied filters, scroll and focus in the original tab.
+workspace.addEventListener('click', event => {
+    const row = event.target.closest('tr[data-href]');
+    if (!row?.dataset.href || event.defaultPrevented || event.button !== 0 ||
+        event.target.closest('a,button,input,select,textarea') || String(getSelection()).trim()) return;
+    row.querySelector('a[href]')?.click();
+});
+function requestPrint() {
+    if (!suspended) return verify(true);
+}
+document.querySelector('[data-report-print]').addEventListener('click', requestPrint);
+document.addEventListener('keydown', event => {
+    if (!event.defaultPrevented && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        requestPrint();
+    }
+});
+// Browser menu printing cannot wait for an asynchronous permission check.
+window.addEventListener('beforeprint', () => {
+    if (printing || retired || printHint) return;
+    conceal();
+    printHint = document.createElement('p');
+    printHint.style.visibility = 'visible';
+    printHint.textContent = L.printCheck;
+    document.body.append(printHint);
+});
+window.addEventListener('afterprint', () => {
+    if (!printHint) return;
+    printHint.remove();
+    printHint = null;
+    verify();
+});
 document.querySelectorAll('[data-report-export]').forEach(button => button.addEventListener('click', () => {
-    if (retired) return;
+    if (retired || suspended) return;
     // The picker can temporarily clear patient_id while the user drafts another search.
     const values = {
         ...c.filters,

@@ -82,6 +82,13 @@ if ($inventoryRows) {
                 $verified = $invoice_positions[$financeId] ?? null;
                 $settled = $verified ? $verified['settled'] : ($row['amount_paid'] ?? null);
                 $due = $verified ? $verified['due'] : ($row['balance_due'] ?? null);
+                if (in_array($financeId, $summary['unverified_finance_ids'] ?? [], true)) {
+                    $settled = $due = null;
+                }
+                $position = is_array($row['correction_position'] ?? null) ? $row['correction_position'] : null;
+                $incoming = ($isInvoice && $position && is_numeric($position['incoming_base'] ?? null)) ? (float) $position['incoming_base'] : 0.0;
+                $effective = ($isInvoice && $position && is_numeric($position['effective_settlement'] ?? null)) ? (float) $position['effective_settlement'] : null;
+                $showEffectiveNote = $isInvoice && is_numeric($due) && is_numeric($settled) && $incoming > 0.0 && $effective !== null;
             ?>
                 <tr>
                     <td>
@@ -90,7 +97,7 @@ if ($inventoryRows) {
                     </td>
                     <td><?= esc($row['description'] ?? $row['service_type'] ?? lang('UI.patientNa')) ?></td>
                     <td dir="ltr"><?= esc($formatMoney($financeRowAmount($row), $unit)) ?></td>
-                    <?php foreach ([$settled, $due] as $amount): ?>
+                    <?php foreach ([[$settled, $showEffectiveNote], [$due, false]] as [$amount, $withEffective]): ?>
                         <td>
                             <?php if (!$isInvoice): ?>
                                 <?= esc(lang('UI.patientNa')) ?>
@@ -98,6 +105,9 @@ if ($inventoryRows) {
                                 <?= esc(lang('Finance.historicalBalanceUnavailable')) ?>
                             <?php else: ?>
                                 <bdi dir="ltr"><?= esc($formatMoney($amount, $unit)) ?></bdi>
+                                <?php if ($withEffective): ?>
+                                    <small><?= esc(lang('Finance.settledAfterTransfers')) ?> <bdi dir="ltr"><?= esc($formatMoney($effective, $unit)) ?></bdi></small>
+                                <?php endif ?>
                             <?php endif ?>
                         </td>
                     <?php endforeach ?>
@@ -108,7 +118,7 @@ if ($inventoryRows) {
 <?php else: ?><p class="trace-empty"><?= esc($moneyLabel('moneyTrailNoFinanceRecords')) ?></p><?php endif; ?></div></section>
 <section class="trace-group"><h3 class="section-heading"><span><?= esc(lang('Studio.traceReceipts')) ?></span><span><?= count($paymentRows) ?></span></h3><div class="trace-group-body"><p class="trace-window"><?= esc($traceWindow(min(4,count($paymentRows)),count($paymentRows))) ?></p><?php if($paymentRows!==[]): ?><table data-stack-records class="studio-grid trace-table" data-grid-widths="23,27,18,16,16" aria-label="<?= esc(lang('Studio.traceReceipts'),'attr') ?>"><thead><tr><th scope="col"><?= esc(lang('Finance.type')) ?></th><th scope="col"><?= esc(lang('Studio.traceRecord')) ?></th><th scope="col"><?= esc(lang('Finance.date')) ?></th><th scope="col"><?= esc(lang('Finance.paymentMethod')) ?></th><th scope="col"><?= esc(lang('Finance.amount')) ?></th></tr></thead><tbody><?php foreach(array_slice($paymentRows,0,4) as $row):
     [$prefix, $label] = \App\Services\FinanceDocumentSummary::receipt($row['type'] ?? 'payment', ($row['transaction_type'] ?? '') === 'expense');
-    ?><tr><td><?= esc(lang('Finance.' . $label)) ?></td><td><?= esc($row['transaction_id']??'') ?></td><td><?= !empty($row['payment_date'])?formatDate($row['payment_date']):esc(lang('UI.patientNa')) ?></td><td><?= !empty($row['payment_method']) && ($row['type'] ?? '') !== 'adjustment' ? esc(\App\Services\FinanceDocumentSummary::method($row['payment_method'])):esc(lang('UI.patientNa')) ?></td><td dir="ltr"><?= esc($prefix . $formatMoney($row['amount'] ?? null, $row['booked_unit'] ?? null)) ?></td></tr><?php endforeach; ?></tbody></table><?php endif; ?></div></section>
+    ?><tr><td><?= esc(lang('Finance.' . $label)) ?></td><td><?= esc($row['transaction_id']??'') ?></td><td><?= !empty($row['payment_date'])?formatDate($row['payment_date']):esc(lang('UI.patientNa')) ?></td><td><?= !empty($row['payment_method']) && in_array($row['type'] ?? '', ['payment','refund','void'], true) ? esc(\App\Services\FinanceDocumentSummary::method($row['payment_method'])):esc(lang('UI.patientNa')) ?></td><td dir="ltr"><?= esc($prefix . $formatMoney($row['amount'] ?? null, $row['booked_unit'] ?? null)) ?></td></tr><?php endforeach; ?></tbody></table><?php endif; ?></div></section>
 <?php if($payoutRows!==[]): ?><section class="trace-group"><h3 class="section-heading"><span><?= esc(lang('Studio.traceProviders')) ?></span><span><?= count($payoutRows) ?></span></h3><div class="trace-group-body"><p class="trace-window"><?= esc($traceWindow(min(4,count($payoutRows)),count($payoutRows))) ?></p><table data-stack-records class="studio-grid trace-table" data-grid-widths="24,14,20,14,14,14" aria-label="<?= esc(lang('Studio.traceProviders'),'attr') ?>"><thead><tr><th scope="col"><?= esc($moneyLabel('moneyTrailProvider')) ?></th><th scope="col"><?= esc(lang('Finance.status')) ?></th><th scope="col"><?= esc(lang('Finance.invoice')) ?></th><th scope="col"><?= esc($moneyLabel('moneyTrailProviderShare')) ?></th><th scope="col"><?= esc($moneyLabel('moneyTrailPaid')) ?></th><th scope="col"><?= esc(lang('Studio.traceRecordedBalance')) ?></th></tr></thead><tbody><?php foreach(array_slice($payoutRows,0,4) as $row):$providerFinanceId=(int)($row['finance_id']??0);$providerTransactionId=trim((string)($row['transaction_id']??''));$providerHref=$providerFinanceId>0?workflow_context_url('finance/'.$providerFinanceId,$returnTo):''; ?><tr><td><?= esc($providerName($row)) ?></td><td><?= esc($providerStatusLabel($row['status']??'')) ?></td><td><?php if($providerHref!==''): ?><a href="<?= esc($providerHref) ?>"><?= esc($providerTransactionId!==''?$providerTransactionId:('#'.$providerFinanceId)) ?></a><?php endif; ?></td><td dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['provider_share_amount']??0,$row['currency']??null)) ?></td><td dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['provider_paid_amount']??0,$row['currency']??null)) ?></td><td dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['provider_balance_due']??0,$row['currency']??null)) ?></td></tr><?php endforeach; ?></tbody></table></div></section><?php endif; ?>
 <?php if(empty($paymentRows)&&empty($payoutRows)): ?><p class="trace-empty"><?= esc($moneyLabel('moneyTrailNoPaymentsOrProviders')) ?></p><?php endif; ?>
 <?php if($inventoryRows!==[]): ?><section class="trace-group"><h3 class="section-heading"><span><?= esc($moneyLabel('moneyTrailInventoryUsage')) ?></span><span><?= count($inventoryRows) ?></span></h3><div class="trace-group-body"><p class="trace-window"><?= esc($traceWindow(min(4,count($inventoryRows)),count($inventoryRows))) ?></p><table data-stack-records class="studio-grid trace-table" data-grid-widths="48,26,26" aria-label="<?= esc($moneyLabel('moneyTrailInventoryUsage'),'attr') ?>"><thead><tr><th scope="col"><?= esc(lang('Studio.traceProcedure')) ?></th><th scope="col"><?= esc(lang('Finance.date')) ?></th><th scope="col"><?= esc(lang('Finance.amount')) ?></th></tr></thead><tbody><?php foreach(array_slice($inventoryRows,0,4) as $row): ?><tr><td><?= esc($row['treatment_name']??$row['treatment_number']??lang('UI.patientNa')) ?></td><td><?= !empty($row['usage_date'])?formatDate($row['usage_date']):esc(lang('UI.patientNa')) ?></td><td dir="ltr"><?= esc($formatMoney($row['total_cost'] ?? null, $row['cost_unit'] ?? null)) ?></td></tr><?php endforeach; ?></tbody></table></div></section><?php endif; ?>

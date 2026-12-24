@@ -19,6 +19,7 @@ use App\Services\ActivityLogger;
 use App\Services\AppointmentCheckoutService;
 use App\Services\AppointmentCheckoutCompletionService;
 use App\Services\AppointmentStageReview;
+use App\Services\AppointmentRebooking;
 use App\Services\AppointmentVisitStageService;
 use App\Services\WhatsAppWorkflowService;
 use App\Services\ProviderDirectoryService;
@@ -273,10 +274,50 @@ class Appointment extends BaseController
         $fields = $retry !== null ? $retry['draft'] + $retry['context']
             : ($resume !== null ? session()->getTempdata($key) : $this->request->getGet());
 
+        $recovering = $retry !== null || $resume !== null;
+        try {
+            $clinicNow = \App\Services\ClinicTemporalPolicyService::now(
+                (new ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)
+            );
+        } catch (\Throwable) {
+            $clinicNow = null;
+        }
+        $clinicToday = $clinicNow?->format('Y-m-d') ?? date('Y-m-d');
+        $source = null;
+        if (isset($fields['rebook_from'])) {
+            $sourceId = ClinicSchedulingSettings::positiveInt($fields['rebook_from']);
+            $source = $sourceId && $this->hasPermission('appointments', 'view')
+                ? $this->appointmentModel->getAppointmentWithPatient($sourceId, $clinicId) : null;
+            if (!AppointmentRebooking::eligible($source, (int) $clinicId)) {
+                throw new \CodeIgniter\Exceptions\PageNotFoundException();
+            }
+            $schedule = new \App\Services\AppointmentEffectiveSchedule($this->db);
+            $source = AppointmentStageReview::effective($source, $schedule->ready()
+                ? $schedule->head((int) $clinicId, $sourceId) : null);
+            if ($recovering && !AppointmentRebooking::matches($source, (int) $clinicId, $fields)) {
+                return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('Studio.recordNeedsReview'));
+            }
+            $replacement = AppointmentRebooking::replacement($this->db, (int) $clinicId, $source);
+            if ($replacement !== null) {
+                return $this->reviewReplacement((int) $replacement['id'], $sourceId, $fields['return_to'] ?? null);
+            }
+            if (!$clinicNow) {
+                return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('DoctorSchedulingOutcome.failed'));
+            }
+            if (!$recovering) {
+                // Ignore unrelated URL prefills, including patient and treatment IDs.
+                $fields = AppointmentRebooking::draft($source, $clinicNow)
+                    + ['return_to' => $fields['return_to'] ?? 'appointment/' . $sourceId];
+            }
+        }
+
         $patientId = ClinicSchedulingSettings::positiveInt($fields['patient_id'] ?? null);
         $selectedPatient = null;
         if ($patientId) {
             $selectedPatient = $this->patientModel->where('clinic_id', $clinicId)->find($patientId);
+        }
+        if ($source && (($selectedPatient['status'] ?? null) !== 'active' || isset($selectedPatient['deleted_at']))) {
+            return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('AppointmentRebooking.inactive'));
         }
         if (!empty($fields['patient_id']) && (!$selectedPatient || ($retry && ($selectedPatient['status'] ?? 'active') !== 'active'))) {
             if (!$retry) {
@@ -301,13 +342,6 @@ class Appointment extends BaseController
         $requestedTime = is_string($rawTime) && preg_match('/^((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::00)?$/D', trim($rawTime), $timeMatch) === 1
             ? $timeMatch[1]
             : null;
-        try {
-            $clinicToday = \App\Services\ClinicTemporalPolicyService::now(
-                (new \App\Services\ClinicSchedulingSettings($this->db))->timezone((int) $clinicId)
-            )->format('Y-m-d');
-        } catch (\Throwable) {
-            $clinicToday = date('Y-m-d');
-        }
         $providerPrefill = \App\Services\ClinicSchedulingSettings::positiveInt($fields['provider_user_id'] ?? null);
         if ($providerPrefill && !$this->providerDirectoryService->findBookable((int)$clinicId,$providerPrefill)) $providerPrefill=null;
 
@@ -326,9 +360,8 @@ class Appointment extends BaseController
         }
 
         $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
-        $recovering = $retry !== null || $resume !== null;
         $missingResources = empty($bookingContext['providers']) || empty($bookingContext['rooms']);
-        $setupFields = $recovering || $missingResources ? $fields : [];
+        $setupFields = $recovering || $missingResources || $source !== null ? $fields : [];
         if ($resume !== null && ($retry === null || $missingResources)) {
             // A language change revisits this URL. Keep the original expiry and
             // retire the setup form as soon as the booking has a doctor.
@@ -343,6 +376,8 @@ class Appointment extends BaseController
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
             'selected_patient' => $selectedPatient,
+            'rebook_source' => $source,
+            'next_booking' => $source ? $this->appointmentModel->getNextAppointmentForPatient($clinicId, $patientId) : null,
             'examination_id' => $examinationId,
             'clinical_procedure_id' => $clinicalProcedureId,
             'appointment_type_prefill' => $appointmentType,
@@ -363,6 +398,13 @@ class Appointment extends BaseController
         ];
 
         return $this->view('appointment/create', $data);
+    }
+
+    private function reviewReplacement(int $replacementId, int $sourceId, mixed $returnTo)
+    {
+        $target = $this->visitReturnTo($returnTo) ?? 'appointment/' . $sourceId;
+        return redirect()->to(workflow_context_url('appointment/' . $replacementId, $target))
+            ->with('error', lang('AppointmentRebooking.alreadyBooked'));
     }
 
     public function store()
@@ -416,9 +458,20 @@ class Appointment extends BaseController
             'clinical_procedure_id' => $this->request->getPost('clinical_procedure_id'),
         ];
 
+        $rebookFrom = $this->request->getPost('rebook_from');
+        if ($rebookFrom !== null || $this->request->getPost('rebook_revision') !== null) {
+            $appointmentData['rebook_from'] = $rebookFrom;
+            $appointmentData['rebook_revision'] = $this->request->getPost('rebook_revision');
+        }
         $result = $this->schedulingService->createForClinic((int) $clinicId, $appointmentData, (int) $currentUserId, 'session');
 
         if (!$result['success']) {
+            if (($result['code'] ?? '') === 'REBOOK_ALREADY_BOOKED') {
+                if ($this->request->isAJAX()) {
+                    return $this->response->setStatusCode(409)->setJSON($result);
+                }
+                return $this->reviewReplacement($result['replacement_id'], (int) $rebookFrom, $this->request->getPost('return_to'));
+            }
             if ($this->request->isAJAX()) {
                 $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
                 return $this->response->setStatusCode($statusCode)->setJSON([
@@ -426,6 +479,11 @@ class Appointment extends BaseController
                     'message' => $result['message'],
                     'code'    => $result['code'] ?? 'ERROR',
                 ]);
+            }
+            if (($result['code'] ?? '') === 'REBOOK_CHANGED') {
+                $sourceId = ClinicSchedulingSettings::positiveInt($rebookFrom);
+                return redirect()->to(base_url($sourceId ? 'appointment/' . $sourceId : 'appointments'))
+                    ->with('error', lang('Studio.recordNeedsReview'));
             }
             $field = $this->bookingErrorField($result['code'] ?? '');
             return $this->retryBooking($resume, $this->bookingFailureKey($result), $field ? [$field=>true] : []);
@@ -444,6 +502,13 @@ class Appointment extends BaseController
         }
 
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
+        if ($rebookFrom !== null && !str_starts_with((string) $returnTo, 'appointments?')) {
+            $savedVisit = 'appointment/' . (int) $result['id'] . '?' . http_build_query([
+                'return_to' => $returnTo ?? 'appointment/' . (int) $rebookFrom,
+            ]);
+            return $this->redirectAfterWorkflow($savedVisit, readPostedReturnTo: false)
+                ->with('success', lang('Studio.noticeAppointmentBooked'));
+        }
         if ($returnTo) {
             $returnTo = $this->appointmentDateReturnTo($returnTo, (string) ($appointmentData['appointment_date'] ?? ''));
             return $this->redirectAfterWorkflow($returnTo, ['patient', 'patients', 'examination', 'appointment', 'appointments', 'treatment', 'treatments'], $returnTo, false)
@@ -479,6 +544,11 @@ class Appointment extends BaseController
             'return_to' => $this->resolveCreateReturnTo($patient ?? 0, $exam, is_string($target) ? $target : ''),
         ];
         $errors = array_fill_keys(array_keys($errors), true);
+        if (($sourceId = ClinicSchedulingSettings::positiveInt($this->request->getPost('rebook_from'))) !== null) {
+            $context['rebook_from'] = $sourceId;
+            $context['rebook_revision'] = $this->request->getPost('rebook_revision');
+            $context['return_to'] ??= 'appointment/' . $sourceId;
+        }
         $token = FormRetry::issue(session(), 'appointment/create', compact('draft', 'context', 'resume', 'message', 'errors'));
         return redirect()->to(base_url('appointment/create?retry=' . $token));
     }
@@ -492,7 +562,7 @@ class Appointment extends BaseController
             'INVALID_APPOINTMENT_TYPE' => 'appointment_type',
             'INVALID_NOTES' => 'notes',
             'INVALID_DATE' => 'appointment_date',
-            'INVALID_TIME', 'SLOT_UNAVAILABLE', 'OUTSIDE_WORKING_HOURS', 'CROSS_MIDNIGHT' => 'appointment_time',
+            'INVALID_TIME', 'SLOT_UNAVAILABLE', 'OUTSIDE_WORKING_HOURS', 'CROSS_MIDNIGHT', 'REBOOK_PAST' => 'appointment_time',
             'INVALID_DURATION' => 'duration',
             'PROVIDER_REQUIRED', 'INVALID_PROVIDER', 'PROVIDER_NOT_AVAILABLE' => 'provider_user_id',
             'ROOM_REQUIRED', 'INVALID_ROOM', 'ROOM_NOT_AVAILABLE' => 'room_id',
@@ -502,6 +572,9 @@ class Appointment extends BaseController
 
     private function bookingFailureKey(array $result): string
     {
+        if (($result['code'] ?? '') === 'REBOOK_PAST') {
+            return 'AppointmentRebooking.upcoming';
+        }
         if (($result['code'] ?? '') === 'EXECUTION_ERROR') {
             return 'Studio.bookingUnconfirmed';
         }
@@ -677,6 +750,7 @@ class Appointment extends BaseController
             'languageRetry' => $transitionRetry['languageRetry'] ?? null,
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],
             'appointment' => $appointment,
+            'replacement_visit' => AppointmentRebooking::replacement($this->db, (int) $clinicId, $appointment),
             'schedule_amendment' => $head,
             'stage_revision' => $stageRevision,
             'contact_history' => $contactHistory,
@@ -942,14 +1016,9 @@ class Appointment extends BaseController
         try {
             $deleted = $this->appointmentModel->deleteUnlinked(
                 $clinicId, $id, $this->reviewedRecordRevision(),
-                function (array $row) use ($clinicId, $id): bool {
-                    $patient = $this->patientModel->where('clinic_id', $clinicId)->find($row['patient_id']);
-                    $name = $patient ? trim($patient['first_name'].' '.$patient['last_name']) : 'Unknown Patient';
-                    return (bool) $this->activityLogger->logAppointmentActivity(
-                        'delete', $id, "Appointment deleted for {$name} - {$row['appointment_type']} scheduled for "
-                            .formatDate($row['appointment_date']).' at '.formatTime($row['appointment_time'])
-                    );
-                }
+                fn(array $row): bool => (bool) $this->activityLogger->logAppointmentActivity(
+                    'delete', $id, 'appointment.delete'
+                )
             );
         } catch (\App\Services\ClinicalRecordChanged) {
             return $this->clinicalCommandFailure('appointment/'.$id);

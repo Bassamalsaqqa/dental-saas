@@ -93,6 +93,26 @@ if (kioskSessionRoot?.dataset.pinVerified === '1') {
 
 
 document.querySelector('.kiosk-note')?.focus();
+// A second native submission can consume another lookup or overwrite the
+// confirmation message. Keep the name/value of the original submitter intact.
+let navigating = false;
+kioskSessionRoot?.addEventListener('submit', event => {
+    const form = event.target;
+    if (event.defaultPrevented || form.method !== 'post') return;
+    if (navigating) {
+        event.preventDefault();
+        return;
+    }
+    navigating = true;
+    form.setAttribute('aria-busy', 'true');
+    if (event.submitter) event.submitter.setAttribute('aria-disabled', 'true');
+    queueMicrotask(() => {
+        if (!event.defaultPrevented) return;
+        navigating = false;
+        form.removeAttribute('aria-busy');
+        event.submitter?.removeAttribute('aria-disabled');
+    });
+});
 const detailsForm = document.getElementById('kioskDetailsForm');
 const kioskModal = document.getElementById('kioskContractModal');
 const kioskForm = document.getElementById('kioskContractForm');
@@ -129,6 +149,11 @@ const review = document.getElementById('kiosk-open-review');
 if (review && kioskModal && !kioskSessionRoot?.hidden) {
     review.addEventListener('click', openContractModal);
     kioskModal.addEventListener('close', () => {
+        if (kioskModal.open) return;
+        // Discard private input immediately, including after an uncertain response.
+        // The lock and reconciliation notice must survive closing the dialog.
+        clearSignature();
+        kioskForm.reset();
         if (review.isConnected && kioskForm.dataset.locked !== 'review') review.focus();
     });
     kioskModal.addEventListener('cancel', event => {

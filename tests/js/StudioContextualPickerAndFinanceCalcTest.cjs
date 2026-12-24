@@ -454,7 +454,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   }
   const check = (id) => {
     while (timers.length) timers.shift()();
-    assert.equal(link.href, 'https://example.test/finance/statements?kind=patient' + (id ? '&account=' + id : ''), dir);
+    assert.equal(link.href, 'https://example.test/finance/statements?kind=patient&task=receive' + (id ? '&account=' + id : ''), dir);
     assert.equal(full.href, 'https://example.test/finance/create?transaction_type=payment' + (id ? '&patient_id=' + id : ''), dir);
   };
   const [search, clear] = patient.parentElement.children;

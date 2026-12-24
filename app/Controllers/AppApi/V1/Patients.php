@@ -4,14 +4,19 @@ namespace App\Controllers\AppApi\V1;
 
 use App\Libraries\ApiEntityTag;
 use App\Libraries\RecordChanged;
+use App\Libraries\StudioContext;
 use App\Models\PatientModel;
 use App\Services\ClinicalWriteTransaction;
+use App\Services\PatientWriteUnconfirmed;
 use App\Services\ActivityLogger;
 use CodeIgniter\Controller;
 use CodeIgniter\HTTP\ResponseInterface;
 
 class Patients extends Controller
 {
+    private const IDEMPOTENCY_SESSION_KEY = 'app_api_patient_registrations';
+    private const MAX_IDEMPOTENCY_ENTRIES = 64;
+
     private PatientModel $patientModel;
     private ActivityLogger $activityLogger;
 
@@ -182,6 +187,36 @@ class Patients extends Controller
 
         $input = $this->inputData();
         $payload = $this->patientPayload($input);
+        $idempotency = $this->idempotencyKey();
+        if ($idempotency['error'] !== null) {
+            return $this->validationFailed([
+                'idempotency_key' => [$idempotency['error']],
+            ]);
+        }
+
+        $idempotencyKey = $idempotency['key'];
+        $userId = $this->currentUserId();
+        $keyScope = null;
+        $fingerprint = null;
+        if ($idempotencyKey !== null) {
+            // Session-backed replay only protects same-session retries (bounded to the
+            // latest 64 keys shared across clinics/actors in the session). Cross-session,
+            // eviction, or post-crash durability requires schema storage.
+            $contextMarker = StudioContext::marker();
+            $keyScope = hash('sha256', $idempotencyKey);
+            try {
+                $fingerprint = $this->registrationFingerprint($contextMarker, $payload);
+            } catch (\JsonException) {
+                return $this->validationFailed([
+                    'form' => ['Request fields must be valid UTF-8.'],
+                ]);
+            }
+            $replay = $this->resolveIdempotentRegistration($keyScope, $fingerprint, $clinicId, $userId);
+            if ($replay !== null) {
+                return $replay;
+            }
+        }
+
         $errors = $this->validatePatientPayload($payload, false, $clinicId);
 
         if ($errors !== []) {
@@ -191,18 +226,58 @@ class Patients extends Controller
         $payload['clinic_id'] = $clinicId;
         $payload['status'] = 'active';
 
-        $userId = $this->currentUserId();
         if ($userId > 0) {
             $payload['created_by'] = $userId;
         }
 
         $model = new PatientModel();
-        $model->skipValidation(true);
+        if ($idempotencyKey === null) {
+            $model->skipValidation(true);
 
-        $id = $model->insert($payload);
-        if (! $id) {
-            log_message('error', 'APP_API_PATIENT_CREATE_FAILED');
-            return $this->error('server_error', 'Unable to create patient.', 500);
+            $id = $model->insert($payload);
+            if (! $id) {
+                log_message('error', 'APP_API_PATIENT_CREATE_FAILED');
+                return $this->error('server_error', 'Unable to create patient.', 500);
+            }
+        } else {
+            $db = $model->db;
+            try {
+                $id = ClinicalWriteTransaction::run($db, function () use ($model, $payload, $keyScope, $fingerprint, $clinicId, $userId): int {
+                    $model->skipValidation(true);
+                    $createdId = (int) $model->insert($payload);
+                    if ($createdId <= 0) {
+                        throw new \RuntimeException('Unable to create patient.');
+                    }
+
+                    // Reserve the key before commit so an uncertain commit fails closed instead of duplicating.
+                    $this->storeIdempotentRegistration($keyScope, [
+                        'clinic_id' => $clinicId,
+                        'actor_id' => $userId,
+                        'fingerprint' => $fingerprint,
+                        'patient_id' => null,
+                    ]);
+
+                    return $createdId;
+                }, true);
+            } catch (PatientWriteUnconfirmed) {
+                log_message('error', 'APP_API_PATIENT_CREATE_UNCONFIRMED');
+                return $this->error(
+                    'request_unconfirmed',
+                    'The previous registration could not be confirmed. Refresh the patient list before trying again.',
+                    409
+                );
+            } catch (\Throwable) {
+                $this->forgetIdempotentRegistration($keyScope);
+                log_message('error', 'APP_API_PATIENT_CREATE_FAILED');
+                return $this->error('server_error', 'Unable to create patient.', 500);
+            }
+
+            $this->storeIdempotentRegistration($keyScope, [
+                'clinic_id' => $clinicId,
+                'actor_id' => $userId,
+                'fingerprint' => $fingerprint,
+                'patient_id' => $id,
+            ]);
         }
 
         $patient = $this->findPatient($clinicId, (int) $id);
@@ -819,6 +894,136 @@ class Patients extends Controller
                     'request_id' => $this->requestId(),
                 ],
             ]);
+    }
+
+    private function idempotencyKey(): array
+    {
+        $raw = $this->request->getHeaderLine('Idempotency-Key');
+        if ($raw === '' && ! $this->request->hasHeader('Idempotency-Key')) {
+            return ['key' => null, 'error' => null];
+        }
+
+        $key = trim($raw);
+        if (! preg_match('/^[A-Za-z0-9._:-]{16,128}$/D', $key)) {
+            return [
+                'key' => null,
+                'error' => 'Idempotency-Key must be 16 to 128 characters using letters, digits, dot, underscore, colon, or hyphen.',
+            ];
+        }
+
+        return ['key' => $key, 'error' => null];
+    }
+
+    private function registrationFingerprint(string $contextMarker, array $payload): string
+    {
+        $canonical = $payload;
+        ksort($canonical);
+        return hash('sha256', json_encode([$contextMarker, $canonical], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    private function resolveIdempotentRegistration(string $keyScope, string $fingerprint, int $clinicId, int $userId): ?ResponseInterface
+    {
+        $attempts = session()->get(self::IDEMPOTENCY_SESSION_KEY);
+        if (! is_array($attempts) || ! array_key_exists($keyScope, $attempts)) {
+            return null;
+        }
+
+        $saved = $attempts[$keyScope];
+        if (
+            ! is_array($saved)
+            || ! is_string($saved['fingerprint'] ?? null)
+            || $userId <= 0
+            || (int) ($saved['clinic_id'] ?? -1) !== $clinicId
+            || (int) ($saved['actor_id'] ?? -1) !== $userId
+            || ! hash_equals($saved['fingerprint'], $fingerprint)
+        ) {
+            return $this->error(
+                'idempotency_conflict',
+                'This Idempotency-Key was already used for a different patient request.',
+                409
+            );
+        }
+
+        $patientId = $saved['patient_id'] ?? null;
+        if ($patientId === null) {
+            return $this->error(
+                'request_unconfirmed',
+                'The previous registration could not be confirmed. Refresh the patient list before trying again.',
+                409
+            );
+        }
+
+        $patient = $this->findPatient($clinicId, (int) $patientId);
+        if (! $patient) {
+            return $this->error(
+                'conflict',
+                'The previously registered patient is no longer active. Refresh the patient list before trying again.',
+                409
+            );
+        }
+
+        if ((int) ($patient['created_by'] ?? 0) !== $userId) {
+            return $this->error(
+                'idempotency_conflict',
+                'This Idempotency-Key was already used for a different patient request.',
+                409
+            );
+        }
+
+        if (($patient['status'] ?? null) !== 'active' || ! empty($patient['deleted_at'])) {
+            return $this->error(
+                'conflict',
+                'The previously registered patient is no longer active. Refresh the patient list before trying again.',
+                409
+            );
+        }
+
+        // Only return reloaded current details if the actor holds current patients:view.
+        $patientData = $this->canViewPatients($userId)
+            ? $this->serializeDetail($patient)
+            : ['id' => (int) $patient['id']];
+
+        return $this->ok([
+            'patient' => $patientData,
+        ], [
+            'message' => 'Patient already created.',
+            'replayed' => true,
+            'csrf' => $this->csrfPayload(),
+        ], 200);
+    }
+
+    private function canViewPatients(int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+
+        try {
+            return (new \App\Services\PermissionService())->hasPermission($userId, 'patients', 'view');
+        } catch (\Throwable) {
+            log_message('error', 'APP_API_PATIENT_VIEW_PERMISSION_CHECK_FAILED');
+            return false;
+        }
+    }
+
+    private function storeIdempotentRegistration(string $keyScope, array $entry): void
+    {
+        $attempts = session()->get(self::IDEMPOTENCY_SESSION_KEY);
+        $attempts = is_array($attempts) ? $attempts : [];
+        unset($attempts[$keyScope]);
+        $attempts[$keyScope] = $entry;
+        $attempts = array_slice($attempts, -self::MAX_IDEMPOTENCY_ENTRIES, null, true);
+        session()->set(self::IDEMPOTENCY_SESSION_KEY, $attempts);
+    }
+
+    private function forgetIdempotentRegistration(string $keyScope): void
+    {
+        $attempts = session()->get(self::IDEMPOTENCY_SESSION_KEY);
+        if (! is_array($attempts) || ! array_key_exists($keyScope, $attempts)) {
+            return;
+        }
+        unset($attempts[$keyScope]);
+        session()->set(self::IDEMPOTENCY_SESSION_KEY, $attempts);
     }
 
     private function requestId(): string

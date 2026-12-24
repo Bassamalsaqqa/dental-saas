@@ -224,6 +224,9 @@
     throw new Error('unconfirmed');
    }
    const id=Number(patient?payload.patient_id:payload.id);if(!Number.isSafeInteger(id)||id<=0)throw new Error('unconfirmed');
+   // Only a confirmed save starts a new registration when this dialog is reused.
+   const registrationKey = patient && form.querySelector('[name="registration_key"]');
+   if (registrationKey) registrationKey.defaultValue = payload.registration_key || '';
    const confirmation = dialog.querySelector('[data-intake-saved-name]');
    const review = !patient && form.querySelector('[data-booking-review]');
    if (review && !review.hidden && review.childElementCount) {

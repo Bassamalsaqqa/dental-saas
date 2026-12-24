@@ -363,6 +363,211 @@ final class AppApiPatientsTest extends CIUnitTestCase
         $this->assertStringNotContainsString('writable/uploads', $body);
     }
 
+    public function testPatientCreateIdempotentReplayWithholdsDetailsAfterPermissionRevocation(): void
+    {
+        [$user, $clinic, $role] = $this->createTenantFixture(['view', 'create']);
+        $viewPermissionId = $this->permissionId('patients', 'view');
+
+        $selected = $this
+            ->withLoggedInSession($user)
+            ->postWithCsrf('/app-api/v1/clinic/switch', ['clinic_id' => $clinic]);
+        $selected->assertStatus(200);
+        $this->assertSame($clinic, (int) ($this->decode($selected)['data']['active_clinic']['id'] ?? 0));
+
+        $key = 'idemp-revoke-' . bin2hex(random_bytes(8));
+        $headers = ['Idempotency-Key' => $key];
+        $payload = $this->validPatientPayload();
+        $countPatients = fn (): int => (int) $this->db->table('patients')->where('clinic_id', $clinic)->countAllResults();
+        $countAudits = fn (): int => (int) $this->db->table('activity_logs')
+            ->where('clinic_id', $clinic)
+            ->where('user_id', $user['id'])
+            ->countAllResults();
+
+        $this->assertSame(0, $countPatients());
+
+        $created = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $created->assertStatus(201);
+        $createdJson = $this->decode($created);
+        $patientId = (int) ($createdJson['data']['patient']['id'] ?? 0);
+        $this->assertGreaterThan(0, $patientId);
+        $this->createdPatients[] = $patientId;
+        $this->assertSame(1, $countPatients());
+        $auditsAfterCreate = $countAudits();
+
+        $editedEmail = 'edited-' . bin2hex(random_bytes(3)) . '@example.test';
+        $editedFields = [
+            'first_name' => 'EditedFirst',
+            'last_name' => 'EditedLast',
+            'phone' => '0599999999',
+            'email' => $editedEmail,
+            'city' => 'EditedCity',
+            'medical_history' => 'Private medical history update',
+            'allergies' => 'Severe penicillin allergy',
+            'alert_has_allergies' => 1,
+            'alert_allergies_details' => 'Anaphylaxis risk',
+            'insurance_provider' => 'Private Insurer Co',
+            'insurance_number' => 'INS-99887766',
+            'notes' => 'Confidential staff note',
+        ];
+        $this->assertTrue($this->db->table('patients')->where('id', $patientId)->where('clinic_id', $clinic)->update($editedFields));
+        $row = $this->db->table('patients')->where('id', $patientId)->get()->getRowArray();
+        $this->assertSame((int) $user['id'], (int) ($row['created_by'] ?? 0));
+
+        // Duplicate replay while patients:view is still granted returns updated details without creating a second row or audit.
+        $replayWithView = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $replayWithView->assertStatus(200);
+        $replayWithViewJson = $this->decode($replayWithView);
+        $this->assertTrue($replayWithViewJson['meta']['replayed'] ?? false);
+        $this->assertArrayHasKey('csrf', $replayWithViewJson['meta']);
+        $this->assertSame($patientId, (int) ($replayWithViewJson['data']['patient']['id'] ?? 0));
+        $this->assertSame('Private medical history update', $replayWithViewJson['data']['patient']['medical']['medical_history'] ?? null);
+        $this->assertSame('INS-99887766', $replayWithViewJson['data']['patient']['insurance']['number'] ?? null);
+        $this->assertSame('Confidential staff note', $replayWithViewJson['data']['patient']['notes'] ?? null);
+        $this->assertSame(1, $countPatients());
+        $this->assertSame($auditsAfterCreate, $countAudits());
+
+        // Revoke patients:view in DB while keeping patients:create, and confirm the read route denies access.
+        $this->db->table('role_permissions')
+            ->where('role_id', $role)
+            ->where('permission_id', $viewPermissionId)
+            ->delete();
+
+        $deniedShow = $this
+            ->withSession(session()->get())
+            ->withHeaders(['Accept' => 'application/json'])
+            ->get('/app-api/v1/patients/' . $patientId);
+        $deniedShow->assertStatus(403);
+        $this->assertSame('forbidden', $this->decode($deniedShow)['error']['code'] ?? null);
+
+        // Duplicate replay after revocation returns minimal {id} recovery and withholds all private/updated fields.
+        $replayWithoutView = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $replayWithoutView->assertStatus(200);
+        $replayWithoutViewJson = $this->decode($replayWithoutView);
+        $this->assertTrue($replayWithoutViewJson['meta']['replayed'] ?? false);
+        $this->assertArrayHasKey('csrf', $replayWithoutViewJson['meta']);
+        $this->assertSame(['id' => $patientId], $replayWithoutViewJson['data']['patient'] ?? null);
+
+        $body = (string) $replayWithoutView->getJSON();
+        foreach ([
+            'EditedFirst',
+            'EditedLast',
+            '0599999999',
+            $editedEmail,
+            'EditedCity',
+            'Private medical history update',
+            'Severe penicillin allergy',
+            'Anaphylaxis risk',
+            'Private Insurer Co',
+            'INS-99887766',
+            'Confidential staff note',
+            (string) $row['patient_id'],
+            'medical_history',
+            'insurance',
+            'notes',
+            'allergies',
+            'timestamps',
+            'patient_number',
+            'status',
+        ] as $forbidden) {
+            $this->assertStringNotContainsString($forbidden, $body);
+        }
+
+        $this->assertSame(1, $countPatients());
+        $this->assertSame($auditsAfterCreate, $countAudits());
+    }
+
+    public function testPatientCreateIdempotentReplayBlocksClinicSwitchAndPreservesOriginalClinic(): void
+    {
+        [$user, $clinicA, $role] = $this->createTenantFixture(['view', 'create']);
+        $clinicB = $this->createClinic('active');
+        $planB = $this->createPlan();
+        $this->createMembership($user['id'], $clinicB, $role);
+        $this->createSubscription($clinicB, $planB, 'active');
+
+        $countPatients = fn (int $clinicId): int => (int) $this->db->table('patients')->where('clinic_id', $clinicId)->countAllResults();
+        $countAudits = fn (int $clinicId): int => (int) $this->db->table('activity_logs')
+            ->where('clinic_id', $clinicId)
+            ->where('user_id', $user['id'])
+            ->countAllResults();
+
+        $selectA = $this
+            ->withLoggedInSession($user)
+            ->postWithCsrf('/app-api/v1/clinic/switch', ['clinic_id' => $clinicA]);
+        $selectA->assertStatus(200);
+        $this->assertSame($clinicA, (int) ($this->decode($selectA)['data']['active_clinic']['id'] ?? 0));
+
+        $key = 'idemp-switch-' . bin2hex(random_bytes(8));
+        $headers = ['Idempotency-Key' => $key];
+        $payload = $this->validPatientPayload();
+
+        $created = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $created->assertStatus(201);
+        $patientId = (int) ($this->decode($created)['data']['patient']['id'] ?? 0);
+        $this->assertGreaterThan(0, $patientId);
+        $this->createdPatients[] = $patientId;
+        $row = $this->db->table('patients')->where('id', $patientId)->get()->getRowArray();
+        $this->assertSame(1, $countPatients($clinicA));
+        $this->assertSame(0, $countPatients($clinicB));
+        $auditsInA = $countAudits($clinicA);
+        $this->assertSame(0, $countAudits($clinicB));
+
+        // Switch to a second authorized clinic through the real switch route and retry the same key.
+        $switchToB = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/clinic/switch', ['clinic_id' => $clinicB]);
+        $switchToB->assertStatus(200);
+        $this->assertSame($clinicB, (int) ($this->decode($switchToB)['data']['active_clinic']['id'] ?? 0));
+
+        $conflict = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $conflict->assertStatus(409);
+        $conflictJson = $this->decode($conflict);
+        $this->assertSame('idempotency_conflict', $conflictJson['error']['code'] ?? null);
+        $this->assertArrayNotHasKey('data', $conflictJson);
+        $conflictBody = (string) $conflict->getJSON();
+        foreach ([
+            (string) $row['patient_id'],
+            (string) $payload['email'],
+            (string) $payload['phone'],
+            (string) $payload['insurance_number'],
+            (string) $payload['notes'],
+        ] as $leaked) {
+            $this->assertStringNotContainsString($leaked, $conflictBody);
+        }
+        $this->assertSame(1, $countPatients($clinicA));
+        $this->assertSame(0, $countPatients($clinicB));
+        $this->assertSame($auditsInA, $countAudits($clinicA));
+        $this->assertSame(0, $countAudits($clinicB));
+
+        // Switching back to the original clinic/membership/actor context replays the original record safely.
+        $switchBackA = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/clinic/switch', ['clinic_id' => $clinicA]);
+        $switchBackA->assertStatus(200);
+        $this->assertSame($clinicA, (int) ($this->decode($switchBackA)['data']['active_clinic']['id'] ?? 0));
+
+        $replayed = $this
+            ->withSession(session()->get())
+            ->postWithCsrf('/app-api/v1/patients', $payload, $headers);
+        $replayed->assertStatus(200);
+        $replayedJson = $this->decode($replayed);
+        $this->assertTrue($replayedJson['meta']['replayed'] ?? false);
+        $this->assertSame($patientId, (int) ($replayedJson['data']['patient']['id'] ?? 0));
+        $this->assertSame(1, $countPatients($clinicA));
+        $this->assertSame(0, $countPatients($clinicB));
+        $this->assertSame($auditsInA, $countAudits($clinicA));
+        $this->assertSame(0, $countAudits($clinicB));
+    }
+
     public function testPatientPatchWithoutCsrfReturns419Json(): void
     {
         $response = $this->patch('/app-api/v1/patients/1', [
@@ -845,7 +1050,7 @@ final class AppApiPatientsTest extends CIUnitTestCase
         return $this->withSession([]);
     }
 
-    private function postWithCsrf(string $path, array $data)
+    private function postWithCsrf(string $path, array $data, array $extraHeaders = [])
     {
         $security = service('security');
         $securityConfig = config('Security');
@@ -854,11 +1059,11 @@ final class AppApiPatientsTest extends CIUnitTestCase
         $cookieName = (string) $securityConfig->cookieName;
 
         return $this
-            ->withHeaders([
+            ->withHeaders(array_merge([
                 'Accept' => 'application/json',
                 'Cookie' => $cookieName . '=' . $tokenHash,
                 'X-CSRF-TOKEN' => $tokenHash,
-            ])
+            ], $extraHeaders))
             ->post($path, array_merge($data, [$tokenName => $tokenHash]));
     }
 

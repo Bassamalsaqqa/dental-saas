@@ -48,10 +48,25 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     const options = body.split('name="payment_method"')[1].split('</select>')[0];
     const labels = new Map([...options.matchAll(/<option value="([^"]+)"[^>]*data-receiving-account="([^"]+)"/g)]
         .map(([, key, label]) => [key, label]));
-    Object.defineProperty(method, 'selectedOptions', {get: () => [{dataset: {receivingAccount: labels.get(method.value)}}]});
+    const outgoing = new Map([...options.matchAll(/<option value="([^"]+)" data-accounts="([^"]+)"/g)]
+        .map(([, key, accounts]) => [key, accounts]));
+    const refundAccount = outgoing.size ? {options: ['', 'bank', 'safe_cash', 'undeposited_checks'].map(value => ({value}))} : null;
+    Object.defineProperty(method, 'selectedOptions', {get: () => [{dataset: {
+        receivingAccount: labels.get(method.value), accounts: outgoing.get(method.value),
+    }}]});
     const left = {};
     const preview = body.includes('data-receipt-preview') ? {querySelector: () => left} : null;
+    const receipt = id === 'invoiceRefundForm' ? Object.assign(control(), {
+        options: [], selectedOptions: [], focus() { this.focused = true; },
+        replaceChildren() { this.options = []; this.selectedOptions = []; this.value = ''; },
+        add(option) {
+            this.options.push(option);
+            if (option.selected) { this.value = option.value; this.selectedOptions = [option]; }
+        },
+    }) : null;
     const fields = {
+        '[name="related_payment_id"]': receipt, '#refundAccount': refundAccount,
+        'button[type="submit"]': {},
         '[data-receipt-preview]': preview,
         '[data-settlement-rate]': rate, '[data-settlement-currency]': currency, '[data-settlement-base]': base,
         '[data-settlement-fx]': fx, 'input[name="amount_original"], input[name="amount"]': amount,
@@ -59,10 +74,12 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
         'input[data-clinic-date="1"]': date,
     };
     form.id = id;
+    form.contains = () => false;
     form.querySelector = key => fields[key] || null;
     form.querySelectorAll = key => key.includes('clinic-date') ? [date] : [amount, currency, rate];
     form.reportValidity = () => date.reportValidity() && rate.reportValidity();
     const context = vm.createContext({
+        Option: function(text, value, _, selected) { Object.assign(this, {text, value, selected, dataset:{}}); },
         document: {
             readyState: 'complete', documentElement: {getAttribute: () => locale === 'ar' ? 'rtl' : 'ltr'},
             getElementById: key => key === id ? form : key === 'studio-finance-fields-config'
@@ -80,7 +97,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     vm.runInContext(asset('finance-calc'), context);
     vm.runInContext(html.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1], context);
     vm.runInContext(asset('studio-finance-fields'), context);
-    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left};
+    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left, receipt, refundAccount, sync: data => context.syncSettlementForm(form, data)};
 }
 
 for (const locale of ['en', 'ar']) {
@@ -141,7 +158,7 @@ for (const locale of ['en', 'ar']) {
     test(locale + ' shows the remaining invoice amount only from current, cent-exact receipt facts', () => {
         const {form, amount, preview, left, currency, rate} = fixture(html, locale);
         assert.ok(preview.hidden);
-        assert.equal(fixture(html, locale, 'invoiceRefundForm').preview, null);
+        assert.ok(fixture(html, locale, 'invoiceRefundForm').preview.hidden);
         assert.equal(fixture(render(locale, 'expense'), locale).preview, null);
         form.dataset.verifiedLimit = '250.00';
         for (const [value, expected] of [['75.50', '174.50 ILS'], ['250.01', ''], ['250', '0.00 ILS'], ['0', ''], ['1.333', '']]) {
@@ -161,6 +178,52 @@ for (const locale of ['en', 'ar']) {
         rate.emit('input');
         assert.equal(left.textContent, '17.64 ILS');
         assert.match(html, /invoicePaymentForm[^]*?review=payments#payment-history/);
+    });
+    test(locale + ' refund account follows the outgoing method and checks require an explicit choice', () => {
+        const {method, refundAccount} = fixture(html, locale, 'invoiceRefundForm');
+        for (const [value, selected, accounts] of [
+            ['card', 'bank', ['bank']], ['cash', 'safe_cash', ['safe_cash']],
+            ['check', '', ['bank', 'undeposited_checks']], ['', '', []],
+        ]) {
+            method.value = value;
+            method.emit('change');
+            assert.equal(refundAccount.value, selected);
+            assert.deepEqual(refundAccount.options.filter(item => item.value && !item.disabled).map(item => item.value), accounts);
+        }
+    });
+    test(locale + ' refund identifies one receipt, caps each choice and previews only the reopened debt', () => {
+        const {form, receipt, body, amount, left, sync} = fixture(html, locale, 'invoiceRefundForm');
+        assert.match(body, /name="related_payment_id" required/);
+        assert.match(body, /name="liquidity_account"[^>]*required/);
+        assert.match(body, /name="notes"[^>]*required/);
+        form.dataset.verifiedLimit = '25.00';
+        const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
+            reversible:{31:{amount:'10.00', date:'2026-03-01'}}};
+        sync(context);
+        assert.equal(receipt.value, '31');
+        assert.match(receipt.options[0].text, /#31.*01\/03\/2026.*10.00 ILS/);
+        assert.equal(left.textContent, '40.00 ILS');
+        amount.value = '10.01';
+        amount.emit('input');
+        assert.ok(amount.message);
+        assert.equal(left.textContent, '—');
+        context.reversible[32] = {amount:'15.00', date:'2026-03-02'};
+        sync(context);
+        assert.equal(receipt.value, '');
+        assert.equal(left.textContent, '—');
+        assert.ok(receipt.focused);
+        receipt.value = '32';
+        receipt.selectedOptions = [receipt.options[2]];
+        receipt.emit('change');
+        assert.equal(amount.message, '');
+        assert.equal(left.textContent, '40.01 ILS');
+        delete context.reversible[31];
+        context.facts = {due:'0.00', patient_credit:'5.00'};
+        sync(context);
+        assert.equal(left.textContent, '5.01 ILS');
+        amount.value = '4.99';
+        amount.emit('input');
+        assert.equal(left.textContent, '0.00 ILS');
     });
     const language = locale === 'ar' ? /\p{Script=Arabic}/u : /Enter/;
     for (const [id, target] of [['invoicePaymentForm', '/finance/17/payments'], ['invoiceRefundForm', '/finance/17/payments/refund'],
@@ -239,6 +302,22 @@ for (const locale of ['en', 'ar']) {
             assert.equal(rate.value, '1.00');
         });
     }
+    test(locale + ' discard restores the original draft rate after switching currency', () => {
+        const {form, currency, rate, base} = fixture(render(locale, 'receipt-draft'), locale);
+        currency.value = 'EUR';
+        currency.emit('change');
+        rate.value = '1.42';
+        rate.emit('input');
+        form.emit('reset');
+        currency.value = 'USD';
+        rate.value = '3.77';
+        currency.emit('change');
+        assert.equal(rate.value, '3.77');
+        assert.equal(base.value, '37.70');
+        currency.value = 'EUR';
+        currency.emit('change');
+        assert.equal(rate.value, '');
+    });
     test(locale + ' clinic date formats and discard clear stale validation', () => {
         for (const [format, invalid, valid] of [['m/d/Y', '02/30/2026', '02/28/2026'], ['Y-m-d', '2026-02-30', '2026-02-28']]) {
             const {form, date, rate, currency, submitted} = fixture(html, locale, 'invoicePaymentForm', format);

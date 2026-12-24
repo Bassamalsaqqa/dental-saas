@@ -46,7 +46,7 @@ The following detail GETs return a quoted strong `ETag`. Send its exact value in
 | `/api/v1/appointments/{id}` | PUT with Bearer and clinic headers |
 | `/api/v1/finances/{id}` | PUT and DELETE with Bearer and clinic headers |
 
-The server checks the scoped record under lock. A list matches if any strong tag matches. `*` only checks existence. A stale or weak-only condition returns HTTP 412 without applying the write. The app API uses `error.code` of `precondition_failed`. These Bearer controllers use `status` of 412, `error` of `PRECONDITION_FAILED` and `messages.error`. Fetch the detail again and review the changes before resubmitting. Existing permissions, concealment, amendment and history rules still apply.
+The server checks the scoped record under lock. For `/api/v1/finances/{id}`, the strong `ETag` also incorporates `finance_receipt_links` and `receipt_classify` state. A list matches if any strong tag matches. `*` only checks existence. A stale or weak-only condition returns HTTP 412 without applying the write. The app API uses `error.code` of `precondition_failed`. These Bearer controllers use `status` of 412, `error` of `PRECONDITION_FAILED` and `messages.error`. Fetch the detail again and review the changes before resubmitting. Existing permissions, concealment, amendment and history rules still apply.
 
 ## Auth and Cookies
 
@@ -612,3 +612,80 @@ The [three registered sections](refactor/APP_API_ROUTE_INVENTORY.md#implemented)
 Use `per_page` from 1 to 100 (default 25) and optional `before_id` from 1 to 2147483647. Use decimal digits without signs or leading zeros. Invalid parameters including arrays, fractions and overflow return JSON 422. Data contains `section` and projected `items`. Read `per_page`, `has_more`, `next_before_id` and `order: id_desc` from `meta.pagination`. Follow the cursor until `has_more=false` without truncating history. Descending insertion IDs avoid offset shifts from newer rows. Business-date ordering and multi-request snapshots are outside this contract. Responses are no-store.
 
 Focused acceptance: 25 real SQL checks (complete traversal, concurrent insertion, clinic/parent/soft-delete isolation), nine real routed session/validation/JSON/Bearer separation cases, seven additional module-permission/revocation/forged-input checks. These routes do not integrate or rebuild the separate React repository and do not change legacy PHP history rendering.
+
+## Optional `Idempotency-Key` for `POST /app-api/v1/patients`
+
+Requests without `Idempotency-Key` keep legacy creation behavior (no deduplication by phone or name). When supplied, the header must match `/^[A-Za-z0-9._:-]{16,128}$/`; invalid, empty, or multi-value headers return HTTP 422 `validation_failed` under `details.fields.idempotency_key`. Invalid UTF-8 in the request payload also returns HTTP 422 `validation_failed` under `details.fields.form` before fingerprinting or reserving the key.
+
+Entries in the authenticated PHP session (`app_api_patient_registrations`) are indexed by the SHA-256 hash of `Idempotency-Key` alone (independent of clinic, membership, actor, impersonation, or mode), while each stored entry binds the original `clinic_id`, `actor_id`, and a canonicalized payload digest containing `StudioContext::marker()`. Lookups run before field validation (so an identical retry with `email` reconciles instead of failing uniqueness) and never deduplicate across distinct keys with shared phone numbers:
+
+- Matching active patient replay (same clinic, actor, context, payload, and persisted `created_by`): HTTP 200 with `meta.replayed: true`, `meta.csrf`, no second insert, and no duplicate audit row.
+  - When the caller holds current `patients:view`: `data.patient` returns the serialized detail payload.
+  - When the caller lacks current `patients:view` (for example `patients:create` only, revoked `patients:view`, or a failed permission check): `data.patient` returns only `{ "id": <int> }` — no reloaded or updated demographics, contact details, `patient_number`, `status`, timestamps, medical history, alerts, insurance, or notes are disclosed.
+- Same key with different payload, clinic, membership, actor, impersonation state, mode, or mismatched `created_by`: HTTP 409 `idempotency_conflict` (no insert in the newly selected clinic and no patient data returned).
+- Pending/unconfirmed commit in the same clinic, actor, context, and payload: HTTP 409 `request_unconfirmed` (fail closed; no duplicate insert). If retried after a clinic, actor, or context change, returns HTTP 409 `idempotency_conflict`.
+- Replayed patient missing, inactive, or deleted (after matching clinic, actor, context, payload, and `created_by` where present): HTTP 409 `conflict` with no patient fields returned.
+
+Limits (no durable DB receipt table is approved yet):
+
+- Replay lives only in the PHP `FileHandler` session (7200s idle lifetime) with a single 64-entry FIFO cap shared across all clinics and actors in that session (not 64 per clinic or per actor).
+- Because `Idempotency-Key` is optional and client-supplied (not server-issued), once an entry is evicted past the 64-entry cap, lost/expired with the session, dropped on a worker crash between DB commit and PHP shutdown flush, or retried from a different session/device, the server cannot distinguish the retry from a new key and a subsequent submission will create a new patient. Clients should check the patient list before retrying after eviction, session loss, or uncertain failures.
+- Non-XHR requests sent after `Config\Session::$timeToUpdate` (300s) trigger `session_regenerate_id(true)` (`$regenerateDestroy = true`). If that response and its new cookie are dropped, retrying with the old cookie fails closed with HTTP 401 `unauthenticated` (no duplicate, replay lost). Clients using `Idempotency-Key` should send `X-Requested-With: XMLHttpRequest` where applicable or refresh/re-authenticate and check the patient list before re-registering.
+
+## Receipt-Backed Refunds on `POST /api/v1/finances`
+
+When `transaction_type` is `"refund"` on the Bearer endpoint [Api\Finance::create](../app/Controllers/Api/Finance.php), unbacked patient refunds are rejected. The route filter in [Routes.php](../app/Config/Routes.php) requires **`finance:create`**, and both the refund handler and the locked write path inside [ReceiptAllocation](../app/Services/ReceiptAllocation.php) require **`finance:create`**, **`finance:view`**, and **`finance:edit`** in the authorized clinic (`401 unauthenticated`, `403 forbidden`). Web receipt corrections remain gated by `finance:view` and `finance:edit` (unchanged). New API refunds must supply proof tied to an existing direct receipt and its current owner under the authoritative write lock:
+
+- Required fields: `source_receipt_id` (positive integer), `amount` (or `amount_original`), `reason` (or `notes`, non-empty), `request_key` (or `key`, 32 lowercase hex characters), `payment_method`, and **`patient_id`** (positive integer read from `GET /api/v1/finances/{id}` matching the locked authoritative receipt owner).
+- **Normal supported public Bearer path:** Read the receipt via `GET /api/v1/finances/{id}`, confirm its `patient_id` (and optional `currency`, `exchange_rate`, `amount_original`), and submit `patient_id` on `POST /api/v1/finances`. There is **no** public Bearer endpoint to obtain a preview `expected_revision` token; `expected_revision` (64 lowercase hex characters) is accepted only as an internal/service-issued revision precondition (for example in internal callers/tests that already hold a `ReceiptAllocation` preview token) and binds the exact refund amount, source receipt, optional release target, owner, and locked state.
+- **Missing or stale precondition:** If a new direct refund omits `patient_id` (and holds no valid internal `expected_revision`)—for example after an authorized web edit reassigns an unclassified same-day receipt from Patient A to Patient B—the server rejects it with HTTP `400` (`refund_proof_incomplete`, reason `REFUND_PROOF_INCOMPLETE`, localized `ReceiptLink.refundPatientRequired`, and `patient_id` in `error.details.required_fields`) without writing any row. A mismatched `patient_id` returns HTTP `409` (`receipt_evidence_mismatch`), and a stale or tampered internal `expected_revision` (including a changed refund amount on an unallocated receipt) returns HTTP `409` (`settlement_stale`).
+- Optional fields: `note`, `liquidity_account`, `from` (optional linked invoice ID to release and refund from), `payment_date`, `business_date`, `paid_date`, `transaction_date`, and evidence-check fields `currency`, `rate`, `exchange_rate`, `amount_original`.
+- **Replay preservation:** An exact idempotent retry of an already-committed refund (same `request_key` and matching `input_hash`) returns HTTP `200` (`request_replayed: true`) with the original result before the new-request `patient_id` precondition check, preserving retries from older clients that omitted `patient_id`.
+- **Classification & web handoff:** Inline `classification` is rejected with HTTP `409` (`receipt_classification_required`). Earlier-day receipts (where either `paid_date` or `transaction_date` differs from clinic today) or classified receipts whose terms changed must be opened on the receipt details page (`GET finance/{id}#receipt-links`) and explicitly classified via the web correction form (`POST finance/{id}/receipt-link`, requiring `finance:view` + `finance:edit`, active subscription, and no impersonation or `global_mode`) before an API refund can run. When `financecheckout.receiptLinksEnabled` is `false` (default; note CI4 `BaseConfig` ignores camelCase `financeCheckout.receiptLinksEnabled`), all link/classification writes fail closed with `403` (`receipt_links_disabled`).
+- **Legacy incomplete proof:** Receipts with unlinked/unverified payments, unverified currency, or provider payouts fail closed (`409` `receipt_restricted`), and ambiguous same-day/later unlinked refunds fail closed (`409` `receipt_ambiguous_refund`), requiring manual review.
+- **Protected terms vs notes-only edits:** Once a receipt is classified (`receipt_classify`), `PUT /api/v1/finances/{id}` rejects changes to `patient_id`, amounts, currency/rate, payment method, liquidity account, or dates with HTTP `409` (`CONFLICT`), while notes-only updates (`notes`, `internal_note`, `description`) remain allowed while unlinked (`finance_receipt_links` absent).
+
+Supported public Bearer refund request example (read `patient_id` from `GET /api/v1/finances/{id}` first):
+
+```json
+{
+  "transaction_type": "refund",
+  "source_receipt_id": 50,
+  "patient_id": 7,
+  "amount": "50.00",
+  "reason": "Returning an overpayment",
+  "request_key": "0123456789abcdef0123456789abcdef",
+  "payment_method": "cash",
+  "liquidity_account": "safe_cash",
+  "payment_date": "2026-12-22",
+  "currency": "ILS",
+  "exchange_rate": "1.000000",
+  "amount_original": "50.00"
+}
+```
+
+Missing ownership proof error example (`HTTP 400`):
+
+```json
+{
+  "status": 400,
+  "error": {
+    "code": "refund_proof_incomplete",
+    "message": "Reopen the original receipt, check the patient and include their patient ID before refunding.",
+    "details": {
+      "reason": "REFUND_PROOF_INCOMPLETE",
+      "next_step": "open_original_receipt_or_invoice",
+      "required_fields": ["source_receipt_id", "amount", "reason", "request_key", "payment_method", "patient_id"]
+    }
+  },
+  "messages": {
+    "receipt": "Reopen the original receipt, check the patient and include their patient ID before refunding."
+  }
+}
+```
+
+Responses and errors:
+
+- Success returns HTTP `201` (or `200` with `request_replayed: true` on idempotent replay) containing the finance detail fields plus `amount_original`, `exchange_rate`, `liquidity_account`, `transaction_date`, `service_type`, `source_receipt_id`, `refund_payment_id`, `link_id`, `operation: "refund"`, `business_date`, and `request_replayed`.
+- Missing `source_receipt_id` returns HTTP `400` (`refund_receipt_required`); missing or malformed proof fields return HTTP `400` (`refund_proof_incomplete`). Both include localized `error.message`, `error.details.required_fields`, `error.details.next_step: "open_original_receipt_or_invoice"`, and `messages`. `required_fields` includes `patient_id` whenever a valid internal 64-hex `expected_revision` is not supplied.
+- Service rejections from [ReceiptAllocation](../app/Services/ReceiptAllocation.php) return the conflict HTTP status (`400`, `403`, `409`, or `503`) with `error.code` set to the lowercase reason (including `receipt_links_disabled`, `receipt_links_schema_required`, `receipt_classification_required`, `receipt_ambiguous_refund`, `receipt_classified_separate_income`, `receipt_evidence_mismatch`, `receipt_invalid_amount`, `receipt_refund_exceeded`, `receipt_partially_refunded`, `receipt_restricted`, `refund_proof_incomplete`, `settlement_not_found`, and `settlement_stale`), `error.details.reason`, `error.details.next_step: "open_original_receipt_or_invoice"`, and localized `messages.receipt`. Unclassified domain rejections return HTTP `409` (`receipt_refund_rejected`).

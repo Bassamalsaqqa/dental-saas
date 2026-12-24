@@ -7,8 +7,8 @@
                         <span class="finance-inline-modal-kicker finance-inline-modal-kicker-danger">
                             <span><?= esc($ui['refundKicker']) ?></span>
                         </span>
-                        <h4 id="refundModalTitle" ><?= esc($ui['recordRefund']) ?></h4>
-                        <p id="refundModalDescription"><?= esc(lang('Studio.financeRefundHelp')) ?></p>
+                        <h4 id="refundModalTitle" ><?= esc(lang('Finance.refundAction')) ?></h4>
+                        <p id="refundModalDescription"><?= esc(lang('Finance.refundImpact')) ?></p>
                     </div>
                     <button type="button"  data-finance-close="refundModal">
                         <?= esc(lang('Studio.close')) ?>
@@ -18,6 +18,12 @@
                     <?= csrf_field() ?>
 <div class="finance-task-body"><?php $financeTaskKind='refund';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
 <div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+                    <div class="fr-field">
+                        <label for="refundReceipt"><?= esc(lang('Finance.refundReceiptLimit')) ?></label>
+                        <select id="refundReceipt" class="finance-show-select finance-modal-select" name="related_payment_id" required>
+                            <option value=""><?= esc(lang('Finance.selectRefundReceipt')) ?></option>
+                        </select>
+                    </div>
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
                             <label for="refundModalField1" >
@@ -65,44 +71,53 @@
                     </div>
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
-                            <label for="refundModalField4" >
-                                <span><?= esc($ui['methodRequired']) ?></span>
-                            </label>
-                            <div >
-                                <select id="refundModalField4" name="payment_method" class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>">
-                                    <option value="cash"><?= lang('Finance.cash') ?></option>
-                                    <option value="card"><?= lang('Finance.card') ?></option>
-                                    <option value="bank_transfer"><?= lang('Finance.bankTransferShort') ?></option>
-                                    <option value="check"><?= lang('Finance.check') ?></option>
-                                    <option value="other"><?= lang('Finance.other') ?></option>
-                                </select>
-                            </div>
+                            <label for="refundModalField4"><?= esc(lang('Finance.refundMethod')) ?></label>
+                            <select id="refundModalField4" name="payment_method" class="finance-show-select finance-modal-select" required>
+                                <option value=""><?= esc(lang('Finance.paymentMethod')) ?></option>
+                                <?php
+                                $refundTreasury = new \App\Services\FinanceTreasuryService();
+                                foreach (['cash', 'card', 'bank_transfer', 'check', 'other'] as $method):
+                                    $accounts = array_filter($refundTreasury::ACCOUNTS, static fn(string $account): bool =>
+                                        $refundTreasury->isCompatibleLiquidityAccount($method, 'out', $account, 'refund'));
+                                ?>
+                                    <option value="<?= esc($method, 'attr') ?>" data-accounts="<?= esc(implode(' ', $accounts), 'attr') ?>">
+                                        <?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?>
+                                    </option>
+                                <?php endforeach ?>
+                            </select>
                         </div>
                         <div class="fr-field">
-                            <label for="refundModalField5" >
-                                <span><?= lang('Finance.dateRequired') ?></span>
-                            </label>
-                            <div >
-                                <input id="refundModalField5" type="text" name="payment_date" data-clinic-date="1" value="<?= esc($clinic_today ?? date('Y-m-d'), 'attr') ?>"
-                                       class="finance-show-input">
-                            </div>
+                            <label for="refundAccount"><?= esc(lang('Finance.paidFromAccount')) ?></label>
+                            <select id="refundAccount" name="liquidity_account" class="finance-show-select finance-modal-select" required>
+                                <option value=""><?= esc(lang('Finance.selectRefundAccount')) ?></option>
+                                <?php foreach (($liquidity_account_options ?? []) as $key => $label): ?>
+                                    <option value="<?= esc($key, 'attr') ?>"><?= esc($label) ?></option>
+                                <?php endforeach ?>
+                            </select>
                         </div>
                     </div>
                     <div class="fr-field">
-                        <label for="refundModalField6" >
-                            <span><?= esc($ui['refundNote']) ?></span>
-                        </label>
-                        <div >
-                            <textarea id="refundModalField6" name="notes" rows="2"
-                                      placeholder="<?= esc($ui['optionalNote']) ?>"></textarea>
-                        </div>
+                        <label for="refundModalField5"><?= esc(lang('Finance.dateRequired')) ?></label>
+                        <input id="refundModalField5" type="text" name="payment_date" data-clinic-date="1" required
+                               value="<?= esc($clinic_today ?? '', 'attr') ?>" class="finance-show-input">
                     </div>
-                    </div><div class="finance-inline-modal-actions">
+                    <div class="fr-field">
+                        <label for="refundModalField6"><?= esc(lang('Finance.correctionReason')) ?></label>
+                        <textarea id="refundModalField6" name="notes" rows="2" required maxlength="2000"
+                            data-reason-choices="<?= esc(json_encode([lang('Finance.refundOverpaid'), lang('Finance.refundCancelled')]), 'attr') ?>"
+                            data-required-message="<?= esc(lang('Finance.correctionReasonRequired'), 'attr') ?>"></textarea>
+                    </div>
+                    </div>
+                    <div class="receipt-preview" role="status" aria-atomic="true" hidden data-receipt-preview>
+                        <span><?= esc(lang('Finance.dueBeforeCorrection')) ?> <bdi dir="ltr" data-settlement-fact="due"></bdi></span>
+                        <span><?= esc(lang('Finance.refundAfterDue')) ?> <bdi dir="ltr" data-refund-due></bdi></span>
+                    </div>
+                    <div class="finance-inline-modal-actions">
                         <button type="button" data-finance-close="refundModal" >
                             <span><?= esc(lang('Finance.cancel')) ?></span>
                         </button>
                         <button type="submit" class="button secondary">
-                            <?= esc($ui['saveRefund']) ?>
+                            <?= esc(lang('Finance.confirmRefund')) ?>
                         </button>
                     </div>
                 </form>

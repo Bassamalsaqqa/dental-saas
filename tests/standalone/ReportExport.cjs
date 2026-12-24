@@ -77,10 +77,11 @@ const workspace = {...control(), replaceChildren(...nodes) {
     assert.deepEqual(nodes, [access]);
     accessChanges.push('cleared');
 }};
-const config = {exportUrl:'/reports/export', detailUrl:'/reports/detail-data',
+const config = {verifyUrl:'/reports?verify_context=1', exportUrl:'/reports/export', detailUrl:'/reports/detail-data',
     valueLabels:{treatment_type:{crown:'تلبيسة'}, status:{active:'نشط'}},
     labels:{failed:'Try again', search:'بحث', drill:'المجموعة المحددة', showing:'Showing', page:'Page', of:'of', rows:'rows', descending:'Descending'}};
 const document = {
+    addEventListener() {},
     getElementById: id => ({'reports-ui-config':config.filters && {textContent:JSON.stringify(config)},
         'report-filters':form, 'report-period-error':periodError, 'report-access':access})[id],
     querySelectorAll: selector => ({'[data-report-export]':buttons, '.report-detail-panel':panels,
@@ -91,7 +92,7 @@ const document = {
         'meta[name=csrf-name]':{content:'fixture_csrf'},
         'meta[name=csrf-token]':{content:'synthetic'}
     })[selector] ?? control(),
-    body:{append(element) { element.connected = true; }},
+    body:{style:{}, append(element) { element.connected = true; }},
     createDocumentFragment: () => element('fragment'),
     createElement(tag) {
         if (['tr', 'td', 'span', 'a'].includes(tag)) return element(tag);
@@ -138,8 +139,8 @@ function openReport(filters, marker = true) {
         }
     }
     vm.runInNewContext(accessHelper + '\n' + read('public/assets/js/studio-reports.js'), {
-        window:{StudioHeaders:marker ? {'X-Studio-Context':'clinic-a'} : {}},
-        document, FormData, URL, AbortController, clearTimeout, setTimeout, matchMedia:() => ({matches:true}),
+        window:{addEventListener() {}, StudioHeaders:marker ? {'X-Studio-Context':'clinic-a'} : {}},
+        document, FormData, URL, AbortSignal, AbortController, clearTimeout, setTimeout, matchMedia:() => ({matches:true}),
         print() {
             prints.push(panels.filter(p => !p.hidden).map(p => [
                 p.dataset.panel, p.querySelector('[data-report-print-context]').textContent,
@@ -153,6 +154,7 @@ function openReport(filters, marker = true) {
             assert.equal(options.headers['X-Requested-With'], 'XMLHttpRequest');
             assert.equal(options.headers.Accept, 'application/json');
             assert.equal(options.cache, 'no-store');
+            if (url === config.verifyUrl) return {ok:true, json:async () => ({context:'clinic-a'})};
             requests.push(url);
             signals.push(options.signal);
             const data = responseData;
@@ -273,11 +275,11 @@ for (const url of requests) {
     search.value = 'Draft';
     responseStatus = 503;
     const failed = next.click();
-    printButton.click();
+    await printButton.click();
     await failed;
     assert.equal(requests.at(-1).searchParams.get('q'), 'Example', 'paging ignores an unapplied search');
     assert.equal(requests.at(-1).searchParams.get('sort_dir'), 'desc');
-    printButton.click();
+    await printButton.click();
     assert.deepEqual(prints[0], prints[1], 'loading and retry keep the applied print context');
     assert.deepEqual(prints[0], [['treatments','بحث · \u2068Example\u2069 | Status · Descending','Showing 101–101 of 101 rows','Page 2 of 2']]);
 
@@ -299,7 +301,7 @@ for (const url of requests) {
     drill.click();
     await new Promise(setImmediate);
     assert.equal(requests.at(-1).searchParams.get('drill_query'), 'confirmed');
-    printButton.click();
+    await printButton.click();
     assert.deepEqual(prints.at(-1), [['overview_appointments','المجموعة المحددة · مؤكد','Showing 0–0 of 0 rows','Page 1 of 1']]);
     responseStatus = 503;
     await clearDrill.click();
@@ -309,7 +311,7 @@ for (const url of requests) {
     tabs[0].click();
     assert(drillNotice.hidden && panel.hidden && !other.hidden);
     assert(!requests.at(-1).searchParams.has('drill_query'));
-    printButton.click();
+    await printButton.click();
     assert.equal(prints.at(-1).length, 1);
     assert.equal(prints.at(-1)[0][0], 'overview_examinations');
     // Abort can arrive after the body has started. A late reply cannot restore old clinic rows.
@@ -349,7 +351,7 @@ for (const url of requests) {
         assert.equal(focused, notice);
         assert.equal(notice.textContent, message);
         const counts = [prints.length, submissions.length, requests.length];
-        printButton.click();
+        await printButton.click();
         buttons[0].click();
         await next.click();
         const stale = event();

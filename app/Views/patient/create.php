@@ -36,7 +36,17 @@ if ($bookFirst) {
 <header class="page-title-row registration-heading"><div><h1><?= esc(lang('UI.patientCreateTitle')) ?></h1></div>
 <a class="button secondary" data-form-cancel href="<?= esc($cancelUrl) ?>"><?= esc(lang($backLabel)) ?></a>
 </header>
-<?php if ($intakeError || $intakeErrors): ?>
+<?php if ($intakeError || $intakeErrors):
+    if ($intakeErrors) {
+        $orderedIntakeErrors = [];
+        foreach (['phone', 'confirm_shared_phone', 'first_name', 'last_name', 'date_of_birth', 'gender', 'email', 'city', 'insurance_provider', 'insurance_number', 'notes', 'alert_has_allergies', 'alert_allergies_details', 'alert_taking_medications', 'alert_medications_details', 'alert_blood_thinners', 'alert_blood_thinners_details', 'alert_diabetes', 'alert_diabetes_details', 'alert_high_blood_pressure', 'alert_blood_pressure_details', 'alert_heart_condition', 'alert_heart_condition_details', 'alert_pregnant', 'alert_pregnancy_details', 'alert_anesthesia_problem', 'alert_anesthesia_problem_details'] as $errorKey) {
+            if (array_key_exists($errorKey, $intakeErrors)) {
+                $orderedIntakeErrors[$errorKey] = $intakeErrors[$errorKey];
+            }
+        }
+        $intakeErrors = $orderedIntakeErrors + $intakeErrors;
+    }
+?>
 <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus aria-labelledby="form-error-title">
     <h2 id="form-error-title"><?= esc($intakeErrors ? lang('Studio.checkFields') : $intakeError) ?></h2>
     <?php if ($intakeErrors): ?>
@@ -50,7 +60,7 @@ if ($bookFirst) {
 </section>
 <?php endif ?>
 <?php if (empty($intakeUnconfirmed)): ?>
-<form action="<?= base_url('patient/store') ?>" method="POST" class="studio-form" data-patient-create-form data-unsaved-form<?= !empty($intakeDraft) ? ' data-recovered' : '' ?> data-pending-text="<?= esc(lang('Studio.submittingForm'),'attr') ?>">
+<form action="<?= base_url('patient/store') ?>" method="POST" class="studio-form" data-patient-create-form autocomplete="off" data-unsaved-form<?= !empty($intakeDraft) ? ' data-recovered' : '' ?> data-pending-text="<?= esc(lang('Studio.submittingForm'),'attr') ?>">
 <?= csrf_field() ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('patient/partials/studio_create_fields',[

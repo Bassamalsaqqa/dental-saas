@@ -30,10 +30,9 @@ function parity(locale) {
             assert.equal(links.length, Number(canRebook), status + '/' + role);
             if (canRebook) {
                 const url = new URL(links[0][1].replaceAll('&amp;', '&'));
-                const expected = [['patient_id','101']];
-                if (status === 'no_show') expected.push(['return_to','appointments?view=all&status=recent_missed&page=2']);
-                assert.deepEqual([...url.searchParams], expected);
-                assert(html.includes(locale === 'ar' ? 'حجز موعد جديد' : 'Book a new appointment'));
+                const back = status === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : 'appointment/301';
+                assert.deepEqual([...url.searchParams], [['rebook_from','301'], ['return_to',back]]);
+                assert(html.includes(locale === 'ar' ? 'حجز موعد بديل' : 'Book a replacement'));
             }
         }
     }
@@ -222,6 +221,9 @@ async function enlargedRegistration(page,locale,action,back) {
     assert(!await pairedNames(),locale + ' stacked names at 200% text');
     assert(await page.locator('.form-field--date').evaluate(field => field.offsetWidth === field.parentElement.clientWidth),
         locale + ' room for date segments and calendar at 200% text');
+    // Registration starts at the phone field. Tab through the form and back to the toolbar.
+    await tabTo('[name=post_submit_action].primary');
+    await tabTo('.skip');
     await tabTo('.toolbar .language-switch');
     await tabTo('.toolbar .avatar');
     await tabTo('.registration-heading .button');
@@ -979,6 +981,9 @@ async function check(browser,locale,width) {
         const submit=page.locator('[data-studio-create-dialog] [value=save_only]');
         const count=posts;
         await page.waitForSelector('[data-phone-search][aria-busy=true]');
+        await page.locator('#intake-feedback').evaluate(summary => {
+            summary.addEventListener('focus', () => { window.summaryFocused = true; }, {once:true});
+        });
         response={json:{success:false,db_errors:{phone:'Check phone',confirm_shared_phone:'Shared number'}}};
         await submit.press('Enter');
         await page.waitForSelector('#intake-feedback a[href="#phone"]');
@@ -993,8 +998,11 @@ async function check(browser,locale,width) {
         assert(await page.isVisible('#confirm_shared_phone'));
         assert(!await page.isChecked('#confirm_shared_phone'));
         assert.equal(posts,count+1);
-        await focus('#intake-feedback');
-        await page.keyboard.press('Tab');
+        // Keyed intake announces the summary, then moves to the first invalid field.
+        assert(await page.evaluate(() => window.summaryFocused));
+        await focus('#phone');
+        for (let i=0; i<3; i++) await page.keyboard.press('Shift+Tab');
+        await focus('#intake-feedback a[href="#phone"]');
         await page.keyboard.press('Enter');
         await focus('#phone');
         assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'false');
@@ -1010,8 +1018,186 @@ async function check(browser,locale,width) {
         assert(await submit.isDisabled());
     }
     assert.deepEqual(errors,[]);
+    await patientValidationBounds(page, locale, width);
     await page.close();
     console.log('PASS',locale,width);
+}
+
+async function patientValidationBounds(page, locale, width) {
+    if (![320, 390, 768, 1366].includes(width)) return;
+    const viewport = page.viewportSize();
+    const height = width === 1366 ? 768 : (width === 320 ? 640 : 844);
+    await page.setViewportSize({width, height});
+    const baseFull = registration(locale, 'fullshell', 'allowed', 'allowed', 'allowed', '', 'errors');
+    // Simulate out-of-order error links (first_name before phone) + inline field errors + sticky impersonation header.
+    const injectFieldError = (html, id, text) => html.replace(
+        id === 'gender'
+            ? new RegExp(`(<select\\b[^>]*\\bid="${id}"[^>]*>[\\s\\S]*?<\\/select>)`)
+            : new RegExp(`(<input\\b[^>]*\\bid="${id}"[^>]*>)`),
+        `$1<p class="field-error" id="${id}-error">${text}</p>`
+    );
+    let orderedBody = baseFull
+        .replace('<header class="toolbar">', '<section class="studio-security-banner" data-studio-impersonation><div class="studio-security-identity"><div class="studio-security-details"><strong><span class="studio-security-label">Viewing clinic</span></strong><div class="studio-security-clinic"><bdi dir="ltr">#1</bdi><bdi class="studio-security-name">Synthetic</bdi></div></div></div><form><button type="button" class="studio-security-return">Exit</button></form></section><header class="toolbar">')
+        .replace(
+            /(<section class="form-notice form-notice--error"[^>]*>[\s\S]*?<ul>)[\s\S]*?(<\/ul>)/,
+            '$1<li><a href="#first_name">First</a></li><li><a href="#last_name">Last</a></li><li><a href="#phone">Phone</a></li><li><a href="#date_of_birth">DOB</a></li><li><a href="#gender">Gender</a></li>$2'
+        );
+    for (const [id, msg] of [['phone', 'Phone error'], ['first_name', 'First error'], ['last_name', 'Last error'], ['date_of_birth', 'DOB error'], ['gender', 'Gender error']]) {
+        orderedBody = injectFieldError(orderedBody, id, msg);
+    }
+    const loadHtml = async html => {
+        const scaled = width === 320 ? html.replace('<head>', '<head><style>html{font-size:200%!important}</style>') : html;
+        await page.route('**/*', route => {
+            const url = new URL(route.request().url());
+            if (url.origin === origin && url.pathname === '/patient/create') {
+                return route.fulfill({contentType:'text/html;charset=utf-8', body:scaled});
+            }
+            return route.fallback();
+        });
+        await page.goto(origin + '/patient/create');
+    };
+    await loadHtml(orderedBody);
+    assert.deepEqual(
+        await page.locator('.form-notice--error ul li a').evaluateAll(links => links.map(a => a.getAttribute('href'))),
+        ['#phone', '#first_name', '#last_name', '#date_of_birth', '#gender'],
+        locale + ' ' + width + ' fullshell summary order'
+    );
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'phone', locale + ' ' + width + ' fullshell initial focus');
+    const assertControlClear = async (label) => {
+        const check = await page.evaluate(() => {
+            const el = document.activeElement;
+            if (!el || !el.closest('form[data-patient-create-form]') || el.closest('.task-actions')) return {skip:true};
+            const r = el.getBoundingClientRect();
+            const style = getComputedStyle(el);
+            const ring = parseFloat(style.outlineWidth || '0') + Math.max(0, parseFloat(style.outlineOffset || '0'));
+            const footer = document.querySelector('form[data-patient-create-form] > .task-actions');
+            const fRect = footer?.getBoundingClientRect();
+            const stickyFooter = footer && getComputedStyle(footer).position === 'sticky' && fRect.height > 0;
+            const banner = document.querySelector('.studio-security-banner')?.getBoundingClientRect();
+            const stickyBanner = banner && banner.height > 0;
+            const clippedFooter = stickyFooter && r.bottom + ring > fRect.top + 1 && r.top < fRect.bottom;
+            const errEl = el.id ? document.getElementById(el.id + '-error') : null;
+            const er = (errEl && errEl.getClientRects().length) ? errEl.getBoundingClientRect() : null;
+            const errorClippedFooter = Boolean(stickyFooter && er && er.bottom > fRect.top + 1 && er.top < fRect.bottom);
+            const clippedBanner = stickyBanner && r.top - ring < banner.bottom - 1;
+            const clippedViewport = r.top < 0 || r.bottom > innerHeight;
+            return {
+                id: el.id || el.name,
+                top: Math.round(r.top), bottom: Math.round(r.bottom), ring,
+                errorBottom: er ? Math.round(er.bottom) : null,
+                fTop: fRect ? Math.round(fRect.top) : null, stickyFooter,
+                bBottom: banner ? Math.round(banner.bottom) : null,
+                clippedFooter, errorClippedFooter, clippedBanner, clippedViewport,
+            };
+        });
+        if (!check.skip) {
+            assert(!check.clippedFooter && !check.errorClippedFooter && !check.clippedBanner && !check.clippedViewport,
+                locale + ' ' + width + ' ' + label + ' obscured: ' + JSON.stringify(check));
+        }
+    };
+    await assertControlClear('initial-phone');
+    if (width === 1366) {
+        // Reproduce the baseline sticky-footer overlap (field + inline error starting at/below footerTop)
+        // and verify preventScroll focus still scrolls both control AND inline error clear of the footer.
+        await page.evaluate(() => {
+            window.scrollTo(0, 0);
+            const heading = document.querySelector('.registration-heading');
+            if (heading) heading.style.marginTop = '160px';
+            document.getElementById('date_of_birth')?.focus({preventScroll:true});
+        });
+        await page.waitForTimeout(80);
+        await assertControlClear('baseline-overlap-dob');
+        await page.evaluate(() => {
+            const heading = document.querySelector('.registration-heading');
+            if (heading) heading.style.marginTop = '';
+            window.scrollTo(0, 0);
+        });
+    }
+    for (const href of ['#first_name', '#last_name', '#date_of_birth', '#gender']) {
+        await page.locator(`.form-notice--error a[href="${href}"]`).click();
+        await page.waitForTimeout(60);
+        assert.equal(await page.evaluate(() => document.activeElement?.id), href.slice(1));
+        await assertControlClear('click-' + href);
+    }
+    await page.locator('#optionalEnabled').click();
+    await page.locator('#phone').focus();
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(50);
+        await assertControlClear('tab-' + i);
+        if (await page.evaluate(() => !!document.activeElement?.closest('.task-actions'))) break;
+    }
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(50);
+        await assertControlClear('shift-tab-' + i);
+        if (await page.evaluate(() => document.activeElement?.id === 'phone')) break;
+    }
+
+    // Disclosure-only error on full page must expand #optionalSection and focus #email clearly.
+    const emailOnlyHtml = baseFull.replace(
+        /(<section class="form-notice form-notice--error"[^>]*>[\s\S]*?<ul>)[\s\S]*?(<\/ul>)/,
+        '$1<li><a href="#email">Email invalid</a></li>$2'
+    );
+    await loadHtml(emailOnlyHtml);
+    assert.equal(await page.getAttribute('#optionalEnabled', 'aria-expanded'), 'true', locale + ' ' + width + ' disclosure opened');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'email', locale + ' ' + width + ' disclosure focused #email');
+    await assertControlClear('disclosure-email');
+
+    // Dialog Tab/Shift+Tab bounds including #notes textarea at bottom of scroll body.
+    const dlgBase = registration(locale, 'dialog') + '<script defer src="/assets/js/studio-controls.js"></script>';
+    const dlgHtml = width === 320 ? dlgBase.replace('<head>', '<head><style>html{font-size:200%!important}</style>') : dlgBase;
+    await page.route('**/*', route => {
+        const url = new URL(route.request().url());
+        if (url.origin === origin && url.pathname === '/patients') {
+            return route.fulfill({contentType:'text/html;charset=utf-8', body:dlgHtml});
+        }
+        return route.fallback();
+    });
+    await page.goto(origin + '/patients');
+    await page.locator('[data-patient-create-open]').click();
+    await page.locator('#optionalEnabled').click();
+    await page.locator('#phone').focus();
+    const assertDialogClear = async (label) => {
+        const check = await page.evaluate(() => {
+            const el = document.activeElement;
+            const dlg = document.getElementById('patient-intake-dialog');
+            if (!el || !dlg?.contains(el)) return {skip:true};
+            const hdr = dlg.querySelector(':scope > header');
+            const ftr = dlg.querySelector('form > footer');
+            if (hdr?.contains(el) || ftr?.contains(el)) return {skip:true};
+            const r = el.getBoundingClientRect();
+            const body = dlg.querySelector('.studio-create-dialog-body');
+            const bodyScrolls = body && ['auto','scroll'].includes(getComputedStyle(body).overflowY) && body.scrollHeight > body.clientHeight;
+            const bRect = bodyScrolls ? body.getBoundingClientRect() : dlg.getBoundingClientRect();
+            const topBound = bodyScrolls ? bRect.top : Math.max(0, bRect.top);
+            const botBound = bodyScrolls ? bRect.bottom : Math.min(innerHeight, bRect.bottom);
+            return {
+                id: el.id || el.name,
+                top: Math.round(r.top), bottom: Math.round(r.bottom),
+                topBound: Math.round(topBound), botBound: Math.round(botBound),
+                clippedTop: r.top < topBound - 1,
+                clippedBot: r.bottom > botBound + 1,
+            };
+        });
+        if (!check.skip) {
+            assert(!check.clippedTop && !check.clippedBot,
+                locale + ' ' + width + ' dialog ' + label + ' obscured: ' + JSON.stringify(check));
+        }
+    };
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(50);
+        await assertDialogClear('tab-' + i);
+        if (await page.evaluate(() => !!document.activeElement?.closest('footer'))) break;
+    }
+    for (let i = 0; i < 20; i++) {
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(50);
+        await assertDialogClear('shift-tab-' + i);
+        if (await page.evaluate(() => document.activeElement?.id === 'phone')) break;
+    }
+    await page.setViewportSize(viewport);
 }
 
 (async()=>{

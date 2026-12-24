@@ -10,11 +10,10 @@ $options = $platform ? [
     'entity_type' => ['entityTypeFilter', 'entityType', 'allTypes', $filters['entity_types'] ?? [], 'entity'],
     'action' => ['actionFilter', 'action', 'allActions', $filters['actions'] ?? [], 'action'],
 ];
-$links = !$platform && isset($v4Can) ? ActivityPresentation::links($v4Can) : [];
 $words = [];
-foreach (['event', 'activity', 'user', 'entity', 'description', 'time', 'ipAddress', 'action', 'route',
-    'reference', 'details', 'openActivityDetails', 'record', 'notAvailable', 'failedToLoadActivities',
-    'previousResults'] as $key) {
+foreach (['event', 'activity', 'user', 'entity', 'time', 'ipAddress',
+    'details', 'openActivityDetails', 'notAvailable', 'failedToLoadActivities',
+    'previousResults', 'unknownEvent', 'unknownFilter', 'zoneUnknown', 'zone', 'channel', 'result', 'technical', 'activityId'] as $key) {
     $words[$key] = lang('ActivityLog.' . $key);
 }
 $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{max}']);
@@ -29,7 +28,7 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
 </header>
 <section class="staff-directory" id="activity-workspace" data-plane="<?= $platform ? 'platform' : 'tenant' ?>"
          data-url="<?= esc(base_url($prefix . '/api'), 'attr') ?>"
-         data-links="<?= esc(json_encode($links), 'attr') ?>" data-words="<?= esc(json_encode($words), 'attr') ?>">
+         data-words="<?= esc(json_encode($words), 'attr') ?>">
     <?php if ($platform ? !isset($filters['event_types']) : !isset($filters['actions'], $filters['entity_types'])): ?>
         <p class="activity-state activity-state--error" role="alert"><?= esc(lang('ActivityLog.filtersUnavailable')) ?></p>
     <?php endif ?>
@@ -39,7 +38,7 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
                 <label for="<?= $id ?>"><?= esc(lang('ActivityLog.' . $label)) ?></label>
                 <select id="<?= $id ?>" name="<?= $field ?>">
                     <option value=""><?= esc(lang('ActivityLog.' . $all)) ?></option>
-                    <?php foreach ($codes as $code): ?>
+                    <?php foreach ($codes as $code): if (!ActivityPresentation::code((string) $code)) continue; ?>
                         <option value="<?= esc($code, 'attr') ?>"><?= esc(ActivityPresentation::$present((string) $code)) ?></option>
                     <?php endforeach ?>
                 </select>
@@ -69,11 +68,11 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
         <h2><?= esc(lang('ActivityLog.noActivitiesFound')) ?></h2>
         <p><?= esc(lang('ActivityLog.noActivitiesMatchFilters')) ?></p>
     </div>
-    <table id="activitiesTable" class="studio-grid platform-table" data-grid-widths="23,22,35,20" data-stack-records
+    <table id="activitiesTable" class="studio-grid platform-table" data-grid-widths="15,15,23,17,12,18" data-stack-records
            aria-label="<?= esc($title, 'attr') ?>" hidden>
         <thead>
             <tr>
-                <?php foreach ([$platform ? 'event' : 'activity', 'user', $platform ? 'route' : 'description', 'time'] as $key): ?>
+                <?php foreach (['time', 'user', 'activity', 'entity', 'result', 'ipAddress'] as $key): ?>
                     <th scope="col" data-key="<?= esc($key) ?>"><?= esc($words[$key]) ?></th>
                 <?php endforeach ?>
             </tr>

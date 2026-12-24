@@ -8,7 +8,29 @@ refresh?.addEventListener('click', () => {
     history.replaceState(history.state, '', '#reorder');
     location.reload();
 });
-if (['#reorder', '#receive', '#stock-received', '#delete-item'].includes(location.hash)) {
+const correction = document.querySelector('[data-correction]');
+const replaceReasons = (correction?.dataset.replaceReasons || '').split(',').filter(Boolean);
+if (correction) {
+    const quantity = correction.elements.adjustment;
+    const preview = () => {
+        const delta = Number(correction.dataset.correction) * quantity.valueAsNumber;
+        for (const [selector, before] of [['[data-after]', correction.dataset.before], ['[data-lot-after]', correction.dataset.balance]]) {
+            const output = correction.querySelector(selector);
+            if (output) output.value = quantity.validity.valid && Number.isSafeInteger(delta) ? String(Number(before) + delta) : '—';
+        }
+        const selectedReason = correction.elements.correction_reason?.value || '';
+        const replaceNotice = correction.querySelector('[data-replace]');
+        if (replaceNotice) {
+            replaceNotice.hidden = !replaceReasons.includes(selectedReason);
+        }
+        correction.querySelectorAll('[data-replace-guide]').forEach(node => {
+            node.hidden = node.dataset.replaceGuide !== selectedReason;
+        });
+    };
+    correction.addEventListener('input', preview);
+    preview();
+}
+if (['#stock-correction', '#stock-corrected', '#reorder', '#receive', '#stock-received', '#delete-item'].includes(location.hash)) {
     const target = document.getElementById(location.hash.slice(1));
     target?.focus();
     if (target?.dataset.dialog) target.click();
@@ -113,7 +135,7 @@ try {
             values.reason ||= 'Stock received';
         } else {
             values.adjustment = Number(values.adjustment);
-            values.reason ||= 'Manual adjustment';
+            if (!form.dataset.correction) values.reason ||= 'Manual adjustment';
         }
         body = JSON.stringify(values);
     }
@@ -151,6 +173,21 @@ try {
         const target = new URL(location.href);
         target.searchParams.set('received', String(result.movement_id));
         target.hash = 'stock-received';
+        location.assign(target.href);
+        return;
+    }
+    if (form.dataset.correction) {
+        if (!Number.isSafeInteger(result.movement_id) || result.movement_id < 1) throw Error(failureMessage);
+        const target = new URL(location.href);
+        target.searchParams.delete('movement');
+        target.searchParams.set('corrected', String(result.movement_id));
+        const allowedNext = (form.dataset.replaceReasons || '').split(',').filter(Boolean);
+        if (result.reentry_required === true && typeof result.correction_reason === 'string' && allowedNext.includes(result.correction_reason)) {
+            target.searchParams.set('next', result.correction_reason);
+        } else {
+            target.searchParams.delete('next');
+        }
+        target.hash = 'stock-corrected';
         location.assign(target.href);
         return;
     }

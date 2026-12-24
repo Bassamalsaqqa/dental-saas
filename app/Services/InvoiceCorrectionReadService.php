@@ -22,14 +22,15 @@ final class InvoiceCorrectionReadService
         return $day;
     }
     /** Caller-supplied dates are validated and escaped; identifiers are fixed source constants. */
-    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false): string
+    private function sql(int $clinic, ?string $asOf = null, ?string $start = null, ?string $end = null, array $ids = [], bool $aging = false, ?int $patient = null): string
     {
         if ($clinic <= 0) { throw new \DomainException('Invalid accounting clinic.'); }
         $asOf = $this->day($asOf); $start = $this->day($start); $end = $this->day($end);
         $f = $this->table('finances'); $p = $this->table('finance_payments');
         $c = $this->table('invoice_corrections'); $a = $this->table('invoice_credit_applications'); $r = $this->table('invoice_credit_application_reversals');
         $partialCorrectionSchema = false;
-        if ($aging) {
+        $linked = $this->db->tableExists(ReceiptAllocation::TABLE);
+        if ($aging || $linked) {
             $hasCorrections = $this->db->tableExists('invoice_corrections');
             $hasApplications = $this->db->tableExists('invoice_credit_applications');
             $hasReversals = $this->db->tableExists('invoice_credit_application_reversals');
@@ -60,11 +61,18 @@ final class InvoiceCorrectionReadService
         if ($start !== null) { $where .= ' AND ' . $docDate . ' >= ' . $this->db->escape($start); }
         if ($end !== null) { $where .= ' AND ' . $docDate . ' <= ' . $this->db->escape($end); }
         $financeSelection = ''; $applicationSelection = '';
+        if ($patient !== null) {
+            if ($patient < 1) throw new \DomainException('Invalid patient.');
+            $where .= " AND f.patient_id={$patient}";
+            $selection = "SELECT id FROM {$f} WHERE clinic_id={$clinic} AND patient_id={$patient} AND transaction_type='invoice'";
+        }
         if ($ids !== []) {
             $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($id) => $id > 0)));
             if ($ids === []) { throw new \DomainException('Invalid accounting invoice selection.'); }
             $selection = implode(',', $ids);
             $where .= ' AND f.id IN (' . $selection . ')';
+        }
+        if (isset($selection)) {
             $financeSelection = ' AND finance_id IN (' . $selection . ')';
             $applicationSelection = ' AND (a.source_finance_id IN (' . $selection . ') OR a.target_finance_id IN (' . $selection . '))';
         }
@@ -91,11 +99,28 @@ final class InvoiceCorrectionReadService
                     AND audit.entity_id=f.id AND audit.action='update' AND audit.created_at>{$cut}
                     AND ({$changed}))";
         }
+        $linkJoin = '';
+        $linkAmount = '0';
+        $linkHistory = '0';
+        if ($linked) {
+            $links = $this->table(ReceiptAllocation::TABLE);
+            $linkFilter = isset($selection) ? ' AND invoice_id IN (' . $selection . ')' : '';
+            $through = $asOf === null ? '1=1' : 'business_date <= '.$this->db->escape($asOf);
+            // Count all links to distinguish a later settlement from an undated legacy cache.
+            $linkJoin = "LEFT JOIN (SELECT invoice_id, SUM(IF({$through},amount_base,0)) amount,
+                    MIN(IF({$through},BINARY currency,NULL)) first_unit, MAX(IF({$through},BINARY currency,NULL)) last_unit
+                FROM {$links} WHERE clinic_id={$clinic} AND invoice_id IS NOT NULL{$linkFilter}
+                GROUP BY invoice_id) links ON links.invoice_id=f.id";
+            $currencyGap = "({$currencyGap} OR (links.first_unit IS NOT NULL AND
+                (NOT (links.first_unit <=> BINARY f.currency) OR NOT (links.last_unit <=> BINARY f.currency))))";
+            $linkAmount = 'COALESCE(links.amount,0)';
+            $linkHistory = '(links.invoice_id IS NOT NULL)';
+        }
         $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,{$gross} gross,
             COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
-            COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,COALESCE(c.invalid,0) credit_invalid,
-            COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0) incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
-            FROM {$f} f
+            {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,COALESCE(c.invalid,0) credit_invalid,
+            COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
+            FROM {$f} f {$linkJoin}
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(amount_base) credits,SUM(amount_base<0 OR amount_base>9999999999.99) invalid FROM {$c} correction_rows WHERE clinic_id={$clinic}{$financeSelection}{$creditCut} GROUP BY finance_id) c ON c.finance_id=f.id
@@ -104,22 +129,22 @@ final class InvoiceCorrectionReadService
             WHERE {$where}";
         $legacy = $asOf === null ? "CASE WHEN all_payment_count=0 AND cached_paid>0 AND cached_paid>=gross AND payment_status='paid' THEN cached_paid ELSE 0 END" : '0';
         $legacyInvalid = $asOf === null
-            ? "(all_payment_count=0 AND NOT (cached_paid=0 AND payment_status IN ('pending','overdue','unpaid','cancelled')) AND NOT (cached_paid>0 AND cached_paid>=gross AND payment_status='paid') AND NOT (cached_paid=0 AND payment_status='paid' AND affected>0))"
+            ? "(all_payment_count=0 AND linked=0 AND NOT (cached_paid=0 AND payment_status IN ('pending','overdue','unpaid','cancelled')) AND NOT (cached_paid>0 AND cached_paid>=gross AND payment_status='paid') AND NOT (cached_paid=0 AND payment_status='paid' AND affected>0))"
             : ($aging
-                ? "(all_payment_count=0 AND (cached_paid<>0 OR COALESCE(payment_status,'') IN ('paid','partial')) AND gross<>0)"
+                ? "(all_payment_count=0 AND linked=0 AND (cached_paid<>0 OR COALESCE(payment_status,'') IN ('paid','partial')) AND gross<>0)"
                 : '(all_payment_count=0 AND cached_paid>0)');
         $project = $asOf === null ? 'affected>0' : '1=1';
         $missingEvidence = $partialCorrectionSchema ? 1 : 0;
         $normalized = "SELECT x.*,adjustments+({$legacy}) effective_adjustments,({$project}) projected,
-            CASE WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
+            CASE WHEN ({$project}) THEN ({$missingEvidence}=1 OR edited_after_cutoff=1 OR currency_gap=1 OR gross IS NULL OR gross<0 OR gross>9999999999.99 OR cached_paid<0 OR cached_paid>9999999999.99 OR incoming<0 OR incoming>9999999999.99 OR outgoing>9999999999.99 OR cash<0 OR cash+adjustments>gross OR credits<0 OR credits>gross OR outgoing>cash OR payment_invalid>0 OR credit_invalid>0 OR application_invalid>0 OR ({$legacyInvalid})) ELSE 0 END invalid
             FROM ({$raw}) x";
         return "SELECT n.*,CASE WHEN projected THEN GREATEST(0,gross-credits-cash-effective_adjustments+outgoing-incoming) ELSE cached_balance END remaining,
             CASE WHEN projected THEN LEAST(GREATEST(0,cash-outgoing+incoming),GREATEST(0,cash+effective_adjustments-outgoing+incoming-gross+credits)) ELSE 0 END patient_credit,
             cash+effective_adjustments ledger_settled FROM ({$normalized}) n";
     }
-    public function datedReceivableProjection(int $clinic, string $asOf, array $ids = []): string
+    public function datedReceivableProjection(int $clinic, string $asOf, array $ids = [], ?int $patient = null): string
     {
-        return $this->sql($clinic, $asOf, ids: $ids, aging: true);
+        return $this->sql($clinic, $asOf, ids: $ids, aging: true, patient: $patient);
     }
 
     private function assertValid(array $row): void

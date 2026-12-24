@@ -78,6 +78,7 @@ class InvoiceCorrectionService
     }
     public function hasEffects(int $clinic, int $invoice, bool $locked = false): bool
     {
+        if (ReceiptAllocation::history($this->db, $clinic, $invoice, $locked)) return true;
         if (!$this->supportsSchema()) { return false; }
         foreach ([['invoice_corrections','finance_id'],['invoice_credit_applications','source_finance_id'],['invoice_credit_applications','target_finance_id']] as [$table,$column]) {
             $q = $this->db->query('SELECT id FROM ' . $this->table($table) . ' WHERE clinic_id = ? AND ' . $this->db->escapeIdentifiers($column) . ' = ? LIMIT 1' . ($locked ? ' FOR UPDATE NOWAIT' : ''), [$clinic, $invoice]);
@@ -165,11 +166,15 @@ class InvoiceCorrectionService
             }
         }
         if ($cash < 0 || InvoiceCorrectionMoney::sum($cash, $adjustments) > $gross) { throw new \DomainException('Inconsistent settlement history requires reconciliation.'); }
+        $links = [];
+        if ($this->db->tableExists(ReceiptAllocation::TABLE)) {
+            $links = $this->rows(ReceiptAllocation::TABLE, ['clinic_id'=>$clinic, 'invoice_id'=>$invoice], $locked, $asOf, 'business_date');
+        }
         $legacy = false;
         if (!$payments && $asOf === null) {
             $cached = InvoiceCorrectionMoney::nonNegative($row['amount_paid'] ?? 0);
             if ($cached > 0 && $cached >= $gross && ($row['payment_status'] ?? '') === 'paid') { $adjustments = $cached; $legacy = true; }
-            elseif ($cached === 0 && ($row['payment_status'] ?? '') === 'paid' && $this->hasEffects($clinic, $invoice, $locked)) {
+            elseif ($cached === 0 && in_array($row['payment_status'] ?? '', ['paid','partial'], true) && ($links || ($row['payment_status'] === 'paid' && $this->hasEffects($clinic, $invoice, $locked)))) {
                 // Proven credit funding may leave a stale paid/zero-cash cache. Derive below; invent no cash.
             }
             elseif ($cached > 0 || !in_array($row['payment_status'] ?? '', ['pending', 'overdue', 'unpaid', 'cancelled'], true)) { throw new \DomainException('Unledgered historical settlement requires reconciliation.'); }
@@ -182,7 +187,14 @@ class InvoiceCorrectionService
         }
         $outgoing = $this->activeApplications($clinic, $outgoing, $locked, $asOf);
         $incoming = $this->activeApplications($clinic, $incoming, $locked, $asOf);
-        $position = InvoiceCorrectionPosition::calculate($gross, $this->sumRows($corrections, 'amount_base'), $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), $this->sumRows($incoming, 'amount_base'));
+        $allocated = 0;
+        foreach ($links as $link) {
+            if (($link['currency'] ?? null) !== $row['currency']) {
+                throw new \DomainException('Receipt link currency requires reconciliation.');
+            }
+            $allocated = InvoiceCorrectionMoney::sum($allocated, InvoiceCorrectionMoney::cents($link['amount_base']));
+        }
+        $position = InvoiceCorrectionPosition::calculate($gross, $this->sumRows($corrections, 'amount_base'), $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), InvoiceCorrectionMoney::sum($allocated, $this->sumRows($incoming, 'amount_base')));
         foreach (['total_amount' => 'gross', 'ledger_settled' => 'effective_settlement', 'remaining_base' => 'outstanding', 'base_settled_before' => 'effective_settlement', 'credited_base' => 'credits', 'incoming_base' => 'incoming_allocations', 'outgoing_base' => 'outgoing_allocations', 'patient_credit_base' => 'patient_credit', 'net_cash_base' => 'cash_net'] as $alias => $source) {
             $position[$alias] = $position[$source]; $position[$alias . '_cents'] = $position[$source . '_cents'];
         }

@@ -66,3 +66,155 @@
 }
 
 .treasury-transfer-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,.7fr);gap:22px;align-items:start}.treasury-transfer-context{position:sticky;top:20px}.treasury-transfer-context .workspace-counts{display:grid;grid-template-columns:1fr;margin-bottom:20px}.treasury-transfer-context .workspace-counts>div{display:flex;justify-content:space-between;gap:12px;align-items:center}.treasury-transfer-context .workspace-counts dd{white-space:nowrap}.treasury-transfer-context .report-empty{font-size:var(--studio-font-15,15px)}@media(max-width:1000px){.treasury-transfer-layout{grid-template-columns:minmax(0,1fr)}.treasury-transfer-context{position:static;grid-row:1}.treasury-transfer-context .workspace-counts{grid-template-columns:1fr 1fr}}@media(max-width:550px){.treasury-transfer-context .workspace-counts{grid-template-columns:1fr}}
+
+/* Transfer reversal disclosure: expand full-width in normal flow without clipping inside narrow Actions cell. */
+@media screen {
+    .studio .treasury-transfers-table .transfer-reverse-disclosure {
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-disclosure > summary {
+        cursor: pointer;
+        font-weight: 650;
+        line-height: 1.4;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        overflow-wrap: anywhere;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-disclosure[open] {
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        padding: 14px 16px;
+        border-radius: 10px;
+        background: var(--color-surface);
+        border: 1px solid var(--color-line-strong);
+        box-sizing: border-box;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-disclosure[open] > summary {
+        min-height: 32px;
+        margin-bottom: 10px;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-form {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: end;
+        gap: 12px;
+        width: 100%;
+        min-width: 0;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-field {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        min-width: 0;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-field > label {
+        font-size: var(--studio-font-15, 15px);
+        font-weight: 700;
+        color: var(--ink);
+        overflow-wrap: anywhere;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-field > input {
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        min-height: 44px;
+        font: var(--studio-font-16, 16px)/1.5 var(--font);
+        background: var(--color-control);
+        color: var(--ink);
+        border: 0;
+        border-radius: 9px;
+        padding: 9px 12px;
+        box-sizing: border-box;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-field > input:focus-visible,
+    .studio .treasury-transfers-table .transfer-reverse-disclosure > summary:focus-visible {
+        outline: 3px solid var(--color-focus);
+        outline-offset: 2px;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-actions {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .studio .treasury-transfers-table .transfer-reverse-actions .button {
+        min-height: 44px;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .studio .record-scroll table.treasury-transfers-table > tbody > tr > td:last-child .grid-cell {
+        height: auto;
+        max-height: none;
+        overflow: visible;
+        min-width: 0;
+        max-width: 100%;
+    }
+    .studio .record-scroll table.treasury-transfers-table > tbody > tr > td:last-child .grid-cell > * {
+        flex-shrink: 1;
+        min-width: 0;
+    }
+    @container records (min-width: 64.01rem) {
+        .studio .record-scroll table.treasury-transfers-table {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            min-width: 0;
+        }
+        .studio .record-scroll table.treasury-transfers-table > colgroup { display: none; }
+        .studio .record-scroll table.treasury-transfers-table > thead,
+        .studio .record-scroll table.treasury-transfers-table > tbody {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+        }
+        .studio .record-scroll table.treasury-transfers-table > thead > tr,
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr {
+            display: grid;
+            grid-template-columns: minmax(0,11fr) minmax(0,17fr) minmax(0,13fr) minmax(0,13fr) minmax(0,11fr) minmax(0,12fr) minmax(0,11fr) minmax(0,12fr);
+            align-items: center;
+            height: auto;
+            min-height: var(--grid-row-height);
+        }
+        .studio .record-scroll table.treasury-transfers-table > thead > tr > th,
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr > td {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            height: 100%;
+        }
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr > td[colspan="8"] {
+            grid-column: 1 / -1;
+            padding: 18px 12px;
+        }
+        /* The open action moves below the row. Let status fill its former column. */
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:nth-last-child(2) {
+            grid-column: 7 / -1;
+        }
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:last-child {
+            grid-column: 1 / -1;
+            padding: 0 12px 14px;
+            height: auto;
+        }
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:last-child .grid-cell {
+            width: 100%;
+            padding-block: 0;
+        }
+    }
+    @container records (max-width: 64rem) {
+        .studio .record-scroll table.treasury-transfers-table > tbody > tr:has(.transfer-reverse-disclosure[open]) > td:last-child {
+            grid-template-columns: minmax(0, 1fr);
+        }
+        .studio .record-scroll table.treasury-transfers-table .transfer-reverse-disclosure[open] {
+            padding: 12px;
+        }
+        .studio .record-scroll table.treasury-transfers-table .transfer-reverse-form {
+            grid-template-columns: minmax(0, 1fr);
+        }
+        .studio .record-scroll table.treasury-transfers-table .transfer-reverse-actions,
+        .studio .record-scroll table.treasury-transfers-table .transfer-reverse-actions .button {
+            width: 100%;
+        }
+    }
+}

@@ -232,7 +232,7 @@ class Kiosk extends BaseController
         $choices = [];
         $ambiguous = false;
         if (!$selected) {
-            $rows = $this->patientModel->kioskPhoneMatches($clinicId, $normalizedPhone, end($cursors));
+            $rows = $this->patientModel->where('status', 'active')->kioskPhoneMatches($clinicId, $normalizedPhone, end($cursors));
             if (count($rows) > PatientModel::KIOSK_MATCH_LIMIT) {
                 array_pop($rows);
                 $cursors['next'] = (int) end($rows)['id'];
@@ -245,7 +245,7 @@ class Kiosk extends BaseController
             if (count($rows) === 1 && count($cursors) === 1) {
                 $selected = $rows[0];
             } else {
-                $others = count($cursors) > 1 ? $this->patientModel->kioskOtherLabels($clinicId, $normalizedPhone, $rows) : [];
+                $others = count($cursors) > 1 ? $this->patientModel->where('status', 'active')->kioskOtherLabels($clinicId, $normalizedPhone, $rows) : [];
                 $choices = $this->distinctChoices($rows, $others);
                 $ambiguous = count($choices) !== count($rows);
                 if (!$choices && count($cursors) === 1) {
@@ -262,7 +262,7 @@ class Kiosk extends BaseController
                 ->select('appointments.id, appointments.appointment_date, appointments.appointment_time, appointments.appointment_type, appointments.status, patients.id as patient_id, patients.first_name, patients.last_name')
                 ->join('patients', 'patients.id = appointments.patient_id')
                 ->where('appointments.clinic_id', (int) $clinic['id'])
-                ->where('patients.clinic_id', (int) $clinic['id'])
+                ->where('patients.clinic_id', (int) $clinic['id'])->where('patients.status', 'active')->where('patients.deleted_at', null)
                 ->whereIn('appointments.patient_id', $allowedPatients)
                 ->where('appointments.appointment_date', $today)
                 ->where('appointments.status', 'scheduled')
@@ -381,10 +381,14 @@ class Kiosk extends BaseController
         }
 
         if (!($patient = $this->selectedPatient((int) $clinic['id']))) {
+            $replay = $this->confirmedReplayResponse($clinic, $settings);
+            if ($replay !== null) {
+                return $replay;
+            }
             return $this->respondKioskError($clinic, $this->tr('msgReenterMobile'));
         }
 
-        $appointmentId = (int) $this->request->getPost('appointment_id');
+        $appointmentId = $this->positivePostInt('appointment_id');
         if (!$appointmentId) {
             return redirect()->back()->with('error', $this->tr('msgInvalidAppointment'));
         }
@@ -409,7 +413,7 @@ class Kiosk extends BaseController
             ->where('appointments.patient_id', $patient['id'])
             ->where('appointments.appointment_date', $today)
             ->where('appointments.status', 'scheduled')
-            ->where('patients.clinic_id', (int) $clinic['id'])
+            ->where('patients.clinic_id', (int) $clinic['id'])->where('patients.status', 'active')->where('patients.deleted_at', null)
             ->get()->getRowArray();
 
         if (!$appointment) {
@@ -429,9 +433,24 @@ class Kiosk extends BaseController
             return redirect()->back()->with('error', $this->tr('msgUnableConfirmAppointment'));
         }
 
+        $now = time();
+        $activityKey = (string) session()->get('kiosk_activity_key');
+        $patientUntil = (int) session()->get('kiosk_patient_until');
+        $expires = min($patientUntil, $this->deadline());
+        $digest = $this->confirmReplayDigest((int) $clinic['id'], $activityKey, (int) $patient['id'], $appointmentId);
+
         $this->clearKioskSession();
+        // Keep only an opaque digest (no PII or raw IDs) until check-in consumes completion,
+        // reset/lookup clears it, or the original deadline expires. Never extend past patient expiry.
+        if ($patientUntil > $now && $expires > $now) {
+            session()->set('kiosk_confirm_replay', [
+                'clinic_id' => (int) $clinic['id'],
+                'digest' => $digest,
+                'expires' => $expires,
+            ]);
+        }
         $completion = [
-            'expires' => $this->deadline(),
+            'expires' => $expires,
             'clinic_id' => (int) $clinic['id'],
             'message' => $this->tr('msgAppointmentConfirmed'),
         ];
@@ -460,9 +479,17 @@ class Kiosk extends BaseController
         }
 
         $patientId = (int) $patient['id'];
-        $phone = SettingsService::normalizeToLatinDigits(trim((string) $this->request->getPost('phone')));
-        $email = trim((string) $this->request->getPost('email'));
-        if ($phone !== '' && !preg_match('/^[0-9\s\-()+]{6,20}$/', $phone)) {
+        $posted = $this->request->getPost('phone') ?? '';
+        $email = $this->request->getPost('email') ?? '';
+        if (!is_string($posted) || !is_string($email)) {
+            return $this->respondKioskError($clinic, $this->tr('detailsHint'), 'correct');
+        }
+        $raw = SettingsService::normalizeToLatinDigits(trim($posted));
+        $phone = $this->normalizePhone($raw);
+        $email = trim($email);
+        // Accept the separators shown on the keypad page, then validate the
+        // stored digits against the same rule as the patient model.
+        if ($raw !== '' && (!preg_match('/^[0-9\s\-()+]{6,20}$/D', $raw) || !preg_match('/^[0-9]{9,15}$/D', $phone))) {
             return $this->respondKioskError($clinic, $this->tr('msgInvalidMobile'), 'correct');
         }
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -470,19 +497,20 @@ class Kiosk extends BaseController
         }
 
         $changes = array_filter(compact('phone', 'email'), static fn($value) => $value !== '');
-        if (!$changes || ($phone !== '' && $this->normalizePhone($phone) === '')) {
+        if (!$changes) {
             return $this->respondKioskError($clinic, $this->tr('detailsHint'), 'correct');
         }
         $updated = $this->patientModel->where('clinic_id', (int) $clinic['id'])
+            ->where('status', 'active')->where('deleted_at', null)
             ->where('phone', $patient['phone'])->update($patientId, $changes);
 
         if (!$updated || (db_connect()->affectedRows() !== 1
-            && !$this->patientModel->where('clinic_id', (int) $clinic['id'])->where($changes)->find($patientId))) {
+            && !$this->patientModel->where('clinic_id', (int) $clinic['id'])->where('status', 'active')->where('deleted_at', null)->where($changes)->find($patientId))) {
             return $this->respondKioskError($clinic, $this->tr('msgUnableUpdateDetailsNow'));
         }
 
         if ($phone !== '') {
-            session()->set('kiosk_last_phone', $this->normalizePhone($phone));
+            session()->set('kiosk_last_phone', $phone);
         }
         return $this->respondKioskSuccess($clinic, $this->tr('msgDetailsUpdated'));
     }
@@ -574,6 +602,8 @@ class Kiosk extends BaseController
             return $this->respondKioskError($clinic, $this->tr('signUncertain'));
         }
 
+        // A completed review cannot authorize another signature.
+        session()->remove(['kiosk_revision', 'kiosk_allowed_contracts', 'kiosk_draft']);
         return $this->respondKioskSuccess($clinic, $this->tr('msgContractSigned'), [
             'contract_id' => $contractId,
         ]);
@@ -693,6 +723,7 @@ class Kiosk extends BaseController
             'kiosk_start',
             'kiosk_pending',
             'kiosk_completion',
+            'kiosk_confirm_replay',
             'kiosk_patient_until',
             'kiosk_last_phone',
             'kiosk_last_clinic',
@@ -709,9 +740,79 @@ class Kiosk extends BaseController
             && $this->hasPatientSession($clinicId);
     }
 
+    private function positivePostInt(string $name): int
+    {
+        $value = $this->request->getPost($name);
+        if (is_int($value)) {
+            return $value > 0 ? $value : 0;
+        }
+        if (!is_string($value) || !preg_match('/^[1-9][0-9]*$/D', $value)) {
+            return 0;
+        }
+        $id = filter_var($value, FILTER_VALIDATE_INT);
+        return is_int($id) && $id > 0 ? $id : 0;
+    }
+
+    private function confirmReplayDigest(int $clinicId, string $activityKey, int $patientId, int $appointmentId): string
+    {
+        return hash('sha256', "kiosk-confirm\0{$clinicId}\0{$activityKey}\0{$patientId}\0{$appointmentId}");
+    }
+
+    private function confirmedReplayResponse(array $clinic, array $settings)
+    {
+        $clinicId = (int) $clinic['id'];
+        $replay = session()->get('kiosk_confirm_replay');
+        if (!is_array($replay)) {
+            return null;
+        }
+
+        $expires = (int) ($replay['expires'] ?? 0);
+        $digest = $replay['digest'] ?? null;
+        if (($replay['clinic_id'] ?? null) !== $clinicId || $expires <= time() || !is_string($digest)) {
+            session()->remove('kiosk_confirm_replay');
+            return null;
+        }
+
+        $activityKey = $this->request->getPost('activity_key');
+        $patientId = $this->positivePostInt('patient_id');
+        $appointmentId = $this->positivePostInt('appointment_id');
+        if (!is_string($activityKey) || $activityKey === '' || !$patientId || !$appointmentId) {
+            return null;
+        }
+        if (!hash_equals($digest, $this->confirmReplayDigest($clinicId, $activityKey, $patientId, $appointmentId))) {
+            return null;
+        }
+
+        $today = $this->clinicToday($settings);
+        $confirmed = $this->appointmentModel->scheduleBuilder()
+            ->select('appointments.id')
+            ->join('patients', 'patients.id = appointments.patient_id')
+            ->where('appointments.clinic_id', $clinicId)
+            ->where('appointments.id', $appointmentId)
+            ->where('appointments.patient_id', $patientId)
+            ->where('appointments.appointment_date', $today)
+            ->where('appointments.status', 'confirmed')
+            ->where('patients.clinic_id', $clinicId)
+            ->where('patients.status', 'active')
+            ->where('patients.deleted_at', null)
+            ->get()->getRowArray();
+
+        if (!$confirmed) {
+            session()->remove('kiosk_confirm_replay');
+            return null;
+        }
+
+        return redirect()->to(base_url('kiosk/' . $clinic['uuid'] . '/check-in'))
+            ->with('kiosk_completion', [
+                'expires' => $expires,
+                'clinic_id' => $clinicId,
+                'message' => $this->tr('msgAppointmentConfirmed'),
+            ]);
+    }
+
     private function selectedPatient(int $clinicId): ?array
     {
-        $id = (int) $this->request->getPost('patient_id');
+        $id = $this->positivePostInt('patient_id');
         if (!$this->currentLookup($clinicId) || !$id || $id !== session()->get('kiosk_selected')) {
             return null;
         }
@@ -721,7 +822,7 @@ class Kiosk extends BaseController
     private function matchedPatient(int $clinicId, int $id): ?array
     {
         $row = $this->patientModel->select('id, first_name, last_name, phone')
-            ->where('clinic_id', $clinicId)->where('id', $id)->where('deleted_at', null)->first();
+            ->where('clinic_id', $clinicId)->where('id', $id)->where('status', 'active')->where('deleted_at', null)->first();
         return $row && $this->normalizePhone((string) $row['phone']) === session()->get('kiosk_last_phone') ? $row : null;
     }
 

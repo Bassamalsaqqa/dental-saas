@@ -16,6 +16,30 @@ final class AppointmentCheckoutService
         $this->moneyTrail ??= new MoneyTrailService($this->db);
     }
 
+    /** Derive visit settlement state from per-invoice facts without summing across units. */
+    public static function settlementState(array $summary): string
+    {
+        if (array_key_exists('has_positive_invoice_balance', $summary)) {
+            $hasPositiveBalance = !empty($summary['has_positive_invoice_balance']);
+            $hasUnverifiedInvoice = !empty($summary['has_unverified_invoice_balance'])
+                || !empty($summary['has_unverified_invoice_total']);
+            $hasPositiveInvoiceTotal = !empty($summary['has_positive_invoice_total']);
+            return $hasPositiveBalance
+                ? 'balance_due'
+                : ($hasUnverifiedInvoice
+                    ? 'needs_review'
+                    : ($hasPositiveInvoiceTotal ? 'settled' : 'no_invoice'));
+        }
+        $hasUnknownCharged = array_key_exists('charged', $summary) && $summary['charged'] === null;
+        $hasUnknownBalance = array_key_exists('balance_due', $summary) && $summary['balance_due'] === null;
+        $balanceDue = is_numeric($summary['balance_due'] ?? null) ? (float) $summary['balance_due'] : 0.0;
+        return $balanceDue > 0.009
+            ? 'balance_due'
+            : (($hasUnknownCharged || $hasUnknownBalance)
+                ? 'needs_review'
+                : ((float) ($summary['charged'] ?? 0) <= 0 ? 'no_invoice' : 'settled'));
+    }
+
     public function review(int $clinicId, int $appointmentId): array
     {
         if ($clinicId <= 0 || $appointmentId <= 0) {
@@ -158,7 +182,7 @@ final class AppointmentCheckoutService
         ));
         $summary = $trail['summary'] ?? [];
         $openChargeCount = (int) ($summary['open_charge_lines'] ?? 0);
-        $balanceDue = (float) ($summary['balance_due'] ?? 0);
+        $settlementState = self::settlementState($summary);
 
         return [
             'appointment' => $appointment,
@@ -178,9 +202,7 @@ final class AppointmentCheckoutService
             'billing_state' => $chargeLineIds === []
                 ? 'not_captured'
                 : ($openChargeCount > 0 ? 'ready_to_invoice' : 'invoiced'),
-            'settlement_state' => (float) ($summary['charged'] ?? 0) <= 0
-                ? 'no_invoice'
-                : ($balanceDue > 0.009 ? 'balance_due' : 'settled'),
+            'settlement_state' => $settlementState,
             'open_procedure_count' => $openProcedureCount,
             'legacy_open_treatment_count' => $legacyOpenTreatmentCount,
         ];

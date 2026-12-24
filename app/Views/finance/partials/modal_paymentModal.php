@@ -1,3 +1,17 @@
+<?php
+$receiptFields = $isInvoice ? ($receiptDraft['draft'] ?? []) : [];
+$receiptMethods = ['cash', 'card', 'bank_transfer', 'check', 'other'];
+$needsMethod = $isInvoice && isset($receiptDraft) && !in_array($receiptFields['payment_method'] ?? '', $receiptMethods, true);
+$receiptUnit = $receiptFields['currency'] ?? $baseCurrency;
+$receiptMismatch = $receiptFields && ($receiptDraft['base'] !== $baseCurrency
+    || !in_array($receiptUnit, $currency_options ?? [$baseCurrency], true)
+    || (!$supportsPaymentExchangeFields && $receiptUnit !== $baseCurrency));
+if ($receiptMismatch) {
+    $receiptFields = [];
+    $needsMethod = true;
+    $receiptUnit = $baseCurrency;
+}
+?>
 <dialog id="paymentModal" class="fr-modal hidden" data-finance-modal-root="paymentModal" role="dialog" aria-modal="true" aria-labelledby="paymentModalTitle" aria-describedby="paymentModalDescription">
         <div class="finance-inline-modal-backdrop" data-finance-close="paymentModal"></div>
         <div  data-finance-close-self="paymentModal">
@@ -14,13 +28,21 @@
                         <?= esc(lang('Studio.close')) ?>
                     </button>
                 </div>
-                <form id="invoicePaymentForm" class="finance-inline-modal-form" data-invoice-record="<?= (int) $finance['id'] ?>" data-booking-currency="<?= esc($baseCurrency, 'attr') ?>">
+                <form id="invoicePaymentForm" class="finance-inline-modal-form" data-invoice-record="<?= (int) $finance['id'] ?>" data-booking-currency="<?= esc($baseCurrency, 'attr') ?>"
+                      <?php if ($isInvoice && !empty($receiptDraft['invoice_version'])): ?>
+                          data-receipt-version="<?= esc($receiptDraft['invoice_version'], 'attr') ?>"
+                      <?php endif ?>>
                     <?= csrf_field() ?>
                     <?php if (isset($salaryGroup)): ?>
                         <input type="hidden" name="salary_group" value="<?= esc($salaryGroup, 'attr') ?>">
                     <?php endif; ?>
 <div class="finance-task-body"><?php $financeTaskKind='payment';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
 <div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+                    <?php if (!empty($receiptDraft['expired'])): ?>
+                        <p class="money-warning" role="alert"><?= esc(lang('ReceiptHandoff.expired')) ?></p>
+                    <?php elseif ($receiptMismatch): ?>
+                        <p class="money-warning" role="alert"><?= esc(lang('ReceiptHandoff.changed')) ?></p>
+                    <?php endif ?>
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
                             <label for="paymentModalField1" >
@@ -29,7 +51,7 @@
                             <div >
                                 <input id="paymentModalField1" type="number" inputmode="decimal" dir="ltr" data-receipt-amount name="<?= $supportsPaymentExchangeFields ? 'amount_original' : 'amount' ?>" step="0.01" min="0.01"
                                        class="finance-show-input"
-                                       placeholder="0.00" required>
+                                       placeholder="0.00" required value="<?= esc($receiptFields['amount_original'] ?? '', 'attr') ?>">
                             </div>
                         </div>
                         <div class="fr-field">
@@ -39,7 +61,7 @@
                             <div >
                                 <select id="paymentModalField2" name="currency" data-settlement-currency class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.currency')) ?>">
                                     <?php foreach (($currency_options ?? [$baseCurrency]) as $currencyOption): ?>
-                                        <option value="<?= esc($currencyOption) ?>" <?= $currencyOption === $baseCurrency ? 'selected' : '' ?>><?= esc($currencyOption) ?></option>
+                                        <option value="<?= esc($currencyOption) ?>" <?= $currencyOption === $receiptUnit ? 'selected' : '' ?>><?= esc($currencyOption) ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
@@ -51,7 +73,7 @@
                                 <span><?= lang('Finance.exchangeRate') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField3" type="number" inputmode="decimal" dir="ltr" name="exchange_rate" data-settlement-rate step="0.01" min="0.01" value="1.00"
+                                <input id="paymentModalField3" type="number" inputmode="decimal" dir="ltr" name="exchange_rate" data-settlement-rate step="0.01" min="0.01" value="<?= esc($receiptFields['exchange_rate'] ?? '1.00', 'attr') ?>"
                                        class="finance-show-input">
                             </div>
                         </div>
@@ -72,10 +94,13 @@
                                 <span><?= esc($ui['methodRequired']) ?></span>
                             </label>
                             <div >
-                                <select id="paymentModalField4" name="payment_method" class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>"<?= $isInvoice ? ' aria-describedby="paymentReceivingAccount"' : '' ?>>
+                                <select id="paymentModalField4" name="payment_method" required class="finance-show-select finance-modal-select" data-searchable-select data-minimum-input-length="0" data-allow-clear="false" data-placeholder="<?= esc(lang('Finance.paymentMethod')) ?>"<?= $isInvoice ? ' aria-describedby="paymentReceivingAccount"' : '' ?>>
+                                    <?php if ($needsMethod): ?>
+                                        <option value="" selected><?= esc(lang('Finance.selectMethod')) ?></option>
+                                    <?php endif ?>
                                     <?php
                                     $treasury = $isInvoice ? new \App\Services\FinanceTreasuryService() : null;
-                                    foreach (['cash', 'card', 'bank_transfer', 'check', 'other'] as $method):
+                                    foreach ($receiptMethods as $method):
                                         $receivingAccount = null;
                                         if ($treasury) {
                                             $compatible = array_filter($treasury::ACCOUNTS, static fn(string $account): bool =>
@@ -86,7 +111,7 @@
                                             }
                                         }
                                     ?>
-                                    <option value="<?= esc($method, 'attr') ?>"<?php if ($receivingAccount): ?> data-receiving-account="<?= esc($receivingAccount, 'attr') ?>"<?php endif ?>><?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
+                                    <option value="<?= esc($method, 'attr') ?>"<?= ($receiptFields['payment_method'] ?? '') === $method ? ' selected' : '' ?><?php if ($receivingAccount): ?> data-receiving-account="<?= esc($receivingAccount, 'attr') ?>"<?php endif ?>><?= esc(lang('Finance.' . ($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
                                     <?php endforeach ?>
                                 </select>
                                 <?php if ($isInvoice): ?>
@@ -116,7 +141,7 @@
                                 <span><?= lang('Finance.dateRequired') ?></span>
                             </label>
                             <div >
-                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= esc($clinic_today ?? date('Y-m-d'), 'attr') ?>"
+                                <input id="paymentModalField6" type="text" name="payment_date" data-clinic-date="1" required value="<?= esc($receiptFields['paid_date'] ?? $clinic_today ?? date('Y-m-d'), 'attr') ?>"
                                        class="finance-show-input">
                             </div>
                         </div>
@@ -127,7 +152,7 @@
                         </label>
                         <div >
                             <textarea id="paymentModalField7" name="notes" rows="2"
-                                      placeholder="<?= esc($ui['optionalNote']) ?>"></textarea>
+                                      placeholder="<?= esc($ui['optionalNote']) ?>"><?= esc($receiptFields['notes'] ?? '') ?></textarea>
                         </div>
                     </div>
                     </div>
@@ -138,6 +163,11 @@
                         </div>
                     <?php endif ?>
                     <div class="finance-inline-modal-actions">
+                        <?php if ($isInvoice && !empty($receiptDraft['back'])): ?>
+                            <button type="button" data-receipt-back="<?= esc($receiptDraft['back'], 'attr') ?>">
+                                <?= esc(lang('ReceiptHandoff.back')) ?>
+                            </button>
+                        <?php endif ?>
                         <button type="button" data-finance-close="paymentModal" >
                             <span><?= esc(lang('Finance.cancel')) ?></span>
                         </button>

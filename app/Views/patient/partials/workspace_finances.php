@@ -155,6 +155,16 @@ if ($largeLedger) {
                                 </td>
                                 <td >
                                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rowAmount, $ledgerRow['booked_unit'] ?? null)) ?></bdi>
+                                    <?php if (!empty($ledgerRow['receipt_status']['effective'])): $rs = $ledgerRow['receipt_status']; ?>
+                                        <?php if (!empty($rs['unknown'])): ?>
+                                            <small><?= esc(lang('Finance.historicalBalanceUnavailable')) ?></small>
+                                        <?php else: ?>
+                                            <?php if ($rs['refund_base'] !== '0.00'): ?>
+                                                <small><?= esc(lang('Finance.linkedRefund')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rs['refund_base'], $rs['currency'])) ?></bdi></small>
+                                            <?php endif ?>
+                                            <small><?= esc(lang('ReceiptLink.netBacked')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rs['net_base'], $rs['currency'])) ?></bdi></small>
+                                        <?php endif ?>
+                                    <?php endif ?>
                                 </td>
                                 <td><?= esc($ledgerRow['method_label']) ?></td>
                                 <td >
@@ -167,6 +177,10 @@ if ($largeLedger) {
                                         <a href="<?= esc($recordUrl) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
                                             <a href="<?= esc($recordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
+                                            <?php $correctUrl = $recordUrl . (str_contains($recordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
+                                            <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>
                                 </td>

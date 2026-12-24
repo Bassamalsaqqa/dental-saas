@@ -14,6 +14,8 @@ use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use App\Models\ProviderPayoutModel;
 use App\Services\FinanceMutationService;
+use App\Services\ReceiptAllocation;
+use App\Services\StandaloneReceiptProjection;
 
 class Finance extends ResourceController
 {
@@ -71,7 +73,8 @@ class Finance extends ResourceController
                 unset($row['correction_position'],$row['original_balance_due']);
             }
         }
-        unset($row); return $rows;
+        unset($row);
+        return (new StandaloneReceiptProjection($this->model->db))->withBalances($rows, $clinicId);
     }
 
     public function index()
@@ -152,6 +155,18 @@ class Finance extends ResourceController
                 $lock
             );
         }
+        if (in_array($row['transaction_type'], ['payment', 'invoice'], true)) {
+            $receiptLinks = ReceiptAllocation::history($db, $clinic, $id, $lock);
+            if ($receiptLinks) {
+                $history[ReceiptAllocation::TABLE] = array_column($receiptLinks, 'id');
+            }
+        }
+        if (($row['transaction_type'] ?? '') === 'payment') {
+            $classId = ReceiptAllocation::latestClassificationId($db, $clinic, $id, $lock);
+            if ($classId !== null) {
+                $history['receipt_classify'] = [$classId];
+            }
+        }
         if ($row['transaction_type'] === 'expense') {
             $history['payee'] = (new \App\Services\FinanceEmployeePayees($db))->bill($clinic, $id)['employee_id'] ?? null;
         }
@@ -178,6 +193,9 @@ class Finance extends ResourceController
 
         $payload['clinic_id'] = $clinicId;
         $payload['transaction_type'] = $payload['transaction_type'] ?? 'payment';
+        if ($payload['transaction_type'] === 'refund') {
+            return $this->createReceiptRefund($clinicId, $payload);
+        }
         $payload['service_type'] = $payload['service_type'] ?? 'other';
         $payload['payment_method'] = $payload['payment_method'] ?? 'cash';
         $payload['payment_status'] = $payload['payment_status'] ?? (($payload['transaction_type'] === 'invoice') ? 'pending' : 'paid');
@@ -337,6 +355,140 @@ class Finance extends ResourceController
         } catch (\Throwable $e) {
             log_message('error', 'API_FINANCE_DELETE_FAILED');
             return $this->failServerError('Failed to delete finance entry');
+        }
+    }
+
+    private function createReceiptRefund(int $clinicId, array $payload)
+    {
+        $locale = $this->request->negotiate('language', ['en', 'ar']);
+        $expectedRevision = $payload['expected_revision'] ?? null;
+        $hasValidRevision = is_string($expectedRevision) && preg_match('/^[a-f0-9]{64}$/D', $expectedRevision) === 1;
+        $requiredFields = ['source_receipt_id', 'amount', 'reason', 'request_key', 'payment_method'];
+        if (!$hasValidRevision) {
+            $requiredFields[] = 'patient_id';
+        }
+        $sourceRaw = $payload['source_receipt_id'] ?? null;
+        if ($sourceRaw === null || $sourceRaw === '') {
+            $message = lang('ReceiptLink.linkRefund', [], $locale);
+            return $this->response->setStatusCode(400)->setJSON([
+                'status' => 400,
+                'error' => [
+                    'code' => 'refund_receipt_required',
+                    'message' => $message,
+                    'details' => [
+                        'transaction_type' => $message,
+                        'required_fields' => $requiredFields,
+                        'next_step' => 'open_original_receipt_or_invoice',
+                    ],
+                ],
+                'messages' => ['transaction_type' => $message],
+            ]);
+        }
+
+        $actorId = (int) (\App\Libraries\ApiRuntimeContext::getUserId() ?? 0);
+        if ($actorId <= 0) {
+            $message = lang('ReceiptLink.refundAuthRequired', [], $locale);
+            return $this->response->setStatusCode(401)->setJSON([
+                'status' => 401,
+                'error' => ['code' => 'unauthenticated', 'message' => $message, 'details' => []],
+                'messages' => ['receipt' => $message],
+            ]);
+        }
+
+        $permissions = new \App\Services\PermissionService($this->model->db);
+        if (!$permissions->hasPermission($actorId, 'finance', 'create')
+            || !$permissions->hasPermission($actorId, 'finance', 'view')
+            || !$permissions->hasPermission($actorId, 'finance', 'edit')) {
+            $message = lang('ReceiptLink.refundForbidden', [], $locale);
+            return $this->response->setStatusCode(403)->setJSON([
+                'status' => 403,
+                'error' => ['code' => 'forbidden', 'message' => $message, 'details' => []],
+                'messages' => ['receipt' => $message],
+            ]);
+        }
+
+        $sourceId = \App\Services\ClinicSchedulingSettings::positiveInt($sourceRaw);
+        $key = $payload['request_key'] ?? ($payload['key'] ?? null);
+        $reason = $payload['reason'] ?? ($payload['notes'] ?? null);
+        $rawAmount = array_key_exists('amount', $payload) ? $payload['amount'] : ($payload['amount_original'] ?? null);
+        $method = $payload['payment_method'] ?? null;
+        if ($sourceId === null || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)
+            || !is_string($reason) || trim($reason) === '' || !is_string($method) || $method === ''
+            || $rawAmount === null || $rawAmount === ''
+            || ($expectedRevision !== null && !$hasValidRevision)) {
+            $message = lang('ReceiptLink.linkRefund', [], $locale);
+            return $this->response->setStatusCode(400)->setJSON([
+                'status' => 400,
+                'error' => [
+                    'code' => 'refund_proof_incomplete',
+                    'message' => $message,
+                    'details' => [
+                        'required_fields' => $requiredFields,
+                        'next_step' => 'open_original_receipt_or_invoice',
+                    ],
+                ],
+                'messages' => ['receipt' => $message],
+            ]);
+        }
+
+        try {
+            if (array_key_exists('classification', $payload)) {
+                throw new \App\Services\FinanceSettlementConflict('RECEIPT_CLASSIFICATION_REQUIRED', 409);
+            }
+            $input = [
+                'operation' => 'refund',
+                'key' => $key,
+                'amount' => $rawAmount,
+                'reason' => $reason,
+                'note' => array_key_exists('note', $payload) && $payload['note'] !== null ? $payload['note'] : '',
+                'payment_method' => $method,
+                'liquidity_account' => $payload['liquidity_account'] ?? null,
+                'from' => isset($payload['from']) && $payload['from'] !== '' ? $payload['from'] : null,
+                'payment_date' => $payload['payment_date'] ?? null,
+                'business_date' => $payload['business_date'] ?? null,
+                'paid_date' => $payload['paid_date'] ?? null,
+                'transaction_date' => $payload['transaction_date'] ?? null,
+            ] + array_intersect_key($payload, array_flip(['patient_id', 'currency', 'rate', 'exchange_rate', 'amount_original']));
+            $service = new ReceiptAllocation($this->model->db);
+            $result = $service->execute($clinicId, $actorId, $sourceId, $input, $expectedRevision, $expectedRevision === null, 'api');
+            $row = $this->model->where('clinic_id', $clinicId)->find($sourceId);
+            if (!$row) {
+                return $this->failNotFound(lang('ReceiptLink.refundNotFoundVerify', [], $locale));
+            }
+            $detail = $this->detail($row);
+            return $this->response->setStatusCode($result['replayed'] ? 200 : 201)->setJSON($detail + array_intersect_key($row, array_flip([
+                'amount_original', 'exchange_rate', 'liquidity_account', 'transaction_date', 'service_type',
+            ])) + [
+                'source_receipt_id' => $sourceId,
+                'refund_payment_id' => $result['payment_id'],
+                'link_id' => $result['id'],
+                'operation' => 'refund',
+                'business_date' => $result['business_date'],
+                'request_replayed' => $result['replayed'],
+            ]);
+        } catch (\App\Services\FinanceSettlementConflict $e) {
+            $langKey = ReceiptAllocation::conflictMessageKey($e->reason);
+            $message = lang('ReceiptLink.' . $langKey, [], $locale);
+            return $this->response->setStatusCode($e->httpStatus)->setJSON([
+                'status' => $e->httpStatus,
+                'error' => [
+                    'code' => strtolower($e->reason),
+                    'message' => $message,
+                    'details' => ['reason' => $e->reason, 'next_step' => 'open_original_receipt_or_invoice']
+                        + ($e->reason === 'REFUND_PROOF_INCOMPLETE' ? ['required_fields' => $requiredFields] : []),
+                ],
+                'messages' => ['receipt' => $message],
+            ]);
+        } catch (\DomainException $e) {
+            $message = lang('ReceiptLink.locked', [], $locale);
+            return $this->response->setStatusCode(409)->setJSON([
+                'status' => 409,
+                'error' => ['code' => 'receipt_refund_rejected', 'message' => $message, 'details' => []],
+                'messages' => ['receipt' => $message],
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', 'API_RECEIPT_REFUND_FAILED');
+            return $this->failServerError(lang('ReceiptLink.refundServerError', [], $locale));
         }
     }
 }

@@ -18,9 +18,12 @@ def check(*options, expected=0, env=None):
 def main():
     report = check()
     assert not report['failures'] and not report['campaign_complete']
-    assert report['view_files_present'] == report['ledger_entries'] == 317
+    assert report['view_files_present'] == report['ledger_entries'] == 321
     assert report['unfinished_views'] >= 61
     assert any('unfinished view' in m for m in check('--final', expected=1)['failures'])
+    prior = check('--pr33', expected=1)
+    assert prior['source_candidate'].startswith('a6fce016') and prior['ledger_entries'] == 317
+    assert any('Committed source changed' in message for message in prior['failures'])
     old = check('--pr22', expected=1)
     assert old['release'].startswith('29dce746') and old['ledger_entries'] == 290
     assert any('Unregistered view' in m for m in old['failures'])

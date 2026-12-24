@@ -1,4 +1,6 @@
 <?php
+$currentPlan = $subscription_plan['name'] ?? lang('TenantMisc.unassigned');
+if (!empty($subscription['plan_id'])) $currentPlan .= ' · #' . (int) $subscription['plan_id'];
 $durations = ['monthly' => 'UI.settingsDurationMonthly', 'yearly' => 'UI.settingsDurationYearly', 'lifetime' => 'UI.settingsDurationLifetime'];
 $latest = $latest_plan_request ?? null;
 $standing = (string) ($subscription['status'] ?? '');
@@ -23,6 +25,7 @@ if ($statusLabel === 'Studio.platformStatus_' . $standing) $statusLabel = $stand
             </dd>
         </div>
     </dl>
+    <?php if ($latest): ?><p class="settings-help"><?= esc(lang('SettingsReview.request')) ?></p><?php endif ?>
 </section>
 <?php if ($settingsEdit): ?>
     <section class="form-section">
@@ -39,16 +42,17 @@ if ($statusLabel === 'Studio.platformStatus_' . $standing) $statusLabel = $stand
                 <div class="settings-request-fields">
                     <div class="form-field">
                         <label for="setting-plan_id"><?= esc(lang('UI.settingsPlan')) ?></label>
-                        <select name="plan_id" id="setting-plan_id" required>
+                        <select data-saved="<?= esc($currentPlan, 'attr') ?>" name="plan_id" id="setting-plan_id" required>
                             <option value=""><?= esc(lang('UI.settingsSelectPlan')) ?></option>
                             <?php foreach ($plans as $plan): ?>
-                                <option value="<?= (int) $plan['id'] ?>"><?= esc($plan['name']) ?></option>
+                                <option value="<?= (int) $plan['id'] ?>"><?= esc($plan['name']) ?> · #<?= (int) $plan['id'] ?></option>
                             <?php endforeach ?>
                         </select>
                     </div>
                     <div class="form-field">
                         <label for="setting-duration"><?= esc(lang('UI.settingsDuration')) ?></label>
-                        <select name="duration" id="setting-duration">
+                        <select name="duration" id="setting-duration" required>
+                            <option value=""><?= esc(lang('SettingsReview.term')) ?></option>
                             <?php foreach ($durations as $value => $label): ?>
                                 <option value="<?= $value ?>"><?= esc(lang($label)) ?></option>
                             <?php endforeach ?>

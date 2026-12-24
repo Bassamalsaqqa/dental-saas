@@ -3,17 +3,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const read = file => fs.readFileSync(require('node:path').join(__dirname,'../..',file),'utf8');
-const view = read('app/Views/finance/partials/record_runtime.php');
-const runtime = view.slice(view.indexOf('let voidLocked'),view.indexOf('function syncExpenseSettlementLiquidityField'))
-    .replace("<?= base_url('finance') ?>",'/finance')
-    .replace("<?= (int)$finance['id'] ?>",'17')
-    .replace(/<\?= json_encode\(lang\('([^']+)'\)\) \?>/g, '"$1"');
+const view = require('node:child_process').execFileSync('php', [
+    require('node:path').join(__dirname, '../_support/fixtures/FinanceReceiptPresenter.php'), 'en', 'converted',
+], {encoding:'utf8'});
+const runtime = view.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1];
 const tick = () => new Promise(resolve=>setImmediate(resolve));
 const noop = () => {};
 
-async function exercise(outcome) {
+async function exercise(outcome, waiver = false) {
     const requests = [], notices = [];
-    let reloads=0, timer, activate, release, focused=false, destination, confirmed;
+    let reloads=0, timer, waive, activate, release, focused=false, destination, confirmed;
     const link = {href:'https://fixture.invalid/finance/17?review=payments#payment-history',
         addEventListener:(_,cb)=>activate=cb, focus:()=>focused=true};
     const message = {};
@@ -30,9 +29,13 @@ async function exercise(outcome) {
         history:{replaceState:(_,__,url)=>destination=url},
         location:{origin:'https://fixture.invalid',href:'https://fixture.invalid/finance/17',reload:()=>reloads++},
         setTimeout:(cb,ms)=>{assert.equal(ms,20000);timer=cb;return 1;},clearTimeout:noop,
-        document:{body,activeElement:controls[0],addEventListener:noop,querySelector:()=>link,querySelectorAll:key=>key.includes('void-payment')?controls:[],
-            getElementById:id=>id==='void-task'?{dataset:{},querySelector:()=>box}:{textContent:JSON.stringify(config[id])}},
-        StudioDialogs:{notice:value=>notices.push(value),reason:async (_,__,options)=>{
+        document:{body,activeElement:controls[0],addEventListener:noop,querySelector:key=>key==='#void-task a'?link:
+                key==='[data-finance-close-balance]'?{addEventListener:(_, cb)=>waive=cb}:null,querySelectorAll:key=>key.includes('void-payment')?controls:[],
+            getElementById:id=>id==='void-task'?{dataset:{},querySelector:()=>box}:config[id]?{textContent:JSON.stringify(config[id])}:null},
+        StudioDialogs:{notice:value=>notices.push(value),reason:async (message,__,options)=>{
+            assert(options.requiredMessage);
+            assert.equal(options.reasonChoices.length, 2);
+            assert.match(message, waiver ? /debt relief/ : /No money will be returned/);
             confirmed=options.subject;
             ctx.document.activeElement=outcome==='moved'?{closest:()=>null}:body;
             return ['cancel','moved'].includes(outcome)?null:'Correction';
@@ -43,7 +46,7 @@ async function exercise(outcome) {
                 await tick();
                 if (outcome==='failed') throw Error();
                 return {ok:true,json:async()=>({success:true,context:{request_key:'key1',settlement_revision:'revision1',
-                    currency:'ILS',transaction_id:'INV17',reversible:{9:{amount:'0.20',date:'2026-11-03'}}}})};
+                    currency:'ILS',finance_id:17,facts:{due:'0.80',patient_credit:'0.00'},transaction_id:'INV17',reversible:{9:{amount:'0.20',date:'2026-11-03'}}}})};
             }
             if (outcome==='lost') throw Error();
             if (outcome==='denied') return {status:403};
@@ -53,7 +56,7 @@ async function exercise(outcome) {
     ctx.window=ctx;
     for (const file of ['studio-settlement','studio-finance-task']) vm.runInContext(read('public/assets/js/'+file+'.js'),ctx);
     vm.runInContext(runtime,ctx);
-    const first=ctx.voidPayment(9);
+    const first=waiver ? waive() : ctx.voidPayment(9);
     await ctx.voidPayment(9);
     assert.equal(requests.length,1);
     assert(controls.every(button=>button.disabled));
@@ -66,12 +69,14 @@ async function exercise(outcome) {
         assert.equal(notices.length,outcome==='failed'?1:0);
         return;
     }
-    assert(confirmed.includes('#9') && confirmed.includes('INV17') && confirmed.includes('0.20 ILS') && confirmed.includes('2026-11-03'));
+    assert(confirmed.includes('F-42') && confirmed.includes('0.80 ILS'));
+    if (waiver) assert(confirmed.includes('0.00 ILS') && !confirmed.includes('#9'));
+    else assert(confirmed.includes('1.00 ILS') && confirmed.includes('#9') && confirmed.includes('INV17') && confirmed.includes('0.20 ILS') && confirmed.includes('2026-11-03'));
     await ctx.voidPayment(9);
     assert.equal(requests.length,2);
-    assert.equal(requests[1][0],'/finance/17/payments/9/void');
+    assert.equal(requests[1][0],waiver ? '/finance/17/close-balance' : '/finance/17/payments/9/void');
     assert.equal(requests[1][1].method,'POST');
-    assert.deepEqual(Object.fromEntries(requests[1][1].body),{notes:'Correction',request_key:'key1',settlement_revision:'revision1'});
+    assert.deepEqual(Object.fromEntries(requests[1][1].body),{[waiver ? 'reason' : 'notes']:'Correction',request_key:'key1',settlement_revision:'revision1'});
     if (outcome==='late' || outcome==='success') {
         assert.equal(message.textContent,'pending');
         if (outcome==='late') timer();
@@ -93,5 +98,7 @@ async function exercise(outcome) {
 
 (async()=>{
     for (const outcome of ['cancel','moved','failed','success','lost','late','denied']) await exercise(outcome);
-    console.log('FinanceVoidTest passed 7 scenarios');
+    await exercise('success', true);
+    await exercise('lost', true);
+    console.log('FinanceVoidTest passed 9 scenarios');
 })().catch(error=>{console.error(error);process.exitCode=1;});

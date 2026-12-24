@@ -95,11 +95,17 @@ class FinancePaymentModel extends TenantAwareModel
         if ($cash <= 0) {
             return [];
         }
+        $originals = [];
+        foreach ($entries as $entry) {
+            if ($entry['type'] === 'payment') $originals[(int)$entry['id']] = (int)round($entry['amount'] * 100);
+        }
         $adjustments = [];
         foreach ($entries as $entry) {
-            if (in_array($entry['type'], ['refund', 'void'], true) && !empty($entry['related_payment_id'])) {
+            if (in_array($entry['type'], ['refund', 'void'], true)) {
+                if (!isset($originals[(int)($entry['related_payment_id'] ?? 0)])) return [];
                 $id = (int) $entry['related_payment_id'];
                 $adjustments[$id] = ($adjustments[$id] ?? 0) + (int) round($entry['amount'] * 100);
+                if ($adjustments[$id] > $originals[$id]) return [];
             }
         }
         $receipts = [];

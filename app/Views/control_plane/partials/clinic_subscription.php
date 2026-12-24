@@ -9,6 +9,13 @@ foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label) {
     $dates[$field] = empty($subscription[$field]) ? ''
         : ClinicSubscriptionModel::formatDisplay($subscription[$field], 'Y-m-d\TH:i:s', 'UTC');
 }
+$displayDate = static function (string $field) use ($dates, $subscription, $cl): void { ?>
+    <?php if ($dates[$field] !== '' && $dates[$field] !== '--'): ?>
+        <bdi dir="ltr"><?= esc(str_replace('T', ' ', $dates[$field])) ?> UTC</bdi>
+    <?php elseif ($field === 'end_at' && ($subscription[$field] ?? null) === null): ?>
+        <?= $cl('NoEnd') ?>
+    <?php else: ?>—<?php endif ?>
+<?php };
 $expected = static function (array $keys) use ($subscription): void { ?>
     <input type="hidden" name="expected_subscription_id" value="<?= (int) $subscription['id'] ?>">
     <?php foreach ($keys as $key): ?>
@@ -35,24 +42,34 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 <div>
                     <dt><?= $cl($label) ?></dt>
                     <dd>
-                        <?php if ($dates[$field] !== '' && $dates[$field] !== '--'): ?>
-                            <bdi dir="ltr"><?= esc(str_replace('T', ' ', $dates[$field])) ?> UTC</bdi>
-                        <?php elseif ($field === 'end_at' && ($subscription[$field] ?? null) === null): ?>
-                            <?= $cl('NoEnd') ?>
-                        <?php else: ?>—<?php endif ?>
+                        <?php $displayDate($field) ?>
                     </dd>
                 </div>
             <?php endforeach ?>
         </dl>
+    <?php endif ?>
+    <?php if (!empty($subscription_review['replacements']) && !empty($plans)): ?>
+        <p class="clinic-note"><?= esc(lang('SettingsReview.allocation')) ?></p>
+    <?php endif ?>
+    <?php if ($editable): ?>
+        <?php $currentTerm = static function () use ($subscription, $plan_name, $displayDate, $cl) { ?>
+            <strong><?= esc(lang('SettingsReview.current')) ?></strong>
+            <bdi><?= esc($plan_name ?? '—') ?></bdi> · <bdi dir="ltr">#<?= (int) $subscription['id'] ?></bdi>
+            <?php foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label): ?>
+                · <?= $cl($label) ?>
+                <?php $displayDate($field) ?>
+            <?php endforeach ?>
+        <?php }; ?>
     <?php endif ?>
     <?php if ($editable && $standing === 'active'): ?>
         <details class="clinic-advanced" <?= $retryOperation === 'extend' ? 'open' : '' ?>>
             <summary><?= $cl('Extend') ?></summary>
             <?php $clinicForm($clinicRoute . '/subscription/extend', $cl('Extend')); ?>
             <?php $expected(['end_at', 'updated_at']) ?>
-            <?php if (!isset($subscription['end_at'])): ?>
-                <p class="form-notice" data-review-note><?= $cl('UnboundedNote') ?></p>
-            <?php endif ?>
+            <p class="clinic-note" data-review-note>
+                <?php $currentTerm() ?>
+                <?= !isset($subscription['end_at']) ? $cl('UnboundedNote') : esc(lang('SettingsReview.dates')) ?>
+            </p>
             <div class="form-field">
                 <label for="clinic-duration"><?= $cl('Duration') ?></label>
                 <select id="clinic-duration" name="duration" required>
@@ -123,7 +140,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <?php $clinicForm($clinicRoute . '/subscription/update-dates', $cl('ChangeDates')); ?>
             <?php $expected(['start_at', 'end_at', 'updated_at']); ?>
             <input name="time_basis" type="hidden" value="UTC">
-            <p class="clinic-note" id="subscription-time-help"><?= $cl('DateUTC') ?></p>
+            <p class="clinic-note" id="subscription-time-help" data-review-note><?php $currentTerm() ?> <?= $cl('DateUTC') ?></p>
             <?php foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label): ?>
                 <div class="form-field">
                     <label for="clinic-<?= $field ?>"><?= $cl($label) ?> · UTC</label>
@@ -134,6 +151,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <?php $clinicEnd($cl('ChangeDates')); ?>
             <?php $clinicForm($clinicRoute . '/subscription/cancel', $cl('CancelSubscription')); ?>
             <?php $expected(['updated_at']); ?>
+            <p class="clinic-note" data-review-note><?php $currentTerm() ?> <?= esc(lang('SettingsReview.cancel')) ?></p>
             <input type="hidden" name="canceled_reason" value="manual_cancel">
             <?php $clinicEnd($cl('CancelSubscription')); ?>
         </details>

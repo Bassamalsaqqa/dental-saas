@@ -52,7 +52,8 @@ namespace App\Models {
 
         public function select($fields): self
         {
-            check($fields === 'control_plane_audits.*, users.first_name, users.last_name, users.email', 'platform fields');
+            check(str_contains($fields, 'control_plane_audits.ip') && !str_contains($fields, 'user_agent')
+                && !str_contains($fields, 'users.email') && !str_contains($fields, '*'), 'restricted platform fields');
             return $this;
         }
         public function join($table, $on, $type): self
@@ -75,7 +76,20 @@ namespace App\Models {
             return $this;
         }
         public function orLike($field, $value): self { return $this->like($field, $value); }
+        public function countAllResults(bool $reset): int { return count($this->getResultArray()); }
+        public function findAll(int $limit, int $offset): array
+        {
+            check($limit === 100 && $offset === 0, 'bounded platform page');
+            return $this->getResultArray();
+        }
         public function get(): self { return $this; }
+        private ?array $results = null;
+        public function getUnbufferedRow(string $type): ?array
+        {
+            check($type === 'array', 'array output');
+            $this->results ??= $this->getResultArray();
+            return array_shift($this->results);
+        }
         public function getResultArray(): array
         {
             check($this->order === [['control_plane_audits.created_at', 'DESC'], ['control_plane_audits.id', 'DESC']], 'stable audit order');
@@ -140,6 +154,9 @@ namespace {
 
     final class Exchange implements CodeIgniter\HTTP\RequestInterface
     {
+        public array $json = [];
+        public string $path = 'controlplane/activity-log/export';
+        public function setJSON(array $data): self { $this->json = $data; return $this; }
         public array $headers = [];
         public array $post = [];
         public function getPost($key) { return $this->post[$key] ?? null; }
@@ -160,7 +177,7 @@ namespace {
         public function get($key) { return $key === 'global_mode' ? $this->mode : null; }
         public function getGet($key) { return $this->query[$key] ?? null; }
         public function getUri(): self { return $this; }
-        public function getPath(): string { return 'controlplane/activity-log/export'; }
+        public function getPath(): string { return $this->path; }
         public function hasHeader($key): bool { return false; }
         public function destroy(): void { $this->destroyed = true; }
         public function remove($keys): void { $this->tenant = array_diff($this->tenant, (array) $keys); }
@@ -264,6 +281,28 @@ namespace {
         exit;
     }
 
+    foreach (['', '/api', '/export'] as $suffix) {
+        foreach ([new Exchange(loggedIn:false), new Exchange(false), new Exchange(admin:false), new Exchange()] as $request) {
+            $request->path = 'controlplane/activity-log' . $suffix;
+            try {
+                $response = gate($request);
+                check($request->admin && (($response === null) === ($request->loggedIn && $request->mode)), 'platform access');
+            } catch (PageNotFoundException) {
+                check(!$request->admin, 'platform concealment');
+            }
+        }
+    }
+    $request = new Exchange(query:['limit'=>'9999']);
+    $request->path = 'controlplane/activity-log/api';
+    check(gate($request) === null, 'platform API gate');
+    $controller = new ActivityLog();
+    $controller->request = $controller->response = $request;
+    $data = $controller->api()->json;
+    check($data['success'] && $data['activities'][0]['ip_address'] === '192.0.2.1', 'platform JSON');
+    foreach (['excluded','controlplane','second line','staff@'] as $secret) {
+        check(!str_contains(json_encode($data), $secret), 'platform details privacy');
+    }
+
     function csvRows(Exchange $response): array
     {
         check($response->headers['Content-Type'] === 'text/csv; charset=UTF-8', 'type');
@@ -278,24 +317,29 @@ namespace {
         fclose($stream);
         check(array_shift($rows) === ['ID','Date','User','Email','Event Type','Method','Route','IP Address','User Agent'], 'columns');
         foreach ($rows as $row) {
-            check(count($row) === 9 && $row[8] === AGENT, 'CSV round trip');
+            check(count($row) === 9 && $row[8] === '' && $row[6] === '' && $row[3] === '', 'private columns withheld');
         }
         return $rows;
     }
     $all = csvRows(runExport(['clinic_id'=>18]));
     check(array_column($all, 0) === ['3','2','1'], 'scope');
-    check($all[1][2] === 'System' && $all[1][3] === '', 'actor attribution');
-    check($all[2] === ['1','2026-01-02 03:04:05','Test تجربة','staff@example.invalid','update',
-        'POST','controlplane/example','192.0.2.1',AGENT], 'column values');
+    check($all[1][2] === lang('ActivityLog.unknownActor') && $all[1][3] === '', 'actor attribution');
+    check($all[2] === ['1','2026-01-02 03:04:05','Test تجربة','','update',
+        'POST','','192.0.2.1',''], 'column values');
     $filters = ['event_type'=>'update', 'limit'=>'1', 'offset'=>'4'];
     foreach ([['user'=>'تجربة'], ['user'=>'9'], ['user_id'=>'9'], ['user'=>'Test','user_id'=>'8'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
         check(csvRows(runExport($filters + $actor)) === [$all[2]], 'filtered rows');
     }
     check(csvRows(runExport(['user'=>'absent'])) === [], 'empty');
+    $readable = runExport(['format'=>'readable'] + $filters + ['user'=>'تجربة']);
+    check(str_starts_with($readable->body, "\xEF\xBB\xBF") && str_contains($readable->body, lang('ActivityLog.ipAddress'))
+        && str_contains($readable->body, 'Test تجربة') && str_contains($readable->body, '192.0.2.1')
+        && !str_contains($readable->body, 'staff@') && !str_contains($readable->body, 'second line')
+        && !str_contains($readable->body, 'controlplane/example'), 'localized, safe export');
     if (isset($argv[2])) {
         parse_str($argv[2], $query);
         $response = runExport($query);
-        check(csvRows($response) === [$all[2]], 'workspace filters');
+        check(($query['format'] ?? '') === 'readable' ? $response->body === $readable->body : csvRows($response) === [$all[2]], 'workspace filters');
         echo $response->body;
         exit;
     }

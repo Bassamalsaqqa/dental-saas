@@ -33,6 +33,7 @@ final class KioskPrivacyTest extends CIUnitTestCase
         'kiosk_allowed_contracts' => [21],
         'kiosk_allowed_appointments' => [31],
         'kiosk_completion' => ['clinic_id' => 7],
+        'kiosk_confirm_replay' => ['clinic_id' => 7, 'digest' => 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'expires' => 9999999999],
     ];
 
     protected function setUp(): void

@@ -4,6 +4,7 @@ namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
 use App\Models\ControlPlaneAuditModel;
+use App\Models\ClinicModel;
 use App\Libraries\ActivityPresentation;
 
 class ActivityLog extends BaseController
@@ -28,10 +29,9 @@ class ActivityLog extends BaseController
     {
         $limitRaw = $this->request->getGet('limit');
         $offsetRaw = $this->request->getGet('offset');
-        $limit = (is_numeric($limitRaw) ? (int) $limitRaw : 50);
+        $limit = min(100, ActivityPresentation::id($limitRaw) ?? 100);
         $offset = (is_numeric($offsetRaw) ? (int) $offsetRaw : 0);
 
-        if ($limit <= 0) $limit = 50;
         if ($offset < 0) $offset = 0;
 
         try {
@@ -39,9 +39,9 @@ class ActivityLog extends BaseController
             $total = $query->countAllResults(false);
             $rows = $query->findAll($limit, $offset);
 
-            return $this->response->setJSON([
+            return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
                 'success' => true,
-                'activities' => array_map([$this, 'formatActivity'], $rows),
+                'activities' => $this->presentRows($rows),
                 'total' => $total,
             ]);
         } catch (\Throwable $e) {
@@ -59,7 +59,9 @@ class ActivityLog extends BaseController
         $userId = $userFilter !== null ? $userFilter : $this->request->getGet('user_id');
 
         $builder = $this->auditModel
-            ->select('control_plane_audits.*, users.first_name, users.last_name, users.email')
+            ->select('control_plane_audits.id, control_plane_audits.actor_user_id, control_plane_audits.event_type,
+                control_plane_audits.method, control_plane_audits.route, control_plane_audits.ip, control_plane_audits.metadata_json,
+                control_plane_audits.created_at, users.first_name, users.last_name')
             ->join('users', 'users.id = control_plane_audits.actor_user_id', 'left')
             ->orderBy('control_plane_audits.created_at', 'DESC')
             ->orderBy('control_plane_audits.id', 'DESC');
@@ -84,66 +86,55 @@ class ActivityLog extends BaseController
 
     public function export()
     {
-        $rows = $this->activityQuery()->get()->getResultArray();
+        $result = $this->activityQuery()->get();
         $filename = 'control_plane_activity_' . date('Ymd_His') . '.csv';
 
         $handle = fopen('php://temp', 'w+');
-        fputcsv($handle, [
-            'ID',
-            'Date',
-            'User',
-            'Email',
-            'Event Type',
-            'Method',
-            'Route',
-            'IP Address',
-            'User Agent'
-        ], ',', '"', '');
-
-        foreach ($rows as $row) {
-            $userName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
-            fputcsv($handle, [
-                $row['id'],
-                $row['created_at'],
-                $userName !== '' ? $userName : 'System',
-                $row['email'] ?? '',
-                $row['event_type'],
-                $row['method'] ?? '',
-                $row['route'] ?? '',
-                $row['ip'] ?? '',
-                $row['user_agent'] ?? ''
-            ], ',', '"', '');
+        $readable = $this->request->getGet('format') === 'readable';
+        if ($readable) {
+            ActivityPresentation::readableCsv($handle);
+        } else {
+            ActivityPresentation::csv($handle, ['ID','Date','User','Email','Event Type','Method','Route','IP Address','User Agent']);
         }
+        do {
+            $rows = [];
+            while (count($rows) < 100 && ($row = $result->getUnbufferedRow('array'))) {
+                $rows[] = $row;
+            }
+            foreach ($this->presentRows($rows, $readable) as $activity) {
+                if ($readable) {
+                    ActivityPresentation::readableCsv($handle, $activity);
+                } else {
+                    ActivityPresentation::csv($handle, [$activity['id'], $activity['created_at'], $activity['user_name'],
+                        '', $activity['entity_type'], $activity['action'], '', $activity['ip_address'], '']);
+                }
+            }
+        } while (count($rows) === 100);
 
         rewind($handle);
         $csv = stream_get_contents($handle);
         fclose($handle);
 
         return $this->response
+            ->setHeader('Cache-Control', 'private, no-store')
             ->setHeader('Content-Type', 'text/csv; charset=UTF-8')
             ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
             ->setBody($csv);
     }
 
-    private function formatActivity($activity)
+    /** Resolve explicit audit references in one bounded lookup. Unknown routes stay private. */
+    private function presentRows(array $rows, bool $withNames = true): array
     {
-        return [
-            'id' => $activity['id'],
-            'user_name' => trim(($activity['first_name'] ?? '') . ' ' . ($activity['last_name'] ?? '')) ?: lang('UI.notificationTypeSystem'),
-            'user_email' => $activity['email'] ?? '',
-            'action' => $activity['method'] ?? 'INFO',
-            'entity_type' => $activity['event_type'], // Mapping event_type to entity_type slot
-            'entity_id' => null, // No specific entity ID in this table usually
-            'description' => $activity['route'], // Route as description
-            'title' => ActivityPresentation::platform((string) $activity['event_type']),
-            'icon' => $this->getIconForEvent($activity['event_type']),
-            'color' => $this->getColorForEvent($activity['event_type']),
-            'ip_address' => $activity['ip'],
-            'user_agent' => $activity['user_agent'],
-            'metadata' => $activity['metadata_json'] ? json_decode($activity['metadata_json'], true) : null,
-            'created_at' => $activity['created_at'],
-            'formatted_time' => ActivityPresentation::relativeTime($activity['created_at'])
-        ];
+        $ids = [];
+        if ($withNames) {
+            foreach ($rows as $row) {
+                $id = ActivityPresentation::platformClinic($row);
+                if ($id) $ids[$id] = $id;
+            }
+        }
+        $clinics = $ids ? array_column((new ClinicModel())->select('id,name')->whereIn('id', array_values($ids))
+            ->findAll(), 'name', 'id') : [];
+        return array_map(static fn (array $row) => ActivityPresentation::present($row, true, false, $clinics), $rows);
     }
 
     private function getUniqueEventTypes()
@@ -156,25 +147,5 @@ class ActivityLog extends BaseController
             log_message('error', 'PLATFORM_ACTIVITY_FILTERS_FAILED');
             return null;
         }
-    }
-
-    private function getIconForEvent($eventType)
-    {
-        if (strpos($eventType, 'login') !== false) return 'fas fa-sign-in-alt';
-        if (strpos($eventType, 'logout') !== false) return 'fas fa-sign-out-alt';
-        if (strpos($eventType, 'create') !== false) return 'fas fa-plus-circle';
-        if (strpos($eventType, 'update') !== false) return 'fas fa-edit';
-        if (strpos($eventType, 'delete') !== false) return 'fas fa-trash';
-        if (strpos($eventType, 'view') !== false || strpos($eventType, 'get') !== false) return 'fas fa-eye';
-        return 'fas fa-history';
-    }
-
-    private function getColorForEvent($eventType)
-    {
-        if (strpos($eventType, 'delete') !== false) return 'red';
-        if (strpos($eventType, 'create') !== false) return 'green';
-        if (strpos($eventType, 'update') !== false) return 'blue';
-        if (strpos($eventType, 'login') !== false) return 'teal';
-        return 'gray';
     }
 }

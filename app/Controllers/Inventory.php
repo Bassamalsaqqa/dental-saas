@@ -446,12 +446,53 @@ class Inventory extends BaseController
             ? FormRetry::take(session(), 'inventory/'.(int) $id, $this->request->getGet('retry'),
                 review: static fn(array $data) => InventoryItemReview::recover($data, $revision))
             : null;
+        $correctionService = null;
+        $getCorrectionService = function () use (&$correctionService): \App\Services\InventoryCorrection {
+            return $correctionService ??= new \App\Services\InventoryCorrection($this->db);
+        };
+        $correctedMovement = is_string($saved = $this->request->getGet('corrected')) && ctype_digit($saved)
+            ? $getCorrectionService()->findMovement((int) $clinicId, (int) $id, (int) $saved, 'stock_correction')
+            : null;
+        $correctedSource = $correctedMovement && !empty($correctedMovement['reference_id'])
+            ? $getCorrectionService()->findMovement((int) $clinicId, (int) $id, (int) $correctedMovement['reference_id'])
+            : null;
+        $correction = is_string($source = $this->request->getGet('movement')) && ctype_digit($source)
+            ? $getCorrectionService()->review($item, (int) $source, true) ?? []
+            : null;
+        $canViewFinance = has_permission('finance', 'view');
+        $lookupBills = function (?array $movement) use ($clinicId, $receipt, $receiptBills, $canViewFinance): array {
+            if (!$canViewFinance || !$movement || \App\Services\InventoryCorrection::dependencyType($movement) !== 'receipt') {
+                return [];
+            }
+            if ($receipt && (int) $receipt['id'] === (int) $movement['id']) {
+                return $receiptBills;
+            }
+            return (new \App\Models\FinanceModel($this->db))->stockReceiptBills((int) $clinicId, (int) $movement['id']);
+        };
+        $correctionBills = $lookupBills($correction['source'] ?? null);
+        $correctedBills = $lookupBills($correctedSource);
+        // UI-only hint: inventory_stock_movements has no separate correction_reason column, so show()
+        // allowlists this code for guidance on receive_stock corrections only (no write/permission effect).
+        $nextCandidate = $this->request->getGet('next');
+        $correctedNext = $correctedSource
+            && has_permission('inventory', 'edit')
+            && \App\Services\InventoryCorrection::dependencyType($correctedSource) === 'receipt'
+            && is_string($nextCandidate)
+            && \App\Services\InventoryCorrection::requiresReentry($nextCandidate)
+            ? $nextCandidate
+            : null;
         $data = [
             'languageRetry' => $retry['languageRetry'] ?? null,
             'mappingRetry' => $retry,
             'record_revision' => $revision,
             'delete_revision' => InventoryItemReview::deletion($item),
             'received_stock' => $receipt,
+            'correctedMovement' => $correctedMovement,
+            'correctedSource' => $correctedSource,
+            'correctedBills' => $correctedBills,
+            'correctedNext' => $correctedNext,
+            'correction' => $correction,
+            'correctionBills' => $correctionBills,
             'clinicToday' => $today,
             'expiryAlerts' => $batches === null ? [] : InventoryBatchModel::expiryAlerts($item + ($batches[0] ?? []), $today),
             'receipt_bills' => $receiptBills,
@@ -686,6 +727,31 @@ class Inventory extends BaseController
             $input = json_decode($this->request->getBody(),true,512,JSON_THROW_ON_ERROR);
             if (!is_array($input) || !is_string($input['type']??'add')) {
                 throw new \DomainException('Invalid adjustment payload.');
+            }
+            if (array_key_exists('source_movement_id', $input) || array_key_exists('correction_reason', $input)) {
+                if (!has_permission('inventory', 'edit')) {
+                    return $this->response->setStatusCode(403)->setJSON(['success'=>false]);
+                }
+                $db = $this->inventoryModel->db;
+                $result = (new InventoryStockService($db))->transaction($clinicId, function () use ($db, $clinicId, $id, $input) {
+                    $result = (new InventoryMovementService($db))->correct($clinicId, (int) $id, $input);
+                    $description = lang('StockCorrection.audit', [
+                        'source'=>$input['source_movement_id'], 'movement'=>$result['movement_id'],
+                        'change'=>$result['delta'], 'reason'=>$result['reason'],
+                    ]);
+                    if (!$this->activityLogger->logInventoryActivity($result['delta'] > 0 ? 'stock_add' : 'stock_subtract', $id, $description)) {
+                        throw new \RuntimeException('Correction activity failed.');
+                    }
+                    return $result;
+                });
+                return $this->response->setJSON([
+                    'success'=>true,
+                    'movement_id'=>$result['movement_id'],
+                    'new_quantity'=>$result['new_quantity'],
+                    'correction_reason'=>$result['correction_reason'],
+                    'quantity_only'=>$result['quantity_only'],
+                    'reentry_required'=>$result['reentry_required'],
+                ]);
             }
             $reason = trim((string)($input['reason']??'Manual adjustment'));
             $stock = new InventoryStockService($this->inventoryModel->db);

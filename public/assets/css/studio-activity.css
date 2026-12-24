@@ -1,0 +1,50 @@
+#activitiesTable > tbody > tr,
+#activitiesTable > tbody > tr > td {
+    height: auto;
+}
+
+#activitiesTable .grid-cell,
+#activitiesTable .grid-cell > :is(bdi, strong, small, a) {
+    height: auto;
+    overflow: visible;
+    max-height: none;
+    max-block-size: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: unset;
+    min-width: 0;
+    max-width: 100%;
+}
+
+#activitiesTable .grid-cell-reader {
+    display: none;
+}
+
+#activitiesTable .activity-ip bdi,
+#activitiesTable bdi[dir=ltr] {
+    display: block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    unicode-bidi: isolate;
+    font-variant-numeric: tabular-nums;
+}
+
+#activitiesTable .activity-read {
+    min-height: 44px;
+    min-width: 44px;
+}
+
+#activitiesTable small {
+    display: block;
+    color: var(--color-ink-muted);
+}
+
+#activity-workspace .activity-detail dd {
+    unicode-bidi: plaintext;
+}
+
+#activity-workspace .activity-detail dd[dir="ltr"] {
+    unicode-bidi: isolate;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}

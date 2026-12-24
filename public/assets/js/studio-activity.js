@@ -15,7 +15,6 @@
     const download = document.querySelector('[data-activity-export]');
     const dialog = root.querySelector('dialog');
     const platform = root.dataset.plane === 'platform';
-    const links = JSON.parse(root.dataset.links);
     const words = JSON.parse(root.dataset.words);
     const params = () => new URLSearchParams(new FormData(form));
     let applied = null;
@@ -30,7 +29,7 @@
             const value = query.get(field.name) ?? (field.name === 'user' ? query.get('user_id') : '') ?? '';
             if (field.tagName === 'SELECT' && value && !Array.from(field.options).some(o => o.value === value)) {
                 // A saved filter must not broaden the read if the option list is unavailable.
-                field.add(new Option(value, value));
+                field.add(new Option(words.unknownFilter, value));
             }
             field.value = value;
         }
@@ -47,6 +46,7 @@
         if (ready) {
             const url = new URL(download.dataset.url);
             url.search = applied.filters;
+            url.searchParams.set('format', 'readable');
             download.href = url.href;
             download.removeAttribute('aria-disabled');
         } else {
@@ -64,21 +64,25 @@
 
     function review(activity, button) {
         trigger = button;
-        dialog.querySelector('h2').textContent = activity.title || activity.action || words.notAvailable;
+        dialog.querySelector('h2').textContent = activity.title || words.unknownEvent;
         const facts = dialog.querySelector('dl');
         facts.replaceChildren();
-        for (const [key, value, dir] of [
-            ['user', [activity.user_name, activity.user_email].filter(Boolean).join('\n')],
-            ['time', activity.created_at || activity.formatted_time, 'ltr'],
-            [platform ? 'route' : 'description', activity.description],
-            [platform ? 'event' : 'entity', activity.entity_type, 'ltr'],
-            ['action', activity.action, 'ltr'],
-            ['reference', activity.entity_id, 'ltr'],
-            ['ipAddress', activity.ip_address, 'ltr'],
-        ]) {
-            if (key === 'reference' && !value) continue;
+        const code = [activity.entity_type, activity.action].filter(Boolean).join(' · ');
+        const factsToShow = [
+            [words.time, activity.created_at, 'ltr'],
+            [words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'],
+            [words.user, activity.user_name],
+            [words.entity, activity.record],
+            [words.result, activity.result],
+            [words.ipAddress, activity.ip_address, activity.ip_address ? 'ltr' : 'auto'],
+            [words.channel, activity.channel],
+            ...Object.entries(activity.details || {}),
+            [words.activityId, activity.id, 'ltr'],
+        ];
+        if (code) factsToShow.push([words.technical, code, 'ltr']);
+        for (const [label, value, dir] of factsToShow) {
             const pair = document.createElement('div');
-            pair.append(element('dt', words[key]), element('dd', value, dir));
+            pair.append(element('dt', label), element('dd', value, dir));
             facts.append(pair);
         }
         dialog.showModal();
@@ -92,40 +96,35 @@
 
     function rowFor(activity) {
         const row = document.createElement('tr');
+        const time = row.insertCell();
+        time.append(element('bdi', activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
+        row.insertCell().append(element('bdi', activity.user_name));
         const heading = row.insertCell();
-        const id = String(activity.entity_id || '');
-        const title = activity.title || activity.action || words.notAvailable;
-        const path = Object.hasOwn(links, activity.entity_type) && links[activity.entity_type];
-        const canOpen = path && /^[1-9]\d*$/.test(id) && activity.action !== 'delete';
-        const read = element('button', canOpen ? words.details : title);
+        const title = activity.title || words.unknownEvent;
+        const read = element('button', words.details);
         read.type = 'button';
         read.className = 'activity-read';
         read.setAttribute('aria-haspopup', 'dialog');
-        read.setAttribute('aria-label', words.openActivityDetails + ' · ' + title);
+        read.setAttribute('aria-label', [words.openActivityDetails, title, activity.record].filter(Boolean).join(' · '));
         read.addEventListener('click', () => review(activity, read));
-        let link;
-        if (canOpen) {
-            link = element('a', title);
+        heading.append(element('strong', title), read);
+        const record = row.insertCell();
+        if (!platform && activity.entity_url && new URL(activity.entity_url, location.href).origin === location.origin) {
+            const link = element('a', activity.record);
             link.className = 'platform-primary';
-            link.href = path.replace(/\/$/, '') + '/' + id;
-            heading.append(link);
+            link.href = activity.entity_url;
+            record.append(link);
+        } else {
+            record.append(element('bdi', activity.record));
         }
-        heading.append(read);
-        const actor = row.insertCell();
-        actor.append(element('bdi', activity.user_name));
-        if (activity.user_email) actor.append(element('small', activity.user_email, 'ltr'));
-        const description = row.insertCell();
-        if (platform && activity.action) description.append(element('small', activity.action, 'ltr'));
-        description.append(element('bdi', activity.description));
-        // Audit timestamps may come from different historical time zones. Show the recorded value.
-        row.insertCell().append(element('bdi', activity.created_at || activity.formatted_time, 'ltr'));
-
+        row.insertCell().append(element('bdi', activity.result));
+        const ip = row.insertCell();
+        ip.className = 'activity-ip';
+        ip.append(element('bdi', activity.ip_address, activity.ip_address ? 'ltr' : 'auto'));
         row.addEventListener('click', event => {
             if (event.defaultPrevented || event.button !== 0 || event.target.closest('a,button,input,select,textarea,label,summary,[popover]')
                 || String(getSelection()).length) return;
-            if (!link) read.click();
-            else if (event.ctrlKey || event.metaKey) window.open(link.href, '_blank', 'noopener');
-            else location.assign(link.href);
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey) read.click();
         });
         return row;
     }

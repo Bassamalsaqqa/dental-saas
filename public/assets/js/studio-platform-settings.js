@@ -136,10 +136,19 @@
             }
             const button = event.submitter;
             const other = dirty(form);
-            const sensitive = form.hasAttribute('data-sensitive-settings');
+            const recovered = form.hasAttribute('data-recovered');
+            const choices = form.dataset.defaults ? [...form.querySelectorAll('select')] : [];
+            const defaults = choices.filter(field => recovered || modified(field));
+            const sensitive = form.hasAttribute('data-sensitive-settings') || defaults.length > 0;
             if (accepted !== form && (sensitive || other)) {
                 event.preventDefault();
                 const rows = [];
+                for (const field of defaults) {
+                    const label = field.labels[0].textContent.trim();
+                    const saved = [...field.options].find(option => option.defaultSelected);
+                    if (!recovered && saved) rows.push([label + ' · ' + form.dataset.current, saved.textContent.trim()]);
+                    rows.push([label + ' · ' + form.dataset.proposed, field.selectedOptions[0].textContent.trim()]);
+                }
                 if (form.dataset.credential) {
                     rows.push([form.dataset.credential, ui.secret]);
                 }
@@ -148,7 +157,14 @@
                     rows.push([label, input.checked ? input.dataset.reviewOn : input.dataset.reviewOff]);
                 }
                 const title = form.dataset.credential ? ui.replace : (sensitive ? ui.review : ui.discard);
-                review(title, other ? ui.other : '', rows, other ? ui.otherSave : ui.confirm, () => {
+                const message = [defaults.length && form.dataset.defaults,
+                    defaults.length && recovered && form.dataset.draftNote, other && ui.other].filter(Boolean).join(' ');
+                const reviewed = choices.map(field => field.selectedIndex);
+                review(title, message, rows, other ? ui.otherSave : ui.confirm, () => {
+                    if (choices.some((field, index) => field.selectedIndex !== reviewed[index])) {
+                        form.requestSubmit(button || undefined);
+                        return;
+                    }
                     accepted = form;
                     try { form.requestSubmit(button || undefined); }
                     finally { accepted = null; }
