@@ -379,6 +379,7 @@ class Finance extends ResourceController
                         'transaction_type' => $message,
                         'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
+                        'web_path' => '/finance#refund-source',
                     ],
                 ],
                 'messages' => ['transaction_type' => $message],
@@ -425,6 +426,7 @@ class Finance extends ResourceController
                     'details' => [
                         'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
+                        'web_path' => '/finance#refund-source',
                     ],
                 ],
                 'messages' => ['receipt' => $message],

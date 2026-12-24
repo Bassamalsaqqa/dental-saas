@@ -1099,6 +1099,7 @@ class Finance extends BaseController
             // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $reports,
             'receipt_day' => $receiptDay,
+            'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::writesEnabled(),
             'daily_receipts' => $receipts,
             // Studio handles current-page CSV and print in studio-money.js.
             'can_export_finance' => ($grants['export'] ?? null) === true,
@@ -1143,6 +1144,9 @@ class Finance extends BaseController
             return redirect()->to(site_url('finance/create?transaction_type=payment'))->with('error', lang('ReceiptHandoff.expired'));
         }
         $input = $retry['draft'] ?? $this->request->getGet();
+        if (($input['transaction_type'] ?? null) === 'refund') {
+            return $this->refundSource();
+        }
         $patientId = $input['patient_id'] ?? null;
         $patientId = is_numeric($patientId) ? (int) $patientId : null;
         $choices = $this->incomeRetryChoices((int) $clinicId, $retry, $patientId);
@@ -1158,12 +1162,8 @@ class Finance extends BaseController
         if ($selectedChargeLineIds === null) {
             return $this->response->setStatusCode(422)->setBody(esc(lang('Finance.checkoutInvalid')));
         }
-        $clinicalChargeLines = $choices['clinical_charge_lines'];
         $transactionTypePreset = $this->resolveCreateTransactionTypePreset(
-            $input['transaction_type'] ?? null,
-            $patientId,
-            $selectedChargeLineIds,
-            $clinicalChargeLines
+            $input['transaction_type'] ?? null, $patientId, $selectedChargeLineIds, $choices['clinical_charge_lines']
         );
 
         $data = $choices + [
@@ -1644,7 +1644,7 @@ class Finance extends BaseController
             return $this->retryCreate(lang('Finance.chargeSelectionUnavailable'));
         }
         if ($this->request->getPost('transaction_type') === 'refund') {
-            return $this->retryCreate(lang('ReceiptLink.linkRefund'));
+            return $this->refundSource();
         }
         $usingClinicalChargeLines = $this->request->getPost('transaction_type') === 'invoice' && $selectedChargeLineIds !== [];
         $rules = [
@@ -5546,6 +5546,15 @@ class Finance extends BaseController
             log_message('error', 'FINANCE_BULK_DELETE_FAILED');
             return $this->response->setJSON(['success' => false, 'message' => 'Unable to process bulk delete. Please try again.']);
         }
+    }
+
+    private function refundSource()
+    {
+        if (!$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
+            || session('global_mode') || session('is_impersonating')) {
+            return $this->response->setStatusCode(403)->setBody(esc(lang('ReceiptLink.unauthorized')));
+        }
+        return redirect()->to(site_url('finance') . '#refund-source', 303);
     }
 
     private function resolveCreateTransactionTypePreset($rawType, ?int $patientId, array $selectedChargeLineIds, array $clinicalChargeLines): string
