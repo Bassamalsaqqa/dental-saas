@@ -613,6 +613,156 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testAdjustmentSchemaAndPersistence(): void
+    {
+        if (getenv('ADJUSTMENT_FIXTURE') !== 'migration-47' || getenv('PERF_WORKLOAD') !== 'administrator') {
+            self::markTestSkipped('Requires administrator/run.py --adjustment on a disposable copy.');
+        }
+        verifyProviderCopy();
+        $db = $this->db;
+        $type = fn() => $db->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
+        self::assertSame("enum('payment','refund','void')", $type());
+        require_once APPPATH . 'Database/Migrations/2026-02-08-000001_UpdateFinancePaymentsTypes.php';
+        require_once APPPATH . 'Database/Migrations/2026-02-16-000002_AddAdjustmentTypeToFinancePayments.php';
+        // Reproduce a same-connection migration batch without changing the copy's real table.
+        $batch = \Config\Database::connect('tests', false);
+        $batch->query('CREATE TEMPORARY TABLE finance_payments (id INT PRIMARY KEY) DEFAULT CHARSET=utf8mb4');
+        (new \App\Database\Migrations\UpdateFinancePaymentsTypes(\Config\Database::forge($batch)))->up();
+        $upgrade = new \App\Database\Migrations\AddAdjustmentTypeToFinancePayments(\Config\Database::forge($batch));
+        $upgrade->up();
+        $actual = fn() => $batch->query("SHOW COLUMNS FROM finance_payments LIKE 'type'")->getRow('Type');
+        self::assertFalse($batch->fieldExists('type', 'finance_payments'));
+        self::assertSame($type(), $actual());
+        $batch->resetDataCache();
+        $upgrade->up();
+        self::assertSame("enum('payment','refund','void','adjustment')", $actual());
+        $batch->close();
+        self::assertSame('2026-02-16-000002', $db->table('migrations')->where('id', 47)->get()->getRow('version'));
+        $day = \App\Services\ClinicWorkflowFormatter::forClinic($db, $this->clinic)->currentDate();
+        $db->table('finances')->insert([
+            'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient,
+            'transaction_id'=>'ADJ'.bin2hex(random_bytes(7)), 'transaction_type'=>'invoice',
+            'amount'=>300, 'total_amount'=>300, 'amount_original'=>300, 'currency'=>'ILS', 'exchange_rate'=>1,
+            'amount_paid'=>0, 'balance_due'=>300, 'payment_status'=>'pending', 'payment_method'=>'cash',
+            'transaction_date'=>$day, 'created_at'=>$day.' 00:00:00', 'created_by'=>$this->actor,
+        ]);
+        $id = (int)$db->insertID();
+        $requests = new \App\Services\FinanceSettlementRequestService($db);
+        $issue = fn(string $op) => array_intersect_key($requests->issue($this->clinic, $this->actor, $op, [$id]),
+            array_flip(['request_key','settlement_revision']));
+        $url = "/finance/$id";
+        helper(['navigation', 'settings']);
+        // Recreate the historical diagnostic only inside a rolled-back fixture transaction.
+        $db->query("SET SESSION sql_mode = ''");
+        self::assertTrue($db->transBegin());
+        try {
+            $db->table('finance_payments')->insert([
+                'clinic_id'=>$this->clinic, 'finance_id'=>$id, 'amount'=>100, 'type'=>'adjustment',
+                'currency'=>'ILS', 'amount_original'=>100, 'exchange_rate'=>1,
+                'payment_method'=>'cash', 'payment_date'=>$day, 'created_by'=>$this->actor, 'created_at'=>$day.' 00:00:00',
+            ]);
+            self::assertSame('', $db->table('finance_payments')->where('finance_id', $id)->get()->getRow('type'));
+            $db->table('finances')->where('id', $id)->update(['amount_paid'=>100, 'balance_due'=>200, 'payment_status'=>'partial']);
+            foreach (['en','ar'] as $locale) {
+                service('language')->setLocale($locale);
+                $trail = (new \App\Services\MoneyTrailService($db))->forPatient($this->clinic, $this->patient);
+                $html = view('components/studio_money_trail', ['money_trail'=>$trail, 'is_rtl'=>$locale === 'ar', 'patient_id'=>0]);
+                self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $html);
+                self::assertStringNotContainsString(lang('Finance.providerCurrencyUnavailable'), $html);
+                self::assertStringNotContainsString('200.00 ILS', $html);
+            }
+        } finally {
+            $db->transRollback();
+            service('language')->setLocale('en');
+        }
+        // Close-balance always waives the entire remainder. Void the initial payment afterwards.
+        $response = $this->postFinance("$url/payments", [
+            'amount'=>'200.00', 'currency'=>'ILS', 'payment_method'=>'cash', 'payment_date'=>$day,
+        ] + $issue('payment'));
+        $response->assertJSONFragment(['success'=>true]);
+        $payment = json_decode($response->getJSON(),true)['settlement_result']['receipts']['finance'][0]['id'];
+        $close = ['reason'=>'Synthetic write-off'] + $issue('close_balance');
+        $snapshot = function () {
+            $reader = \Config\Database::connect('tests', false);
+            $rows = [];
+            foreach (['finances','finance_payments','finance_settlement_requests','activity_logs'] as $table) {
+                $rows[$table] = $reader->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+            }
+            $reader->close();
+            return $rows;
+        };
+        $before = $snapshot();
+        foreach (['', 'STRICT_ALL_TABLES'] as $mode) {
+            $db->query('SET SESSION sql_mode = ?', [$mode]);
+            self::assertSame($mode, $db->query('SELECT @@SESSION.sql_mode AS mode')->getRow('mode'));
+            $this->postFinance("$url/close-balance", $close)->assertJSONFragment(['success'=>false]);
+            self::assertSame(0, $db->transDepth);
+            self::assertSame($before, $snapshot());
+            $db->resetTransStatus();
+        }
+        verifyProviderCopy();
+        $db->resetDataCache();
+        (new \App\Database\Migrations\AddAdjustmentTypeToFinancePayments(\Config\Database::forge($db)))->up();
+        self::assertSame("enum('payment','refund','void','adjustment')", $type());
+        self::assertSame('STRICT_ALL_TABLES', $db->query('SELECT @@SESSION.sql_mode AS mode')->getRow('mode'));
+        $this->postFinance("$url/close-balance", $close)->assertJSONFragment(['success'=>true,'request_replayed'=>false]);
+        $closed = $snapshot();
+        self::assertSame('paid', $closed['finances'][0]['payment_status']);
+        self::assertSame('0.00', $closed['finances'][0]['balance_due']);
+        self::assertSame('300.00', $closed['finances'][0]['amount_paid']);
+        self::assertSame(['payment','adjustment'], array_column($closed['finance_payments'], 'type'));
+        $cashAtClose = (new \App\Services\FinanceCashReadService($db))->dailyOwnerReceipts($this->clinic,$day)['day']['totals'];
+        self::assertSame([20000,0,20000], [$cashAtClose['gross'],$cashAtClose['corrections'],$cashAtClose['net']]);
+        $this->postFinance("$url/close-balance", $close)->assertJSONFragment(['request_replayed'=>true]);
+        self::assertSame($closed, $snapshot());
+        $this->postFinance("$url/payments/$payment/void", ['notes'=>'Synthetic reversal'] + $issue('void'))
+            ->assertJSONFragment(['success'=>true]);
+        $after = $snapshot();
+        self::assertSame(['payment','adjustment','void'], array_column($after['finance_payments'], 'type'));
+        $adjustment = $after['finance_payments'][1];
+        self::assertSame($closed['finance_payments'][1], $adjustment);
+        self::assertSame('100.00', $adjustment['amount']);
+        self::assertSame('ILS', $adjustment['currency']);
+        self::assertSame((int)$this->actor, (int)$adjustment['created_by']);
+        self::assertNull($adjustment['liquidity_account']);
+        self::assertSame($close['reason'], $adjustment['notes']);
+        self::assertSame('partial', $after['finances'][0]['payment_status']);
+        self::assertSame('100.00', $after['finances'][0]['amount_paid']);
+        self::assertSame('200.00', $after['finances'][0]['balance_due']);
+        $logs = array_values(array_filter($after['activity_logs'], fn($row) => $row['action'] === 'write_off'));
+        self::assertCount(1, $logs);
+        $audit = json_decode($logs[0]['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame((int)$adjustment['id'], $audit['receipt_id']);
+        self::assertSame($close['reason'], $audit['reason']);
+        self::assertSame('ILS', $audit['booked_currency']);
+        self::assertSame('100.00', $audit['amount_base']);
+        self::assertSame((int)$closed['finance_settlement_requests'][1]['id'], $audit['settlement_request_id']);
+        self::assertSame('100.00', $audit['due_before']);
+        self::assertSame('0.00', $audit['due_after']);
+        $reader = \Config\Database::connect('tests', false);
+        $cash = (new \App\Services\FinanceCashReadService($reader))->dailyOwnerReceipts($this->clinic,$day)['day']['totals'];
+        self::assertSame([20000,20000,0], [$cash['gross'],$cash['corrections'],$cash['net']]);
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            service('request')->setLocale($locale);
+            service('language')->setLocale($locale);
+            $trail = (new \App\Services\MoneyTrailService($reader))->forPatient($this->clinic, $this->patient);
+            self::assertSame(100.0, $trail['summary']['net_settled']);
+            self::assertSame(200.0, $trail['summary']['balance_due']);
+            $html = view('components/studio_money_trail', ['money_trail'=>$trail, 'is_rtl'=>$locale === 'ar', 'patient_id'=>0]);
+            $print = $this->withSession(session()->get())->get("$url/invoice");
+            $print->assertStatus(200);
+            foreach (['netCashReceived'=>0, 'noncashWriteOff'=>100, 'totalSettled'=>100, 'balanceDueLabel'=>200] as $key=>$amount) {
+                self::assertStringContainsString('<dt>' . lang('Finance.' . $key) . '</dt><dd><bdi>' . $amount . '.00 ILS</bdi></dd>',
+                    $print->response()->getBody());
+            }
+            foreach (['Finance.noncashWriteOff'=>100, 'Finance.totalSettled'=>100, 'UI.moneyTrailBalanceDue'=>200] as $key=>$amount) {
+                self::assertStringContainsString('<dt>' . lang($key) . '</dt><dd><bdi dir="ltr">' . $amount . '.00 ILS</bdi></dd>', $html);
+            }
+        }
+        $reader->close();
+    }
+
     public function testVoidDuplicateRestoresInvoiceAndBlocksUnsupportedExcess(): void
     {
         $day = \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate();

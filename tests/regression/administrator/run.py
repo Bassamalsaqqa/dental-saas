@@ -174,8 +174,8 @@ def workspace(work, env):
 traces = {'--trace-role': 'assign admin role disabled', '--trace-grant': 'assign grant'}
 trace = traces.get(sys.argv[1]) if len(sys.argv) == 2 else None
 recovery_flags = tuple([flag] for flag in receipt_recovery.MODES)
-if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], *recovery_flags, ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
-    raise SystemExit('Usage: run.py [--routes|--receipt-links|--receipt-recovery|--receipt-recovery-clean|--receipt-recovery-upgrade|--receipt-recovery-incompatible|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
+if not trace and sys.argv[1:] not in ([], ['--routes'], ['--receipt-links'], *recovery_flags, ['--platform'], ['--clinic-detail'], ['--role-names'], ['--preferences'], ['--chart'], ['--review'], ['--inventory-benchmark'], ['--inventory-baseline'], ['--booking-race'], ['--history'], ['--workspace'], ['--workflows'], ['--stock'], ['--clinical-money'], ['--journeys'], ['--registration'], ['--api'], ['--finance-boundary'], ['--adjustment'], ['--dispatch'], ['--whatsapp'], ['--finance-csv'], ['--provider-recovery'], ['--clinical-files'], ['--clinical-browser']):
+    raise SystemExit('Usage: run.py [--routes|--receipt-links|--receipt-recovery|--receipt-recovery-clean|--receipt-recovery-upgrade|--receipt-recovery-incompatible|--platform|--clinic-detail|--role-names|--preferences|--chart|--review|--inventory-benchmark|--inventory-baseline|--booking-race|--history|--workspace|--workflows|--stock|--clinical-money|--journeys|--registration|--api|--finance-boundary|--adjustment|--dispatch|--whatsapp|--finance-csv|--provider-recovery|--clinical-files|--clinical-browser|--trace-role|--trace-grant]')
 
 for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
     signal.signal(sig, isolate.cancel)
@@ -506,6 +506,12 @@ with isolate.profile(100, 'administrator', start_web=False) as (work, env, diges
     elif sys.argv[1:] == ['--api']:
         command = command[:command.index('--filter')] + [
             '--fail-on-empty-test-suite', 'tests/unit/AppApiFoundationTest.php', 'tests/unit/AppApiPatientsTest.php']
+    elif sys.argv[1:] == ['--adjustment']:
+        env['ADJUSTMENT_FIXTURE'] = 'migration-47'
+        command[1] = 'scripts/safe_test_runner.php'
+        command[command.index('--filter') + 1] = '/::testAdjustmentSchemaAndPersistence$/'
+        command[-1] = 'tests/unit/FinanceSalaryWorkflowHttpTest.php'
+        command.insert(2, '--fail-on-empty-test-suite')
     elif sys.argv[1:] in (['--finance-csv'], ['--finance-boundary']):
         # Other methods in this suite include DDL. Keep this selection exact.
         command[1] = 'scripts/safe_test_runner.php'

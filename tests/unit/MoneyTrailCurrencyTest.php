@@ -366,7 +366,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         $case9Html = $this->renderTrail($case9, false);
         $unavailable = lang('Finance.providerCurrencyUnavailable');
         self::assertStringContainsString('<dt>' . lang('UI.moneyTrailCharged') . '</dt><dd><bdi dir="ltr">' . $unavailable . '</bdi></dd>', $case9Html);
-        self::assertStringContainsString('<span>' . lang('Finance.totalSettled') . ' <bdi dir="ltr">' . $unavailable . '</bdi></span>', $case9Html);
+        self::assertStringContainsString('<span>' . lang('Finance.totalSettled') . ' <bdi dir="ltr">' . lang('Finance.historicalBalanceUnavailable') . '</bdi></span>', $case9Html);
         self::assertStringContainsString('<td><bdi dir="ltr">' . $unavailable . '</bdi></td>', $case9Html);
 
         // 10. zero_invoice_known_unit stays distinct from null_total_invoice_known_unit.
@@ -577,7 +577,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
                 ]
             );
             self::assertNull($nullRevTrail['summary']['net_settled']);
-            self::assertStringContainsString(lang('Finance.providerCurrencyUnavailable'), $nullRevTrail['summary']['net_settled_display']);
+            self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $nullRevTrail['summary']['net_settled_display']);
         });
     }
 
@@ -596,9 +596,19 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
                     'amount' => '100.00', 'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
             );
             self::assertNull($blankTypeTrail['summary']['net_settled']);
-            self::assertSame($unavailable, $blankTypeTrail['summary']['net_settled_display']);
+            $history = lang('Finance.historicalBalanceUnavailable');
+            self::assertNull($blankTypeTrail['summary']['balance_due']);
+            self::assertFalse($blankTypeTrail['summary']['currency_mismatch']);
+            self::assertSame($history, $blankTypeTrail['summary']['net_settled_display']);
+            self::assertSame($history, $blankTypeTrail['summary']['balance_due_display']);
             $blankTypeHtml = $this->renderTrail($blankTypeTrail, $locale === 'ar');
-            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">' . $unavailable . '</bdi></dd>', $blankTypeHtml);
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">' . $history . '</bdi></dd>', $blankTypeHtml);
+            self::assertStringNotContainsString($unavailable, $blankTypeHtml);
+            self::assertStringNotContainsString('200.00 ILS', $blankTypeHtml);
+            self::assertSame(4, substr_count($blankTypeHtml, $history));
+            $patientPanel = view('components/money_trail_panel', ['money_trail'=>$blankTypeTrail, 'is_rtl'=>$locale === 'ar']);
+            self::assertStringNotContainsString('200.00 ILS', $patientPanel);
+            self::assertStringContainsString($history, $patientPanel);
             self::assertStringNotContainsString('<span>' . lang('Finance.totalSettled') . ' <bdi dir="ltr">100.00 ILS</bdi></span>', $blankTypeHtml);
             self::assertStringNotContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">—</bdi></dd>', $blankTypeHtml);
 
@@ -695,7 +705,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
                     'amount' => null, 'booked_unit' => 'ILS', 'payment_date' => '2026-12-23']]
             );
             self::assertNull($nullPayAmt['summary']['net_settled']);
-            self::assertStringContainsString($unavailable, $nullPayAmt['summary']['net_settled_display']);
+            self::assertStringContainsString($history, $nullPayAmt['summary']['net_settled_display']);
 
             // INV-R10-REL: REC-R10-REL status must be localized (never raw lowercase "paid") and show 60 applied / 40 remaining.
             $relTrail = $this->buildTrail(
@@ -719,11 +729,40 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
                 ]
             );
             $relHtml = $this->renderTrail($relTrail, $locale === 'ar');
+            foreach (['moneyTrailReceived'=>100, 'moneyTrailApplied'=>60, 'moneyTrailUnapplied'=>40, 'moneyTrailBalanceDue'=>240] as $key=>$amount) {
+                self::assertStringContainsString('<dt>' . lang('UI.' . $key) . '</dt><dd><bdi dir="ltr">' . $amount . '.00 ILS</bdi></dd>', $relHtml);
+            }
+            self::assertStringNotContainsString('<dt>' . lang('UI.moneyTrailPaid') . '</dt>', $relHtml);
             self::assertStringNotContainsString('<td>paid</td>', $relHtml);
             self::assertStringContainsString(lang('Finance.paid'), $relHtml);
             self::assertStringContainsString('<bdi dir="ltr">60.00 ILS</bdi>', $relHtml);
             self::assertStringContainsString('<bdi dir="ltr">40.00 ILS</bdi>', $relHtml);
             self::assertStringContainsString('<bdi dir="ltr">240.00 ILS</bdi>', $relHtml);
+            self::assertSame(100.0, $relTrail['summary']['cash_received']);
+            self::assertSame(100.0, $relTrail['summary']['net_settled']);
+            $rows = $relTrail['finance_rows'];
+            $refunded = $rows[0];
+            $refunded['standalone_receipt'] = [
+                'refund_base'=>'10.00', 'net_base'=>'90.00', 'available_base'=>'30.00',
+            ] + $refunded['standalone_receipt'];
+            $partial = $this->buildTrail([], [$refunded, $rows[1]], [
+                ['finance_id'=>5201, 'type'=>'refund', 'amount'=>'10.00', 'booked_unit'=>'ILS'],
+            ]);
+            $partialHtml = $this->renderTrail($partial, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('Finance.totalSettled') . '</dt><dd><bdi dir="ltr">90.00 ILS</bdi></dd>', $partialHtml);
+            self::assertSame('30.00 ILS', $partial['summary']['receipt_unapplied_display']);
+            $rows[0]['standalone_receipt']['available_base'] = null;
+            $unknown = $this->buildTrail([], $rows)['summary'];
+            self::assertNull($unknown['receipt_applied']);
+            self::assertNull($unknown['receipt_unapplied']);
+            self::assertSame($history, $unknown['receipt_unapplied_display']);
+            self::assertFalse($unknown['currency_mismatch']);
+            $rows[1]['balance_due'] = '0.00';
+            $rows[1]['correction_position'] = ['incoming_base'=>'300.00', 'effective_settlement'=>'300.00'];
+            $visit = $this->buildTrail([], [$rows[1]], context: 'appointment_checkout')['summary'];
+            self::assertSame('300.00 ILS', $visit['credit_applied_in_display']);
+            self::assertSame('0.00 ILS', $visit['balance_due_display']);
+            self::assertSame(0.0, $visit['cash_received']);
         });
     }
 }

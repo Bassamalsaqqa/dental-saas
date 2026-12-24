@@ -427,9 +427,15 @@ class MoneyTrailService
                     }
                 }
             }
-            if ($financeId > 0 && isset($invoiceUnits[$financeId])
-                && ($unit === 'UNKNOWN' || $invoiceUnits[$financeId] === 'UNKNOWN' || $unit !== $invoiceUnits[$financeId])) {
-                $mismatchedFinanceIds[$financeId] = $financeId;
+            if ($financeId > 0 && isset($invoiceUnits[$financeId])) {
+                if ($unit === 'UNKNOWN' || $invoiceUnits[$financeId] === 'UNKNOWN') {
+                    $unverifiedPaymentFinanceIds[$financeId] = $financeId;
+                } elseif ($unit !== $invoiceUnits[$financeId]) {
+                    $mismatchedFinanceIds[$financeId] = $financeId;
+                }
+            }
+            if ($validAmount === null && $financeId > 0) {
+                $unverifiedPaymentFinanceIds[$financeId] = $financeId;
             }
             if ($type === 'payment') {
                 $entry = $fxUnverified ? ['value' => null, 'unit' => 'UNKNOWN'] : ['value' => $validAmount, 'unit' => $unit];
@@ -453,6 +459,8 @@ class MoneyTrailService
 
         $chargedEntries = [];
         $balanceDueEntries = [];
+        $appliedEntries = [];
+        $unappliedEntries = [];
         $creditEntries = ['credited' => [], 'patient_credit' => [], 'credit_applied_in' => [], 'credit_applied_out' => []];
         $hasPositiveInvoiceBalance = false;
         $hasUnverifiedInvoiceBalance = false;
@@ -491,10 +499,21 @@ class MoneyTrailService
                     if ($numericDue === null || isset($mismatchedFinanceIds[$fid])) {
                         $hasUnverifiedInvoiceBalance = true;
                     }
-                    $due = isset($mismatchedFinanceIds[$fid]) ? null : $numericDue;
+                    $due = isset($mismatchedFinanceIds[$fid]) || isset($unverifiedPaymentFinanceIds[$fid]) ? null : $numericDue;
                     $balanceDueEntries[] = ['value' => $due, 'unit' => $unit];
                 }
             } elseif ($type === 'payment') {
+                // An unlinked receipt has no proven allocation. Use only the existing linked projection.
+                $receipt = $row['standalone_receipt'] ?? null;
+                if ($receipt !== null || !empty($row['standalone_receipt_ambiguous'])) {
+                    $status = StandaloneReceiptProjection::status($row, $unit);
+                    $verified = !$status['unknown'] && $unit !== 'UNKNOWN'
+                        && isset($receipt['allocated_base'], $receipt['available_base'])
+                        && InvoiceCorrectionMoney::cents($receipt['allocated_base']) + InvoiceCorrectionMoney::cents($receipt['available_base'])
+                            === InvoiceCorrectionMoney::cents($status['net_base']);
+                    $appliedEntries[] = ['value' => $verified ? $receipt['allocated_base'] : null, 'unit' => $unit];
+                    $unappliedEntries[] = ['value' => $verified ? $receipt['available_base'] : null, 'unit' => $unit];
+                }
                 $entry = ['value' => $amount, 'unit' => $unit];
                 $cashEntries[] = $entry;
                 $paidEntries[] = $entry;
@@ -528,6 +547,8 @@ class MoneyTrailService
         foreach ([
             'charged' => $chargedEntries,
             'cash_received' => $cashEntries,
+            'receipt_applied' => $appliedEntries,
+            'receipt_unapplied' => $unappliedEntries,
             'noncash_adjustments' => $adjustmentEntries,
             'gross_settled' => $paidEntries,
             'paid' => $paidEntries,
@@ -544,7 +565,16 @@ class MoneyTrailService
             $summary[$key] = $total['amount'];
             $summary[$key . '_display'] = $total['display'];
             if ($entries !== [] && $total['amount'] === null) {
-                $hasCurrencyMismatch = true;
+                if ($this->singleKnownUnit($entries) === null) {
+                    $hasCurrencyMismatch = true;
+                }
+                // A missing amount does not by itself establish conflicting units.
+                $unknownHistory = in_array($key, ['receipt_applied', 'receipt_unapplied'], true)
+                    || ($unverifiedPaymentFinanceIds && !in_array($key, ['charged', 'inventory_cost'], true))
+                    || ($key === 'balance_due' && !$mismatchedFinanceIds);
+                if ($unknownHistory && in_array(null, array_column($entries, 'value'), true)) {
+                    $summary[$key . '_display'] = lang('Finance.historicalBalanceUnavailable');
+                }
             }
         }
 
