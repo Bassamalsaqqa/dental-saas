@@ -484,6 +484,7 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
     } elseif ($settlementType === 'void') {
         $settlementRestriction = lang('ReceiptLink.reasonPriorVoidEvent');
     } elseif ($parentType === 'invoice' && $settlementType === 'payment' && $paymentId > 0) {
+        $parentBookedUnit = (string) ($financeLookup[$financeId]['booked_currency'] ?? '');
         if (!$canEditFinance) {
             $settlementRestriction = lang('ReceiptLink.reasonViewOnly');
         } elseif ($sessionRestricted) {
@@ -492,13 +493,17 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
             $settlementRestriction = lang('ReceiptLink.invoiceBalanceUnavailableReason');
         } elseif ($parentStatus === 'cancelled') {
             $settlementRestriction = lang('ReceiptLink.reasonCancelled');
+        } elseif (\App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null) === 'UNKNOWN'
+            || ($parentBookedUnit !== '' && \App\Services\ProviderCurrencySummary::currency($parentBookedUnit) !== \App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null))) {
+            $settlementRestriction = lang('ReceiptLink.reasonCurrencyUnverified');
         } elseif (($evidenceIssue = \App\Models\FinancePaymentModel::reversalEvidenceIssue(
             $settlement,
-            array_key_exists('currency', $settlement) && array_key_exists('amount_original', $settlement) && array_key_exists('exchange_rate', $settlement)
-        )) !== null && ($settlement['booked_unit'] ?? null) !== 'UNKNOWN') {
+            array_key_exists('currency', $settlement) && array_key_exists('amount_original', $settlement) && array_key_exists('exchange_rate', $settlement),
+            \App\Services\FinanceTransferService::SUPPORTED_CURRENCIES,
+            null,
+            $parentBookedUnit
+        )) !== null) {
             $settlementRestriction = lang('ReceiptLink.' . $evidenceIssue);
-        } elseif (\App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null) === 'UNKNOWN') {
-            $settlementRestriction = lang('ReceiptLink.reasonCurrencyUnverified');
         } elseif (isset($reversibleByInvoice[$financeId][$paymentId])) {
             $canCorrectSettlement = true;
         } else {

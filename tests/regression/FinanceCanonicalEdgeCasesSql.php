@@ -967,6 +967,7 @@ try {
 
     // 6. Direct Controller Invocation: Settle partial refund (50.00 USD = 187.50 ILS base) via Finance::refundInvoicePayment
     $refundWire = $guard->issue($clinic, $actor, 'refund', [$invoiceId]);
+    \App\Libraries\SettlementReview::rememberNonDocumentRefund($invoiceId, (string) $refundWire['request_key']);
     $refundPost = [
         'amount_original' => '50.00',
         'currency' => 'USD',
@@ -997,6 +998,7 @@ try {
 
     // 8. Negative Over-refund test: attempt to refund 100.00 USD (375.00 ILS) when only 187.50 ILS refundable capacity remains
     $overRefundWire = $guard->issue($clinic, $actor, 'refund', [$invoiceId]);
+    \App\Libraries\SettlementReview::rememberNonDocumentRefund($invoiceId, (string) $overRefundWire['request_key']);
     $overRefundPost = [
         'amount_original' => '100.00',
         'currency' => 'USD',

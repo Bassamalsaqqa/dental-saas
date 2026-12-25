@@ -4420,8 +4420,8 @@ class Finance extends BaseController
             $settlementInput = $this->settlementInput();
             $requestKey = (string) ($settlementInput['request_key'] ?? '');
             $refundBinding = \App\Libraries\SettlementReview::refundBinding((int) $id, $requestKey);
-            if ($refundBinding['status'] === 'expired'
-                || ($isDocumentRefund && in_array($refundBinding['status'], ['missing', 'non_document'], true))) {
+            if (in_array($refundBinding['status'], ['missing', 'expired'], true)
+                || ($isDocumentRefund && $refundBinding['status'] === 'non_document')) {
                 $this->db->transRollback();
                 return $this->response->setJSON([
                     'success' => false,

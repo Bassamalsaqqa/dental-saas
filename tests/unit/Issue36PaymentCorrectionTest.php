@@ -788,8 +788,15 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         $refStart = strpos($financeController, 'public function refundInvoicePayment($id)');
         $refEnd = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)', $refStart);
         $refundMethod = substr($financeController, $refStart, $refEnd - $refStart);
-        self::assertStringContainsString("\$refundBinding['status'] === 'expired'", $refundMethod);
-        self::assertStringContainsString("in_array(\$refundBinding['status'], ['missing', 'non_document'], true)", $refundMethod);
+        self::assertStringContainsString("in_array(\$refundBinding['status'], ['missing', 'expired'], true)", $refundMethod);
+        self::assertStringContainsString("\$isDocumentRefund && \$refundBinding['status'] === 'non_document'", $refundMethod);
+
+        // Patient ledger and settlement-context picker both pass SUPPORTED_CURRENCIES and booked currency.
+        $patientView = (string) file_get_contents(APPPATH . 'Views/patient/show.php');
+        self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $patientView);
+        self::assertStringContainsString('$parentBookedUnit', $patientView);
+        $reqSvc = (string) file_get_contents(APPPATH . 'Services/FinanceSettlementRequestService.php');
+        self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $reqSvc);
         self::assertStringContainsString("claimSettlement('refund',[(int)\$id],[],false)", $refundMethod);
         self::assertStringContainsString("FinancePaymentModel::reversalEvidenceIssue(", $refundMethod);
     }
@@ -835,6 +842,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertSame('reasonReversalEvidenceMissing', FinancePaymentModel::reversalEvidenceIssue($contradictoryOrig, true, $allowed, null, 'ILS'));
         $contradictoryFx = ['amount' => '187.50', 'currency' => 'USD', 'amount_original' => '50.00', 'exchange_rate' => '2.000000'] + $fxReceipt;
         self::assertSame('reasonReversalEvidenceMissing', FinancePaymentModel::reversalEvidenceIssue($contradictoryFx, true, $allowed, null, 'ILS'));
+        $unsupportedCurr = ['amount' => '50.00', 'currency' => 'CAD', 'amount_original' => '20.00', 'exchange_rate' => '2.500000'] + $fxReceipt;
+        self::assertSame('reasonCurrencyUnverified', FinancePaymentModel::reversalEvidenceIssue($unsupportedCurr, true, $allowed, null, 'ILS'));
         self::assertNull(FinancePaymentModel::reversalEvidenceIssue($fxReceipt, true, $allowed, null, 'ILS'));
 
         // 7. Evicted targeted binding becomes 'expired' (distinct from 'missing' and freshly issued 'untargeted').

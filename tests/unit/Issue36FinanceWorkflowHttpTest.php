@@ -567,11 +567,38 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertFalse(json_decode($evictedStripped->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
         self::assertSame(0, $this->db->table('finance_payments')->where(['finance_id' => $evictInvId, 'type' => 'refund'])->countAllResults());
 
-        // Mixed eligible/ineligible picker filters out missing-currency and contradictory-rate receipts while keeping verified receipt.
+        // Complete loss of BOTH binding stores + omitted X-Studio-Settlement header before an uncommitted targeted submit MUST fail closed.
+        $ctxBothCleared = $issueEv($ev1);
+        session()->remove(['studio_settlement_reviews', 'studio_settlement_refund_targets', 'studio_settlement_refund_evicted']);
+        self::assertSame('missing', \App\Libraries\SettlementReview::refundBinding($evictInvId, $ctxBothCleared['request_key'])['status']);
+        $bothClearedResp = $this->webPost("finance/{$evictInvId}/payments/refund", [
+            'request_key' => $ctxBothCleared['request_key'], 'settlement_revision' => $ctxBothCleared['settlement_revision'],
+            'related_payment_id' => (string) $ev2, 'amount' => '10.00', 'payment_date' => '2026-12-23',
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'notes' => 'All binding stores cleared',
+        ], ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json']);
+        $bothClearedResp->assertStatus(200);
+        self::assertFalse(json_decode($bothClearedResp->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
+        self::assertSame(0, $this->db->table('finance_payments')->where(['finance_id' => $evictInvId, 'type' => 'refund'])->countAllResults());
+
+        // Explicitly registered non-document refund context (via settlement-context without document header) remains supported.
+        $nonDocResp = $this->withSession(session()->get())->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'])
+            ->get("finance/settlement-context?operation=refund&targets={$evictInvId}");
+        $nonDocResp->assertStatus(200);
+        $nonDocCtx = json_decode($nonDocResp->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
+        self::assertSame('non_document', \App\Libraries\SettlementReview::refundBinding($evictInvId, $nonDocCtx['request_key'])['status']);
+        $nonDocPost = $this->webPost("finance/{$evictInvId}/payments/refund", [
+            'request_key' => $nonDocCtx['request_key'], 'settlement_revision' => $nonDocCtx['settlement_revision'],
+            'related_payment_id' => (string) $ev1, 'amount' => '10.00', 'payment_date' => '2026-12-23',
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'notes' => 'Registered non-document refund',
+        ], ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json']);
+        $nonDocPost->assertStatus(200);
+        self::assertTrue(json_decode($nonDocPost->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
+
+        // Mixed eligible/ineligible picker filters out missing-currency, contradictory-rate, and unsupported-currency receipts while keeping verified receipt.
         $mixedId = $this->insertFinance([
             'transaction_id' => 'TXN-000203',
             'transaction_type' => 'invoice',
-            'amount' => '150.00', 'total_amount' => '150.00', 'amount_original' => '150.00', 'amount_paid' => '150.00',
+            'amount' => '200.00', 'total_amount' => '200.00', 'amount_original' => '200.00', 'amount_paid' => '200.00',
             'transaction_date' => '2026-12-23', 'paid_date' => '2026-12-23',
         ]);
         $this->db->table('finance_payments')->insert([
@@ -589,6 +616,13 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ]);
         $badRate = (int) $this->db->insertID();
         $this->db->table('finance_payments')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $mixedId, 'amount' => '50.00', 'currency' => 'CAD',
+            'amount_original' => '20.00', 'exchange_rate' => '2.500000', 'type' => 'payment', 'payment_method' => 'card',
+            'liquidity_account' => 'bank', 'payment_date' => '2026-12-23', 'created_by' => $this->actor,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $badUnsupportedCurrency = (int) $this->db->insertID();
+        $this->db->table('finance_payments')->insert([
             'clinic_id' => $this->clinic, 'finance_id' => $mixedId, 'amount' => '50.00', 'currency' => 'ILS',
             'amount_original' => '50.00', 'exchange_rate' => '1.000000', 'type' => 'payment', 'payment_method' => 'cash',
             'liquidity_account' => 'safe_cash', 'payment_date' => '2026-12-23', 'created_by' => $this->actor,
@@ -602,6 +636,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $mixedCtx = json_decode($mixedCtxResp->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
         self::assertArrayNotHasKey($badNull, $mixedCtx['reversible']);
         self::assertArrayNotHasKey($badRate, $mixedCtx['reversible']);
+        self::assertArrayNotHasKey($badUnsupportedCurrency, $mixedCtx['reversible']);
         self::assertArrayHasKey($goodReceipt, $mixedCtx['reversible']);
 
         // Contradictory-rate receipt void is refused by the locked writer (no fabricated 25 ILS original).

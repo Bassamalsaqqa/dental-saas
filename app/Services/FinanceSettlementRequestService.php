@@ -351,7 +351,7 @@ class FinanceSettlementRequestService  {
                         if (\App\Models\FinancePaymentModel::reversalEvidenceIssue(
                             $paymentRow,
                             $supportsFx,
-                            [],
+                            FinanceTransferService::SUPPORTED_CURRENCIES,
                             $treasury,
                             (string) ($result['currency'] ?? '')
                         ) !== null) {

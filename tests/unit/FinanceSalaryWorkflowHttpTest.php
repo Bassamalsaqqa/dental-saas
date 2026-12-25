@@ -389,6 +389,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $history = [];
         $post = function ($operation, $suffix, $fields, $amount) use ($id, $requests, $url, &$history) {
             $wire = $requests->issue($this->clinic, $this->actor, $operation, [$id]);
+            if ($operation === 'refund') {
+                \App\Libraries\SettlementReview::rememberNonDocumentRefund($id, (string) $wire['request_key']);
+            }
             $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
             if ($operation !== 'payment') {
                 $reasonKey = $operation === 'close_balance' ? 'reason' : 'notes';
@@ -813,8 +816,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ]);
         $id = (int) $this->db->insertID();
         $requests = new \App\Services\FinanceSettlementRequestService($this->db);
-        $issue = fn ($operation) => array_intersect_key($requests->issue($this->clinic, $this->actor, $operation, [$id]),
-            array_flip(['request_key', 'settlement_revision']));
+        $issue = function ($operation) use ($requests, $id) {
+            $wire = array_intersect_key($requests->issue($this->clinic, $this->actor, $operation, [$id]),
+                array_flip(['request_key', 'settlement_revision']));
+            if ($operation === 'refund') {
+                \App\Libraries\SettlementReview::rememberNonDocumentRefund($id, (string) $wire['request_key']);
+            }
+            return $wire;
+        };
         $url = "/finance/$id/payments";
         $terms = ['currency'=>'ILS', 'payment_method'=>'cash', 'payment_date'=>'2026-11-03'];
         $payments = [];
