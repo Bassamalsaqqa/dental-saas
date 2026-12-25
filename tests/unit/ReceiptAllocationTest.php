@@ -178,6 +178,79 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return [$url, $reviewHtml];
     }
 
+    public function testRefundActivationAndReplayOnDedicatedDonor(): void
+    {
+        // Run first on the dedicated pre-link donor. Never remove posted history to simulate absence.
+        self::assertFalse($this->db->tableExists(\App\Services\ReceiptAllocation::TABLE));
+        $receipt = $this->record(100, true, $this->shiftDay($this->day(), -1));
+        $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'refund-activation');
+        $payload = [
+            'transaction_type'=>'refund', 'source_receipt_id'=>$receipt, 'patient_id'=>$this->patient,
+            'amount_original'=>'20.00', 'notes'=>'Return unused advance', 'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash', 'request_key'=>bin2hex(random_bytes(16)),
+        ];
+        $post = function (int $status, array $body, string $locale = 'en') use ($token): array {
+            \Config\Services::resetSingle('negotiator');
+            $response = $this->withHeaders([
+                'Authorization'=>'Bearer '.$token, 'X-Clinic-Id'=>(string)$this->clinic,
+                'Content-Type'=>'application/json', 'Accept-Language'=>$locale,
+            ])->withBody(json_encode($body, JSON_THROW_ON_ERROR))->post('/api/v1/finances')->response();
+            self::assertSame($status, $response->getStatusCode());
+            return json_decode($response->getBody(), true, flags:JSON_THROW_ON_ERROR);
+        };
+        $todayReceipt = $this->record(50, true);
+        $checkGuidance = function () use ($post, $receipt, $todayReceipt): void {
+            foreach (['en', 'ar'] as $locale) {
+                $message = lang('ReceiptLink.refundPaused', [], $locale);
+                foreach ([[], ['source_receipt_id'=>$receipt]] as $proof) {
+                    $response = $post(400, ['transaction_type'=>'refund'] + $proof, $locale);
+                    self::assertSame($message, $response['error']['message']);
+                    self::assertSame($message, $response['messages'][$proof ? 'receipt' : 'transaction_type']);
+                }
+            }
+            $this->login();
+            $page = $this->withBody('')->get('/finance');
+            $page->assertOK();
+            $html = $page->response()->getBody();
+            self::assertStringContainsString(esc(lang('ReceiptLink.refundPaused')), $html);
+            self::assertStringNotContainsString("finance/$todayReceipt?correct=1#receipt-links", $html);
+        };
+        $paused = function () use ($post, $payload, $checkGuidance): void {
+            $this->setReceiptLinksEnabled(false);
+            $checkGuidance();
+            foreach (['en','ar'] as $locale) {
+                $error = $post(403, ['request_key'=>bin2hex(random_bytes(16))] + $payload, $locale)['error'];
+                self::assertSame('receipt_links_disabled', $error['code']);
+                self::assertSame('RECEIPT_LINKS_DISABLED', $error['details']['reason']);
+                self::assertSame(lang('ReceiptLink.writesDisabled', [], $locale), $error['message']);
+            }
+        };
+        $paused();
+        $this->setReceiptLinksEnabled(true);
+        $checkGuidance();
+        self::assertSame('receipt_links_schema_required', $post(503, $payload)['error']['code']);
+        $this->ensureLinkSchema();
+        $paused();
+        $this->setReceiptLinksEnabled(true);
+        self::assertSame('receipt_classification_required', $post(409, $payload)['error']['code']);
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $key = bin2hex(random_bytes(16));
+        $terms = [$this->clinic, $this->actor, $receipt, 'patient_advance', 'Verified advance', $key];
+        $preview = $service->classify(...$terms);
+        $terms[] = $preview['current'];
+        $service->classify(...$terms);
+        $posted = $post(201, $payload);
+        $paused();
+        $changed = $post(409, ['amount_original'=>'21.00'] + $payload);
+        self::assertSame('settlement_identity_conflict', $changed['error']['code']);
+        $retry = $post(200, $payload);
+        self::assertTrue($retry['request_replayed']);
+        self::assertSame($posted['refund_payment_id'], $retry['refund_payment_id']);
+        self::assertSame($posted['link_id'], $retry['link_id']);
+        self::assertSame(1, $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,
+            'finance_id'=>$receipt, 'type'=>'refund'])->countAllResults());
+    }
+
     public function testCashAndDebtAreConserved(): void
     {
         $clinic = $this->clinic;
@@ -1352,6 +1425,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $beforeCount = $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults();
         foreach (['en', 'ar'] as $locale) {
             $this->login($locale);
+            $legacy = $this->withSession()->withHeaders([])->get('/finance/create?transaction_type=refund');
+            $legacy->assertRedirect();
+            self::assertStringEndsWith('/finance#refund-source', $legacy->getRedirectUrl());
             $hash = service('security')->getHash();
             $sec = config('Security');
             $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
@@ -1362,9 +1438,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $sec->tokenName=>$hash,
             ]);
             self::assertTrue($webRefund->isRedirect(), 'Unbacked web refund must redirect back with validation guidance.');
-            $redirectParts = parse_url($webRefund->getRedirectUrl());
-            $retryPath = ($redirectParts['path'] ?? '/finance/create') . (isset($redirectParts['query']) ? '?' . $redirectParts['query'] : '');
-            $retryPage = $this->withSession()->withHeaders([])->get($retryPath);
+            self::assertSame($legacy->getRedirectUrl(), $webRefund->getRedirectUrl());
+            $retryPage = $this->withSession()->withHeaders([])->get('/finance');
             $retryPage->assertOK();
             self::assertStringContainsString(
                 lang('ReceiptLink.linkRefund', [], $locale),
@@ -1516,6 +1591,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $refundJson = json_decode($refundRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
                 self::assertSame('refund_receipt_required', $refundJson['error']['code'] ?? null);
                 self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $refundJson['error']['message'] ?? null);
+                self::assertSame('/finance#refund-source', $refundJson['error']['details']['web_path']);
                 self::assertSame('open_original_receipt_or_invoice', $refundJson['error']['details']['next_step'] ?? null);
                 self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $refundJson['messages']['transaction_type'] ?? null);
 
@@ -1527,6 +1603,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 $incompleteJson = json_decode($incompleteRes->getBody(), true, flags:JSON_THROW_ON_ERROR);
                 self::assertSame('refund_proof_incomplete', $incompleteJson['error']['code'] ?? null);
                 self::assertSame(lang('ReceiptLink.linkRefund', [], $locale), $incompleteJson['error']['message'] ?? null);
+                self::assertSame('/finance#refund-source', $incompleteJson['error']['details']['web_path']);
                 self::assertContains('patient_id', $incompleteJson['error']['details']['required_fields'] ?? []);
                 self::assertSame($postCount, $this->db->table('finances')->where('clinic_id', $clinic)->countAllResults());
             }

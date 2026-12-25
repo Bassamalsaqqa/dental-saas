@@ -5,7 +5,7 @@ define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
-foreach (['ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
+foreach (['StandaloneReceiptProjection', 'ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary',
     'InvoiceCorrectionMoney', 'FinanceTransferService'] as $class) {
     require APPPATH . "Services/$class.php";
@@ -79,6 +79,7 @@ foreach (['en', 'ar'] as $locale) {
     $viewer = view('finance/index', $data);
     check(!str_contains($viewer, 'finance-create-dialog') && !str_contains($viewer, 'category=salaries'), 'view only');
 
+    check(!str_contains($viewer, '#refund-source'), 'viewers cannot start a refund');
     $context = 'name="rendered_context" value="' . App\Libraries\StudioContext::marker() . '"';
     $post = ['source_modal' => 'studio_finance_transaction', 'transaction_type' => 'payment', 'patient_id' => '73',
         'rendered_context' => 'obsolete'];
@@ -110,6 +111,11 @@ foreach (['en', 'ar'] as $locale) {
 
     $post = [];
     $ledger = view('finance/index', $data);
+    check(str_contains($ledger, 'href="#refund-source"') && str_contains($ledger, 'id="refund-source"')
+        && str_contains($ledger, esc(lang('ReceiptLink.refundPaused'))), 'invoice recovery while corrections paused');
+    $active = view('finance/index', $data + ['receipt_corrections_enabled' => true]);
+    check(str_contains($active, esc(lang('ReceiptLink.linkRefund'))) && !str_contains($active, esc(lang('ReceiptLink.refundPaused'))),
+        'active receipt refund handoff');
     $salary = '/finance/expenses/create?category=salaries&amp;return_to=finance';
     check(str_contains($ledger, 'data-native-create="full-page" href="' . $salary . '"'), 'salary full page');
     check(substr_count($ledger, 'href="' . $salary . '"') === 2 && !str_contains($ledger, 'value="salaries"')

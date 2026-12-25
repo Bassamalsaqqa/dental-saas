@@ -22,11 +22,21 @@ final class ReceiptAllocation
             && $config->receiptLinksEnabled === true;
     }
 
+    /** Guidance only. The writer checks schema compatibility and replay under its own rules. */
+    public static function correctionsAvailable(BaseConnection $db): bool
+    {
+        return self::writesEnabled() && $db->tableExists(self::TABLE);
+    }
+
     /** Reject early draft tables. Never change an existing ledger in a request. */
     private function requireWriteSchema(): void
     {
-        if (!$this->db->tableExists(self::TABLE)
-            || array_diff(['currency','amount_original','exchange_rate'], $this->db->getFieldNames('finance_payments'))) {
+        // Without the ledger there can be no committed correction to replay.
+        $installed = $this->db->tableExists(self::TABLE);
+        if (!$installed && !self::writesEnabled()) {
+            throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
+        }
+        if (!$installed || array_diff(['currency','amount_original','exchange_rate'], $this->db->getFieldNames('finance_payments'))) {
             throw new FinanceSettlementConflict('RECEIPT_LINKS_SCHEMA_REQUIRED', 503);
         }
         $table = $this->db->escapeIdentifiers($this->db->prefixTable(self::TABLE));

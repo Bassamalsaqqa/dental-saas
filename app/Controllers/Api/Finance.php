@@ -358,6 +358,12 @@ class Finance extends ResourceController
         }
     }
 
+    private function refundGuidance(string $locale): string
+    {
+        return lang(ReceiptAllocation::correctionsAvailable($this->model->db)
+            ? 'ReceiptLink.linkRefund' : 'ReceiptLink.refundPaused', [], $locale);
+    }
+
     private function createReceiptRefund(int $clinicId, array $payload)
     {
         $locale = $this->request->negotiate('language', ['en', 'ar']);
@@ -369,7 +375,7 @@ class Finance extends ResourceController
         }
         $sourceRaw = $payload['source_receipt_id'] ?? null;
         if ($sourceRaw === null || $sourceRaw === '') {
-            $message = lang('ReceiptLink.linkRefund', [], $locale);
+            $message = $this->refundGuidance($locale);
             return $this->response->setStatusCode(400)->setJSON([
                 'status' => 400,
                 'error' => [
@@ -379,6 +385,7 @@ class Finance extends ResourceController
                         'transaction_type' => $message,
                         'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
+                        'web_path' => '/finance#refund-source',
                     ],
                 ],
                 'messages' => ['transaction_type' => $message],
@@ -416,7 +423,7 @@ class Finance extends ResourceController
             || !is_string($reason) || trim($reason) === '' || !is_string($method) || $method === ''
             || $rawAmount === null || $rawAmount === ''
             || ($expectedRevision !== null && !$hasValidRevision)) {
-            $message = lang('ReceiptLink.linkRefund', [], $locale);
+            $message = $this->refundGuidance($locale);
             return $this->response->setStatusCode(400)->setJSON([
                 'status' => 400,
                 'error' => [
@@ -425,6 +432,7 @@ class Finance extends ResourceController
                     'details' => [
                         'required_fields' => $requiredFields,
                         'next_step' => 'open_original_receipt_or_invoice',
+                        'web_path' => '/finance#refund-source',
                     ],
                 ],
                 'messages' => ['receipt' => $message],

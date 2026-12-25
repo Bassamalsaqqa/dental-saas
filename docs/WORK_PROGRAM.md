@@ -2,9 +2,20 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) defines acceptance. [Installed state](PROJECT_STATE.md) and [operations](OPERATIONS_RUNBOOK.md) govern release. The [PR 32 register](https://github.com/Bassamalsaqqa/dental-saas/blob/c11a95fe32f973d2d3100ef601ea410a072aa1d1/docs/WORK_PROGRAM.md) preserves earlier reproductions, timings and decisions. The indexes below retain those evidence boundaries.
 
+## Standalone refund continuity • 25 December 2026
+
+[PR 34](https://github.com/Bassamalsaqqa/dental-saas/pull/34) merged at `ae7417bf519c25b5c9aa2b22389b8f44c7de3db4`. The [installed base](PROJECT_STATE.md) remains PR 33. The [frontend guard](../scripts/ci/frontend_rebuild_guard.php) pins reviewed application commit `0eed4a0911c2b59d9c1acbcd46d01442bf404eb8`, tree `c9bb41dd07bdf3afa07dc9b2ad863de7fdf31e16`. Only the register and guard pin follow it.
+
+- The Owner confirmed web use including mobile. Legacy refund entry takes authorized staff to the original payment or invoice. Incomplete API submissions retain localized 400 guidance. With the ledger absent, valid direct requests return 403 when paused and 503 when enabled. No generic refund or inferred receipt identity.
+- Independent isolated runs passed `--receipt-links` (20 tests, 1,218 assertions) and `--api` (49 tests, 354 assertions), plus FinanceTaskEntry in EN/AR. Coverage includes historical classification, partial and allocated refunds, invoice payments, permissions, conflicting retries and exact replay after deactivation.
+- Reviewed the compatible synthetic MariaDB 11.8.6 rehearsal (156 assertions) through absent/off, installed/off, installed/on and off after posting. Only LinkStandaloneReceipts advanced from the pending queue. Six links remained, with no orphan payments or attachments. Detail, print, daily receipts and patient finance readers remained available. Native MariaDB 12.3.4 evidence covers constraints in both SQL modes, refusal to drop the ledger and scoped history after restart.
+- EN and AR phone saves showed 100 ILS less 20 refunded, leaving 80 net and available after deactivation. Studio interaction checks passed at 320, 390, 820 and 1366 px in both languages. The workflow checker still flagged the existing daily receipt disclosures at every width. These synthetic results do not certify physical devices or production.
+
+**Next bounded task** — Review the draft against the merged base. Hold source-only rollout. Before rollout require separate authorization, a fresh verified backup and isolated restore, target preflight, exact approved source rehearsal and compatible recovery readers. Keep all other 11 pending migrations deferred. Activation needs separate approval. After posting, pause writes and retain link-aware readers and history.
+
 ## Everyday clinic work • independent review, 24 December 2026
 
-[Draft PR 34](https://github.com/Bassamalsaqqa/dental-saas/pull/34) retains the [installed base](PROJECT_STATE.md) at `c2cd99065a58f6697001b4aace9f9a666c82e986`. The [frontend guard](../scripts/ci/frontend_rebuild_guard.php) pins application commit `aef70f34498b627146bb0f1a163abef66275cd9a` (commit tree `6bbff9f994965d64f92118f6c8bbab7ee261a142`). Only the register and source pin follow that commit. The R1–R9 runs below retain their original SHAs.
+PR 34 verification below used application commit `aef70f34498b627146bb0f1a163abef66275cd9a` (commit tree `6bbff9f994965d64f92118f6c8bbab7ee261a142`). The R1–R9 runs below retain their original SHAs.
 
 ### Final R10 verification on `aef70f34`
 
@@ -56,7 +67,7 @@ Loopback PHP CLI with OPcache off, one synthetic database per switch state and t
 
 Correction-only eligibility adds eight batched queries for one eligible invoice or 100 mixed choices. The page-one Apply trace spent 7.83 ms repeating the dated projection to compare cached and ledger positions. Ordinary collection has its own projection contract. The locked recheck remains in place. The initial finance index p95 spike included a 514.74 ms maximum with a stable 38 queries. The repeat is reported separately.
 
-**Next bounded task** — Owner merge authorization for draft PR 34. Before any rollout, separately authorize target preflight and compare actual column metadata and SQL mode with the expected schema. Physical devices and printers, OS zoom and keyboards, external Android, live proxy attribution, midnight and period close remain unverified. The historical journey count stays 26/40. Receipt correction writes default off even with a compatible table. Preserve readers and require separate approval and exact-candidate recovery rehearsal before activation. No production, deployment or merge action.
+**PR 34 verification limits** — Before any rollout, separately authorize target preflight and compare actual column metadata and SQL mode with the expected schema. Physical devices and printers, OS zoom and keyboards, external Android, live proxy attribution, midnight and period close remain unverified. The historical journey count stays 26/40. Receipt correction writes default off even with a compatible table. Preserve readers and require separate approval and exact-candidate recovery rehearsal before activation. No production, deployment or merge action.
 
 ### Historical verification on `026d95f8` (R7–R9)
 

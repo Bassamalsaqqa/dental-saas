@@ -14,6 +14,8 @@
 <?php
 $overviewStart = $overview_start ?? date('Y-m-01');
 $canReceive = $moneyConfig['permissions']['edit'];
+$canRefund = $canReceive && $moneyConfig['permissions']['view'] && !session('is_impersonating') && !session('global_mode');
+$canCorrectReceipts = $canRefund && ($receipt_corrections_enabled ?? false) === true;
 $canRecord = $v4Can('finance', 'create');
 $overviewEnd = $overview_end ?? date('Y-m-d');
 ?>
@@ -21,6 +23,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?php if ($canReceive || $canRecord): ?>
 <section class="money-task-panel"><h2><?= esc(lang('Studio.moneyStartTask')) ?></h2>
     <?php if ($canReceive): ?><a class="money-task-choice" href="<?= base_url('finance/statements?kind=patient&task=receive') ?>"><?= $studioIcon('wallet') ?><span><?= esc(lang('Finance.receiveInvoicePayment')) ?></span></a><?php endif ?>
+    <?php if ($canRefund): ?><a class="money-task-choice" href="#refund-source"><?= $studioIcon('receipt') ?><span><?= esc(lang('ReceiptLink.refund')) ?></span></a><?php endif ?>
     <?php if ($canRecord): ?>
         <?php foreach ([['finance/create?transaction_type=invoice', 'Studio.startPatientInvoice', 'document'], ['finance/expenses/create', 'Studio.startClinicExpense', 'receipt']] as [$url, $label, $icon]): ?><a href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>" class="money-task-choice"><?= $studioIcon($icon) ?><span><?= esc(lang($label)) ?></span></a><?php endforeach ?>
     <?php endif ?>
@@ -29,12 +32,6 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
 </div>
 <?php if (!empty($receipt_day)): ?>
-    <?php
-    $receiptCheckoutConfig = config('FinanceCheckout');
-    $canCorrectReceipts = $canReceive && !session('is_impersonating') && !session('global_mode')
-        && property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
-        && $receiptCheckoutConfig->receiptLinksEnabled === true;
-    ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
         'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts]) ?>
 <?php endif ?>
@@ -70,6 +67,11 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
         <button type="button" class="button secondary" data-money-export><?= esc(lang('Studio.exportPage')) ?></button>
         <button type="button" class="button secondary" data-money-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button>
     </div>
+<?php endif ?>
+<?php if ($canRefund): ?>
+    <p class="money-context-note" id="refund-source" tabindex="-1">
+        <?= esc(lang($canCorrectReceipts ? 'ReceiptLink.linkRefund' : 'ReceiptLink.refundPaused')) ?>
+    </p>
 <?php endif ?>
 <?= view('components/studio_money_table',['moneyMode'=>$moneyMode]) ?></div>
 <?= view('components/studio_money_drawer',['moneyMode'=>$moneyMode]) ?></div>
