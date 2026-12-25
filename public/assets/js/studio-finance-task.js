@@ -138,8 +138,9 @@
     try {
       const target=form.dataset.settlementUrl||form.dataset.url;
       if(!target||!window.StudioSettlement)throw Error('Missing settlement context');
+      const targetReceiptId = form.id === 'invoiceRefundForm' ? (form.dataset.preselectReceipt || '') : '';
       const context = await window.StudioSettlement.forUrl(target, !!record,
-        trigger?.dataset?.settlementReview || '', form.dataset.allocationReference);
+        trigger?.dataset?.settlementReview || '', form.dataset.allocationReference, targetReceiptId);
       if (task.contextVersion !== contextVersion || !modal.open) return;
       // A stale tab may have switched clinics, invoice or accounting unit.
       const limit = form.id === 'invoiceRefundForm' ? context.facts?.refundable : context.facts?.due;

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Libraries\RecordRevision;
+use App\Libraries\PersonNameSearch;
 use CodeIgniter\Model;
 
 class UserModel extends Model
@@ -154,18 +155,20 @@ class UserModel extends Model
             $members->where('m.status', $filters['status']);
         }
         if ($filters['search'] !== '') {
-            $term = $filters['search'];
-            // LOCATE treats percent and underscore literally, including in the full name.
-            $needle = $this->db->escape($term);
-            $members->groupStart()
-                ->where("LOCATE($needle, CONCAT_WS(' ', u.first_name, u.last_name)) > 0", null, false)
-                ->orWhere("LOCATE($needle, u.email) > 0", null, false)
-                ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
-                ->orWhere("LOCATE($needle, r.name) > 0", null, false);
-            if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
-                $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
+            $term = PersonNameSearch::normalize($filters['search']);
+            if ($term !== '') {
+                // LOCATE treats percent and underscore literally; PersonNameSearch escapes LIKE wildcards.
+                $needle = $this->db->escape($term);
+                $members->groupStart();
+                PersonNameSearch::whereFullName($members, 'u.first_name', 'u.last_name', $term);
+                $members->orWhere("LOCATE($needle, u.email) > 0", null, false)
+                    ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
+                    ->orWhere("LOCATE($needle, r.name) > 0", null, false);
+                if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
+                    $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
+                }
+                $members->groupEnd();
             }
-            $members->groupEnd();
         }
         $filtered = (clone $members)->countAllResults();
         $pages = max(1, (int) ceil($filtered / $size));
@@ -258,15 +261,19 @@ class UserModel extends Model
 
     public function searchUsers($searchTerm)
     {
-        return $this->groupStart()
-                    ->like('first_name', $searchTerm)
-                    ->orLike('last_name', $searchTerm)
-                    ->orLike('email', $searchTerm)
-                    ->orLike('username', $searchTerm)
-                    ->orLike('role', $searchTerm)
-                    ->orLike('department', $searchTerm)
-                    ->groupEnd()
-                    ->orderBy('first_name', 'ASC')
+        $searchTerm = PersonNameSearch::normalize((string) $searchTerm);
+        $query = $this;
+        if ($searchTerm !== '') {
+            $literal = PersonNameSearch::literal($this, $searchTerm);
+            $query = $this->groupStart();
+            PersonNameSearch::whereFullName($query, 'first_name', 'last_name', $searchTerm);
+            $query->orLike('email', $literal)
+                ->orLike('username', $literal)
+                ->orLike('role', $literal)
+                ->orLike('department', $literal)
+                ->groupEnd();
+        }
+        return $query->orderBy('first_name', 'ASC')
                     ->findAll();
     }
 

@@ -65,9 +65,21 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             }
                         }
                     }
+                    $dayReturnTo = 'finance?' . http_build_query($period ?? []);
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
+                        $recordTargetUrl = $transfer
+                            ? workflow_context_url($url, $dayReturnTo)
+                            : ($row['finance_id']
+                                ? workflow_context_url($url, $dayReturnTo) . (($row['event_source'] !== 'direct_transaction' && !empty($row['id'])) ? '#receipt-' . (int) $row['id'] : '')
+                                : site_url($url));
+                        $correctTargetUrl = !empty($row['finance_id'])
+                            ? workflow_context_url('finance/' . (int) $row['finance_id'], $dayReturnTo)
+                            : '';
+                        if ($correctTargetUrl !== '') {
+                            $correctTargetUrl .= (str_contains($correctTargetUrl, '?') ? '&' : '?') . 'correct=1#receipt-links';
+                        }
                         $method = $row['payment_method'];
                         $account = $row['liquidity_account'];
                         $rowReceiptStatus = ($row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']))
@@ -85,9 +97,9 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                                 <?php endif ?>
                             </span>
                             <div class="finance-day-ref">
-                                <a href="<?= esc(site_url($url), 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
+                                <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
                                 <?php if (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']) && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])): ?>
-                                    <a class="finance-day-correct" href="<?= esc(site_url('finance/' . (int) $row['finance_id'] . '?correct=1#receipt-links'), 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                 <?php endif ?>
                             </div>
                             <span>

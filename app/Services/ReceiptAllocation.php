@@ -81,6 +81,289 @@ final class ReceiptAllocation
         };
     }
 
+    /** Plain-language ReceiptLink key explaining why a receipt cannot be corrected automatically. */
+    public static function restrictionReasonKey(?string $reasonCode): string
+    {
+        return match ($reasonCode) {
+            'already_voided' => 'alreadyVoided',
+            'receipt_links_disabled' => 'writesDisabled',
+            'has_clinical_link' => 'reasonClinicalLink',
+            'has_provider_payouts' => 'reasonProviderPayout',
+            'has_unlinked_payments' => 'reasonUnlinkedPayments',
+            'ambiguous_legacy_refund' => 'evidence_review_patient_refunds',
+            'currency_unverified' => 'reasonCurrencyUnverified',
+            'fx_converted' => 'reasonFxConverted',
+            'has_discount_or_tax' => 'reasonDiscountOrTax',
+            'unsupported_method' => 'reasonUnsupportedMethod',
+            'invalid_receipt_date' => 'reasonInvalidDate',
+            'future_receipt_date' => 'reasonFutureDate',
+            'ledger_mismatch' => 'reasonLedgerMismatch',
+            'invalid_status' => 'reasonInvalidStatus',
+            'invalid_link_history' => 'reasonInvalidHistory',
+            'classified_separate_income' => 'class_classified_income',
+            'historical_unclassified' => 'class_unclassified_historical',
+            'classification_terms_changed' => 'reasonClassificationChanged',
+            default => 'restricted',
+        };
+    }
+
+    private const CLINICAL_SOURCE_TYPES = [
+        'examination',
+        'treatment',
+        'clinical_charge',
+        'clinical_charge_line',
+        'prescription',
+        'appointment',
+    ];
+
+    /** Distinguish clinical links from non-clinical source records (e.g. contract, inventory). */
+    public static function isClinicalSource(array $row): bool
+    {
+        if (!empty($row['examination_id'])) {
+            return true;
+        }
+        $type = strtolower(trim((string) ($row['source_entity_type'] ?? '')));
+        return $type !== '' && in_array($type, self::CLINICAL_SOURCE_TYPES, true);
+    }
+
+    /** Exact bilingual restriction key for a linked/non-clinical source record. */
+    public static function sourceRestrictionKey(array $row): string
+    {
+        if (self::isClinicalSource($row)) {
+            return 'reasonClinicalLink';
+        }
+        return strtolower(trim((string) ($row['source_entity_type'] ?? ''))) === 'contract'
+            ? 'reasonContractLink'
+            : 'reasonSourceLink';
+    }
+
+    /** Short ReceiptLink key explaining why Correct payment is omitted on a patient-ledger payment row, or null if eligible. */
+    public static function ledgerPaymentRestriction(
+        array $row,
+        ?array $receiptStatus,
+        bool $canCorrectStandalone,
+        bool $canEditFinance,
+        bool $writesEnabled,
+        bool $sessionRestricted = false
+    ): ?string {
+        if (strtolower((string) ($row['transaction_type'] ?? '')) !== 'payment') {
+            return null;
+        }
+        if ($receiptStatus && !empty($receiptStatus['unknown'])) {
+            return !empty($row['standalone_receipt_ambiguous']) ? 'reasonUnlinkedPayments' : 'reasonInvalidHistory';
+        }
+        $sr = is_array($row['standalone_receipt'] ?? null) ? $row['standalone_receipt'] : [];
+        if (!empty($sr['original_base'])) {
+            if (($sr['void_base'] ?? null) === $sr['original_base']) {
+                return 'alreadyVoided';
+            }
+            if (($sr['refund_base'] ?? null) === $sr['original_base'] || ($sr['net_base'] ?? null) === '0.00') {
+                return 'restrictedNoRefund';
+            }
+        }
+        if (strtolower((string) ($row['payment_status'] ?? '')) === 'cancelled') {
+            return 'reasonCancelled';
+        }
+        if (!$canEditFinance) {
+            return 'reasonViewOnly';
+        }
+        if ($sessionRestricted) {
+            return 'reasonSessionRestricted';
+        }
+        if (!$writesEnabled) {
+            return 'writesDisabled';
+        }
+        if (!empty($row['examination_id']) || !empty($row['source_entity_type'])) {
+            return self::sourceRestrictionKey($row);
+        }
+        if (!$canCorrectStandalone) {
+            return 'restricted';
+        }
+        return null;
+    }
+
+    /**
+     * Authoritative edit lock classification for a payment document:
+     * - 'linked': has finance_receipt_links history (no direct edits permitted)
+     * - 'unlinked_payments': has finance_payments rows without receipt links (metadata-only edits permitted)
+     * - 'classified': has recorded receipt_classify decision (metadata-only edits permitted)
+     * - 'clinical_linked': linked to an examination or clinical source entity (metadata-only edits permitted)
+     * - 'posted': ordinary posted payment (metadata-only edits permitted; financial fields locked)
+     */
+    public static function directEditLockReason(BaseConnection $db, int $clinic, array $finance, bool $lock = false): ?string
+    {
+        $id = (int) ($finance['id'] ?? 0);
+        if ($clinic <= 0 || $id <= 0 || strtolower((string) ($finance['transaction_type'] ?? '')) !== 'payment') {
+            return null;
+        }
+        if (self::history($db, $clinic, $id, $lock)) {
+            return 'linked';
+        }
+        if ($db->tableExists('finance_payments')) {
+            $sql = $db->table('finance_payments')->select('id')
+                ->where('clinic_id', $clinic)->where('finance_id', $id)
+                ->limit(1)->getCompiledSelect();
+            if ($db->query($sql . ($lock ? ' FOR UPDATE' : ''))->getRowArray()) {
+                return 'unlinked_payments';
+            }
+        }
+        if (self::hasClassification($db, $clinic, $id, $lock)) {
+            return 'classified';
+        }
+        if (!empty($finance['examination_id']) || !empty($finance['source_entity_type'])) {
+            return 'clinical_linked';
+        }
+        return 'posted';
+    }
+
+    /** Exact ReceiptLink language key for metadata-only edit lock rejections. */
+    public static function editLockMessageKey(string $lockReason): string
+    {
+        return match ($lockReason) {
+            'linked' => 'locked',
+            'unlinked_payments' => 'unlinkedEditLocked',
+            'clinical_linked' => 'clinicalEditLocked',
+            'posted' => 'postedEditLocked',
+            default => 'classificationEditLocked',
+        };
+    }
+
+    /**
+     * Batched advisory eligibility for payment rows on a patient ledger or finance list (O(1) queries, zero N+1).
+     * Returns [financeId => reasonCode] for restricted payment rows; omits rows with no advisory restriction.
+     */
+    public function batchLedgerRestrictions(int $clinic, array $finances, string $today): array
+    {
+        $reasons = [];
+        $candidates = [];
+        $units = [];
+        $patientIds = [];
+        foreach ($finances as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id <= 0 || strtolower((string) ($row['transaction_type'] ?? '')) !== 'payment'
+                || (int) ($row['clinic_id'] ?? $clinic) !== $clinic) {
+                continue;
+            }
+            if (!empty($row['standalone_receipt_ambiguous'])) {
+                $reasons[$id] = 'has_unlinked_payments';
+                continue;
+            }
+            $sr = is_array($row['standalone_receipt'] ?? null) ? $row['standalone_receipt'] : [];
+            if (!empty($sr['original_base'])) {
+                if (($sr['void_base'] ?? null) === $sr['original_base']) {
+                    $reasons[$id] = 'already_voided';
+                    continue;
+                }
+                if (($sr['refund_base'] ?? null) === $sr['original_base'] || ($sr['net_base'] ?? null) === '0.00') {
+                    $reasons[$id] = 'restricted_no_refund';
+                    continue;
+                }
+            }
+            $baseReason = self::receiptBaseIneligibility($row, $today);
+            if ($baseReason !== null) {
+                $reasons[$id] = $baseReason;
+                continue;
+            }
+            $candidates[$id] = $row;
+            $unit = (string) ($row['booked_currency'] ?? ($row['currency'] ?? ''));
+            if ($unit !== '') {
+                $units[$unit][$id] = $row;
+            }
+            $pid = (int) ($row['patient_id'] ?? 0);
+            if ($pid > 0) {
+                $patientIds[$pid] = true;
+            }
+        }
+        if (!$candidates || $clinic <= 0) {
+            return $reasons;
+        }
+        $candidateIds = array_keys($candidates);
+        if ($this->db->tableExists('provider_payouts')) {
+            foreach (array_chunk($candidateIds, 500) as $batch) {
+                foreach ($this->db->table('provider_payouts')
+                    ->select('finance_id')->distinct()
+                    ->where('clinic_id', $clinic)
+                    ->whereIn('finance_id', $batch)
+                    ->get()->getResultArray() as $payout) {
+                    $fid = (int) ($payout['finance_id'] ?? 0);
+                    $reasons[$fid] = 'has_provider_payouts';
+                    unset($candidates[$fid]);
+                }
+            }
+        }
+        if ($candidates) {
+            $currencyService = new FinanceBookedCurrency($this->db);
+            foreach ($units as $unit => $unitRows) {
+                $remaining = array_intersect_key($unitRows, $candidates);
+                if (!$remaining) {
+                    continue;
+                }
+                $compat = $currencyService->compatibleActions($clinic, array_values($remaining), $unit);
+                foreach ($remaining as $fid => $_) {
+                    if (empty($compat[$fid])) {
+                        $reasons[$fid] = 'currency_unverified';
+                        unset($candidates[$fid]);
+                    }
+                }
+            }
+        }
+        if ($candidates && $patientIds) {
+            $refundsByPatient = [];
+            foreach (array_chunk(array_keys($patientIds), 200) as $pBatch) {
+                foreach ($this->db->table('finances')
+                    ->select('id, patient_id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
+                    ->where('clinic_id', $clinic)
+                    ->whereIn('patient_id', $pBatch)
+                    ->where('transaction_type', 'refund')
+                    ->where('payment_status !=', 'cancelled')
+                    ->orderBy('id')
+                    ->get()->getResultArray() as $ref) {
+                    $refundsByPatient[(int) $ref['patient_id']][] = $ref;
+                }
+            }
+            foreach ($candidates as $fid => $receipt) {
+                $pid = (int) ($receipt['patient_id'] ?? 0);
+                if (empty($refundsByPatient[$pid])) {
+                    continue;
+                }
+                $paidDate = $receipt['paid_date'] ?? null;
+                $txnDate = $receipt['transaction_date'] ?? null;
+                $receiptMinDate = ClinicSchedulingSettings::validDate($paidDate) && ClinicSchedulingSettings::validDate($txnDate)
+                    ? min($paidDate, $txnDate) : null;
+                $receiptCreated = (string) ($receipt['created_at'] ?? '');
+                foreach ($refundsByPatient[$pid] as $ref) {
+                    $srcType = (string) ($ref['source_entity_type'] ?? '');
+                    $srcId = (int) ($ref['source_entity_id'] ?? 0);
+                    if (in_array($srcType, ['finance', 'receipt'], true) && $srcId > 0) {
+                        if ($srcId === $fid) {
+                            $reasons[$fid] = 'ambiguous_legacy_refund';
+                            break;
+                        }
+                        continue;
+                    }
+                    $refPaid = $ref['paid_date'] ?? null;
+                    $refTxn = $ref['transaction_date'] ?? null;
+                    $refCreated = (string) ($ref['created_at'] ?? '');
+                    $strictlyPrior = $receiptMinDate !== null
+                        && (int) $ref['id'] < $fid
+                        && $srcId !== $fid
+                        && ClinicSchedulingSettings::validDate($refPaid)
+                        && ClinicSchedulingSettings::validDate($refTxn)
+                        && $refPaid < $receiptMinDate
+                        && $refTxn < $receiptMinDate
+                        && $refCreated !== ''
+                        && $receiptCreated !== ''
+                        && $refCreated < $receiptCreated;
+                    if (!$strictlyPrior) {
+                        $reasons[$fid] = 'ambiguous_legacy_refund';
+                        break;
+                    }
+                }
+            }
+        }
+        return $reasons;
+    }
+
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
     public static function compatibleDefinition(string $ddl): bool
     {
@@ -718,7 +1001,18 @@ final class ReceiptAllocation
         }
         $ineligible = self::receiptBaseIneligibility($receipt, $today);
         if ($ineligible !== null) {
-            return ['reason_code' => $ineligible, 'restricted_reason' => 'restricted'] + $base;
+            $isClinical = $ineligible === 'has_clinical_link' && self::isClinicalSource($receipt);
+            $restrictedKey = $ineligible === 'has_clinical_link'
+                ? self::sourceRestrictionKey($receipt)
+                : self::restrictionReasonKey($ineligible);
+            $evidenceKey = $ineligible === 'has_clinical_link'
+                ? ($isClinical ? 'review_clinical_source' : 'review_source_record')
+                : 'manager_reconciliation';
+            return [
+                'reason_code' => $ineligible,
+                'restricted_reason' => $restrictedKey,
+                'evidence_needed' => $evidenceKey,
+            ] + $base;
         }
         $stored = $history === [] ? $this->storedClassification($clinic, $source, false) : null;
         $classification = match (true) {
@@ -740,20 +1034,20 @@ final class ReceiptAllocation
             ] + $base;
         }
         if ($this->db->table('provider_payouts')->where(['clinic_id' => $clinic, 'finance_id' => $source])->limit(1)->get()->getRowArray()) {
-            return ['reason_code' => 'has_provider_payouts', 'restricted_reason' => 'restricted'] + $base;
+            return ['reason_code' => 'has_provider_payouts', 'restricted_reason' => self::restrictionReasonKey('has_provider_payouts')] + $base;
         }
         $payments ??= $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $source])->orderBy('id')->get()->getResultArray();
         if (!self::verifyReceiptPayments($clinic, $source, $unit, $payments, $history)) {
-            return ['reason_code' => 'has_unlinked_payments', 'restricted_reason' => 'restricted'] + $base;
+            return ['reason_code' => 'has_unlinked_payments', 'restricted_reason' => self::restrictionReasonKey('has_unlinked_payments')] + $base;
         }
         $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, [$receipt], $unit);
         if (empty($compatible[$source])) {
-            return ['reason_code'=>'currency_unverified', 'restricted_reason'=>'restricted'] + $base;
+            return ['reason_code'=>'currency_unverified', 'restricted_reason'=>self::restrictionReasonKey('currency_unverified')] + $base;
         }
         if ($this->ambiguousLegacyRefund($clinic, $receipt, false) !== null) {
             return [
                 'reason_code' => 'ambiguous_legacy_refund',
-                'restricted_reason' => 'restricted',
+                'restricted_reason' => self::restrictionReasonKey('ambiguous_legacy_refund'),
                 'evidence_needed' => 'review_patient_refunds',
                 'reviewer_role' => 'clinic_manager',
             ] + $base;

@@ -582,20 +582,7 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        if (!empty($search)) {
-            $builder->groupStart()
-                ->like('finances.id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('finances.description', $search)
-                ->orLike('finances.transaction_id', $search)
-                ->orLike('finances.counterparty_name', $search)
-                ->orLike('finances.expense_category', $search)
-                ->orLike('finances.transaction_type', $search)
-                ->orLike('finances.payment_status', $search)
-                ->groupEnd();
-        }
+        $this->applyDirectorySearch($builder, (string) $search);
 
         $rows = $builder->orderBy($orderColumn, $orderDir)->limit($limit, $offset)->find();
         return $this->withInvoiceCorrectionBalances($rows, (int) $clinicId);
@@ -610,22 +597,30 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        if (!empty($search)) {
-            $builder->groupStart()
-                ->like('finances.id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('finances.description', $search)
-                ->orLike('finances.transaction_id', $search)
-                ->orLike('finances.counterparty_name', $search)
-                ->orLike('finances.expense_category', $search)
-                ->orLike('finances.transaction_type', $search)
-                ->orLike('finances.payment_status', $search)
-                ->groupEnd();
-        }
+        $this->applyDirectorySearch($builder, (string) $search);
 
         return $builder->countAllResults();
+    }
+
+    private function applyDirectorySearch($builder, string $search): void
+    {
+        $normalized = \App\Libraries\PersonNameSearch::normalize($search);
+        if ($normalized === '') {
+            return;
+        }
+
+        $literal = \App\Libraries\PersonNameSearch::literal($builder, $normalized);
+        $builder->groupStart()
+            ->like('finances.id', $literal);
+        \App\Libraries\PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $normalized);
+        $builder->orLike('patients.phone', $literal)
+            ->orLike('finances.description', $literal)
+            ->orLike('finances.transaction_id', $literal)
+            ->orLike('finances.counterparty_name', $literal)
+            ->orLike('finances.expense_category', $literal)
+            ->orLike('finances.transaction_type', $literal)
+            ->orLike('finances.payment_status', $literal)
+            ->groupEnd();
     }
 
     public function getFinanceStatsByClinic($clinicId, $startDate = null, $endDate = null)

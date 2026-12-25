@@ -131,6 +131,13 @@ function lang($key, $args = []) {
 function formatDate($day) { return $day; }
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function site_url($path) { return '/' . $path; }
+function workflow_context_url($target, $returnTo = null) {
+    $url = site_url($target);
+    if ($returnTo !== null && $returnTo !== '') {
+        $url .= (str_contains($url, '?') ? '&' : '?') . 'return_to=' . rawurlencode($returnTo);
+    }
+    return $url;
+}
 function renderDay($receipts, bool $canCorrect = false) {
     global $day, $root;
     ob_start();
@@ -184,8 +191,8 @@ foreach (['en', 'ar'] as $locale) {
     same(false, str_contains(renderDay(['day'=>$bad] + $gross), 'data-day-count='));
     same(false, str_contains(renderDay(null), '0.00'));
 
-    $crossPageHtml = renderDay(['day' => $crossPageSummary] + $gross, true);
-    same(false, str_contains($crossPageHtml, 'finance/77?correct=1#receipt-links'));
-    same(true, str_contains($crossPageHtml, 'finance/78?correct=1#receipt-links'));
+    $crossPageHtml = html_entity_decode(renderDay(['day' => $crossPageSummary] + $gross, true), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    same(false, str_contains($crossPageHtml, 'finance/77?return_to=finance%3F&correct=1#receipt-links'));
+    same(true, str_contains($crossPageHtml, 'finance/78?return_to=finance%3F&correct=1#receipt-links'));
 }
 echo "Finance day summary passed $checks checks\n";

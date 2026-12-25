@@ -2,6 +2,8 @@
 $statusPageCode = $statusPageCode ?? 500;
 $statusPageCode = (is_int($statusPageCode) || is_string($statusPageCode)) && preg_match('/^[45][0-9]{2}$/D', (string) $statusPageCode)
     ? (int) $statusPageCode : 500;
+$statusContextReason = isset($statusContextReason) && is_string($statusContextReason) ? $statusContextReason : null;
+$statusRequestMethod = isset($statusRequestMethod) && is_string($statusRequestMethod) ? strtoupper($statusRequestMethod) : 'GET';
 $statusMessage = in_array($statusPageCode, [400, 404, 500], true) ? $statusPageCode : 'Other';
 $request = service('request');
 $validLocale = static function (mixed $value): ?string {
@@ -13,6 +15,7 @@ $statusLocale = $requestedStatusLocale ?? $validLocale($request->getLocale()) ??
 $workspace = 'dashboard';
 $workspaceLabel = 'statusWorkspace';
 $clinicChoice = false;
+$canExitGlobal = false;
 $csrf = null;
 $visitId = null;
 try {
@@ -40,6 +43,10 @@ try {
         if ($global) {
             $workspace = 'controlplane/dashboard';
             $workspaceLabel = 'openControlPlane';
+            if ($statusPageCode === 404 && $statusContextReason === 'global_mode_active') {
+                $statusPerm = service('permission') ?? new \App\Services\PermissionService();
+                $canExitGlobal = $statusPerm->isSuperAdmin((int) $statusSession->get('user_id'));
+            }
         }
         $clinicChoice = !$global;
         $csrf = csrf_field();
@@ -47,7 +54,17 @@ try {
 } catch (\Throwable) {
     // A failed session, visit check or CSRF service must never produce a partial form.
     $csrf = null;
+    $canExitGlobal = false;
 }
+if ($statusPageCode === 403 && $statusContextReason === 'stale_context') {
+    $statusMessage = '403Context';
+} elseif ($statusPageCode === 404 && $statusContextReason === 'global_mode_active' && $canExitGlobal) {
+    $statusMessage = '404Global';
+    $clinicChoice = false;
+}
+$showRecordGuidance = $statusPageCode >= 500
+    || $statusMessage === '403Context'
+    || ($statusMessage === '404Global' && !in_array($statusRequestMethod, ['GET', 'HEAD'], true));
 $otherLocale = $statusLocale === 'ar' ? 'en' : 'ar';
 $chosenLanguage = $requestedStatusLocale !== null || $workspace === 'auth/login' ? '?lang='.$statusLocale : '';
 $statusCopy = static fn(string $key): string => esc(lang('Studio.status'.$key, [], $statusLocale));
@@ -76,7 +93,7 @@ $errorAssetVersion = require __DIR__ . '/asset_version.php';
         <?php endif ?>
         <h1 id="status-title"><?= $statusCopy($statusMessage.'Title') ?></h1>
         <p class="status-description"><?= $statusCopy($statusMessage.'Help') ?></p>
-        <?php if ($statusPageCode >= 500): ?>
+        <?php if ($showRecordGuidance): ?>
             <p class="status-guidance"><?= $statusCopy('CheckRecord') ?></p>
         <?php endif ?>
         <nav class="status-actions" aria-label="<?= $statusCopy('Actions') ?>">
@@ -89,6 +106,12 @@ $errorAssetVersion = require __DIR__ . '/asset_version.php';
                     <?= $csrf ?>
                     <input type="hidden" name="impersonation_visit" value="<?= esc($visitId, 'attr') ?>">
                     <button type="submit" class="status-button status-button--secondary"><?= esc(lang('Studio.returnControlPlane', [], $statusLocale)) ?></button>
+                </form>
+            <?php elseif ($canExitGlobal && $csrf !== null): ?>
+                <form action="<?= base_url('controlplane/exit'.$chosenLanguage) ?>" method="post">
+                    <?= $csrf ?>
+                    <?php include APPPATH . 'Views/components/studio_context.php'; ?>
+                    <button type="submit" class="status-button status-button--secondary"><?= esc(lang('UI.cpExitControlPlane', [], $statusLocale)) ?></button>
                 </form>
             <?php elseif ($csrf !== null): ?>
                 <form action="<?= base_url('auth/logout'.$chosenLanguage) ?>" method="post">

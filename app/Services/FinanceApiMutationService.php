@@ -298,12 +298,12 @@ class FinanceApiMutationService
                 return $existing;
             }
 
-            if (ReceiptAllocation::history($this->db, $clinicId, $id, true)) {
+            $editLockReason = ReceiptAllocation::directEditLockReason($this->db, $clinicId, $existing, true);
+            if ($editLockReason === 'linked') {
                 throw new FinanceValidationException(['receipt'=>lang('ReceiptLink.locked')]);
             }
-            $hasClassification = ReceiptAllocation::hasClassification($this->db, $clinicId, $id, true);
-            if ($hasClassification && ReceiptAllocation::changesClassifiedTerms($existing, $payload)) {
-                throw new FinanceConflictException(lang('ReceiptLink.classificationEditLocked'));
+            if ($editLockReason !== null && ReceiptAllocation::changesClassifiedTerms($existing, $payload)) {
+                throw new FinanceConflictException(lang('ReceiptLink.' . ReceiptAllocation::editLockMessageKey($editLockReason)));
             }
             InvoiceLifecyclePolicy::assertCanUpdate($existing, array_keys($payload));
 
@@ -503,8 +503,8 @@ class FinanceApiMutationService
             if (empty($cleanUpdate)) {
                 $cleanUpdate = ['updated_at' => date('Y-m-d H:i:s')];
             }
-            if ($hasClassification && ReceiptAllocation::changesClassifiedTerms($existing, $cleanUpdate)) {
-                throw new FinanceConflictException(lang('ReceiptLink.classificationEditLocked'));
+            if ($editLockReason !== null && ReceiptAllocation::changesClassifiedTerms($existing, $cleanUpdate)) {
+                throw new FinanceConflictException(lang('ReceiptLink.' . ReceiptAllocation::editLockMessageKey($editLockReason)));
             }
 
             if (!$this->model->where('clinic_id', $clinicId)->update($id, $cleanUpdate)) {

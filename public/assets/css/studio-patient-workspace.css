@@ -281,9 +281,9 @@
 .patient-workspace button:not(.grid-cell-reader){font-weight:750}
 .patient-finance-workspace .patient-statement{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
 @media(max-width:650px){
-.patient-filter-strip>div:last-child{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%;gap:12px}
+.patient-filter-strip>div:last-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));width:100%;gap:12px}
 .patient-filter-strip input{width:100%;min-width:0}
-.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px}
+.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px;grid-column:1/-1;white-space:normal}
 .patient-finance-workspace .patient-statement{grid-template-columns:repeat(2,minmax(0,1fr))}
 .patient-finance-workspace .patient-statement>div:first-child{grid-column:1/-1}
 .patient-finance-workspace .patient-statement>div:first-child dd{font-size:var(--studio-font-22,22px)}}

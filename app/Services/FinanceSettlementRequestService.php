@@ -337,7 +337,29 @@ class FinanceSettlementRequestService  {
                 $corrections=new InvoiceCorrectionService($this->db);
                 $refundable=$corrections->supportsSchema() ? (float)$corrections->position($clinic,(int)$parent['id'],true)['refundable_base'] : (new \App\Models\FinancePaymentModel($this->db))->getNetCashPaidTotal($clinic,(int)$parent['id']);
                 $result['facts']['patient_credit'] = $canonical['patient_credit_base'] ?? '0.00';
-                $result['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                $reversible = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                if ($reversible) {
+                    $supportsFx = $this->db->fieldExists('currency', 'finance_payments')
+                        && $this->db->fieldExists('amount_original', 'finance_payments')
+                        && $this->db->fieldExists('exchange_rate', 'finance_payments');
+                    $treasury = new FinanceTreasuryService();
+                    foreach ($snapshot['state'][0]['payments'] as $paymentRow) {
+                        $pid = (int) ($paymentRow['id'] ?? 0);
+                        if (!isset($reversible[$pid])) {
+                            continue;
+                        }
+                        if (\App\Models\FinancePaymentModel::reversalEvidenceIssue(
+                            $paymentRow,
+                            $supportsFx,
+                            [],
+                            $treasury,
+                            (string) ($result['currency'] ?? '')
+                        ) !== null) {
+                            unset($reversible[$pid]);
+                        }
+                    }
+                }
+                $result['reversible'] = $reversible;
                 if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }

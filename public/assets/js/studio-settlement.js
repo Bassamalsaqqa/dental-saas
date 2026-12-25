@@ -1,6 +1,6 @@
 /* Server-issued financial preconditions. No local money calculation or automatic mutation retry. */
 (()=>{'use strict';const node=document.getElementById('studio-settlement-config');if(!node)return;const config=JSON.parse(node.textContent);
-async function issue(operation, targets, documentTask = false, review = '') {
+async function issue(operation, targets, documentTask = false, review = '', targetReceiptId = '') {
     const url = new URL(config.url, location.origin);
     url.searchParams.set('operation', operation);
     url.searchParams.set('targets', targets.join(','));
@@ -8,6 +8,9 @@ async function issue(operation, targets, documentTask = false, review = '') {
     if (documentTask) {
         headers['X-Studio-Settlement'] = 'document';
         if (review) headers['X-Studio-Review'] = review;
+        if (operation === 'refund' && /^[1-9][0-9]*$/.test(targetReceiptId)) {
+            headers['X-Studio-Target-Receipt'] = targetReceiptId;
+        }
     }
     const response = await fetch(url, {
         credentials: 'same-origin', cache: 'no-store', headers, signal: AbortSignal.timeout(15000)
@@ -52,10 +55,10 @@ function present(form,context){
  for(const node of modal.querySelectorAll('[data-payout-maximum],#supplierPaymentHelp,#payoutAmountHelp'))node.textContent=config.labels.due+': '+facts.due+unit;
 }
 function scope(url){const destination=new URL(url,location.href);if(destination.origin!==location.origin||destination.username||destination.password)return null;const path=destination.pathname,base=new URL(config.base,location.href).pathname.replace(/\/$/,'');if(!path.startsWith(base+'/'))return null;const rest=path.slice(base.length+1);let match;if((match=rest.match(/^payouts\/(\d+)\/(payments|mark-paid)$/)))return{operation:match[2]==='payments'?'provider_payment':'provider_mark_paid',targets:[match[1]]};if((match=rest.match(/^(\d+)\/(payments(?:\/refund|\/\d+\/void)?|mark-paid|close-balance|update)$/))){const suffix=match[2],operation=suffix==='payments'?'payment':suffix==='payments/refund'?'refund':suffix.endsWith('/void')?'void':suffix==='mark-paid'?'mark_paid':suffix==='close-balance'?'close_balance':'update';return{operation,targets:[match[1]]};}return null;}
-async function forUrl(url, documentTask = false, review = '', allocation = '') {
+async function forUrl(url, documentTask = false, review = '', allocation = '', targetReceiptId = '') {
     const target = scope(url);
     if (!target) throw Error(config.labels.settlementConflictHelp);
-    const context = await issue(target.operation, target.targets, documentTask, review);
+    const context = await issue(target.operation, target.targets, documentTask, review, targetReceiptId);
     if (target.operation.startsWith('provider_') &&
         (!/^[a-f0-9]{64}$/.test(allocation) || allocation !== context.allocation_reference ||
             !/^\d+\.\d{2}$/.test(context.facts?.due) || Number(context.facts.due)<=0)) {

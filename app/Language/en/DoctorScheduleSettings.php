@@ -173,4 +173,7 @@ return [
     'roomsMissing' => 'Add a room below or reopen an existing room.',
     'advancedMode' => 'Doctor, with optional personal hours',
     'staffLink' => 'Open Staff',
+    'payrollLinkPermissionDenied' => 'Linking or creating a salary record requires both staff edit and finance edit permissions. Ask a clinic manager to update it.',
+    'payrollLinkContextBlocked' => 'Salary record linking is unavailable while viewing from Control Plane or impersonation. Exit to your clinic session to make changes.',
+    'payrollLinkUnavailable' => 'Salary record linking is currently unavailable. Try again later or contact your administrator.',
 ];

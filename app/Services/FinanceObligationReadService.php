@@ -177,6 +177,63 @@ final class FinanceObligationReadService
         return $actions;
     }
 
+    /** Batched verified invoice collection eligibility matching patient/detail. */
+    public function invoiceActions(int $clinic, array $invoices, string $baseCurrency, string $today): array
+    {
+        $actions = [];
+        if ($clinic <= 0 || !$invoices) {
+            return $actions;
+        }
+        $byId = [];
+        foreach ($invoices as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id > 0 && ($row['transaction_type'] ?? '') === 'invoice') {
+                $byId[$id] = $row;
+                $actions[$id] = false;
+            }
+        }
+        if (!$byId) {
+            return $actions;
+        }
+        $projection = new InvoiceCorrectionReadService($this->db);
+        $paymentCounts = [];
+        $positions = [];
+        foreach (array_chunk(array_keys($byId), 500) as $batch) {
+            $placeholders = implode(',', array_fill(0, count($batch), '?'));
+            $countRows = $this->db->query(
+                'SELECT finance_id, COUNT(*) AS cnt FROM ' . $this->table('finance_payments')
+                . " WHERE clinic_id = ? AND finance_id IN ({$placeholders}) GROUP BY finance_id",
+                array_merge([$clinic], $batch)
+            )->getResultArray();
+            foreach ($countRows as $cr) {
+                $paymentCounts[(int) $cr['finance_id']] = (int) $cr['cnt'];
+            }
+            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
+            $posRows = $this->db->query(
+                "SELECT id, history_unknown, booked_currency currency, payment_count, ledger_settled,
+                    CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
+                 FROM ({$sql}) p"
+            )->getResultArray();
+            foreach ($posRows as $pr) {
+                $positions[(int) $pr['id']] = $pr;
+            }
+        }
+        foreach ($byId as $id => $row) {
+            $position = $positions[$id] ?? null;
+            $unit = (string) ($position['currency'] ?? $row['booked_currency'] ?? 'UNKNOWN');
+            $evaluated = FinanceDocumentSummary::invoicePosition(
+                $row,
+                $position,
+                $paymentCounts[$id] ?? 0,
+                $unit,
+                $baseCurrency,
+                $today
+            );
+            $actions[$id] = !empty($evaluated['eligible']);
+        }
+        return $actions;
+    }
+
     /** All posted bills, using the same cutoff as statement settlement actions. */
     public function currentSupplierBills(int $clinic): string
     {
@@ -304,7 +361,7 @@ final class FinanceObligationReadService
                 s.name supplier_name, s.contact_person supplier_contact_person, s.phone supplier_phone, s.email supplier_email';
             $join = 'LEFT JOIN ' . $this->table('suppliers') . " s ON s.clinic_id={$clinic} AND s.id=a.supplier_id";
         }
-        $rows = $this->db->query("SELECT {$select}, a.gross total_amount, a.remaining balance_due,
+        $rows = $this->db->query("SELECT {$select}, a.booked_currency, a.gross total_amount, a.remaining balance_due,
                     a.effective_due due_date, a.transaction_date, a.created_at, a.days,
                     CASE WHEN a.remaining<a.gross THEN 'partial'
                          WHEN a.days>0 THEN 'overdue' ELSE 'pending' END payment_status,

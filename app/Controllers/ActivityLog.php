@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\ActivityPresentation;
+use App\Libraries\PersonNameSearch;
 use App\Models\ActivityLogModel;
 
 class ActivityLog extends BaseController
@@ -124,11 +125,14 @@ class ActivityLog extends BaseController
         if ($userId) {
             $builder->where('activity_logs.user_id', $userId);
         } elseif ($userQuery) {
-            $builder->groupStart()
-                ->like('users.first_name', $userQuery)
-                ->orLike('users.last_name', $userQuery)
-                ->orLike('users.email', $userQuery)
-                ->groupEnd();
+            $normalizedUser = PersonNameSearch::normalize($userQuery);
+            if ($normalizedUser !== '') {
+                $literalUser = PersonNameSearch::literal($builder, $normalizedUser);
+                $builder->groupStart();
+                PersonNameSearch::whereFullName($builder, 'users.first_name', 'users.last_name', $normalizedUser);
+                $builder->orLike('users.email', $literalUser)
+                    ->groupEnd();
+            }
         }
 
         $builder->orderBy('activity_logs.created_at', 'DESC')->orderBy('activity_logs.id', 'DESC');

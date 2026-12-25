@@ -31,7 +31,31 @@ function refreshRefundReceipts(form, receipt, context) {
     if (!validFacts) throw Error('Invalid refund preview');
     form.dataset.refundDue = context.facts.due;
     form.dataset.patientCredit = context.facts.patient_credit;
+    const preselect = form.dataset.preselectReceipt || '';
+    const expectedInput = form.querySelector('[data-expected-receipt-id]');
+    if (expectedInput) expectedInput.value = preselect;
+    const staleNotice = form.querySelector('[data-targeted-receipt-stale]');
+    if (staleNotice) staleNotice.hidden = true;
     receipt.replaceChildren();
+    if (preselect) {
+        const match = entries.find(([id]) => String(id) === preselect);
+        if (!match) {
+            receipt.add(new Option(<?= json_encode(lang('ReceiptLink.selectedReceiptStale')) ?>, '', true, true));
+            form.querySelector('button[type="submit"]').disabled = true;
+            if (staleNotice) staleNotice.hidden = false;
+            return;
+        }
+        const [id, entry] = match;
+        const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
+        const text = ['#' + id, date, entry.amount + ' ' + context.currency].filter(Boolean)
+            .map(value => '\u2066' + value + '\u2069').join(' · ');
+        const option = new Option(text, id, true, true);
+        option.dataset.limit = entry.amount;
+        receipt.add(option);
+        receipt.value = id;
+        form.querySelector('button[type="submit"]').disabled = false;
+        return;
+    }
     if (entries.length !== 1) {
         receipt.add(new Option(entries.length ? <?= json_encode(lang('Finance.selectRefundReceipt')) ?>
             : <?= json_encode(lang('Finance.nothingToReverse')) ?>, '', true, true));

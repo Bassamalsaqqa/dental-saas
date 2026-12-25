@@ -102,9 +102,17 @@ if ($largeLedger) {
                         <?php foreach ($financialLedgerRows as $ledgerRow): ?>
                             <?php
                             $rowAmount = (float) ($ledgerRow['amount'] ?? 0);
-                            $recordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+                            $isSettlementRow = ($ledgerRow['row_kind'] ?? '') === 'settlement';
+                            $settlementPaymentId = $isSettlementRow ? (int) ($ledgerRow['payment_id'] ?? 0) : 0;
+                            $settlementParentType = strtolower((string) ($ledgerRow['parent_type'] ?? 'invoice'));
+                            $baseRecordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+                            $recordUrl = $isSettlementRow
+                                ? ($settlementParentType === 'payment'
+                                    ? $baseRecordUrl . '#receipt-links'
+                                    : ($settlementPaymentId > 0 ? $baseRecordUrl . '#receipt-' . $settlementPaymentId : $baseRecordUrl))
+                                : $baseRecordUrl;
                             ?>
-                            <tr class="patient-record-row" data-href="<?= esc($recordUrl) ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
+                            <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
                                 <td >
                                     <?= !empty($ledgerRow['document_date']) ? formatDate($ledgerRow['document_date']) : esc(lang('UI.patientNa')) ?>
                                 </td>
@@ -174,15 +182,21 @@ if ($largeLedger) {
                                 </td>
                                 <td >
                                     <div class="patient-table-actions">
-                                        <a href="<?= esc($recordUrl) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
+                                        <a href="<?= esc($recordUrl, 'attr') ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
-                                            <a href="<?= esc($recordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
-                                        <?php if (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
-                                            <?php $correctUrl = $recordUrl . (str_contains($recordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
+                                        <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
+                                            <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
+                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                        <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
+                                            <?php $correctUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
                                             <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>
+                                    <?php if (!empty($ledgerRow['restriction_reason'])): ?>
+                                        <small class="patient-ledger-reason"><?= esc($ledgerRow['restriction_reason']) ?></small>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

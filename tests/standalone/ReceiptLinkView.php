@@ -41,6 +41,14 @@ function site_url(string $path = ''): string
 {
     return 'https://clinic.test/' . ltrim($path, '/');
 }
+function workflow_context_url(string $target, ?string $returnTo = null): string
+{
+    $url = site_url($target);
+    if ($returnTo !== null && $returnTo !== '') {
+        $url .= (str_contains($url, '?') ? '&' : '?') . 'return_to=' . rawurlencode($returnTo);
+    }
+    return $url;
+}
 function csrf_field(): string
 {
     return '<input type="hidden" name="csrf_test_name" value="synthetic-csrf">';
@@ -600,8 +608,10 @@ foreach (['en', 'ar'] as $locale) {
             ['group' => 'gross', 'amount' => 15000, 'movement' => 15000, 'review' => false, 'reference' => 'PAY-ACTIVE', 'finance_id' => 78, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'patient_label' => 'Test', 'original_id' => null, 'original_date' => null, 'event_source' => 'direct_transaction', 'currency' => 'ILS', 'amount_original' => 150.0],
         ],
     ]);
-    assertOk(!str_contains($crossPageDayHtml, 'finance/77?correct=1#receipt-links'), "Daily receipts hides Correct payment on cross-page voided receipt ($locale)");
-    assertOk(str_contains($crossPageDayHtml, 'finance/78?correct=1#receipt-links'), "Daily receipts keeps Correct payment on active receipt ($locale)");
+    $decodedDayHtml = html_entity_decode($crossPageDayHtml, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    assertOk(!str_contains($decodedDayHtml, 'finance/77?return_to=finance%3Fstart_date%3D2026-12-22%26end_date%3D2026-12-22&correct=1#receipt-links'), "Daily receipts hides Correct payment on cross-page voided receipt ($locale)");
+    assertOk(!str_contains($crossPageDayHtml, 'finance-day-correct" href="https://clinic.test/finance/77'), "Daily receipts hides Correct payment link on cross-page voided receipt ($locale)");
+    assertOk(str_contains($decodedDayHtml, 'finance/78?return_to=finance%3Fstart_date%3D2026-12-22%26end_date%3D2026-12-22&correct=1#receipt-links'), "Daily receipts keeps Correct payment with return_to on active receipt ($locale)");
 }
 $checks++;
 

@@ -44,8 +44,12 @@
       return;
     }
     const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(location.hash);
-    const destination = historyTarget ? document.getElementById(location.hash.slice(1))
-      : !location.hash && (acknowledgement() || reviewEntry);
+    const selectedPanel = historyTarget && /^#receipt-[1-9][0-9]*$/.test(location.hash)
+      ? document.getElementById('selected-receipt-actions')
+      : null;
+    const destination = selectedPanel
+      || (historyTarget ? document.getElementById(location.hash.slice(1))
+        : !location.hash && (acknowledgement() || reviewEntry));
     if (!destination || (document.activeElement !== document.body && document.activeElement !== destination)) return;
     destination.focus({ preventScroll: true });
     // The responsive table switches to labeled rows on its first animation frame.
@@ -637,7 +641,20 @@
     if (open) {
       event.preventDefault();
       const id = open.dataset.financeOpen;
-      if (document.getElementById(id)?.matches('[data-finance-modal-root]')) window.openFinanceModal?.(id, open);
+      const modal = document.getElementById(id);
+      if (id === 'refundModal' && modal) {
+        const refundForm = modal.querySelector('#invoiceRefundForm');
+        if (refundForm) {
+          const preselect = open.dataset.preselectReceipt && /^[1-9][0-9]*$/.test(open.dataset.preselectReceipt)
+            ? open.dataset.preselectReceipt
+            : '';
+          if (preselect) refundForm.dataset.preselectReceipt = preselect;
+          else delete refundForm.dataset.preselectReceipt;
+          const expectedInput = refundForm.querySelector('[data-expected-receipt-id]');
+          if (expectedInput) expectedInput.value = preselect;
+        }
+      }
+      if (modal?.matches('[data-finance-modal-root]')) window.openFinanceModal?.(id, open);
       return;
     }
     const close = event.target.closest('[data-finance-close]');

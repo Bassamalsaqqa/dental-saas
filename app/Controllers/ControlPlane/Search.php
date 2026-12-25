@@ -3,6 +3,7 @@
 namespace App\Controllers\ControlPlane;
 
 use App\Controllers\BaseController;
+use App\Libraries\PersonNameSearch;
 use App\Models\ClinicModel;
 use App\Models\UserModel;
 
@@ -44,12 +45,14 @@ class Search extends BaseController
             ];
         }
 
-        $users = (new UserModel())
-            ->select('id, email, first_name, last_name')
+        $userQuery = (new UserModel())->select('id, email, first_name, last_name');
+        $normalizedQuery = PersonNameSearch::normalize($query);
+        $literalQuery = PersonNameSearch::literal($userQuery, $normalizedQuery);
+        $users = $userQuery
             ->groupStart()
-                ->orLike('email', $query, 'both')
-                ->orLike('first_name', $query, 'both')
-                ->orLike('last_name', $query, 'both')
+                ->like('email', $literalQuery, 'both');
+        PersonNameSearch::orWhereFullName($users, 'first_name', 'last_name', $normalizedQuery);
+        $users = $users
             ->groupEnd()
             ->orderBy('email', 'ASC')
             ->limit(5)

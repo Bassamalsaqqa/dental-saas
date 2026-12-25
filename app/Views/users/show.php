@@ -152,7 +152,12 @@
             <a class="button secondary" href="<?= site_url('finance/statements?kind=employee&account='.(int) $employee['employee_id']) ?>"><?= esc(lang('DoctorScheduleSettings.salaryStatement')) ?></a>
         <?php else: ?><p><?= esc(lang('DoctorScheduleSettings.noRecords')) ?></p><?php endif ?>
     </section>
-<?php elseif (isset($payroll['available']) && !empty($schedule_provider)): ?>
+<?php else: ?>
+<?php
+    $payrollContextBlocked = (bool) (session('global_mode') || session('is_impersonating') || session('impersonated_clinic_id'));
+    $canLinkPayroll = !empty($schedule_provider) && !$payrollContextBlocked && $canEditUsers && $canEditFinance && isset($payroll['available']);
+?>
+<?php if ($canLinkPayroll): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
@@ -174,6 +179,19 @@
         <button type="submit" class="button secondary"><?= esc(lang('DoctorScheduleSettings.linkSalary')) ?></button>
     </form>
     <?php endif ?>
+<?php elseif (!empty($schedule_provider)): ?>
+    <?php
+        $payrollRestrictionKey = $payrollContextBlocked
+            ? 'DoctorScheduleSettings.payrollLinkContextBlocked'
+            : (!$canEditUsers || !$canEditFinance
+                ? 'DoctorScheduleSettings.payrollLinkPermissionDenied'
+                : 'DoctorScheduleSettings.payrollLinkUnavailable');
+    ?>
+    <section class="form-section" aria-label="<?= esc(lang('DoctorScheduleSettings.salaryRecord'), 'attr') ?>">
+        <h2><?= esc(lang('DoctorScheduleSettings.salaryRecord')) ?></h2>
+        <p class="form-notice"><?= esc(lang($payrollRestrictionKey)) ?></p>
+    </section>
+<?php endif ?>
 <?php endif ?>
 <a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('DoctorScheduleSettings.shareStatement')) ?></a>
 <header class="form-section staff-provider-heading">

@@ -587,11 +587,17 @@ function showTransaction(row,identity){
     facts(L.date,row.created_at_formatted||row.created_at);
     if(row.patient_number)facts(L.patient,row.patient_number);
     const url=c.base+'/'+row.id;
+    const withReturn=target=>target+(target.includes('?')?'&':'?')+'return_to=finance';
     const collect=c.permissions.edit&&row.can_record_payment===true;
-    if(collect)action(L.payment,url+'#record-payment','primary');
-    if(c.permissions.view)action(L.open,url,collect?'secondary':'primary');
+    if(collect)action(L.payment,withReturn(url)+'#record-payment','primary');
+    if(c.permissions.edit&&row.can_correct_receipt===true&&row.correct_url){
+        action(L.correctPayment||'Correct payment',row.correct_url,collect?'secondary':'primary');
+    }
+    if(c.permissions.view)action(L.open,withReturn(url),collect||(c.permissions.edit&&row.can_correct_receipt===true)?'secondary':'primary');
     if(c.permissions.view&&row.transaction_type==='invoice')printInvoice(row.id);
-    if(c.permissions.edit)action(L.edit,url+'/edit');
+    if(c.permissions.edit&&row.edit_mode!=='locked'){
+        action(row.edit_mode==='details'?(L.editDetailsOnly||L.edit):L.edit,withReturn(url+'/edit'));
+    }
     if(c.permissions.delete)actionButton(L.delete,event=>ask(event.currentTarget,L.confirmDelete,async()=>{
         let data;
         try {

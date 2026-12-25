@@ -160,12 +160,15 @@ class Appointment extends BaseController
             }
             
             // Apply search filter for daily view
-            if ($search !== '') {
-                $appointments = array_filter($appointments, static function (array $row) use ($search): bool {
-                    $name = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
-                    foreach ([$name, $row['patient_name'] ?? '', $row['patient_number'] ?? '', $row['phone'] ?? '',
+            $dailySearch = \App\Libraries\PersonNameSearch::normalize($search);
+            if ($dailySearch !== '') {
+                $appointments = array_filter($appointments, static function (array $row) use ($dailySearch): bool {
+                    if (\App\Libraries\PersonNameSearch::matches([$row['first_name'] ?? null, $row['last_name'] ?? null], $dailySearch)) {
+                        return true;
+                    }
+                    foreach ([$row['patient_name'] ?? '', $row['patient_number'] ?? '', $row['phone'] ?? '',
                               $row['email'] ?? '', $row['appointment_type'] ?? '', $row['notes'] ?? ''] as $value) {
-                        if (mb_stripos((string) $value, $search) !== false) {
+                        if (\App\Libraries\PersonNameSearch::matches([(string) $value], $dailySearch)) {
                             return true;
                         }
                     }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\PersonNameSearch;
 use CodeIgniter\Model;
 
 class ExaminationModel extends TenantAwareModel
@@ -192,13 +193,14 @@ class ExaminationModel extends TenantAwareModel
             $builder->where('examinations.patient_id', $patientId);
         }
 
-        if (!empty($searchTerm)) {
+        $searchTerm = PersonNameSearch::normalize((string) ($searchTerm ?? ''));
+        if ($searchTerm !== '') {
+            $literal = PersonNameSearch::literal($builder, $searchTerm);
             $builder->groupStart()
-                ->like('examinations.examination_id', $searchTerm)
-                ->orLike('patients.first_name', $searchTerm)
-                ->orLike('patients.last_name', $searchTerm)
-                ->orLike('patients.patient_id', $searchTerm)
-                ->orLike('examinations.chief_complaint', $searchTerm)
+                ->like('examinations.examination_id', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $searchTerm);
+            $builder->orLike('patients.patient_id', $literal)
+                ->orLike('examinations.chief_complaint', $literal)
             ->groupEnd();
         }
 
@@ -217,15 +219,16 @@ class ExaminationModel extends TenantAwareModel
 
         $this->applyDocumentationFilter($builder, $documentationFilter);
 
-        if (!empty($search)) {
+        $search = PersonNameSearch::normalize((string) $search);
+        if ($search !== '') {
+            $literal = PersonNameSearch::literal($builder, $search);
             $builder->groupStart()
-                ->like('examinations.examination_id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.patient_id', $search)
-                ->orLike('examinations.examination_type', $search)
-                ->orLike('examinations.status', $search)
-                ->orLike('examinations.chief_complaint', $search)
+                ->like('examinations.examination_id', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $search);
+            $builder->orLike('patients.patient_id', $literal)
+                ->orLike('examinations.examination_type', $literal)
+                ->orLike('examinations.status', $literal)
+                ->orLike('examinations.chief_complaint', $literal)
                 ->groupEnd();
         }
 
@@ -244,15 +247,16 @@ class ExaminationModel extends TenantAwareModel
 
         $this->applyDocumentationFilter($builder, $documentationFilter);
 
-        if (!empty($search)) {
+        $search = PersonNameSearch::normalize((string) $search);
+        if ($search !== '') {
+            $literal = PersonNameSearch::literal($builder, $search);
             $builder->groupStart()
-                ->like('examinations.examination_id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.patient_id', $search)
-                ->orLike('examinations.examination_type', $search)
-                ->orLike('examinations.status', $search)
-                ->orLike('examinations.chief_complaint', $search)
+                ->like('examinations.examination_id', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $search);
+            $builder->orLike('patients.patient_id', $literal)
+                ->orLike('examinations.examination_type', $literal)
+                ->orLike('examinations.status', $literal)
+                ->orLike('examinations.chief_complaint', $literal)
                 ->groupEnd();
         }
 

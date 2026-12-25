@@ -89,6 +89,62 @@ class FinancePaymentModel extends TenantAwareModel
         return max(0, (int) round($paid * 100) - (int) round($reversed * 100)) / 100;
     }
 
+    /**
+     * Verify original receipt evidence before allowing void/refund without fabricating missing terms.
+     * Returns a localized ReceiptLink message key when evidence is incomplete or contradictory, or null when verified.
+     */
+    public static function reversalEvidenceIssue(
+        array $payment,
+        bool $requiresExchangeFields,
+        array $allowedCurrencies = [],
+        ?\App\Services\FinanceTreasuryService $treasury = null,
+        string $bookedCurrency = ''
+    ): ?string {
+        if (($payment['type'] ?? '') !== 'payment') {
+            return 'reasonNoncashAdjustment';
+        }
+        $method = (string) ($payment['payment_method'] ?? '');
+        $account = (string) ($payment['liquidity_account'] ?? '');
+        $treasury ??= new \App\Services\FinanceTreasuryService();
+        if ($method === '' || $account === '' || !$treasury->isCompatibleLiquidityAccount($method, 'in', $account, 'invoice')) {
+            return 'reasonUnsupportedMethod';
+        }
+        if (!$requiresExchangeFields) {
+            return null;
+        }
+        $currency = $payment['currency'] ?? null;
+        $normalized = \App\Services\ProviderCurrencySummary::currency(is_string($currency) ? $currency : null);
+        if ($normalized === 'UNKNOWN' || ($allowedCurrencies && !in_array($normalized, $allowedCurrencies, true))) {
+            return 'reasonCurrencyUnverified';
+        }
+        $original = $payment['amount_original'] ?? null;
+        if (!\App\Services\FinanceWebMoney::valid($original) || (float) $original <= 0) {
+            return 'reasonReversalEvidenceMissing';
+        }
+        $rate = $payment['exchange_rate'] ?? null;
+        if (!is_numeric($rate) || !is_finite((float) $rate) || (float) $rate <= 0) {
+            return 'reasonReversalEvidenceMissing';
+        }
+        $bookedAmount = $payment['amount'] ?? null;
+        if (!is_numeric($bookedAmount) || !is_finite((float) $bookedAmount) || (float) $bookedAmount <= 0) {
+            return 'reasonReversalEvidenceMissing';
+        }
+        $origFloat = (float) $original;
+        $rateFloat = (float) $rate;
+        $bookedFloat = (float) $bookedAmount;
+        $effectiveBooked = $bookedCurrency !== ''
+            ? \App\Services\ProviderCurrencySummary::currency($bookedCurrency)
+            : 'UNKNOWN';
+        if ($effectiveBooked !== 'UNKNOWN' && $normalized === $effectiveBooked) {
+            if ($rateFloat !== 1.0 || (int) round($origFloat * 100) !== (int) round($bookedFloat * 100)) {
+                return 'reasonReversalEvidenceMissing';
+            }
+        } elseif (!\App\Services\FinanceSettlementService::withinRoundingTolerance($origFloat, $rateFloat, $bookedFloat)) {
+            return 'reasonReversalEvidenceMissing';
+        }
+        return null;
+    }
+
     /** Preview from the scoped ledger. The writer rechecks both caps under lock. */
     public static function reversibleReceipts(array $entries, float $cash): array
     {

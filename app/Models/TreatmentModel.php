@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\PersonNameSearch;
 use App\Libraries\TreatmentCatalog;
 use CodeIgniter\Model;
 
@@ -133,13 +134,6 @@ class TreatmentModel extends TenantAwareModel
             ->where('treatments.clinic_id', $clinicId);
     }
 
-    private function patientName(): \CodeIgniter\Database\RawSql
-    {
-        return new \CodeIgniter\Database\RawSql($this->db->DBDriver === 'SQLite3'
-            ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
-            : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))");
-    }
-
     /** Inventory links show only the code, patient name and procedure already visible at entry. */
     public function usageOptions(int $clinicId, string $term, int $page, ?int $id = null): array
     {
@@ -148,11 +142,13 @@ class TreatmentModel extends TenantAwareModel
         if ($id !== null) {
             return $query->where('treatments.id', $id)->findAll(1);
         }
+        $term = PersonNameSearch::normalize($term);
         if ($term !== '') {
+            $literal = PersonNameSearch::literal($query, $term);
             $query->groupStart()
-                ->like('treatments.treatment_id', $term)
-                ->orLike($this->patientName(), $term)
-                ->orLike('treatments.treatment_name', $term);
+                ->like('treatments.treatment_id', $literal);
+            PersonNameSearch::orWhereFullName($query, 'patients.first_name', 'patients.last_name', $term);
+            $query->orLike('treatments.treatment_name', $literal);
             foreach (TreatmentCatalog::all() as $key => $name) {
                 if (mb_stripos(TreatmentCatalog::displayName($key), $term) !== false) {
                     $query->orGroupStart()->where('treatments.treatment_type', $key)
@@ -168,18 +164,19 @@ class TreatmentModel extends TenantAwareModel
     private function filteredTreatments($clinicId, $searchValue, $status, $type)
     {
         $builder = $this->withCurrentPatient($clinicId);
-        $searchValue = trim((string) $searchValue);
+        $searchValue = PersonNameSearch::normalize((string) $searchValue);
         if ($searchValue !== '') {
+            $literal = PersonNameSearch::literal($builder, $searchValue);
             $types = array_filter(array_keys(TreatmentCatalog::all()), static fn($key) =>
                 mb_stripos(TreatmentCatalog::displayName($key), $searchValue) !== false);
-            $builder->groupStart()
-                ->like($this->patientName(), $searchValue)
-                ->orLike('patients.patient_id', $searchValue)
-                ->orLike('patients.phone', $searchValue)
-                ->orLike('treatments.treatment_type', $searchValue)
-                ->orLike('treatments.treatment_name', $searchValue)
-                ->orLike('treatments.status', $searchValue)
-                ->orLike('treatments.treatment_description', $searchValue);
+            $builder->groupStart();
+            PersonNameSearch::whereFullName($builder, 'patients.first_name', 'patients.last_name', $searchValue);
+            $builder->orLike('patients.patient_id', $literal)
+                ->orLike('patients.phone', $literal)
+                ->orLike('treatments.treatment_type', $literal)
+                ->orLike('treatments.treatment_name', $literal)
+                ->orLike('treatments.status', $literal)
+                ->orLike('treatments.treatment_description', $literal);
             if ($types) {
                 $builder->orWhereIn('treatments.treatment_type', array_values($types));
             }
@@ -384,15 +381,18 @@ class TreatmentModel extends TenantAwareModel
 
     public function searchTreatments($searchTerm)
     {
-        return $this->select('treatments.*, patients.first_name, patients.last_name')
-                    ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id')
-                    ->groupStart()
-                        ->like('treatments.treatment_description', $searchTerm)
-                        ->orLike('treatments.treatment_type', $searchTerm)
-                        ->orLike('patients.first_name', $searchTerm)
-                        ->orLike('patients.last_name', $searchTerm)
-                    ->groupEnd()
-                    ->orderBy('treatments.created_at', 'DESC')
+        $query = $this->select('treatments.*, patients.first_name, patients.last_name')
+                    ->join('patients', 'patients.id = treatments.patient_id AND patients.clinic_id = treatments.clinic_id');
+        $searchTerm = PersonNameSearch::normalize((string) $searchTerm);
+        if ($searchTerm !== '') {
+            $literal = PersonNameSearch::literal($query, $searchTerm);
+            $query->groupStart()
+                ->like('treatments.treatment_description', $literal)
+                ->orLike('treatments.treatment_type', $literal);
+            PersonNameSearch::orWhereFullName($query, 'patients.first_name', 'patients.last_name', $searchTerm);
+            $query->groupEnd();
+        }
+        return $query->orderBy('treatments.created_at', 'DESC')
                     ->findAll();
     }
 

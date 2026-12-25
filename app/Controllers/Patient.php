@@ -1044,12 +1044,18 @@ class Patient extends BaseController
         );
 
         $patientAccount = null;
+        $receiptRestrictions = [];
         if ($canViewFinance) {
             $positions = (new \App\Services\FinanceObligationReadService($historyDb))
                 ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
             $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
                 $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday
             );
+            $ledgerTotalCount = count($finances) + count($financeSettlements);
+            if ($ledgerTotalCount <= 100 || ($historyQuery['tab'] ?? '') === 'finances') {
+                $receiptRestrictions = (new \App\Services\ReceiptAllocation($historyDb))
+                    ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday);
+            }
         }
 
         $odontogram = $this->odontogramModel->getOdontogramByPatient($id);
@@ -1069,6 +1075,7 @@ class Patient extends BaseController
             'appointments' => $appointments,
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
+            'receipt_restrictions' => $receiptRestrictions,
             'patient_account' => $patientAccount,
             'ledger_page' => $ledgerPage,
             'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,

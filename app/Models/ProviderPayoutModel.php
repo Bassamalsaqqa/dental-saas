@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\PersonNameSearch;
 use App\Services\ProviderCurrencySummary;
 
 class ProviderPayoutModel extends TenantAwareModel
@@ -243,15 +244,15 @@ class ProviderPayoutModel extends TenantAwareModel
             $base->where('pp.status', $statusFilter);
         }
 
+        $search = PersonNameSearch::normalize($search);
         if ($search !== '') {
+            $literal = PersonNameSearch::literal($base, $search);
             $base->groupStart()
-                ->like('f.transaction_id', $search)
-                ->orLike('pp.provider_name_snapshot', $search)
-                ->orLike('p.first_name', $search)
-                ->orLike('p.last_name', $search)
-                ->orLike('u.first_name', $search)
-                ->orLike('u.last_name', $search)
-                ->groupEnd();
+                ->like('f.transaction_id', $literal)
+                ->orLike('pp.provider_name_snapshot', $literal);
+            PersonNameSearch::orWhereFullName($base, 'p.first_name', 'p.last_name', $search);
+            PersonNameSearch::orWhereFullName($base, 'u.first_name', 'u.last_name', $search);
+            $base->groupEnd();
         }
 
         $recordsTotal = (int) $this->where('clinic_id', $clinicId)->countAllResults();
@@ -477,7 +478,13 @@ class ProviderPayoutModel extends TenantAwareModel
 
     public static function matchesDirectorySearch(array $identity, string $search): bool
     {
-        return $search === '' || stripos(implode(' ', [$identity['provider_name_snapshot'], $identity['first_name'], $identity['last_name'], $identity['phone'], $identity['email']]), $search) !== false;
+        return PersonNameSearch::matches([$identity['provider_name_snapshot'] ?? null], $search)
+            || PersonNameSearch::matches([
+                $identity['first_name'] ?? null,
+                $identity['last_name'] ?? null,
+                $identity['phone'] ?? null,
+                $identity['email'] ?? null,
+            ], $search);
     }
 
     public function getDirectoryProvidersByClinic(int $clinicId, string $search = ''): array

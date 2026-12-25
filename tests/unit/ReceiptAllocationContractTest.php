@@ -667,7 +667,8 @@ SQL;
         self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $webController);
         self::assertStringContainsString("'classificationEditLocked'", $webController);
         $apiMutation = (string) file_get_contents(APPPATH . 'Services/FinanceApiMutationService.php');
-        self::assertStringContainsString('ReceiptAllocation::hasClassification', $apiMutation);
+        self::assertStringContainsString('ReceiptAllocation::directEditLockReason', $apiMutation);
+        self::assertStringContainsString('ReceiptAllocation::editLockMessageKey', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::latestClassificationId', $apiController);
         self::assertStringNotContainsString("['corrections']['receipt_links'] ?? []", $serviceSource);
@@ -896,7 +897,7 @@ SQL;
         self::assertStringContainsString('before attempting another refund', strtolower($en['refundServerError']));
         self::assertStringContainsString('قبل محاولة استرداد آخر', $ar['refundServerError']);
 
-        $makeDb = function (bool $grantPermission, bool $throwSecret, bool $failTransBegin): object {
+        $makeDb = function (bool $grantPermission, bool $throwSecret, bool $failTransBegin, bool $tableExists = true): object {
             $db = $this->getMockBuilder(\CodeIgniter\Database\BaseConnection::class)
                 ->disableOriginalConstructor()
                 ->onlyMethods([
@@ -931,11 +932,11 @@ SQL;
                 $grantPermission && $table === 'role_permissions rp' => $makeQueryBuilder(['granted' => 1], true),
                 default => $emptyBuilder,
             });
-            $db->method('tableExists')->willReturnCallback(static function () use ($throwSecret): bool {
+            $db->method('tableExists')->willReturnCallback(static function () use ($throwSecret, $tableExists): bool {
                 if ($throwSecret) {
                     throw new \RuntimeException('SENTINEL_DB_SECRET');
                 }
-                return true;
+                return $tableExists;
             });
             $db->method('getFieldNames')->willReturn(['currency', 'amount_original', 'exchange_rate']);
             $db->method('escapeIdentifiers')->willReturnCallback(static fn(string $id): string => $id);
@@ -1016,78 +1017,115 @@ SQL;
             ['header' => null, 'expected' => 'en'],
         ];
 
-        $denyDb = $makeDb(false, false, false);
-        $grantThrowDb = $makeDb(true, true, false);
-        $grantDomainDb = $makeDb(true, false, true);
+        $denyDb = $makeDb(false, false, false, true);
+        $grantDb = $makeDb(true, false, false, true);
+        $grantNoTableDb = $makeDb(true, false, false, false);
+        $grantThrowDb = $makeDb(true, true, false, true);
+        $grantDomainDb = $makeDb(true, false, true, true);
 
-        foreach ($locales as $case) {
-            $loc = $case['expected'];
-            $hdr = $case['header'];
+        $checkoutConfig = config('FinanceCheckout');
+        $originalEnabled = $checkoutConfig->receiptLinksEnabled;
+        try {
+            foreach ($locales as $case) {
+                $loc = $case['expected'];
+                $hdr = $case['header'];
 
-            // 400 refund_receipt_required
-            [$status, $json] = $invoke(['transaction_type' => 'refund'], $hdr, 12, $denyDb);
-            $msg = lang('ReceiptLink.linkRefund', [], $loc);
-            self::assertSame(400, $status);
-            self::assertSame('refund_receipt_required', $json['error']['code'] ?? null);
-            self::assertSame($msg, $json['error']['message'] ?? null);
-            self::assertSame($msg, $json['messages']['transaction_type'] ?? null);
+                // Default-OFF (table present): 400 guidance reports paused refunds.
+                $checkoutConfig->receiptLinksEnabled = false;
+                $pausedMsg = lang('ReceiptLink.refundPaused', [], $loc);
+                [$status, $json] = $invoke(['transaction_type' => 'refund'], $hdr, 12, $denyDb);
+                self::assertSame(400, $status);
+                self::assertSame('refund_receipt_required', $json['error']['code'] ?? null);
+                self::assertSame($pausedMsg, $json['error']['message'] ?? null);
+                self::assertSame($pausedMsg, $json['messages']['transaction_type'] ?? null);
 
-            // 401 unauthenticated (after locale negotiation inside refund branch)
-            [$status, $json] = $invoke($validPayload, $hdr, null, $denyDb);
-            $msg = lang('ReceiptLink.refundAuthRequired', [], $loc);
-            self::assertSame(401, $status);
-            self::assertSame([
-                'status' => 401,
-                'error' => ['code' => 'unauthenticated', 'message' => $msg, 'details' => []],
-                'messages' => ['receipt' => $msg],
-            ], $json);
+                [$status, $json] = $invoke(['transaction_type' => 'refund', 'source_receipt_id' => 50], $hdr, 12, $grantDb);
+                self::assertSame(400, $status);
+                self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
+                self::assertSame($pausedMsg, $json['error']['message'] ?? null);
+                self::assertSame($pausedMsg, $json['messages']['receipt'] ?? null);
 
-            // 403 forbidden
-            [$status, $json] = $invoke($validPayload, $hdr, 12, $denyDb);
-            $msg = lang('ReceiptLink.refundForbidden', [], $loc);
-            self::assertSame(403, $status);
-            self::assertSame([
-                'status' => 403,
-                'error' => ['code' => 'forbidden', 'message' => $msg, 'details' => []],
-                'messages' => ['receipt' => $msg],
-            ], $json);
+                // Enabled with ledger table absent: 400 guidance still reports paused/unavailable.
+                $checkoutConfig->receiptLinksEnabled = true;
+                [$status, $json] = $invoke(['transaction_type' => 'refund'], $hdr, 12, $grantNoTableDb);
+                self::assertSame(400, $status);
+                self::assertSame('refund_receipt_required', $json['error']['code'] ?? null);
+                self::assertSame($pausedMsg, $json['error']['message'] ?? null);
+                self::assertSame($pausedMsg, $json['messages']['transaction_type'] ?? null);
 
-            // 400 refund_proof_incomplete
-            [$status, $json] = $invoke(['transaction_type' => 'refund', 'source_receipt_id' => 50], $hdr, 12, $grantThrowDb);
-            $msg = lang('ReceiptLink.linkRefund', [], $loc);
-            self::assertSame(400, $status);
-            self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
-            self::assertSame($msg, $json['error']['message'] ?? null);
-            self::assertSame($msg, $json['messages']['receipt'] ?? null);
+                [$status, $json] = $invoke(['transaction_type' => 'refund', 'source_receipt_id' => 50], $hdr, 12, $grantNoTableDb);
+                self::assertSame(400, $status);
+                self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
+                self::assertSame($pausedMsg, $json['error']['message'] ?? null);
+                self::assertSame($pausedMsg, $json['messages']['receipt'] ?? null);
 
-            // 409 receipt_classification_required (FinanceSettlementConflict)
-            [$status, $json] = $invoke(['classification' => 'patient_advance'] + $validPayload, $hdr, 12, $grantThrowDb);
-            $msg = lang('ReceiptLink.classifyNeeded', [], $loc);
-            self::assertSame(409, $status);
-            self::assertSame('receipt_classification_required', $json['error']['code'] ?? null);
-            self::assertSame($msg, $json['error']['message'] ?? null);
-            self::assertSame($msg, $json['messages']['receipt'] ?? null);
+                // Enabled with ledger table present: 400 guidance points to receipt/invoice correction flow.
+                [$status, $json] = $invoke(['transaction_type' => 'refund'], $hdr, 12, $denyDb);
+                $msg = lang('ReceiptLink.linkRefund', [], $loc);
+                self::assertSame(400, $status);
+                self::assertSame('refund_receipt_required', $json['error']['code'] ?? null);
+                self::assertSame($msg, $json['error']['message'] ?? null);
+                self::assertSame($msg, $json['messages']['transaction_type'] ?? null);
 
-            // 409 receipt_refund_rejected (DomainException)
-            [$status, $json] = $invoke($validPayload, $hdr, 12, $grantDomainDb);
-            $msg = lang('ReceiptLink.locked', [], $loc);
-            self::assertSame(409, $status);
-            self::assertSame([
-                'status' => 409,
-                'error' => ['code' => 'receipt_refund_rejected', 'message' => $msg, 'details' => []],
-                'messages' => ['receipt' => $msg],
-            ], $json);
+                // 401 unauthenticated (after locale negotiation inside refund branch)
+                [$status, $json] = $invoke($validPayload, $hdr, null, $denyDb);
+                $msg = lang('ReceiptLink.refundAuthRequired', [], $loc);
+                self::assertSame(401, $status);
+                self::assertSame([
+                    'status' => 401,
+                    'error' => ['code' => 'unauthenticated', 'message' => $msg, 'details' => []],
+                    'messages' => ['receipt' => $msg],
+                ], $json);
 
-            // 500 via CI4 ResponseTrait::failServerError() — exact pre-change shape, no secret leak
-            [$status, $json, $raw] = $invoke($validPayload, $hdr, 12, $grantThrowDb);
-            $msg = lang('ReceiptLink.refundServerError', [], $loc);
-            self::assertSame(500, $status);
-            self::assertSame([
-                'status' => 500,
-                'error' => 500,
-                'messages' => ['error' => $msg],
-            ], $json);
-            self::assertStringNotContainsString('SENTINEL_DB_SECRET', $raw);
+                // 403 forbidden
+                [$status, $json] = $invoke($validPayload, $hdr, 12, $denyDb);
+                $msg = lang('ReceiptLink.refundForbidden', [], $loc);
+                self::assertSame(403, $status);
+                self::assertSame([
+                    'status' => 403,
+                    'error' => ['code' => 'forbidden', 'message' => $msg, 'details' => []],
+                    'messages' => ['receipt' => $msg],
+                ], $json);
+
+                // 400 refund_proof_incomplete (enabled + table present)
+                [$status, $json] = $invoke(['transaction_type' => 'refund', 'source_receipt_id' => 50], $hdr, 12, $grantDb);
+                $msg = lang('ReceiptLink.linkRefund', [], $loc);
+                self::assertSame(400, $status);
+                self::assertSame('refund_proof_incomplete', $json['error']['code'] ?? null);
+                self::assertSame($msg, $json['error']['message'] ?? null);
+                self::assertSame($msg, $json['messages']['receipt'] ?? null);
+
+                // 409 receipt_classification_required (FinanceSettlementConflict)
+                [$status, $json] = $invoke(['classification' => 'patient_advance'] + $validPayload, $hdr, 12, $grantThrowDb);
+                $msg = lang('ReceiptLink.classifyNeeded', [], $loc);
+                self::assertSame(409, $status);
+                self::assertSame('receipt_classification_required', $json['error']['code'] ?? null);
+                self::assertSame($msg, $json['error']['message'] ?? null);
+                self::assertSame($msg, $json['messages']['receipt'] ?? null);
+
+                // 409 receipt_refund_rejected (DomainException)
+                [$status, $json] = $invoke($validPayload, $hdr, 12, $grantDomainDb);
+                $msg = lang('ReceiptLink.locked', [], $loc);
+                self::assertSame(409, $status);
+                self::assertSame([
+                    'status' => 409,
+                    'error' => ['code' => 'receipt_refund_rejected', 'message' => $msg, 'details' => []],
+                    'messages' => ['receipt' => $msg],
+                ], $json);
+
+                // 500 via CI4 ResponseTrait::failServerError() — exact pre-change shape, no secret leak
+                [$status, $json, $raw] = $invoke($validPayload, $hdr, 12, $grantThrowDb);
+                $msg = lang('ReceiptLink.refundServerError', [], $loc);
+                self::assertSame(500, $status);
+                self::assertSame([
+                    'status' => 500,
+                    'error' => 500,
+                    'messages' => ['error' => $msg],
+                ], $json);
+                self::assertStringNotContainsString('SENTINEL_DB_SECRET', $raw);
+            }
+        } finally {
+            $checkoutConfig->receiptLinksEnabled = $originalEnabled;
         }
     }
 
