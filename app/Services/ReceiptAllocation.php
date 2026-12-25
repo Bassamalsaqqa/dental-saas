@@ -22,6 +22,12 @@ final class ReceiptAllocation
             && $config->receiptLinksEnabled === true;
     }
 
+    /** Guidance only. The writer checks schema compatibility and replay under its own rules. */
+    public static function correctionsAvailable(BaseConnection $db): bool
+    {
+        return self::writesEnabled() && $db->tableExists(self::TABLE);
+    }
+
     /** Reject early draft tables. Never change an existing ledger in a request. */
     private function requireWriteSchema(): void
     {

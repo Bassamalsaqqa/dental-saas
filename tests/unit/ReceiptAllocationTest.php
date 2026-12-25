@@ -198,8 +198,26 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertSame($status, $response->getStatusCode());
             return json_decode($response->getBody(), true, flags:JSON_THROW_ON_ERROR);
         };
-        $paused = function () use ($post, $payload): void {
+        $todayReceipt = $this->record(50, true);
+        $checkGuidance = function () use ($post, $receipt, $todayReceipt): void {
+            foreach (['en', 'ar'] as $locale) {
+                $message = lang('ReceiptLink.refundPaused', [], $locale);
+                foreach ([[], ['source_receipt_id'=>$receipt]] as $proof) {
+                    $response = $post(400, ['transaction_type'=>'refund'] + $proof, $locale);
+                    self::assertSame($message, $response['error']['message']);
+                    self::assertSame($message, $response['messages'][$proof ? 'receipt' : 'transaction_type']);
+                }
+            }
+            $this->login();
+            $page = $this->withBody('')->get('/finance');
+            $page->assertOK();
+            $html = $page->response()->getBody();
+            self::assertStringContainsString(esc(lang('ReceiptLink.refundPaused')), $html);
+            self::assertStringNotContainsString("finance/$todayReceipt?correct=1#receipt-links", $html);
+        };
+        $paused = function () use ($post, $payload, $checkGuidance): void {
             $this->setReceiptLinksEnabled(false);
+            $checkGuidance();
             foreach (['en','ar'] as $locale) {
                 $error = $post(403, ['request_key'=>bin2hex(random_bytes(16))] + $payload, $locale)['error'];
                 self::assertSame('receipt_links_disabled', $error['code']);
@@ -209,6 +227,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         };
         $paused();
         $this->setReceiptLinksEnabled(true);
+        $checkGuidance();
         self::assertSame('receipt_links_schema_required', $post(503, $payload)['error']['code']);
         $this->ensureLinkSchema();
         $paused();

@@ -1099,7 +1099,7 @@ class Finance extends BaseController
             // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $reports,
             'receipt_day' => $receiptDay,
-            'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::writesEnabled(),
+            'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'daily_receipts' => $receipts,
             // Studio handles current-page CSV and print in studio-money.js.
             'can_export_finance' => ($grants['export'] ?? null) === true,
