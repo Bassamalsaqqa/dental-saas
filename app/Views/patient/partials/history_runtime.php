@@ -231,7 +231,7 @@
     }
 
     function applyHistoryFilters() {
-        if (!isBoundedHistoryTab(currentTab)) { filterHistory(); return; }
+        if (currentTab !== 'finances' && !isBoundedHistoryTab(currentTab)) { filterHistory(); return; }
         const url = new URL(window.location.href);
         url.searchParams.set('tab', currentTab);
         url.searchParams.delete('history_before');
@@ -311,7 +311,7 @@
         document.getElementById('historySearch').value = '';
         document.getElementById('startDate').value = '';
         document.getElementById('endDate').value = '';
-        if (isBoundedHistoryTab(currentTab)) { applyHistoryFilters(); return; }
+        if (isBoundedHistoryTab(currentTab) || (currentTab === 'finances' && document.getElementById('finances-content')?.dataset.historyRef)) { applyHistoryFilters(); return; }
         
         if (currentTab !== 'details') {
             filterTable(currentTab);

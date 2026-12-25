@@ -440,7 +440,7 @@ class Finance extends BaseController
                 return 'Finance.' . $key;
             }
         }
-        foreach (['locked', 'classificationEditLocked', 'unlinkedEditLocked', 'clinicalEditLocked', 'postedEditLocked'] as $key) {
+        foreach (['locked', 'classificationEditLocked', 'unlinkedEditLocked', 'clinicalEditLocked', 'postedEditLocked', 'directHistoryLocked', 'reasonContractLink', 'reasonSourceLink'] as $key) {
             if ($error instanceof \DomainException && $error->getMessage() === lang('ReceiptLink.' . $key)) {
                 return 'ReceiptLink.' . $key;
             }
@@ -1102,7 +1102,7 @@ class Finance extends BaseController
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
                 $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'));
                 if ($ids = \App\Services\FinanceDaySummary::visibleDirectFinanceIds($receipts['day'] ?? [])) {
-                    $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,amount,total_amount,currency,exchange_rate,discount_amount,tax_amount,payment_method,paid_date,transaction_date,examination_id,source_entity_type,source_entity_id,created_at')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
+                    $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,amount,total_amount,amount_original,amount_paid,balance_due,liquidity_account,currency,exchange_rate,discount_amount,tax_amount,payment_method,paid_date,transaction_date,examination_id,source_entity_type,source_entity_id,created_at')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
                     $projectedRecs = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($recs, (int) $clinicId);
                     $dayRestrictions = (new \App\Services\ReceiptAllocation($this->db))->batchLedgerRestrictions((int) $clinicId, $projectedRecs, $receiptDay);
                     $receipts['day'] = \App\Services\FinanceDaySummary::withAuthoritativeVoidStatus($receipts['day'], $projectedRecs, $dayRestrictions);
@@ -1112,6 +1112,7 @@ class Finance extends BaseController
 
         $data = $this->expenseChoices((int) $clinicId) + [
             'title' => 'Finance Management',
+            'ledger_return' => \App\Libraries\PatientHistoryReturn::restoreFinance(session(), $this->request->getGet('ledger_ref')),
             'overview_start' => $startDate,
             'overview_end' => $endDate,
             'finances' => [], // Data will be loaded via AJAX
@@ -2066,8 +2067,8 @@ class Finance extends BaseController
         $supplier = !empty($finance['supplier_id'])
             ? $this->supplierModel->where('clinic_id', $clinicId)->find((int) $finance['supplier_id'])
             : null;
-        $examination = !empty($finance['examination_id'])
-            ? $this->examinationModel->where('clinic_id', $clinicId)->find($finance['examination_id'])
+        $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
+            ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
             : null;
         $payments = [];
         $paidTotal = 0;
@@ -2139,29 +2140,25 @@ class Finance extends BaseController
         $notice = session()->getFlashdata('settlement_' . $clinicId . '_' . $finance['id']);
         $reviewPayments = $this->request->getGet('review') === 'payments';
         $receiptPanel = $this->receiptPanel((int)$clinicId, $finance, $patient, $bookedUnit);
-        $paymentEditLock = null;
-        if (($finance['transaction_type'] ?? '') === 'payment') {
-            if (!empty($receiptPanel['history'])) {
-                $paymentEditLock = 'linked';
-            } elseif (\App\Services\StandaloneReceiptProjection::hasUnlinkedReversal($receiptPanel, $payments) || !empty($payments)) {
-                $paymentEditLock = 'unlinked_payments';
-            } elseif (in_array($receiptPanel['classification']['status'] ?? '', ['classified_income', 'classified_advance'], true)
-                || ($receiptPanel['classification']['reason_code'] ?? '') === 'classification_terms_changed') {
-                $paymentEditLock = 'classified';
-            } elseif (!empty($finance['examination_id']) || !empty($finance['source_entity_type'])) {
-                $paymentEditLock = 'clinical_linked';
-            } elseif (!isset($receiptPanel['classification']['status'])
-                && \App\Services\ReceiptAllocation::hasClassification($this->db, (int) $clinicId, (int) $finance['id'])) {
-                $paymentEditLock = 'classified';
-            } else {
-                $paymentEditLock = 'posted';
-            }
-        }
-        if (($finance['transaction_type'] ?? '') === 'payment' && $examination && $this->hasActorPermission('examinations', 'view')) {
+        $editMode = \App\Services\ReceiptAllocation::editMode($finance['transaction_type'], !empty($receiptPanel['history']));
+        if (($finance['transaction_type'] ?? '') === 'payment' && $examination
+            && ($receiptPanel['restricted_reason'] ?? '') === 'reasonClinicalLink') {
             $receiptPanel['clinical_source_url'] = workflow_context_url(
                 'examination/' . (int) $examination['id'],
                 $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers'])
             );
+        }
+        if (($receiptPanel['restricted_reason'] ?? '') === 'reasonContractLink' && $patient
+            && !empty($finance['source_entity_id']) && $this->hasActorPermission('patients', 'view')
+            && !empty($this->planGuard->patientDocumentOptions((int) $clinicId)['contracts'])) {
+            $contract = (new \App\Models\TreatmentContractModel($this->db))->select('id')
+                ->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find((int) $finance['source_entity_id']);
+            if ($contract) {
+                $receiptPanel['contract_url'] = workflow_context_url('contracts/' . (int) $contract['id']);
+            }
+        }
+        if ($providerPayouts && ($receiptPanel['restricted_reason'] ?? '') === 'reasonProviderPayout') {
+            $receiptPanel['payout_link'] = true;
         }
         $selectedReceiptParam = $this->request->getGet('correct_receipt');
         $selectedReceiptId = ($finance['transaction_type'] ?? '') === 'invoice'
@@ -2194,7 +2191,7 @@ class Finance extends BaseController
         $data = [
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
             'receipt_panel' => $receiptPanel,
-            'payment_edit_lock' => $paymentEditLock,
+            'edit_mode' => $editMode,
             'selected_receipt_id' => $selectedReceiptId,
             'salaryGroup' => $salaryTag,
             'clinic_today' => $this->clinicToday()->format('Y-m-d'),
@@ -2312,34 +2309,15 @@ class Finance extends BaseController
 
         $this->response->setHeader('Cache-Control', 'private, no-store');
         $path = 'finance/' . (int) $finance['id'] . '/edit';
-        $allocations = $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id);
         $retry = FormRetry::take(session(), $path, $this->request->getGet('retry'), review:
-            static fn(array $retry) => FinanceEditRetry::review($retry, $finance, $allocations));
+            static fn(array $retry) => FinanceEditRetry::review($retry, $finance));
         $return = $retry ? ($retry['return_to'] ?? null) : $this->request->getGet('return_to');
         $paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason($this->db, (int) $clinicId, $finance);
-        $restoreChoices = isset($retry['draft']) && $finance['transaction_type'] !== 'invoice' && $paymentEditLock === null;
-        $selectedPatient = $patient;
-        $examId = $finance['examination_id'];
-        if ($restoreChoices) {
-            // Resolve draft choices in this clinic. Never label the original scan with a draft patient.
-            $patientId = \App\Services\ClinicSchedulingSettings::positiveInt($retry['draft']['patient_id'] ?? null, PHP_INT_MAX);
-            if ($patientId !== (int) ($patient['id'] ?? 0)) {
-                $selectedPatient = $patientId ? $this->patientModel->where('clinic_id', $clinicId)->find($patientId) : null;
-            }
-            if (!$selectedPatient) {
-                $retry['draft']['patient_id'] = '';
-                $retry['errors']['patient_id'] = 'Finance.creationFields.patient_id';
-            }
-            $examId = \App\Services\ClinicSchedulingSettings::positiveInt($retry['draft']['examination_id'] ?? null, PHP_INT_MAX);
-        }
-        $examination = $examId ? $this->examinationModel->where('clinic_id', $clinicId)->find($examId) : null;
-        if ($restoreChoices && (!$selectedPatient || !$examination || (int) $examination['patient_id'] !== (int) $selectedPatient['id'])) {
-            if (($retry['draft']['examination_id'] ?? '') !== '') {
-                $retry['errors']['examination_id'] = 'Finance.editExamination';
-            }
-            $retry['draft']['examination_id'] = '';
-            $examination = null;
-        }
+        $allocations = $paymentEditLock === null
+            ? $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id) : [];
+        $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
+            ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
+            : null;
         if (isset($retry['message'])) {
             $retry['error'] = lang($retry['message']);
         }
@@ -2347,9 +2325,9 @@ class Finance extends BaseController
         $data = [
             'title' => lang('Finance.editTransaction') . ' - ' . $finance['transaction_id'],
             'finance' => $finance,
-            'patients' => $selectedPatient ? [$selectedPatient] : [],
+            'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
-            'clinic_providers' => $this->getClinicProviders((int) $clinicId),
+            'clinic_providers' => $paymentEditLock === null ? $this->getClinicProviders((int) $clinicId) : [],
             'directDraft' => $retry['draft'] ?? [],
             'directRetry' => $retry,
             'languageRetry' => $retry['languageRetry'] ?? null,
@@ -2360,7 +2338,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
+            'check_attachment' => $paymentEditLock === null ? $this->documentAttachment((int) $clinicId, $finance, $patient) : null,
             'payment_edit_lock' => $paymentEditLock,
             'return_to' => $this->sanitizeInternalReturnTo(is_string($return) ? $return : null, ['patient', 'patients', 'finance'])
         ];
@@ -2524,18 +2502,6 @@ class Finance extends BaseController
                 ->with('success', lang('Finance.internalNoteSaved'));
         }
 
-        $rules = [
-            'patient_id' => 'required|integer',
-            'transaction_type' => 'required|in_list[payment,invoice,refund,adjustment]',
-            'amount_original' => 'required|decimal|greater_than[0]',
-            'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-            'payment_method' => 'required|in_list[cash,card,bank_transfer,check,insurance,other]',
-            'service_type' => 'required|in_list[consultation,treatment,medication,procedure,other]',
-            'discount_amount' => 'permit_empty|decimal|greater_than_equal_to[0]',
-            'tax_percentage' => 'permit_empty|decimal|greater_than_equal_to[0]|less_than_equal_to[100]',
-            'transaction_date' => 'permit_empty|valid_date',
-        ];
-
         if (($finance['transaction_type'] ?? '') === 'expense') {
             return $this->updateExpense((int) $id, (int) $clinicId);
         }
@@ -2553,32 +2519,11 @@ class Finance extends BaseController
         }
         unset($post[config('Security')->tokenName]);
 
-        $isPostedPayment = strtolower((string) ($finance['transaction_type'] ?? '')) === 'payment';
-        if ($isPostedPayment) {
-            $rules = [
-                'service_type' => 'permit_empty|in_list[consultation,treatment,medication,procedure,other]',
-            ];
+        if (!in_array($finance['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)) {
+            return $this->retryDirectEdit($finance, 'Finance.editRejected');
         }
-        if (!$this->validate($rules)) {
+        if (!$this->validate(['service_type' => 'permit_empty|in_list[consultation,treatment,medication,procedure,other]'])) {
             return $this->retryDirectEdit($finance, null, $this->creationErrors());
-        }
-
-        $patientId = intval($this->request->getPost('patient_id') ?? ($isPostedPayment ? ($finance['patient_id'] ?? 0) : 0));
-        $examId = intval($this->request->getPost('examination_id') ?? ($isPostedPayment ? ($finance['examination_id'] ?? 0) : 0));
-        if (!$isPostedPayment) {
-            $ownershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
-            if ($ownershipError !== null) {
-                return $this->retryDirectEdit($finance, 'Finance.editReferences');
-            }
-        }
-
-        $amountOriginal = floatval($this->request->getPost('amount_original') ?? ($finance['amount_original'] ?? 0));
-        $currency = $this->request->getPost('currency') ?: ($finance['currency'] ?? settings()->get('currency', 'ILS'));
-        $baseCurrency = settings()->get('currency', 'ILS');
-        $currentType = (string) ($finance['transaction_type'] ?? '');
-        $requestedType = (string) ($this->request->getPost('transaction_type') ?? $currentType);
-        if ($requestedType !== $currentType) {
-            return $this->retryDirectEdit($finance, 'Finance.editTypeFixed');
         }
 
         $commitAttempted = false;
@@ -2587,7 +2532,6 @@ class Finance extends BaseController
                 return $this->retryDirectEdit($finance, 'Finance.editRejected');
             }
 
-            $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
             $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             $editLockReason = \App\Services\ReceiptAllocation::directEditLockReason($this->db, (int) $clinicId, $before ?: $finance, true);
             if ($editLockReason === 'linked') {
@@ -2599,133 +2543,46 @@ class Finance extends BaseController
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
 
-            if ($editLockReason !== null) {
-                // Metadata-only path for ALL posted payments: never recalculate or reconstruct financial terms.
-                $submittedTerms = array_intersect_key($post, array_flip([
-                    'patient_id', 'examination_id', 'source_entity_type', 'source_entity_id',
-                    'transaction_type', 'payment_status', 'currency', 'exchange_rate',
-                    'amount', 'amount_original', 'total_amount', 'amount_paid', 'balance_due',
-                    'discount_amount', 'tax_percentage', 'tax_amount',
-                    'payment_method', 'liquidity_account', 'paid_date', 'transaction_date',
-                ]));
-                if (\App\Services\ReceiptAllocation::changesClassifiedTerms($before, $submittedTerms)) {
-                    throw new \DomainException(lang('ReceiptLink.' . \App\Services\ReceiptAllocation::editLockMessageKey($editLockReason)));
-                }
-                $checkFile = $this->request->getFile('check_scan');
-                if ($checkFile && $checkFile->getError() !== UPLOAD_ERR_NO_FILE) {
-                    throw new \DomainException(lang('ReceiptLink.' . \App\Services\ReceiptAllocation::editLockMessageKey($editLockReason)));
-                }
-                $allocations = $this->financeMutationService->lockPayouts((int) $clinicId, (int) $id);
-                if ($providerFields && !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, (int) ($before['patient_id'] ?? 0))) {
-                    throw new \DomainException(lang('ReceiptLink.' . \App\Services\ReceiptAllocation::editLockMessageKey($editLockReason)));
-                }
-                $amount = (float) ($before['amount'] ?? 0);
-                $totalAmount = (float) ($before['total_amount'] ?? $amount);
-                $paidDate = $before['paid_date'] ?? null;
-                $moneyChanged = false;
-                $writeAllocations = false;
-                $financeData = [];
-                foreach (['service_type', 'description', 'service_details', 'notes'] as $metaField) {
-                    if (array_key_exists($metaField, $post)) {
-                        $val = $post[$metaField];
-                        if ($metaField === 'service_type' && ($val === '' || $val === null)) {
-                            continue;
-                        }
-                        $financeData[$metaField] = $val;
-                    }
-                }
-                if ($financeData === []) {
-                    $financeData = ['notes' => $before['notes'] ?? null];
-                }
-            } else {
-                [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
-                    = $this->editedTotals($before, $amountOriginal, $currency, $baseCurrency);
-                $paidDate = $this->normalizePostedDateOnly('paid_date') ?: $before['paid_date'];
-                $transactionDate = $this->resolveFinanceTransactionDate(
-                    $this->normalizePostedDateOnly('transaction_date') ?: $before['transaction_date'], $paidDate
-                );
-                $financeData = [
-                    'patient_id' => $this->request->getPost('patient_id'),
-                    'examination_id' => $this->request->getPost('examination_id'),
-                    'transaction_type' => $currentType,
-                    'amount' => $amount,
-                    'currency' => $currency,
-                    'amount_original' => $amountOriginal,
-                    'exchange_rate' => $exchangeRate,
-                    'payment_method' => $this->request->getPost('payment_method'),
-                    'liquidity_account' => $this->resolveDirectFinanceLiquidityAccount((string) $currentType, (string) $this->request->getPost('payment_method')),
-                    'payment_status' => 'paid',
-                    'description' => $this->request->getPost('description'),
-                    'service_type' => $this->request->getPost('service_type'),
-                    'service_details' => $this->request->getPost('service_details'),
-                    'discount_amount' => $discountAmount,
-                    'tax_percentage' => $taxPercentage,
-                    'tax_amount' => $taxAmount,
-                    'amount_paid' => $totalAmount,
-                    'balance_due' => 0.0,
-                    'due_date' => null,
-                    'paid_date' => $paidDate,
-                    'transaction_date' => $transactionDate,
-                    'notes' => $this->request->getPost('notes')
-                ];
-                $moneyChanged = \App\Services\FinanceBookedCurrency::changesMoney($before, $financeData);
-                $allocations = $this->financeMutationService->lockPayouts((int) $clinicId, (int) $id);
-                $splitVersion = $this->request->getPost('provider_split_version');
-                if ($splitVersion === null) {
-                    if ($this->request->getPost('provider_split_enabled') !== null
-                        || ($allocations && ($moneyChanged || $patientId !== (int) $before['patient_id']))) {
-                        throw new \DomainException(lang('Finance.settlementConflictHelp'));
-                    }
-                } elseif ($splitVersion !== FinanceMutationService::allocationVersion($allocations)
-                    || !in_array($this->request->getPost('provider_split_enabled'), [null, '1'], true)) {
-                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
-                }
-                if (!\App\Services\ProviderAllocationInput::validEdit($post, $allocations)) {
-                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
-                }
-                $writeAllocations = $splitVersion !== null && ($allocations || isset($post['provider_split_enabled']))
-                    && ($moneyChanged || $patientId !== (int) $before['patient_id']
-                        || !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, $patientId));
-                if ($writeAllocations && !$this->payoutImpersonationAllowed()) {
-                    throw new \DomainException(lang('Finance.settlementConflictHelp'));
-                }
-                if ($moneyChanged || $writeAllocations) {
-                    $unit = $this->requireBookingCurrency((int) $clinicId, (int) $id, $baseCurrency);
-                    foreach ($allocations as $allocation) {
-                        if (($allocation['currency'] ?? null) !== $unit) {
-                            throw new \DomainException(lang('Finance.bookingConflict'));
-                        }
-                    }
-                }
-                if (!$moneyChanged) {
-                    // Keep historical tax cents out of the new posting calculation callback.
-                    unset($financeData['amount'], $financeData['discount_amount'], $financeData['tax_percentage'], $financeData['tax_amount']);
+            // No financial reconstruction fallback. Only descriptive fields can reach the model.
+            $metadata = \App\Services\ReceiptAllocation::EDITABLE_DETAILS;
+            $transport = ['parent_version', 'return_to', 'rendered_context', 'request_key'];
+            $submittedTerms = array_diff_key($post, array_flip(array_merge($metadata, $transport, $providerFields)));
+            if ($editLockReason === null) {
+                throw new \DomainException(lang('Finance.editRejected'));
+            }
+            $lockedMessage = lang('ReceiptLink.' . \App\Services\ReceiptAllocation::editLockMessageKey($editLockReason));
+            foreach ($submittedTerms as $key => $value) {
+                if (!array_key_exists($key, $before) || !is_scalar($value)
+                    || !\App\Services\InvoiceLifecyclePolicy::sameValue($key, $value, $before[$key])) {
+                    throw new \DomainException($lockedMessage);
                 }
             }
+            $checkFile = $this->request->getFile('check_scan');
+            if ($checkFile && $checkFile->getError() !== UPLOAD_ERR_NO_FILE) {
+                throw new \DomainException($lockedMessage);
+            }
+            if ($providerFields) {
+                $allocations = $this->financeMutationService->lockPayouts((int) $clinicId, (int) $id);
+                if ($splitVersion !== FinanceMutationService::allocationVersion($allocations)
+                    || !\App\Services\ProviderAllocationRoundtripPolicy::unchanged($allocations, $post, (int) ($before['patient_id'] ?? 0))) {
+                    throw new \DomainException($lockedMessage);
+                }
+            }
+            $financeData = array_intersect_key($post, array_flip($metadata));
+            if (($financeData['service_type'] ?? '') === '') {
+                unset($financeData['service_type']);
+            }
+            if (!$financeData || array_filter($financeData, 'is_array')) {
+                throw new \DomainException(lang('Finance.editRejected'));
+            }
             if ($this->financeModel->update($id, $financeData)) {
-                $checkFile = $this->request->getFile('check_scan');
-                if ($checkFile && $checkFile->isValid() && ($this->request->getPost('payment_method') === 'check')) {
-                    $validation = $this->validateCheckScan($checkFile);
-                    if ($validation !== null) {
-                        $rolledBack = $this->db->transRollback();
-                        return $this->retryDirectEdit($finance, $rolledBack ? 'Finance.editCheckScan' : 'Finance.saveUnconfirmed');
-                    }
-                    $financeRecord = $this->financeModel->find($id) ?: ['id' => $id, 'paid_date' => $paidDate];
-                    $archiveName = $this->generateFinanceArchiveName($financeRecord, (int) $clinicId, 'check_scan', $checkFile);
-                    $this->attachmentModel->supersedePrevious($clinicId, 'finance', $id, 'check_scan');
-                    $this->storageService->storeInTransaction($this->db, $checkFile, $clinicId, 'finance', $id, 'check_scan', [
-                        'display_name' => $archiveName,
-                    ], $undoUpload);
-                }
-
-                if ($writeAllocations) {
-                    $this->upsertProviderPayouts((int) $clinicId, (int) $id, $patientId, $totalAmount, $allocations);
-                }
-
                 // Use the locked original record for audit identity, never stripped metadata fields.
-                $auditPatientId = (int) ($before['patient_id'] ?? $patientId);
-                $auditType = (string) ($before['transaction_type'] ?? $currentType);
-                $auditAmount = (float) ($before['amount'] ?? $amount);
+                $auditPatientId = (int) ($before['patient_id'] ?? 0);
+                $auditType = (string) ($before['transaction_type']);
+                $auditAmount = \App\Services\ProviderCurrencySummary::native(
+                    $before['amount'] ?? null,
+                    (new \App\Services\FinanceBookedCurrency($this->db))->documentUnit((int) $clinicId, (int) $id)
+                );
                 $patient = $auditPatientId > 0 ? $this->patientModel->where('clinic_id', $clinicId)->find($auditPatientId) : null;
                 $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
@@ -2733,16 +2590,16 @@ class Finance extends BaseController
                 if (!$this->activityLogger->logFinanceActivity(
                     'update',
                     $id,
-                    "Financial transaction updated for {$patientName} - {$auditType} of " . settings()->getCurrencySymbol() . number_format($auditAmount, 2)
+                    "Financial transaction updated for {$patientName} - {$auditType} of {$auditAmount}",
+                    ['details_before' => array_intersect_key($before, $financeData), 'details_after' => $financeData]
                 )) {
                     throw new \RuntimeException('Finance update audit failed.');
                 }
 
                 if ($this->db->transStatus() === false) {
-                    $this->rollbackFinanceUpload($undoUpload ?? null);
+                    $this->rollbackFinanceUpload(null);
                     return $this->retryDirectEdit($finance, $this->db->transDepth === 0 ? 'Finance.editRejected' : 'Finance.saveUnconfirmed');
                 }
-                $undoUpload = null;
                 $commitAttempted = true;
                 if (!$this->db->transCommit()) {
                     throw new \RuntimeException('Finance update commit failed.');
@@ -2758,12 +2615,12 @@ class Finance extends BaseController
                     ->with('success', lang('Studio.noticeTransactionUpdated'));
             }
 
-            $this->rollbackFinanceUpload($undoUpload ?? null);
+            $this->rollbackFinanceUpload(null);
             return $this->retryDirectEdit($finance, $this->db->transDepth === 0 ? 'Finance.editRejected' : 'Finance.saveUnconfirmed');
         } catch (\Throwable $e) {
             $canConfirmRollback = !$commitAttempted && $this->db->transDepth === 1;
-            $this->rollbackFinanceUpload($undoUpload ?? null);
-            log_message('error', 'FINANCE_UPDATE_WITH_SPLIT_FAILED');
+            $this->rollbackFinanceUpload(null);
+            log_message('error', 'FINANCE_DETAILS_UPDATE_FAILED');
             if (!$canConfirmRollback || $this->db->transDepth !== 0) {
                 return $this->retryDirectEdit($finance, 'Finance.saveUnconfirmed');
             }
@@ -5307,12 +5164,12 @@ class Finance extends BaseController
                     'counterparty_name' => $finance['counterparty_name'] ?? '',
                     'expense_category' => $finance['expense_category'] ?? '',
                     'subject_type' => ($type === 'expense') ? 'counterparty' : 'patient',
-                    'edit_mode' => $type !== 'payment' ? 'full' : (!empty($finance['standalone_receipt']) ? 'locked' : 'details'),
+                    'edit_mode' => \App\Services\ReceiptAllocation::editMode($type, !empty($finance['standalone_receipt'])),
                     'can_correct_receipt' => $canCorrectList && $type === 'payment'
                         && empty($advisoryReasons[(int) ($finance['id'] ?? 0)])
                         && empty($finance['standalone_receipt_ambiguous'])
                         && strtolower((string) ($finance['payment_status'] ?? '')) !== 'cancelled',
-                    'correct_url' => site_url('finance/' . (int) ($finance['id'] ?? 0)) . '?correct=1&return_to=finance#receipt-links',
+                    'correct_url' => site_url('finance/' . (int) ($finance['id'] ?? 0)) . '?correct=1#receipt-links',
                 ];
                 if ($receiptStatus['effective']) {
                     $rowData['payment_status_label'] = lang($receiptStatus['label_key']);
@@ -5333,6 +5190,7 @@ class Finance extends BaseController
                 'draw' => $draw,
                 'recordsTotal' => $totalRecords,
                 'recordsFiltered' => $filteredRecords,
+                'ledger_ref' => \App\Libraries\PatientHistoryReturn::rememberFinance(session(), $searchValue, $start, $length, $orderColumn . ':' . $orderDir),
                 'data' => $data
             ]);
 
@@ -6262,7 +6120,7 @@ class Finance extends BaseController
             if (!$canEdit) {
                 $reasonCode = $info['reason_code'] ?? null;
                 $reasonKey = $reasonCode !== null && $reasonCode !== 'receipt_links_disabled'
-                    ? \App\Services\ReceiptAllocation::restrictionReasonKey($reasonCode)
+                    ? \App\Services\ReceiptAllocation::restrictionReasonKey($reasonCode, $record)
                     : 'reasonViewOnly';
                 return $panel + [
                     'restricted' => true,
@@ -6276,7 +6134,7 @@ class Finance extends BaseController
                 if ($reasonCode !== null && $reasonCode !== 'receipt_links_disabled' && $reasonCode !== 'already_voided') {
                     return $panel + [
                         'restricted' => true,
-                        'restricted_reason' => \App\Services\ReceiptAllocation::restrictionReasonKey($reasonCode),
+                        'restricted_reason' => \App\Services\ReceiptAllocation::restrictionReasonKey($reasonCode, $record),
                         'evidence_needed' => $info['evidence_needed'],
                         'reviewer_role' => $info['reviewer_role'],
                     ];
@@ -6285,7 +6143,7 @@ class Finance extends BaseController
             }
             $canClassifyNow = !empty($info['can_classify']);
             if (!$patient || !$unit || ($record['currency'] ?? '') !== $unit || (!$info['eligible'] && !$canClassifyNow)) {
-                $reasonKey = \App\Services\ReceiptAllocation::restrictionReasonKey($info['reason_code'] ?? null);
+                $reasonKey = \App\Services\ReceiptAllocation::restrictionReasonKey($info['reason_code'] ?? null, $record);
                 if ($reasonKey === 'restricted' && !empty($info['restricted_reason']) && $info['restricted_reason'] !== 'restricted') {
                     $reasonKey = $info['restricted_reason'];
                 }

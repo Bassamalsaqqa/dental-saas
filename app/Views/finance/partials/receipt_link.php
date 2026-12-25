@@ -411,11 +411,14 @@ $jsConfig = [
             <?php else: ?>
                 <p><?php if (!empty($panel['restricted_reason']) && is_string($panel['restricted_reason'])): ?><?= $msgText($panel['restricted_reason']) ?><?php else: ?><?= $t('restricted') ?><?php endif ?></p>
             <?php endif ?>
-            <?php if ($evidenceNeeded !== '' && $evidenceNeeded !== 'none'): ?>
+            <?php if (!in_array($evidenceNeeded, ['', 'none', 'manager_reconciliation'], true)): ?>
                 <?php $evKey = 'evidence_' . $evidenceNeeded; ?>
                 <?php if ($tRaw($evKey) !== 'ReceiptLink.' . $evKey): ?>
                     <p class="rl-meta"><?= $t($evKey) ?></p>
                 <?php endif ?>
+            <?php endif ?>
+            <?php if (!$requiresClassification && !$canShowClassify && $classStatus !== 'classified_income' && ($panel['restricted_reason'] ?? '') !== 'reasonViewOnly'): ?>
+                <p><?= $t('reconcileEvidence') ?></p>
             <?php endif ?>
             <?php if ($reviewerRole !== ''): ?>
                 <?php $revKey = 'reviewer_' . $reviewerRole; ?>
@@ -426,7 +429,11 @@ $jsConfig = [
             <?php if ($refundedCents > 0): ?>
                 <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
             <?php endif ?>
-            <?php if (!empty($panel['clinical_source_url']) && ($panel['restricted_reason'] ?? '') === 'reasonClinicalLink'): ?>
+            <?php if (!empty($panel['contract_url'])): ?>
+                <a class="button secondary" href="<?= esc($panel['contract_url'], 'attr') ?>"><?= $t('openContract') ?></a>
+            <?php elseif (!empty($panel['payout_link'])): ?>
+                <a class="button secondary" href="#provider-payouts"><?= $t('openPayouts') ?></a>
+            <?php elseif (!empty($panel['clinical_source_url']) && ($panel['restricted_reason'] ?? '') === 'reasonClinicalLink'): ?>
                 <div class="rl-actions">
                     <a class="button secondary" href="<?= esc((string) $panel['clinical_source_url'], 'attr') ?>"><?= esc(lang('Finance.viewClinicalRecord')) ?></a>
                 </div>
@@ -598,7 +605,8 @@ $jsConfig = [
             $refundTreasury = new FinanceTreasuryService();
         ?>
             <h2 tabindex="-1" autofocus><?= $t('correct') ?></h2>
-            <p class="rl-meta"><?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
+            <p class="rl-meta"><?php if (in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
+                <?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
 
             <?php if (!empty($choices['uncertain']) || !empty($choices['incompatible'])): ?>
                 <p class="rl-notice rl-notice--warning"><?= $t('partial') ?></p>

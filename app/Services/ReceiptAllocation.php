@@ -10,6 +10,8 @@ final class ReceiptAllocation
     public const TABLE = 'finance_receipt_links';
     public const OPERATIONS = ['apply', 'move', 'release', 'refund', 'void'];
     public const REFUND_METHODS = ['cash', 'card', 'bank_transfer', 'check', 'other'];
+    public const DIRECT_TYPES = ['payment', 'refund', 'adjustment'];
+    public const EDITABLE_DETAILS = ['service_type', 'description', 'service_details', 'notes'];
     public const MAX_LEG_COUNT = 254;
 
     public function __construct(private BaseConnection $db) {}
@@ -82,12 +84,12 @@ final class ReceiptAllocation
     }
 
     /** Plain-language ReceiptLink key explaining why a receipt cannot be corrected automatically. */
-    public static function restrictionReasonKey(?string $reasonCode): string
+    public static function restrictionReasonKey(?string $reasonCode, array $row = []): string
     {
         return match ($reasonCode) {
             'already_voided' => 'alreadyVoided',
             'receipt_links_disabled' => 'writesDisabled',
-            'has_clinical_link' => 'reasonClinicalLink',
+            'has_clinical_link' => $row ? self::sourceRestrictionKey($row) : 'reasonClinicalLink',
             'has_provider_payouts' => 'reasonProviderPayout',
             'has_unlinked_payments' => 'reasonUnlinkedPayments',
             'ambiguous_legacy_refund' => 'evidence_review_patient_refunds',
@@ -182,8 +184,18 @@ final class ReceiptAllocation
         return null;
     }
 
+    /** Presentation only. Writers reacquire the history under the document lock. */
+    public static function editMode(string $type, bool $linked): string
+    {
+        if (!in_array($type, self::DIRECT_TYPES, true)) {
+            return 'full';
+        }
+        return $linked ? 'locked' : 'details';
+    }
+
     /**
-     * Authoritative edit lock classification for a payment document:
+     * Authoritative edit lock classification for posted direct documents:
+     * - 'direct_history': a standalone refund or adjustment (metadata only)
      * - 'linked': has finance_receipt_links history (no direct edits permitted)
      * - 'unlinked_payments': has finance_payments rows without receipt links (metadata-only edits permitted)
      * - 'classified': has recorded receipt_classify decision (metadata-only edits permitted)
@@ -193,11 +205,14 @@ final class ReceiptAllocation
     public static function directEditLockReason(BaseConnection $db, int $clinic, array $finance, bool $lock = false): ?string
     {
         $id = (int) ($finance['id'] ?? 0);
-        if ($clinic <= 0 || $id <= 0 || strtolower((string) ($finance['transaction_type'] ?? '')) !== 'payment') {
+        if ($clinic <= 0 || $id <= 0 || !in_array($finance['transaction_type'] ?? '', self::DIRECT_TYPES, true)) {
             return null;
         }
         if (self::history($db, $clinic, $id, $lock)) {
             return 'linked';
+        }
+        if ($finance['transaction_type'] !== 'payment') {
+            return 'direct_history';
         }
         if ($db->tableExists('finance_payments')) {
             $sql = $db->table('finance_payments')->select('id')
@@ -211,7 +226,7 @@ final class ReceiptAllocation
             return 'classified';
         }
         if (!empty($finance['examination_id']) || !empty($finance['source_entity_type'])) {
-            return 'clinical_linked';
+            return self::isClinicalSource($finance) ? 'clinical_linked' : self::sourceRestrictionKey($finance);
         }
         return 'posted';
     }
@@ -223,6 +238,8 @@ final class ReceiptAllocation
             'linked' => 'locked',
             'unlinked_payments' => 'unlinkedEditLocked',
             'clinical_linked' => 'clinicalEditLocked',
+            'reasonContractLink', 'reasonSourceLink' => $lockReason,
+            'direct_history' => 'directHistoryLocked',
             'posted' => 'postedEditLocked',
             default => 'classificationEditLocked',
         };

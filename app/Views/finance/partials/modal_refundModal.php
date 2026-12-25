@@ -18,7 +18,7 @@
                     <?= csrf_field() ?>
                     <input type="hidden" name="expected_receipt_id" value="" data-expected-receipt-id>
 <div class="finance-task-body"><?php $financeTaskKind='refund';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
-<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(workflow_context_url('finance/'.(int)$finance['id'].'?review=payments', $return_to ?? '').'#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                     <p class="rl-notice rl-notice--restricted" role="status" data-targeted-receipt-stale hidden><?= esc(lang('ReceiptLink.selectedReceiptStale')) ?></p>
                     <div class="fr-field">
                         <label for="refundReceipt"><?= esc(lang('Finance.refundReceiptLimit')) ?></label>

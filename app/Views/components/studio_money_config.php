@@ -33,6 +33,7 @@ if ($moneyMode === 'payables') {
     }, $moneyView ? ($rows ?? []) : []);
 }
 $moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'finance/getFinancesData':($moneyMode==='partners'?'providers/data':'finance/payouts/data')),'base'=>base_url('finance'),'statsUrl'=>in_array($moneyMode,['payouts','payables'],true)?null:base_url($moneyMode==='ledger'?'finance/stats':'providers/stats'),'supplierUrl'=>base_url('inventory/suppliers/quick-create'),
+    'ledgerReturn' => $ledger_return ?? null,
     'localRows' => $moneyBills,
     'currencyUnknown' => lang('Finance.providerCurrencyUnknown'),
     'permissions' => [

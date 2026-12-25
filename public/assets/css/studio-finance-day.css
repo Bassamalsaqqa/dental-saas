@@ -1,21 +1,16 @@
 .finance-day { min-width: 0; }
 .finance-day h3 { margin: 0; font-size: var(--studio-font-18, 18px); }
 .finance-day .finance-day-net { font-size: var(--studio-font-28, 28px); font-variant-numeric: tabular-nums; }
-.finance-day summary {
-    min-height: 44px;
-    padding: 10px 14px;
-    background: var(--color-surface-tonal);
-    border-radius: var(--radius-control, 11px);
-    font-weight: 700;
-    cursor: pointer;
-}
-.finance-day :is(summary, input, a):focus-visible {
+.finance-day :is(input, a):focus-visible {
     outline: 3px solid var(--color-focus, currentColor);
     outline-offset: 3px;
 }
-.finance-day details > * + * { margin-block-start: 12px; }
-.finance-day details:target { scroll-margin-block-start: 6rem; }
+.finance-day section > * + * { margin-block-start: 12px; }
+.finance-day section:target { scroll-margin-block-start: 6rem; }
 .finance-day ul { list-style: none; padding: 0; }
+@media screen {
+    .finance-day ul { max-block-size: min(45vh, 30rem); overflow: auto; }
+}
 .finance-day li {
     display: grid;
     grid-template-columns: 2fr 1.5fr 1fr 1fr;

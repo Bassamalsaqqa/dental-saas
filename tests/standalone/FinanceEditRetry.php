@@ -14,7 +14,7 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2) . '/app/');
     foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceEditRetry',
-        'Services/FinanceMutationService', 'Services/FinanceSettlementRequestService', 'Services/FinanceWebMoney'] as $file) {
+        'Services/ReceiptAllocation', 'Services/ProviderCurrencySummary', 'Services/FinanceMutationService', 'Services/FinanceSettlementRequestService', 'Services/FinanceWebMoney'] as $file) {
         require APPPATH . $file . '.php';
     }
     set_error_handler(static fn($level, $message) => throw new ErrorException($message));
@@ -88,7 +88,7 @@ namespace {
     $fixture->post['internal_note'] = 'Second note';
     $two = FormRetry::issue($fixture, $path, $reject());
     $read = fn($token, $row) => FormRetry::take($fixture, $path, $token, review:
-        fn($retry) => FinanceEditRetry::review($retry, $row, []));
+        fn($retry) => FinanceEditRetry::review($retry, $row));
     $deny = function ($target, $token) use ($fixture) {
         try {
             FormRetry::take($fixture, $target, $token);
@@ -103,19 +103,20 @@ namespace {
     $first = $read($one, $invoice);
     $deny($path, $one);
     check($first['draft'] === ['internal_note'=>'First <note>'], 'Only the note may return');
-    $payment = FinanceEditRetry::rejected($fixture, $direct, null, ['amount_original'=>'Finance.creationFields.amount_original']);
-    check($payment['draft']['provider_name_snapshot'] === [3=>'Guest'] && $payment['reattach']
-        && !array_intersect(array_keys($payment['draft']), ['csrf','check_scan','request_key','internal_note','rendered_context','transaction_type']),
-        'Allowed direct fields only');
-    check(!isset(FinanceEditRetry::review($payment, $direct, [['id'=>12]])['draft']), 'Changed allocation');
-    check(!isset(FinanceEditRetry::review($payment, ['patient_id'=>8] + $direct, [])['draft']), 'Changed patient');
+    $payment = FinanceEditRetry::rejected($fixture, $direct, null, ['service_type'=>'Finance.creationFields.service_type']);
+    check($payment['draft'] === ['description'=>'Forged text', 'notes'=>'Private draft'] && !isset($payment['reattach']),
+        'Only descriptive fields may return');
+    $old = $payment;
+    $old['draft'] += ['amount_original'=>'999', 'provider_name_snapshot'=>[3=>'Guest']];
+    check(FinanceEditRetry::review($old, $direct)['draft'] === $payment['draft'], 'Strip obsolete financial drafts');
+    check(!isset(FinanceEditRetry::review($payment, ['patient_id'=>8] + $direct)['draft']), 'Changed patient');
     $viewModule = 'finance';
     foreach (['en','ar'] as $locale) {
         foreach (['Finance','Studio','ActivityLog'] as $group) $labels[$group] = require APPPATH . "Language/$locale/$group.php";
         $render = function ($finance, $retry) use ($return) {
             if (isset($retry['message'])) $retry['error'] = lang($retry['message']);
             return view('finance/edit', ['finance'=>$finance, 'directRetry'=>$retry, 'directDraft'=>$retry['draft'] ?? [],
-                'provider_payouts'=>[], 'base_currency'=>'ILS', 'currency_options'=>['ILS','USD'], 'return_to'=>$return,
+                'payment_edit_lock'=>'posted', 'provider_payouts'=>[], 'base_currency'=>'ILS', 'currency_options'=>['ILS','USD'], 'return_to'=>$return,
                 'patients'=>[['id'=>9, 'first_name'=>'Selected', 'last_name'=>'Patient']]]);
         };
         if ($locale === 'ar') $first = $read($first['languageRetry'], $invoice);
@@ -125,11 +126,11 @@ namespace {
             && str_contains($html, 'data-recovered') && str_contains($html, 'href="/'.$return.'"')
             && str_contains($html, esc(lang('Finance.invoiceChangeRejected'))) && str_contains($html, 'href="#invoiceInternalNote"')
             && !str_contains($html, 'Forged text') && !str_contains($html, 'Other error'), 'Invoice recovery ' . $locale);
-        $html = $render($direct, FinanceEditRetry::review($payment, $direct, []));
-        check(str_contains($html, 'Private draft') && str_contains($html, 'href="#amountOriginal"')
-            && str_contains($html, esc(lang('Finance.creationFields.amount_original')))
+        $html = $render($direct, FinanceEditRetry::review($payment, $direct));
+        check(str_contains($html, 'Private draft') && str_contains($html, 'href="#entry-service"')
+            && str_contains($html, esc(lang('Finance.creationFields.service_type')))
             && str_contains($html, FinanceSettlementRequestService::parentVersion($direct))
-            && str_contains($html, 'id="exchangeRate" value=""') && !str_contains($html, 'Other problem'), 'Direct edit ' . $locale);
+            && !str_contains($html, 'id="exchangeRate"') && !str_contains($html, 'Other problem'), 'Direct edit ' . $locale);
         foreach ([$invoice, $direct] as $row) {
             $unknown = FinanceEditRetry::rejected($fixture, $row, 'Finance.saveUnconfirmed');
             check(!isset($unknown['draft']), 'No recovery after unknown result');

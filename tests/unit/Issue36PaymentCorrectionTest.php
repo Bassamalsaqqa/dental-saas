@@ -201,6 +201,18 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             'activity_logs' => [],
         ]), 7, $invoice));
 
+        foreach (['refund', 'adjustment'] as $type) {
+            $row = ['transaction_type' => $type] + $payment;
+            self::assertSame('direct_history', ReceiptAllocation::directEditLockReason($makeDb([]), 7, $row));
+        }
+        foreach (['contract' => 'reasonContractLink', 'legacy_import' => 'reasonSourceLink'] as $source => $key) {
+            $row = $payment + ['source_entity_type' => $source];
+            self::assertSame($key, ReceiptAllocation::restrictionReasonKey('has_clinical_link', $row));
+            self::assertSame($key, ReceiptAllocation::editLockMessageKey(
+                ReceiptAllocation::directEditLockReason($makeDb([]), 7, $row)
+            ));
+        }
+
         self::assertSame('posted', ReceiptAllocation::directEditLockReason($makeDb([
             'finance_receipt_links' => [],
             'finance_payments' => [],
@@ -393,7 +405,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             ]);
             self::assertStringContainsString(lang('ReceiptLink.restrictedTitle'), $html);
             self::assertStringContainsString(lang('ReceiptLink.reasonUnlinkedPayments'), $html);
-            self::assertStringContainsString(lang('ReceiptLink.evidence_manager_reconciliation'), $html);
+            self::assertStringContainsString(lang('ReceiptLink.reconcileEvidence'), $html);
             self::assertStringContainsString(lang('ReceiptLink.reviewer_clinic_manager'), $html);
             self::assertStringNotContainsString('data-rl-form=', $html);
 
@@ -519,7 +531,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         $studioMoneyJs = (string) file_get_contents(FCPATH . 'assets/js/studio-money.js');
         self::assertStringContainsString('row.can_correct_receipt===true', $studioMoneyJs);
         self::assertStringContainsString("row.edit_mode!=='locked'", $studioMoneyJs);
-        self::assertStringContainsString('return_to=finance', $studioMoneyJs);
+        self::assertStringContainsString('withReturn(row.correct_url)', $studioMoneyJs);
+        self::assertStringContainsString('ledger_ref', $studioMoneyJs);
 
         // Standalone reversal row in workspace_finances routes to #receipt-links (not #receipt-<id>).
         $standaloneRevData = [
@@ -764,7 +777,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         $editStart = strpos($financeController, 'public function edit($id)');
         $editEnd = strpos($financeController, 'public function update($id)', $editStart);
         $editMethod = substr($financeController, $editStart, $editEnd - $editStart);
-        self::assertStringContainsString("&& \$paymentEditLock === null;", $editMethod);
+        self::assertStringNotContainsString('restoreChoices', $editMethod);
+        self::assertStringContainsString("'patients' => \$patient ? [\$patient] : []", $editMethod);
         self::assertStringContainsString('$paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason(', $editMethod);
 
         $showStart = strpos($financeController, 'public function show($id)');

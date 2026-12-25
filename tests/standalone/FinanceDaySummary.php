@@ -194,5 +194,7 @@ foreach (['en', 'ar'] as $locale) {
     $crossPageHtml = html_entity_decode(renderDay(['day' => $crossPageSummary] + $gross, true), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     same(false, str_contains($crossPageHtml, 'finance/77?return_to=finance%3F&correct=1#receipt-links'));
     same(true, str_contains($crossPageHtml, 'finance/78?return_to=finance%3F&correct=1#receipt-links'));
+    $laterPage = renderDay(['day' => ['page' => 2] + $crossPageSummary] + $gross, true);
+    same(true, str_contains($laterPage, 'finance/78?return_to=finance%3Fday_page%3D2'));
 }
 echo "Finance day summary passed $checks checks\n";

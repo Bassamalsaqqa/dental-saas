@@ -79,10 +79,7 @@ class FinanceApiMutationService
 
     public const HISTORY_SENSITIVE_FIELDS = InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS;
 
-    /** Existing direct payment/refund metadata editing remains compatible; expense history is stricter. */
-    public const NON_EXPENSE_METADATA_FIELDS = [
-        'counterparty_name', 'due_date', 'description', 'service_details', 'service_type',
-    ];
+    public const NON_EXPENSE_METADATA_FIELDS = ReceiptAllocation::EDITABLE_DETAILS;
 
     public const STRICT_IMMUTABLE_FIELDS = [
         'transaction_type',
@@ -147,21 +144,6 @@ class FinanceApiMutationService
         if ($this->db->transStatus() === false || !$this->db->transCommit()) {
             throw new \RuntimeException('Unable to commit finance transaction.');
         }
-    }
-
-    private function sameValue(string $field, mixed $new, mixed $old): bool
-    {
-        $numeric = ['amount', 'discount_amount', 'tax_percentage', 'amount_original', 'exchange_rate',
-            'tax_amount', 'total_amount', 'amount_paid', 'balance_due', 'id', 'clinic_id', 'created_by',
-            'patient_id', 'examination_id', 'supplier_id', 'source_entity_id'];
-        if ($new === null || $new === '') {
-            return $old === null || $old === '';
-        }
-        if (in_array($field, $numeric, true)) {
-            return is_numeric($new) && is_numeric($old) && is_finite((float) $new)
-                && (float) $new === (float) $old;
-        }
-        return (string) $new === (string) ($old ?? '');
     }
 
     /** Override only in isolated fault-injection tests. */
@@ -283,11 +265,11 @@ class FinanceApiMutationService
             $forbidden = array_merge(self::STRICT_IMMUTABLE_FIELDS, self::COMPUTED_FIELDS, ['updated_at']);
             foreach ($payload as $field => $value) {
                 if (in_array($field, $forbidden, true)) {
-                    if (!$this->sameValue($field, $value, $existing[$field] ?? null)) {
+                    if (!InvoiceLifecyclePolicy::sameValue($field, $value, $existing[$field] ?? null)) {
                         throw new FinanceConflictException('Field ' . $field . ' cannot be changed directly. Use the existing correction or settlement workflow.');
                     }
                     unset($payload[$field]);
-                } elseif ($this->sameValue($field, $value, $existing[$field] ?? null)) {
+                } elseif (InvoiceLifecyclePolicy::sameValue($field, $value, $existing[$field] ?? null)) {
                     // Never revalue historical records for identical full-object roundtrips.
                     unset($payload[$field]);
                 }
@@ -302,13 +284,13 @@ class FinanceApiMutationService
             if ($editLockReason === 'linked') {
                 throw new FinanceValidationException(['receipt'=>lang('ReceiptLink.locked')]);
             }
-            if ($editLockReason !== null && ReceiptAllocation::changesClassifiedTerms($existing, $payload)) {
+            if ($editLockReason !== null && array_diff(array_keys($payload), ReceiptAllocation::EDITABLE_DETAILS)) {
                 throw new FinanceConflictException(lang('ReceiptLink.' . ReceiptAllocation::editLockMessageKey($editLockReason)));
             }
             InvoiceLifecyclePolicy::assertCanUpdate($existing, array_keys($payload));
 
             $historyFields = self::HISTORY_SENSITIVE_FIELDS;
-            if (in_array((string) ($existing['transaction_type'] ?? ''), ['payment', 'refund'], true)) {
+            if (in_array((string) ($existing['transaction_type'] ?? ''), ReceiptAllocation::DIRECT_TYPES, true)) {
                 $historyFields = array_diff($historyFields, self::NON_EXPENSE_METADATA_FIELDS);
             }
             $isHistorySensitiveChange = array_intersect(array_keys($payload), $historyFields) !== [];

@@ -85,9 +85,17 @@ $check(PatientHistoryReturn::restoreDirectory($directory, $list) === [
 ], 'Directory state excludes patient records');
 $check(PatientHistoryReturn::restore($directory, 101, $list) === null, 'No cross-purpose ref');
 $check(PatientHistoryReturn::rememberDirectory($directory, $term, 100, 100, 'asc') === $list, 'Same directory state reuses the ref');
+$ledger = PatientHistoryReturn::rememberFinance($directory, $term, 10, 10, '0:asc');
+$check(is_string($ledger) && preg_match('/^[a-f0-9]{32}$/D', $ledger), 'Opaque finance ref');
+$check(PatientHistoryReturn::restoreFinance($directory, $ledger) === [
+    'search'=>$term, 'start'=>10, 'length'=>10, 'sort'=>'0:asc',
+], 'Restore finance filters and paging');
+$check(PatientHistoryReturn::restoreDirectory($directory, $ledger) === null
+    && PatientHistoryReturn::restoreFinance($directory, $list) === null, 'Separate finance and patient searches');
 foreach ([['user_id'=>99],['active_clinic_id'=>4],['global_mode'=>true],['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $change) {
     $directory->scope = $change + ['user_id'=>8, 'active_clinic_id'=>12];
     $check(PatientHistoryReturn::restoreDirectory($directory, $list) === null, 'Different directory scope');
+    $check(PatientHistoryReturn::restoreFinance($directory, $ledger) === null, 'Different finance scope');
 }
 $directory->scope = ['user_id'=>8, 'active_clinic_id'=>12];
 for ($i=0; $i<18; $i++) PatientHistoryReturn::rememberDirectory($directory, 'file '.$i, 0, 50, 'desc');

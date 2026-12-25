@@ -220,6 +220,10 @@ class FinanceModel extends TenantAwareModel
         if (!$row) {
             throw new \DomainException('Expense history target does not belong to the active clinic.');
         }
+        if (in_array($row['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)
+            && array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)) {
+            throw new \DomainException('Posted financial terms cannot be edited directly.');
+        }
         if (($row['transaction_type'] ?? '') !== 'expense') {
             return $data;
         }

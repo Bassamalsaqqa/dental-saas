@@ -5,7 +5,7 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
 ?>
-<div id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
+<div data-history-ref="<?= esc($workspace_history['filter_ref'] ?? '', 'attr') ?>" id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
 <section class="patient-finance-workspace"><div class="patient-form-stack">
     <div class="management-actions">
         <?php if (!empty($patientPaymentUrl)): ?>
@@ -33,6 +33,8 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     <?php endif ?>
 <?php
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
+$historyRef = $workspace_history['filter_ref'] ?? null;
+if ($historyRef) $ledgerReturnTo .= '&history_ref=' . $historyRef;
 $largeLedger = count($financialLedgerRows) > 100;
 if ($largeLedger) {
     $query = $workspace_history['query'] ?? [];
@@ -69,12 +71,10 @@ if ($largeLedger) {
     $offset = ($page - 1) * 100;
     $financialLedgerRows = array_map(static fn($key) => $financialLedgerRows[$key],
         array_slice(array_keys($keys), $offset, 100));
-    $filters = ['tab' => 'finances', 'ledger_sort' => $column, 'ledger_dir' => $direction,
-        'history_start' => $query['start'] ?? null, 'history_end' => $query['end'] ?? null];
-    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query($filters + ['ledger_page' => $page,
-        'ledger_query' => $term !== '' ? bin2hex($term) : null]);
+    $filters = ['tab' => 'finances', 'ledger_sort' => $column, 'ledger_dir' => $direction, 'history_ref' => $historyRef];
+    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query($filters + ['ledger_page' => $page]);
     $ledgerUrl = static fn(int $number) => site_url('patient/' . (int) $patient['id']) . '?'
-        . http_build_query($filters + ['history_q' => $term, 'ledger_page' => $number]) . '#finances-tab';
+        . http_build_query($filters + ['ledger_page' => $number]) . '#finances-tab';
 ?>
     <nav class="management-actions" id="ledger-pages" data-ledger-return="<?= esc($ledgerReturnTo, 'attr') ?>" aria-label="<?= esc(lang('UI.patientTabFinancials'), 'attr') ?>">
         <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($ledgerUrl($page - 1), 'attr') ?>"><?= esc(lang('Studio.previous')) ?></a><?php endif ?>

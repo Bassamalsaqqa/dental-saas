@@ -37,7 +37,7 @@ if ($receiptMismatch) {
                         <input type="hidden" name="salary_group" value="<?= esc($salaryGroup, 'attr') ?>">
                     <?php endif; ?>
 <div class="finance-task-body"><?php $financeTaskKind='payment';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
-<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(base_url('finance/'.(int)$finance['id']).'?review=payments#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
+<div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(workflow_context_url('finance/'.(int)$finance['id'].'?review=payments', $return_to ?? '').'#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                     <?php if (!empty($receiptDraft['expired'])): ?>
                         <p class="money-warning" role="alert"><?= esc(lang('ReceiptHandoff.expired')) ?></p>
                     <?php elseif ($receiptMismatch): ?>

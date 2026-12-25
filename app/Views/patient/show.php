@@ -413,7 +413,7 @@ foreach ($finances as $financeItem) {
     $restrictionReason = null;
     if ($transactionType === 'payment' && !$canCorrectPayment) {
         $reasonKey = $advisoryReasonCode !== null
-            ? \App\Services\ReceiptAllocation::restrictionReasonKey($advisoryReasonCode)
+            ? \App\Services\ReceiptAllocation::restrictionReasonKey($advisoryReasonCode, $financeItem)
             : \App\Services\ReceiptAllocation::ledgerPaymentRestriction(
                 $financeItem,
                 $receiptStatus,

@@ -51,8 +51,8 @@ $figures = static function (array $values) use ($label, $money): void { ?>
         <?php if (!$summary['count']): ?>
             <p><?= $label('empty') ?></p>
         <?php else: ?>
-            <details id="finance-day-rows" <?= $summary['showRows'] ? 'open' : '' ?>>
-                <summary><?= $label('rows') ?> <bdi>(<?= (int) $summary['count'] ?>)</bdi></summary>
+            <section id="finance-day-rows" aria-labelledby="day-rows-heading">
+                <h3 id="day-rows-heading"><?= $label('rows') ?> <bdi>(<?= (int) $summary['count'] ?>)</bdi></h3>
                 <ul>
                     <?php
                     $voidedFinanceIds = is_array($summary['voided_finance_ids'] ?? null) ? $summary['voided_finance_ids'] : [];
@@ -65,7 +65,8 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             }
                         }
                     }
-                    $dayReturnTo = 'finance?' . http_build_query($period ?? []);
+                    $dayPage = (int) ($summary['page'] ?? 1);
+                    $dayReturnTo = 'finance?' . http_build_query(($period ?? []) + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
@@ -139,10 +140,10 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         <?php endif ?>
                     </footer>
                 <?php endif ?>
-            </details>
+            </section>
         <?php endif ?>
-        <details>
-            <summary><?= $label('count') ?></summary>
+        <section>
+            <h3><?= $label('count') ?></h3>
             <p><?= $label('openingHelp') ?></p>
             <?php if ($summary['cash'] === null): ?>
                 <p class="money-warning"><?= $label('cashGap') ?></p>
@@ -167,7 +168,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                     </dl>
                 </div>
             <?php endif ?>
-        </details>
+        </section>
     <?php endif ?>
     <h3><?= $label('grossReport') ?></h3>
     <p><?= $label('scope') ?></p>

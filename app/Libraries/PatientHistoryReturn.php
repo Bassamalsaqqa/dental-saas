@@ -7,6 +7,7 @@ final class PatientHistoryReturn
 {
     private const PREFIX = 'patient_history_';
     private const DIRECTORY = 'patient_directory_';
+    private const FINANCE = 'finance_directory_';
     private const VISITS = 'appointment_search_';
     private const LIMIT = 16;
     private const TTL = 600;
@@ -56,16 +57,31 @@ final class PatientHistoryReturn
      * reference travels in navigation URLs. Always re-read results on return. */
     public static function rememberDirectory(object $session, string $search, int $start, int $length, string $sort): ?string
     {
-        $scope = self::scope($session, null);
-        if (!$scope || strlen($search) > 1024) return null;
-        return self::store($session, self::DIRECTORY, $scope, [
-            'list' => compact('search', 'start', 'length', 'sort'),
-        ])['list'];
+        return self::rememberList($session, self::DIRECTORY, $search, $start, $length, $sort);
     }
 
     public static function restoreDirectory(object $session, mixed $ref): ?array
     {
         return self::read($session, self::DIRECTORY, null, $ref);
+    }
+
+    public static function rememberFinance(object $session, string $search, int $start, int $length, string $sort): ?string
+    {
+        return self::rememberList($session, self::FINANCE, $search, $start, $length, $sort);
+    }
+
+    private static function rememberList(object $session, string $prefix, string $search, int $start, int $length, string $sort): ?string
+    {
+        $scope = self::scope($session, null);
+        if (!$scope || strlen($search) > 1024) return null;
+        return self::store($session, $prefix, $scope, [
+            'list' => compact('search', 'start', 'length', 'sort'),
+        ])['list'];
+    }
+
+    public static function restoreFinance(object $session, mixed $ref): ?array
+    {
+        return self::read($session, self::FINANCE, null, $ref);
     }
 
     /** The schedule and calendar share a search term, never their permitted results. */

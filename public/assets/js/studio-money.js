@@ -154,6 +154,23 @@ async function read(controller, url, params, method) {
 const prev=document.querySelector('[data-money-prev]'),next=document.querySelector('[data-money-next]');
 const table=body.closest('table');
 let timer,requested=0,displayedQuery=null,statsAbort=null;
+// Filters remain in the scoped session. Only a short-lived reference travels with a document.
+let ledgerRef='',restoreRow=null;
+const returnKey='finance-return:'+document.querySelector('meta[name="studio-context"]')?.content;
+if(c.mode==='ledger' && c.ledgerReturn){
+    const saved=c.ledgerReturn,order=document.getElementById('money-order');
+    search.value=saved.search;
+    if(Array.from(length.options).some(o=>Number(o.value)===saved.length))length.value=String(saved.length);
+    if(Array.from(order.options).some(o=>o.value===saved.sort))order.value=saved.sort;
+    requested=Math.floor(saved.start/Number(length.value));
+    try{
+        const savedRow=JSON.parse(sessionStorage.getItem(returnKey));
+        if(savedRow?.ref===new URL(location.href).searchParams.get('ledger_ref')){
+            restoreRow=savedRow;
+            sessionStorage.removeItem(returnKey);
+        }
+    }catch{}
+}
 function queryKey(){
     return JSON.stringify([search.value,length.value,filter,document.getElementById('money-order')?.value,
         document.getElementById('money-status')?.value]);
@@ -256,10 +273,21 @@ async function load(target=requested){
         rows=data.data;
         total=count;
         page=target;
+        ledgerRef=data.ledger_ref||'';
         displayedQuery=query;
         hasLoaded=true;
         display(fragment);
         feedback.hidden=true;
+        if(restoreRow){
+            const saved=restoreRow;
+            restoreRow=null;
+            const button=body.querySelector((saved.action?'.money-row-review':'')+'[data-money-review="'+Number(saved.id)+'"]');
+            (button||search).focus({preventScroll:true});
+            if(button){
+                window.scrollTo(0,saved.top);
+                button.scrollIntoView({block:'nearest'});
+            }else search.scrollIntoView({block:'nearest'});
+        }
     }catch(error){
         if(requestVersion!==version)return;
         if(error.denied)return retire(true,error.message);
@@ -587,18 +615,28 @@ function showTransaction(row,identity){
     facts(L.date,row.created_at_formatted||row.created_at);
     if(row.patient_number)facts(L.patient,row.patient_number);
     const url=c.base+'/'+row.id;
-    const withReturn=target=>target+(target.includes('?')?'&':'?')+'return_to=finance';
+    const withReturn=target=>{
+        const link=new URL(target,location.href),source=new URL(location.href);
+        const params=new URLSearchParams();
+        for(const key of ['start_date','end_date','day_page']){
+            const value=source.searchParams.get(key);
+            if(value && /^[0-9-]+$/.test(value))params.set(key,value);
+        }
+        if(ledgerRef)params.set('ledger_ref',ledgerRef);
+        link.searchParams.set('return_to','finance'+(params.size?'?'+params:''));
+        return link.href;
+    };
     const collect=c.permissions.edit&&row.can_record_payment===true;
     if(collect)action(L.payment,withReturn(url)+'#record-payment','primary');
     if(c.permissions.edit&&row.can_correct_receipt===true&&row.correct_url){
-        action(L.correctPayment||'Correct payment',row.correct_url,collect?'secondary':'primary');
+        action(L.correctPayment||'Correct payment',withReturn(row.correct_url),collect?'secondary':'primary');
     }
     if(c.permissions.view)action(L.open,withReturn(url),collect||(c.permissions.edit&&row.can_correct_receipt===true)?'secondary':'primary');
     if(c.permissions.view&&row.transaction_type==='invoice')printInvoice(row.id);
     if(c.permissions.edit&&row.edit_mode!=='locked'){
         action(row.edit_mode==='details'?(L.editDetailsOnly||L.edit):L.edit,withReturn(url+'/edit'));
     }
-    if(c.permissions.delete)actionButton(L.delete,event=>ask(event.currentTarget,L.confirmDelete,async()=>{
+    if(c.permissions.delete&&row.transaction_type==='expense'&&row.payment_status==='pending')actionButton(L.delete,event=>ask(event.currentTarget,L.confirmDelete,async()=>{
         let data;
         try {
             data=await request(url,new URLSearchParams(),'DELETE',AbortSignal.timeout(30000));
@@ -709,6 +747,10 @@ function open(row,trigger){
     if(document.getElementById('money-payout-form'))window.StudioFinanceTask?.open(drawer.id,trigger,true);
     else drawer.showModal();
 }
+drawer.addEventListener('click',event=>{
+    if(c.mode!=='ledger'||!ledgerRef||!current||!event.target.closest('a[href]'))return;
+    try{sessionStorage.setItem(returnKey,JSON.stringify({ref:ledgerRef,id:current.id,action:opener?.matches('.money-row-review'),top:window.scrollY}));}catch{}
+});
 drawer.addEventListener('close',()=>{
     if(retired||drawer.open||document.activeElement!==document.body)return;
     const target=opener?.isConnected&&!opener.disabled?opener:search;
