@@ -1,161 +1,113 @@
 # Operations Runbook
 
-Check [installed production and recovery](PROJECT_STATE.md) first. Do not repeat completed migrations. Earlier release helpers and pre-expansion source are unsafe for the expanded database.
+Check [PROJECT_STATE](PROJECT_STATE.md) first. Never rerun completed migrations. Earlier helpers and pre-expansion source are unsafe for the expanded DB. Detailed historical prose: `git show cb6d572d:docs/OPERATIONS_RUNBOOK.md`.
 
 ## Diagnostic containment
 
-Keep PHP display_errors and display_startup_errors off at the host, including before PHP can parse either front controller. Confirm production environment, CI_DEBUG off, toolbar absent, auto-routing off and private writable/logs available. Both entry paths suppress early display. CI4 development boot deliberately re-enables it. An incompatible runtime should return generic 503. Never downgrade a live host to probe this.
-
-For release verification use an owned synthetic copy and the test preflight below. Check 404 on legacy diagnostic names, denied app source paths and guarded dashboard access. Verify the effective host overlay separately under release authorization. Do not expose diagnostic routes or submit sample creation or messaging. Inject synthetic failures only in a private harness. Expect FRAMEWORK_EXCEPTION_FAILED with cause flag and bounded class, FRAMEWORK_DB_* or SENSITIVE_DIAGNOSTIC_SUPPRESSED. Correlate by event and time. Keep raw exceptions, URLs, request bodies and traces out of support tickets. Check server/access logs and retention separately. Application filtering cannot protect upstream logs or arbitrary free text.
+Keep `display_errors`/`display_startup_errors` off, production env, `CI_DEBUG` off, toolbar/auto-routing off, and private `writable/logs`. Both entry paths suppress early display; CI4 development boot deliberately re-enables it. Incompatible runtimes return generic 503; never probe by downgrading live hosts. In private synthetic harnesses expect `FRAMEWORK_EXCEPTION_FAILED`, `FRAMEWORK_DB_*`, or `SENSITIVE_DIAGNOSTIC_SUPPRESSED`—keep raw traces/bodies out of tickets. Application filtering cannot protect upstream logs or arbitrary free text.
 
 ## Database
 
-The migration commands below are ONLY for explicitly authorized isolated disposable environments. At the 2026-11-05 checkpoint, local business MySQL was stopped and earlier synthetic environments retired; recheck readiness. Do not migrate production or the local business database as routine verification. The dump command requires separate authorization for its named business source; it is not a synthetic test command. This runbook does not authorize any of these actions.
+Isolated disposable environments only (never production or local business MySQL `democa_dental_saas` on `:3306`):
 
 ```powershell
 php spark migrate
 php spark migrate:rollback
-```
-
-Canonical UTF-8 dump without `CREATE DATABASE`:
-
-```powershell
+# Authorized named business dump only (untracked, UTF-8 without BOM/CREATE DATABASE):
 cmd /c "\"C:\xampp\mysql\bin\mysqldump.exe\" -h 127.0.0.1 -P 3306 -u root --default-character-set=utf8mb4 --routines --triggers --events --single-transaction --skip-lock-tables --set-charset --no-create-db democa_dental_saas > democa_dental_saas_schema_superadmin.sql"
 ```
-
-The dump must stay untracked. Its filename is not proof of release compatibility; the retained local dump predates this release. Regenerate only after separately authorized changes to its named business source. Synthetic test-fixture changes do not require exporting business data.
 
 ## Build and Verification
 
 ```powershell
 php spark routes
-# Run only an inspected database-free file until an isolated SQL target is verified:
-php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result <file>
-# Do not rebuild the pinned Tailwind release artifact during setup; see README.md.
-bash scripts/ci/saas_guardrails.sh
-```
-
-Targeted safety scans:
-
-```powershell
+php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result <inspected-db-free-file>
+bash scripts/ci/saas_guardrails.sh   # do not rebuild pinned Tailwind CSS (see README.md)
 rg -n "innerHTML|outerHTML|insertAdjacentHTML|\.html\(" app/Views
 php spark routes | findstr /I "controlplane app-api api/v1 api/search"
 ```
 
 ## WhatsApp
 
-Only run queue or dispatch for an approved target with sending authorized. For a read-only health check, pass the approved clinic ID to `whatsapp:ops-check`. Omitting it reports global health. Never use the real queue as a test. The [pilot checklist](WHATSAPP_CURRENT_STATE.md) records the remaining prerequisites.
-
-Omitting the clinic ID when queueing selects **all clinics**. Confirm the approved ID independently. Use the separate argument form below for compatibility with earlier releases. As of `5b69670e`, both ID formats are supported and bare, malformed or repeated IDs fail before scheduling.
-
-Dispatch can send **older pending or stale WhatsApp messages** for the selected clinic, oldest first. Verify the reported scope, counts and ledger. Proceed only if the entire eligible backlog is authorized.
+Read-only health: `whatsapp:ops-check` (pass `--clinic-id` or omit for global). Never use the real queue as a test. Omitting `--clinic-id` when queueing selects **all clinics**. As of `5b69670e`, both ID formats are supported and bare, malformed or repeated IDs fail before scheduling. Dispatch sends older pending/stale backlog oldest-first—verify the reported scope, counts and ledger, and approve the full eligible backlog first. See [WHATSAPP_CURRENT_STATE](WHATSAPP_CURRENT_STATE.md).
 
 ```bash
-# Queue only, in the approved environment
 [[ ${CLINIC_ID:-} =~ ^[1-9][0-9]*$ ]] && php spark whatsapp:queue-product-flows --clinic-id "$CLINIC_ID"
-```
-
-```bash
-# Only after verifying the queue
 [[ ${CLINIC_ID:-} =~ ^[1-9][0-9]*$ ]] && php spark notifications:dispatch --clinic-id "$CLINIC_ID" --channel whatsapp
 ```
 
-### Other operational commands
-
-| Command | Scope and checks |
+| Command | Safety rule |
 | --- | --- |
-| `whatsapp:seed-local-test` | Isolated synthetic targets only. It can write platform secrets and plan settings. Only development and testing environments are accepted. Never run on Hostinger. |
-| `tenant:run-job` | Require a verified clinic and an authorized job. Check the job audit. Report reruns consume quota and notification jobs can deliver. |
-| `attachments:derive` | Approved clinic batches only. Check the lock and results before resuming. |
-| `contracts:signing-recovery` | Reports by default. Reconciliation requires approval and verified signing journals. |
-| `rbac:sync` | Global role writes require separate authorization and grant comparison. |
-| `exports:prune` | Physical deletion is disabled. The refusal returns a nonzero exit status. |
+| `whatsapp:seed-local-test` | Synthetic dev/testing only; never Hostinger. |
+| `tenant:run-job` | Verified clinic + authorized job; consumes quota / can deliver. |
+| `attachments:derive` | Approved clinic batches only; check lock/results. |
+| `contracts:signing-recovery` | Reports by default; reconciliation needs approval + journals. |
+| `rbac:sync` | Global role writes need separate authorization + grant diff. |
+| `exports:prune` | Physical deletion disabled (exits nonzero). |
 
-## Continuing on another machine
+## Continuing on another machine and local runtime
 
-Follow the current [README setup](../README.md#local-setup-and-continuing-on-another-machine). Clone the default release branch, install exact locked dependencies and configure a new private local environment. Databases, uploads, encryption keys, recovery archives and owner-only reference assets are transferred separately when needed. Do not infer that Git clone provisions a compatible database or licenses automatic migrations.
-
-## Local Runtime
-
-- Path: `C:\xampp\htdocs\dental-saas`
-- Database: resolve connection settings privately from the local environment. The historical business schema `democa_dental_saas` on port 3306 is not a disposable development/test baseline; do not assume root or a blank password. Keep that business service stopped during isolated verification.
-- Session cookie: `ci_session_saas`
-- Tenant login: `https://localhost/dental-saas/auth/login`
-- Control plane: `https://localhost/dental-saas/controlplane`
-
-Use `.env` as runtime truth.
+Follow [README setup](../README.md#local-setup-and-continuing-on-another-machine). Clone `main`, install locked deps, transfer DBs/uploads/keys/recovery privately. Local defaults (`C:\xampp\htdocs\dental-saas`, cookie `ci_session_saas`, login `https://localhost/dental-saas/auth/login`, control plane `/controlplane`, `.env` as runtime truth). Keep business MySQL stopped during isolated tests.
 
 ## Hostinger Deployment
 
-### Connection & Environment
-- **SSH** Use the verified operator alias `hostinger-accounting` on the original operator machine. On another machine verify host identity, user and destination independently.
-- **Remote Repository Path**: `~/domains/palsync.net/public_html/denta`
-- **Source** Develop on `main`. Deploy only an approved SHA and tree verified against [installed state](PROJECT_STATE.md).
-- **Live checkout** Historical `main` tracks `origin/main`. Never pull, rename or reconfigure it. Verify the exact installed SHA, tree and protected overlay before any operation.
-- **Framework**: CodeIgniter 4 (use `php spark`, **never** `php artisan`)
-- **Credentials Policy**: Never store passwords, private keys, or API secrets in repository files, logs, or commits.
+- **SSH/Path:** alias `hostinger-accounting`, repo `~/domains/palsync.net/public_html/denta`, CI4 (`php spark`, never `php artisan`).
+- **Source/Checkout:** deploy only an approved SHA/tree verified against [PROJECT_STATE](PROJECT_STATE.md). Live checkout tracks historical `origin/main`—never pull, reset, rename, or reconfigure it. No secrets in Git/logs.
 
 ### Controlled Production Release
 
-Owner authorizes source integration and production deployment separately. Do not execute a release from this runbook alone.
+Requires separate Owner authorization for source integration and production deployment (never from this runbook alone).
 
-1. Reconcile exact live SHA/tree with the approved release ref. Inspect hooks and deployment triggers read-only; do not assume a push is harmless.
-2. Confirm explicit Hostinger PHP runtime `/opt/alt/php83/usr/bin/php`, installed table and migration inventory from PROJECT_STATE, current ENV flags and exact installed schema/history. The two staged evidence migrations are already applied; do not rerun them. Clinic managers supply missing doctors and rooms before their first new booking. Do not infer resources or switch flags. No blanket `spark migrate`, dependency installation or GitHub Actions.
-3. Adapt a private generator copy and regression suite for the actual base, approved candidate, compatible recovery tree and current guards. Verify ref, manifest, checksums, source hashes, native PHP lint, ownership and destination preflight. Require a fresh candidate-bound off-host checkpoint (at most 24 hours old) and a verified socket-only restore including plaintext teardown. Verify the capture start time, unbound manifest and exactly one helper checksum before binding, then independently verify the bound packet before maintenance. SQL and file streams are sequential. Keep preimages in private 0700 directories with 0600 files.
-4. Preserve `.env`, both rewrite files, writable storage, uploads, data and quarantine. Only the known root `.htaccess` overlay is expected. The PR24 quarantine deletions are already committed. Never reuse their former deletion allowance. Authenticate privately. Verify public 503 and admitted requests, check visible workers and capture the current baseline under maintenance. Pass an absolute private stage path for capture and verification because the acceptance helper changes its working directory to the application root.
-5. Execute only the reviewed exact-SHA helper with release-specific authorization. Use umask 0022 for source checkout and restore 0077 for private work. No archive overwrite, Git reset, protected-file replacement, broad chmod or local SQL import. Verify HEAD, tree, source bytes and 0644 web assets.
-6. For an authorized expansion, verify original data and source before DDL. Apply only the reviewed migration versions under the gate, verify their schema and history, compare every previous row and definition excluding only intended schema changes, and verify again after authenticated checks. A source recovery helper pinned to the old schema is ineligible after DDL. Keep maintenance active on failure and reconcile partial state before continuing.
-7. On source-only releases compare all rows, definitions, migration history, settings and protected files before and after authenticated EN/AR checks. Require verified postflight before releasing maintenance. Check HTTP 200 and served JS/CSS hashes including `select2-init.js` and `contextual-workspace.js`. Compare origin and served bytes before a scoped CDN purge and recheck.
-8. Confirm normal operation, gate revocation and API denial semantics. Require physical absence of `_debug_diff.txt`, `index_public.php` and `redirect.php` plus public 403/404 after reopening. A 503 during maintenance proves only the gate. Persist each session rotation, restore the original locale, sign out with CSRF-protected POST and retain private evidence. Verify rollback against the recovery tree’s own page markers and assets.
+1. Reconcile live SHA/tree with approved ref; inspect hooks/triggers read-only.
+2. Confirm PHP `/opt/alt/php83/usr/bin/php`, table/migration counts from [PROJECT_STATE](PROJECT_STATE.md), ENV flags, schema/history digests. Do not rerun applied migrations, blanket `spark migrate`, install deps, or enable GitHub Actions.
+3. Adapt private generator/regression suite for actual base, candidate, recovery tree, and guards. Require fresh candidate-bound off-host checkpoint (`<=24h`), verified socket-only restore, and plaintext teardown; verify capture start, unbound manifest, helper checksum, then bound packet before maintenance. Store preimages `0700`/`0600`.
+4. Preserve `.env`, both `.htaccess` files, uploads, storage, data, quarantine (only root `.htaccess` overlay expected). The PR24 quarantine deletions are already committed; never reuse their former deletion allowance. Verify public 503 + admitted requests, visible workers, baseline under maintenance using absolute stage path.
+5. Run only the reviewed exact-SHA helper (`umask 0022` checkout, `0077` private). No archive overwrite, reset, protected replacement, broad chmod, or local SQL import. Verify HEAD/tree/bytes/`0644` web assets.
+6. For authorized DDL: verify pre-DDL data/source, apply only reviewed versions under gate, verify schema/history/unchanged rows, re-verify after auth checks. Keep maintenance on failure. Old-schema recovery helpers become ineligible after DDL.
+7. For source-only: compare all rows/DDL/history/settings/protected files before and after EN/AR auth checks. Check HTTP 200 + served JS/CSS hashes (incl. `select2-init.js`, `contextual-workspace.js`); purge scoped CDN only if origin≠served.
+8. Confirm normal operation, gate revocation, API `401`, retired files absent (`_debug_diff.txt`, `index_public.php`, `redirect.php` → 403/404). A 503 during maintenance proves only the gate. Persist each session rotation, restore original locale, CSRF logout, and retain private evidence. Verify rollback against the recovery tree’s own page markers and assets.
 
 ### Rollback Guidance
 
-Future packets must pin the installed commit and tree in [PROJECT_STATE](PROJECT_STATE.md), actual installed fingerprints and the current post-activation `.env` SHA-256 (`0600`, recorded privately in the release vault; pre-activation `9a69a87c` preimage retained alongside it). Look up the bundle by its recovery commit in the release vault. Verify the current ref and bundle against the [release record](PROJECT_STATE.md#recovery-and-evidence).
+Pin installed commit/tree from [PROJECT_STATE](PROJECT_STATE.md), installed fingerprints, and current post-activation `.env` SHA-256 (`0600`, recorded privately in the release vault; pre-activation preimage retained alongside).
 
-| Installed release | Private recovery reference | Recovery tree |
+| Installed | Private recovery ref | Recovery tree |
 |---|---|---|
-| `9a69a87c` | Vault recovery object `3b0b011d` (pre-DDL evidence only) | `47a41725c634d3a6e4375b0c5e89341861b421f0` |
+| `9a69a87c` | Vault object `3b0b011d` (pre-DDL evidence only) | `47a41725c634d3a6e4375b0c5e89341861b421f0` |
 | `c2cd9906` | `refs/recovery/c2cd9906` | `5b98ed4162179cbf8ebec0484b9730e92f29717f` |
 | `d10afd1b` | `refs/recovery/d10afd1b` | `eaee996c0dcaf988a871ff9d7c89f7bfae720872` |
 | `5b69670e` | `refs/recovery/5b69670e` | `000f91bf4132cce98c9305b9f600c7a6d33db406` |
 | `ef936f02` | `refs/recovery/ef936f02` | `dc9799531b4d77dcc9b04422844af07403e768c8` |
-| `0935a8ce` | December 18 private packet | `111e13a212e947cdd0961ffb36b9ca89fa699c78` |
+| `0935a8ce` | Dec 18 private packet | `111e13a212e947cdd0961ffb36b9ca89fa699c78` |
 | `f475a10b` | `refs/recovery/f475a10b` | `f85fd2ce` |
 
-Retain `~/.denta-release-next-f475a10b/` and `~/.denta-release-f475a10b/`. Also preserve the pinned MariaDB `12.3.4` runtime referenced by the `9a69a87c` restore-verification helper (restored from the retained verified package after cleanup, with all 3 binaries hash-verified). Do not remove it during routine cleanup. The pre-expansion tree `0ddaf268` is ineligible. Never reuse release attestations. Match named foreign keys by exact definition when MariaDB changes their order during isolated restore. Preserve protected overlays, storage, quarantine, keys and unique proofs. Global PROCESS inspection was unavailable. Bounded observations cannot establish global inactivity.
+Retain `~/.denta-release-next-f475a10b/`, `~/.denta-release-f475a10b/`, and the pinned MariaDB `12.3.4` runtime required by the `9a69a87c` restore-verification helper (3 binaries hash-verified). Private `refs/recovery/*` entries above reside in the private release vault rather than ordinary local clones. Pre-expansion tree `0ddaf268` is ineligible. Never reuse attestations; match named FKs by definition if MariaDB reorders them. Global `PROCESS` was unavailable—bounded checks cannot prove global inactivity.
 
 ### PR 34 receipt-link rollout and recovery
 
-See [the work register](WORK_PROGRAM.md#money-evidence-and-rollout) for isolated rehearsal scope and [PROJECT_STATE](PROJECT_STATE.md#december-25-release-9a69a87c) for the live December 25 deployment (`2026-12-22-000001_LinkStandaloneReceipts` applied in batch 66; `financecheckout.receiptLinksEnabled = true` in production `.env`; combined checkout, invoice replacement, WhatsApp, and 11 other pending migrations stay off/deferred). Future changes require separate authorization.
+Live since Dec 25 (`2026-12-22-000001_LinkStandaloneReceipts`, batch 66; `financecheckout.receiptLinksEnabled = true`; combined checkout, invoice replacement, WhatsApp, and 11 pending migrations stay off/deferred). See [WORK_PROGRAM](WORK_PROGRAM.md#money-evidence-and-rollout) and [PROJECT_STATE](PROJECT_STATE.md#december-25-release-9a69a87c).
 
-- **Write switch (`403`) vs missing schema (`503`):** [FinanceCheckout](../app/Config/FinanceCheckout.php) defaults `$receiptLinksEnabled = false` (env: `financecheckout.receiptLinksEnabled`; CI4 `BaseConfig` lowercases the short class prefix, so camelCase `financeCheckout.receiptLinksEnabled` is silently ignored). When `receiptLinksEnabled` is `false`, all new `apply`, `move`, `release`, `refund`, `void`, and `classify` writes fail closed with **`403 RECEIPT_LINKS_DISABLED`** — **even when `finance_receipt_links` is absent** (the switch check runs before the schema check). Readers (`ReceiptAllocation` history/voids, `StandaloneReceiptProjection`, and the read-only Web `finance/{id}` panel) continue honoring posted `finance_receipt_links` and classification state while paused.
-- **Authorization, unlinked Web classification & API handoff:** `ReceiptAllocation` mutations and Web submissions (`POST finance/{id}/receipt-link`, opened from `GET finance/{id}#receipt-links`) require an active clinic, active subscription, and both `finance:view` and `finance:edit` (Web also rejects impersonation and `global_mode`). When writes are enabled, unlinked earlier-day receipts (`historical_unclassified`) or receipts whose terms drifted (`classification_terms_changed`) require explicit Web classification (`patient_advance` or `separate_income`) before allocation or API refund (`409 receipt_classification_required` on `POST /api/v1/finances`). Receipts classified as `separate_income` remain blocked from allocation/refund (`409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`) unless reclassified while still unlinked.
-- **Protected terms vs notes-only edits:** Once a receipt has a `receipt_classify` audit, `ReceiptAllocation::changesClassifiedTerms()` blocks edits to `patient_id`, amounts, currency/rate, payment method, liquidity account, and dates (`409 CONFLICT` on API `PUT /api/v1/finances/{id}`; rolled-back retry error on Web `Finance::update`), while notes-only edits remain allowed while unlinked.
-- **Compatible schema prerequisite & early-draft stop (`503`):** When `receiptLinksEnabled` is **`true`**, writes require `2026-12-22-000001_LinkStandaloneReceipts` (`finance_receipt_links` matching `ReceiptAllocation::compatibleDefinition()`, plus `currency`, `amount_original`, and `exchange_rate` on `finance_payments`). Missing tables or earlier incompatible draft tables (such as pre-release `2417a4bf` with `CHECK (leg IN (1, 2))`) stop all writes with **`503 RECEIPT_LINKS_SCHEMA_REQUIRED`** before mutating any row. Never alter an existing ledger in a request or run an old writer over populated links.
-- **After first use & forward recovery:** `LinkStandaloneReceipts::down()` refuses destructive rollback. Before the first link row is written, an empty table can stay in place while older code reads unchanged records. Once `finance_receipt_links` has posted rows (note InnoDB advances table-level `AUTO_INCREMENT=<n>` on `SHOW CREATE TABLE` after inserts; normalize only that trailing table option when verifying DDL parity), keep writes paused (`financecheckout.receiptLinksEnabled = false` blocks new writes `403`; idempotent replays still return `200`), keep link-aware readers active to preserve posted balances and history, reconcile posted links/payments/audits, and fix forward under separate authorization. Never roll back to an incompatible reader or restore an older database over subsequent activity.
-- **Legacy incomplete proof & ambiguous refunds:** `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) when a patient has an unlinked non-cancelled refund on the same day or later (not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`). Leave these restricted for manual `clinic_manager` / `finance_editor` review.
+- **Switch (`403`) before schema (`503`):** `FinanceCheckout::$receiptLinksEnabled` defaults `false` (lowercase env key `financecheckout.receiptLinksEnabled`; camelCase is ignored). When `false`, all `apply`/`move`/`release`/`refund`/`void`/`classify` writes fail closed with **`403 RECEIPT_LINKS_DISABLED`** even if `finance_receipt_links` is absent; readers continue honoring posted rows. When `true`, writes require `2026-12-22-000001_LinkStandaloneReceipts` (`finance_receipt_links` matching `ReceiptAllocation::compatibleDefinition()`, plus `currency`, `amount_original`, and `exchange_rate` on `finance_payments`). Missing/incompatible schema (e.g., `2417a4bf` `CHECK (leg IN (1, 2))`) stops writes with **`503 RECEIPT_LINKS_SCHEMA_REQUIRED`** before mutating rows. Never alter an existing ledger in a request or run an old writer over populated links.
+- **Auth, classification & locked terms:** Requires active clinic, active subscription, `finance:view` + `finance:edit` (Web also rejects impersonation/`global_mode`). Unlinked earlier-day (`historical_unclassified`) or drifted (`classification_terms_changed`) receipts require Web classification before allocation/API refund (`409 receipt_classification_required`; `separate_income` returns `409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`). After `receipt_classify`, `changesClassifiedTerms()` blocks edits to patient/amounts/currency/rate/method/account/dates (`409 CONFLICT` API; rolled-back error Web); notes-only stays allowed while unlinked.
+- **Post-use recovery & restricted cases:** `down()` refuses destructive rollback. Normalize only trailing InnoDB `AUTO_INCREMENT=<n>` when comparing populated `SHOW CREATE TABLE`. After posting, pause writes (`financecheckout.receiptLinksEnabled = false` blocks new writes `403`; idempotent replays still return `200`), keep link-aware readers active, reconcile, and fix forward. `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) for unlinked non-cancelled refunds not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`. Leave these restricted for manual `clinic_manager` / `finance_editor` review.
 
 ### PR 35 source recovery
 
-Production reopened at `9a69a87c` (`75` tables / `88` migrations, `batch=66`) with `financecheckout.receiptLinksEnabled = true`. The pre-DDL recovery object `3b0b011dce7fac6abe943d8be20be6dcef0bb4b3` in the private vault is retained as evidence only and is ineligible once DDL has executed. For any incident, pause new receipt writes via `financecheckout.receiptLinksEnabled = false` (mode `0600`, preserving all other `.env` lines), retain link-aware `9a69a87c` readers, reconcile `finance_receipt_links`, `finance_payments`, `finances`, and `activity_logs`, and fix forward under separate authorization. Never call `down()`, drop `finance_receipt_links`, revert to `c2cd9906` over classified/linked rows, or restore an older database dump over newer activity.
+Reopened at `9a69a87c` (75/88, batch 66, `receiptLinksEnabled = true`). Pre-DDL vault object `3b0b011dce7fac6abe943d8be20be6dcef0bb4b3` is evidence only. On incident: set `financecheckout.receiptLinksEnabled = false` (`0600`, preserving other `.env` lines), keep `9a69a87c` readers, reconcile `finance_receipt_links`/`finance_payments`/`finances`/`activity_logs`, fix forward under separate authorization. Never call `down()`, drop the ledger, revert to `c2cd9906` over classified/linked rows, or restore older DB dumps over newer activity.
 
 ### PR 33 source recovery
 
-After reopening at `c2cd9906`, preserve the recovery ref and bundle as evidence. The previous writer cannot safely handle new partial subscription settlements. Fix forward from the installed tree under separate authorization. The [Hostinger-only checkpoint exception](PROJECT_STATE.md#recovery-and-evidence) expired with this release. Future releases require a fresh checkpoint under the standard procedure. Exclude the dormant role-name migration from routine operations.
+Preserve `refs/recovery/c2cd9906` and bundle as evidence; prior writer cannot handle partial subscription settlements. Fix forward. Hostinger-only backup exception expired. Exclude dormant role-name migration.
 
 ### PR 32 source recovery
 
-Production reopened at `d10afd1b`. The opportunity to revert under uninterrupted maintenance has ended. Preserve `refs/recovery/d10afd1b` and its verified bundle for evidence. The previous writer at `5b69670e` can discard unsigned examination narratives. Its reader rejects `report_activity` and omits the current financial report checks. For an incident, keep affected writes paused and use a reviewed forward fix that preserves independent narratives, signed evidence, report access and current authorization. Never restore an earlier customer database to reverse a code change.
+Preserve `refs/recovery/d10afd1b` and bundle as evidence; prior writer at `5b69670e` can discard unsigned exam narratives and omits report checks. Pause writes and fix forward.
 
 ## Troubleshooting
 
-- Migration namespace/parse failures: verify UTF-8 without BOM.
-- SQL “Unexpected character at position 1”: dump was UTF-16; regenerate with `cmd` redirection.
-- Tenant 404: confirm session has valid `active_clinic_id`, `global_mode` is false, plan is active, and route permissions match.
-- Control-plane 404: confirm `global_mode=true`, no active tenant, and superadmin authorization.
-- Hostinger `/auth/login` 404: verify Apache rewrite support and `RewriteBase /`.
-- Missing styles: check asset URLs, deployed file identity and the preserved prebuilt artifact. Do not rebuild Tailwind as a repair shortcut; follow README asset preservation.
-- Bash `E_ACCESSDENIED` on Windows: run guardrails in a working local Git Bash/WSL environment (GitHub Actions are prohibited); do not report it as a passing check.
+- Migration parse error: verify UTF-8 without BOM. SQL pos-1 error: dump was UTF-16.
+- Tenant 404: check `active_clinic_id`, `global_mode=false`, active plan, permissions. Control-plane 404: `global_mode=true`, no tenant, superadmin.
+- Hostinger `/auth/login` 404: check Apache rewrite + `RewriteBase /`. Missing styles: verify asset URLs/pinned CSS (do not rebuild). Windows Bash `E_ACCESSDENIED`: run guardrails in Git Bash/WSL (no GitHub Actions).
 
 ## Documentation QA
 
@@ -163,20 +115,15 @@ Production reopened at `d10afd1b`. The opportunity to revert under uninterrupted
 $active = git ls-files README.md AGENTS.md gemini.md docs
 $active.Count
 rg -n "docs/SaaS/verification|docs/verification|docs/SaaS/logs|docs/DECISION_LOG|docs/IMPLEMENTATION_LOG" $active
-$active | ForEach-Object {
-  $text = [System.IO.File]::ReadAllText((Resolve-Path $_), [System.Text.Encoding]::UTF8)
-  if ($text.Contains([char]0xFFFD)) { $_ }
-}
+$active | ForEach-Object { $t = [IO.File]::ReadAllText((Resolve-Path $_), [Text.Encoding]::UTF8); if ($t.Contains([char]0xFFFD)) { $_ } }
 ```
 
-Expected: no stale-path or replacement-character output. Active count is informational; `START_HERE.md` is the authoritative map.
+Expect no stale paths or U+FFFD replacement chars (`START_HERE.md` is the authoritative map).
 
 ## Treatment-type migration recovery constraints (already deployed in PR22)
 
-The exact treatment migration shipped on 2026-10-30; see PROJECT_STATE.md. The following describes its historical controlled procedure and recovery constraints, not an instruction to rerun it. For a separately authorized new target, review/apply only `2026-10-29-120000_WidenTreatmentTypeStorage` using a pinned single-migration runner after explicit production authorization; never blanket `spark migrate` with other pending migrations. Preflight must verify exact source/schema/history, no unrecognized or empty historical keys, unchanged attributes/constraints/indexes, required DDL/LOCK TABLES privileges, disk headroom and certified fresh encrypted off-host recovery. Inspect long transactions/metadata-lock waiters and choose a low-activity window. The explicit WRITE lock blocks treatment-table reads/writes while COPY DDL and before/after checks run; lock wait is bounded at5seconds, original SQL mode/wait restored. Measured native44-row copy took2.35seconds, not a production SLA or proof of zero interruption.
-
-After authorized DDL verify VARCHAR100, same charset/collation/null/default/index/FK definitions, exact preserved historical records and single migration-history entry. Run only essential authorized synthetic rehearsal writes/read-only live checks. Source rollback leaves the widened column and every new key intact; `down()` intentionally refuses destructive narrowing. Never restore an older DB over subsequent activity or rewrite stored keys. Theme/scheduling/WhatsApp/corrections/checkout/contacts/derivatives stayOFF. See [scoped treatment evidence](ui-evidence/product-ux/treatment-storage.json).
+Shipped 2026-10-30 (`2026-10-29-120000_WidenTreatmentTypeStorage`); never rerun. Any new target requires separate authorization, standalone pinned runner, preflight for exact metadata/keys/privileges/disk/off-host restore, bounded 5s `WRITE` lock, and post-DDL check. `down()` refuses destructive narrowing; never restore an older DB over new activity. [Evidence](ui-evidence/product-ux/treatment-storage.json).
 
 ## December 10 staged evidence rollout (completed)
 
-Both exact reviewed additive stages completed under maintenance, including parent/range indexes and native CHECK/FK/column/history validation. The December 10 rollout reached 73/84, with the original customer rows/history preserved. The first native parent-nullability guard stopped before DDL; the subsequent metadata slowdown was resolved by the reviewed equivalent-query source fix. Both feature flags then passed separate fresh-process preservation/read/timing checks before normal release. Do not repeat these stages. Historical controls and receipts are in `/home/t3dev/.denta-release-f3849e74-phase73_84/`; historical attempts remain evidence only. No broader schema change, unrelated feature activation, guessed historical identity or destructive recovery is authorized by this runbook.
+Reached 73/84 on Dec 10 with customer rows/history preserved; do not repeat. Historical receipts: `/home/t3dev/.denta-release-f3849e74-phase73_84/` and `git show cb6d572d:docs/OPERATIONS_RUNBOOK.md`.
