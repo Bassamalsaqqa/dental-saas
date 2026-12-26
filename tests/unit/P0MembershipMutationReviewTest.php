@@ -2309,8 +2309,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $locale = $snapshot['ui_locale'] ?? 'en';
                 $dir = $locale === 'ar' ? 'rtl' : 'ltr';
                 self::assertStringContainsString('<html lang="'.$locale.'" dir="'.$dir.'">', $body);
-                self::assertStringContainsString('<h1>'.esc($before['first_name'].' '.$before['last_name']).'</h1>', $body);
-                self::assertStringContainsString($before['patient_id'], $body);
+                $dom = new \DOMDocument();
+                $dom->loadHTML($body, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+                $identity = new \DOMXPath($dom);
+                self::assertSame($before['first_name'].' '.$before['last_name'],
+                    $identity->evaluate('string(//header[@class="patient-identity"]//h1[@dir="auto"])'));
+                self::assertSame($before['patient_id'],
+                    $identity->evaluate('string(//header[@class="patient-identity"]//bdi[@dir="ltr"])'));
             }
         }
         self::assertSame($before, $row());

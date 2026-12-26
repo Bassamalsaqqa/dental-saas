@@ -4,7 +4,7 @@
 
 ## Issue 36 · Payment corrections · 26 December 2026
 
-[Draft PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) · [Issue 36](https://github.com/Bassamalsaqqa/dental-saas/issues/36) · [Correction rules](FINANCE_CURRENT_STATE.md#payment-corrections). The [guard](../scripts/ci/frontend_rebuild_guard.php) pins independently reviewed application commit `d60364758aa26c4036edd5774a42dedfa654bf03`. The fixed baseline remains `c2cd9906`. Of 322 views, 289 still await acceptance.
+**Milestone open.** [PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) merged and [deployed](PROJECT_STATE.md#december-26-release-beb41075) at `beb41075` with the same tree as reviewed head `114773fd`. [Issue 36](https://github.com/Bassamalsaqqa/dental-saas/issues/36) · [Correction rules](FINANCE_CURRENT_STATE.md#payment-corrections). The [guard](../scripts/ci/frontend_rebuild_guard.php) pins independently reviewed application commit `d60364758aa26c4036edd5774a42dedfa654bf03`. The fixed baseline remains `c2cd9906`. Of 322 views, 289 still await acceptance.
 
 - **Synthetic checks on application `39827dc8`** covered posted edits, exact receipt selection, concurrent retries, permissions and clinic boundaries. Summaries withheld totals when receipt evidence conflicted. API retries with create-only access returned the original response or just its ID, without later edits. The routed MariaDB suite passed 41 tests with 881 assertions. After the locale test fix at `448faedb`, the expanded offline suite passed in both orders (202 tests, 3,385 assertions, including 134 focused tests). All 15 standalone checks and 63 focused JavaScript tests passed.
 - **EN/AR browsers with corrections enabled** at 320 and 1366 px showed original and booked amounts separately. Back restored focus to the selected refund when two shared a parent. A 106-row ledger kept pending filters separate from the applied page and sort. At 320 px with 200% CSS text in English, amounts stayed visible and scrolling or Tab revealed the full refund button.
@@ -14,8 +14,27 @@
 - **Focus fix at `e6574689`.** After posting, the confirmation takes focus unless the user has moved on. In all four EN/AR rechecks at 1440 and 320 px, the confirmation stayed visible and focused at 0.5 and 2 seconds. Keyboard navigation reached the new refund and Back restored the originating action.
 - **Cashier recheck at `d6036475`.** Four regression checks passed in English at 1440 px and Arabic RTL at 320 px (14 checkpoint comparisons). The drawer retained localized amounts through invoice lookup failure and retry. Live and pending filters returned intact, including on page two. After a void, Cancel and Save preserved the same patient’s chart path. Each replacement posted once. With receipt links enabled, nine routed tests passed (172 assertions).
 - **Local timing at `d6036475` versus `9a69a87c`** covered 1,152 timed synthetic GETs. With Daily visible and hidden respectively, paired median increases were 8.26 and 0.24 ms on Finance home (39→49 and 23→23 queries), 7.54 and 8.05 ms on the list (19→28), and 3.45 and 1.59 ms on Patient Finances (73→79).
+- **Pre-merge checks at `114773fd`.** All 25 receipt handoff and payment entry tests passed with PHP 8.4.29. None skipped.
 
-Next, observe unaided staff on physical devices. Browser zoom, customer data, other money workflows and live acceptance remain outside this evidence.
+### Release preparation
+
+- The maintenance simulation passed. The initial isolated restore verified 75 tables and 88 migrations. All 16 capture comparisons matched. The 12:48:41 UTC encrypted off-host backup restored in isolation with all 75 table fingerprints.
+- Two Hostinger metadata reads matched the strict schema pin. Both MariaDB reconstructions differed only in the displayed order of two `prescriptions` foreign keys. The strict pin correctly rejected both. All 75 row signatures matched under the separate fixture pin.
+- The revised isolated replay passed 198 HTTP requests, 90 asset comparisons, 41 database snapshots and 62 refusal checks. A separate file-only operator simulation passed 252 denial checks and eight interruption scenarios.
+
+### Remaining payment evidence
+
+The 548-case financial matrix records scoped execution across revisions for **7 of 80** origin-to-outcome rows (M300–302, M324–325, M356–357). The other 73 remain unverified. The inventory tracks 11 PR items and 40 separate follow-ups. The cause of the reported clinic symptoms remains unknown.
+
+- Start at Patient → Finances with synthetic legacy records, a cashier and restricted roles. Distinguish source review from a completed correction. Keep unverified balances unavailable and unsupported reversals blocked. Check native browser Back from a drawer-selected invoice on page two with pending filters. The in-app Back link passed.
+- Test wrong-patient recovery through permitted void, verified replacement and retry. Verify the return destination and reconcile both charts, receipts, cash and audit under the appropriate grants. A duplicate needs no replacement. Never reassign posted history or collect twice.
+- Test full-name search across EN/AR workflows. Compare bilingual audit logs with the recorded actor, clinic, event and IP. Leave missing IPs unknown. Observe unaided staff on physical devices, including RTL, keyboard, zoom and recovery after interruption. Engineering checks do not establish human acceptance.
+
+### Proposed next milestone · Application-wide simplification and performance
+
+For DX-02, PERF-01–10 and J39, profile 20 representative tasks in isolation under matching Hostinger PHP, MariaDB, schema, flags and resource limits. Start with the Finance list, slower in all 72 synthetic pairs (19→28 queries). Trace repeated reads, simplify navigation and refactor duplicate controller, view and script logic one workflow at a time. Retire unused code only after checking consumers and proving parity.
+
+Compare cold and warm p50/p95, query counts, memory, transferred bytes, duplicate code, steps, completion time and errors. Preserve existing workflows, API contracts, EN/AR and RTL behavior, tenant isolation, permissions, clinical evidence and audit history. Require exact balances and single posting under concurrent retries, with locking and rollback verified.
 
 ## Standalone refund continuity • 25 December 2026
 
@@ -56,6 +75,14 @@ PR 33 dev batching cut directory queries `967→30` (clinics) and `1,965→30` (
 ### Communications and administration
 
 [WhatsApp](WHATSAPP_CURRENT_STATE.md) separates staff access, patient preferences, and provider setup; withdrawals survive number changes; live activation/dispatch need separate approval. [API](APP_API_CONTRACT.md) version checks are opt-in; legacy clients without versions cannot detect stale reads.
+
+### ADM-01 and ADM-06 • December 24 verification
+
+On `c2cd9906`, the [membership regressions](../tests/unit/P0MembershipMutationReviewTest.php) initially failed two signed-in checks because the patient heading now uses automatic direction. The tests now check the name and left-to-right identifier in the identity header. No application change was needed. Both departure routes preserved other-clinic access. Verified roster-only return, booking and history, separate login resume, platform override denial, quota and audit rollback. Older suspensions without versioned evidence still require platform review.
+
+The [administrator runner](../tests/regression/administrator/run.py) used a focused PHPUnit filter for administrator contention, transaction boundaries, audit rollback, signed-in membership and doctor departure. All 172 tests passed with 8,049 assertions on a verified private MariaDB 11.8.6 donor copy. Role deactivation blocked assignment, replacement, restoration and staff demotion without a success audit. Expiry checks established valid authority after the observed lock wait began and expiry before release. Preflight, marker, listener ownership, shutdown and scratch retirement passed.
+
+Offline sandboxed Chromium checked rendered profile and edit forms in English and Arabic at 390, 768 and 1366 px. All 12 checks passed for direction, Enter, confirmation guidance, Escape and restored focus. CI4 dispatch was tested separately. Next bounded P0 evidence is a fresh sign-in and clinic selection after one local departure on an isolated fixture. Live browser authentication remains unverified.
 
 ### Release status
 

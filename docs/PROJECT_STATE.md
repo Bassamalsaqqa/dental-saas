@@ -1,13 +1,13 @@
 # Project state
 
-Verified December 25, 2026. Owns the installed baseline. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
+Verified December 26, 2026. Owns the installed baseline. Product decisions: [PRODUCT.md](../PRODUCT.md). Open work: [WORK_PROGRAM](WORK_PROGRAM.md). Procedures: [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md). Full release chronology: `git show cb6d572d:docs/PROJECT_STATE.md`.
 
 ## GitHub and production
 
 | Item | Verified state |
 | --- | --- |
 | GitHub | [Bassamalsaqqa/dental-saas](https://github.com/Bassamalsaqqa/dental-saas), default branch `main`. |
-| Installed source | [PR 35](https://github.com/Bassamalsaqqa/dental-saas/pull/35) at [`9a69a87c2ca3384253c22ac3b5c7ec48ba4ed522`](https://github.com/Bassamalsaqqa/dental-saas/commit/9a69a87c2ca3384253c22ac3b5c7ec48ba4ed522), tree `db5f3e4b69497177b74c9df678a019c95e3cc249` (base `c2cd99065a58f6697001b4aace9f9a666c82e986` / `47a41725c634d3a6e4375b0c5e89341861b421f0`; app guard pin `0eed4a0911c2b59d9c1acbcd46d01442bf404eb8` / `c9bb41dd07bdf3afa07dc9b2ad863de7fdf31e16`; 0-byte diff vs `214fab38`). |
+| Installed source | [PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) at [`beb41075d893b8d0b29fb3d13ac6a26561146f60`](https://github.com/Bassamalsaqqa/dental-saas/commit/beb41075d893b8d0b29fb3d13ac6a26561146f60), tree `2521a9e32df1820a5fdbf78e193b6d24221dc7d9` (identical to reviewed head `114773fd`). |
 | [Hostinger](https://denta.palsync.net) | `NORMAL_OPERATION`, reviewed front controller, maintenance off, protected hashes intact. Live Git tracks historical `origin/main` with only the expected root `.htaccess` overlay modified; never pull, reset, rename or reconfigure it. |
 | Runtime | PHP CLI 8.3.38, MariaDB 12.3.4. **75 tables / 88 migrations** (`2026-12-22-000001_LinkStandaloneReceipts` applied, batch 66; 11 other pending migrations deferred). |
 | Feature flags | ON: `linkedScheduleAmendments`, `employeeSalaryPayees`, `financecheckout.receiptLinksEnabled`. OFF: `manualAppointmentContacts`, `financecheckout.enabled`, `invoicecorrections.enabled`, theme persistence, outbound WhatsApp. All clinics use clinic hours, qualified doctors and named rooms. |
@@ -26,7 +26,15 @@ Compare future releases against the **installed commit**. Preserve archive/produ
 
 ## Recovery and evidence
 
+### December 26 release beb41075
+
+- Maintenance ran 14:12:38–14:16:41 UTC (243 seconds). The update from `9a69a87c` ran no migrations and changed no feature flags. Encrypted backup restore checks passed. All 75 tables and protected files matched.
+- Authenticated checks used only the demo profile. English and Arabic passed, including RTL. The original locale was restored and maintenance access revoked. After a CDN purge limited to DENTA+, all 18 assets matched at both bare and versioned URLs.
+- After reopening, the unauthenticated API returned JSON `401`, three retired paths denied access, and logout and subsequent access denial passed. These checks did not exercise live financial transactions or establish human acceptance. See [recovery](OPERATIONS_RUNBOOK.md#pr-37-source-recovery) and [remaining checks](WORK_PROGRAM.md#remaining-payment-evidence).
+
 ### December 25 release 9a69a87c
+
+[PR 35](https://github.com/Bassamalsaqqa/dental-saas/pull/35) at `9a69a87c2ca3384253c22ac3b5c7ec48ba4ed522`, tree `db5f3e4b69497177b74c9df678a019c95e3cc249` (identical to `214fab38`). Base `c2cd99065a58f6697001b4aace9f9a666c82e986` / `47a41725c634d3a6e4375b0c5e89341861b421f0`. Guard pin `0eed4a0911c2b59d9c1acbcd46d01442bf404eb8` / `c9bb41dd07bdf3afa07dc9b2ad863de7fdf31e16`.
 
 - **Source & checkpoint:** 262 paths vs `c2cd9906` (180 M, 82 A, 0 D; 201 PHP files; lint passed per release prep). Off-host encrypted backup `denta-checkpoint-20261225T073343Z` (started `07:32:36Z`, separate key custody) passed socket-only MariaDB 12.3.4 restore (74 tables, 87 migrations, 10,463 rows, digests, durable files) and teardown. Zero pre-maintenance drift.
 - **Cutover:** Maintenance 503 verified (incl. POST probe). Applied at `08:18:50Z` (flags OFF, no separate pre-DDL gated `postflight.json`). Ran only `LinkStandaloneReceipts` (`74→75`, `87→88`, `batch=66`, `0` link rows, `compatibleDefinition()` true, 11 deferred absent). Gated `off` check (`08:19:01Z`) passed before enabling lowercase `financecheckout.receiptLinksEnabled = true` (`08:21:21Z`, `.env` `1,844→1,845` B, `0600`, `exact_single_line_diff: true`; other flags OFF; `GMT`/`;` operator fixes recorded privately; `37/37` offline rehearsal reported). Gated `on` passed (`08:21:35Z`), reopened `08:23:26Z`, gate revoked, `public/index.php` restored (`0644`).
