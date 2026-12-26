@@ -7,6 +7,8 @@ use CodeIgniter\Database\BaseConnection;
 /** The original currency and FX rate do not identify the booked currency. */
 final class FinanceBookedCurrency
 {
+    public const UNITS = ['ILS', 'USD', 'EUR', 'GBP', 'JOD'];
+
     public function __construct(private BaseConnection $db)
     {
     }
@@ -23,7 +25,7 @@ final class FinanceBookedCurrency
     private function validatedSetting(array $rows, ?string $expected): array
     {
         $unit = $rows[0]['setting_value'] ?? null;
-        if (count($rows) !== 1 || !in_array($unit, ['ILS', 'USD', 'EUR', 'GBP', 'JOD'], true)
+        if (count($rows) !== 1 || !in_array($unit, self::UNITS, true)
             || ($expected !== null && $unit !== $expected)) {
             throw new \DomainException(lang('Finance.settlementConflictHelp'));
         }
@@ -118,7 +120,7 @@ final class FinanceBookedCurrency
             if (!is_array($data) || !array_key_exists('booked_currency', $data)) {
                 continue;
             }
-            if ($event['action'] === 'create' || ($event['action'] === 'currency_evidence' && !array_key_exists('receipt_id', $data))) {
+            if ($event['action'] === 'create' || ($event['action'] === 'currency_evidence' && !isset($data['receipt_id']))) {
                 $proof[0][] = $data['booked_currency'];
             }
             if (isset($data['receipt_id']) && (is_int($data['receipt_id']) || is_string($data['receipt_id']))
@@ -214,7 +216,7 @@ final class FinanceBookedCurrency
         $proved = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))";
         $actions = implode("','", self::BOOKING_EVENTS);
         $scope = $receipt === null
-            ? "(booking.action='create' OR (booking.action='currency_evidence' AND {$proved} IS NULL))"
+            ? "(booking.action='create' OR (booking.action='currency_evidence' AND ({$proved} IS NULL OR JSON_TYPE(JSON_EXTRACT(booking.metadata, '$.receipt_id'))='NULL')))"
             : "booking.action IN ('{$actions}') AND {$proved}=CAST({$receipt} AS CHAR)";
         $at = $this->at($clinic, $bookedAt);
         return "COALESCE((SELECT CASE WHEN COUNT(DISTINCT BINARY {$recorded})=1

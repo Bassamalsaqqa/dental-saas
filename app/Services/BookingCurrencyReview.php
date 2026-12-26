@@ -79,30 +79,42 @@ final class BookingCurrencyReview
     }
 
     /** Rehearse an attested repair on an isolated fixture. No live entry point. */
-    public static function recover(\CodeIgniter\Database\BaseConnection $db, int $clinic, int $actor, int $id, array $ranges): string
+    public static function recover(\CodeIgniter\Database\BaseConnection $db, int $clinic, int $actor, int $id,
+        array $ranges, \DateTimeZone $storedZone, \DateTimeZone $clinicZone): string
     {
         if (PHP_SAPI !== 'cli' || ENVIRONMENT !== 'testing' || $actor < 1 || $id < 1) {
             throw new \LogicException('Offline test fixture required.');
         }
         self::preview($clinic, $ranges, []);
-        return ClinicalWriteTransaction::run($db, static function () use ($db, $clinic, $actor, $id, $ranges) {
-            $member = $db->table('clinic_users')->where(['clinic_id'=>$clinic,'user_id'=>$actor,'status'=>'active']);
-            if (!$db->query($member->getCompiledSelect().' FOR UPDATE')->getRowArray()) {
+        return ClinicalWriteTransaction::run($db, static function () use ($db, $clinic, $actor, $id, $ranges, $storedZone, $clinicZone) {
+            $locked = static function ($builder) use ($db): array {
+                $result = $db->query($builder->getCompiledSelect().' FOR UPDATE');
+                if (!$result) {
+                    throw new \RuntimeException('Cannot lock currency evidence.');
+                }
+                return $result->getResultArray();
+            };
+            if (!$locked($db->table('clinic_users')->where(['clinic_id'=>$clinic,'user_id'=>$actor,'status'=>'active']))) {
                 throw new \DomainException('Invalid clinic actor.');
             }
             $units = new FinanceBookedCurrency($db);
+            $locked($db->table('settings')->where(['clinic_id'=>$clinic,'setting_key'=>'currency']));
+            $locked($db->table('activity_logs')->select('id')->where(['clinic_id'=>$clinic,'entity_type'=>'finance','entity_id'=>$id]));
+            $incomplete = false;
             $pending = [];
             foreach (['finances'=>'id', 'finance_payments'=>'finance_id'] as $table => $key) {
                 $document = $key === 'id';
                 $unit = $document ? $units->document($clinic, 'f.id', 'f.created_at') : $units->receipt($clinic, 'f');
-                $query = $db->table($table.' f')->select("f.*, {$unit} AS booked_currency", false)
-                    ->where(['f.clinic_id'=>$clinic,'f.'.$key=>$id])->orderBy('f.id')->getCompiledSelect();
-                $entries = $db->query($query.' FOR UPDATE')->getResultArray();
+                $entries = $locked($db->table($table.' f')->select("f.*, {$unit} AS booked_currency", false)
+                    ->where(['f.clinic_id'=>$clinic,'f.'.$key=>$id])->orderBy('f.id'));
                 if ($document && !$entries) {
                     throw new \DomainException('Missing clinic document.');
                 }
                 foreach ($entries as $entry) {
-                    $day = substr((string) $entry['created_at'], 0, 10);
+                    $stamp = (string) $entry['created_at'];
+                    $booked = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $stamp, $storedZone);
+                    $day = $booked && $booked->format('Y-m-d H:i:s') === $stamp
+                        ? $booked->setTimezone($clinicZone)->format('Y-m-d') : null;
                     $row = ['id'=>(int) $entry['id'], 'clinic_id'=>$clinic, 'booking_day'=>$day,
                         'related_units'=>[]] + $entry;
                     $proposal = self::preview($clinic, $ranges, [$row])['rows'][$row['id']];
@@ -110,14 +122,19 @@ final class BookingCurrencyReview
                         || ($proposal['unit'] !== null && $proposal['unit'] !== 'ILS')) {
                         return 'contradictory';
                     }
-                    if ($proposal['status'] === 'unresolved' || \App\Models\FinancePaymentModel::exchangeEvidenceIssue($entry, 'ILS')) {
-                        return 'unresolved';
+                    if ($proposal['status'] === 'unresolved' || \App\Models\FinancePaymentModel::exchangeEvidenceIssue($entry, 'ILS', FinanceBookedCurrency::UNITS)) {
+                        $incomplete = true;
+                        continue;
                     }
                     if ($proposal['status'] === 'inferable') {
-                        $pending[] = ['booking_day'=>$day, 'booked_currency'=>'ILS', 'sources'=>$proposal['sources']]
+                        $pending[] = ['booking_day'=>$day, 'booked_currency'=>'ILS', 'sources'=>$proposal['sources'],
+                            'stored_zone'=>$storedZone->getName(), 'clinic_zone'=>$clinicZone->getName()]
                             + ($document ? [] : ['receipt_id'=>$row['id']]);
                     }
                 }
+            }
+            if ($incomplete) {
+                return 'unresolved';
             }
             foreach ($pending as $proof) {
                 if (!$db->table('activity_logs')->insert(['clinic_id'=>$clinic, 'user_id'=>$actor,

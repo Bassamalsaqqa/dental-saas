@@ -91,7 +91,7 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         foreach ([['status'=>'planned'], ['status'=>'invoiced','source_entity_type'=>'manual']] as $state) {
             $this->db->table('clinical_charge_lines')->where('id',$other)->update($state);
             $review = (new AppointmentCheckoutService($this->db))->review($clinic,$visit);
-            self::assertSame('captured', $review['billing_state']);
+            self::assertSame('needs_review', $review['billing_state']);
             self::assertSame([], $review['invoiceable_charge_line_ids']);
             self::assertSame(0, $review['summary']['open_charge_lines']);
             self::assertFalse($service->prepareInvoiceSelection($clinic,$patient,[$first])['success']);

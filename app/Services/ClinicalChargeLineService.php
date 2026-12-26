@@ -85,13 +85,17 @@ class ClinicalChargeLineService
             $query->orderBy('c.service_date');
         }
         $sql = $query->orderBy('c.id')->getCompiledSelect();
-        $result = $db->query($sql . ($lock ? ' FOR UPDATE NOWAIT' : ''));
+        try {
+            $result = $db->query($sql . ($lock ? ' FOR UPDATE NOWAIT' : ''));
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException $failure) {
+            $result = false;
+        }
         if (!$result) {
-            $code = (int) $db->error()['code'];
-            if ($lock && in_array($code, [1020,1205], true)) {
+            $code = (int) ($db->error()['code'] ?: ($failure ?? null)?->getCode());
+            if ($lock && in_array($code, [1020, 1205, 1213, 3572], true)) {
                 return [];
             }
-            throw new \RuntimeException('Cannot verify invoiceable charges.', $code);
+            throw new \RuntimeException('Cannot verify invoiceable charges.', $code, $failure ?? null);
         }
         return array_values(array_filter($result->getResultArray(), ClinicalChargeLineModel::isInvoiceable(...)));
     }

@@ -7189,14 +7189,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'transaction_date'=>'2024-08-01','created_at'=>'2025-01-01 10:00:00']);
         $id = (int) $db->insertID();
         $db->table('finance_payments')->insert($common + ['finance_id'=>$id,'type'=>'payment',
-            'payment_date'=>'2024-08-02','created_at'=>'2025-01-02 10:00:00']);
+            'payment_date'=>'2024-08-02','created_at'=>'2025-01-01 23:30:00']);
         $receipt = (int) $db->insertID();
         $originals = fn () => [$db->table('finances')->where('id',$id)->get()->getRowArray(),
             $db->table('finance_payments')->where('id',$receipt)->get()->getRowArray()];
         $before = $originals();
         $range = ['clinic_id'=>$this->clinic,'from'=>'2025-01-01','through'=>'2025-01-02',
             'unit'=>'ILS','source'=>'synthetic signed history'];
-        $recover = fn (...$ranges) => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id, $ranges);
+        $recover = fn (...$ranges) => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id,
+            $ranges, new \DateTimeZone('UTC'), new \DateTimeZone('Asia/Hebron'));
         $units = new \App\Services\FinanceBookedCurrency($db);
         self::assertSame('unresolved', $recover(['through'=>'2025-01-01']+$range));
         self::assertSame('contradictory', $recover($range, ['unit'=>'USD']+$range));
@@ -7220,7 +7221,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($before, $originals());
         $event = ['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'action'=>'currency_evidence'];
         self::assertSame(2, $db->table('activity_logs')->where($event)->countAllResults());
-        $db->table('activity_logs')->insert($event+['user_id'=>$this->actor,'metadata'=>'{"booked_currency":"EUR"}','created_at'=>date('Y-m-d H:i:s')]);
+        $db->table('activity_logs')->insert($event+['user_id'=>$this->actor,'metadata'=>'{"booked_currency":"EUR","receipt_id":null}','created_at'=>date('Y-m-d H:i:s')]);
         self::assertSame('UNKNOWN', $units->documentUnit($this->clinic, $id));
         self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));
         self::assertSame('contradictory', $recover($range));

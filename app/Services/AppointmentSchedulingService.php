@@ -519,7 +519,7 @@ class AppointmentSchedulingService
                 $input['appointment_time'] = $now->format('H:i');
                 if (!$pending && $effective->builder('appointments', $validClinicId, $today, $today)
                     ->where(['clinic_id'=>$validClinicId, 'patient_id'=>$patientId, 'appointment_date'=>$today, 'deleted_at'=>null])
-                    ->whereIn('status', ['arrived','ready','in_chair'])->countAllResults()) {
+                    ->whereIn('status', ['arrived','ready','in_chair','checkout'])->countAllResults()) {
                     $this->db->transRollback();
                     return ['success'=>false,'code'=>'ALREADY_WAITING'];
                 }

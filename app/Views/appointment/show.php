@@ -27,6 +27,7 @@ $checkoutStatePresentation = [
         'reviewed' => ['label' => lang('UI.checkoutClinicalReviewed')],
     ],
     'billing' => [
+        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
         'captured' => ['label' => lang('UI.checkoutBillingCaptured')],
         'not_captured' => ['label' => lang('UI.checkoutBillingNotCaptured')],
         'ready_to_invoice' => ['label' => lang('UI.checkoutBillingReady')],
@@ -310,7 +311,7 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
     $visitSettlement['credit_applied_in'] = 'Finance.creditAppliedHere';
 }
 ?>
-<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2><div class="record-checks"><?php foreach([['UI.checkoutClinicalReview',$clinicalPresentation['label'],$checkoutClinicalState==='needs_review'],['UI.checkoutBillingReview',$billingPresentation['label'],$checkoutBillingState==='ready_to_invoice'],['UI.checkoutPaymentReview',$settlementPresentation['label'],in_array($checkoutSettlementState,['balance_due','needs_review'],true)]] as [$label,$value,$attention]): ?><div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc($value) ?></strong></div><?php endforeach; ?></div><dl class="record-money-summary"><?php foreach(['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?><div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div><?php endforeach; ?></dl>
+<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2><div class="record-checks"><?php foreach([['UI.checkoutClinicalReview',$clinicalPresentation['label'],$checkoutClinicalState==='needs_review'],['UI.checkoutBillingReview',$billingPresentation['label'],in_array($checkoutBillingState,['ready_to_invoice','needs_review'],true)],['UI.checkoutPaymentReview',$settlementPresentation['label'],in_array($checkoutSettlementState,['balance_due','needs_review'],true)]] as [$label,$value,$attention]): ?><div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc($value) ?></strong></div><?php endforeach; ?></div><dl class="record-money-summary"><?php foreach(['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?><div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div><?php endforeach; ?></dl>
 <?php if (!empty($moneySummary['currency_mismatch'])): ?><p class="booking-warning"><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><?php endif; ?>
 <?php else: ?>
 <h2><?= esc(lang('UI.checkoutClinicalReview')) ?></h2>

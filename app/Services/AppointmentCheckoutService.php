@@ -188,11 +188,13 @@ final class AppointmentCheckoutService
         $summary = $trail['summary'] ?? [];
         $billing = 'not_captured';
         foreach ($trail['charge_lines'] ?? [] as $line) {
-            if (\App\Models\ClinicalChargeLineModel::isOpen($line)) {
-                $billing = 'captured';
+            if (!empty($line['charge_conflict']) || (($line['status'] ?? '') === 'invoiced' && empty($line['finance_id']))) {
+                $billing = 'needs_review';
                 break;
             }
-            if (!empty($line['finance_id'])) {
+            if (\App\Models\ClinicalChargeLineModel::isOpen($line)) {
+                $billing = 'captured';
+            } elseif ($billing === 'not_captured' && !empty($line['finance_id'])) {
                 $billing = 'invoiced';
             }
         }
@@ -213,7 +215,7 @@ final class AppointmentCheckoutService
             'clinical_state' => $procedures === [] && $treatments === []
                 ? 'not_recorded'
                 : (($openProcedureCount > 0 || ($procedures === [] && $legacyOpenTreatmentCount > 0)) ? 'needs_review' : 'reviewed'),
-            'billing_state' => $invoiceableChargeLines ? 'ready_to_invoice' : $billing,
+            'billing_state' => $invoiceableChargeLines && $billing !== 'needs_review' ? 'ready_to_invoice' : $billing,
             'settlement_state' => $settlementState,
             'open_procedure_count' => $openProcedureCount,
             'legacy_open_treatment_count' => $legacyOpenTreatmentCount,

@@ -1181,6 +1181,10 @@ PHP;
         $audit = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'appointment',
             'entity_id'=>$visits[0]['id'],'action'=>'create'])->get()->getRow('metadata');
         self::assertSame('walk_in', json_decode($audit,true)['origin']);
+        $visit = ['clinic_id'=>$this->clinic, 'id'=>$visits[0]['id']];
+        $this->db->table('appointments')->where($visit)->update(['status'=>'checkout']);
+        $post()->assertJSONFragment(['code'=>'ALREADY_WAITING']);
+        $this->db->table('appointments')->where($visit)->update(['status'=>'arrived']);
         foreach (['examinations','finances','treatments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id',$this->clinic)->countAllResults());
         }

@@ -182,7 +182,7 @@ if ($patientId !== '') {
 </header>
 <?php if (!$editing && !$requiresUpcoming && $v4Can('appointments', 'edit')): ?>
 <label class="button secondary" hidden data-walk-in>
-    <input type="checkbox" name="walk_in" value="1" disabled
+    <input type="checkbox" id="bookingWalkIn" name="walk_in" value="1" disabled
         data-save="<?= esc(lang('Studio.queueNow'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
     <?= esc(lang('Studio.walkIn')) ?>
 </label>
