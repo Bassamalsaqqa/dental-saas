@@ -277,6 +277,9 @@ class ActivityLog extends BaseController
             if ($includeDetails && $inspect && $type === 'appointment' && ($row['action'] ?? '') === 'status' && !$can('finance', 'view')) {
                 $row['metadata'] = null;
             }
+            if ($type === 'user' && ($row['action'] ?? '') === 'commission_basis' && !$can('finance','view')) {
+                $row['metadata'] = null;
+            }
             // A count is the clinic-scoped audit event itself. Its day is not a finance document ID.
             $activity = $this->formatActivity($row, $inspect || ($type === 'cash_drawer' && $inspectCounts)
                 || ($type === 'finance_period' && $inspectPeriods));

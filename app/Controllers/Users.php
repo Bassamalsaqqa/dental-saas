@@ -490,6 +490,10 @@ class Users extends BaseController
             'localDoctor' => $localDoctor,
             'manageLogin' => $manageLogin,
             'workspace' => $workspace,
+            'commissionMember' => $scheduleProvider && $canViewFinance && isset($membership['earning_basis'])
+                && (new \App\Services\ProviderEarnings(\Config\Database::connect()))->enabled()
+                && \App\Services\ProviderEarnings::authorized(new \App\Services\PermissionService(), (int)$this->ionAuth->getUserId())
+                ? $membership : null,
             'schedule_provider' => $scheduleProvider,
             'title' => 'User Details',
             'viewed_user' => $user,
@@ -537,6 +541,20 @@ class Users extends BaseController
             is_string($action) ? $action : '', ['record_revision'=>$this->reviewedRecordRevision()] + $this->request->getPost()
         );
         return redirect()->to($back)->with($result['success'] ? 'success' : 'error', $result['message']);
+    }
+
+    public function commission(int $id)
+    {
+        $back = redirect()->to(site_url("users/$id?tab=finance"));
+        try {
+            (new \App\Services\ProviderEarnings(\Config\Database::connect()))->configure(
+                (int)session('active_clinic_id'), $id, (int)$this->ionAuth->getUserId(), $this->request->getPost()
+            );
+            return $back->with('success',lang('Finance.basisSaved'));
+        } catch (\Throwable $e) {
+            log_message('warning','Commission update rejected: {type}', ['type'=>get_class($e)]);
+            return $back->with('error',lang('Finance.basisChanged'));
+        }
     }
 
     public function linkEmployee(int $id)

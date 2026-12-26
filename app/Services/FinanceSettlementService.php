@@ -495,6 +495,10 @@ class FinanceSettlementService
                     throw new \RuntimeException('Failed to update settlement status for transaction #' . $id . '.');
                 }
 
+                if ($row['transaction_type'] === 'invoice') {
+                    (new ProviderEarnings($this->db))->refresh($clinicId, $id);
+                }
+
                 // Record checked audit entry with honest rounding delta
                 $this->audit($clinicId, $actorId, 'payment', $id, 'Bulk payment of ' . number_format($amountBase, 2) . ' recorded via mark as paid for ' . ($row['transaction_id'] ?? $id), [
                     'amount' => $amountBase,

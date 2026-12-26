@@ -194,6 +194,21 @@
 <?php endif ?>
 <?php endif ?>
 <a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('DoctorScheduleSettings.shareStatement')) ?></a>
+<?php if (!empty($commissionMember)): ?>
+<form method="post" action="<?= esc(site_url('users/'.(int)$viewedUser->id.'/commission'),'attr') ?>" class="form-section">
+    <?= csrf_field() ?><?= view('components/studio_context') ?>
+    <input type="hidden" name="membership" value="<?= (int)$commissionMember['id'] ?>">
+    <input type="hidden" name="previous" value="<?= esc($commissionMember['earning_basis'],'attr') ?>">
+    <label class="form-field"><?= esc(lang('Finance.basisLabel')) ?>
+        <select name="basis">
+            <?php foreach (['collected','completed'] as $basis): ?>
+                <option value="<?= $basis ?>" <?= $basis === $commissionMember['earning_basis'] ? 'selected' : '' ?>><?= esc(lang('Finance.'.$basis)) ?></option>
+            <?php endforeach ?>
+        </select>
+    </label>
+    <button class="button secondary" type="submit"><?= esc(lang('Finance.saveBasis')) ?></button>
+</form>
+<?php endif ?>
 <header class="form-section staff-provider-heading">
 <div>
 <h2>

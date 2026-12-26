@@ -849,7 +849,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         </div>
                                         <div class="fr-field-grid">
                                             <div class="fr-provider-stat">
-                                                <p ><?= esc($providerPayoutUi['doctorShare']) ?></p>
+                                                <p ><?= esc($providerPayoutUi['doctorShare']) ?>
+                                                    <?php if (!empty($providerPayout['earning_basis'])): ?>
+                                                        · <?= esc(lang('Finance.'.$providerPayout['earning_basis'])) ?>
+                                                    <?php endif ?>
+                                                </p>
                                                 <p ><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_share_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
                                             </div>
                                             <div class="fr-provider-stat">

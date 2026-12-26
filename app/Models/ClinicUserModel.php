@@ -195,6 +195,7 @@ class ClinicUserModel extends TenantAwareModel
                 ->where('users.active', 1)
                 ->orWhere('users.active IS NULL', null, false);
         if ($doctors) $query->orWhereIn('users.id', $doctors);
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) $query->select('clinic_users.earning_basis');
         return $query->groupEnd()
             ->orderBy('users.first_name', 'ASC')
             ->orderBy('users.last_name', 'ASC')

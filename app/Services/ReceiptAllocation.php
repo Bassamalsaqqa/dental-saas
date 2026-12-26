@@ -1305,12 +1305,13 @@ final class ReceiptAllocation
 
         $hasPayout = [];
         if ($this->db->tableExists('provider_payouts')) {
+            $columns = (new ProviderEarnings($this->db))->enabled() ? 'finance_id,split_mode,earning_basis' : 'finance_id';
             foreach ($this->db->table('provider_payouts')
-                ->select('finance_id')->distinct()
+                ->select($columns)->distinct()
                 ->where('clinic_id', $clinic)
                 ->whereIn('finance_id', $idList)
                 ->get()->getResultArray() as $payout) {
-                $hasPayout[(int)$payout['finance_id']] = true;
+                if (!ProviderEarnings::supportsAllocation([$payout])) $hasPayout[(int)$payout['finance_id']] = true;
             }
         }
 
@@ -1929,7 +1930,8 @@ final class ReceiptAllocation
             foreach ($snapshot['state'] as $entry) {
                 $row = $entry['parent'];
                 $id = (int)$row['id'];
-                if ((int)$row['patient_id'] !== $patient || $entry['payouts']
+                if ((int)$row['patient_id'] !== $patient || ($entry['payouts'] && ($id === $source
+                    || !(new ProviderEarnings($this->db))->enabled() || !ProviderEarnings::supportsAllocation($entry['payouts'])))
                     || array_filter(array_diff_key($entry['corrections'], ['receipt_links' => true, 'invoice_corrections.finance_id' => true]))
                     || (!empty($entry['corrections']['invoice_corrections.finance_id'])
                         && ($id === $source || !in_array($operation, ['release', 'refund'], true)))
@@ -2143,6 +2145,7 @@ final class ReceiptAllocation
                     ->update(['balance_due' => $balance, 'payment_status' => $status, 'updated_at' => $now])) {
                     throw new \RuntimeException();
                 }
+                (new ProviderEarnings($this->db))->refresh($clinic, $invId);
             }
 
             // Use 'void' and 'refund' for finance_payments rows so FinanceBookedCurrency proves booked_currency.

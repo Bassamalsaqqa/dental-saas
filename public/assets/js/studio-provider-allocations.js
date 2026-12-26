@@ -141,7 +141,11 @@ function initialize(section, form, recovery, pending) {
         const providerTypeSelect = row.querySelector('.provider-type-select');
         const syncProviderType = () => {
             updateRowState(row);
+            updateSummary();
         };
+        const staff = row.querySelector('.provider-user-select');
+        if (drawer && window.jQuery?.fn?.select2) window.jQuery(staff).on('change', updateSummary);
+        else staff?.addEventListener('change', updateSummary);
         if (drawer && window.jQuery?.fn?.select2) {
             row.querySelectorAll('select[data-force-select2]').forEach(initSelect2);
             window.jQuery(providerTypeSelect).on('change', syncProviderType);
@@ -226,6 +230,9 @@ function initialize(section, form, recovery, pending) {
     splitToggle?.addEventListener('change', syncSplitToggleState);
     grossInput?.addEventListener('input', updateSummary);
     const recalcTriggers = [
+        form.querySelector('[name="initial_receipt"]'),
+        form.querySelector('[name="initial_payment_amount"]'),
+        form.querySelector('[name="transaction_type"]'),
         form.querySelector('[name="amount_original"]'),
         form.querySelector('[name="exchange_rate"]'),
         form.querySelector('[name="currency"]'),

@@ -1,6 +1,15 @@
 <?php
 
 return [
+    'collected' => 'Money collected',
+    'completed' => 'Completed treatment value',
+    'basisLabel' => 'Calculate future percentages on',
+    'saveBasis' => 'Save terms',
+    'basisSaved' => 'Future commissions updated. Earlier agreements are unchanged.',
+    'basisChanged' => 'Review the current commission terms and try again.',
+    'aboveEarnings' => 'The payment exceeds earnings. Check the amount earned first.',
+    'overpayment' => 'Doctor overpaid by {0} {1}',
+    'afterCorrection' => 'After correction {0}',
     'periods' => 'Financial periods',
     'periodClosed' => 'This period is closed. Check the date or ask a manager to reopen it.',
     'periodThrough' => 'Closed through {0}',

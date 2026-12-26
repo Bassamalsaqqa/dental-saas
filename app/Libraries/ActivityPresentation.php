@@ -345,6 +345,14 @@ final class ActivityPresentation
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
         $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'user' && $action === 'commission_basis') {
+            foreach (['before','after'] as $key) {
+                if (in_array($meta[$key] ?? null,['collected','completed'],true)) {
+                    $details[lang('ActivityLog.'.$key)] = lang('Finance.'.$meta[$key]);
+                }
+            }
+            return;
+        }
         if ($type === 'finance_period' && in_array($action, ['close','reopen'], true)) {
             foreach (['before','after'] as $key) {
                 if (!array_key_exists($key, $meta)) continue;

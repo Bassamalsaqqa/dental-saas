@@ -5,7 +5,7 @@ namespace App\Services;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
 
-/** Append-only operational corrections. No invoice basis, clinical, or payout mutation. */
+/** Append-only operational corrections. Preserve issued terms, clinical records and completed payments. */
 class InvoiceCorrectionService
 {
     private BaseConnection $db;
@@ -226,6 +226,13 @@ class InvoiceCorrectionService
         $position['refundable_base'] = InvoiceCorrectionMoney::decimal($position['refundable_base_cents']);
         return $position + ['has_ledger' => count($payments) > 0, 'legacy_unproven_cash' => $legacy, 'original' => $row, 'payments' => $payments, 'corrections' => $corrections, 'outgoing' => $outgoing, 'incoming' => $incoming];
     }
+    private function refreshPosition(int $clinic, int $invoice): array
+    {
+        $position = $this->position($clinic, $invoice, true);
+        (new ProviderEarnings($this->db))->refresh($clinic, $invoice, $position);
+        return $position;
+    }
+
     private function payload(array $input): array
     {
         $amount = InvoiceCorrectionMoney::nonNegative($input['amount_original'] ?? null);
@@ -304,7 +311,8 @@ class InvoiceCorrectionService
         if ($payload['lines'] && ($lineOriginal !== InvoiceCorrectionMoney::cents($payload['amount_original']) || $lineBase !== $base)) { throw new \DomainException('Correction lines do not exactly match the document amount and historical exchange rate.'); }
         $before = $state['position'];
         $projected = InvoiceCorrectionPosition::calculate($before['gross_cents'], InvoiceCorrectionMoney::sum($before['credits_cents'], $base), $before['cash_net_cents'], $before['noncash_adjustments_cents'], $before['outgoing_allocations_cents'], $before['incoming_allocations_cents']);
-        return ['booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $state['providers'], 'payments' => $state['provider_payments'], 'policy' => 'preserve_all_existing_obligations'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
+        $impact = array_map(static fn($row) => $row + ProviderEarnings::projection($row, $projected), $state['providers']);
+        return ['booked_unit' => $state['booked_unit'], 'projected_position' => $projected, 'invoice' => $row, 'position' => $state['position'], 'source_hash' => $this->hash([$state, $payload]), 'request_hash' => $this->hash($payload), 'provider_impact' => ['allocations' => $impact, 'payments' => $state['provider_payments'], 'policy' => 'preserve_payments_and_agreements'], 'requires_manager_approval' => count($state['providers']) > 0, 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'clinical_lines' => $state['clinical_lines']];
     }
     public function preview(int $clinic, int $invoice, int $actor, array $input): array
     {
@@ -405,8 +413,8 @@ class InvoiceCorrectionService
             $id = $this->insert('invoice_corrections', ['clinic_id' => $clinic, 'finance_id' => $invoice, 'patient_id' => $row['patient_id'], 'document_number' => $number, 'amount_base' => $preview['amount_base'], 'amount_original' => $payload['amount_original'], 'currency' => $row['currency'], 'exchange_rate' => $this->rate($row), 'reason' => $payload['reason'], 'idempotency_key' => $payload['idempotency_key'], 'request_hash' => $preview['request_hash'], 'source_hash' => $preview['source_hash'], 'snapshot_json' => json_encode(['invoice' => $row, 'provider_impact' => $preview['provider_impact'], 'position_before' => $before, 'booked_unit' => $preview['booked_unit'], 'position_after' => $preview['projected_position'], 'clinical_lines' => $preview['clinical_lines'], 'document_mode' => 'operational', 'tax_notice' => 'Not a validated fiscal credit note'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'document_mode' => 'operational', 'created_by' => $actor, 'approved_by' => $approvedBy, 'approval_id' => $approvalId, 'issued_at' => $now, 'created_at' => $now]);
             $lines = $payload['lines'] ?: [['description' => $payload['reason'], 'amount_original' => $payload['amount_original']]];
             foreach ($lines as $line) { $this->insert('invoice_correction_lines', ['clinic_id' => $clinic, 'correction_id' => $id, 'clinical_charge_line_id' => empty($line['clinical_charge_line_id']) ? null : (int) $line['clinical_charge_line_id'], 'description' => trim($line['description']), 'amount_original' => InvoiceCorrectionMoney::decimal(InvoiceCorrectionMoney::cents($line['amount_original'])), 'amount_base' => InvoiceCorrectionMoney::decimal($this->toBase(InvoiceCorrectionMoney::cents($line['amount_original']), $this->rate($row))), 'tax_base' => '0.00', 'tax_original' => '0.00', 'created_at' => $now]); }
-            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, ['correction_id' => $id, 'document_number' => $number, 'request_hash' => $preview['request_hash'], 'provider_obligations_preserved' => true]);
-            return ['id' => $id, 'document_number' => $number, 'position' => $this->position($clinic, $invoice, true), 'idempotent' => false];
+            $this->audit($clinic, $actor, 'invoice_correction_issued', $invoice, ['correction_id' => $id, 'document_number' => $number, 'request_hash' => $preview['request_hash'], 'provider_payments_preserved' => true]);
+            return ['id' => $id, 'document_number' => $number, 'position' => $this->refreshPosition($clinic, $invoice), 'idempotent' => false];
         });
     }
     public function listForInvoice(int $clinic, int $invoice): array
@@ -477,7 +485,7 @@ class InvoiceCorrectionService
             if ($base > $sourceState['position']['patient_credit_base_cents'] || $base > $targetPosition['remaining_base_cents'] || $amount > InvoiceCorrectionMoney::cents($correction['amount_original']) - $this->sumRows($used, 'amount_original') || $base > InvoiceCorrectionMoney::cents($correction['amount_base']) - $this->sumRows($used, 'amount_base')) { throw new \DomainException('Application exceeds available cash-backed credit or replacement balance.'); }
             $id = $this->insert('invoice_credit_applications', ['clinic_id' => $clinic, 'correction_id' => $correctionId, 'source_finance_id' => $source, 'target_finance_id' => $target, 'patient_id' => $rows[$source]['patient_id'], 'currency' => $rows[$source]['currency'], 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'amount_original' => InvoiceCorrectionMoney::decimal($amount), 'exchange_rate' => $this->rate($rows[$source]), 'idempotency_key' => $key, 'request_hash' => $hash, 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
             $this->audit($clinic, $actor, 'invoice_credit_applied', $source, ['application_id' => $id, 'target_finance_id' => $target, 'amount_base' => InvoiceCorrectionMoney::decimal($base)]);
-            return ['id' => $id, 'position' => $this->position($clinic, $source, true), 'target_position' => $this->position($clinic, $target, true), 'idempotent' => false];
+            return ['id' => $id, 'position' => $this->refreshPosition($clinic, $source), 'target_position' => $this->refreshPosition($clinic, $target), 'idempotent' => false];
         });
     }
     /** Immutable reversals affect application availability only from their recorded date. */
@@ -520,7 +528,7 @@ class InvoiceCorrectionService
             // Full return reopens target AR; never changes clinical records or creates cash.
             $id = $this->insert('invoice_credit_application_reversals', ['clinic_id' => $clinic, 'application_id' => $applicationId, 'reason' => trim($reason), 'idempotency_key' => $key, 'request_hash' => $hash, 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
             $this->audit($clinic, $actor, 'invoice_credit_application_returned', $source, ['reversal_id' => $id, 'application_id' => $applicationId, 'target_finance_id' => $target, 'amount_base' => $application['amount_base']]);
-            return ['id' => $id, 'position' => $this->position($clinic, $source, true), 'target_position' => $this->position($clinic, $target, true), 'idempotent' => false];
+            return ['id' => $id, 'position' => $this->refreshPosition($clinic, $source), 'target_position' => $this->refreshPosition($clinic, $target), 'idempotent' => false];
         });
     }
 }

@@ -46,7 +46,10 @@ require __DIR__ . '/provider_rows.php';
                 <div >
                     <div>
                         <p ><?= esc(lang('Finance.providerType')) ?></p>
-                        <p class="provider-row-share-label"><?= esc(lang('Finance.allocationShare')) ?>: <span class="provider-row-share-value">0.00</span></p>
+                        <p class="provider-row-share-label"><?= esc(lang('Finance.allocationShare')) ?>: <span class="provider-row-share-value">0.00</span><?php if ($showBasis): ?>
+<input type="hidden" name="provider_earning_basis[]" value="">
+<small data-collected="<?= esc(lang('Finance.collected'),'attr') ?>" data-completed="<?= esc(lang('Finance.completed'),'attr') ?>"></small>
+<?php endif ?></p>
                     </div>
                     <button type="button" class="provider-remove-row">
                         <?= esc(lang('Finance.removeAllocation')) ?>
@@ -66,7 +69,7 @@ require __DIR__ . '/provider_rows.php';
                         <select name="provider_user_id[]" data-force-select2 data-allow-clear="false" class="provider-user-select">
                             <option value=""><?= esc(lang('Finance.selectUser')) ?></option>
                             <?php foreach ($providerOptions as $providerOption): ?>
-                                <option value="<?= esc((string) $providerOption['id']) ?>"><?= esc($providerOption['label'] . ' · #' . $providerOption['id']) ?></option>
+                                <option data-basis="<?= esc($providerOption['basis'],'attr') ?>" value="<?= esc((string) $providerOption['id']) ?>"><?= esc($providerOption['label']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>

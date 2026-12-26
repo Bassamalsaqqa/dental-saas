@@ -25,7 +25,13 @@ $hasApproval = !empty($payload['approval_id']);
 <section class="ic-card"><h2><?= esc($tr('providerTitle')) ?></h2><p class="ic-help"><?= esc($tr('providerNotice')) ?></p>
 <?php if (!empty($preview['provider_impact'])): ?><div class="ic-scroll" role="region" tabindex="0" aria-label="<?= esc($tr('providerTitle'),'attr') ?>"><table class="ic-table" data-studio-grid data-grid-widths="28,28,28,16"><thead><tr><th><?= esc($tr('providerGross')) ?></th><th><?= esc($tr('providerShare')) ?></th><th><?= esc($tr('providerPaid')) ?></th><th><?= esc($tr('currency')) ?></th></tr></thead><tbody>
 <?php foreach (($preview['provider_impact']['allocations'] ?? []) as $impact): if (!is_array($impact)) { continue; } ?>
-<tr><td><bdi><?= esc($impact['gross_amount'] ?? $impact['gross'] ?? '') ?></bdi></td><td><bdi><?= esc($impact['provider_share_amount'] ?? $impact['provider_share'] ?? '') ?></bdi></td><td><bdi><?= esc($impact['provider_paid_amount'] ?? $impact['paid_amount'] ?? '') ?></bdi></td><td><bdi><?= esc($impact['currency'] ?? '') ?></bdi></td></tr>
+<tr><td><bdi><?= esc($impact['gross_amount'] ?? $impact['gross'] ?? '') ?></bdi></td><td><bdi><?= esc($impact['provider_share_amount'] ?? $impact['provider_share'] ?? '') ?></bdi>
+<?php if (isset($impact['revised_share'])): ?>
+    <p><?= esc(lang('Finance.afterCorrection',[$impact['revised_share']])) ?></p>
+    <?php if ((float)$impact['overpayment'] > 0): ?>
+        <strong><?= esc(lang('Finance.overpayment',[$impact['overpayment'],$impact['currency']])) ?></strong>
+    <?php endif ?>
+<?php endif ?></td><td><bdi><?= esc($impact['provider_paid_amount'] ?? $impact['paid_amount'] ?? '') ?></bdi></td><td><bdi><?= esc($impact['currency'] ?? '') ?></bdi></td></tr>
 <?php endforeach ?></tbody></table></div><?php endif ?>
 <p class="ic-note ic-warning"><?= esc($tr($hasApproval ? 'approvalGranted' : 'approvalRequired')) ?></p>
 </section><?php endif ?>

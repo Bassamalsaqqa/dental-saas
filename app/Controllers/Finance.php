@@ -748,7 +748,7 @@ class Finance extends BaseController
         throw new \DomainException(lang('Finance.providerPaymentDateInvalid'));
     }
 
-    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount, array $locked = []): array
+    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount, array $locked = [], ?float $received = null): array
     {
         $enabled = filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN);
         if (!$enabled) {
@@ -762,7 +762,9 @@ class Finance extends BaseController
 
         $payloads = [];
         $seenProviders = [];
-        $totalProviderShare = 0.0;
+        $totalProviderShare = $fullCommitment = 0.0;
+        $agreements = $received === null ? null : new \App\Services\ProviderEarnings($this->db);
+        $snapshot = $agreements?->enabled();
 
         foreach ($types as $index => $providerTypeRaw) {
             $providerType = strtolower(trim((string) $providerTypeRaw));
@@ -777,7 +779,8 @@ class Finance extends BaseController
                 if ($providerUserId <= 0) {
                     throw new \RuntimeException('Please select a provider user.');
                 }
-                $membership = $this->clinicUserModel->findActiveMembershipByClinicAndUser($clinicId, $providerUserId);
+                $membership = $snapshot ? $agreements->lockMember($clinicId,$providerUserId)
+                    : $this->clinicUserModel->findActiveMembershipByClinicAndUser($clinicId, $providerUserId);
                 if (!$membership) {
                     throw new \RuntimeException('Selected provider user is not active in this clinic.');
                 }
@@ -814,12 +817,26 @@ class Finance extends BaseController
             // Never recalculate historical void cents. The complete original terms are checked before any write.
             $providerShareAmount = ($prior['status'] ?? '') === 'void' ? (float) $prior['provider_share_amount']
                 : ($splitMode === 'percent' ? (float) FinanceWebMoney::percentage($grossAmount, $split) : min($splitValue, $grossAmount));
+            $fullCommitment += $providerShareAmount;
+            $basis = null;
+            if ($snapshot && !$prior && $splitMode === 'percent') {
+                $basis = $providerType === 'user' ? $membership['earning_basis'] : 'collected';
+                if (!in_array($basis, ['completed','collected'], true)
+                    || $this->requestArrayValue('provider_earning_basis', $index, $basis) !== $basis) {
+                    throw new \DomainException(lang('Finance.basisChanged'));
+                }
+                if ($basis === 'collected') $providerShareAmount = (float)FinanceWebMoney::percentage($received, $split);
+            }
             $totalProviderShare += $providerShareAmount;
 
             $markPaidNow = ((string) $this->requestArrayValue('provider_mark_paid_now', $index, '0')) === '1';
             $providerPaidAmount = 0.0;
             $providerPaymentMethod = null;
             $providerPaidDate = null;
+            if ($markPaidNow && $basis && ($providerShareAmount <= 0
+                || (float)$this->requestArrayValue('provider_paid_amount',$index,0) > $providerShareAmount)) {
+                throw new \DomainException(lang('Finance.aboveEarnings'));
+            }
             if ($markPaidNow && $providerShareAmount > 0) {
                 $rawPaid = $this->requestArrayValue('provider_paid_amount', $index, $providerShareAmount);
                 if (!FinanceWebMoney::valid($rawPaid)) {
@@ -855,10 +872,10 @@ class Finance extends BaseController
                 'notes' => trim((string) $this->requestArrayValue('provider_split_notes', $index, '')),
                 'provider_payment_method' => $providerPaymentMethod,
                 'provider_paid_date' => $providerPaidDate,
-            ];
+            ] + ($basis ? ['earning_basis'=>$basis] : []);
         }
 
-        if ($totalProviderShare - round($grossAmount, 2) > 0.0001) {
+        if ($fullCommitment - round($grossAmount, 2) > 0.0001) {
             throw new \RuntimeException('Total clinical provider compensation cannot exceed the collected amount.');
         }
 
@@ -871,10 +888,10 @@ class Finance extends BaseController
         return $payloads;
     }
 
-    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null): void
+    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null, ?float $received = null): void
     {
         $remaining = array_column($lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId), null, 'id');
-        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount, $remaining);
+        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount, $remaining, $received);
         foreach ($payloads as $payload) {
             $id = $payload['id'];
             $paidNow = $payload['provider_paid_amount'];
@@ -1879,7 +1896,8 @@ class Finance extends BaseController
                 (int) $clinicId,
                 (int) $financeId,
                 (int) $financeData['patient_id'],
-                (float) $totalAmount
+                (float) $totalAmount,
+                lockedRows: [], received: round($totalAmount - $balanceDue, 2)
             );
 
             // Get patient name for the activity log
@@ -4703,6 +4721,7 @@ class Finance extends BaseController
                 $position = $corrections->position($clinicId, $financeId, true);
                 $balanceDue = (float) $position['remaining_base'];
             }
+            (new \App\Services\ProviderEarnings($this->db))->refresh($clinicId, $financeId, $position ?? null);
         }
 
         $status = 'pending';

@@ -19,6 +19,7 @@ class ProviderPayoutModel extends TenantAwareModel
     protected $useSoftDeletes = false;
     protected $protectFields = true;
     protected $allowedFields = [
+        'earning_basis',
         'clinic_id',
         'finance_id',
         'patient_id',
@@ -143,19 +144,33 @@ class ProviderPayoutModel extends TenantAwareModel
         $providerScope = $providerId === null ? '' : ' AND pp.provider_user_id=' . $providerId;
         $legacyDate = $this->financeDocumentDateExpr('f');
         $documentDate = "CASE WHEN f.transaction_type='invoice' THEN COALESCE(f.transaction_date,DATE(f.created_at)) ELSE {$legacyDate} END";
-        return "SELECT pp.id, pp.finance_id, f.transaction_id, {$documentDate} document_date, pp.currency, GREATEST(0, pp.provider_share_amount-COALESCE(p.settled,0)) remaining,
+        $join = '';
+        $share = 'pp.provider_share_amount';
+        $legacy = '1';
+        $invalid = '0';
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
+            $positions = (new \App\Services\FinanceObligationReadService($this->db))->projection($clinicId,$asOf,true);
+            $join = "LEFT JOIN ({$positions}) invoice ON invoice.id=pp.finance_id AND f.transaction_type='invoice'";
+            $legacy = "(pp.earning_basis IS NULL OR f.transaction_type<>'invoice')";
+            $charge = '(invoice.gross-invoice.credits)';
+            $basis = "IF(pp.earning_basis='completed',{$charge},LEAST({$charge},invoice.cash-invoice.outgoing+invoice.incoming))";
+            $share = "IF({$legacy},pp.provider_share_amount,ROUND(({$basis}) * pp.split_value / 100,2))";
+            $invalid = "(NOT {$legacy} AND COALESCE(invoice.history_unknown,1))";
+        }
+        return "SELECT pp.id, pp.finance_id, f.transaction_id, {$documentDate} document_date, pp.currency, GREATEST(0, {$share}-COALESCE(p.settled,0)) remaining,
                     CASE WHEN pp.status='void' THEN pp.updated_at IS NULL OR pp.updated_at>{$cutoff}
                          ELSE (COALESCE(pp.provider_paid_amount,0)<>COALESCE(p.all_paid,0)
-                            OR COALESCE(p.invalid,0)>0 OR pp.provider_share_amount IS NULL
-                            OR COALESCE(p.settled,0)<0 OR COALESCE(p.all_paid,0)>pp.provider_share_amount
+                            OR {$invalid} OR COALESCE(p.invalid,0)>0 OR pp.provider_share_amount IS NULL
+                            OR COALESCE(p.settled,0)<0 OR IF({$legacy},COALESCE(p.all_paid,0),COALESCE(p.settled,0))>{$share}
                             OR pp.provider_share_amount<0
-                            OR (pp.created_at>{$cutoff} AND pp.created_at>f.created_at)
-                            OR (pp.updated_at>{$cutoff}
+                            OR ({$legacy} AND pp.created_at>{$cutoff} AND pp.created_at>f.created_at)
+                            OR (pp.updated_at>{$cutoff} AND ({$legacy} OR pp.updated_at<>pp.created_at)
                                 AND NOT EXISTS (SELECT 1 FROM {$payments} event
                                     WHERE event.clinic_id=pp.clinic_id AND event.provider_payout_id=pp.id
                                         AND event.created_at BETWEEN pp.updated_at - INTERVAL 1 SECOND AND pp.updated_at))) END unknown
                 FROM {$payouts} pp
                 JOIN {$finances} f ON f.clinic_id=pp.clinic_id AND f.id=pp.finance_id
+                {$join}
                 LEFT JOIN (SELECT provider_payout_id, SUM(amount) all_paid,
                     SUM(CASE WHEN paid_date<={$date} THEN amount ELSE 0 END) settled,
                     SUM(paid_date IS NULL OR amount IS NULL OR amount<0) invalid

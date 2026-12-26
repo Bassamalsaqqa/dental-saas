@@ -50,13 +50,31 @@
     const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
     const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
     const grossCents = () => scaled(grossInput?.value, 2) ?? 0n;
-    const share = (gross, row) => providerShareCents(gross,
-      row.querySelector('.provider-split-mode').value, row.querySelector('.provider-split-value').value);
+    const share = (gross, row) => {
+      const mode = row.querySelector('.provider-split-mode').value;
+      const basis = row.querySelector('[name^="provider_earning_basis"]');
+      if (basis) {
+        const staff = row.querySelector('.provider-type-select').value === 'user';
+        basis.value = staff ? row.querySelector('.provider-user-select').selectedOptions[0]?.dataset.basis || 'collected' : 'collected';
+        const label = row.querySelector('[data-collected]');
+        label.textContent = mode === 'percent' ? ' · ' + label.dataset[basis.value] : '';
+        if (mode === 'percent' && basis.value === 'collected' && basis.form.elements.transaction_type?.value === 'invoice') {
+          const fields = basis.form.elements;
+          const paid = fields.initial_receipt?.checked ? scaled(fields.initial_payment_amount?.value, 2) ?? 0n : 0n;
+          const rate = scaled(fields.exchange_rate?.value || '1', 6) ?? 0n;
+          const collected = (paid * rate + 500000n) / 1000000n;
+          if (collected < gross) gross = collected;
+        }
+      }
+      return providerShareCents(gross, mode, row.querySelector('.provider-split-value').value);
+    };
 
     const updateSummary = () => {
       const gross = grossCents();
       let total = 0n;
       const rows = allocationsList.querySelectorAll('.provider-allocation-row');
+      const totals = grossPreview?.closest?.('dl');
+      totals?.classList.toggle('hidden', rows.length < 2);
       rows.forEach((row, index) => {
         const cents = share(gross, row);
         total += cents;
@@ -68,7 +86,7 @@
         });
         const remove = row.querySelector('.provider-remove-row');
         remove.disabled = rows.length <= 1;
-        remove.classList.toggle('opacity-50', remove.disabled);
+        remove.classList.toggle('hidden', remove.disabled);
       });
       if (total > gross) total = gross;
       if (grossPreview) grossPreview.textContent = money(gross);

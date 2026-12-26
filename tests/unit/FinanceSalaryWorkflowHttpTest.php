@@ -2879,6 +2879,88 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0,$this->db->table('finance_payments')->where('finance_id',$foreignId)->countAllResults());
     }
 
+    public function testProviderEarningBasisTracksCollectionsAndFreezesTheAgreement(): void
+    {
+        $db = $this->db;
+        if (!(new \App\Services\ProviderEarnings($db))->enabled()) self::markTestSkipped('Requires commission snapshots.');
+        $doctor = $this->providers[0];
+        $member = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$doctor])->get()->getRowArray();
+        self::assertSame('collected',$member['earning_basis']);
+        $fields = ['patient_id'=>$this->patient,'transaction_type'=>'invoice','amount_original'=>'1000.00',
+            'transaction_date'=>'2026-11-01','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','service_type'=>'treatment',
+            'provider_split_enabled'=>'1','provider_type'=>['user','guest'],'provider_user_id'=>[$doctor,''],
+            'provider_name_snapshot'=>['','Guest'],'provider_split_mode'=>['percent','fixed'],
+            'provider_split_value'=>['30','100'],'provider_mark_paid_now'=>['0','0']];
+        $create = fn($basis) => $this->postFinance('/finance/store', $fields+['provider_earning_basis'=>[$basis,'']]);
+        $rows = fn() => $db->table('provider_payouts')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        $shares = fn() => array_column($rows(),'provider_share_amount');
+        $create('completed');
+        self::assertSame([], $rows());
+        $create('collected');
+        self::assertSame(['0.00','100.00'],$shares());
+        $id = (int)$rows()[0]['finance_id'];
+        $configure = function ($previous,$basis) use ($member,$doctor) {
+            $token = csrf_hash();
+            return $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$token])
+                ->postRenderedFields('/users/'.$doctor.'/commission', ['membership'=>(string)$member['id'],
+                    'previous'=>$previous,'basis'=>$basis,csrf_token()=>$token,'rendered_context'=>\App\Libraries\StudioContext::marker()]);
+        };
+        $grants = [];
+        try {
+            $grant = $this->financeManager($grants);
+            $grant('view','users');
+            $grant('edit','users');
+            $configure('collected','completed')->assertRedirect();
+            $configure('collected','collected')->assertRedirect();
+            self::assertSame('completed',$db->table('clinic_users')->where('id',$member['id'])->get()->getRow('earning_basis'));
+            self::assertSame(1,$db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'commission_basis','entity_id'=>$doctor])->countAllResults());
+        } finally {
+            if ($grants) $db->table('role_permissions')->whereIn('id',$grants)->delete();
+            $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->update(['role_id'=>$this->role]);
+            $this->login();
+        }
+        $create('completed');
+        self::assertSame(['collected',null,'completed',null],array_column($rows(),'earning_basis'));
+        self::assertSame(['0.00','100.00','300.00','100.00'],$shares());
+        $requests = new \App\Services\FinanceSettlementRequestService($db);
+        $post = function ($op,$amount,$extra=[]) use ($requests,$id) {
+            $wire = $requests->issue($this->clinic,$this->actor,$op,[$id]);
+            if ($op === 'refund') \App\Libraries\SettlementReview::rememberNonDocumentRefund($id,$wire['request_key']);
+            $terms = $extra + ['amount'=>$amount, 'payment_date'=>'2026-11-04','currency'=>'ILS','exchange_rate'=>'1',
+                'payment_method'=>'cash','liquidity_account'=>'safe_cash'] + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
+            $path = '/finance/'.$id.'/payments'.($op==='refund' ? '/refund' : '');
+            $this->postFinance($path,$terms)->assertJSONFragment(['success'=>true]);
+            $this->postFinance($path,$terms)->assertJSONFragment(['request_replayed'=>true]);
+        };
+        $post('payment','400.00');
+        self::assertSame(['120.00','100.00','300.00','100.00'],$shares());
+        $payment = $db->table('finance_payments')->where('finance_id',$id)->get()->getRow('id');
+        $post('refund','100.00',['related_payment_id'=>$payment,'notes'=>'Partial return']);
+        self::assertSame(['90.00','100.00','300.00','100.00'],$shares());
+        self::assertSame('90.00',$rows()[0]['provider_balance_due']);
+        $model = new \App\Models\ProviderPayoutModel($db);
+        $view = $model->datedBalanceProjection($this->clinic, '2026-11-04', $doctor);
+        $position = $db->query("SELECT * FROM ($view) x WHERE finance_id=?",[$id])->getRowArray();
+        self::assertSame(0,(int)$position['unknown']);
+        self::assertSame(90.0,(float)$position['remaining']);
+        $this->postFinance('/finance/store',[
+            'patient_id'=>$this->patient,'transaction_type'=>'payment','amount_original'=>'200.00','currency'=>'ILS',
+            'exchange_rate'=>'1','payment_method'=>'cash','service_type'=>'treatment','liquidity_account'=>'safe_cash',
+        ])->assertRedirect();
+        $source = (int)$db->table('finances')->where(['clinic_id'=>$this->clinic,'transaction_type'=>'payment'])->get()->getRow('id');
+        self::assertGreaterThan(0,$source);
+        $links = new \App\Services\ReceiptAllocation($db);
+        $fixed = $rows()[1]['updated_at'];
+        foreach (['apply'=>'150.00','release'=>'90.00'] as $operation=>$expected) {
+            $terms = ['operation'=>$operation,'key'=>bin2hex(random_bytes(16)),'reason'=>'Synthetic allocation',
+                'amount'=>'200.00',($operation==='apply' ? 'target':'from')=>$id];
+            $preview = $links->execute($this->clinic,$this->actor,$source,$terms);
+            $links->execute($this->clinic,$this->actor,$source,$terms,$preview['current']);
+            self::assertSame([$expected,'100.00','300.00','100.00'],$shares());
+            self::assertSame($fixed,$rows()[1]['updated_at']);
+        }
+    }
+
     private function siblingPayouts(): array
     {
         $response=$this->postFinance('/finance/store',[
@@ -5943,6 +6025,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ])->countAllResults());
     }
 
+    private function financeManager(array &$grants): \Closure
+    {
+        $db = $this->db;
+        $manager = $db->table('roles')->where(['slug'=>'practice_manager','is_system'=>1])->get()->getRow('id');
+        self::assertNotEmpty($manager);
+
+        $grant = function ($action, $module = 'finance') use ($db, $manager, &$grants) {
+            $permission = $db->table('permissions')->where(['module'=>$module,'action'=>$action])->get()->getRow('id');
+            self::assertNotEmpty($permission);
+            $scope = ['role_id'=>$manager,'permission_id'=>$permission];
+            if (!$db->table('role_permissions')->where($scope)->countAllResults()) {
+                $db->table('role_permissions')->insert($scope + ['granted'=>1]);
+                $grants[] = $db->insertID();
+            }
+        };
+        foreach (['view','edit','create'] as $action) $grant($action);
+        $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->update(['role_id'=>$manager]);
+        $this->login();
+        return $grant;
+    }
+
     public function testFinancialPeriodClosesBackdatedWritesAndReopensOnlyWithAuthority(): void
     {
         $db = $this->db;
@@ -5959,22 +6062,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $close = ['change'=>'close','through'=>$past(2),'period_id'=>'0','last_close'=>'0'];
         $change($close)->assertStatus(403);
         self::assertNull($period->controls($this->clinic, $this->actor));
-        $manager = $db->table('roles')->where(['slug'=>'practice_manager','is_system'=>1])->get()->getRow('id');
-        self::assertNotEmpty($manager);
         $grants = [];
-        $grant = function ($action) use ($db, $manager, &$grants) {
-            $permission = $db->table('permissions')->where(['module'=>'finance','action'=>$action])->get()->getRow('id');
-            self::assertNotEmpty($permission);
-            $scope = ['role_id'=>$manager,'permission_id'=>$permission];
-            if (!$db->table('role_permissions')->where($scope)->countAllResults()) {
-                $db->table('role_permissions')->insert($scope + ['granted'=>1]);
-                $grants[] = $db->insertID();
-            }
-        };
         try {
-            foreach (['view','edit','create'] as $action) $grant($action);
-            $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->update(['role_id'=>$manager]);
-            $this->login();
+            $grant = $this->financeManager($grants);
             $state = fn() => $period->controls($this->clinic, $this->actor);
             $this->postFinance('/finance/expenses/store', [
                 'expense_category'=>'salaries', 'counterparty_name'=>'Prior expense', 'currency'=>'ILS',

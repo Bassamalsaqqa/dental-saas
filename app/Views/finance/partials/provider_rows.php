@@ -61,7 +61,17 @@ $fieldId = static function (string $id) use ($idPrefix): string {
 $providerOptions = [];
 foreach (($clinic_providers ?? []) as $provider) {
     $providerOptions[] = [
+        'basis' => $provider['earning_basis'] ?? '',
         'id' => (int) ($provider['id'] ?? 0),
         'label' => trim((string) (($provider['first_name'] ?? '') . ' ' . ($provider['last_name'] ?? ''))),
     ];
 }
+
+// Only names that collide need a second identifier.
+$names = array_count_values(array_column($providerOptions,'label'));
+foreach ($providerOptions as $index=>$option) {
+    if ($option['label'] === '' || $names[$option['label']] > 1) {
+        $providerOptions[$index]['label'] .= ' · #'.$option['id'];
+    }
+}
+$showBasis = empty($provider_payouts) && !empty($providerOptions[0]['basis']);

@@ -37,7 +37,7 @@ return [
     'view' => 'View document',
     'preservation' => 'The original invoice, clinical records, signed documents, provider allocations and payment history will be preserved.',
     'providerTitle' => 'Provider impact and manager approval',
-    'providerNotice' => 'This invoice is linked to provider obligations. Issuance requires a manager with the explicit correction-approval permission. Historical allocations and payouts will not change. Any payable adjustment requires a separate authorized process.',
+    'providerNotice' => 'Review the revised earnings before approving. Payments stay on record. No excess is deducted automatically.',
     'providerGross' => 'Historical allocation gross',
     'providerShare' => 'Historical provider share',
     'providerPaid' => 'Historical provider payments',
