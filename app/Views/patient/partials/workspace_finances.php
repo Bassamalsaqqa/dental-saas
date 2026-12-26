@@ -80,14 +80,16 @@ if ($largeLedger) {
     $column = $ledger_sort ?? 0;
     $direction = $ledger_dir ?? 'desc';
     $term = trim($query['q'] ?? '');
+    // Only type and source require a composed label. Keep native numeric sort keys.
+    $sortField = $term === '' ? ([0=>'timestamp', 2=>'reference', 4=>'amount', 5=>'method_label', 6=>'status_label'][$column] ?? null) : null;
     $keys = [];
     foreach ($financialLedgerRows as $index => $row) {
         $date = $row['document_date_iso'];
         if ($date && ((!empty($query['start']) && $date < $query['start']) || (!empty($query['end']) && $date > $query['end']))) {
             continue;
         }
-        if ($term === '' && $column === 0) {
-            $keys[$index] = $row['timestamp'];
+        if ($sortField !== null) {
+            $keys[$index] = $row[$sortField];
             continue;
         }
         $sources = array_column($row['clinical_sources'], 'label');

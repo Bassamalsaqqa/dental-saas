@@ -29,6 +29,7 @@ function workflow_back($path) { return base_url($path); }
 function workflow_cancel($path) { return base_url($path); }
 function session($key) { return null; }
 function workflow_context_url($path) { return base_url($path); }
+function site_url($path) { return base_url($path); }
 function base_url($path) { return '/' . $path; }
 function has_permission($module, $action) { return $action === 'view' || $GLOBALS['canEdit']; }
 function settings() {
@@ -79,18 +80,23 @@ class ReceiptView
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
-        if (in_array($mode, ['ledger', 'ledger-search', 'ledger-refunds'], true)) {
+        if (in_array($mode, ['ledger', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';
+            $patient = ['id'=>42];
+            if ($mode === 'ledger-amount') {
+                $ledger_sort = 4;
+                $ledger_dir = 'asc';
+            }
             $workspace_history['query']['q'] = $mode === 'ledger-search' ? '#31' : '';
-            foreach (range(31, $mode === 'ledger-search' ? 131 : 32) as $id) {
+            foreach (range(31, in_array($mode, ['ledger-search','ledger-amount'], true) ? 131 : 32) as $id) {
                 $financialLedgerRows[] = [
                     'row_kind'=>'settlement', 'row_id'=>'settlement-' . $id,
                     'parent_type'=>$mode === 'ledger-refunds' ? 'payment' : 'invoice',
                     'payment_id'=>$id, 'finance_id'=>17, 'timestamp'=>0,
                     'document_date'=>'2026-02-15', 'document_date_iso'=>'2026-02-15',
                     'record_label'=>lang($mode === 'ledger-refunds' ? 'Finance.refund' : 'Finance.payment'), 'record_note'=>'', 'reference'=>'SYN-17',
-                    'clinical_sources'=>[], 'provider_payouts'=>[], 'amount'=>10, 'booked_unit'=>'ILS',
+                    'clinical_sources'=>[], 'provider_payouts'=>[], 'amount'=>$mode === 'ledger-amount' ? 132 - $id : 10, 'booked_unit'=>'ILS',
                     'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
                     'can_correct_settlement'=>$mode !== 'ledger-refunds',
                 ];

@@ -35,6 +35,8 @@ Two subsequent AGY reviews through `fea83a8b` and `d04d72d0` informed allocation
 
 **Measurement.** Against the base, the patient show template lost 48 lines. Through the discount recovery fixes, application and public sources added 1,535 and removed 846 lines overall. Views shrank by 183 lines. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
 
+**Ledger measurement.** Against 091896c5, ascending amount with 5,000 synthetic settlement rows and no text filter took 5.07 ms before and 1.82 ms after for the first 100 rows. Five alternating pairs of PHP CLI runs with OPcache, five warmups and 30 samples per run, median of medians. All ten outputs matched byte for byte at 206,420 bytes. Excludes database and browser. FinanceLedgerReturn covers both source-column layouts, page state and numeric ordering in EN/AR. Its old table mocks lacked hasAttribute and two checks failed until the mocks supported both layouts.
+
 **Expense measurement.** Use `php tests/standalone/FinanceTaskEntry.php --render en quick` and repeat with `full` and `ar`. The expense template went from 21 non-hidden controls to 8, four initially visible. EN HTML 9,759 to 3,893 bytes and AR 11,270 to 4,130 bytes. Fresh EN and AR dialogs focused amount, rejected empty input, and accepted a synthetic 12.34 cash payment with no horizontal overflow at 390, 768 and 1366 px. No POST was sent.
 
 **Reproduce offline** from the branch root with existing dependencies.
@@ -59,7 +61,7 @@ php tests/standalone/FinanceCreationRetry.php
 php tests/standalone/FinanceEditRetry.php
 php tests/standalone/FinanceTransferContract.php
 php tests/standalone/InvoiceCorrectionDocument.php
-node --test tests/js/FinanceCorrectionReasonTest.cjs
+node --test tests/js/{FinanceCorrectionReasonTest,FinanceLedgerReturnTest,ReceiptHandoffTest,StudioNativeCreatePresetTest,FinanceVoidTest,FinanceDayCount,PatientRecoveryTest}.cjs
 "${unit[@]}" tests/unit/FinanceSettlementRequestSchemaTest.php
 "${unit[@]}" --filter 'testQuickExpense|testSalaryExpense' tests/unit/FinanceSalaryProviderAccountingTest.php
 php tests/standalone/PatientRegistrationContext.php

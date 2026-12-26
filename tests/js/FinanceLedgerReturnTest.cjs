@@ -12,6 +12,13 @@ const render = (locale, mode) => execFileSync('php', [
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' ledger sorts amounts numerically before pagination without sources', () => {
+        const html = render(locale, 'ledger-amount');
+        const ids = Array.from(html.matchAll(/data-ledger-row="settlement-(\d+)"/g), m => Number(m[1]));
+        assert.deepEqual(ids, Array.from({length:100}, (_,i)=>131-i));
+        assert.match(html, /data-without-source/);
+        assert.match(html, /ledger_sort=4&amp;ledger_dir=asc.*ledger_page=2/);
+    });
     const ar = locale === 'ar';
     const note = ar ? 'ملاحظة داخلية' : 'Internal note';
     test(locale + ' selected receipt distinguishes original, booked and reversible funds', () => {
@@ -331,7 +338,9 @@ test('clearing pending filters keeps the applied page with an explicit clear mar
         'patient/42?tab=finances&ledger_sort=1&ledger_dir=desc&history_ref='+ref+'&ledger_page=2&ledger_draft=clear');
 });
 
-test('pager and sorting carry pending filters on the canonical route without reapplying or exposing terms', async () => {
+for (const withoutSource of [false, true]) {
+const hasAttribute = key => key === 'data-without-source' && withoutSource;
+test('pager and sorting preserve filters and the amount column, withoutSource=' + withoutSource, async () => {
     const ref = 'a'.repeat(32), draftRef = 'b'.repeat(32), sent = [];
     const send = async (url,method,body) => {
         sent.push([url,body.get('q')]);
@@ -350,8 +359,8 @@ test('pager and sorting carry pending filters on the canonical route without rea
     await page.click(0,{target:next});
     assert.equal(page.navigated[0].searchParams.get('ledger_page'),'3');
     assert.equal(page.navigated[0].searchParams.get('ledger_sort'),'1');
-    const table = {dataset:{recordType:'finances'},querySelector:()=>({})};
-    page.window.sortPatientRecordTable(table,4,'asc');
+    const table = {hasAttribute,dataset:{recordType:'finances'},querySelector:()=>({})};
+    page.window.sortPatientRecordTable(table,withoutSource ? 3 : 4,'asc');
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(page.navigated.length,2);
     assert.equal(page.navigated[1].searchParams.has('ledger_page'),false);
@@ -368,6 +377,37 @@ test('pager and sorting carry pending filters on the canonical route without rea
     assert.equal(page.stored.size,0);
 });
 
+test('server sorting keeps the applied direction and chooser, withoutSource=' + withoutSource, () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const init = history.slice(history.indexOf('function initializePatientRecordTables('),history.lastIndexOf("document.addEventListener('DOMContentLoaded'"))
+        .replace(/<\?=.+?\?>/g,'label');
+    const control = () => Object.assign(new EventTarget(), {
+        attrs:{},textContent:'field', add(){},replaceChildren(button){this.button=button;},
+        getAttribute(name){return this.attrs[name];},setAttribute(name,value){this.attrs[name]=value;},
+        removeAttribute(name){delete this.attrs[name];}
+    });
+    const cells = Array.from({length:withoutSource ? 7 : 8}, control);
+    let select;
+    const table = {hasAttribute,dataset:{recordType:'finances'},tHead:{rows:[{cells}]},
+        createCaption:()=>({append(node){select=node;}})};
+    const attempts = [];
+    vm.runInNewContext(init+'\ninitializePatientRecordTables();',{
+        document:{querySelectorAll:()=>[table],createElement:control,
+            getElementById:()=>({dataset:{ledgerReturn:'patient/42?tab=finances&ledger_sort=4&ledger_dir=desc'}})},
+        location:{origin:'https://studio.invalid'},URL,Option:class {},
+        sortPatientRecordTable:(_,index,dir)=>attempts.push([index,dir])
+    });
+    select.value='1-asc';
+    select.dispatchEvent(new Event('change'));
+    cells[1].button.dispatchEvent(new Event('click'));
+    assert.deepEqual(attempts,[[1,'asc'],[1,'asc']]);
+    const amount = withoutSource ? 3 : 4;
+    assert.equal(select.value,amount+'-desc');
+    assert.equal(cells[amount].getAttribute('aria-sort'),'descending');
+    assert.equal(cells[1].getAttribute('aria-sort'),undefined);
+});
+}
+
 test('unchanged restored draft uses its existing reference without POST and Search drops it', async () => {
     let calls = 0;
     const draftRef = 'c'.repeat(32);
@@ -379,33 +419,4 @@ test('unchanged restored draft uses its existing reference without POST and Sear
     page.window.applyHistoryFilters();
     assert.equal(page.navigated[1].pathname,'/patient/42');
     assert.equal(page.navigated[1].searchParams.has('ledger_draft'),false);
-});
-
-test('server sorting keeps the applied direction and chooser until new rows arrive', () => {
-    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
-    const init = history.slice(history.indexOf('function initializePatientRecordTables('),history.lastIndexOf("document.addEventListener('DOMContentLoaded'"))
-        .replace(/<\?=.+?\?>/g,'label');
-    const control = () => Object.assign(new EventTarget(), {
-        attrs:{},textContent:'field', add(){},replaceChildren(button){this.button=button;},
-        getAttribute(name){return this.attrs[name];},setAttribute(name,value){this.attrs[name]=value;},
-        removeAttribute(name){delete this.attrs[name];}
-    });
-    const cells = [control(),control(),control()];
-    let select;
-    const table = {dataset:{recordType:'finances'},tHead:{rows:[{cells}]},
-        createCaption:()=>({append(node){select=node;}})};
-    const attempts = [];
-    vm.runInNewContext(init+'\ninitializePatientRecordTables();',{
-        document:{querySelectorAll:()=>[table],createElement:control,
-            getElementById:()=>({dataset:{ledgerReturn:'patient/42?tab=finances&ledger_sort=0&ledger_dir=desc'}})},
-        location:{origin:'https://studio.invalid'},URL,Option:class {},
-        sortPatientRecordTable:(_,index,dir)=>attempts.push([index,dir])
-    });
-    select.value='1-asc';
-    select.dispatchEvent(new Event('change'));
-    cells[1].button.dispatchEvent(new Event('click'));
-    assert.deepEqual(attempts,[[1,'asc'],[1,'asc']]);
-    assert.equal(select.value,'0-desc');
-    assert.equal(cells[0].getAttribute('aria-sort'),'descending');
-    assert.equal(cells[1].getAttribute('aria-sort'),undefined);
 });
