@@ -103,6 +103,7 @@ class Settings extends BaseController
             'clinic' => ['currentLogo' => $this->currentLogo((int) $clinicId, $settings['clinic_logo_path'] ?? '')],
             'hours' => [
                 'roomResume' => $resume,
+                'scheduleEditAllowed' => $this->scheduleImpactSessionAllowed(),
                 'provider_settings' => $resume === null ? $this->providerSettingsContext((int) $clinicId) : [],
                 'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
             ],
@@ -587,7 +588,7 @@ class Settings extends BaseController
             $db=\Config\Database::connect();
             if ($db->transDepth!==0 || !$db->transBegin()) throw new \RuntimeException('Preview transaction failed.');
             $ownsPreview = true;
-            $impact->lockState($clinicId);
+            $impact->lockState($clinicId, null, $actorId);
             if ($targetType === 'clinic_hours') {
                 RecordRevision::check($revision, ClinicSettingsReview::revision('hours', $clinicId, $this->currentScheduleHours($clinicId)));
             }
@@ -701,9 +702,8 @@ class Settings extends BaseController
 
     private function scheduleImpactSessionAllowed(): bool
     {
-        return (int) session('active_clinic_id') > 0 && session('global_mode') !== true
-            && session('is_impersonating') !== true && (int) session('impersonated_clinic_id') <= 0
-            && \App\Libraries\ApiRuntimeContext::getUserId() === null && \App\Libraries\ApiRuntimeContext::getClinicId() === null;
+        $this->initPermissionService();
+        return $this->permissionService->schedulingActor((int) session('active_clinic_id'), true) !== null;
     }
 
     private function scheduleImpactError(\Throwable|string $error): string

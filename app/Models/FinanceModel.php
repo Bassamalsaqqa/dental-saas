@@ -851,13 +851,14 @@ class FinanceModel extends TenantAwareModel
             ? 'total_amount' : '(amount - discount_amount + tax_amount)';
         $date = $this->documentDateExpr();
         $month = "DATE_FORMAT($date, '%Y-%m')";
-        $direct = $this->select("$month AS month_key,
+        // Reports must not inherit pending filters on a reused directory model.
+        $direct = $this->db->table('finances')->select("$month AS month_key,
                 SUM(CASE WHEN transaction_type = 'refund' THEN -$amount ELSE $amount END) AS total_amount", false)
             ->where('finances.clinic_id', $clinicId)
             ->whereIn('transaction_type', ['payment', 'refund'])
             ->where("$date >= " . $this->db->escape($start), null, false)
             ->where("$date <= " . $this->db->escape($end), null, false)
-            ->groupBy($month, false)->findAll();
+            ->groupBy($month, false)->get()->getResultArray();
 
         $linked = $this->invoicePaymentReceiptsBuilder($clinicId, $start, $end)
             ->select("DATE_FORMAT(fp.payment_date, '%Y-%m') AS month_key,

@@ -150,7 +150,22 @@ class TenantFilter implements FilterInterface
             $permissionService = new \App\Services\PermissionService();
         }
 
-        if (\App\Libraries\StudioContext::stale($request)) {
+        $visiting = $session->get('is_impersonating') === true;
+        $verified = $visiting && $session->get('global_mode') === false
+            && (int) $session->get('impersonated_clinic_id') === $activeClinicId
+            && $permissionService->isSuperAdmin($userId);
+        // Upgrade an existing authorized visit on navigation only. Never mint a visit for a write.
+        if ($verified && $session->get('impersonation_visit') === null && !$isApi && !$request->isAJAX()
+            && strtoupper($request->getMethod()) === 'GET') {
+            \App\Libraries\ImpersonationVisit::forForm();
+        }
+        if (\App\Libraries\StudioContext::stale($request)
+            || ($visiting && !$verified && strtoupper($request->getMethod()) !== 'GET')
+            || ($verified && !\App\Libraries\ImpersonationVisit::allowsClinicWork(true))) {
+            // An expired visit must not reveal whether a payout review exists.
+            if ($visiting && in_array(service('router')->methodName(), ['validatePayoutReviewScope', 'payoutReview'], true)) {
+                return service('response')->noCache()->setStatusCode(404)->setJSON(['success' => false]);
+            }
             if ($request->isAJAX() || $isApi) {
                 return service('response')->setStatusCode(403)->setJSON([
                     'error' => ['code' => 'tenant_context_changed', 'message' => lang('Studio.contextChanged')],
@@ -164,17 +179,13 @@ class TenantFilter implements FilterInterface
             ], ['saveData' => false]));
         }
 
-        $isImpersonating = $session->get('is_impersonating') === true;
-        $impersonatedClinicId = (int) ($session->get('impersonated_clinic_id') ?? 0);
-        if ($isImpersonating && $impersonatedClinicId > 0 && $impersonatedClinicId === $activeClinicId && $session->get('global_mode') !== true) {
-            if ($permissionService->isSuperAdmin($userId)) {
-                $session->remove('active_clinic_role_id');
-                log_message('info', 'Impersonation bypass for user_id={userId} clinic_id={clinicId}', [
-                    'userId' => $userId,
-                    'clinicId' => $activeClinicId,
-                ]);
-                return null;
-            }
+        if ($verified) {
+            $session->remove('active_clinic_role_id');
+            log_message('info', 'Impersonation bypass for user_id={userId} clinic_id={clinicId}', [
+                'userId' => $userId,
+                'clinicId' => $activeClinicId,
+            ]);
+            return null;
         }
 
         // 3. Ordinary Membership Context - Canonical PermissionService verification

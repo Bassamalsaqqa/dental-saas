@@ -264,6 +264,12 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found.');
         }
 
+        $this->auditService->logEvent('clinic_impersonate', [
+            'route' => '/controlplane/impersonate',
+            'method' => 'POST',
+            'metadata' => ['clinic_id' => $clinicId],
+        ], true);
+
         session()->set([
             'global_mode' => false,
             'active_clinic_id' => $clinicId,
@@ -273,12 +279,6 @@ class Clinics extends BaseController
         ]);
         session()->remove('active_clinic_role_id');
         session()->regenerate(true);
-
-        $this->auditService->logEvent('clinic_impersonate', [
-            'route' => '/controlplane/impersonate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $clinicId],
-        ]);
 
         // The persistent banner names the clinic and provides the audited return action.
         return redirect()->to('/dashboard');

@@ -1,5 +1,5 @@
 <?php
-$settingsEdit = $settingsEdit && session('global_mode') !== true && session('is_impersonating') !== true && !(int) session('impersonated_clinic_id');
+$settingsEdit = $settingsEdit && ($scheduleEditAllowed ?? (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')));
 $roomView = [
     'room_settings' => $room_settings ?? ['ready' => false, 'rooms' => []],
     'settingsEdit' => $settingsEdit,

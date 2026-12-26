@@ -147,7 +147,7 @@ class Finance extends BaseController
             $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
             if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
             if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
-                && !$this->payoutImpersonationAllowed()) {
+                && !$this->clinicWorkAllowed()) {
                 return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
             }
             $targets=explode(',',(string)$this->request->getGet('targets'));
@@ -1899,7 +1899,7 @@ class Finance extends BaseController
             }
 
             (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, $baseCurrency);
-            if ($this->request->getPost('provider_split_enabled') === '1' && !$this->payoutImpersonationAllowed()) {
+            if ($this->request->getPost('provider_split_enabled') === '1' && !$this->clinicWorkAllowed()) {
                 throw new \DomainException(lang('Finance.settlementConflictHelp'));
             }
             if ($this->financeModel->insert($financeData)) {
@@ -3339,12 +3339,11 @@ class Finance extends BaseController
         $reversalMap = $transferService->reversalMap($clinicId, $transfers);
         $canReverseTransfer = $reversalMap['available']
             && $this->hasActorPermission('finance', 'edit')
-            && !session('is_impersonating')
-            && !session('global_mode');
+            && $this->clinicWorkAllowed();
         $reviewKey = $this->request->getGet('review_transfer');
         $transferReview = null;
         if ($canReverseTransfer && \App\Services\FinanceTransferService::isClientKey($reviewKey)) {
-            $scope = "transfer_review_{$clinicId}_{$actorId}_";
+            $scope = 'transfer_review_' . StudioContext::marker() . '_';
             $transferReview = session()->getTempdata($scope . $reviewKey) ?: null;
         }
 
@@ -3801,7 +3800,7 @@ class Finance extends BaseController
     public function providerPayouts()
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$this->payoutImpersonationAllowed()) {
+        if (!$this->clinicWorkAllowed()) {
             return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403);
         }
         if (!$clinicId) {
@@ -3831,7 +3830,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
+            if (!$clinicId || !$this->clinicWorkAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3909,7 +3908,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
+            if (!$clinicId || !$this->clinicWorkAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3982,7 +3981,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->payoutImpersonationAllowed()) {
+            if (!$clinicId || !$this->clinicWorkAllowed()) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -5196,7 +5195,7 @@ class Finance extends BaseController
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
             $canCorrectList = $this->hasActorPermission('finance', 'edit')
-                && $this->receiptContextAllowed()
+                && $this->clinicWorkAllowed()
                 && \App\Services\ReceiptAllocation::writesEnabled();
             $projection = new \App\Services\StandaloneReceiptProjection($this->db);
             $children = $canCorrectList ? $projection->ledgerPayments($finances, (int) $clinicId) : null;
@@ -5733,7 +5732,7 @@ class Finance extends BaseController
     private function refundSource()
     {
         if (!$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
-            || !$this->receiptContextAllowed()) {
+            || !$this->clinicWorkAllowed()) {
             return $this->response->setStatusCode(403)->setBody(esc(lang('ReceiptLink.unauthorized')));
         }
         return redirect()->to(site_url('finance') . '#refund-source', 303);
@@ -5942,29 +5941,12 @@ class Finance extends BaseController
         return null;
     }
 
-    private function payoutImpersonationAllowed(): bool
-    {
-        $clinic = (int) session('active_clinic_id');
-        $target = (int) session('impersonated_clinic_id');
-        if (session('global_mode') === true) {
-            return false;
-        }
-        if (session('is_impersonating') !== true) {
-            return $target === 0;
-        }
-        $this->initPermissionService();
-        return $clinic > 0 && $target === $clinic
-            && $this->permissionService->isSuperAdmin($this->resolveActorUserId())
-            && (new \App\Models\ClinicModel($this->db))->where('status', 'active')->find($clinic);
-    }
-
     private function payoutReviewScope(): ?string
     {
         $actor = $this->resolveActorUserId();
         $clinic = (int) session('active_clinic_id');
         $impersonating = session('is_impersonating') === true;
-        $target = (int) session('impersonated_clinic_id');
-        if (!$actor || !$clinic || !$this->payoutImpersonationAllowed()
+        if (!$actor || !$clinic || !$this->clinicWorkAllowed()
             || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
@@ -5979,7 +5961,7 @@ class Finance extends BaseController
         $seed = session('payout_review_seed') ?? bin2hex(random_bytes(32));
         session()->set('payout_review_seed', $seed);
         // Preserve existing editor reminders, but invalidate that page on permission loss.
-        $binding = implode('/', [$actor, $clinic, $membership, $target]);
+        $binding = StudioContext::marker();
         return hash_hmac('sha256', $binding . ($this->hasActorPermission('finance', 'edit') ? '' : '/view'), $seed);
     }
 
@@ -6063,7 +6045,7 @@ class Finance extends BaseController
         return $baseUrl . ($query !== '' ? '?' . $query : '') . '#receipt-links';
     }
 
-    private function receiptContextAllowed(): bool
+    private function clinicWorkAllowed(): bool
     {
         $this->initPermissionService();
         return $this->permissionService->allowsClinicWork($this->resolveActorUserId(), (int) session('active_clinic_id'));
@@ -6081,7 +6063,7 @@ class Finance extends BaseController
         $id = (int)$id;
         $input = $this->request->getPost();
         if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
-            || ($input['rendered_clinic_id'] ?? null) !== (string)$clinic || !$this->receiptContextAllowed()
+            || ($input['rendered_clinic_id'] ?? null) !== (string)$clinic || !$this->clinicWorkAllowed()
             || !StudioContext::matchesSubmission($this->request)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
@@ -6182,7 +6164,7 @@ class Finance extends BaseController
         $actor = $this->resolveActorUserId();
         $scope = $this->receiptReviewScope($clinic, $actor, $id);
         $writesEnabled = \App\Services\ReceiptAllocation::writesEnabled();
-        $canEdit = $this->hasActorPermission('finance', 'edit') && $this->receiptContextAllowed();
+        $canEdit = $this->hasActorPermission('finance', 'edit') && $this->clinicWorkAllowed();
         $today = $this->dbClinicToday($clinic);
         $history = \App\Services\ReceiptAllocation::displayHistory($this->db, $clinic, $id);
         $panel = [
@@ -6350,7 +6332,7 @@ class Finance extends BaseController
         if (!$clinicId || !$actorId || !$transferId
             || !$this->hasActorPermission('finance', 'view')
             || !$this->hasActorPermission('finance', 'edit')
-            || session('is_impersonating') || session('global_mode')) {
+            || !$this->clinicWorkAllowed()) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
@@ -6367,7 +6349,7 @@ class Finance extends BaseController
             $query = http_build_query(array_filter($params, static fn($v): bool => $v !== null && $v !== ''));
             return base_url('finance/transfers' . ($query !== '' ? '?' . $query : '') . ($hash ? '#' . $hash : ''));
         };
-        $scope = "transfer_review_{$clinicId}_{$actorId}_";
+        $scope = 'transfer_review_' . StudioContext::marker() . '_';
         $service = new \App\Services\FinanceTransferService($this->db);
         try {
             if (!\App\Services\FinanceTransferService::isClientKey($key)) {

@@ -43,6 +43,29 @@ final class ScheduleImpactWorkflowTest extends ScheduleImpactFixture
         return ['token'=>$token,'acknowledged'=>true,'dispositions'=>$dispositions];
     }
 
+    public function testScheduleReviewBelongsToOnePlatformVisit(): void
+    {
+        $this->book(['appointment_time' => '16:30']);
+        $this->actor = $this->platformOperator();
+        $visit = fn() => \App\Libraries\ImpersonationVisit::create($this->actor, $this->clinic);
+        session()->set([
+            'user_id' => $this->actor, 'identity' => $this->db->table('users')->where('id', $this->actor)->get()->getRow('email'),
+            'is_impersonating' => true, 'impersonated_clinic_id' => $this->clinic, 'impersonation_visit' => $visit(),
+        ]);
+        $hours = $this->hours();
+        $writer = new ClinicSchedulingConfigurationService($this->db);
+        $proof = $this->preview($hours);
+        session()->set('impersonation_visit', $visit());
+        self::assertFalse($writer->configureHours($this->clinic, $hours, $this->actor, $proof)['success']);
+        $fresh = $this->preview($hours);
+        self::assertTrue($writer->configureHours($this->clinic, $hours, $this->actor, $fresh)['success']);
+        $review = new ScheduleImpactService($this->db);
+        self::assertNotNull($review->getLatestAuditRecord($this->clinic));
+        $this->db->table('user_roles')->where('user_id', $this->actor)->update(['is_active' => 0]);
+        self::assertNull($review->getLatestAuditRecord($this->clinic));
+        self::assertFalse($writer->configureHours($this->clinic, $this->hours(), $this->actor)['success']);
+    }
+
     public function testDirectServiceCallsCompatibleWhenNoConflicts(): void
     {
         $result=(new ClinicSchedulingConfigurationService($this->db))->configureHours($this->clinic,$this->hours(['working_hours_end'=>'18:00']),$this->actor);

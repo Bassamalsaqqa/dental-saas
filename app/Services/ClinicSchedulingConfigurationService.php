@@ -128,16 +128,7 @@ class ClinicSchedulingConfigurationService
 
     protected function canEditScheduling(\CodeIgniter\Database\BaseConnection $db, int $clinicId, int $actorId): bool
     {
-        $auth = new \App\Libraries\IonAuth();
-        if ($clinicId <= 0 || $clinicId !== (int) session()->get('active_clinic_id') || $actorId <= 0 || !$auth->loggedIn() || (int) $auth->getUserId() !== $actorId
-            || session()->get('global_mode') === true || session()->get('is_impersonating') === true || (int) session()->get('impersonated_clinic_id') > 0 || \App\Libraries\ApiRuntimeContext::getUserId() !== null
-            || \App\Libraries\ApiRuntimeContext::getClinicId() !== null) return false;
-        $actor = $db->query('SELECT id, active FROM users WHERE id = ? FOR UPDATE', [$actorId])->getRowArray();
-        if (!$actor || (int) $actor['active'] !== 1) return false;
-        $membership=$db->query('SELECT cu.role_id, cu.status, r.is_active, r.slug, r.clinic_id AS role_clinic_id FROM clinic_users cu JOIN roles r ON r.id=cu.role_id WHERE cu.clinic_id=? AND cu.user_id=? FOR UPDATE',[$clinicId,$actorId])->getRowArray();
-        if(!$membership || $membership['status']!=='active' || (int)$membership['is_active']!==1 || $membership['slug']==='super_admin'
-            || ($membership['role_clinic_id']!==null && (int)$membership['role_clinic_id']!==$clinicId))return false;
-        return $db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE",[(int)$membership['role_id']])->getRowArray() !== null;
+        return (new PermissionService($db))->schedulingActor($clinicId, true) === $actorId;
     }
 
     public function configureSystem(int $clinicId, array $data, int $actorId, ?string $revision = null): array
@@ -148,7 +139,8 @@ class ClinicSchedulingConfigurationService
         try {
             if (!$db->transBegin()) return $fail('saveFailed');
             $clinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            SchedulingAuthorityLocks::acquire($db, $clinicId, [$actorId]);
+            SchedulingAuthorityLocks::acquire($db, $clinicId, [$actorId],
+                platform: session('is_impersonating') === true, definitions: true);
             if (!$clinic || $clinic['status'] !== 'active' || !$this->canEditScheduling($db, $clinicId, $actorId)) throw new \DomainException('forbidden');
             $timezone=$data['timezone']??null;
             if (!is_string($timezone) || !in_array($timezone,\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC),true)) throw new \DomainException('invalidInput');

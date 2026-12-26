@@ -170,15 +170,8 @@ class ClinicRoomLifecycleService
 
     protected function authorize(int $clinicId, int $actorId): void
     {
-        $auth = new \App\Libraries\IonAuth();
-        if ($clinicId <= 0 || $actorId <= 0 || !$auth->loggedIn() || (int) $auth->getUserId() !== $actorId
-            || (int) session('active_clinic_id') !== $clinicId || session('global_mode') === true
-            || session('is_impersonating') === true || (int) session('impersonated_clinic_id') > 0
-            || \App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null) throw new DomainException('forbidden');
-        $user = $this->db->query('SELECT id, active FROM users WHERE id = ? FOR UPDATE', [$actorId])->getRowArray();
-        $member = $this->db->query('SELECT cu.role_id, cu.status, r.is_active, r.slug, r.clinic_id AS role_clinic_id FROM clinic_users cu JOIN roles r ON r.id=cu.role_id WHERE cu.clinic_id=? AND cu.user_id=? FOR UPDATE', [$clinicId, $actorId])->getRowArray();
-        if (!$user || (int) $user['active'] !== 1 || !$member || $member['status'] !== 'active' || (int) $member['is_active'] !== 1
-            || $member['slug'] === 'super_admin' || ($member['role_clinic_id'] !== null && (int) $member['role_clinic_id'] !== $clinicId)) throw new DomainException('forbidden');
-        if (!$this->db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE", [(int) $member['role_id']])->getRowArray()) throw new DomainException('forbidden');
+        if ((new PermissionService($this->db))->schedulingActor($clinicId, true) !== $actorId) {
+            throw new DomainException('forbidden');
+        }
     }
 }

@@ -665,7 +665,7 @@ final class FinanceTransferService
         if (!$clinicRow || ($clinicRow['status'] ?? '') !== 'active') {
             throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
         }
-        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
+        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
         $this->assertAuthorized($clinic, $actor, $action);
     }
 
@@ -697,12 +697,9 @@ final class FinanceTransferService
 
     private function assertAuthorized(int $clinic, int $actor, string $action): void
     {
-        if ((int) session('active_clinic_id') !== $clinic || (int) session('user_id') !== $actor
-            || session('is_impersonating') || session('global_mode')) {
-            throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
-        }
         $access = new PermissionService($this->db);
-        if (!$access->hasPermission($actor, 'finance', 'view')
+        if (!$access->allowsClinicWork($actor, $clinic)
+            || !$access->hasPermission($actor, 'finance', 'view')
             || !$access->hasPermission($actor, 'finance', $action)) {
             throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
         }

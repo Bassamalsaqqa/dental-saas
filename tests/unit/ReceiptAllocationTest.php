@@ -163,15 +163,19 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
-    private function confirmLinkOverWeb(int $source, array $terms, string $expectedAvailable, string $expectedAfterDue): array
+    private function confirmLinkOverWeb(int $source, array $terms, ?string $expectedAvailable, ?string $expectedAfterDue): array
     {
         $url = $this->submitLink($source, $terms)->getRedirectUrl();
         self::assertStringContainsString('?review_link='.$terms['key'], $url);
         $review = $this->withSession()->withHeaders([])->get("/finance/$source?review_link=".$terms['key']);
         $review->assertOK();
         $reviewHtml = $review->response()->getBody();
-        self::assertStringContainsString($expectedAfterDue.' ILS', $reviewHtml);
-        self::assertStringContainsString($expectedAvailable.' ILS', $reviewHtml);
+        if ($terms['operation'] === 'void') {
+            self::assertStringContainsString(lang('ReceiptLink.noRefund'), $reviewHtml);
+        } else {
+            self::assertStringContainsString($expectedAfterDue.' ILS', $reviewHtml);
+            self::assertStringContainsString($expectedAvailable.' ILS', $reviewHtml);
+        }
         $confirm = ['confirm'=>'1', 'key'=>$terms['key']];
         $this->submitLink($source, $confirm)->assertRedirect();
         $this->submitLink($source, $confirm)->assertRedirect();
@@ -251,10 +255,49 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'finance_id'=>$receipt, 'type'=>'refund'])->countAllResults());
     }
 
+    public function testPlatformVisitPostsAsRealOperatorWithoutClinicMembership(): void
+    {
+        $this->ensureLinkSchema();
+        $admin = $this->platformOperator();
+        $receipt = $this->record(50, true);
+        $invoice = $this->record(100);
+        $email = $this->db->table('users')->where('id', $admin)->get()->getRow('email');
+        session()->set(['user_id' => $admin, 'identity' => $email, 'global_mode' => true]);
+        session()->remove(['active_clinic_id', 'active_clinic_membership_id', 'active_clinic_role_id']);
+        $security = config('Security');
+        $hash = service('security')->getHash();
+        try {
+            $this->withSession(session()->get())->withHeaders([
+                'Cookie' => $security->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
+            ])->post('controlplane/impersonate', [
+                'clinic_id' => (string) $this->clinic, 'rendered_context' => \App\Libraries\StudioContext::marker(),
+                $security->tokenName => $hash,
+            ])->assertRedirectTo(site_url('dashboard'));
+            self::assertSame($this->clinic, session('active_clinic_id'));
+            self::assertTrue(\App\Libraries\ImpersonationVisit::allowsClinicWork(true));
+            self::assertSame(1, $this->db->table('control_plane_audits')->where([
+                'actor_user_id' => $admin, 'event_type' => 'clinic_impersonate',
+            ])->countAllResults());
+            $this->withSession(session()->get())->withHeaders([])->get("patient/{$this->patient}?tab=finances")->assertOK();
+            $terms = $this->linkRequest('apply', ['target' => (string) $invoice, 'amount' => '50.00']);
+            $this->confirmLinkOverWeb($receipt, $terms, '0.00', '50.00');
+            self::assertSame(1, $this->db->table('activity_logs')->where([
+                'clinic_id' => $this->clinic, 'entity_id' => $receipt, 'user_id' => $admin, 'action' => 'receipt_apply',
+            ])->countAllResults());
+            $service = new \App\Services\ReceiptAllocation($this->db);
+            $release = $this->linkRequest('release', ['from' => (string) $invoice, 'amount' => '50.00']);
+            $preview = $service->execute($this->clinic, $admin, $receipt, $release);
+            $this->db->table('user_roles')->where('user_id', $admin)->update(['is_active' => 0]);
+            $this->rejectCode(fn() => $service->execute($this->clinic, $admin, $receipt, $release, $preview['current']), 'RECEIPT_UNAUTHORIZED');
+            self::assertSame(5000, (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding_cents']);
+        } finally {
+            $this->db->table('control_plane_audits')->where('actor_user_id', $admin)->delete();
+        }
+    }
+
     public function testPatientStatementTracksExistingCashThroughAllocationReleaseAndVoid(): void
     {
         $this->ensureLinkSchema();
-        $service = new \App\Services\ReceiptAllocation($this->db);
         $invoice = $this->record(8600);
         $receipts = [800 => $this->record(800, true), 500 => $this->record(500, true), 390 => $this->record(390, true)];
         $assertStatement = function (int $owed, int $outstanding, int $credit, int $retained): void {
@@ -275,21 +318,24 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $monthly = (new \App\Models\FinanceModel($this->db))->getMonthlyRevenueByClinic($this->clinic, substr($this->day(), 0, 4));
             self::assertSame([['month' => (int) substr($this->day(), 5, 2), 'total_amount' => (float) $retained]], $monthly);
             self::assertSame($retained * 100, $cash['net']);
+            self::assertSame((1690 - $retained) * 100, $cash['corrections']);
             self::assertSame(0, $cash['refunds']);
         };
 
         $assertStatement(6910, 8600, 1690, 1690);
+        $due = 8600;
         foreach ($receipts as $amount => $receipt) {
-            $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', [
+            $due -= $amount;
+            $this->confirmLinkOverWeb($receipt, $this->linkRequest('apply', [
                 'target' => (string) $invoice, 'amount' => (string) $amount,
-            ]));
+            ]), '0.00', "$due.00");
         }
         $assertStatement(6910, 6910, 0, 1690);
-        $this->previewAndConfirm($service, $receipts[500], $this->linkRequest('release', [
+        $this->confirmLinkOverWeb($receipts[500], $this->linkRequest('release', [
             'from' => (string) $invoice, 'amount' => '500',
-        ]));
+        ]), '500.00', '7410.00');
         $assertStatement(6910, 7410, 500, 1690);
-        $this->previewAndConfirm($service, $receipts[500], $this->linkRequest('void'));
+        $this->confirmLinkOverWeb($receipts[500], $this->linkRequest('void'), null, null);
         $assertStatement(7410, 7410, 0, 1190);
     }
 
@@ -301,22 +347,35 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->record(25, true, '2026-01-02', ['transaction_type' => 'refund']);
         $this->record(40, true, '2026-03-31');
         $this->record(90, true, '2026-04-01');
-        $this->record(500, false, '2026-01-15');
+        $invoice = $this->record(500, false, '2026-01-15');
+        foreach ([
+            ['payment', '2026-01-31', '80.25'], ['refund', '2026-03-01', '10.50'],
+            ['payment', '2026-03-30', '20.25'], ['void', '2026-04-01', '20.25'],
+        ] as [$type, $date, $amount]) {
+            $this->db->table('finance_payments')->insert([
+                'clinic_id' => $this->clinic, 'finance_id' => $invoice, 'payment_date' => $date,
+                'type' => $type, 'amount' => $amount, 'currency' => 'ILS', 'amount_original' => $amount,
+                'exchange_rate' => 1, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+                'created_by' => $this->actor, 'created_at' => "$date 12:00:00",
+            ]);
+        }
         $model = new \App\Models\FinanceModel($this->db);
         $expected = [
-            ['month' => 1, 'total_amount' => 75.0],
-            ['month' => 3, 'total_amount' => 40.0],
-            ['month' => 4, 'total_amount' => 90.0],
+            ['month' => 1, 'total_amount' => 155.25],
+            ['month' => 3, 'total_amount' => 49.75],
+            ['month' => 4, 'total_amount' => 69.75],
         ];
         self::assertSame($expected, $model->getMonthlyRevenueByClinic($this->clinic, '2026'));
+        $model->where('transaction_type', 'expense');
         self::assertSame($expected, $model->getMonthlyRevenue(2026));
+        self::assertSame([], $model->getMonthlyRevenue(2026, $this->otherClinic));
         self::assertSame([], $model->getMonthlyRevenue(2026, 0));
         self::assertSame([], $model->getMonthlyRevenueByClinic($this->clinic, '2026-02'));
         self::assertSame([], $model->getMonthlyRevenueByClinic($this->otherClinic, 2026));
         self::assertSame([], $model->getMonthlyRevenueByClinicRange($this->otherClinic, '2026-01-01', '2026-03-31'));
-        $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-31', '2026-03-31');
-        self::assertSame(['2025-12','2026-01','2026-02','2026-03'], array_column($range, 'month_key'));
-        self::assertSame([125.0, 75.0, 0.0, 40.0], array_column($range, 'total_amount'));
+        $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-31', '2026-04-01');
+        self::assertSame(['2025-12','2026-01','2026-02','2026-03','2026-04'], array_column($range, 'month_key'));
+        self::assertSame([125.0, 155.25, 0.0, 49.75, 69.75], array_column($range, 'total_amount'));
     }
 
     public function testCashAndDebtAreConserved(): void
@@ -1749,6 +1808,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                     $sec->tokenName => $hash,
                 ]);
                 self::assertTrue($webPut->isRedirect());
+                parse_str(parse_url($webPut->getRedirectUrl(), PHP_URL_QUERY), $redirect);
+                $retry = \App\Libraries\FormRetry::take(session(), "finance/$targetReceipt/edit", $redirect['retry'] ?? null, false);
+                self::assertSame('ReceiptLink.postedEditLocked', $retry['message'] ?? null);
                 $identity = ['clinic_id' => $clinic, 'id' => $targetReceipt];
                 self::assertSame($row, $this->db->table('finances')->where($identity)->get()->getRowArray());
                 self::assertTrue($this->db->table('finances')->where($identity)->update(['patient_id' => $patientB]));

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-use App\Libraries\ApiRuntimeContext;
+use App\Libraries\StudioContext;
 use App\Libraries\IonAuth;
 use CodeIgniter\Database\BaseConnection;
 use Config\Database;
@@ -110,7 +110,8 @@ class ScheduleImpactService
             throw new DomainException('forbidden');
         }
 
-        SchedulingAuthorityLocks::acquire($this->db, $clinicId, null, [$extraUserId ?? 0]);
+        SchedulingAuthorityLocks::acquire($this->db, $clinicId, null, [$extraUserId ?? 0],
+            platform: session('is_impersonating') === true, definitions: true);
         $settingRows=$this->db->query('SELECT id, setting_key, setting_value FROM settings WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinicId])->getResultArray();
         if ($this->db->tableExists('clinic_provider_profiles')) {
             $this->db->query('SELECT id FROM clinic_provider_profiles WHERE clinic_id = ? ORDER BY id FOR UPDATE', [$clinicId])->getResultArray();
@@ -537,6 +538,7 @@ class ScheduleImpactService
             'token_hash' => hash('sha256', $token),
             'clinic_id' => $clinicId,
             'actor_id' => $actorId,
+            'context' => StudioContext::marker(),
             'target_type' => $targetType,
             'target_id' => $targetId,
             'proposed_dto' => $proposedDto,
@@ -613,7 +615,8 @@ class ScheduleImpactService
             return 'missingProof';
         }
 
-        if ((int) ($stored['clinic_id'] ?? 0) !== $clinicId || (int) ($stored['actor_id'] ?? 0) !== $actorId) {
+        if ((int) ($stored['clinic_id'] ?? 0) !== $clinicId || (int) ($stored['actor_id'] ?? 0) !== $actorId
+            || ($stored['context'] ?? null) !== StudioContext::marker()) {
             return 'forbidden';
         }
 
@@ -839,12 +842,7 @@ class ScheduleImpactService
 
     private function canReadReview(int $clinicId): bool
     {
-        if ($clinicId<=0 || (int)session('active_clinic_id')!==$clinicId || session('global_mode')===true
-            || session('is_impersonating')===true || (int)session('impersonated_clinic_id')>0
-            || ApiRuntimeContext::getUserId()!==null || ApiRuntimeContext::getClinicId()!==null) return false;
-        $auth=new IonAuth();$actor=(int)$auth->getUserId();$permissions=new PermissionService($this->db);
-        return $auth->loggedIn() && $permissions->getTenantRoleId($actor,$clinicId)!==null
-            && ($permissions->hasPermission($actor,'settings','view') || $permissions->hasPermission($actor,'settings','edit'));
+        return (new PermissionService($this->db))->schedulingActor($clinicId) !== null;
     }
 
     private function roomState(BaseConnection $db, int $clinicId): array
@@ -884,31 +882,6 @@ class ScheduleImpactService
      */
     protected function authorizedActor(int $clinicId): ?int
     {
-        if (ApiRuntimeContext::getUserId() !== null || ApiRuntimeContext::getClinicId() !== null
-            || $clinicId <= 0 || (int) session('active_clinic_id') !== $clinicId
-            || session('global_mode') === true) {
-            return null;
-        }
-
-        $auth = new IonAuth();
-        $actor = (int) $auth->getUserId();
-        if (!$auth->loggedIn() || $actor <= 0) {
-            return null;
-        }
-
-        $permissions = new PermissionService($this->db);
-        $impersonating = session('is_impersonating') === true || (int) session('impersonated_clinic_id') > 0;
-
-        if ($impersonating) {
-            $clinic = $this->db->table('clinics')->where(['id' => $clinicId, 'status' => 'active'])->get()->getRowArray();
-            if (!$clinic || session('is_impersonating') !== true || (int) session('impersonated_clinic_id') !== $clinicId
-                || !$permissions->isSuperAdmin($actor)) {
-                return null;
-            }
-        } elseif ($permissions->getTenantRoleId($actor, $clinicId) === null) {
-            return null;
-        }
-
-        return $permissions->hasPermission($actor, 'settings', 'edit') ? $actor : null;
+        return (new PermissionService($this->db))->schedulingActor($clinicId, true);
     }
 }

@@ -164,6 +164,17 @@ abstract class PhaseBFixture extends CIUnitTestCase
         $this->db->table('clinics')->insert(['name'=>$this->prefix.$suffix,'slug'=>$this->prefix.$suffix,'uuid'=>bin2hex(random_bytes(16)),'status'=>'active']);
         return (int)$this->db->insertID();
     }
+    protected function platformOperator(): int
+    {
+        $admin = $this->newUser('Platform');
+        $role = (new \App\Services\PermissionService($this->db))->getSuperAdminRoleId();
+        self::assertNotNull($role);
+        $this->db->table('user_roles')->insert([
+            'user_id' => $admin, 'role_id' => $role, 'assigned_by' => $this->actor, 'is_active' => 1,
+        ]);
+        return $admin;
+    }
+
     protected function newUser(string $name): int
     {
         $email=$this->prefix.'_'.count($this->users).'@example.test';

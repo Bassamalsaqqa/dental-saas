@@ -453,6 +453,34 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
         }
     }
 
+    public function testTransferPreviewAndReversalRequireTheSameValidPlatformVisit(): void
+    {
+        $admin = $this->platformOperator();
+        $visit = fn() => \App\Libraries\ImpersonationVisit::create($admin, $this->clinic);
+        session()->set([
+            'user_id' => $admin, 'identity' => $this->db->table('users')->where('id', $admin)->get()->getRow('email'),
+            'is_impersonating' => true, 'impersonated_clinic_id' => $this->clinic, 'impersonation_visit' => $visit(),
+        ]);
+        $service = new FinanceTransferService($this->db);
+        $original = $service->create($this->clinic, $admin, [
+            'expected_currency' => 'ILS', 'from_account' => 'safe_cash', 'to_account' => 'bank',
+            'amount' => '25.00', 'transfer_date' => ClinicWorkflowFormatter::forClinic($this->db, $this->clinic)->currentDate(),
+            'transfer_type' => 'cash_deposit_to_bank',
+        ], bin2hex(random_bytes(16)));
+        $path = "/finance/transfers/{$original['id']}/reverse";
+        $terms = ['key' => bin2hex(random_bytes(16)), 'reason' => 'Wrong transfer'];
+        $preview = $this->submitPreservingTempdata($path, $terms);
+        self::assertStringContainsString('review_transfer=' . $terms['key'], $preview->getRedirectUrl());
+        session()->set('impersonation_visit', $visit());
+        $confirm = ['key' => $terms['key'], 'confirm' => '1'];
+        $count = fn() => $this->db->table('finance_liquidity_transfers')->where('clinic_id', $this->clinic)->countAllResults();
+        $this->submitPreservingTempdata($path, $confirm)->assertRedirect();
+        self::assertSame(1, $count());
+        $this->submitPreservingTempdata($path, $terms)->assertRedirect();
+        $this->submitPreservingTempdata($path, $confirm)->assertRedirect();
+        self::assertSame(2, $count());
+    }
+
     public function testTransferReversalDeniesStaleUnauthorizedInactiveAndFutureDate(): void
     {
         $service = new FinanceTransferService($this->db);
@@ -845,7 +873,7 @@ final class ClinicTreasuryReconciliationTest extends PhaseBFixture
             'notes' => 'Original note',
         ], bin2hex(random_bytes(16)));
         $tid = (int) $created['id'];
-        $scope = "transfer_review_{$this->clinic}_{$this->actor}_";
+        $scope = 'transfer_review_' . \App\Libraries\StudioContext::marker() . '_';
 
         // 1. State change (notes updated) with same key, transfer ID, and reason must not overwrite preview revision.
         $key = bin2hex(random_bytes(16));

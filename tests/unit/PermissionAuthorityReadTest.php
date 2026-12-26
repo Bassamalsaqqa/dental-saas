@@ -37,7 +37,7 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
     protected function tearDown(): void
     {
         ApiRuntimeContext::clear();
-        session()->remove(['active_clinic_id', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
+        session()->remove(['user_id', 'impersonation_visit', 'active_clinic_id', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
         $this->memoryDb->close();
         parent::tearDown();
     }
@@ -159,7 +159,9 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $service->method('getSuperAdminRoleId')->willReturn(6);
         session()->set('global_mode', true);
         self::assertSame([6], $service->getEffectiveRoleIds(1));
-        session()->set(['global_mode' => false, 'is_impersonating' => true, 'impersonated_clinic_id' => 20]);
+        session()->set(['user_id' => 1, 'global_mode' => false, 'is_impersonating' => true, 'impersonated_clinic_id' => 20]);
+        self::assertSame([4], $service->getEffectiveRoleIds(1));
+        session()->set('impersonation_visit', \App\Libraries\ImpersonationVisit::create(1, 20));
         self::assertSame([6], $service->getEffectiveRoleIds(1));
         session()->set('impersonated_clinic_id', 10);
         self::assertSame([4], $service->getEffectiveRoleIds(1));

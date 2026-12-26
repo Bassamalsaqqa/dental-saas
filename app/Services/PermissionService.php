@@ -97,6 +97,22 @@ class PermissionService
             );
     }
 
+    /** Schedule writers call this after acquiring the clinic and authority locks. */
+    public function schedulingActor(int $clinic, bool $edit = false): ?int
+    {
+        if (\App\Libraries\ApiRuntimeContext::getUserId() !== null
+            || \App\Libraries\ApiRuntimeContext::getClinicId() !== null) {
+            return null;
+        }
+        $auth = new \App\Libraries\IonAuth();
+        $actor = (int) $auth->getUserId();
+        if (!$auth->loggedIn() || !$this->allowsClinicWork($actor, $clinic)) {
+            return null;
+        }
+        return ((!$edit && $this->hasPermission($actor, 'settings', 'view'))
+            || $this->hasPermission($actor, 'settings', 'edit')) ? $actor : null;
+    }
+
     public function getSuperAdminRoleId(): ?int
     {
         $role = $this->roleModel
@@ -121,13 +137,12 @@ class PermissionService
             $isGlobal = $session && $session->get('global_mode') === true;
             $clinicId = $session ? (int) ($session->get('active_clinic_id') ?? 0) : 0;
             $isImpersonating = $session && $session->get('is_impersonating') === true;
-            $impersonatedClinicId = $session ? (int) ($session->get('impersonated_clinic_id') ?? 0) : 0;
 
             if ($isGlobal && $this->isSuperAdmin($userId)) {
                 return true;
             }
 
-            if ($clinicId > 0 && $isImpersonating && $impersonatedClinicId === $clinicId && !$isGlobal && $this->isActiveClinic($clinicId) && $this->isSuperAdmin($userId)) {
+            if ($isImpersonating && $this->allowsClinicWork((int) $userId, $clinicId)) {
                 return true;
             }
         }
@@ -198,8 +213,7 @@ class PermissionService
 
         // Explicit validated WEB impersonation
         $isImpersonating = $session->get('is_impersonating') === true;
-        $impersonatedClinicId = (int) ($session->get('impersonated_clinic_id') ?? 0);
-        if ($isImpersonating && $impersonatedClinicId === $clinicId && !$isGlobalMode && $this->isActiveClinic($clinicId) && $this->isSuperAdmin($userId)) {
+        if ($isImpersonating && $this->allowsClinicWork((int) $userId, $clinicId)) {
             $superAdminRoleId = $this->getSuperAdminRoleId();
             return $superAdminRoleId ? [$superAdminRoleId] : [];
         }
@@ -252,20 +266,14 @@ class PermissionService
                 $isGlobal = $session && $session->get('global_mode') === true;
                 $clinicId = $session ? (int) ($session->get('active_clinic_id') ?? 0) : 0;
                 $isImpersonating = $session && $session->get('is_impersonating') === true;
-                $impersonatedClinicId = $session ? (int) ($session->get('impersonated_clinic_id') ?? 0) : 0;
 
                 if ($isGlobal) {
                     $allowed = $this->isSuperAdmin($userId);
                     return static fn (string $module, string $action): bool => $allowed;
                 }
 
-                if ($clinicId > 0 && $isImpersonating && $impersonatedClinicId === $clinicId) {
-                    if (!$this->isActiveClinic($clinicId)) {
-                        return $deny;
-                    }
-                    if ($this->isSuperAdmin($userId)) {
-                        return static fn (string $module, string $action): bool => true;
-                    }
+                if ($isImpersonating && $this->allowsClinicWork($userId, $clinicId)) {
+                    return static fn (string $module, string $action): bool => true;
                 }
             }
 

@@ -2953,7 +2953,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $permissions = new \App\Services\PermissionService($this->db);
         $this->db->table('user_roles')->insert(['role_id'=>$permissions->getSuperAdminRoleId(),'user_id'=>$this->actor,
             'assigned_by'=>$this->actor,'assigned_at'=>date('Y-m-d H:i:s'),'is_active'=>1]);
-        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
+        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic,
+            'impersonation_visit'=>\App\Libraries\ImpersonationVisit::create($this->actor, $this->clinic)]);
         $scope = ['scope'=>$this->payoutPage()['reviewScope']];
         self::assertNotEmpty($scope['scope']);
         $this->postFinance($check, $ordinary)->assertStatus(404);
@@ -2971,7 +2972,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->postFinance($other.'mark-paid', $fields)->assertStatus(404);
         $this->postFinance($path.'mark-paid', ['attempt'=>'wrong']+$fields)->assertStatus(404);
         $saved = session()->get();
-        session()->set(['active_clinic_id'=>$this->otherClinic,'impersonated_clinic_id'=>$this->otherClinic]);
+        session()->set(['impersonation_visit'=>\App\Libraries\ImpersonationVisit::create($this->actor, $this->clinic)]);
+        $this->postFinance($check, $scope)->assertStatus(404);
+        session()->set(['active_clinic_id'=>$this->otherClinic,'impersonated_clinic_id'=>$this->otherClinic,
+            'impersonation_visit'=>\App\Libraries\ImpersonationVisit::create($this->actor, $this->otherClinic)]);
         self::assertSame([], $this->payoutPage()['reviews']);
         $this->postFinance($check, $scope)->assertStatus(404);
         session()->set($saved);
@@ -3756,12 +3760,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     {
         $page = $this->withSession(session()->get())->get('/finance/'.$id.'/edit');
         $page->assertOK();
-        $versions = [];
-        foreach (['parent_version', 'provider_split_version'] as $name) {
-            self::assertSame(1, preg_match('/name="'.$name.'" value="([a-f0-9]{64})"/', (string) $page->getBody(), $match));
-            $versions[$name] = $match[1];
+        self::assertSame(1, preg_match('/name="parent_version" value="([a-f0-9]{64})"/', $page->getBody(), $match));
+        self::assertDoesNotMatchRegularExpression('/name="(provider_split_version|amount_original|exchange_rate|patient_id)"/', $page->getBody());
+        return ['parent_version' => $match[1]];
+    }
+
+    // Older clients still send the allocation snapshot. They cannot use it to change posted terms.
+    private function legacyPaymentVersions(int $id): array
+    {
+        $rows = (new \App\Models\ProviderPayoutModel($this->db))->getRowsByFinanceId($this->clinic, $id);
+        return $this->directEditVersions($id) + [
+            'provider_split_version' => \App\Services\FinanceMutationService::allocationVersion($rows),
+        ];
+    }
+
+    private function postedPaymentSnapshot(): array
+    {
+        $snapshot = [];
+        foreach (['finances', 'finance_payments', 'provider_payouts', 'provider_payout_payments', 'activity_logs'] as $table) {
+            $snapshot[$table] = $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
         }
-        return $versions;
+        return $snapshot;
     }
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
@@ -3964,7 +3983,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $base = ['patient_id'=>(string) $this->patient, 'transaction_type'=>'payment', 'amount_original'=>'100',
             'currency'=>'ILS', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'service_type'=>'treatment'];
         $this->postFinance('/finance/store', $base)->assertRedirect();
-        $before = $this->invoiceSnapshot();
+        $before = $this->postedPaymentSnapshot();
         $id = (int) $before['finances'][0]['id'];
         $edit = "/finance/$id/edit";
         $post = "/finance/$id/update";
@@ -3985,9 +4004,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString($other, $html);
             self::assertStringNotContainsString('Unrelated validation', $html);
             self::assertStringContainsString('data-form-cancel href="'.base_url($return).'"', $html);
-            self::assertStringContainsString('href="#amountOriginal"', $html);
+            self::assertStringNotContainsString('name="amount_original"', $html);
         }
-        self::assertSame($before, $this->invoiceSnapshot());
+        self::assertSame($before, $this->postedPaymentSnapshot());
     }
 
     public function testDirectPaymentDraftVersionsSurviveOnlyTheirOwnEdit(): void
@@ -4003,7 +4022,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $initial = $snapshot();
         [$first, $second] = array_column($initial[0], 'id');
         $url = "/finance/$first/update";
-        $versions = $this->directEditVersions((int) $first);
+        $versions = $this->legacyPaymentVersions((int) $first);
         $invalid = ['amount_original'=>'', 'notes'=>'Private draft', 'provider_split_enabled'=>'1',
             'provider_type'=>[2=>'guest'], 'provider_name_snapshot'=>[2=>'Guest & partner'],
             'provider_split_mode'=>[2=>'fixed'], 'provider_split_value'=>[2=>'15']] + $base + $versions;
@@ -4032,16 +4051,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString('Unrelated', (string) $other->getBody());
         $html = (string) $this->withSession($state)->get($location)->getBody();
         self::assertStringContainsString('Private draft', $html);
-        self::assertStringContainsString('href="#amountOriginal"', $html);
+        self::assertStringNotContainsString('name="amount_original"', $html);
         self::assertStringNotContainsString('Unrelated', $html);
-        $dom = new \DOMDocument();
-        $dom->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
-        $data = (new \DOMXPath($dom))->evaluate('string(//*[@data-provider-rows]/@data-provider-rows)');
-        $rows = json_decode($data, true, flags: JSON_THROW_ON_ERROR);
-        self::assertSame('Guest & partner', $rows[0]['provider_name_snapshot']);
-        foreach ($versions as $name=>$version) {
-            self::assertStringContainsString('name="'.$name.'" value="'.$version.'"', $html);
-        }
+        self::assertStringNotContainsString('data-provider-rows', $html);
+        self::assertStringNotContainsString('Guest &amp; partner', $html);
+        self::assertStringContainsString($versions['parent_version'], $html);
         $delayed = $this->retryLocation($this->postFinance($url, $invalid), "/finance/$first/edit");
         $reader->table('finances')->where('id', $first)->update(['notes'=>'Concurrent note',
             'updated_at'=>$initial[0][0]['updated_at']]);
@@ -4075,7 +4089,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $id = $initial[0][0]['id'];
         $url = "/finance/$id/update";
         $reader->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$staff])->update(['status'=>'inactive']);
-        $edit = $base + ['provider_payout_id'=>array_column($initial[1], 'id')] + $this->directEditVersions((int) $id);
+        $edit = $base + ['provider_payout_id'=>array_column($initial[1], 'id')] + $this->legacyPaymentVersions((int) $id);
         $this->postFinance($url, ['provider_split_value'=>['15','21']] + $edit)->assertRedirect();
         self::assertSame($initial, $snapshot());
         $this->changeBaseToUsd();
@@ -4086,16 +4100,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString('historicalLabel', $page->getBody());
         $failure = $this->postFinance($url, ['amount_original'=>''] + $edit);
         $page = $this->withSession()->get($this->retryLocation($failure, "/finance/$id/edit"));
-        $dom = new \DOMDocument();
-        $dom->loadHTML($page->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
-        $xpath = new \DOMXPath($dom);
-        $rows = json_decode($xpath->evaluate('string(//*[@data-provider-rows]/@data-provider-rows)'), true);
-        self::assertArrayNotHasKey('historicalLabel', $rows[0]);
-        self::assertSame(lang('Finance.previousProvider', [$staff], $locale), $rows[1]['historicalLabel']);
-        self::assertSame(0, $xpath->query("//template//select[@name='provider_user_id[]']/option[@value='$staff']")->length);
-        self::assertSame(1, $xpath->query("//fieldset[@disabled and @data-provider-version]/input[@name='provider_split_version']")->length);
+        self::assertStringNotContainsString('data-provider-rows', $page->getBody());
+        self::assertStringNotContainsString('name="provider_split_version"', $page->getBody());
         self::assertSame($initial, $snapshot());
-        $this->postFinance($url, ['notes'=>'Parent only'] + $edit)->assertRedirect();
+        $this->postFinance($url, ['notes'=>'Parent only'] + $this->directEditVersions((int) $id))->assertRedirect();
         $after = $snapshot();
         self::assertSame('Parent only', $after[0][0]['notes']);
         self::assertSame($initial[1], $after[1]);
@@ -4113,7 +4121,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $permissions = new \App\Services\PermissionService($this->db);
         $this->db->table('user_roles')->insert(['role_id'=>$permissions->getSuperAdminRoleId(),'user_id'=>$this->actor,
             'assigned_by'=>$this->actor,'assigned_at'=>date('Y-m-d H:i:s'),'is_active'=>1]);
-        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic]);
+        session()->set(['is_impersonating'=>true,'impersonated_clinic_id'=>$this->clinic,
+            'impersonation_visit'=>\App\Libraries\ImpersonationVisit::create($this->actor, $this->clinic)]);
         $reader = \Config\Database::connect('tests', false);
         $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->whereIn('clinic_id', [$this->clinic, $this->otherClinic])
             ->orderBy('id')->get()->getResultArray(), ['finances','provider_payouts','provider_payout_payments','activity_logs']);
@@ -4122,7 +4131,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(2, $initial[1]);
         $id = (int) $initial[0][0]['id'];
         $url = "/finance/$id/update";
-        $versions = $this->directEditVersions($id);
+        $versions = $this->legacyPaymentVersions($id);
         $ids = array_combine([1,3], array_column($initial[1], 'id'));
         $edit = $base + $split + ['provider_payout_id'=>$ids];
         $pay = ['provider_mark_paid_now'=>[1=>'0',3=>'1'], 'provider_paid_amount'=>[3=>'3.25']];
@@ -4172,25 +4181,22 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $failure = $this->postFinance($url, ['amount_original'=>'', 'notes'=>'Stale split'] + $edit + $versions);
         $row()->update(['currency'=>'USD','updated_at'=>$initial[1][0]['updated_at']]);
         $retry = $this->retryPage($this->retryLocation($failure, "/finance/$id/edit"));
-        self::assertStringContainsString(lang('Studio.recordNeedsReview'), $retry);
-        self::assertStringNotContainsString('Stale split', $retry);
+        self::assertStringNotContainsString('data-provider-rows', $retry);
         self::assertStringNotContainsString($versions['provider_split_version'], $retry);
         $deny($url, $edit + $pay + $versions);
-        $deny($url, $edit + $pay + $this->directEditVersions($id));
-        $deny($url, $base + $this->directEditVersions($id));
+        $deny($url, $edit + $pay + $this->legacyPaymentVersions($id));
         $row()->update(['currency'=>'ILS']);
-        $this->postFinance($url, $edit + $pay + $this->directEditVersions($id))->assertRedirect();
-        $saved = $snapshot();
-        self::assertSame([$ids[3]], array_column($saved[2], 'provider_payout_id'));
+        $deny($url, $edit + $pay + $this->legacyPaymentVersions($id));
+        self::assertSame([], $snapshot()[2]);
         $this->changeBaseToUsd();
         $row()->update(['clinic_share_amount'=>'64.99','created_by'=>$this->providers[0]]);
         $history = $snapshot();
-        $this->postFinance($url, ['notes'=>'Parent only'] + $edit + $this->directEditVersions($id))->assertRedirect();
+        $this->postFinance($url, ['notes'=>'Parent only'] + $this->directEditVersions($id))->assertRedirect();
         $after = $snapshot();
         self::assertSame('Parent only', $after[0][0]['notes']);
         self::assertSame($history[1], $after[1]);
         self::assertSame($history[2], $after[2]);
-        $versions = $this->directEditVersions($id);
+        $versions = $this->legacyPaymentVersions($id);
         foreach ([$pay, ['provider_split_notes'=>[1=>'Change']], ['provider_split_value'=>[1=>'16',3=>'20']],
             ['provider_name_snapshot'=>[1=>'Other']], ['provider_split_mode'=>[1=>'percent',3=>'percent']]] as $change) {
             $deny($url, $change + $edit + $versions);
@@ -4222,20 +4228,18 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->postFinance('/finance/store', $base + $split)->assertStatus(403);
         self::assertSame($rows, $payouts());
         $this->postFinance($url, $base + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame([], $payouts());
-        // First addition needs no ID column. Later additions must have explicit blank slots.
-        $this->postFinance($url, $base + $split + $this->directEditVersions($id))->assertRedirect();
-        $first = $payouts();
-        self::assertCount(1, $first);
+        self::assertSame($rows, $payouts());
+        $this->postFinance($url, $base + $split + $this->legacyPaymentVersions($id))->assertRedirect();
+        self::assertSame($rows, $payouts());
         $mixed = ['provider_split_enabled'=>'1', 'provider_type'=>[2=>'guest',5=>'user'],
             'provider_name_snapshot'=>[2=>'Guest'], 'provider_user_id'=>[5=>$this->providers[0]],
             'provider_split_mode'=>[2=>'fixed',5=>'percent'], 'provider_split_value'=>[2=>'10',5=>'20'],
-            'provider_payout_id'=>[2=>$first[0]['id'],5=>'']];
-        $this->postFinance($url, $base + $mixed + $this->directEditVersions($id))->assertRedirect();
-        self::assertCount(2, $payouts());
-        $this->postFinance($url, $base + $split + ['provider_payout_id'=>[$first[0]['id']]]
+            'provider_payout_id'=>[2=>$rows[0]['id'],5=>'']];
+        $this->postFinance($url, $base + $mixed + $this->legacyPaymentVersions($id))->assertRedirect();
+        self::assertSame($rows, $payouts());
+        $this->postFinance($url, $base + $split + ['provider_payout_id'=>[$rows[0]['id']]]
             + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame([$first[0]['id']], array_column($payouts(), 'id'));
+        self::assertSame($rows, $payouts());
         $reader->close();
     }
 
@@ -4262,11 +4266,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->login($locale);
             $render = $this->withSession(session()->get())->get('/finance/'.$id.'/edit');
             $render->assertOK();
-            $render->assertSeeInField('exchange_rate', '');
+            self::assertStringNotContainsString('name="exchange_rate"', $render->getBody());
             self::assertStringNotContainsString('value="3.459999"', (string) $render->getBody());
         }
-        $versions = $this->directEditVersions($id);
-        $input = $base + ['exchange_rate'=>'', 'notes'=>'Fresh note'];
+        $versions = $this->legacyPaymentVersions($id);
+        $input = ['notes'=>'Fresh note'];
         $other = \Config\Database::connect('tests', false);
         $changed = false;
         $intervene = function ($query) use ($other, $id, $scope, &$changed, $original) {
@@ -4293,7 +4297,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($original, $snapshot());
         $this->postFinance($url, $input)->assertRedirect();
         self::assertSame($original, $snapshot());
-        $versions = $this->directEditVersions($id);
+        $versions = $this->legacyPaymentVersions($id);
         $this->db->table('provider_payouts')->where($scope + ['finance_id'=>$id])->update(['notes'=>'New allocation']);
         $latest = $snapshot();
         $this->postFinance($url, $input + $versions)->assertRedirect();
@@ -4304,24 +4308,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('3.459998', $saved[0]['exchange_rate']);
         self::assertSame($latest[1], $saved[1]);
         self::assertCount(1, $saved[3]);
-        $this->postFinance($url, $input + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame([], $snapshot()[1]);
-        $this->postFinance($url, ['exchange_rate'=>'3.50'] + $base + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame('350.00', $find()['amount_paid'], (string) session()->getFlashdata('error'));
-        self::assertSame('3.500000', $find()['exchange_rate']);
-        $allocation = ['provider_split_enabled'=>'1', 'provider_type'=>['guest'],
-            'provider_name_snapshot'=>['Synthetic guest'], 'provider_split_mode'=>['fixed'],
-            'provider_split_value'=>['10'], 'provider_mark_paid_now'=>['1'], 'provider_paid_amount'=>['5']];
-        $current = ['exchange_rate'=>'3.50'] + $base;
-        $this->postFinance($url, $current + $allocation + $this->directEditVersions($id))->assertRedirect();
-        $updated = $snapshot();
-        self::assertCount(1, $updated[2]);
-        $this->postFinance($url, $current + ['notes'=>'Cannot remove'] + $this->directEditVersions($id))->assertRedirect();
-        self::assertSame($updated, $snapshot());
+        foreach ([
+            ['exchange_rate'=>'3.50'],
+            ['provider_split_enabled'=>'1','provider_type'=>['guest'],'provider_name_snapshot'=>['Synthetic guest'],
+                'provider_split_mode'=>['fixed'],'provider_split_value'=>['10'],
+                'provider_mark_paid_now'=>['1'],'provider_paid_amount'=>['5']],
+        ] as $change) {
+            $this->postFinance($url, $change + $base + $this->legacyPaymentVersions($id))->assertRedirect();
+            self::assertSame($saved, $snapshot());
+        }
         $this->changeBaseToUsd();
         $failure = $this->postFinance($url, ['exchange_rate'=>'1.00'] + $base + $this->directEditVersions($id));
-        self::assertStringContainsString(lang('Finance.bookingConflict'), $this->retryPage($this->retryLocation($failure, "/finance/$id/edit")));
-        self::assertSame($updated, $snapshot());
+        self::assertSame('ReceiptLink.postedEditLocked', $this->creationRejection($failure, "/finance/$id/edit")['message']);
+        self::assertSame($saved, $snapshot());
     }
 
     public function testDirectPaymentEditPreservesHistoricalTaxAndDate(): void
@@ -4335,8 +4334,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $id = (int) $find()['id'];
         $this->db->table('finances')->where(['clinic_id' => $this->clinic, 'id' => $id])
             ->update(['tax_amount' => '1.71', 'total_amount' => '18.86', 'amount_paid' => '18.86']);
-        unset($base['transaction_date']);
-        $this->postFinance('/finance/' . $id . '/update', $base + ['notes' => 'Historical'] + $this->directEditVersions($id))->assertRedirect();
+        $this->postFinance('/finance/' . $id . '/update', ['notes' => 'Historical'] + $this->directEditVersions($id))->assertRedirect();
         $after = $find();
         self::assertSame('Historical', $after['notes'], (string) session()->getFlashdata('error'));
         self::assertSame('2026-11-02', $after['paid_date']);

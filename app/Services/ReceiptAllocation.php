@@ -1510,7 +1510,7 @@ final class ReceiptAllocation
         }
         try {
             $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
-            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
+            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
             $this->assertAuthorized($clinic, $actor);
             $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, [$source]);
             $terms = [$actor, $source, 'classify', $classification, $reason];
@@ -1686,7 +1686,7 @@ final class ReceiptAllocation
         try {
             // Membership and role writers take the clinic mutex first. Exact query preserved for race observers.
             $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
-            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
+            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
             $this->assertAuthorized($clinic, $actor, $channel === 'api' && $operation === 'refund');
 
             $terms = [
