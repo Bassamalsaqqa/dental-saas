@@ -4231,6 +4231,27 @@ class Finance extends BaseController
         ]);
     }
 
+    private function settlementRejected(string $key)
+    {
+        return $this->response->setJSON(['success'=>false, 'message'=>lang($key), 'csrf_token'=>csrf_hash()]);
+    }
+
+    private function commitSettlement(array $claim, bool &$transactionStarted, string $notice, bool $hasReceipt = true)
+    {
+        $result = $this->settlementRequests()->complete($claim);
+        if (!$this->db->transCommit()) {
+            throw new \RuntimeException('Failed to commit settlement transaction.');
+        }
+        $transactionStarted = false;
+        if ($hasReceipt) {
+            $this->rememberSettlement($result);
+        }
+        return $this->response->setJSON([
+            'success'=>true, 'request_replayed'=>false, 'settlement_result'=>$result,
+            'message'=>lang($notice), 'csrf_token'=>csrf_hash(),
+        ]);
+    }
+
     public function addInvoicePayment($id)
     {
         $transactionStarted = false;
@@ -4246,11 +4267,7 @@ class Finance extends BaseController
             }
 
             if (!$this->isTransactionContextSafe()) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             if (!$this->db->transBegin()) {
@@ -4261,11 +4278,7 @@ class Finance extends BaseController
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             $requestClaim=$this->claimSettlement('payment',[(int)$id]);
@@ -4294,26 +4307,10 @@ class Finance extends BaseController
 
             if ($this->db->transStatus() === false) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
-            $requestResult=$this->settlementRequests()->complete($requestClaim);
-            if (!$this->db->transCommit()) {
-                throw new \RuntimeException('Failed to commit settlement transaction.');
-            }
-            $transactionStarted = false;
-
-            $this->rememberSettlement($requestResult);
-            return $this->response->setJSON([
-                'success' => true,
-                'request_replayed'=>false,'settlement_result'=>$requestResult,
-                'message' => lang('Finance.paymentRecordedNotice'),
-                'csrf_token' => csrf_hash()
-            ]);
+            return $this->commitSettlement($requestClaim, $transactionStarted, 'Finance.paymentRecordedNotice');
         } catch (\App\Services\FinanceSettlementConflict $e) {
             if($transactionStarted)$this->db->transRollback();
             return $this->settlementConflict($e);
@@ -4327,264 +4324,16 @@ class Finance extends BaseController
 
     public function refundInvoicePayment($id)
     {
-        $transactionStarted = false;
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-            }
-
-            if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            if (!$this->db->transBegin()) {
-                throw new \RuntimeException('Unable to start settlement transaction.');
-            }
-            $transactionStarted = true;
-
-            $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
-
-            if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $requestClaim=$this->claimSettlement('refund',[(int)$id],[],false);
-            if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
-            $reason = $this->request->getPost('notes');
-            if (!is_string($reason) || !preg_match('/[^\s\p{C}]/u', $reason) || mb_strlen($reason) > 2000) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false, 'message' => lang('Finance.correctionReasonRequired'), 'csrf_token' => csrf_hash(),
-                ]);
-            }
-            $reason = trim($reason);
-
-            $globalCashRemaining = $this->refundableInvoiceCash((int) $clinicId, $finance);
-            if ($globalCashRemaining <= 0) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.nothingToReverse'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $bookedCurrency = $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
-            // The claim already locked this invoice's full ledger. Never infer a receipt from an amount.
-            $eligible = FinancePaymentModel::reversibleReceipts($requestClaim['snapshot']['state'][0]['payments'], $globalCashRemaining);
-            $isDocumentRefund = $this->request->getHeaderLine('X-Studio-Settlement') === 'document';
-            $settlementInput = $this->settlementInput();
-            $requestKey = (string) ($settlementInput['request_key'] ?? '');
-            $refundBinding = \App\Libraries\SettlementReview::refundBinding((int) $id, $requestKey);
-            if (in_array($refundBinding['status'], ['missing', 'expired'], true)
-                || ($isDocumentRefund && $refundBinding['status'] === 'non_document')) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('ReceiptLink.selectedReceiptStale'),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            $serverBoundTarget = $refundBinding['status'] === 'targeted' ? $refundBinding['target_receipt_id'] : null;
-            $rawExpected = $this->request->getPost('expected_receipt_id');
-            $hasExpected = $rawExpected !== null && $rawExpected !== '';
-            $expectedReceiptId = $hasExpected
-                ? \App\Services\ClinicSchedulingSettings::positiveInt($rawExpected, PHP_INT_MAX)
-                : null;
-            $selected = $this->request->getPost('related_payment_id');
-            if ($serverBoundTarget === null && !$hasExpected && ($selected === null || $selected === '') && count($eligible) === 1) {
-                $selected = array_key_first($eligible);
-            }
-            $selectedId = is_scalar($selected)
-                ? \App\Services\ClinicSchedulingSettings::positiveInt($selected, PHP_INT_MAX)
-                : null;
-            if ($serverBoundTarget !== null && (
-                $selectedId !== $serverBoundTarget
-                || ($hasExpected && $expectedReceiptId !== $serverBoundTarget)
-                || !isset($eligible[$serverBoundTarget])
-            )) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('ReceiptLink.selectedReceiptStale'),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            if ($hasExpected && ($expectedReceiptId === null || $selectedId !== $expectedReceiptId || !isset($eligible[$expectedReceiptId]))) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('ReceiptLink.selectedReceiptStale'),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            if ($selectedId === null || !isset($eligible[$selectedId])) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.selectRefundReceipt'),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            $relatedPaymentId = $selectedId;
-            $selectedPaymentRow = null;
-            foreach ($requestClaim['snapshot']['state'][0]['payments'] as $paymentCandidate) {
-                if ((int) ($paymentCandidate['id'] ?? 0) === $relatedPaymentId) {
-                    $selectedPaymentRow = $paymentCandidate;
-                    break;
-                }
-            }
-            $refundEvidenceIssue = $selectedPaymentRow === null
-                ? 'reasonReversalEvidenceMissing'
-                : FinancePaymentModel::reversalEvidenceIssue(
-                    $selectedPaymentRow,
-                    $this->supportsFinancePaymentExchangeFields(),
-                    $this->getFinanceCurrencyOptions(),
-                    $this->financeTreasuryService,
-                    $bookedCurrency
-                );
-            if ($refundEvidenceIssue !== null) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('ReceiptLink.' . $refundEvidenceIssue),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            $settlement = $this->normalizeInvoiceSettlementInput($finance, (float) $eligible[$selected]['amount']);
-            $amount = (float) $settlement['amount_base'];
-
-            $today = $this->dbClinicToday((int) $clinicId);
-            $returnDate = $this->request->getPost('payment_date') === null ? $today : $settlement['payment_date'];
-            $receiptDate = $eligible[$selected]['date'];
-            if (!\App\Services\ClinicSchedulingSettings::validDate($receiptDate)
-                || $returnDate < $receiptDate || $returnDate > $today) {
-                $this->db->transRollback();
-                return $this->response->setJSON(['success'=>false,'message'=>lang('ReceiptLink.date'),'csrf_token'=>csrf_hash()]);
-            }
-
-            // The outgoing method can differ from how the original funds arrived.
-            $method = $this->request->getPost('payment_method');
-            $account = $this->request->getPost('liquidity_account');
-            $accounts = is_string($method) ? array_filter(FinanceTreasuryService::ACCOUNTS,
-                fn (string $candidate): bool => $this->financeTreasuryService->isCompatibleLiquidityAccount(
-                    $method, 'out', $candidate, 'refund'
-                )) : [];
-            if (($account === null || $account === '') && count($accounts) === 1) {
-                $account = reset($accounts);
-            }
-            if (!in_array($account, $accounts, true)) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false, 'message' => lang('Finance.selectRefundAccount'), 'csrf_token' => csrf_hash(),
-                ]);
-            }
-
-            $before = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
-            $refundData = [
-                'finance_id' => $finance['id'],
-                'amount' => $amount,
-                'type' => 'refund',
-                'payment_method' => $settlement['payment_method'],
-                'liquidity_account' => $account,
-                'payment_date' => $returnDate,
-                'notes' => $reason,
-                'related_payment_id' => $relatedPaymentId,
-                'created_by' => $this->resolveActorUserId()
-            ];
-            if ($this->supportsFinancePaymentExchangeFields()) {
-                $refundData['currency'] = $settlement['currency'];
-                $refundData['amount_original'] = $settlement['amount_original'];
-                $refundData['exchange_rate'] = $settlement['exchange_rate'];
-            }
-
-            \App\Libraries\SettlementReview::submitted((int) $id, 'refund', $settlementInput, $isDocumentRefund);
-            if (!$this->financePaymentModel->insert($refundData)) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $receiptId = $this->insertedReceiptId();
-            if (!$this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId, $finance)) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $after = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
-            if (!isset($after['balance_due'])) {
-                throw new \RuntimeException('Missing updated invoice balance.');
-            }
-            if (!$this->activityLogger->logFinanceActivity(
-                'refund',
-                (int) $finance['id'],
-                "Refund of " . number_format($amount, 2) . " recorded for invoice {$finance['transaction_id']}",
-                [
-                    'receipt_id' => $receiptId, 'booked_currency' => $bookedCurrency,
-                    'settlement_request_id' => $requestClaim['id'],
-                    'audit_context' => ['channel' => 'web', 'at' => date(DATE_ATOM)],
-                    'reason' => $reason, 'amount_base' => FinanceWebMoney::amount($amount),
-                    'payment_date' => $refundData['payment_date'],
-                    'due_before' => FinanceWebMoney::amount($before['remaining_base']),
-                    'due_after' => FinanceWebMoney::amount($after['balance_due']),
-                    'related_payment_id' => $relatedPaymentId,
-                    'payment_method' => $refundData['payment_method'], 'liquidity_account' => $refundData['liquidity_account'],
-                ]
-            )) {
-                throw new \RuntimeException('Failed to record settlement audit.');
-            }
-
-            if ($this->db->transStatus() === false) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $requestResult=$this->settlementRequests()->complete($requestClaim);
-            if (!$this->db->transCommit()) {
-                throw new \RuntimeException('Failed to commit settlement transaction.');
-            }
-            $transactionStarted = false;
-
-            $this->rememberSettlement($requestResult);
-            return $this->response->setJSON([
-                'success' => true,
-                'request_replayed'=>false,'settlement_result'=>$requestResult,
-                'message' => lang('Finance.refundRecordedNotice'),
-                'csrf_token' => csrf_hash()
-            ]);
-        } catch (\App\Services\FinanceSettlementConflict $e) {
-            if($transactionStarted)$this->db->transRollback();
-            return $this->settlementConflict($e);
-        } catch (\Throwable $e) {
-            if ($transactionStarted) {
-                $this->db->transRollback();
-            }
-            return $this->settlementFailure($e, 'refund');
-        }
+        return $this->reverseInvoicePayment((int) $id, 'refund');
     }
 
     public function voidInvoicePayment($id, $paymentId)
+    {
+        return $this->reverseInvoicePayment((int) $id, 'void', (int) $paymentId);
+    }
+
+    /** Both corrections share a single locked claim, receipt, settlement and audit boundary. */
+    private function reverseInvoicePayment(int $id, string $operation, int $paymentId = 0)
     {
         $transactionStarted = false;
         try {
@@ -4594,11 +4343,7 @@ class Finance extends BaseController
             }
 
             if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             if (!$this->db->transBegin()) {
@@ -4610,124 +4355,39 @@ class Finance extends BaseController
 
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
-            $requestClaim=$this->claimSettlement('void',[(int)$id], ['void_payment_id'=>(int)$paymentId]);
+            $requestClaim = $operation === 'refund'
+                ? $this->claimSettlement('refund', [$id], [], false)
+                : $this->claimSettlement('void', [$id], ['void_payment_id'=>$paymentId]);
             if($requestClaim['replayed']){ $transactionStarted=false;return $this->replaySettlement($requestClaim); }
             $reason = $this->request->getPost('notes');
             if (!is_string($reason) || !preg_match('/[^\s\p{C}]/u', $reason) || mb_strlen($reason) > 2000) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false, 'message' => lang('Finance.correctionReasonRequired'), 'csrf_token' => csrf_hash(),
-                ]);
+                return $this->settlementRejected('Finance.correctionReasonRequired');
             }
             $reason = trim($reason);
 
-            $payment = $this->financePaymentModel
-                ->where('clinic_id', (int) $clinicId)
-                ->where('finance_id', (int) $finance['id'])
-                ->find($paymentId);
-
-            if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
+            $payments = $requestClaim['snapshot']['state'][0]['payments'];
+            $prepared = $operation === 'refund'
+                ? $this->prepareRefund((int) $clinicId, $finance, $payments, $reason)
+                : $this->prepareVoid((int) $clinicId, $finance, $payments, $reason, $paymentId);
+            if (is_string($prepared)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected($prepared);
             }
-
-            $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal((int) $clinicId, (int) $paymentId);
-            $receiptRemaining = FinancePaymentModel::receiptRemaining((float) $payment['amount'], $refunded);
-            if ($receiptRemaining <= 0) {
+            [$entry, $before, $bookedCurrency] = $prepared;
+            $display = number_format($entry['amount'], 2);
+            if (!$this->financePaymentModel->insert($entry)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.nothingToReverse'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            // Cap void by BOTH selected receipt un-reversed remainder AND invoice net actual cash remaining
-            $globalCashRemaining = $this->refundableInvoiceCash((int) $clinicId, $finance);
-            $eligible = FinancePaymentModel::reversibleReceipts($requestClaim['snapshot']['state'][0]['payments'], $globalCashRemaining);
-            $voidAmount = (float)($eligible[(int)$paymentId]['amount'] ?? 0);
-            if ($voidAmount <= 0) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.nothingToReverse'),
-                    'csrf_token' => csrf_hash()
-                ]);
-            }
-
-            $bookedCurrency = $this->requireBookingCurrency((int) $clinicId, (int) $id, (string) settings()->get('currency', 'ILS'));
-            $supportsFx = $this->supportsFinancePaymentExchangeFields();
-            $allowedCurrencies = $this->getFinanceCurrencyOptions();
-            $voidEvidenceIssue = FinancePaymentModel::reversalEvidenceIssue(
-                $payment,
-                $supportsFx,
-                $allowedCurrencies,
-                $this->financeTreasuryService,
-                $bookedCurrency
-            );
-            if ($voidEvidenceIssue !== null) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('ReceiptLink.' . $voidEvidenceIssue),
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-            $before = $this->financeSettlementService->getLockedSettlementState((int) $clinicId, $finance);
-            $voidData = [
-                'finance_id' => $finance['id'],
-                'amount' => round($voidAmount, 2),
-                'type' => 'void',
-                'payment_method' => $payment['payment_method'],
-                'liquidity_account' => $payment['liquidity_account'],
-                'payment_date' => $this->clinicToday()->format('Y-m-d'),
-                'notes' => $reason,
-                'related_payment_id' => (int) $paymentId,
-                'created_by' => $this->resolveActorUserId()
-            ];
-            if ($supportsFx) {
-                $voidRate = self::settlementRate((float) $payment['exchange_rate']);
-                $voidData['currency'] = \App\Services\ProviderCurrencySummary::currency((string) $payment['currency']);
-                // A rounded booking cannot recover the original cents. Only an untouched
-                // receipt reversed in full carries its original amount across unchanged.
-                $original = $payment['amount_original'];
-                $fullFxVoid = $refunded === 0.0 && $voidData['amount'] === (float) $payment['amount']
-                    && $voidData['currency'] !== $bookedCurrency;
-                $voidData['exchange_rate'] = $fullFxVoid ? $payment['exchange_rate'] : $voidRate;
-                $voidData['amount_original'] = $fullFxVoid ? $original : round($voidAmount / $voidRate, 2);
-                if ($voidData['amount_original'] <= 0 || $voidData['amount_original'] > 9999999999999.99) {
-                    throw new \DomainException(lang('Finance.invalidDocumentAmount'));
-                }
-            }
-
-            if (!$this->financePaymentModel->insert($voidData)) {
-                $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             $receiptId = $this->insertedReceiptId();
             if (!$this->syncFinanceSettlementStatus((int) $finance['id'], (int) $clinicId, $finance)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             $after = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
@@ -4735,19 +4395,21 @@ class Finance extends BaseController
                 throw new \RuntimeException('Missing updated invoice balance.');
             }
             if (!$this->activityLogger->logFinanceActivity(
-                'void',
+                $operation,
                 (int) $finance['id'],
-                "Payment {$paymentId} voided for amount " . number_format($voidAmount, 2) . " on invoice {$finance['transaction_id']}",
+                $operation === 'refund'
+                    ? "Refund of $display recorded for invoice {$finance['transaction_id']}"
+                    : "Payment {$paymentId} voided for amount $display on invoice {$finance['transaction_id']}",
                 [
                     'receipt_id' => $receiptId, 'booked_currency' => $bookedCurrency,
                     'settlement_request_id' => $requestClaim['id'],
                     'audit_context' => ['channel' => 'web', 'at' => date(DATE_ATOM)],
-                    'reason' => $reason, 'amount_base' => FinanceWebMoney::amount($voidAmount),
-                    'payment_date' => $voidData['payment_date'],
+                    'reason' => $reason, 'amount_base' => FinanceWebMoney::amount($entry['amount']),
+                    'payment_date' => $entry['payment_date'],
                     'due_before' => FinanceWebMoney::amount($before['remaining_base']),
                     'due_after' => FinanceWebMoney::amount($after['balance_due']),
-                    'related_payment_id' => (int) $paymentId,
-                    'payment_method' => $voidData['payment_method'], 'liquidity_account' => $voidData['liquidity_account'],
+                    'related_payment_id' => $entry['related_payment_id'],
+                    'payment_method' => $entry['payment_method'], 'liquidity_account' => $entry['liquidity_account'],
                 ]
             )) {
                 throw new \RuntimeException('Failed to record settlement audit.');
@@ -4755,26 +4417,10 @@ class Finance extends BaseController
 
             if ($this->db->transStatus() === false) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
-            $requestResult=$this->settlementRequests()->complete($requestClaim);
-            if (!$this->db->transCommit()) {
-                throw new \RuntimeException('Failed to commit settlement transaction.');
-            }
-            $transactionStarted = false;
-
-            $this->rememberSettlement($requestResult);
-            return $this->response->setJSON([
-                'success' => true,
-                'request_replayed'=>false,'settlement_result'=>$requestResult,
-                'message' => lang('Finance.voidRecordedNotice'),
-                'csrf_token' => csrf_hash()
-            ]);
+            return $this->commitSettlement($requestClaim, $transactionStarted, 'Finance.' . $operation . 'RecordedNotice');
         } catch (\App\Services\FinanceSettlementConflict $e) {
             if($transactionStarted)$this->db->transRollback();
             return $this->settlementConflict($e);
@@ -4782,8 +4428,186 @@ class Finance extends BaseController
             if ($transactionStarted) {
                 $this->db->transRollback();
             }
-            return $this->settlementFailure($e, 'void');
+            return $this->settlementFailure($e, $operation);
         }
+    }
+
+    private function prepareRefund(int $clinicId, array $finance, array $payments, string $reason): array|string
+    {
+        $globalCashRemaining = $this->refundableInvoiceCash($clinicId, $finance);
+        if ($globalCashRemaining <= 0) {
+            return 'Finance.nothingToReverse';
+        }
+
+        $bookedCurrency = $this->requireBookingCurrency($clinicId, (int) $finance['id'], (string) settings()->get('currency', 'ILS'));
+        // The claim already locked this invoice's full ledger. Never infer a receipt from an amount.
+        $eligible = FinancePaymentModel::reversibleReceipts($payments, $globalCashRemaining);
+        $isDocumentRefund = $this->request->getHeaderLine('X-Studio-Settlement') === 'document';
+        $settlementInput = $this->settlementInput();
+        $requestKey = (string) ($settlementInput['request_key'] ?? '');
+        $refundBinding = \App\Libraries\SettlementReview::refundBinding((int) $finance['id'], $requestKey);
+        if (in_array($refundBinding['status'], ['missing', 'expired'], true)
+            || ($isDocumentRefund && $refundBinding['status'] === 'non_document')) {
+            return 'ReceiptLink.selectedReceiptStale';
+        }
+        $serverBoundTarget = $refundBinding['status'] === 'targeted' ? $refundBinding['target_receipt_id'] : null;
+        $rawExpected = $this->request->getPost('expected_receipt_id');
+        $hasExpected = $rawExpected !== null && $rawExpected !== '';
+        $expectedReceiptId = $hasExpected
+            ? \App\Services\ClinicSchedulingSettings::positiveInt($rawExpected, PHP_INT_MAX)
+            : null;
+        $selected = $this->request->getPost('related_payment_id');
+        if ($serverBoundTarget === null && !$hasExpected && ($selected === null || $selected === '') && count($eligible) === 1) {
+            $selected = array_key_first($eligible);
+        }
+        $selectedId = is_scalar($selected)
+            ? \App\Services\ClinicSchedulingSettings::positiveInt($selected, PHP_INT_MAX)
+            : null;
+        if ($serverBoundTarget !== null && (
+            $selectedId !== $serverBoundTarget
+            || ($hasExpected && $expectedReceiptId !== $serverBoundTarget)
+            || !isset($eligible[$serverBoundTarget])
+        )) {
+            return 'ReceiptLink.selectedReceiptStale';
+        }
+        if ($hasExpected && ($expectedReceiptId === null || $selectedId !== $expectedReceiptId || !isset($eligible[$expectedReceiptId]))) {
+            return 'ReceiptLink.selectedReceiptStale';
+        }
+        if ($selectedId === null || !isset($eligible[$selectedId])) {
+            return 'Finance.selectRefundReceipt';
+        }
+        $relatedPaymentId = $selectedId;
+        $selectedPaymentRow = null;
+        foreach ($payments as $paymentCandidate) {
+            if ((int) ($paymentCandidate['id'] ?? 0) === $relatedPaymentId) {
+                $selectedPaymentRow = $paymentCandidate;
+                break;
+            }
+        }
+        $refundEvidenceIssue = $selectedPaymentRow === null
+            ? 'reasonReversalEvidenceMissing'
+            : FinancePaymentModel::reversalEvidenceIssue(
+                $selectedPaymentRow,
+                $this->supportsFinancePaymentExchangeFields(),
+                $this->getFinanceCurrencyOptions(),
+                $this->financeTreasuryService,
+                $bookedCurrency
+            );
+        if ($refundEvidenceIssue !== null) {
+            return 'ReceiptLink.' . $refundEvidenceIssue;
+        }
+        $settlement = $this->normalizeInvoiceSettlementInput($finance, (float) $eligible[$selected]['amount']);
+        $amount = (float) $settlement['amount_base'];
+
+        $today = $this->dbClinicToday($clinicId);
+        $returnDate = $this->request->getPost('payment_date') === null ? $today : $settlement['payment_date'];
+        $receiptDate = $eligible[$selected]['date'];
+        if (!\App\Services\ClinicSchedulingSettings::validDate($receiptDate)
+            || $returnDate < $receiptDate || $returnDate > $today) {
+            return 'ReceiptLink.date';
+        }
+
+        // The outgoing method can differ from how the original funds arrived.
+        $method = $this->request->getPost('payment_method');
+        $account = $this->request->getPost('liquidity_account');
+        $accounts = is_string($method) ? array_filter(FinanceTreasuryService::ACCOUNTS,
+            fn (string $candidate): bool => $this->financeTreasuryService->isCompatibleLiquidityAccount(
+                $method, 'out', $candidate, 'refund'
+            )) : [];
+        if (($account === null || $account === '') && count($accounts) === 1) {
+            $account = reset($accounts);
+        }
+        if (!in_array($account, $accounts, true)) {
+            return 'Finance.selectRefundAccount';
+        }
+
+        $before = $this->financeSettlementService->getLockedSettlementState($clinicId, $finance);
+        $refundData = [
+            'finance_id' => $finance['id'],
+            'amount' => $amount,
+            'type' => 'refund',
+            'payment_method' => $settlement['payment_method'],
+            'liquidity_account' => $account,
+            'payment_date' => $returnDate,
+            'notes' => $reason,
+            'related_payment_id' => $relatedPaymentId,
+            'created_by' => $this->resolveActorUserId()
+        ];
+        if ($this->supportsFinancePaymentExchangeFields()) {
+            $refundData['currency'] = $settlement['currency'];
+            $refundData['amount_original'] = $settlement['amount_original'];
+            $refundData['exchange_rate'] = $settlement['exchange_rate'];
+        }
+
+        \App\Libraries\SettlementReview::submitted((int) $finance['id'], 'refund', $settlementInput, $isDocumentRefund);
+        return [$refundData, $before, $bookedCurrency];
+    }
+
+    private function prepareVoid(int $clinicId, array $finance, array $payments, string $reason, int $paymentId): array|string
+    {
+        $payment = $this->financePaymentModel
+            ->where('clinic_id', $clinicId)
+            ->where('finance_id', (int) $finance['id'])
+            ->find($paymentId);
+
+        if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
+            return 'Finance.settlementConflictHelp';
+        }
+
+        $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal($clinicId, (int) $paymentId);
+        $receiptRemaining = FinancePaymentModel::receiptRemaining((float) $payment['amount'], $refunded);
+        if ($receiptRemaining <= 0) {
+            return 'Finance.nothingToReverse';
+        }
+
+        // Cap void by BOTH selected receipt un-reversed remainder AND invoice net actual cash remaining
+        $globalCashRemaining = $this->refundableInvoiceCash($clinicId, $finance);
+        $eligible = FinancePaymentModel::reversibleReceipts($payments, $globalCashRemaining);
+        $voidAmount = (float)($eligible[(int)$paymentId]['amount'] ?? 0);
+        if ($voidAmount <= 0) {
+            return 'Finance.nothingToReverse';
+        }
+
+        $bookedCurrency = $this->requireBookingCurrency($clinicId, (int) $finance['id'], (string) settings()->get('currency', 'ILS'));
+        $supportsFx = $this->supportsFinancePaymentExchangeFields();
+        $allowedCurrencies = $this->getFinanceCurrencyOptions();
+        $voidEvidenceIssue = FinancePaymentModel::reversalEvidenceIssue(
+            $payment,
+            $supportsFx,
+            $allowedCurrencies,
+            $this->financeTreasuryService,
+            $bookedCurrency
+        );
+        if ($voidEvidenceIssue !== null) {
+            return 'ReceiptLink.' . $voidEvidenceIssue;
+        }
+        $before = $this->financeSettlementService->getLockedSettlementState($clinicId, $finance);
+        $voidData = [
+            'finance_id' => $finance['id'],
+            'amount' => round($voidAmount, 2),
+            'type' => 'void',
+            'payment_method' => $payment['payment_method'],
+            'liquidity_account' => $payment['liquidity_account'],
+            'payment_date' => $this->clinicToday()->format('Y-m-d'),
+            'notes' => $reason,
+            'related_payment_id' => (int) $paymentId,
+            'created_by' => $this->resolveActorUserId()
+        ];
+        if ($supportsFx) {
+            $voidRate = self::settlementRate((float) $payment['exchange_rate']);
+            $voidData['currency'] = \App\Services\ProviderCurrencySummary::currency((string) $payment['currency']);
+            // A rounded booking cannot recover the original cents. Only an untouched
+            // receipt reversed in full carries its original amount across unchanged.
+            $original = $payment['amount_original'];
+            $fullFxVoid = $refunded === 0.0 && $voidData['amount'] === (float) $payment['amount']
+                && $voidData['currency'] !== $bookedCurrency;
+            $voidData['exchange_rate'] = $fullFxVoid ? $payment['exchange_rate'] : $voidRate;
+            $voidData['amount_original'] = $fullFxVoid ? $original : round($voidAmount / $voidRate, 2);
+            if ($voidData['amount_original'] <= 0 || $voidData['amount_original'] > 9999999999999.99) {
+                throw new \DomainException(lang('Finance.invalidDocumentAmount'));
+            }
+        }
+        return [$voidData, $before, $bookedCurrency];
     }
 
     public function closeInvoiceBalance($id)
@@ -4796,11 +4620,7 @@ class Finance extends BaseController
             }
 
             if (!$this->isTransactionContextSafe()) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.errorClosingBalance'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.errorClosingBalance');
             }
 
             if (!$this->db->transBegin()) {
@@ -4811,11 +4631,7 @@ class Finance extends BaseController
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.settlementConflictHelp'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.settlementConflictHelp');
             }
 
             $requestClaim=$this->claimSettlement('close_balance',[(int)$id]);
@@ -4823,9 +4639,7 @@ class Finance extends BaseController
             $reason = $this->request->getPost('reason');
             if (!is_string($reason) || !preg_match('/[^\s\p{C}]/u', $reason) || mb_strlen($reason) > 2000) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false, 'message' => lang('Finance.correctionReasonRequired'), 'csrf_token' => csrf_hash(),
-                ]);
+                return $this->settlementRejected('Finance.correctionReasonRequired');
             }
             $reason = trim($reason);
 
@@ -4860,11 +4674,7 @@ class Finance extends BaseController
 
             if (!$this->financePaymentModel->insert($adjustmentData)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.errorClosingBalance'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.errorClosingBalance');
             }
 
             $receiptId = $this->insertedReceiptId();
@@ -4876,11 +4686,7 @@ class Finance extends BaseController
             }
             if (!$this->syncInvoicePaymentStatus((int) $finance['id'], (int) $clinicId)) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.errorClosingBalance'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.errorClosingBalance');
             }
 
             $after = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
@@ -4906,25 +4712,10 @@ class Finance extends BaseController
 
             if ($this->db->transStatus() === false) {
                 $this->db->transRollback();
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => lang('Finance.errorClosingBalance'),
-                    'csrf_token' => csrf_hash()
-                ]);
+                return $this->settlementRejected('Finance.errorClosingBalance');
             }
 
-            $requestResult=$this->settlementRequests()->complete($requestClaim);
-            if (!$this->db->transCommit()) {
-                throw new \RuntimeException('Failed to commit settlement transaction.');
-            }
-            $transactionStarted = false;
-
-            return $this->response->setJSON([
-                'success' => true,
-                'request_replayed'=>false,'settlement_result'=>$requestResult,
-                'message' => lang('Finance.balanceWaived'),
-                'csrf_token' => csrf_hash()
-            ]);
+            return $this->commitSettlement($requestClaim, $transactionStarted, 'Finance.balanceWaived', false);
         } catch (\App\Services\FinanceSettlementConflict $e) {
             if($transactionStarted)$this->db->transRollback();
             return $this->settlementConflict($e);
@@ -4933,11 +4724,7 @@ class Finance extends BaseController
                 $this->db->transRollback();
             }
             log_message('error', 'INVOICE_CLOSE_BALANCE_FAILED');
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => lang('Finance.errorClosingBalance'),
-                'csrf_token' => csrf_hash()
-            ]);
+            return $this->settlementRejected('Finance.errorClosingBalance');
         }
     }
 

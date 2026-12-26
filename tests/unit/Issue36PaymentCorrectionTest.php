@@ -488,8 +488,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString('ReceiptAllocation::editLockMessageKey(', $apiService);
 
         // Targeted refund binds explicit expected_receipt_id (never a mutable boolean).
-        $refStart = strpos($financeController, 'public function refundInvoicePayment($id)');
-        $refEnd = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)', $refStart);
+        $refStart = strpos($financeController, 'private function reverseInvoicePayment(');
+        $refEnd = strpos($financeController, 'private function prepareVoid(', $refStart);
         $refundMethod = substr($financeController, $refStart, $refEnd - $refStart);
         self::assertStringContainsString('expected_receipt_id', $refundMethod);
         self::assertStringContainsString('$selectedId !== $expectedReceiptId', $refundMethod);
@@ -843,7 +843,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString("'reversal_issues' => \$reversalIssues", $showMethod);
 
         // Void writer must NOT fabricate exchange_rate=1 or settings()->get('currency', 'ILS').
-        $voidStart = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)');
+        $voidStart = strpos($financeController, 'private function prepareVoid(');
         $voidEnd = strpos($financeController, 'public function closeInvoiceBalance', $voidStart);
         $voidMethod = substr($financeController, $voidStart, $voidEnd - $voidStart);
         self::assertStringContainsString('FinancePaymentModel::reversalEvidenceIssue(', $voidMethod);
@@ -854,8 +854,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringNotContainsString("ReceiptLink.metadataOnlyEditNotice", $formView);
 
         // Refund target binding guard checks missing binding for document requests without silent fallback.
-        $refStart = strpos($financeController, 'public function refundInvoicePayment($id)');
-        $refEnd = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)', $refStart);
+        $refStart = strpos($financeController, 'private function reverseInvoicePayment(');
+        $refEnd = strpos($financeController, 'private function prepareVoid(', $refStart);
         $refundMethod = substr($financeController, $refStart, $refEnd - $refStart);
         self::assertStringContainsString("in_array(\$refundBinding['status'], ['missing', 'expired'], true)", $refundMethod);
         self::assertStringContainsString("\$isDocumentRefund && \$refundBinding['status'] === 'non_document'", $refundMethod);
@@ -866,7 +866,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString('$parentBookedUnit', $patientView);
         $reqSvc = (string) file_get_contents(APPPATH . 'Services/FinanceSettlementRequestService.php');
         self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $reqSvc);
-        self::assertStringContainsString("claimSettlement('refund',[(int)\$id],[],false)", $refundMethod);
+        self::assertStringContainsString("claimSettlement('refund', [\$id], [], false)", $refundMethod);
         self::assertStringContainsString("FinancePaymentModel::reversalEvidenceIssue(", $refundMethod);
     }
 
