@@ -398,7 +398,7 @@ test('unavailable, uncertain, incompatible and zero are distinct and offer recov
         await settle();
         assert.equal(app.node('status').textContent, expected);
         assert.equal(app.choose.hidden, true);
-        assert.equal(app.node('retry').hidden, false);
+        assert.equal(app.node('retry').hidden, expected === 'none');
         assert.equal(app.node('review').hidden, false);
     }
 });

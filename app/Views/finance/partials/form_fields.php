@@ -37,7 +37,8 @@ $previous = static function ($key, $default = null) use ($picker, $financeRetry)
     }
     return $financeRetry['draft'][$key] ?? $default;
 };
-$showOptionalDetails = $previous('examination_id') !== null
+$advance = $lockTransactionType && $transactionTypePreset === 'payment';
+$showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examination_id') !== null
     || trim((string) $previous('service_details', '')) !== ''
     || trim((string) $previous('description', '')) !== ''
     || trim((string) $previous('notes', '')) !== '';
@@ -97,11 +98,6 @@ $showOptionalDetails = $previous('examination_id') !== null
                     <?php foreach (['payment', 'invoice', 'refund', 'adjustment'] as $type): ?><option value="<?= esc($type) ?>" <?= $transactionTypePreset === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
                 </select>
             </div>
-        <?php else: ?>
-            <div class="context-fixed-type">
-                <p><?= esc(lang('Finance.transactionTypeRequired')) ?></p>
-                <p><?= esc(lang('Finance.' . $transactionTypePreset)) ?></p>
-            </div>
         <?php endif; ?>
 
         <div>
@@ -132,7 +128,7 @@ $showOptionalDetails = $previous('examination_id') !== null
         </div>
         <?php if ($showLiquidityAccount): ?>
             <div>
-                <label ><?= lang('Finance.paidFromAccount') ?></label>
+                <label ><?= lang('Finance.liquidityAccount') ?></label>
                 <select name="liquidity_account" id="<?= esc($fieldId('liquidityAccount')) ?>" data-force-select2 class="<?= esc($selectClass) ?>">
                     <option value=""><?= lang('Finance.select') !== 'Finance.select' ? lang('Finance.select') : '-' ?></option>
                     <?php foreach (($liquidity_account_options ?? []) as $key => $label): ?><option value="<?= esc($key) ?>" <?= $previous('liquidity_account') === $key ? 'selected' : '' ?>><?= esc($label) ?></option><?php endforeach; ?>
@@ -176,11 +172,11 @@ $showOptionalDetails = $previous('examination_id') !== null
         </div>
     </div>
 
-    <div >
+    <div <?= $advance ? 'data-finance-optional' : '' ?> class="<?= $advance && !$showOptionalDetails ? 'hidden' : '' ?>">
         <label ><?= lang('Finance.serviceTypeRequired') ?></label>
         <select name="service_type" data-force-select2 data-allow-clear="false" class="<?= esc($selectClass) ?>" required>
             <option value=""><?= lang('Finance.selectServiceType') ?></option>
-            <?php foreach (['consultation', 'treatment', 'medication', 'procedure', 'other'] as $type): ?><option value="<?= esc($type) ?>" <?= $previous('service_type') === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
+            <?php foreach (['consultation', 'treatment', 'medication', 'procedure', 'other'] as $type): ?><option value="<?= esc($type) ?>" <?= $previous('service_type', $advance ? 'other' : '') === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
         </select>
     </div>
     <div class="<?= $showOptionalDetails ? '' : 'hidden' ?>" data-finance-optional>
@@ -229,7 +225,7 @@ $showOptionalDetails = $previous('examination_id') !== null
             <?= $advancedDetailsBody() ?>
         </div>
     <?php else: ?>
-        <section class="context-advanced">
+        <section <?= $advance ? 'data-finance-optional' : '' ?> class="context-advanced <?= $advance && !$showOptionalDetails ? 'hidden' : '' ?>">
             <h3 class="section-heading"><?= esc(lang('UI.advancedDetails')) ?></h3>
             <div >
                 <?= $advancedDetailsBody() ?>

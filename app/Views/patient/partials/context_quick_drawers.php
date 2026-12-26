@@ -244,7 +244,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'title' => $title,
             'size' => 'wide',
             'body' => $body,
-            'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
+            'footer' => $footer($drawerId, lang($type === 'payment' ? 'Finance.recordPaymentLabel' : 'Finance.createInvoice'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
         ]) ?>
     <?php endforeach; ?>
     <script defer src="<?= base_url('assets/js/context-provider-split.js') ?>?v=<?= esc(asset_version('assets/js/context-provider-split.js')) ?>"></script>

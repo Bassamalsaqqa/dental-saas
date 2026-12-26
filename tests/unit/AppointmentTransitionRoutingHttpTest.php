@@ -1204,6 +1204,8 @@ PHP;
                 $this->db->table('examinations')->where('id', $deleted)->update(['deleted_at' => date('Y-m-d H:i:s')]);
                 $model = new \App\Models\ExaminationModel($this->db);
                 self::assertSame([], $model->getAssociatedByAppointmentIdsForClinic($this->clinic, [$id])[$id]);
+                $checkout = (new \App\Services\AppointmentCheckoutService($this->db))->review($this->clinic, $id);
+                self::assertSame([], $checkout['examinations']);
                 $missing = $this->receptionPage("appointment/$id");
                 self::assertCount(0, $missing->query("//input[@name='status' and @value='completed']"));
                 $this->saveExam($id);

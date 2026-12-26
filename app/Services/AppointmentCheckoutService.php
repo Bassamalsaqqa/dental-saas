@@ -102,6 +102,10 @@ final class AppointmentCheckoutService
             ))
             : $examinationCandidates;
         $examinationIds = $this->ids($examinations);
+        // Keep links to historical work for billing, but only open a current exam.
+        $examinations = array_values(array_filter($examinations, static fn(array $row): bool =>
+            in_array($row['status'], \App\Models\ExaminationModel::VISIT_STATUSES, true)
+        ));
         $explicitTreatmentIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row): int => (int) ($row['treatment_id'] ?? 0),
             $explicitProcedures

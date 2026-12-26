@@ -1513,10 +1513,8 @@ class Inventory extends BaseController
             }
             return $this->retryUsage($result['message'] ?? lang('Inventory.stockOperationFailed'));
         }
-        if ($result['shortage']) {
-            session()->setFlashdata('warning', lang('Inventory.usageShortage'));
-        }
-        return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Studio.noticeUsageSaved'));
+        return redirect()->to(base_url('inventory/usage-history'))->with('success',
+            lang('Studio.noticeUsageSaved') . ($result['shortage'] ? ' ' . lang('Inventory.usageShortage') : ''));
     }
 
     private function logUsage(array $result): bool

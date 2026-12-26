@@ -152,8 +152,8 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?php if ($canEdit): ?>
 <div class="record-operation-actions">
     <?php $inStock = ($item['status'] ?? '') === 'active' && (int) $item['quantity'] > 0; ?>
-    <?php if ($inStock): ?>
-        <a class="button primary" href="<?= esc(workflow_context_url('inventory/usage?item_id='.(int) $id,'inventory/'.$id),'attr') ?>"><?= esc($tr('recordUsage')) ?></a>
+    <?php if (($item['status'] ?? '') === 'active'): ?>
+        <a class="button <?= $inStock ? 'primary' : 'secondary' ?>" href="<?= esc(workflow_context_url('inventory/usage?item_id='.(int) $id,'inventory/'.$id),'attr') ?>"><?= esc($tr('recordUsage')) ?></a>
     <?php endif ?>
     <button type="button" class="button <?= $inStock ? 'secondary' : 'primary' ?>" id="receive" data-dialog="stock-receive"><?= $studioIcon('box') ?><?= esc($tr('receiveStock')) ?></button>
     <button type="button" class="button secondary" data-dialog="stock-adjust"><?= $studioIcon('plus') ?><?= esc($tr('adjustStock')) ?></button>

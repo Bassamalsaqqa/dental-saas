@@ -246,7 +246,7 @@ class InventoryBatchModel extends TenantAwareModel
                     AND r.id IS NOT NULL AND h.final_qty = i.quantity
                     AND COALESCE(h.last_gap, 0) < r.id AND COALESCE(h.last_unassigned, 0) < r.id
                     AND (SELECT SUM(d.quantity_change) FROM $moves d WHERE d.clinic_id = b.clinic_id
-                        AND d.inventory_id = b.inventory_id AND d.batch_id = b.id AND d.id >= r.id) = 0
+                        AND d.inventory_id = b.inventory_id AND d.batch_id = b.id AND d.id >= r.id) = CASE WHEN r.quantity_before < 0 THEN -r.quantity_before ELSE 0 END
                     THEN 1 ELSE 0 END AS verified_depletion,";
         $chain = "SELECT m.id, m.inventory_id, m.quantity_before, m.quantity_change, m.quantity_after,
                          CASE WHEN m.quantity_change < 0 AND linked.id IS NULL THEN m.id END AS withdrawal,
@@ -262,7 +262,7 @@ class InventoryBatchModel extends TenantAwareModel
         $history = "SELECT inventory_id,
                         MAX(CASE WHEN next_before IS NULL THEN quantity_after END) AS final_qty,
                         MAX(CASE WHEN quantity_before + quantity_change <> quantity_after OR quantity_after <> next_before
-                            OR quantity_before < 0 OR quantity_after < 0 THEN id END) AS last_gap,
+                            OR quantity_after < 0 THEN id END) AS last_gap,
                         MAX(CASE WHEN (quantity_after = 0 OR quantity_before = 0)
                             AND quantity_before >= 0 AND quantity_after >= 0
                             AND quantity_before + quantity_change = quantity_after THEN id END) AS last_empty,
@@ -288,7 +288,7 @@ class InventoryBatchModel extends TenantAwareModel
                         ) THEN 0
                         WHEN h.last_gap >= r.id OR h.final_qty IS NULL OR h.final_qty <> i.quantity THEN NULL
                         WHEN h.last_unassigned > r.id THEN
-                            CASE WHEN r.quantity_before = 0 AND h.withdrawal_source = r.id
+                            CASE WHEN r.quantity_before <= 0 AND h.withdrawal_source = r.id
                                       AND last_use.quantity_after <= b.remaining_qty THEN last_use.quantity_after END
                         ELSE b.remaining_qty
                     END AS known_qty
@@ -299,6 +299,7 @@ class InventoryBatchModel extends TenantAwareModel
                     AND r.movement_type = 'receive_stock' AND r.reference_type = 'inventory_receive'
                     AND r.reference_id = b.inventory_id AND r.quantity_change = b.received_qty
                     AND r.quantity_before + r.quantity_change = r.quantity_after
+                    AND (r.quantity_before >= 0 OR b.remaining_qty <= r.quantity_after)
                  LEFT JOIN ($history) h ON h.inventory_id = b.inventory_id
                  LEFT JOIN $moves last_use ON last_use.id = h.last_unassigned
                     AND last_use.inventory_id = b.inventory_id AND last_use.clinic_id = b.clinic_id";

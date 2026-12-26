@@ -556,6 +556,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $wire = $requests->issue($this->clinic, $this->actor, $operation, [$fxId]);
             $input = $fields + array_intersect_key($wire, array_flip(['request_key', 'settlement_revision']));
             if ($operation !== 'payment') $input['notes'] = 'Synthetic ' . $operation;
+            if ($operation === 'refund') {
+                \App\Libraries\SettlementReview::rememberNonDocumentRefund($fxId, $wire['request_key']);
+            }
             $path = "/finance/$fxId/payments" . $suffix;
             $result = json_decode($this->postFinance($path, $input)->getJSON(), true);
             self::assertTrue($result['success'] ?? false, json_encode($result));
@@ -592,8 +595,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ->assertJSONFragment(['success'=>false, 'message'=>lang('Finance.nothingToReverse')]);
         self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
 
-        // A caller omitting the ID can only refund the single remaining eligible receipt.
-        $returned = $fxPost('refund', '/refund', ['amount_original'=>'0.40'] + $fxTerms);
+        // Explicitly select the remaining receipt even when only one is eligible.
+        $returned = $fxPost('refund', '/refund', ['related_payment_id'=>$second['id'], 'amount_original'=>'0.40'] + $fxTerms);
         self::assertSame((int) $second['id'], (int) $returned['related_payment_id']);
         $partial = $fxPost('void', "/{$second['id']}/void");
         self::assertSame(['0.15', '0.60'], [$partial['amount'], $partial['amount_original']]);
@@ -3125,6 +3128,44 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ], $staff, 'The unpaid 100 ILS guest allocation must stay off the staff account.');
     }
 
+    public function testBillRetryAfterLostConfirmationPostsOnePayment(): void
+    {
+        $terms = [
+            'creation_identity'=>'1', 'request_key'=>bin2hex(random_bytes(24)),
+            'counterparty_name'=>'Synthetic supplier', 'expense_category'=>'supplies',
+            'currency'=>'ILS', 'exchange_rate'=>'1', 'transaction_date'=>'2026-12-02',
+            'payment_status'=>'partial', 'amount_original'=>'1000.00', 'amount_paid'=>'400.00',
+            'paid_date'=>'2026-12-02', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash',
+        ];
+        $this->db->table('suppliers')->insert(['clinic_id'=>$this->clinic, 'name'=>'Synthetic supplier', 'is_active'=>0]);
+        $supplier = (int) $this->db->insertID();
+        $terms['supplier_id'] = (string) $supplier;
+        $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+        self::assertSame(0, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
+        $this->db->table('suppliers')->where('id', $supplier)->update(['is_active'=>1]);
+        $this->withRoutes([['post', 'finance/expenses/store', '\\' . FinalizedExpenseCommitFault::class . '::storeExpense',
+            ['filter'=>['auth', 'tenant', 'subscription', 'permission:finance,create']]]]);
+        try {
+            $saved = $this->postFinance('/finance/expenses/store', $terms);
+            $retry = $this->creationRejection($saved, '/finance/expenses/create');
+            self::assertSame(lang('Finance.saveUnconfirmed'), $retry['error']);
+            self::assertSame($terms['request_key'], $retry['draft']['request_key']);
+        } finally {
+            $this->withRoutes(null);
+        }
+        $this->postFinance('/finance/expenses/store', $terms)->assertRedirect();
+        self::assertSame(lang('Finance.settlementReplay'), session()->getFlashdata('success'));
+        $this->postFinance('/finance/expenses/store', ['amount_paid'=>'450.00'] + $terms)->assertStatus(409);
+        $bills = $this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $bills);
+        self::assertSame(600.0, (float) $bills[0]['balance_due']);
+        self::assertSame($supplier, (int) $bills[0]['supplier_id']);
+        $payments = $this->db->table('finance_payments')->where('clinic_id', $this->clinic)->get()->getResultArray();
+        self::assertCount(1, $payments);
+        self::assertSame(400.0, (float) $payments[0]['amount']);
+        self::assertSame($bills[0]['id'], $payments[0]['finance_id']);
+    }
+
     public function testRecordingBillWithoutPaymentDetailsKeepsItOpen(): void
     {
         $terms = [
@@ -3266,7 +3307,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $supplier = (int) $this->db->insertID();
         foreach ([[20, 0, 'pending'], [0, 10, 'pending'], [0, 0, 'cancelled']] as [$discount, $tax, $status]) {
             $this->db->table('finances')->insert([
-                'transaction_id'=>'SB'.bin2hex(random_bytes(6)), 'clinic_id'=>$this->clinic,
+                'transaction_id'=>'SB0'.bin2hex(random_bytes(6)), 'clinic_id'=>$this->clinic,
                 'transaction_type'=>'expense', 'supplier_id'=>$supplier, 'service_type'=>'other',
                 'amount'=>100, 'amount_original'=>100, 'discount_amount'=>$discount, 'tax_amount'=>$tax,
                 'total_amount'=>100-$discount+$tax, 'currency'=>'ILS', 'exchange_rate'=>1,
@@ -3335,7 +3376,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $check(true);
 
         // The three bills now have distinct statuses. Only a real search needs a second count.
-        foreach ([['', 3, 1], ['   ', 3, 1], [' 0 ', 3, 1], [' pending ', 1, 2], ['no-such-bill', 0, 2]] as [$term, $matches, $expectedCounts]) {
+        foreach ([['', 3, 1], ['   ', 3, 1], [' 0 ', 3, 2], [' pending ', 1, 2], ['no-such-bill', 0, 2]] as [$term, $matches, $expectedCounts]) {
             $counts = 0;
             $listener = static function ($query) use (&$counts): void {
                 if (preg_match('/^SELECT COUNT\(\*\).*?\bFROM\s+`?finances`?\b/is', $query->getQuery())) {
@@ -6211,7 +6252,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         // Record actual use even when the second item runs out. No invented lot for the deficit.
         $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
             'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>6]]])->assertRedirect();
-        self::assertSame(lang('Inventory.usageShortage'), session()->getFlashdata('warning'));
+        $notice = session()->getFlashdata('success');
+        self::assertStringContainsString(lang('Inventory.usageShortage'), $notice);
+        $history = $this->withSession(['success'=>$notice] + session()->get())->get('/inventory/usage-history');
+        $history->assertOK();
+        self::assertStringContainsString(lang('Inventory.usageShortage'), $history->getBody());
         $saved = $snapshot();
         self::assertSame([1, -2], array_map('intval', array_column($saved['inventory'], 'quantity')));
         self::assertNull(end($saved['inventory_stock_movements'])['batch_id']);
@@ -6224,6 +6269,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($balance, (int) $snapshot()['inventory'][1]['quantity']);
             $lots = array_column($batches(), null, 'lot_number');
             self::assertSame($remaining, (int) $lots["New $received"]['remaining_qty']);
+            $shown = (new \App\Models\InventoryBatchModel($probe))->getByInventory($this->clinic, $item);
+            self::assertSame((string) $remaining, (string) array_column($shown, 'balance_qty', 'lot_number')["New $received"]);
         }
         self::assertSame(0, $this->db->transDepth);
     }

@@ -677,9 +677,14 @@ class Finance extends BaseController
 
     private function expenseChoices(int $clinicId, ?array $finance = null): array
     {
+        $suppliers = $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [];
+        $existing = (int) ($finance['supplier_id'] ?? 0);
+        if ($existing && !in_array($existing, array_column($suppliers, 'id'))) {
+            $suppliers[] = ['id'=>$existing, 'name'=>$finance['counterparty_name']];
+        }
         return [
             'expense_category_options' => $this->getExpenseCategoryOptions(),
-            'supplier_directory' => $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [],
+            'supplier_directory' => $suppliers,
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
         ];
     }
@@ -716,7 +721,7 @@ class Finance extends BaseController
         ];
     }
 
-    private function resolveExpenseSupplierSelection(int $clinicId): array
+    private function resolveExpenseSupplierSelection(int $clinicId, ?array $before = null): array
     {
         $supplierIdRaw = $this->request->getPost('supplier_id');
         $supplierId = is_numeric($supplierIdRaw) && (int) $supplierIdRaw > 0 ? (int) $supplierIdRaw : null;
@@ -726,9 +731,12 @@ class Finance extends BaseController
             return [null, $counterpartyName];
         }
 
-        $supplier = $this->supplierModel->where('clinic_id', $clinicId)->find($supplierId);
+        if ($supplierId === (int) ($before['supplier_id'] ?? 0)) {
+            return [$supplierId, $before['counterparty_name']];
+        }
+        $supplier = $this->supplierModel->lockActiveForBill($clinicId, $supplierId);
         if (!$supplier) {
-            throw new \RuntimeException('Selected supplier was not found in this clinic.');
+            throw new \RuntimeException(lang('Finance.creationFields.supplier_id'));
         }
 
         return [$supplierId, (string) ($supplier['name'] ?? $counterpartyName)];
@@ -1326,8 +1334,11 @@ class Finance extends BaseController
         if ($quick && ($receipt || $hasEmployee || $this->request->getPost('source_modal') !== 'studio_finance_expense')) {
             return $this->retryCreateExpense($receipt, lang('Finance.billPaymentDetailsRequired'));
         }
-        if ($receipt || $hasEmployee || $quick) {
-            $terms = $quick ? $this->request->getPost() : $this->settlementInput();
+        $ordinary = !$receipt && !$hasEmployee;
+        $identified = $ordinary && ($quick || $this->request->getPost('creation_identity') !== null
+            || $this->request->getPost('request_key') !== null);
+        if (!$ordinary || $identified) {
+            $terms = $ordinary ? $this->request->getPost() : $this->settlementInput();
             if ($attachmentFile && $attachmentFile->isValid()) {
                 $digest = hash_file('sha256', $attachmentFile->getTempName());
                 if ($digest === false) {
@@ -1339,7 +1350,7 @@ class Finance extends BaseController
                     'sha256' => $digest,
                 ];
             }
-            if (!$quick) {
+            if (!$ordinary) {
                 $receiptFingerprint = hash('sha256', json_encode($this->settlementRequests()->terms($terms), JSON_THROW_ON_ERROR));
             }
         }
@@ -1355,15 +1366,17 @@ class Finance extends BaseController
             }
 
             $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
-            if ($quick) {
+            if ($identified) {
                 unset($terms[config('Security')->tokenName], $terms['return_to'], $terms['source_modal']);
                 $terms['transaction_type'] = 'expense';
                 $terms['creation_identity'] = '1';
-                unset($terms['patient_id'], $terms['examination_id']);
+                unset($terms['patient_id'], $terms['examination_id'], $terms['employee_request_key']);
                 $claim = $this->settlementRequests()->claimCreation((int)$clinicId, $this->resolveActorUserId(), $terms);
                 if ($claim['replayed']) {
                     $this->db->transRollback();
-                    return $this->redirectAfterWorkflow('finance', ['finance'])->with('success', lang('Finance.settlementReplay'));
+                    $target = !$quick && $this->hasActorPermission('finance', 'view') ? 'finance/' . $claim['finance']['id'] : 'finance';
+                    return $this->redirectAfterWorkflow($target, ['finance', 'finance/payables', 'inventory/suppliers'])
+                        ->with('success', lang('Finance.settlementReplay'));
                 }
             }
             $employeeClaim = null;
@@ -1561,7 +1574,7 @@ class Finance extends BaseController
                 $transactionStarted = false;
                 return $this->retryCreateExpense($receipt, lang('Finance.expenseSaveFailed'));
             }
-            if ($quick) {
+            if ($identified) {
                 $this->settlementRequests()->completeCreation($claim, $financeId);
             }
             $undoUpload = null;
@@ -1591,6 +1604,9 @@ class Finance extends BaseController
             }
             if ($hasEmployee && $commitAttempted) {
                 return $this->retryCreateExpense($receipt, lang('Finance.employeeBillUnconfirmed'));
+            }
+            if ($commitAttempted) {
+                return $this->retryCreateExpense($receipt, lang('Finance.saveUnconfirmed'));
             }
             if ($e instanceof \App\Services\FinanceSettlementConflict) {
                 return $this->response->setStatusCode(409)->setBody(esc(lang('Finance.settlementConflictHelp')));
@@ -2817,7 +2833,7 @@ class Finance extends BaseController
 
             $amountOriginal = floatval($this->request->getPost('amount_original'));
             try {
-                [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection((int) $clinicId);
+                [$supplierId, $counterpartyName] = $this->resolveExpenseSupplierSelection($clinicId, $before);
             } catch (\RuntimeException $e) {
                 $this->db->transRollback();
                 return $this->retryExpense($id, $attempt, $e->getMessage());
@@ -4331,11 +4347,7 @@ class Finance extends BaseController
             }
             $transactionStarted = true;
 
-            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
-            $finance = $this->db->query(
-                "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
-                [(int) $clinicId, (int) $id]
-            )->getRowArray();
+            $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
 
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
                 $this->db->transRollback();
@@ -4594,11 +4606,7 @@ class Finance extends BaseController
             }
             $transactionStarted = true;
 
-            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
-            $finance = $this->db->query(
-                "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
-                [(int) $clinicId, (int) $id]
-            )->getRowArray();
+            $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
 
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
                 $this->db->transRollback();

@@ -73,7 +73,7 @@
             input.setCustomValidity(problem);
             if (problem) input.setAttribute('aria-invalid', 'true');
             else input.removeAttribute('aria-invalid');
-            const notice = problem || (id && sum > remaining
+            const notice = problem || (id && sum > 0 && sum > remaining
                 ? config.insufficient.replace('{0}', String(sum)).replace('{1}', String(remaining)) : '');
             if (message.textContent !== notice) message.textContent = notice;
             message.hidden = !notice;

@@ -36,6 +36,13 @@ class SupplierModel extends TenantAwareModel
         'is_active' => 'permit_empty|in_list[0,1]',
     ];
 
+    public function lockActiveForBill(int $clinicId, int $supplierId): ?array
+    {
+        $query = $this->db->table('suppliers')->select('name')
+            ->where(['clinic_id'=>$clinicId, 'id'=>$supplierId, 'is_active'=>1])->getCompiledSelect();
+        return $this->db->query($query . ' FOR UPDATE NOWAIT')->getRowArray();
+    }
+
     public function getActiveOptionsByClinic(int $clinicId): array
     {
         return $this->where('clinic_id', $clinicId)

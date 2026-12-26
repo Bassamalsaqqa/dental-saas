@@ -10,13 +10,14 @@
         </div>
     </div>
     <div class="patient-identity-contact">
+        <?php $details = array_filter([$patientGenderLabel, $patientAgeLabel, trim($patient['city'] ?? '')]); ?>
+        <?php if ($details): ?><p><?php foreach ($details as $detail): ?><bdi><?= esc($detail) ?></bdi><?php endforeach ?></p><?php endif ?>
         <p>
-            <bdi><?= esc($patientGenderLabel) ?></bdi>
-            <bdi><?= esc($patientAgeLabel) ?></bdi>
-            <?php if (trim($patient['city'] ?? '') !== ''): ?><bdi><?= esc($patientCity) ?></bdi><?php endif ?>
-        </p>
-        <p>
-            <span><?= esc(lang('UI.patientPhone')) ?> <bdi dir="ltr"><?= esc($patientPhone) ?></bdi></span>
+            <?php if (!empty($patient['phone'])): ?>
+                <a dir="ltr" href="tel:<?= esc(preg_replace('/[^+0-9]/', '', $patientPhone), 'attr') ?>"><?= esc($patientPhone) ?></a>
+            <?php else: ?>
+                <span><?= esc($patientPhone) ?></span>
+            <?php endif ?>
             <strong data-wa-stopped<?= empty($patient_whatsapp_optout) ? ' hidden' : '' ?>><?= esc(lang('UI.patientWhatsAppOptedOut')) ?></strong>
         </p>
     </div>

@@ -34,7 +34,7 @@
 .patient-identity p { color: var(--color-ink-muted); }
 .patient-identity-status { font-weight: 700; background: var(--color-surface-strong); padding: 1px 9px; border-radius: 8px; color: var(--color-ink); }
 .patient-identity-contact { flex: 1 1 12rem; min-width: 0; }
-.patient-identity-contact bdi[dir] { font-weight: 750; color: var(--color-ink); }
+.patient-identity-contact a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 750; color: var(--color-ink); }
 .patient-identity-facts { gap: 12px 22px; align-items: flex-start; }
 .patient-identity-facts dt { font-size: var(--studio-font-15, 15px); color: var(--color-ink-muted); font-weight: 650; }
 .patient-identity-facts dd { font-size: var(--studio-font-17, 17px); font-weight: 750; margin: 2px 0 0; }

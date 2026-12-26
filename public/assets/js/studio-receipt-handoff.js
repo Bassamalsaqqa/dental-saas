@@ -94,7 +94,7 @@ window.initReceiptHandoff = (form, panel) => {
             }
             messages.push(...warnings(data));
             review.hidden = !!data.count && !data.uncertain && !data.incompatible;
-            retry.hidden = !!data.count;
+            retry.hidden = !!data.count || (!data.uncertain && !data.incompatible);
             status.textContent = messages.join(' ') || (data.count ? '' : labels.none);
             choosing = expand && !!data.count;
             if (choosing) showChoices();

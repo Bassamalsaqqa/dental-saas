@@ -375,6 +375,10 @@ final class FinanceCashReadService
         $unit = $this->ledgerUnit($clinic);
         $known = "booked_currency <> 'UNKNOWN' AND booked_currency = " . $this->db->escape($unit);
         $from = $this->db->escape($start);
+        if ($previous && (empty($previous['start_date']) || empty($previous['end_date'])
+            || $previous['start_date'] > $previous['end_date'] || $previous['end_date'] >= $start)) {
+            throw new \InvalidArgumentException('Comparison must precede the reporting period.');
+        }
         $prior = $previous ? 'WHEN report_date BETWEEN ' . $this->db->escape($previous['start_date'])
             . ' AND ' . $this->db->escape($previous['end_date']) . " THEN 'prior'" : '';
         $rows = $this->positiveEvents($clinic, null, $end)
@@ -389,7 +393,7 @@ final class FinanceCashReadService
         $comparison = $unit === 'UNKNOWN' || !$previous ? null : 0.0;
         foreach ($rows as $row) {
             if ($row['period'] === 'prior') {
-                $comparison = $row['excluded'] || $unit === 'UNKNOWN' ? null : (float) $row['amount'];
+                $comparison = $row['excluded'] || $unit === 'UNKNOWN' ? null : round((float) $row['amount'], 2);
             } elseif ($row['period'] !== 'older') {
                 $excluded += (int) $row['excluded'];
                 if ($row['amount'] > 0) {

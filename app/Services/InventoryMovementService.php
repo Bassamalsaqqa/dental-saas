@@ -216,9 +216,9 @@ class InventoryMovementService
              LEFT JOIN $moves r ON r.id = b.source_movement_id AND r.clinic_id = b.clinic_id
                 AND r.inventory_id = b.inventory_id AND r.batch_id = b.id
                 AND r.movement_type = 'receive_stock' AND r.reference_type = 'inventory_receive'
-                AND r.reference_id = b.inventory_id AND r.quantity_before = 0
-                AND r.quantity_change = b.received_qty AND r.quantity_after = b.received_qty
-                AND r.id <= m.id AND b.remaining_qty <= b.received_qty
+                AND r.reference_id = b.inventory_id AND r.quantity_before <= 0
+                AND r.quantity_change = b.received_qty AND r.quantity_after = r.quantity_before + b.received_qty
+                AND r.id <= m.id AND b.remaining_qty <= r.quantity_after
                 AND NOT EXISTS (
                     SELECT 1 FROM $moves d
                     WHERE d.clinic_id = b.clinic_id AND d.inventory_id = b.inventory_id AND d.id > r.id
