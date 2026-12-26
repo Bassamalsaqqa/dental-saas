@@ -135,12 +135,12 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <?php endif; ?>
 <section class="form-section booking-person"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2>
 <?php if ($bookingIntake): ?>
-<button type="button" class="button secondary" data-patient-create-open data-booking-patient hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
+<button type="button" class="button secondary" data-patient-create-open data-booking-patient <?php if ($v4Can('patients','view')): ?>data-pending-intake="<?= esc(lang('Studio.useForBooking'),'attr') ?>"<?php endif ?> hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
 <noscript><a class="button secondary" href="<?= esc(base_url('patient/create?return_to=appointment/create'), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></a></noscript>
 <?php endif ?>
 </header>
 <?php if ($bookingIntake): ?>
-<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>" hidden><?= esc(lang('Studio.bookingPatientSelected')) ?></p>
+<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>><?= esc(lang($v4Can('patients','view') ? 'Studio.bookingPatientPending' : 'Studio.bookingPatientSelected')) ?></p>
 <?php endif ?><div class="booking-person-grid">
 <?php if ($editing): ?>
 <div class="form-field">
@@ -155,7 +155,7 @@ $patientLabel = '';
 if ($patientId !== '') {
     if ($selectedPatient && (string) $selectedPatient['id'] === $patientId) {
         $patientLabel = trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''))
-            . ' · ' . ($selectedPatient['phone'] ?? $patientId);
+            . ' · ' . ($selectedPatient['phone'] ?? lang('UI.patientNoPhone'));
         $code = trim((string) ($selectedPatient['patient_id'] ?? ''));
         if ($code !== '') $patientLabel .= " · \u{2066}" . $code . "\u{2069}";
     } else {

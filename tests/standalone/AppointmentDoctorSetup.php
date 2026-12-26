@@ -118,7 +118,7 @@ namespace {
     foreach (['Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
         'Libraries/AppointmentLabels','Libraries/AppointmentRoomLabel','Libraries/RecordRevision','Libraries/RoleLabels',
         'Services/AppointmentStageReview','Services/AppointmentEffectiveSchedule',
-        'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
+        'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingPatient','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
     set_error_handler(static fn($code, $text) => throw new ErrorException($text));
     $checks = 0;
     function check($value, $message) {

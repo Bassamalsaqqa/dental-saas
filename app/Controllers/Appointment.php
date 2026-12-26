@@ -322,6 +322,13 @@ class Appointment extends BaseController
         if ($source && (($selectedPatient['status'] ?? null) !== 'active' || isset($selectedPatient['deleted_at']))) {
             return redirect()->to(base_url('appointment/' . $sourceId))->with('error', lang('AppointmentRebooking.inactive'));
         }
+        $pending = $retry ? \App\Libraries\BookingPatient::fromSession($fields['patient_id'] ?? null) : null;
+        if ($pending && (!$this->hasPermission('patients', 'create') || !$this->hasPermission('patients', 'view'))) {
+            $pending = null;
+        }
+        if ($pending) {
+            $selectedPatient = ['id'=>$pending->reference] + $pending->fields;
+        }
         if (!empty($fields['patient_id']) && (!$selectedPatient || ($retry && ($selectedPatient['status'] ?? 'active') !== 'active'))) {
             if (!$retry) {
                 throw new \CodeIgniter\Exceptions\PageNotFoundException('Patient not found');
@@ -357,7 +364,7 @@ class Appointment extends BaseController
         if (!$returnTo) {
             if ($examinationId) {
                 $returnTo = 'examination/' . $examinationId;
-            } elseif (!empty($selectedPatient['id'])) {
+            } elseif (!$pending && !empty($selectedPatient['id'])) {
                 $returnTo = 'patient/' . (int) $selectedPatient['id'];
             }
         }
@@ -379,6 +386,7 @@ class Appointment extends BaseController
             'validation' => \Config\Services::validation(),
             'loadSelect2' => true,
             'selected_patient' => $selectedPatient,
+            'pending_patient' => $pending !== null,
             'rebook_source' => $source,
             'next_booking' => $source ? $this->appointmentModel->getNextAppointmentForPatient($clinicId, $patientId) : null,
             'examination_id' => $examinationId,
@@ -423,8 +431,19 @@ class Appointment extends BaseController
             return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
         }
 
+        $pending = \App\Libraries\BookingPatient::fromSession($this->request->getPost('patient_id'));
+        $reference = $this->request->getPost('patient_id');
+        if (!$pending && is_string($reference) && str_starts_with($reference, 'new-')) {
+            return $this->retryBooking($resume, 'Studio.bookingReviewPatient', ['patient_id'=>true]);
+        }
+        if ($pending && (!$this->hasPermission('patients', 'create') || !$this->hasPermission('patients', 'view')
+            || $this->request->getPost('examination_id') || $this->request->getPost('clinical_procedure_id')
+            || $this->request->getPost('rebook_from') !== null)) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+
         $rules = [
-            'patient_id' => 'required|integer',
+            'patient_id' => $pending ? 'required' : 'required|integer',
             'appointment_date' => 'required|valid_date',
             'appointment_time' => 'required',
             'duration' => 'required|integer|greater_than[0]',
@@ -466,6 +485,9 @@ class Appointment extends BaseController
             $appointmentData['rebook_from'] = $rebookFrom;
             $appointmentData['rebook_revision'] = $this->request->getPost('rebook_revision');
         }
+        if ($pending) {
+            $appointmentData['patient_id'] = $pending;
+        }
         $result = $this->schedulingService->createForClinic((int) $clinicId, $appointmentData, (int) $currentUserId, 'session');
 
         if (!$result['success']) {
@@ -492,6 +514,9 @@ class Appointment extends BaseController
             return $this->retryBooking($resume, $this->bookingFailureKey($result), $field ? [$field=>true] : []);
         }
 
+        if ($pending) {
+            $appointmentData['patient_id'] = $result['appointment']['patient_id'];
+        }
         if ($key !== null) {
             session()->removeTempdata($key);
         }
@@ -560,7 +585,7 @@ class Appointment extends BaseController
     {
         return match ($code) {
             'AMENDMENT_REASON_REQUIRED' => 'amendment_reason',
-            'INVALID_PATIENT', 'PATIENT_NOT_FOUND' => 'patient_id',
+            'PATIENT_REVIEW', 'INVALID_PATIENT', 'PATIENT_NOT_FOUND' => 'patient_id',
             'INVALID_PROCEDURE' => 'clinical_procedure_id',
             'INVALID_APPOINTMENT_TYPE' => 'appointment_type',
             'INVALID_NOTES' => 'notes',
@@ -575,6 +600,9 @@ class Appointment extends BaseController
 
     private function bookingFailureKey(array $result): string
     {
+        if (($result['code'] ?? '') === 'PATIENT_REVIEW') {
+            return 'Studio.bookingReviewPatient';
+        }
         if (($result['code'] ?? '') === 'REBOOK_PAST') {
             return 'AppointmentRebooking.upcoming';
         }

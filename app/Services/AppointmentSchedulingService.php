@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\BookingPatient;
 use App\Libraries\AppointmentEditReview;
 use App\Libraries\RecordRevision;
 use App\Libraries\IonAuth;
@@ -49,7 +50,7 @@ class AppointmentSchedulingService
         $this->permissionService = $permissionService ?? new PermissionService($this->db);
         $this->planGuard = $planGuard ?? new PlanGuard($this->db);
         $this->procedureIntegration = $procedureIntegration ?? new TreatmentProcedureIntegrationService($this->db);
-        $this->activityLogger = $activityLogger ?? new ActivityLogger();
+        $this->activityLogger = $activityLogger ?? new ActivityLogger(new ActivityLogModel($this->db));
         $this->whatsAppWorkflowService = $whatsAppWorkflowService ?? new WhatsAppWorkflowService();
         $this->directoryService = $directoryService ?? new ProviderDirectoryService($this->db);
         $this->clinicSettings = new ClinicSchedulingSettings($this->db);
@@ -212,6 +213,7 @@ class AppointmentSchedulingService
     {
         $code=$result['code']??'';
         $rebookingMessages = [
+            'PATIENT_REVIEW' => 'Studio.bookingReviewPatient',
             'REBOOK_CHANGED' => 'Studio.recordNeedsReview',
             'REBOOK_PAST' => 'AppointmentRebooking.upcoming',
             'REBOOK_ALREADY_BOOKED' => 'AppointmentRebooking.alreadyBooked',
@@ -273,6 +275,14 @@ class AppointmentSchedulingService
         }
         if (!$this->permissionService->hasPermission($validActorId, 'appointments', $action)) {
             return ['success' => false, 'code' => 'FORBIDDEN', 'message' => "Actor does not have permission to {$action} appointments."];
+        }
+
+        $pending = ($input['patient_id'] ?? null) instanceof BookingPatient ? $input['patient_id'] : null;
+        if ($pending && ($id !== null || $context !== 'session' || $rebooking || !empty($input['clinical_procedure_id'])
+            || !$this->permissionService->hasPermission($validActorId, 'patients', 'create')
+            || !$this->permissionService->hasPermission($validActorId, 'patients', 'view')
+            || !BookingPatient::fromSession($pending->reference))) {
+            return ['success'=>false, 'code'=>'FORBIDDEN'];
         }
 
         // 5. Subscription standing check (PlanGuard void/throws wrapped)
@@ -351,6 +361,11 @@ class AppointmentSchedulingService
             if ($actorError !== null) {
                 $this->db->transRollback();
                 return $actorError;
+            }
+
+            if ($pending && $this->revalidateActorUnderLock($validClinicId, $validActorId, 'register_patient') !== null) {
+                $this->db->transRollback();
+                return ['success'=>false, 'code'=>'FORBIDDEN'];
             }
 
             // The original stays terminal. Recheck its effective schedule and patient
@@ -452,24 +467,26 @@ class AppointmentSchedulingService
                 }
             }
 
-            // Validate the selected patient under its existing canonical lock.
-            $patientId = ($id !== null)
-                ? (int) $existing['patient_id']
-                : (ClinicSchedulingSettings::positiveInt($input['patient_id'] ?? null) ?? 0);
+            if (!$pending) {
+                // Validate the selected patient under its existing canonical lock.
+                $patientId = ($id !== null)
+                    ? (int) $existing['patient_id']
+                    : (ClinicSchedulingSettings::positiveInt($input['patient_id'] ?? null) ?? 0);
 
-            if ($patientId <= 0) {
-                $this->db->transRollback();
-                return ['success' => false, 'code' => 'INVALID_PATIENT', 'message' => 'Patient is required.'];
-            }
+                if ($patientId <= 0) {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'INVALID_PATIENT', 'message' => 'Patient is required.'];
+                }
 
-            $patient = $this->db->query(
-                'SELECT id, status FROM patients WHERE id = ? AND clinic_id = ? AND deleted_at IS NULL FOR UPDATE',
-                [$patientId, $validClinicId]
-            )->getRowArray();
+                $patient = $this->db->query(
+                    'SELECT id, status FROM patients WHERE id = ? AND clinic_id = ? AND deleted_at IS NULL FOR UPDATE',
+                    [$patientId, $validClinicId]
+                )->getRowArray();
 
-            if (!$patient || ($patient['status'] ?? '') !== 'active') {
-                $this->db->transRollback();
-                return ['success' => false, 'code' => 'PATIENT_NOT_FOUND', 'message' => 'Active patient not found in this clinic.'];
+                if (!$patient || ($patient['status'] ?? '') !== 'active') {
+                    $this->db->transRollback();
+                    return ['success' => false, 'code' => 'PATIENT_NOT_FOUND', 'message' => 'Active patient not found in this clinic.'];
+                }
             }
 
             if ($source !== null) {
@@ -730,6 +747,14 @@ class AppointmentSchedulingService
                 ];
             }
 
+            if ($pending) {
+                $patientId = $this->registerPatient($pending, $validClinicId, $validActorId);
+                if (!$patientId) {
+                    $this->db->transRollback();
+                    return ['success'=>false, 'code'=>'PATIENT_REVIEW'];
+                }
+            }
+
             // 18. Persist Appointment
             $now = date('Y-m-d H:i:s');
             $appointmentData = [
@@ -830,8 +855,12 @@ class AppointmentSchedulingService
             }
 
             $metadata = self::scheduleAuditMetadata($verifiedAppointment, $existing, $source, $amending ? $record : null);
+            if ($pending) {
+                $metadata['intake_reference'] = hash('sha256', $pending->reference);
+            }
             $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, 'appointment.' . $actionLog, $now, $metadata);
 
+            $pending?->consume();
             if ($this->db->transStatus() === false || !$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
             $committed = true;
             $committedId = $appointmentId;
@@ -843,7 +872,7 @@ class AppointmentSchedulingService
         } catch (\Throwable $e) {
             log_message('error', 'Appointment scheduling transaction failed: {type}', ['type' => get_class($e)]);
             while ($this->db->transDepth > 0) {
-                $this->db->transRollback();
+                if (!$this->db->transRollback()) break;
             }
             return [
                 'success' => false,
@@ -884,6 +913,39 @@ class AppointmentSchedulingService
             'id'          => $committedId,
             'appointment' => $freshAppointment,
         ];
+    }
+
+    /** Called only after the schedule passes under the clinic lock, within the booking transaction. */
+    protected function registerPatient(BookingPatient $pending, int $clinic, int $actor): ?int
+    {
+        $data = $pending->fields;
+        if ((int) ($data['created_by'] ?? 0) !== $actor || $this->db->transDepth !== 1) {
+            throw new \RuntimeException('Booking intake scope changed.');
+        }
+        // A process can lose its session update after a successful database commit.
+        $logs = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
+        if ($this->db->query("SELECT id FROM {$logs} WHERE clinic_id=? AND user_id=? AND entity_type='appointment'
+            AND action='create' AND JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(metadata), metadata, NULL), '$.intake_reference'))=?
+            LIMIT 1", [$clinic, $actor, hash('sha256', $pending->reference)])->getRowArray()) {
+            return null;
+        }
+        $this->planGuard->assertQuota($clinic, 'patients_active_max', 1);
+        $model = new \App\Models\PatientModel($this->db);
+        if ($model->emailExistsInClinic($data['email'], $clinic)
+            || ($data['phone'] !== null && !$pending->sharedPhoneConfirmed && $model->activePhoneInClinic($clinic, $data['phone']))) {
+            return null;
+        }
+        foreach (['phone','date_of_birth','gender'] as $field) {
+            if ($data[$field] === null) {
+                $model->setValidationRule($field, 'permit_empty');
+            }
+        }
+        $id = $model->insert(['clinic_id'=>$clinic] + $data);
+        if (!$id || !$this->activityLogger->logPatientActivity('create', (int)$id, 'Patient registered with appointment')
+            || !$this->db->transStatus() || $this->db->transDepth !== 1) {
+            throw new \RuntimeException('Patient registration or audit failed.');
+        }
+        return (int)$id;
     }
 
     /**
@@ -1137,6 +1199,12 @@ class AppointmentSchedulingService
             return ['success' => false, 'code' => 'FORBIDDEN', 'message' => 'Actor role does not belong to this clinic.'];
         }
 
+        if ($action === 'register_patient') {
+            $grants = $this->db->query("SELECT p.action FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
+                WHERE rp.role_id=? AND rp.granted=1 AND p.module='patients' AND p.action IN ('view','create') FOR UPDATE",
+                [(int)$membership['role_id']])->getResultArray();
+            return array_diff(['view','create'], array_column($grants, 'action')) ? ['success'=>false,'code'=>'FORBIDDEN'] : null;
+        }
         $actions=$action==='edit'?['edit','update']:[$action];
         $placeholders=implode(',',array_fill(0,count($actions),'?'));
         $grant=$this->db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='appointments' AND p.action IN ($placeholders) FOR UPDATE",array_merge([(int)$membership['role_id']],$actions))->getRowArray();
@@ -1154,7 +1222,7 @@ class AppointmentSchedulingService
             if (!isset($input['patient_id'])) {
                 return ['success' => false, 'code' => 'INVALID_PATIENT', 'message' => 'Patient is required.'];
             }
-            if (ClinicSchedulingSettings::positiveInt($input['patient_id']) === null) {
+            if (!($input['patient_id'] instanceof BookingPatient) && ClinicSchedulingSettings::positiveInt($input['patient_id']) === null) {
                 return ['success' => false, 'code' => 'INVALID_PATIENT', 'message' => 'Valid patient ID required.'];
             }
         } elseif (isset($input['patient_id']) && ClinicSchedulingSettings::positiveInt($input['patient_id']) === null) {

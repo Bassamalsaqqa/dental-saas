@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\BookingPatient;
 use App\Services\{AppointmentSchedulingService, ClinicSchedulingSettings, ClinicScheduleAvailabilityService, ClinicRoomDirectoryService, ProviderDirectoryService, PermissionService, ScheduleImpactService};
 use CodeIgniter\Database\{BaseConnection, BaseBuilder, BaseResult};
 use CodeIgniter\I18n\Time;
@@ -180,6 +181,39 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         self::assertSame('Reviewed', $this->rows[0]['notes']);
     }
 
+    public function testPendingRegistrationRunsOnlyAfterSlotChecksAndCannotBeReused(): void
+    {
+        session()->set(['user_id'=>42, 'active_clinic_id'=>7, 'active_clinic_membership_id'=>12]);
+        $reference = BookingPatient::stage(['first_name'=>'Synthetic','created_by'=>42], false);
+        $pending = BookingPatient::fromSession($reference);
+        self::assertNotNull($pending);
+        $service = $this->service();
+        $input = $this->input(['patient_id'=>$pending]);
+        session()->set('active_clinic_id', 8);
+        self::assertNull(BookingPatient::fromSession($reference));
+        self::assertFalse($service->createForClinic(7, $input, 42)['success']);
+        session()->set('active_clinic_id', 7);
+        self::assertFalse($service->createForClinic(7, $input, 42, 'bearer')['success']);
+        self::assertFalse($service->createForClinic(7, $input + ['clinical_procedure_id'=>123], 42)['success']);
+        $this->rows = [$this->booked()];
+        self::assertSame('SLOT_UNAVAILABLE', $service->createForClinic(7, $input, 42)['code']);
+        self::assertSame(0, $service->registrations);
+        self::assertNotNull(BookingPatient::fromSession($reference));
+        $this->rows = [];
+        $service->rejectRegistration = true;
+        self::assertSame('PATIENT_REVIEW', $service->createForClinic(7, $input, 42)['code']);
+        self::assertSame([], $this->writes);
+        self::assertSame(0, $this->memoryDb->transDepth);
+        $service->rejectRegistration = false;
+        $result = $service->createForClinic(7, $input, 42);
+        self::assertTrue($result['success'], json_encode($result));
+        self::assertSame(88, $result['appointment']['patient_id']);
+        self::assertNull(BookingPatient::fromSession($reference));
+        self::assertFalse($service->createForClinic(7, $input, 42)['success']);
+        self::assertCount(1, $this->writes);
+        session()->remove(['user_id','active_clinic_id','active_clinic_membership_id']);
+    }
+
     public function testCanonicalCreatesDoctorAndRoomSnapshotsAndPreservesProvenanceOnReschedule(): void
     {
         $service=$this->service();
@@ -324,6 +358,16 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
  * temporal, room, overlap, snapshot, notes and persistence branches execute above. */
 class ClinicOnlyBookingHarness extends AppointmentSchedulingService
 {
+    public int $registrations = 0;
+    public bool $rejectRegistration = false;
+    protected function registerPatient(BookingPatient $pending, int $clinic, int $actor): ?int
+    {
+        if ($this->db->transDepth !== 1 || $clinic !== 7 || $actor !== 42) {
+            throw new \LogicException('Incorrect intake scope');
+        }
+        $this->registrations++;
+        return $this->rejectRegistration ? null : 88;
+    }
     protected function validateContextAuth(int $clinicId,int $actorId,string $context): ?array { return null; }
     protected function revalidateActorUnderLock(int $clinicId,int $actorId,string $action): ?array { return null; }
     protected function checkSubscriptionStanding(int $clinicId): ?array { return null; }

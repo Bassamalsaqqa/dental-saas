@@ -3,7 +3,7 @@ $amending_schedule = $editing && !empty($amending_schedule);
 $can_amend_schedule = $editing && !empty($can_amend_schedule);
 $heading = $amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentEdit' : 'UI.appointmentNew');
 if (!empty($rebook_source)) $heading = 'AppointmentRebooking.title';
-$bookingIntake = !$editing && empty($selected_patient)
+$bookingIntake = !$editing && (empty($selected_patient) || !empty($pending_patient))
     && empty($examination_id) && empty($clinical_procedure_id);
 $recovery = $editing ? ($edit_retry ?? null) : ($booking_retry ?? null);
 $errors = [];

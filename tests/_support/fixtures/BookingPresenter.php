@@ -23,6 +23,7 @@ function old($key, $default = null) {
 }
 function getAppointmentDuration() { return 30; }
 function has_permission($module, $action) {
+    if ($module === 'patients' && $GLOBALS['scenario'] === 'clinic-registration') return true;
     if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
     if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;
     return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
@@ -167,7 +168,9 @@ if ($scenario === 'edit') {
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
     $errors = ['appointment_time' => 'The appointment_time field is required.'];
 }
-if (in_array($scenario,['clinic-create','clinic-multiple','clinic-edit','clinic-locked'],true)) {
+$studioIcon = static fn(string $name) => '';
+$bookingIntake = $scenario === 'clinic-registration';
+if (in_array($scenario,['clinic-registration','clinic-create','clinic-multiple','clinic-edit','clinic-locked'],true)) {
     $editing=in_array($scenario,['clinic-edit','clinic-locked'],true);
     $booking_context=['enabled'=>true,'mode'=>'clinic_only','schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],
         'rooms'=>[['id'=>31,'name'=>'غرفة ١'],['id'=>32,'name'=>'Room two']], 'chair_options'=>[]];

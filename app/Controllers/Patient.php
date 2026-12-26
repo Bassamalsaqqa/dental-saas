@@ -448,7 +448,7 @@ class Patient extends BaseController
         // Never offer a stale submission or an unconfirmed insert for resubmission.
         if (!in_array($message, ['Studio.patientIntakeDenied', 'Studio.createUnconfirmed'], true)) {
             $data['draft'] = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', 'booking_only', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number', 'post_submit_action',
             ]);
             if (is_string($data['draft']['phone'] ?? null)) {
@@ -545,6 +545,11 @@ class Patient extends BaseController
         // a form key retain their original contract. CI serializes the session writes.
         $attempt = $this->request->getPost('registration_key');
         $contract = $this->request->getPost('registration_contract');
+        $stage = $this->request->getPost('booking_only');
+        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued'
+            || !$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+            return $this->unresolvedRegistration();
+        }
         if ($contract !== null && ($contract !== 'issued' || $attempt === null)) {
             return $this->unresolvedRegistration();
         }
@@ -554,7 +559,7 @@ class Patient extends BaseController
             }
             $attempts = session()->get('patient_registrations') ?? [];
             $fields = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', 'booking_only', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number',
             ]);
             $fingerprint = hash('sha256', serialize([StudioContext::marker(), $fields]));
@@ -737,6 +742,21 @@ class Patient extends BaseController
                 'status' => 'active',
                 'created_by' => $currentUserId
             ];
+
+            if ($stage === '1') {
+                // No persistent record until scheduling accepts the doctor's and room's availability.
+                if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                    $rollbackFailed = true;
+                    throw new \RuntimeException('Unable to close intake validation.');
+                }
+                $transStarted = false;
+                $reference = \App\Libraries\BookingPatient::stage($patientData, $confirmed);
+                PatientRegistrationKey::consume($attempt);
+                return $this->response->setJSON([
+                    'success'=>true, 'pending_patient'=>$reference,
+                    'registration_key'=>PatientRegistrationKey::issue(), 'csrf_token'=>csrf_hash(),
+                ]);
+            }
 
             if ($this->patientModel->insert($patientData)) {
                 $patientId = (int) $this->patientModel->getInsertID();

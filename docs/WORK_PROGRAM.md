@@ -13,7 +13,9 @@ The December 26 owner decisions govern this work. The previous milestone remains
 | 3A | Partial. ReceiptHandoff verifies oldest-first ordering before pagination while statements retain their order. ReceiptLinkView checks EN/AR suggestions for up to two eligible invoices on the first page, a one-cent split, excess funds and blank retries. The existing review and confirmation remain mandatory. MariaDB writes and reload remain unverified. |
 | 2A, 4A, 5A, 8A, 11A, 12C, 13B, 14A, 15A, 16A, 18A | Open. Credit creation, transfers, own-entry policy, period controls, compensation, invoice editing, document continuity and reasons require further implementation or verification. |
 | 22A, 23B, 24C | Partial. PhaseBEditSlotPreservation and PhaseBSlotTransport cover both selection orders, no silent single choice, presets, custom duration, recovery and invalidation. Existing server limit remains 1–480 minutes. Verify locked saves, conflicts and preserved legacy visits in MariaDB. |
-| 19A, 20A, 21A, 25A, 26A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
+| 19A, 20A | Partial. Short registration needs nullable phone, date of birth and gender. Other schemas retain the required fields. The proposal is outside migration discovery. Shared family phone and name matching tested on synthetic records. |
+| 21A | Partial. For staff with patient view and create access, the dialog stages details in the session for 15 minutes. Only an accepted slot reaches patient insertion in the appointment transaction. Synthetic EN/AR dialog tests used a mocked response. ClinicOnlyBooking mocks registration and checks conflicts, changed scope, retry and reuse. Real audit, rollback, concurrent booking and session loss need MariaDB proof. |
+| 25A, 26A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
 | 32A, 33B, 34A, 35A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
 | 44A, 47A, 48A | Partial. Synthetic account and booking views checked in EN/AR at 390, 768 and 1366 px with no page overflow. Browser capture preceded the final review fixes. Full keyboard, device and return journeys remain open. |
 | 45A, 46B, 49A | Open. Navigation, the shared dashboard and platform administration still need cross-role acceptance. |
@@ -22,7 +24,9 @@ The December 26 owner decisions govern this work. The previous milestone remains
 
 **Review.** Two independent read-only reviews through `c1ebf598`. Fixed mixed refund units, restricted zero balances, stale form context, Arabic room guidance, malformed amounts and duration feedback. Large ledgers reload on tab activation. Keep the requested delete wording with explicit audit retention and no cash return. The subsequent patches, currency preview and exact void check have local tests only.
 
-**Measurement.** Against the base, the patient show template lost 48 lines. Application and public sources added 485 and removed 197 lines overall. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
+Two subsequent AGY reviews through `fea83a8b` and `d04d72d0` informed allocation retry and intake fixes. Later commits still need independent review.
+
+**Measurement.** Against the base, the patient show template lost 48 lines. Through booking intake, application and public sources added 914 and removed 611 lines overall. Views shrank by 258 lines. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
 
 **Reproduce offline** from the branch root with existing dependencies.
 
@@ -35,6 +39,9 @@ node --test tests/js/{FinanceReceiptTest,ReceiptLinkControlsTest,FinancePaymentE
 for f in PhaseBEditSlotPreservationTest PhaseBSlotTransportTest StudioDoctorPickerTest AppointmentRebooking; do node tests/js/$f.cjs || exit 1; done
 php tests/standalone/ReceiptHandoff.php
 php tests/standalone/ReceiptLinkView.php
+php tests/standalone/PatientRegistrationContext.php
+"${unit[@]}" tests/unit/ClinicOnlyBookingTest.php
+node tests/js/StudioContextualPickerAndFinanceCalcTest.cjs
 php tests/standalone/AppointmentDoctorSetup.php
 php tests/standalone/AppointmentRebooking.php
 for locale in en ar; do php tests/standalone/PatientShowTabsAndTreatments.php "$locale" || exit 1; done

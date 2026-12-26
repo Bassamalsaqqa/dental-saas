@@ -31,6 +31,7 @@
  function closeDialog(target=opener){dialog.close();target?.focus();opener=null;}
  function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){afterDiscard=null;discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){closeDialog();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
  const bookingButton = patient && document.querySelector('[data-booking-patient]');
+ const stagePatient = () => bookingButton && opener === bookingButton && bookingButton.dataset.pendingIntake;
  const picker = bookingButton && bookingButton.form.elements.namedItem('patient_id');
  function prefillBookingPhone() {
     const query = picker.studioBookingQuery?.();
@@ -102,6 +103,8 @@
         saveOnly.classList.toggle('primary', fromBooking);
         saveOnly.classList.toggle('secondary', !fromBooking);
     }
+    if (saveOnly && !saveBook) saveOnly.textContent = saveOnlyLabel;
+    if (saveOnly && stagePatient()) saveOnly.textContent = bookingButton.dataset.pendingIntake;
     reset();
     const nextField = fromBooking && prefillBookingPhone();
     dialog.showModal();
@@ -109,6 +112,7 @@
     else focusFirst();
     dialog.dispatchEvent(new Event('studio:create-open'));
  });
+ let selectPatient;
  if (bookingButton) {
     bookingButton.hidden = false;
     const confirmation = bookingButton.form.querySelector('[data-booking-confirmation]');
@@ -119,8 +123,8 @@
     picker.addEventListener('change', clearConfirmation);
     bookingButton.form.addEventListener('reset', clearConfirmation);
     const savedNotice = confirmation.textContent;
-    function selectPatient(id, label, existing) {
-        if (opener !== bookingButton || !dialog.open || !Number.isSafeInteger(id) || id <= 0 || !label) return;
+    selectPatient = (id, label, existing, pending = false) => {
+        if (opener !== bookingButton || !dialog.open || (!pending && (!Number.isSafeInteger(id) || id <= 0)) || !label) return;
         const prior = Array.from(picker.options).find(option => option.value === String(id));
         if (prior) {
             prior.textContent = label;
@@ -168,6 +172,7 @@
   if(event.defaultPrevented)return;event.preventDefault();if(busy||uncertain||denied)return;
   if(!form.reportValidity())return;
   const data=new FormData(form);if(event.submitter?.name)data.set(event.submitter.name,event.submitter.value);
+  if (stagePatient()) data.set('booking_only','1');
   const name=document.querySelector('meta[name=csrf-name]')?.content,token=document.querySelector('meta[name=csrf-token]')?.content;if(name&&token)data.set(name,token);
   busy=true;clearFeedback();if(!patient)syncReconcileDate(String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
   if (patient) form.dispatchEvent(new Event('studio:patient-saving'));
@@ -223,6 +228,12 @@
     }
     throw new Error('unconfirmed');
    }
+   if (stagePatient()) {
+       if (!/^new-[a-f0-9]{32}$/.test(payload.pending_patient) || !/^[a-f0-9]{32}$/.test(payload.registration_key)) throw new Error('unconfirmed');
+       form.elements.namedItem('registration_key').defaultValue = payload.registration_key;
+       selectPatient(payload.pending_patient, savedName, false, true);
+       return;
+   }
    const id=Number(patient?payload.patient_id:payload.id);if(!Number.isSafeInteger(id)||id<=0)throw new Error('unconfirmed');
    // Only a confirmed save starts a new registration when this dialog is reused.
    const registrationKey = patient && form.querySelector('[name="registration_key"]');
@@ -267,7 +278,7 @@
     dialog.removeAttribute('aria-busy');
     if (!uncertain && !denied) {
         unlockFields();
-        if (patient && !form.hidden) form.dispatchEvent(new Event('studio:patient-rejected'));
+        if (patient && !form.hidden && dialog.open) form.dispatchEvent(new Event('studio:patient-rejected'));
     }
   }
  });

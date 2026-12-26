@@ -58,6 +58,7 @@ namespace {
         require APPPATH . $file . '.php';
     }
 
+    require APPPATH.'Libraries/BookingPatient.php';
     require APPPATH.'Services/PatientIntake.php';
     function db_connect() {
         return new class {
@@ -372,5 +373,17 @@ namespace {
     verify(!in_array('phone', App\Services\PatientIntake::optionalFields(['phone'=>'']), true), 'Blank phone accepted implicitly');
     verify(!in_array('phone', App\Services\PatientIntake::optionalFields(['no_phone'=>'1','phone'=>'bad']), true), 'Malformed phone skipped validation');
     verify(App\Services\PatientIntake::optionalFields([], ['phone'=>'0590000000','gender'=>'female','date_of_birth'=>null]) === ['date_of_birth'], 'Edit could clear known fields');
+    $request->post['registration_key'] = App\Libraries\PatientRegistrationKey::issue();
+    $request->post['no_phone'] = '1';
+    $request->post['booking_only'] = '1';
+    $patient->response->status = 200;
+    $staged = $patient->store()[1];
+    verify(isset($staged['pending_patient']) && !isset($staged['patient_id']) && $patient->writes() === [69,69],
+        'Intake saved a patient before slot confirmation');
+    $pending = App\Libraries\BookingPatient::fromSession($staged['pending_patient']);
+    verify($pending && $pending->fields['first_name'] === 'Synthetic', 'Lost pending registration');
+    verify($patient->store()[0] === 409, 'Issued another draft on stale repeat');
+    $pending->consume();
+    verify(!App\Libraries\BookingPatient::fromSession($staged['pending_patient']), 'Consumed draft still accessible');
     echo "Patient registration context checks passed (EN/AR).\n";
 }
