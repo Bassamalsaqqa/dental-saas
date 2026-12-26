@@ -10,15 +10,19 @@ class MoneyTrailService
 {
     private BaseConnection $db;
 
-    public function __construct(?BaseConnection $db = null)
+    public function __construct(?BaseConnection $db = null, private bool $includePayouts = true)
     {
         $this->db = $db ?? Database::connect();
     }
 
-    public function forPatient(int $clinicId, int $patientId): array
+    public function forPatient(int $clinicId, int $patientId, bool $balanceOnly = false): array
     {
         $financeRows = $this->financeRows($clinicId, ['f.patient_id' => $patientId]);
         $financeIds = $this->ids($financeRows);
+        if ($balanceOnly) {
+            $payments = $this->paymentRows($clinicId, $financeIds);
+            return ['finance_rows'=>$this->projectDocuments($financeRows, $payments), 'payment_rows'=>$payments];
+        }
 
         return $this->buildTrail(
             $this->chargeLineRows($clinicId, ['ccl.patient_id' => $patientId]),
@@ -237,6 +241,7 @@ class MoneyTrailService
 
     private function providerPayoutRows(int $clinicId, array $where, array $financeIds = []): array
     {
+        if (!$this->includePayouts) return [];
         $builder = $this->db->table('provider_payouts pp')
             ->select('pp.*, f.transaction_id, f.transaction_type, u.first_name AS provider_first_name, u.last_name AS provider_last_name')
             ->join('finances f', 'f.id = pp.finance_id AND f.clinic_id = pp.clinic_id', 'left')
@@ -334,6 +339,23 @@ class MoneyTrailService
         );
     }
 
+    private function projectDocuments(array $financeRows, array $paymentRows): array
+    {
+        if ($financeRows !== []) {
+            $clinicId = (int) ($financeRows[0]['clinic_id'] ?? 0);
+            $model = new \App\Models\FinanceModel($this->db);
+            $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
+            if ($clinicId > 0) {
+                $children = [];
+                foreach ($paymentRows as $payment) {
+                    $children[$payment['finance_id']][] = $payment;
+                }
+                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId, $children);
+            }
+        }
+        return $financeRows;
+    }
+
     private function buildTrail(array $chargeLineRows, array $financeRows, array $paymentRows, array $payoutRows, array $inventoryUsageRows, string $context): array
     {
         $summary = [
@@ -370,18 +392,7 @@ class MoneyTrailService
 
         // Display current receivables and credits without altering original charge
         // values, payment history, or provider obligations.
-        if ($financeRows !== []) {
-            $clinicId = (int) ($financeRows[0]['clinic_id'] ?? 0);
-            $model = new \App\Models\FinanceModel($this->db);
-            $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
-            if ($clinicId > 0) {
-                $children = [];
-                foreach ($paymentRows as $payment) {
-                    $children[$payment['finance_id']][] = $payment;
-                }
-                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId, $children);
-            }
-        }
+        $financeRows = $this->projectDocuments($financeRows, $paymentRows);
         $summary['credited'] = 0.0;
         $summary['patient_credit'] = 0.0;
         $summary['credit_applied_in'] = 0.0;

@@ -666,6 +666,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         };
 
         $model = $this->createMock(\App\Models\FinanceModel::class);
+        $model->method('visibleDocuments')->willReturnSelf();
         $model->method('countFinancesByClinic')->willReturnCallback(
             static fn($clinicId, $search = '') => count($filterFn($rows, (string) $search))
         );
@@ -678,7 +679,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
 
         $controller = new \App\Controllers\Finance();
         $ref = new \ReflectionClass($controller);
-        foreach (['financeModel' => $model, 'db' => $db] as $prop => $val) {
+        foreach (['financeModel' => $model, 'db' => $db, 'permissionService' => $this->createMock(\App\Services\PermissionService::class)] as $prop => $val) {
             $p = $ref->getProperty($prop);
             $p->setValue($controller, $val);
         }

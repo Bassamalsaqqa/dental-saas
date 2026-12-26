@@ -104,7 +104,8 @@ class Permissions
         $defaults = self::getDefaultRoles();
         $desk = ['dashboard'=>['view'], 'patients'=>['view']];
         $doctor = $defaults['doctor']['permissions'];
-        unset($doctor['finance'], $doctor['reports']);
+        unset($doctor['reports']);
+        $doctor['finance'] = ['patient_balance'];
         return [
             'managerDuty' => $defaults['practice_manager']['permissions'],
             'receptionDuty' => array_intersect_key($defaults['receptionist']['permissions'], $desk + ['appointments'=>true]),
@@ -268,6 +269,9 @@ class Permissions
     public static function getActionDescriptions()
     {
         $defaults = [
+            'patient_balance' => 'View patient balance',
+            'correct_receipts' => 'Correct earlier and other staff receipts',
+            'reopen_period' => 'Reopen financial periods',
             'approve_corrections' => 'Approve invoice corrections',
             'view' => 'View and read data',
             'create' => 'Create new records',
@@ -294,6 +298,9 @@ class Permissions
     public static function getActionLabels()
     {
         $defaults = [
+            'patient_balance' => 'View patient balance',
+            'correct_receipts' => 'Correct earlier and other staff receipts',
+            'reopen_period' => 'Reopen financial periods',
             'approve_corrections' => 'Approve invoice corrections',
             'view' => 'View',
             'create' => 'Create',

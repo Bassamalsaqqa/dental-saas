@@ -380,7 +380,7 @@ class Examination extends BaseController
             ->orderBy('created_at', 'DESC')
             ->first();
         $moneyTrail = has_permission('finance', 'view')
-            ? (new MoneyTrailService())->forExamination((int) $clinicId, (int) $examination['id'])
+            ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forExamination((int) $clinicId, (int) $examination['id'])
             : [];
         if (!$moneyTrail && has_permission('finance', 'create')) {
             $moneyTrail['charge_lines'] = (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $examination['patient_id']);

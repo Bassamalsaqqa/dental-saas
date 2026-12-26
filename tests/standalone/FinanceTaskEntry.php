@@ -289,7 +289,7 @@ foreach (['en', 'ar'] as $locale) {
         [['inventory:view'], 'Provider.filterSuppliers', true, false],
         [['finance:view'], 'Provider.filterProviders', false, true],
     ] as [$grants, $heading, $inventory, $finance]) {
-        $partners = view('providers/index', $data);
+        $partners = view('providers/index', ['teamFinance'=>$finance] + $data);
         check(str_contains($partners, '<h1>' . esc(lang($heading)) . '</h1>')
             && str_contains($partners, '<h2>' . esc(lang('Provider.directoryList')) . '</h2>')
             && !str_contains($partners, '<h2>' . esc(lang($heading)) . '</h2>'), 'directory headings');

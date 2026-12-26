@@ -222,7 +222,9 @@ class ActivityLog extends BaseController
         }
         $can = static function (string $module, string $action) use (&$permissions): bool {
             $key = $module . ':' . $action;
-            return $permissions[$key] ??= (bool) has_permission($module, $action);
+            // Older audit events can combine document, payroll and provider values.
+            return $permissions[$key] ??= has_permission($module, $action)
+                && ($module !== 'finance' || (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session()->get('user_id')));
         };
         $inspectRows = $includeDetails ? $rows : array_values(array_filter(
             $rows,

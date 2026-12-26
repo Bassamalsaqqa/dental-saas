@@ -111,6 +111,9 @@ class InvoiceCorrections extends BaseController
 
     private function previewPage(array $preview, array $payload, int $actor)
     {
+        if (!$this->permissions()->maySeeTeamEarnings($actor)) {
+            unset($preview['provider_impact']);
+        }
         return view('finance/corrections/preview', [
             'title' => lang('InvoiceCorrections.preview'), 'preview' => $preview, 'payload' => $payload,
             'canApprove' => $this->permissions()->hasPermission($actor, 'finance', 'approve_corrections'),

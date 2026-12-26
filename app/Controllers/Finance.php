@@ -147,7 +147,7 @@ class Finance extends BaseController
             $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
             if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
             if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
-                && !$this->clinicWorkAllowed()) {
+                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
                 return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
             }
             $targets=explode(',',(string)$this->request->getGet('targets'));
@@ -212,6 +212,7 @@ class Finance extends BaseController
     {
         $options = [];
         foreach (explode(',', FinanceModel::EXPENSE_CATEGORY_LIST) as $key) {
+            if ($key === 'salaries' && !$this->teamEarningsAllowed()) continue;
             $options[$key] = lang('Finance.expenseCategory.' . $key);
         }
         return $options;
@@ -672,7 +673,7 @@ class Finance extends BaseController
     private function buildExpenseViewData(?array $finance = null, ?array $patient = null): array
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
-        $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees
+        $employees = !$finance && $clinicId > 0 && config('ClinicOperations')->employeeSalaryPayees && $this->teamEarningsAllowed()
             ? new \App\Services\FinanceEmployeePayees($this->db) : null;
         $hasSettlementEntries = ($clinicId > 0 && !empty($finance['id']))
             ? $this->financePaymentModel->hasSettlementEntries($clinicId, (int) $finance['id'])
@@ -1036,6 +1037,7 @@ class Finance extends BaseController
             'overview_end' => $endDate,
             'finances' => [], // Data will be loaded via AJAX
             // Summary stats are loaded asynchronously via GET finance/stats.
+            'teamEarnings' => $this->teamEarningsAllowed(),
             'can_access_finance_reports' => $reports,
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
@@ -1215,6 +1217,9 @@ class Finance extends BaseController
 
     public function storeExpense()
     {
+        if (!$this->expenseAllowed($this->request->getPost('expense_category'))) {
+            return $this->response->setStatusCode(403);
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
@@ -1558,6 +1563,7 @@ class Finance extends BaseController
 
     public function employees()
     {
+        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         if (!$store->writable()) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1572,6 +1578,7 @@ class Finance extends BaseController
 
     public function createEmployee()
     {
+        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         if (!$store->writable()) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
@@ -1603,6 +1610,7 @@ class Finance extends BaseController
 
     public function setEmployeeStatus(int $id)
     {
+        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
         $store = new FinanceEmployeePayees($this->db);
         $active = $this->request->getPost('is_active');
         if (!$store->writable() || !in_array($active, ['0', '1'], true)) {
@@ -1626,6 +1634,9 @@ class Finance extends BaseController
 
     public function store()
     {
+        if (!$this->expenseAllowed($this->request->getPost('expense_category'))) {
+            return $this->response->setStatusCode(403);
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
@@ -2078,7 +2089,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
             ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('users', 'users.id = finances.created_by', 'left')
             ->where('finances.clinic_id', $clinicId)
@@ -2114,10 +2125,8 @@ class Finance extends BaseController
         $paidTotal = 0;
         $bookedUnit = $this->editBaseCurrency((int) $clinicId, $finance);
         $financeGrossAmount = floatval($finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']));
-        $providerPayouts = $this->providerPayoutModel->getFinanceDetailRows(
-            (int) $clinicId,
-            (int) $id
-        );
+        $providerPayouts = $this->teamEarningsAllowed()
+            ? $this->providerPayoutModel->getFinanceDetailRows((int)$clinicId, (int)$id) : [];
         $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts);
         $paymentsByPayout = [];
         if ($providerPayouts !== []) {
@@ -2313,7 +2322,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic to edit transactions.');
         }
 
-        $finance = $this->financeModel
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
             ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('users', 'users.id = finances.created_by', 'left')
             ->where('finances.clinic_id', $clinicId)
@@ -2340,7 +2349,7 @@ class Finance extends BaseController
             static fn(array $retry) => FinanceEditRetry::review($retry, $finance));
         $return = $retry ? ($retry['return_to'] ?? null) : $this->request->getGet('return_to');
         $paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason($this->db, (int) $clinicId, $finance);
-        $allocations = $paymentEditLock === null
+        $allocations = $paymentEditLock === null && $this->teamEarningsAllowed()
             ? $this->providerPayoutModel->getRowsByFinanceId((int) $clinicId, (int) $id) : [];
         $examination = !empty($finance['examination_id']) && $patient && $this->hasActorPermission('examinations', 'view')
             ? $this->examinationModel->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find($finance['examination_id'])
@@ -2490,12 +2499,15 @@ class Finance extends BaseController
 
     public function update($id)
     {
+        if (!$this->expenseAllowed($this->request->getPost('expense_category'))) {
+            return $this->response->setStatusCode(403);
+        }
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel->findByClinic($clinicId, $id);
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
 
         if (!$finance) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Financial transaction not found');
@@ -2946,6 +2958,7 @@ class Finance extends BaseController
 
     public function reports()
     {
+        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
@@ -3030,6 +3043,10 @@ class Finance extends BaseController
         if ($kind === '') {
             $kind = 'patient';
         }
+        $teamEarnings = $this->teamEarningsAllowed();
+        if (in_array($kind, ['provider','salary','employee'], true) && !$teamEarnings) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
         $accountId = $read('account');
         $currency = $read('currency');
         $query = mb_substr(trim($read('q')), 0, 100);
@@ -3112,9 +3129,10 @@ class Finance extends BaseController
             'can_export_statement' => $this->hasActorPermission('finance', 'export')
                 && $this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false),
             'can_access_finance_reports' => $this->canAccessFinanceReports($clinic),
-            'has_employee_statements' => $employeeDirectory->ready()
+            'teamEarnings' => $teamEarnings,
+            'has_employee_statements' => $teamEarnings && $employeeDirectory->ready()
                 && ($employeeDirectory->writable() || $employeeDirectory->hasAssociations($clinic)),
-            'can_manage_employees' => $employeeDirectory->writable() && $this->hasActorPermission('finance', 'edit'),
+            'can_manage_employees' => $teamEarnings && $employeeDirectory->writable() && $this->hasActorPermission('finance', 'edit'),
         ];
     }
 
@@ -3326,6 +3344,7 @@ class Finance extends BaseController
 
     public function payables()
     {
+        if (!$this->teamEarningsAllowed()) return $this->response->setStatusCode(403);
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
@@ -3657,7 +3676,7 @@ class Finance extends BaseController
     public function getFinanceStats()
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        if (!$clinicId || !$this->teamEarningsAllowed()) {
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -3718,7 +3737,7 @@ class Finance extends BaseController
     public function getMonthlyRevenue()
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        if (!$clinicId || !$this->teamEarningsAllowed()) {
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
 
@@ -3752,7 +3771,7 @@ class Finance extends BaseController
     public function providerPayouts()
     {
         $clinicId = session()->get('active_clinic_id');
-        if (!$this->clinicWorkAllowed()) {
+        if (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed()) {
             return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403);
         }
         if (!$clinicId) {
@@ -3783,7 +3802,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->clinicWorkAllowed()) {
+            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3861,7 +3880,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->clinicWorkAllowed()) {
+            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -3934,7 +3953,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || !$this->clinicWorkAllowed()) {
+            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -4012,11 +4031,8 @@ class Finance extends BaseController
 
     private function lockOwnedFinanceRow(int $clinicId, int $id): ?array
     {
-        $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
-        return $this->db->query(
-            "SELECT * FROM {$table} WHERE clinic_id = ? AND id = ? FOR UPDATE",
-            [(int) $clinicId, (int) $id]
-        )->getRowArray();
+        $row = $this->financeMutationService->lockFinance($clinicId, $id);
+        return $this->expenseAllowed($row['expense_category'] ?? null) ? $row : null;
     }
 
     public function markAsPaid($id)
@@ -4040,7 +4056,7 @@ class Finance extends BaseController
                 ]);
             }
 
-            $row = $this->financeModel->where('clinic_id', (int) $clinicId)->find((int) $id);
+            $row = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', (int) $clinicId)->find((int) $id);
             if (!$row) {
                 return $this->response->setJSON([
                     'success' => false,
@@ -4745,7 +4761,7 @@ class Finance extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $finance = $this->financeModel
+        $finance = $this->financeModel->visibleDocuments($this->teamEarningsAllowed())
             ->select('finances.*, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('users', 'users.id = finances.created_by', 'left')
             ->where('finances.clinic_id', $clinicId)
@@ -4846,10 +4862,11 @@ class Finance extends BaseController
             }
 
             // Test database connection
-            $financeCount = $this->financeModel->countFinancesByClinic($clinicId);
+            $team = $this->teamEarningsAllowed();
+            $financeCount = $this->financeModel->visibleDocuments($team)->countFinancesByClinic($clinicId);
 
             // Get a sample finance record
-            $sampleFinance = $this->financeModel->getFinancesByClinic($clinicId, 1);
+            $sampleFinance = $this->financeModel->visibleDocuments($team)->getFinancesByClinic($clinicId, 1);
 
             return $this->response->setJSON([
                 'success' => true,
@@ -4912,7 +4929,8 @@ class Finance extends BaseController
             $orderDir = in_array(strtolower($orderDir), ['asc', 'desc']) ? strtolower($orderDir) : 'desc';
 
             // Get total records count (scoped)
-            $totalRecords = $this->financeModel->countFinancesByClinic($clinicId);
+            $team = $this->teamEarningsAllowed();
+            $totalRecords = $this->financeModel->visibleDocuments($team)->countFinancesByClinic($clinicId);
 
             // If no finances exist, return empty result
             if ($totalRecords == 0) {
@@ -4927,10 +4945,10 @@ class Finance extends BaseController
             // Match FinanceModel::applyDirectorySearch(): strict empty check so '0' stays a search term.
             $filteredRecords = $searchValue === ''
                 ? $totalRecords
-                : $this->financeModel->countFinancesByClinic($clinicId, $searchValue);
+                : $this->financeModel->visibleDocuments($team)->countFinancesByClinic($clinicId, $searchValue);
 
             // Get data
-            $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
+            $finances = $this->financeModel->visibleDocuments($team)->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
             $canCorrectList = $this->hasActorPermission('finance', 'edit')
                 && $this->clinicWorkAllowed()
                 && \App\Services\ReceiptAllocation::writesEnabled();
@@ -5087,7 +5105,7 @@ class Finance extends BaseController
     {
         $clinic = (int) session()->get('active_clinic_id');
         $actor = $this->resolveActorUserId();
-        if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'export')) {
+        if (!$clinic || !$actor || !$this->teamEarningsAllowed() || !$this->hasActorPermission('finance', 'export')) {
             return $this->response->setStatusCode(403);
         }
         if (!$this->planGuard->canExportFinanceCsv($clinic)) {
@@ -5683,7 +5701,7 @@ class Finance extends BaseController
         $actor = $this->resolveActorUserId();
         $clinic = (int) session('active_clinic_id');
         $impersonating = session('is_impersonating') === true;
-        if (!$actor || !$clinic || !$this->clinicWorkAllowed()
+        if (!$actor || !$clinic || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())
             || !$this->hasActorPermission('finance', 'view')) {
             return null;
         }
@@ -5780,6 +5798,18 @@ class Finance extends BaseController
         }
         $query = http_build_query(array_filter($params, static fn($v): bool => $v !== null && $v !== ''));
         return $baseUrl . ($query !== '' ? '?' . $query : '') . '#receipt-links';
+    }
+
+    private function expenseAllowed(mixed $category): bool
+    {
+        $this->initPermissionService();
+        return $this->permissionService->permitsExpense($this->resolveActorUserId(), $category);
+    }
+
+    private function teamEarningsAllowed(): bool
+    {
+        $this->initPermissionService();
+        return $this->permissionService->maySeeTeamEarnings($this->resolveActorUserId());
     }
 
     private function clinicWorkAllowed(): bool
@@ -5929,7 +5959,7 @@ class Finance extends BaseController
             $panel['can_replace'] = !$panel['void'] && $canEdit && $writesEnabled
                 && $this->hasActorPermission('patients', 'view') && $this->hasActorPermission('finance', 'create')
                 && \App\Services\ReceiptReplacement::permitted($record, $actor, $today,
-                    $panel['manager'] = \App\Services\ReceiptReplacement::manager($this->permissionService, $actor));
+                    $panel['manager'] = \App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor));
             $panel['classification'] = [
                 'status' => $info['classification'],
                 'requires_classification' => $info['requires_classification'],

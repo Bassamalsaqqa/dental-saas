@@ -118,7 +118,7 @@ class FinanceMutationService
             $rows = [];
             foreach ($ids as $id) {
                 $row = $this->lockFinance($clinicId, $id);
-                if (!$row) {
+                if (!$row || !(new PermissionService($this->db))->permitsExpense($actorId, $row['expense_category'] ?? null)) {
                     throw new \DomainException('Financial entry not found in this clinic.');
                 }
                 if ($precondition !== null && !$precondition($row)) {
@@ -250,6 +250,9 @@ class FinanceMutationService
         $this->begin();
         try {
             (new FinanceCreationGuard($this->db))->lockParents($clinicId);
+            if (!(new PermissionService($this->db))->maySeeTeamEarnings($actorId)) {
+                throw new \DomainException('Provider account unavailable.');
+            }
             $requests=new FinanceSettlementRequestService($this->db);
             $terms=['amount'=>$amount,'payment_method'=>$method,'liquidity_account'=>$account,'notes'=>$notes];
             if($amount!==null)$terms['paid_date']=$paidDate;

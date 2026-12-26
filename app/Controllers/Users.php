@@ -461,7 +461,7 @@ class Users extends BaseController
         $currentLoggedInUser = $currentUserData['user'] ?? null;
         $isSelf = (int) $id === (int) ($currentLoggedInUser->id ?? 0);
 
-        $canViewFinance = has_permission('finance', 'view');
+        $canViewFinance = has_permission('finance', 'view') && (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'));
         $scheduleProvider = null;
         if ($membershipStatus === 'active') {
             try {
@@ -508,6 +508,7 @@ class Users extends BaseController
                 && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
                 && (new ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
+            'teamFinance' => $canViewFinance,
             'provider_finance_summary' => $canViewFinance ? $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id) : [],
             'provider_payout_rows' => $canViewFinance ? $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
             'provider_payment_rows' => $canViewFinance ? $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],

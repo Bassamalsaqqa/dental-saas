@@ -666,7 +666,7 @@ class Treatment extends BaseController
                 ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $procedure,
-            'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
+            'money_trail' => $canViewFinance ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forTreatment((int) $clinicId, (int) $id) : [],
             'return_to' => $requested === $examTarget ? $examTarget
                 : (\App\Services\DoctorWorkspace::returnTarget($requested, 'treatments')
                     ?? $this->resolveReturnTo($patientId, null, $requested, null)),

@@ -1095,7 +1095,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     'amount'=>2,'type'=>$type,'payment_method'=>'cash','payment_date'=>$date,
                     'created_at'=>'2025-01-01 09:00:00','created_by'=>$this->actor,'notes'=>" \t+SUM(1,2)"]);
                 $receipt = $this->db->insertID();
-                $direction = ($kind === 'invoice') === ($type === 'payment') ? 'in' : 'out';
+                // A void reduces its original side. Only an actual refund changes direction.
+                $direction = ($kind === 'invoice') === ($type !== 'refund') ? 'in' : 'out';
                 array_unshift($expected[$direction], $ref.($kind === 'invoice' ? ' / PMT-' : ' / EXP-').$receipt);
             }
         }
@@ -3097,6 +3098,93 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $result->assertOK();
         self::assertSame(1, preg_match('~<script[^>]*id="money-workspace-config"[^>]*>(.*?)</script>~s', $result->getBody(), $m));
         return json_decode($m[1], true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    public function testReceiptCorrectionExtensionDoesNotGrantManagerAuthority(): void
+    {
+        $db = $this->db;
+        $id = $db->table('permissions')->where(['module'=>'finance','action'=>'correct_receipts'])->get()->getRow('id');
+        if (!$id) self::markTestSkipped('Requires scoped financial permissions.');
+        $access = new \App\Services\PermissionService($db);
+        $extension = fn() => \App\Services\ReceiptReplacement::mayCorrectOthers($access, $this->actor);
+        self::assertFalse($extension());
+        $grant = ['role_id'=>$this->role, 'permission_id'=>$id];
+        $db->table('role_permissions')->insert($grant + ['granted'=>1]);
+        self::assertTrue($extension());
+        $earlier = ['created_by'=>$this->providers[0], 'paid_date'=>'2026-11-01', 'transaction_date'=>'2026-11-01'];
+        self::assertTrue(\App\Services\ReceiptReplacement::permitted($earlier,$this->actor,'2026-11-02',$extension()));
+        self::assertFalse(\App\Services\ReceiptReplacement::manager($access,$this->actor));
+        self::assertNull((new \App\Services\FinancePeriod($db))->controls($this->clinic,$this->actor));
+        $db->table('role_permissions')->where($grant)->update(['granted'=>0]);
+        self::assertFalse($extension());
+    }
+
+    public function testDentistProfileOnlyShowsPersonalEarningsInTheActiveClinic(): void
+    {
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
+            $this->db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->providers[0]])
+                ->update(['earning_basis'=>'completed']);
+        }
+        [$invoice, $rows] = $this->siblingPayouts();
+        $this->db->table('provider_payouts')->where('id', $rows[0]['id'])->update(['provider_user_id'=>$this->actor]);
+        $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
+        $this->login('ar');
+        $result = $this->withSession(session()->get())->get('/profile?doctor='.$this->providers[0]);
+        $result->assertOK();
+        $body = $result->getBody();
+        self::assertStringContainsString('id="my-earnings"', $body);
+        self::assertStringContainsString('200.00 ILS', $body);
+        foreach (['100.00 ILS','700.00 ILS','Synthetic outside provider'] as $hidden) {
+            self::assertStringNotContainsString($hidden,$body);
+        }
+        $salary = $this->salary('Protected Payroll', 'pending', '0.00');
+        $reports = $this->db->table('permissions')->where(['module'=>'finance','action'=>'reports'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$reports])->delete();
+        $this->login();
+        $this->postFinance('/finance/export', ['include_all_events'=>'1'])->assertStatus(403);
+        $this->postFinance('/finance/expenses/store', ['expense_category'=>'salaries'])->assertStatus(403);
+        $directory = $this->postFinance('/finance/getFinancesData', ['search'=>['value'=>'Protected Payroll']]);
+        $directory->assertOK();
+        $page = json_decode($directory->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertGreaterThan(0, $page['recordsTotal']);
+        self::assertSame(0, $page['recordsFiltered']);
+        self::assertSame([], $page['data']);
+        $this->withSession(session()->get())->get('/finance/settlement-context?operation=payment&targets='.$salary['id'])->assertStatus(404);
+        foreach (['/finance/employees','/finance/payables','/finance/'.$salary['id'],'/finance/'.$salary['id'].'/invoice','/finance/stats','/finance/monthly-revenue','/finance/payouts','/finance/statements?kind=provider'] as $route) {
+            try {
+                $result = $this->withSession(session()->get())->get($route);
+                self::assertContains($result->response()->getStatusCode(),[302,403,404], $route);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                self::assertStringStartsWith('/finance/', $route);
+            }
+        }
+        foreach (['/finance/'.$invoice['id'], '/patient/'.$this->patient.'?tab=finances'] as $route) {
+            $result = $this->withSession(session()->get())->get($route);
+            $result->assertOK();
+            self::assertStringNotContainsString('Synthetic outside provider', $result->getBody());
+            self::assertStringNotContainsString('provider-allocation-'.$rows[1]['id'], $result->getBody());
+        }
+        $finance = $this->db->table('permissions')->where('module','finance')->where('action !=','view')->get()->getResultArray();
+        $this->db->table('role_permissions')->where('role_id',$this->role)->whereIn('permission_id',array_column($finance,'id'))->delete();
+        $this->login();
+        $access = new \App\Services\PermissionService($this->db);
+        self::assertFalse($access->hasPermission($this->actor,'finance','view'));
+        self::assertTrue($access->hasPermission($this->actor,'finance','patient_balance'));
+        foreach (['/finance/payouts','/finance/'.$invoice['id'],'/finance/monthly-revenue','/finance/statements?kind=provider'] as $path) {
+            $response = $this->withSession(session()->get())->get($path);
+            self::assertContains($response->response()->getStatusCode(),[302,403,404],$path);
+        }
+        $patient = $this->withSession(session()->get())->get('/patient/'.$this->patient.'?balance=1');
+        $patient->assertOK();
+        $body = $patient->getBody();
+        self::assertStringContainsString('id="patient-balance"', $body);
+        self::assertStringContainsString('1,000.00 ILS', $body);
+        foreach (['Synthetic outside provider','Synthetic provider invoice','id="finances-tab"','200.00 ILS'] as $hidden) {
+            self::assertStringNotContainsString($hidden,$body);
+        }
+        $this->db->table('roles')->where('id',$this->role)->update(['is_doctor'=>0]);
+        $this->login();
+        self::assertStringNotContainsString('id="my-earnings"', $this->withSession(session()->get())->get('/profile')->getBody());
     }
 
     public function testPayoutReaderScopeFollowsLiveMembership(): void

@@ -553,6 +553,15 @@ class FinanceModel extends TenantAwareModel
     /**
      * Get finances by clinic for DataTables
      */
+    public function visibleDocuments(bool $teamEarnings): self
+    {
+        if (!$teamEarnings) {
+            $this->groupStart()->where('finances.expense_category', null)
+                ->orWhere('finances.expense_category !=', 'salaries')->groupEnd();
+        }
+        return $this;
+    }
+
     public function getFinancesByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $orderColumn = 'finances.id', $orderDir = 'desc')
     {
         $builder = $this->select('finances.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number')

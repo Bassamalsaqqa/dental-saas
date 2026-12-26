@@ -3,6 +3,13 @@
 declare(strict_types=1);
 
 // Fresh CLI process only. No framework bootstrap, database or persisted export.
+namespace App\Services {
+    final class PermissionService
+    {
+        public function maySeeTeamEarnings(int $actor): bool { return session()->teamEarnings; }
+    }
+}
+
 namespace App\Controllers {
     class BaseController
     {
@@ -197,6 +204,7 @@ namespace {
     {
         public bool $patients = false;
         public bool $finance = false;
+        public bool $teamEarnings = true;
         public ?int $expectedClinic = null;
         public ?array $customAvailable = null;
         public ?array $customPermissions = null;
@@ -346,10 +354,12 @@ namespace {
         ['id'=>11, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_release',
             'ip_address'=>'0.0.0.0', 'metadata'=>$receiptMeta],
     ];
-    foreach ([false, true] as $canFinance) {
+    foreach ([[false,true], [true,false], [true,true]] as [$view, $team]) {
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
+        $canFinance = $view && $team;
         session()->financeRows = $finRows;
         $json = $controller->api()->json;
         check($json['success'] && count($json['activities']) === 5, 'finance activity API');
@@ -493,18 +503,19 @@ namespace {
         ['id'=>20, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_classify',
             'ip_address'=>'198.51.100.87', 'metadata'=>$classifyAvailableMeta],
     ];
-    foreach ([false, true] as $canFinance) {
-        session()->finance = $canFinance;
-        session()->financeRows = $classifyRows;
+    foreach ([[false,true], [true,false], [true,true]] as [$view, $team]) {
+        $canFinance = $view && $team;
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
         session()->financeRows = $classifyRows;
         $json = $controller->api()->json;
         $readableCsv = $controller->export()->body;
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
         session()->financeRows = $classifyRows;
         $standardRows = csvRows($controller->export());
 

@@ -34,7 +34,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <div class="form-field">
             <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>
             <select id="statement-kind" name="kind">
-                <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier', 'provider' => 'Provider', 'salary' => 'Salary'] + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
+                <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier'] + (!empty($teamEarnings) ? ['provider' => 'Provider', 'salary' => 'Salary'] : []) + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
                     <option value="<?= $value ?>" <?= $value === $kind ? 'selected' : '' ?>><?= esc(lang('Finance.statement' . $label)) ?></option>
                 <?php endforeach ?>
             </select>

@@ -29,6 +29,7 @@ final class DoctorWorkspace
             && !session('is_impersonating') && !session('impersonated_clinic_id')
             && has_permission('users', 'view') && has_permission('users', 'edit')
             && has_permission('finance', 'view') && has_permission('finance', 'edit')
+            && (new PermissionService($this->db))->maySeeTeamEarnings((int)session('user_id'))
             && (new FinanceEmployeePayees($this->db))->writable();
     }
 
@@ -41,7 +42,7 @@ final class DoctorWorkspace
             $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor, $doctor]);
             $permissions = new PermissionService($this->db);
-            if ((int) session('user_id') !== $actor || !$permissions->getTenantRoleId($actor, $clinic)
+            if ((int) session('user_id') !== $actor || !$permissions->maySeeTeamEarnings($actor)
                 || !$permissions->hasPermission($actor, 'users', 'edit') || !$permissions->hasPermission($actor, 'users', 'view')
                 || !$permissions->hasPermission($actor, 'finance', 'edit') || !$permissions->hasPermission($actor, 'finance', 'view')) {
                 $this->db->transRollback();
@@ -96,7 +97,9 @@ final class DoctorWorkspace
         $patients = has_permission('patients', 'view');
         $tabs = array_keys($sources);
         if ($patients && $sources) $tabs[] = 'patients';
-        if (has_permission('finance', 'view')) $tabs[] = 'finance';
+        if (has_permission('finance', 'view') && (new PermissionService($this->db))->maySeeTeamEarnings((int)session('user_id'))) {
+            $tabs[] = 'finance';
+        }
         $tabs[] = 'profile';
         $tab = in_array($requested, $tabs, true) ? $requested : $tabs[0];
         $page = max(1, min(100000, $page));

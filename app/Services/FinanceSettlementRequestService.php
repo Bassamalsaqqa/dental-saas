@@ -146,7 +146,7 @@ class FinanceSettlementRequestService  {
         return $this->snapshot($clinic, 'payment', $this->ids($ids));
     }
 
-    private function snapshot(int $clinic,string $operation,array $targets):array  {
+    private function snapshot(int $clinic,string $operation,array $targets, ?int $actor = null):array  {
         $this->owned();
         $ids=$targets;
         $provider=str_starts_with($operation,'provider_');
@@ -165,6 +165,12 @@ class FinanceSettlementRequestService  {
         foreach($ids as $id) {
             $r=$this->db->query('SELECT * FROM '.$this->table('finances').' WHERE clinic_id=? AND id=? FOR UPDATE',[$clinic,$id])->getRowArray();
             if(!$r)throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
+            if ($actor !== null && !empty($r['expense_category'])) {
+                $permissions ??= new PermissionService($this->db);
+                if (!$permissions->permitsExpense($actor, $r['expense_category'])) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
+                }
+            }
             $parents[$id]=$r;
         }
         foreach($parents as $id=>$parent) {
@@ -272,7 +278,7 @@ class FinanceSettlementRequestService  {
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
         if((int)$this->db->transDepth!==0||!$this->db->transBegin())throw new \RuntimeException('Unable to read settlement context.');
         try {
-            $snapshot=$this->snapshot($clinic,$operation,$targets);
+            $snapshot=$this->snapshot($clinic,$operation,$targets,$actor);
             $key = null;
             if ($previous !== null) {
                 // The parent lock orders this check against any delayed or in-flight writer.
@@ -380,7 +386,7 @@ class FinanceSettlementRequestService  {
         $key=$wire['request_key']??null;
         $revision=$wire['settlement_revision']??null;
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1)||!is_string($key)||!str_starts_with($key,$this->prefix($clinic,$actor,$operation,$targets))||!preg_match('/^[a-f0-9]{32}$/D',substr($key,strlen($this->prefix($clinic,$actor,$operation,$targets))))||!is_string($revision)||!preg_match('/^[a-f0-9]{64}$/D',$revision))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
-        $snapshot=$this->snapshot($clinic,$operation,$targets);
+        $snapshot=$this->snapshot($clinic,$operation,$targets,$actor);
         $hash=hash('sha256',$this->json($this->terms($input)));
         $targetHash=$this->targetHash($targets);
         $prior = $this->priorRequest($clinic, $actor, $operation, $key, $targetHash, $hash, $revision);

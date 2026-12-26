@@ -1000,7 +1000,8 @@ class Patient extends BaseController
         $permissions = new \App\Services\PermissionService($historyDb);
         $ledgerActor = (int) ($this->getCurrentUser()->id ?? 0);
         $access = $permissions->readPermissions($ledgerActor, [
-            'finance'=>['finance','view'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
+            'remove'=>['patients','delete'], 'edit'=>['finance','edit'], 'correct'=>['finance','correct_receipts'],
+            'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
             'examine'=>['examinations','create'], 'book'=>['appointments','create'],
         ]);
         $canViewFinance = $access['finance'];
@@ -1019,7 +1020,8 @@ class Patient extends BaseController
             $doctors = (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId);
         }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
-        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
+        $teamEarnings = $canViewFinance && $permissions->maySeeTeamEarnings($ledgerActor);
+        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance, $teamEarnings);
         $historyLimit = 100;
         $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $historyPages = [];
@@ -1078,9 +1080,13 @@ class Patient extends BaseController
         $ledgerPage = max(1, (int) $this->request->getGet('ledger_page'));
         $ledgerSort = (int) ($this->request->getGet('ledger_sort') ?? 0);
         $ledgerDirection = $this->request->getGet('ledger_dir') === 'asc' ? 'asc' : 'desc';
+        $balanceOnly = !$canViewFinance && $access['balance'];
+        $readBalance = $balanceOnly && $this->request->getGet('balance') === '1';
         $moneyTrail = [];
-        if ($canViewFinance) {
-            $trail = new MoneyTrailService($historyDb);
+        if ($readBalance) {
+            $moneyTrail = (new MoneyTrailService($historyDb))->forPatient((int)$clinicId, (int)$id, true);
+        } elseif ($canViewFinance) {
+            $trail = new MoneyTrailService($historyDb, $teamEarnings);
             $moneyTrail = $ledgerLoaded ? $trail->forPatient((int) $clinicId, (int) $id)
                 : $trail->forPatientTimeline((int) $clinicId, (int) $id, $historyPages['timeline']['items']);
         }
@@ -1106,7 +1112,7 @@ class Patient extends BaseController
             $patientAccount = \App\Services\FinanceDocumentSummary::invoiceShortcuts(
                 $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $finances
             );
-        } elseif ($ledgerLoaded) {
+        } elseif ($ledgerLoaded || $readBalance) {
             $positions = (new \App\Services\FinanceObligationReadService($historyDb))
                 ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
             $paymentsByFinance = [];
@@ -1119,8 +1125,8 @@ class Patient extends BaseController
             $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
                 $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $receiptCredits
             );
-            if ($financeSettlements
-                && !session('global_mode') && has_permission('finance', 'edit')) {
+            if ($ledgerLoaded && $financeSettlements
+                && !session('global_mode') && $access['edit']) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>
                     isset($invoiceIds[$row['id']], $paymentsByFinance[$row['id']]));
                 $financeBooking = new \App\Services\FinanceBookedCurrency($historyDb);
@@ -1152,26 +1158,28 @@ class Patient extends BaseController
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
             'patient' => $patient,
-            'removal_revision' => has_permission('patients', 'delete')
+            'removal_revision' => $access['remove']
                 ? (new ParentRemovalReview($this->patientModel->db))->details('patients', $patient) : null,
             'workspace_history' => ['limit' => $historyLimit, 'query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
             'examinations' => $examinations,
             'appointments' => $appointments,
-            'finances' => $finances,
-            'finance_settlements' => $financeSettlements,
-            'receipt_restrictions' => $receiptRestrictions,
+            'balance_only' => $balanceOnly,
+            'balance_summary' => $readBalance ? array_intersect_key($patientAccount, ['net_cents'=>true,'unit'=>true]) : null,
+            'finances' => $canViewFinance ? $finances : [],
+            'finance_settlements' => $canViewFinance ? $financeSettlements : [],
+            'receipt_restrictions' => $canViewFinance ? $receiptRestrictions : [],
             'invoice_corrections' => $ledgerLoaded && $canCreateFinance && $finances
                 && config('InvoiceCorrections')->enabled && config('InvoiceCorrections')->documentMode === 'operational'
                 && (new \App\Services\InvoiceCorrectionService($historyDb))->supportsSchema(),
             'replacement_actor' => $canCreateFinance ? $ledgerActor : 0,
             'replacement_manager' => $ledgerLoaded && $canCreateFinance && $finances
-                && \App\Services\ReceiptReplacement::manager($permissions, $ledgerActor),
-            'patient_account' => $patientAccount,
+                && ($access['correct'] || \App\Services\ReceiptReplacement::manager($permissions, $ledgerActor)),
+            'patient_account' => $canViewFinance ? $patientAccount : null,
             'defer_ledger' => !$ledgerLoaded,
             'ledger_page' => $ledgerPage,
             'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,
             'ledger_dir' => $ledgerDirection,
-            'money_trail' => $moneyTrail,
+            'money_trail' => $canViewFinance ? $moneyTrail : [],
             'chart_invalid' => $chartInvalid,
             'odontogram' => $odontogram,
             'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
@@ -1230,7 +1238,7 @@ class Patient extends BaseController
 
         // Inactivity alone is not evidence that this workflow archived the file.
         if (($patient['status'] ?? null) === 'inactive' && has_permission('patients', 'edit')
-            && has_permission('patients', 'delete') && $this->archivedHere((int) $clinicId, (int) $id)) {
+            && $access['remove'] && $this->archivedHere((int) $clinicId, (int) $id)) {
             $reviews = (new ParentRemovalReview($this->patientModel->db))->patientDirectory([$patient]);
             $data['restore_revision'] = $reviews[(int) $id] ?? null;
         }

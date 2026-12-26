@@ -4,7 +4,7 @@ include APPPATH.'Views/layouts/partials/view_permissions.php';
 include APPPATH.'Views/layouts/partials/studio_icons.php';
 $moneyMode = 'partners';
 $inventory = $v4Can('inventory', 'view');
-$finance = $v4Can('finance', 'view');
+$finance = !empty($teamFinance) && $v4Can('finance', 'view');
 $canAddSupplier = $inventory && $v4Can('inventory', 'edit');
 $heading = provider_directory_label($v4Can);
 $summary = [];

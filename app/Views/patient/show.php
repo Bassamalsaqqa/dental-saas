@@ -600,6 +600,16 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <p class="form-notice form-notice--error" role="alert"><?= esc($patientWorkspaceError) ?></p>
         <?php endif ?>
 
+        <?php if (!empty($balance_only)): ?>
+            <?php if (!isset($balance_summary)): ?>
+                <a class="button secondary" href="<?= esc(site_url($patientContextReturnTo.'?balance=1#patient-balance'), 'attr') ?>"><?= esc(lang('Finance.balanceDue')) ?></a>
+            <?php elseif (isset($balance_summary['net_cents'])): $net = $balance_summary['net_cents']; ?>
+                <p id="patient-balance"><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
+                    <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native(abs($net) / 100, $balance_summary['unit'])) ?></bdi></p>
+            <?php else: ?>
+                <p id="patient-balance"><?= esc(lang('Finance.reviewAccount')) ?></p>
+            <?php endif ?>
+        <?php endif ?>
         <div class="patient-shell">
             <noscript>
                 <nav aria-label="<?= esc(lang('UI.patientHistory')) ?>">

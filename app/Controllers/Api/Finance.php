@@ -79,6 +79,12 @@ class Finance extends ResourceController
         return (new StandaloneReceiptProjection($this->model->db))->withBalances($rows, $clinicId);
     }
 
+    private function teamEarningsAllowed(): bool
+    {
+        return (new \App\Services\PermissionService($this->model->db))
+            ->maySeeTeamEarnings((int) \App\Libraries\ApiRuntimeContext::getUserId());
+    }
+
     public function index()
     {
         $clinicId = \App\Libraries\ApiRuntimeContext::getClinicId();
@@ -87,7 +93,7 @@ class Finance extends ResourceController
         }
 
         // Minimal financial data list (scoped)
-        $data = $this->model->select('id, patient_id, examination_id, transaction_id, transaction_type, amount, total_amount, currency, payment_method, payment_status, amount_paid, balance_due, due_date, paid_date, expense_category, counterparty_name, created_at')
+        $data = $this->model->visibleDocuments($this->teamEarningsAllowed())->select('id, patient_id, examination_id, transaction_id, transaction_type, amount, total_amount, currency, payment_method, payment_status, amount_paid, balance_due, due_date, paid_date, expense_category, counterparty_name, created_at')
                             ->where('clinic_id', $clinicId)
                             ->orderBy('created_at', 'DESC')
                             ->findAll(100);
@@ -101,7 +107,7 @@ class Finance extends ResourceController
             return $this->failForbidden('TENANT_CONTEXT_REQUIRED');
         }
 
-        $row = $this->model->where('clinic_id', $clinicId)->find($id);
+        $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
         if (!$row) {
             return $this->failNotFound('Invoice not found');
         }
@@ -210,6 +216,12 @@ class Finance extends ResourceController
         }
 
         // An invoice cannot acquire fabricated settlement history through document creation.
+        if (!(new \App\Services\PermissionService($this->model->db))->permitsExpense(
+            (int) \App\Libraries\ApiRuntimeContext::getUserId(), $payload['expense_category'] ?? null
+        )) {
+            return $this->failForbidden('FORBIDDEN');
+        }
+
         // Paid expenses and direct-payment creation retain their existing workflow.
         if ($payload['transaction_type'] === 'invoice'
             && (!in_array($payload['payment_status'], ['pending', 'overdue'], true)
@@ -269,14 +281,14 @@ class Finance extends ResourceController
                 return $this->failValidationErrors($this->model->errors());
             }
             $id = (int) $this->model->getInsertID();
-            $row = $this->model->where('clinic_id', $clinicId)->find($id);
+            $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
             if ($invoice) {
                 // No historical reclassification: this is the just-inserted, unpaid invoice.
                 if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
                     ->update(['balance_due' => $row['total_amount']])) {
                     throw new \RuntimeException('Unable to persist new invoice balance.');
                 }
-                $row = $this->model->where('clinic_id', $clinicId)->find($id);
+                $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
             }
             if ($payload['transaction_type'] === 'payment') {
                 (new \App\Services\ReceiptAllocation($db))->recordAdvance(
@@ -500,7 +512,7 @@ class Finance extends ResourceController
             ] + array_intersect_key($payload, array_flip(['patient_id', 'currency', 'rate', 'exchange_rate', 'amount_original']));
             $service = new ReceiptAllocation($this->model->db);
             $result = $service->execute($clinicId, $actorId, $sourceId, $input, $expectedRevision, $expectedRevision === null, 'api');
-            $row = $this->model->where('clinic_id', $clinicId)->find($sourceId);
+            $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($sourceId);
             if (!$row) {
                 return $this->failNotFound(lang('ReceiptLink.refundNotFoundVerify', [], $locale));
             }

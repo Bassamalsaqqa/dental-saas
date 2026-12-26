@@ -26,6 +26,13 @@ class Profile extends BaseController
             }
         }
 
+        $earnings = [];
+        if (!empty($role['is_active']) && \App\Services\ProviderDirectoryService::isDoctorRole(
+            $role['slug'], (int)($role['is_doctor'] ?? 0)
+        )) {
+            $this->response->noCache();
+            $earnings = (new \App\Models\ProviderPayoutModel())->personalEarnings($clinic, (int) session('user_id'));
+        }
         $revision = UserModel::contactRevision($clinic, $this->getUserDataForView()['user']);
         $retry = FormRetry::take(session(), 'profile', $this->request->getGet('retry'),
             review: static function (array $result) use ($revision): array {
@@ -40,6 +47,7 @@ class Profile extends BaseController
         $data = [
             'title' => lang('Studio.profile'),
             'contactRevision' => $revision,
+            'earnings' => $earnings,
             'clinicRole' => !empty($role['is_active']) ? $role['name'] : null,
             'languageRetry' => $retry['languageRetry'] ?? null,
         ];

@@ -40,6 +40,11 @@ final class ReceiptReplacement
                 && $access->isSuperAdmin($actor));
     }
 
+    public static function mayCorrectOthers(PermissionService $access, int $actor): bool
+    {
+        return self::manager($access, $actor) || $access->hasExplicitGrant($actor, 'finance', 'correct_receipts');
+    }
+
     public static function permitted(array $row, int $actor, string $today, bool $manager): bool
     {
         return $manager || ($actor > 0 && (int) ($row['created_by'] ?? 0) === $actor
@@ -49,7 +54,7 @@ final class ReceiptReplacement
     public static function review(BaseConnection $db, array $row, array $terms, array $person, int $actor, string $today): array
     {
         $access = new PermissionService($db);
-        $manager = self::manager($access, $actor);
+        $manager = self::mayCorrectOthers($access, $actor);
         $new = $terms + ['patient_id'=>(int) $row['patient_id'], 'amount'=>Money::decimal(Money::cents($row['total_amount'])),
             'method'=>$row['payment_method'], 'date'=>$row['paid_date']];
         if (!$access->hasPermission($actor, 'patients', 'view') || !self::permitted($row, $actor, $today, $manager)

@@ -394,6 +394,16 @@ class ProviderPayoutModel extends TenantAwareModel
         return $rows;
     }
 
+    /** Personal view never selects the clinic share, the patient or other payees. */
+    public function personalEarnings(int $clinic, int $doctor): array
+    {
+        return $this->db->table('provider_payouts')
+            ->select('currency, SUM(provider_share_amount) earned, SUM(provider_paid_amount) settled, SUM(provider_balance_due) due')
+            ->where(['clinic_id'=>$clinic, 'provider_type'=>'user', 'provider_user_id'=>$doctor])
+            ->where('status !=', 'void')->groupBy('currency')->orderBy('currency')
+            ->get()->getResultArray();
+    }
+
     public function getSummaryByProviderUserId(int $clinicId, int $userId): array
     {
         $rows = $this->db->table('provider_payouts')->select("finance_id, currency, SUM(gross_amount) AS gross_amount,

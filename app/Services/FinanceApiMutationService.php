@@ -250,7 +250,9 @@ class FinanceApiMutationService
                 [$clinicId, $id]
             )->getRowArray();
 
-            if (!$existing) {
+            $permissions = new PermissionService($this->db);
+            if (!$existing || !$permissions->permitsExpense($actorId, $existing['expense_category'] ?? null)
+                || !$permissions->permitsExpense($actorId, $payload['expense_category'] ?? null)) {
                 throw new FinanceNotFoundException('Invoice not found');
             }
 

@@ -35,6 +35,20 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </header>
+<?php if (!empty($earnings)): ?>
+<section class="form-section" aria-labelledby="my-earnings">
+    <h2 id="my-earnings"><?= esc(lang('Finance.myEarnings')) ?></h2>
+    <?php foreach ($earnings as $entry): ?>
+        <dl class="staff-provider-totals">
+            <?php foreach (['earned'=>'earned','settled'=>'settled','due'=>'dueToMe'] as $field=>$label): ?>
+                <div><dt><?= esc(lang('Finance.'.$label)) ?></dt>
+                    <dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($entry[$field], $entry['currency'])) ?></bdi></dd>
+                </div>
+            <?php endforeach ?>
+        </dl>
+    <?php endforeach ?>
+</section>
+<?php endif ?>
 <?php if ($failure || $errors): ?>
     <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
         <?php if ($failure): ?><p><?= esc(strip_tags((string) $failure)) ?></p><?php endif ?>

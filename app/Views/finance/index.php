@@ -32,7 +32,9 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php endif ?>
 </section>
 <?php endif ?>
+<?php if (!empty($teamEarnings)): ?>
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
+<?php endif ?>
 </div>
 <?php if (!empty($receipt_day)): ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
@@ -72,7 +74,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
         </div></section>
 <?php endif ?>
 <div class="money-overview-ledger">
-<?php if ($moneyConfig['permissions']['export']): ?>
+<?php if (!empty($teamEarnings) && $moneyConfig['permissions']['export']): ?>
     <div class="money-export-actions">
         <button type="button" class="button secondary" data-money-export><?= esc(lang('Studio.exportPage')) ?></button>
         <button type="button" class="button secondary" data-money-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button>
