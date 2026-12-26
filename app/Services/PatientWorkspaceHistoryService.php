@@ -240,33 +240,28 @@ final class PatientWorkspaceHistoryService
         if ($clinicId <= 0 || $patientId <= 0 || !ClinicSchedulingSettings::validDate($clinicToday)) {
             throw new \InvalidArgumentException('Invalid workspace summary context.');
         }
-        $counts = [];
         $latest = [];
-        foreach (['examination' => ['examinations','examination_date'],'appointment' => ['appointments','appointment_date'],'treatment' => ['treatments','start_date']] as $type => [$table,$date]) {
-            // Reuse only a complete, unfiltered page hydrated for this workspace request.
-            if (!$includeLatest && $completeTimeline !== null) {
-                $counts[$table] = count($completeTimeline[$table]);
-                if ($type === 'treatment') {
-                    $activeCount = count(array_filter($completeTimeline[$table],
-                        static fn(array $row): bool => !in_array($row['status'] ?? null, ['completed','cancelled'], true)));
-                }
-                continue;
+        $sections = ['examination'=>['examinations','examination_date'], 'appointment'=>['appointments','appointment_date'], 'treatment'=>['treatments','start_date']];
+        if (!$includeLatest && $completeTimeline !== null) {
+            foreach ($sections as [$table]) $counts[$table] = count($completeTimeline[$table]);
+            $activeCount = count(array_filter($completeTimeline['treatments'],
+                static fn(array $row): bool => !in_array($row['status'] ?? null, ['completed','cancelled'], true)));
+        } else {
+            // One snapshot for the tab badges. Aggregate separately to avoid multiplying visits by treatments.
+            $query = $this->db->table('patients p')->where(['p.id'=>$patientId, 'p.clinic_id'=>$clinicId])
+                ->join('treatments t', 't.patient_id=p.id AND t.clinic_id=p.clinic_id', 'left')
+                ->select("COUNT(t.id) treatments, COUNT(CASE WHEN t.status IN ('completed','cancelled') THEN NULL ELSE t.id END) active_count", false)
+                ->groupBy(['p.id','p.clinic_id']);
+            if ($this->db->fieldExists('deleted_at', 'patients')) $query->where('p.deleted_at', null);
+            foreach (['appointments','examinations'] as $table) {
+                $query->selectSubquery($this->db->table($table)->selectCount('id')
+                    ->where(['clinic_id'=>$clinicId,'patient_id'=>$patientId]), $table);
             }
-            $query = $this->db->table($table.' h')->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);
-            if ($this->db->fieldExists('deleted_at', 'patients')) {
-                $query->where('p.deleted_at', null);
-            }
-            if ($type === 'treatment') {
-                $totals = $query->select("COUNT(*) AS total, COUNT(CASE WHEN h.status IN ('completed','cancelled') THEN NULL ELSE 1 END) AS active_count", false)
-                    ->get()->getRowArray();
-                $counts[$table] = (int) $totals['total'];
-                $activeCount = (int) $totals['active_count'];
-            } else {
-                $counts[$table] = $query->countAllResults();
-            }
-            if (!$includeLatest) {
-                continue;
-            }
+            $totals = $query->get()->getRowArray();
+            foreach ($sections as [$table]) $counts[$table] = (int) ($totals[$table] ?? 0);
+            $activeCount = (int) ($totals['active_count'] ?? 0);
+        }
+        foreach ($includeLatest ? $sections : [] as $type => [$table,$date]) {
             $latestQuery = $this->clinicalQuery($clinicId, $patientId, $type)->orderBy('h.'.$date, 'DESC');
             if ($type === 'appointment') {
                 $latestQuery->orderBy('h.appointment_time', 'ASC');
