@@ -575,20 +575,20 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                             <input id="profile_edit_last_name" name="last_name" type="text" required value="<?= esc($patient['last_name'] ?? '') ?>" >
                         </div>
                         <div>
-                            <label for="profile_edit_phone" ><?= esc(lang('UI.patientPhoneNumber')) ?> *</label>
-                            <input id="profile_edit_phone" name="phone" type="tel" required minlength="9" maxlength="15" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" value="<?= esc($patient['phone'] ?? '') ?>" dir="ltr">
+                            <label for="profile_edit_phone" ><?= esc(lang('UI.patientPhoneNumber')) ?><?= isset($patient['phone']) ? ' *' : '' ?></label>
+                            <input id="profile_edit_phone" name="phone" type="tel" <?= isset($patient['phone']) ? 'required' : '' ?> minlength="9" maxlength="15" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" value="<?= esc($patient['phone'] ?? '') ?>" dir="ltr">
                         </div>
                         <div>
                             <label for="profile_edit_email" ><?= esc(lang('UI.patientEmail')) ?></label>
                             <input id="profile_edit_email" name="email" type="email" value="<?= esc($patient['email'] ?? '') ?>" >
                         </div>
                         <div>
-                            <label for="profile_edit_date_of_birth" ><?= esc(lang('UI.patientDateOfBirth')) ?> *</label>
-                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= esc($patient['date_of_birth'] ?? '') ?>" >
+                            <label for="profile_edit_date_of_birth" ><?= esc(lang('UI.patientDateOfBirth')) ?><?= isset($patient['date_of_birth']) ? ' *' : '' ?></label>
+                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" <?= isset($patient['date_of_birth']) ? 'required' : '' ?> value="<?= esc($patient['date_of_birth'] ?? '') ?>" >
                         </div>
                         <div data-select2-dropdown-parent>
-                            <label for="profile_edit_gender" ><?= esc(lang('UI.patientGender')) ?> *</label>
-                            <select id="profile_edit_gender" name="gender" data-force-select2 required >
+                            <label for="profile_edit_gender" ><?= esc(lang('UI.patientGender')) ?><?= isset($patient['gender']) ? ' *' : '' ?></label>
+                            <select id="profile_edit_gender" name="gender" data-force-select2 <?= isset($patient['gender']) ? 'required' : '' ?> >
                                 <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
                                 <?php foreach (['male' => lang('UI.patientMale'), 'female' => lang('UI.patientFemale'), 'other' => lang('UI.patientOther')] as $genderValue => $genderLabel): ?>
                                     <option value="<?= esc($genderValue) ?>" <?= ($patient['gender'] ?? '') === $genderValue ? 'selected' : '' ?>><?= esc($genderLabel) ?></option>

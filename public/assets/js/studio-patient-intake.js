@@ -369,6 +369,18 @@ window.initPatientCreateForms = function (root) {
     const phoneInput = patientForm.querySelector('#phone');
 
     bindPhoneDigits(phoneInput);
+    const noPhone = patientForm.querySelector('[name="no_phone"]');
+    if (noPhone && phoneInput) {
+        const syncPhone = () => {
+            noPhone.disabled = phoneInput.value !== '';
+            if (noPhone.disabled) noPhone.checked = false;
+            phoneInput.required = !noPhone.checked;
+        };
+        phoneInput.addEventListener('input', syncPhone);
+        noPhone.addEventListener('change', syncPhone);
+        patientForm.addEventListener('reset', () => queueMicrotask(syncPhone));
+        syncPhone();
+    }
 
     const key = patientForm.querySelector('[name="registration_key"]');
     if (key && patientForm.closest('[data-patient-intake-dialog]')) {

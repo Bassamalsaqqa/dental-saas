@@ -58,6 +58,15 @@ namespace {
         require APPPATH . $file . '.php';
     }
 
+    require APPPATH.'Services/PatientIntake.php';
+    function db_connect() {
+        return new class {
+            public function getFieldData($table) {
+                return array_map(static fn($name) => (object)['name'=>$name, 'nullable'=>in_array($name, $GLOBALS['nullable'] ?? [], true)],
+                    ['phone', 'date_of_birth', 'gender']);
+            }
+        };
+    }
     require APPPATH.'Services/SettingsService.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
     function verify(bool $ok, string $message): void {
@@ -119,11 +128,13 @@ namespace {
         public function remove($key) { unset($this->data[$key]); }
     };
     $patient = new class extends App\Controllers\Patient {
+        public function lastRecord() { return end($this->patientModel->records); }
         public function writes() { return [count($this->patientModel->records), $this->patientModel->audits]; }
         public function __construct() {
             $this->activityLogger = $this->patientModel = new class {
                 public array $records = [];
                 public int $audits = 0;
+                public function setValidationRule($field, $rule) { verify(str_starts_with($rule, 'permit_empty|'), 'wrong optional rule'); }
                 public function insert($row) { $this->records[] = $row; return true; }
                 public function getInsertID() { return count($this->records); }
                 public function logPatientActivity(...$data) { ++$this->audits; return true; }
@@ -166,6 +177,15 @@ namespace {
         $current = StudioContext::marker();
         $html = $patient->create();
         checkForm($html);
+        verify(!str_contains($html, 'name="no_phone"'), 'Legacy schema offered unavailable controls');
+        $GLOBALS['nullable'] = ['phone', 'date_of_birth'];
+        verify(!str_contains($patient->create(), 'name="short_intake"'), 'Partial schema accepted');
+        $GLOBALS['nullable'][] = 'gender';
+        $short = $patient->create();
+        verify(str_contains($short, 'name="no_phone"') && str_contains($short, 'name="short_intake"'), 'Missing phone choice');
+        verify(strpos($short, 'id="optionalSection"') < strpos($short, 'id="date_of_birth"'), 'Birth date should be optional');
+        verify(!preg_match('/<(input|select) id="(gender|date_of_birth|phone)"[^>]* required/', $short), 'Short intake still requires optional details');
+        $GLOBALS['nullable'] = [];
         verify(!str_contains($html, 'data-recovered'), 'New registration marked as recovered');
         checkActions($html, ['save_and_book', 'save_only']);
         checkForm(view('patient/partials/quick_create_modal'));
@@ -333,5 +353,20 @@ namespace {
     verify($patient->store()[0] === 409 && $patient->writes() === [67,67], 'Lost session allowed duplicate');
     unset($request->post['registration_contract'], $request->post['registration_key']);
     verify($patient->store()[1]['patient_id'] === 68, 'Legacy keyless submission blocked');
+    $GLOBALS['nullable'] = ['phone', 'date_of_birth', 'gender'];
+    $request->post = ['short_intake'=>'1', 'registration_contract'=>'issued',
+        'registration_key'=>App\Libraries\PatientRegistrationKey::issue(), 'rendered_context'=>StudioContext::marker(),
+        'first_name'=>'Synthetic', 'last_name'=>'Example', 'phone'=>'', 'no_phone'=>'1'];
+    verify($patient->store()[1]['patient_id'] === 69, 'No-phone save failed');
+    $saved = $patient->lastRecord();
+    foreach ($GLOBALS['nullable'] as $key) {
+        verify(array_key_exists($key, $saved) && $saved[$key] === null, 'Fabricated patient data');
+    }
+    verify($patient->store()[1]['patient_id'] === 69 && $patient->writes() === [69,69], 'No-phone retry duplicated patient');
+    unset($request->post['no_phone']);
+    verify($patient->store()[0] === 409, 'No-phone choice omitted from retry identity');
+    verify(!in_array('phone', App\Services\PatientIntake::optionalFields(['phone'=>'']), true), 'Blank phone accepted implicitly');
+    verify(!in_array('phone', App\Services\PatientIntake::optionalFields(['no_phone'=>'1','phone'=>'bad']), true), 'Malformed phone skipped validation');
+    verify(App\Services\PatientIntake::optionalFields([], ['phone'=>'0590000000','gender'=>'female','date_of_birth'=>null]) === ['date_of_birth'], 'Edit could clear known fields');
     echo "Patient registration context checks passed (EN/AR).\n";
 }

@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\FormRetry;
+use App\Services\PatientIntake;
 use App\Libraries\PatientAttachmentCatalog;
 use App\Libraries\PatientProfileReview;
 use App\Libraries\PatientRegistrationKey;
@@ -424,7 +425,7 @@ class Patient extends BaseController
         } elseif ($message === 'UI.validationReviewHighlightedFields' && $retry['locale'] !== $this->request->getLocale()) {
             $input = $retry['draft'];
             $input['email'] = trim($input['email'] ?? '');
-            $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+            $this->validateData($input, $this->getPatientValidationRules($input), $this->getPatientValidationMessages());
             $errors = $this->validator->getErrors();
         }
         $errors = $this->orderPatientValidationErrors($errors, false); return $this->view('patient/create', [
@@ -447,7 +448,7 @@ class Patient extends BaseController
         // Never offer a stale submission or an unconfirmed insert for resubmission.
         if (!in_array($message, ['Studio.patientIntakeDenied', 'Studio.createUnconfirmed'], true)) {
             $data['draft'] = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number', 'post_submit_action',
             ]);
             if (is_string($data['draft']['phone'] ?? null)) {
@@ -553,7 +554,7 @@ class Patient extends BaseController
             }
             $attempts = session()->get('patient_registrations') ?? [];
             $fields = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number',
             ]);
             $fingerprint = hash('sha256', serialize([StudioContext::marker(), $fields]));
@@ -593,7 +594,7 @@ class Patient extends BaseController
             // Use 'patients_active_max' explicitly
             $planGuard->assertQuota((int) $clinicId, 'patients_active_max', 1);
 
-            $rules = $this->getPatientValidationRules();
+            $rules = $this->getPatientValidationRules($this->request->getPost());
 
             $validationMessages = $this->getPatientValidationMessages();
             
@@ -624,14 +625,14 @@ class Patient extends BaseController
                 $email = null;
             }
 
-            $phone = (string) $validationData['phone'];
+            $phone = ($validationData['phone'] ?? '') === '' ? null : (string) $validationData['phone'];
             $confirmation = $validationData['confirm_shared_phone'] ?? null;
             $confirmed = is_string($confirmation) && SettingsService::normalizeToLatinDigits($confirmation) === $phone;
             $errors = [];
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
                 $errors['email'] = lang('UI.patientEmailInClinic');
             } elseif (($attempt !== null || ($validationData['review_phone'] ?? null) === '1')
-                && !$confirmed
+                && $phone !== null && !$confirmed
                 && $this->hasPermission('patients', 'view')
                 && $this->patientModel->activePhoneInClinic((int) $clinicId, $phone)) {
                 $errors['confirm_shared_phone'] = lang('Studio.phoneAlreadyUsed');
@@ -710,7 +711,7 @@ class Patient extends BaseController
                 'email' => $email,
                 'phone' => $phone,
                 'date_of_birth' => $this->normalizePostedDateOnly('date_of_birth'),
-                'gender' => $this->request->getPost('gender'),
+                'gender' => $this->request->getPost('gender') ?: null,
                 'city' => $this->request->getPost('city'),
                 'medical_history' => $legacyMedicalHistory,
                 'allergies' => $legacyAllergies,
@@ -1544,9 +1545,9 @@ class Patient extends BaseController
         }
     }
 
-    private function getPatientValidationRules(): array
+    private function getPatientValidationRules(array $input, ?array $existing = null): array
     {
-        return [
+        $rules = [
             'first_name' => [
                 'label' => 'UI.patientFirstName',
                 'rules' => 'required|min_length[2]|max_length[50]',
@@ -1572,6 +1573,13 @@ class Patient extends BaseController
                 'rules' => 'required|in_list[male,female,other]',
             ],
         ];
+        if ($existing !== null || (($input['short_intake'] ?? null) === '1' && PatientIntake::available())) {
+            foreach (PatientIntake::optionalFields($input, $existing) as $field) {
+                $rules[$field]['rules'] = str_replace('required|', 'permit_empty|', $rules[$field]['rules']);
+                $this->patientModel->setValidationRule($field, $rules[$field]['rules']);
+            }
+        }
+        return $rules;
     }
 
     private function getPatientValidationMessages(): array
@@ -1632,7 +1640,7 @@ class Patient extends BaseController
             } else {
                 $input = $retry['draft'];
                 $input['email'] = trim($input['email'] ?? '');
-                $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+                $this->validateData($input, $this->getPatientValidationRules($input, $patient), $this->getPatientValidationMessages());
                 $retry['errors'] = $this->validator->getErrors();
             }
         }
@@ -1790,7 +1798,7 @@ class Patient extends BaseController
         if (isset($patientData['email'])) {
             $patientData['email'] = trim($patientData['email']);
         }
-        if (!$this->validateData($patientData, $this->getPatientValidationRules(), $this->getPatientValidationMessages())) {
+        if (!$this->validateData($patientData, $this->getPatientValidationRules($patientData, $patient), $this->getPatientValidationMessages())) {
             return $retry('UI.validationReviewHighlightedFields', $this->orderPatientValidationErrors($this->validator->getErrors(), true));
         }
         if ($this->patientModel->emailExistsInClinic($patientData['email'] ?? '', (int) $clinicId, (int) $id)) {
@@ -1800,6 +1808,9 @@ class Patient extends BaseController
             $patientData['email'] = null;
         }
         $patientData['date_of_birth'] = $this->normalizePostedDateOnly('date_of_birth');
+        foreach (PatientIntake::optionalFields($patientData, $patient) as $missing) {
+            unset($patientData[$missing]);
+        }
 
         try {
             \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $id,
