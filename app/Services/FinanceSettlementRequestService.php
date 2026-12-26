@@ -439,7 +439,7 @@ class FinanceSettlementRequestService  {
         if (!is_int($id) || $id <= 0) {
             throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
         }
-        $query = $this->db->table('finances')->where([
+        $query = $this->db->table('finances')->select('id, examination_id')->where([
             'clinic_id' => $clinic, 'id' => $id, 'created_by' => $actor,
             'patient_id' => $parent['patient_id'], 'transaction_type' => $parent['transaction_type'],
         ])->getCompiledSelect();
@@ -447,16 +447,45 @@ class FinanceSettlementRequestService  {
         if (!$row || ($parent['examination_id'] && (int) $row['examination_id'] !== $parent['examination_id'])) {
             throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
         }
-        return $prior + ['finance' => $row];
+        // A create permission authorizes the original acknowledgement only. Never return later edits.
+        $result = $prior['result'];
+        $response = ['id' => $row['id']];
+        if (is_int($result['api_audit_id'] ?? null) && $result['api_audit_id'] > 0
+            && is_string($result['response_hash'] ?? null)) {
+            $audit = $this->db->table('activity_logs')->select('metadata')->where([
+                'id' => $result['api_audit_id'], 'clinic_id' => $clinic, 'user_id' => $actor,
+                'action' => 'create', 'entity_type' => 'finance', 'entity_id' => $id,
+            ])->get()->getRowArray();
+            $original = json_decode($audit['metadata'] ?? '', true)['finance_after'] ?? null;
+            if (is_array($original) && (int) ($original['id'] ?? 0) === $id
+                && hash_equals($result['response_hash'], $this->creationResponseHash($original))) {
+                $response = $original;
+            }
+        }
+        return $prior + ['finance' => $response];
     }
 
-    public function completeCreation(array $claim, int $financeId): void
+    private function creationResponseHash(array $row): string
+    {
+        return hash('sha256', $this->json($this->canonical($row, false)));
+    }
+
+    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null): void
     {
         $this->owned();
         if ($claim['replayed'] || $claim['operation'] !== 'finance_create' || $financeId <= 0) {
             throw new \LogicException('Invalid finance creation result.');
         }
-        $this->finishRequest($claim, ['finance_id' => $financeId]);
+        $result = ['finance_id' => $financeId];
+        if ($apiResponse !== null) {
+            if (!$auditId || (int) ($apiResponse['id'] ?? 0) !== $financeId) {
+                throw new \LogicException('Missing finance creation evidence.');
+            }
+            // Reuse the original audit snapshot without copying notes into the request ledger.
+            $result['api_audit_id'] = $auditId;
+            $result['response_hash'] = $this->creationResponseHash($apiResponse);
+        }
+        $this->finishRequest($claim, $result);
     }
 
     private function priorRequest(int $clinic, int $actor, string $operation, string $key, string $targetHash, string $hash, string $revision): ?array

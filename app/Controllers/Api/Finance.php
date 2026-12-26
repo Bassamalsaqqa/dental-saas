@@ -267,7 +267,7 @@ class Finance extends ResourceController
                 throw new \RuntimeException('Unable to audit finance creation.');
             }
             if ($creation) {
-                $requests->completeCreation($creation, $id);
+                $requests->completeCreation($creation, $id, (int) $db->insertID(), $row);
             }
             if (!$db->transStatus() || !$db->transCommit()) {
                 throw new \RuntimeException($invoice ? 'Unable to commit audited invoice creation.' : 'Unable to commit finance creation.');

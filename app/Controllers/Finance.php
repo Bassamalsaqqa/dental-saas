@@ -2182,7 +2182,7 @@ class Finance extends BaseController
                 $returnTo = 'finance';
             }
         }
-        $receiptPanel = $this->buildReceiptPanel((int) $clinicId, $finance, $patient, $bookedUnit, $returnTo);
+        $receiptPanel = $this->buildReceiptPanel((int) $clinicId, $finance, $patient, $bookedUnit, $returnTo, $payments);
         $editMode = \App\Services\ReceiptAllocation::editMode($finance['transaction_type'], !empty($receiptPanel['history']));
         if (($finance['transaction_type'] ?? '') === 'payment' && $examination
             && ($receiptPanel['restricted_reason'] ?? '') === 'reasonClinicalLink') {
@@ -2372,7 +2372,7 @@ class Finance extends BaseController
         }
 
         $data = [
-            'title' => lang('Finance.editTransaction') . ' - ' . $finance['transaction_id'],
+            'title' => lang($finance['transaction_type'] === 'invoice' ? 'Finance.internalNote' : 'Finance.editTransaction') . ' - ' . $finance['transaction_id'],
             'finance' => $finance,
             'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
@@ -4997,9 +4997,9 @@ class Finance extends BaseController
                     $row['notes'] = null;
                     return $row;
                 }, $this->documentPayments((int)$clinicId, (int)$finance['id']));
-                $standaloneReceipt = \App\Services\StandaloneReceiptProjection::position(
-                    $finance + ['booked_currency' => $bookedUnit], $receiptLinks
-                );
+                $standaloneReceipt = \App\Services\StandaloneReceiptProjection::withHistory(
+                    (int) $clinicId, $finance + ['booked_currency' => $bookedUnit], $receiptLinks, $payments
+                )['standalone_receipt'];
             } else {
                 $finance = (new \App\Services\StandaloneReceiptProjection($this->db))
                     ->withBalances([$finance + ['booked_currency' => $bookedUnit]], (int) $clinicId)[0];
@@ -6113,7 +6113,7 @@ class Finance extends BaseController
         return redirect()->to($this->receiptLinkUrl($url, ['correct' => 1, 'page' => $page, 'draft' => $draft], $returnTo));
     }
 
-    private function buildReceiptPanel(int $clinic, array $record, ?array $patient, ?string $unit, ?string $returnTo): array
+    private function buildReceiptPanel(int $clinic, array $record, ?array $patient, ?string $unit, ?string $returnTo, array $payments): array
     {
         if (!in_array($record['transaction_type'], ['payment', 'invoice'], true)
             || !$this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
@@ -6141,7 +6141,7 @@ class Finance extends BaseController
         }
         try {
             $service = new \App\Services\ReceiptAllocation($this->db);
-            $info = $service->inspect($clinic, $record, $today, $history);
+            $info = $service->inspect($clinic, $record, $today, $history, $payments);
             $panel['void'] = !empty($info['funds']['void']);
             $panel['classification'] = [
                 'status' => $info['classification'],

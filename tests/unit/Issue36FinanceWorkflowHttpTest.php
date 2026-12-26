@@ -17,6 +17,7 @@ require_once dirname(__DIR__) . '/_support/PhaseBFixture.php';
 require_once dirname(__DIR__, 2) . '/scripts/TestDatabasePreflight.php';
 
 use App\Libraries\ApiRuntimeContext;
+use App\Libraries\PatientHistoryReturn;
 use App\Libraries\StudioContext;
 use App\Models\ApiTokenModel;
 use App\Services\FinanceSettlementRequestService;
@@ -418,19 +419,18 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     #[\PHPUnit\Framework\Attributes\TestWith(['void', '100.00', null], 'unlinked void')]
     #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00', '80.00'], 'linked partial refund')]
     #[\PHPUnit\Framework\Attributes\TestWith(['void', '100.00', '0.00'], 'linked void')]
-    public function testPatientCashSummaryRequiresReconciledReversals(string $type, string $amount, ?string $net): void
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00', null, 'payment'], 'linked plus unexpected payment')]
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00', null, 'refund'], 'linked plus unexpected refund')]
+    public function testPatientCashSummaryRequiresReconciledReversals(
+        string $type, string $amount, ?string $net, ?string $extra = null
+    ): void
     {
         $today = gmdate('Y-m-d');
         $id = $this->insertFinance(['transaction_id' => 'CASH-HISTORY', 'transaction_date' => $today,
             'paid_date' => $today, 'created_at' => $today . ' 10:00:00']);
         $scope = ['clinic_id' => $this->clinic, 'finance_id' => $id];
-        if ($net === null) {
-            $this->db->table('finance_payments')->insert($scope + [
-                'type' => $type, 'amount' => $amount, 'currency' => 'ILS', 'amount_original' => $amount,
-                'exchange_rate' => '1.000000', 'payment_date' => $today, 'payment_method' => 'cash',
-                'liquidity_account' => 'safe_cash', 'created_by' => $this->actor, 'created_at' => $today . ' 11:00:00',
-            ]);
-        } else {
+        $linked = $net !== null || $extra !== null;
+        if ($linked) {
             $path = "finance/$id/receipt-link";
             $terms = ['key' => bin2hex(random_bytes(16)), 'operation' => $type, 'reason' => 'Confirmed correction',
                 'rendered_clinic_id' => (string) $this->clinic];
@@ -441,15 +441,22 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString('review_link=', $review->response()->getHeaderLine('Location'));
             $this->webPost($path, ['confirm' => '1'] + $terms);
         }
-        $events = fn() => $this->db->table('finance_payments')->where($scope)->get()->getResultArray();
+        if ($net === null) {
+            $this->db->table('finance_payments')->insert($scope + [
+                'type' => $extra ?? $type, 'amount' => $amount, 'currency' => 'ILS', 'amount_original' => $amount,
+                'exchange_rate' => '1.000000', 'payment_date' => $today, 'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash', 'created_by' => $this->actor, 'created_at' => $today . ' 11:00:00',
+            ]);
+        }
+        $events = fn() => $this->db->table('finance_payments')->where($scope)->orderBy('id')->get()->getResultArray();
         $before = $events();
-        self::assertSame([$amount], array_column($before, 'amount'));
-        self::assertSame([$type], array_column($before, 'type'));
-        self::assertSame($net === null ? 0 : 1, $this->db->table('finance_receipt_links')->where([
+        self::assertSame($extra ? [$amount, $amount] : [$amount], array_column($before, 'amount'));
+        self::assertSame($extra ? [$type, $extra] : [$type], array_column($before, 'type'));
+        self::assertSame((int) $linked, $this->db->table('finance_receipt_links')->where([
             'clinic_id' => $this->clinic, 'receipt_id' => $id, 'operation' => $type,
         ])->countAllResults());
         $trail = (new \App\Services\MoneyTrailService($this->db))->forPatient($this->clinic, $this->patient);
-        self::assertSame(['ILS'], array_column($trail['payment_rows'], 'booked_unit'));
+        self::assertSame($extra ? ['ILS', 'ILS'] : ['ILS'], array_column($trail['payment_rows'], 'booked_unit'));
         self::assertSame($net === null, !empty($trail['finance_rows'][0]['standalone_receipt_ambiguous']));
         self::assertSame(100.0, $trail['summary']['cash_received']);
         self::assertSame($net === null ? null : (float) $amount, $trail['summary']['refunded']);
@@ -473,6 +480,25 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 self::assertStringContainsString(lang('ReceiptLink.reasonUnlinkedPayments', [], $locale), $doc->textContent);
                 self::assertStringNotContainsString(lang('ReceiptLink.reasonCurrencyUnverified', [], $locale), $doc->textContent);
             }
+        }
+        if ($extra) {
+            foreach (["finance/$id", "finance/$id/invoice"] as $url) {
+                $this->login('en');
+                $page = $this->withSession()->get($url);
+                $page->assertStatus(200);
+                self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable', [], 'en'), $page->getBody(), $url);
+                self::assertStringNotContainsString('data-rl-form="refund"', $page->getBody());
+            }
+        }
+        if ($linked) {
+            ApiRuntimeContext::clear();
+            session()->destroy();
+            $document = $this->withHeaders(['Authorization' => 'Bearer ' . $this->apiToken, 'X-Clinic-Id' => (string) $this->clinic,
+                'Accept' => 'application/json'])->get("api/v1/finances/$id");
+            $document->assertStatus(200);
+            $data = json_decode($document->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame($net, $data['standalone_receipt']['net_base']);
+            self::assertSame($extra !== null, !empty($data['standalone_receipt_ambiguous']));
         }
         self::assertSame($before, $events());
     }
@@ -636,19 +662,108 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         return [$invoice, ...$receipts];
     }
 
+    public function testLedgerHistoryReferenceRestoresOnlyValidatedFiltersForSamePatient(): void
+    {
+        $url = "patient/$this->patient/history-reference";
+        $headers = ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'];
+        $filters = ['q' => 'اختبار & ledger', 'start' => '2026-01-02', 'end' => '2026-12-25'];
+        $page = $this->webPost($url, ['q' => '  ' . $filters['q'] . '  ', 'tab' => 'details', 'before' => 'ignored'] + $filters, $headers);
+        $page->assertStatus(200);
+        self::assertStringContainsString('no-store', $page->response()->getHeaderLine('Cache-Control'));
+        self::assertFalse($page->response()->hasHeader('Location'));
+        $body = json_decode($page->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['history_ref', 'csrf_token'], array_keys($body));
+        self::assertNotEmpty($body['csrf_token']);
+        $ref = $body['history_ref'];
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/D', $ref);
+        self::assertSame($filters, PatientHistoryReturn::restore(session(), $this->patient, $ref));
+        self::assertNull(PatientHistoryReturn::restore(session(), $this->secondPatient, $ref));
+        $same = $this->webPost($url, $filters, $headers);
+        self::assertSame($ref, json_decode($same->getJSON(), true, flags: JSON_THROW_ON_ERROR)['history_ref']);
+        $query = http_build_query(['history_q' => $filters['q'], 'history_start' => $filters['start'], 'history_end' => $filters['end']]);
+        foreach (["history_ref=$ref", $query, 'ledger_query=' . bin2hex($filters['q']) . '&history_start=2026-01-02&history_end=2026-12-25'] as $args) {
+            $get = $this->withSession()->withHeaders([])->get("patient/$this->patient?tab=finances&$args");
+            $get->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($get->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            foreach (['q' => 'historySearch', 'start' => 'startDate', 'end' => 'endDate'] as $key => $control) {
+                self::assertSame($filters[$key], $doc->getElementById($control)->getAttribute('value'));
+            }
+        }
+        $pending = $this->webPost($url, ['q' => 'pending'], $headers);
+        $draft = json_decode($pending->getJSON(), true, flags: JSON_THROW_ON_ERROR)['history_ref'];
+        foreach ([$draft, 'clear', str_repeat('0', 32)] as $suffix) {
+            $get = $this->withSession()->withHeaders([])->get("patient/$this->patient?tab=finances&history_ref=$ref&ledger_draft=$suffix");
+            $get->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($get->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            self::assertSame($filters['q'], $doc->getElementById('historySearch')->getAttribute('value'));
+            $panel = $doc->getElementById('finances-content');
+            self::assertSame($ref, $panel->getAttribute('data-history-ref'));
+            self::assertSame(PatientHistoryReturn::restoreLedgerDraft(session(), $this->patient, $suffix),
+                json_decode($panel->getAttribute('data-ledger-draft'), true));
+        }
+        $empty = $this->webPost($url, ['q' => '  ', 'start' => ''], $headers);
+        $empty->assertStatus(200);
+        self::assertNull(json_decode($empty->getJSON(), true, flags: JSON_THROW_ON_ERROR)['history_ref']);
+        session()->removeTempdata('patient_history_' . $ref);
+        self::assertNull(PatientHistoryReturn::restore(session(), $this->patient, $ref));
+    }
+
+    public function testLedgerHistoryReferenceRequiresCsrf(): void
+    {
+        $this->expectException(\CodeIgniter\Security\Exceptions\SecurityException::class);
+        $this->withSession()->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'])
+            ->post("patient/$this->patient/history-reference", ['q' => 'private', 'rendered_context' => StudioContext::marker()]);
+    }
+
+    public function testLedgerHistoryReferenceRejectsInvalidFiltersOrContext(): void
+    {
+        $url = "patient/$this->patient/history-reference";
+        $headers = ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'];
+        foreach ([['q' => ['nested']], ['q' => "invalid\nquery"], ['q' => "\xFF"], ['q' => str_repeat('x', 201)],
+            ['start' => '2026-02-29'], ['end' => 'today'], ['start' => '2026-02-02', 'end' => '2026-02-01']] as $bad) {
+            $this->webPost($url, $bad, $headers)->assertStatus(400);
+        }
+        $this->webPost($url, ['q' => 'private', 'rendered_context' => 'stale'], $headers)->assertStatus(403);
+        $this->webPost($url, ['q' => 'private', 'rendered_context' => null], $headers)->assertStatus(403);
+        $this->webPost($url, ['q' => 'private'])->assertStatus(403);
+        $this->db->table('patients')->insert(['clinic_id' => $this->otherClinic, 'patient_id' => 'FOREIGN',
+            'first_name' => 'Other', 'last_name' => 'Patient', 'gender' => 'other', 'status' => 'active', 'created_by' => $this->actor]);
+        $other = (int) $this->db->insertID();
+        $this->webPost("patient/$other/history-reference", ['q' => 'private'], $headers)->assertStatus(404);
+        self::assertSame([], array_values(preg_grep('/^patient_history_/', session()->getTempKeys())));
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['patients'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['finance'])]
+    public function testLedgerHistoryReferenceRequiresBothViewPermissions(string $module): void
+    {
+        $id = $this->db->table('permissions')->where(['module' => $module, 'action' => 'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $id])->delete();
+        $this->login();
+        $page = $this->webPost("patient/$this->patient/history-reference", ['q' => 'private'],
+            ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json']);
+        $page->assertStatus(403);
+        self::assertStringNotContainsString('history_ref', $page->getBody());
+        self::assertSame([], array_values(preg_grep('/^patient_history_/', session()->getTempKeys())));
+    }
+
     public function testReceiptBackPreservesOnlyTheSamePatientsLedgerContext(): void
     {
         $receipt = $this->insertFinance([]);
         $origin = "patient/$this->patient?tab=finances&ledger_sort=2&ledger_dir=asc&history_ref="
             . str_repeat('a', 32) . '&ledger_page=2';
-        foreach ([$origin, "patient/$this->secondPatient?tab=finances", "patients/$this->secondPatient", $origin . '&url=other'] as $path) {
+        $valid = [$origin, $origin . '&ledger_draft=clear', $origin . '&ledger_draft=' . str_repeat('b', 32)];
+        foreach ([...$valid, "patient/$this->secondPatient?tab=finances", "patients/$this->secondPatient",
+            $origin . '&url=other', $origin . '&ledger_draft=raw'] as $path) {
             $html = $this->withSession()->get("finance/$receipt?return_to=" . rawurlencode($path))->getBody();
             $doc = new \DOMDocument();
             $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
             $links = new \DOMXPath($doc);
-            $expected = base_url($path === $origin ? $origin : 'finance');
+            $expected = base_url(in_array($path, $valid, true) ? $path : 'finance');
             self::assertGreaterThan(0, $links->query("//a[@href='$expected']")->length);
-            if ($path !== $origin) {
+            if (!in_array($path, $valid, true)) {
                 self::assertSame(0, $links->query("//a[@href='" . base_url($path) . "']")->length);
                 self::assertStringNotContainsString(rawurlencode($path), $html);
             }
@@ -696,6 +811,12 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'created_at' => $today . ' 11:00:00', 'updated_at' => $today . ' 11:00:00',
         ]);
         $this->insertFinance(['transaction_id' => 'MISSING', 'currency' => '', 'paid_date' => $today, 'transaction_date' => $today]);
+        $linked = $this->insertFinance(['transaction_id' => 'LINKED', 'paid_date' => $today, 'transaction_date' => $today]);
+        $terms = ['key' => bin2hex(random_bytes(16)), 'operation' => 'refund', 'reason' => 'Partial return',
+            'rendered_clinic_id' => (string) $this->clinic, 'amount' => '20.00', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash'];
+        $this->webPost("finance/$linked/receipt-link", $terms);
+        $this->webPost("finance/$linked/receipt-link", ['confirm' => '1'] + $terms);
+        self::assertSame(1, $this->db->table('finance_receipt_links')->where(['clinic_id' => $this->clinic, 'receipt_id' => $linked])->countAllResults());
         $counts = [];
         $pairs = 0;
         foreach ([1, 40] as $size) {
@@ -707,6 +828,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             foreach (['finance?day_page=1', "patient/$this->patient?tab=finances", 'finance/getFinancesData'] as $path) {
                 $reads = ['links' => 0, 'children' => 0, 'clinic_dates' => 0];
                 $total = 0;
+                // Give both sizes the same cold schema cache, independent of the fixture setup queries.
+                $this->db->resetDataCache();
                 $listener = static function ($query) use (&$reads, &$total): void {
                     $total++;
                     $sql = str_replace('`', '', $query->getQuery());
@@ -727,12 +850,14 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $page->assertStatus(200);
                 $counts[$size][$path] = $total;
                 self::assertSame(1, $reads['links'], $path);
-                self::assertSame(1, $reads['children'], $path);
+                // The patient trail already has the complete joined payment history.
+                self::assertSame(str_starts_with($path, 'patient/') ? 0 : 1, $reads['children'], $path);
                 self::assertSame(str_starts_with($path, 'patient/') ? 0 : 1, $reads['clinic_dates'], $path);
                 if ($list) {
                     $rows = array_column(json_decode($page->getJSON(), true, flags: JSON_THROW_ON_ERROR)['data'], null, 'transaction_id');
                     self::assertFalse($rows['MISSING']['can_correct_receipt']);
                     self::assertTrue($rows['DIRECT-1']['can_correct_receipt']);
+                    self::assertTrue($rows['LINKED']['can_correct_receipt']);
                 } elseif ($size === 1 || $path === 'finance?day_page=1') {
                     self::assertSame(0, preg_match("/correct_receipt={$first}[&#]/", $page->getBody()), $path);
                     self::assertSame(1, preg_match("/correct_receipt={$second}[&#]/", $page->getBody()), $path);
@@ -918,6 +1043,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $read = fn() => $this->db->table('finances')->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
         $before = $read();
         $edit = $this->withSession()->get("finance/$invoice/edit")->getBody();
+        self::assertStringContainsString('<h1>' . lang('Finance.internalNote') . '</h1>', $edit);
+        self::assertStringContainsString('>' . lang('Finance.saveInternalNote') . '</button>', $edit);
         self::assertStringContainsString('name="internal_note"', $edit);
         self::assertStringContainsString('name="rendered_context"', $edit);
         $response = $this->webPost("finance/$invoice/update", ['internal_note' => 'Reviewed released allocation']);
@@ -1054,6 +1181,69 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($first, $this->webPost($action, $post)->response()->getHeaderLine('Location'));
             self::assertSame(count($keys), $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
         }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([true], 'creator retains view')]
+    #[\PHPUnit\Framework\Attributes\TestWith([false], 'create only at retry')]
+    public function testApiCreationRetryNeverExposesLaterChanges(bool $canView): void
+    {
+        ApiRuntimeContext::clear();
+        session()->destroy();
+        $headers = ['Authorization' => 'Bearer ' . $this->apiToken, 'X-Clinic-Id' => (string) $this->clinic, 'Accept' => 'application/json'];
+        $post = fn(array $terms) => $this->withHeaders($headers)->withBodyFormat('json')->post('api/v1/finances', $terms);
+        $terms = $this->replacementTerms() + ['amount_paid' => '89.50', 'liquidity_account' => 'bank', 'notes' => 'Original receipt'];
+        $first = $post($terms);
+        $first->assertStatus(201);
+        $original = json_decode($first->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        $id = (int) $original['id'];
+        $path = "api/v1/finances/$id";
+        $etag = $this->withHeaders($headers)->get($path)->response()->getHeaderLine('ETag');
+        $this->withHeaders(['If-Match' => $etag] + $headers)->withBodyFormat('json')
+            ->put($path, ['notes' => 'Later private note'])->assertStatus(200);
+        if (!$canView) {
+            $permissions = $this->db->table('permissions')->where('module', 'finance')->where('action !=', 'create')->get()->getResultArray();
+            $this->db->table('role_permissions')->where('role_id', $this->role)->whereIn('permission_id', array_column($permissions, 'id'))->delete();
+        }
+        $this->withHeaders($headers)->get($path)->assertStatus($canView ? 200 : 403);
+        $retry = $post(array_reverse($terms, true));
+        $retry->assertStatus(201);
+        self::assertSame($original, json_decode($retry->getJSON(), true, flags: JSON_THROW_ON_ERROR));
+        $post(['notes' => 'Later private note'] + $terms)->assertStatus(409);
+        $request = $this->db->table('finance_settlement_requests')->where(['clinic_id' => $this->clinic, 'operation' => 'finance_create'])->get()->getRowArray();
+        self::assertStringNotContainsString('Original receipt', $request['result_json']);
+        self::assertSame(['Later private note'], array_column($this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getResultArray(), 'notes'));
+        self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_id' => $id,
+            'entity_type' => 'finance', 'action' => 'create'])->countAllResults());
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false], 'legacy completion')]
+    #[\PHPUnit\Framework\Attributes\TestWith([true], 'unavailable creation evidence')]
+    public function testApiCreationRetryWithoutOriginalEvidenceReturnsOnlyAcknowledgement(bool $withEvidence): void
+    {
+        $terms = $this->replacementTerms() + ['amount_paid' => '89.50', 'liquidity_account' => 'bank'];
+        $requests = new FinanceSettlementRequestService($this->db);
+        self::assertTrue($this->db->transBegin());
+        $claim = $requests->claimCreation($this->clinic, $this->actor, $terms + [
+            'clinic_id' => $this->clinic, 'payment_status' => 'paid', 'balance_due' => 0,
+        ]);
+        $id = $this->insertFinance(['patient_id' => $this->secondPatient, 'notes' => 'Later private note',
+            'amount' => '89.50', 'amount_original' => '89.50', 'amount_paid' => '89.50', 'total_amount' => '89.50',
+            'payment_method' => 'card', 'liquidity_account' => 'bank', 'paid_date' => '2026-12-24', 'transaction_date' => '2026-12-24']);
+        if ($withEvidence) {
+            $requests->completeCreation($claim, $id, 2147483647, ['id' => $id, 'notes' => 'Unavailable audit']);
+        } else {
+            $requests->completeCreation($claim, $id);
+        }
+        self::assertTrue($this->db->transCommit());
+        ApiRuntimeContext::clear();
+        session()->destroy();
+        $retry = $this->withHeaders(['Authorization' => 'Bearer ' . $this->apiToken, 'X-Clinic-Id' => (string) $this->clinic,
+            'Accept' => 'application/json'])->withBodyFormat('json')->post('api/v1/finances', $terms);
+        $retry->assertStatus(201);
+        $result = json_decode($retry->getJSON(), true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame(['id'], array_keys($result));
+        self::assertSame($id, (int) $result['id']);
+        self::assertSame(1, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
     public function testApiStandaloneCreationReplayRejectsChangesAndPreservesLegacyClients(): void

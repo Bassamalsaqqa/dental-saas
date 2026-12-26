@@ -36,11 +36,15 @@ foreach (['timeline', 'appointments', 'examinations', 'treatments'] as $tab) {
 }
 $ledgerPath = 'patient/101?tab=finances';
 $sort = '&ledger_sort=6&ledger_dir=asc';
-foreach ([$ref, $sort . '&ledger_page=2', $sort . $ref . '&ledger_page=2'] as $context) {
+$draft = '&ledger_draft=' . str_repeat('f', 32);
+$check(!PatientHistoryReturn::isDestination($patient, 'patient/101?tab=timeline' . $draft), 'Only finance accepts ledger drafts');
+foreach ([$ref, $sort . '&ledger_page=2', $sort . $ref . '&ledger_page=2', $draft, $sort . $ref . '&ledger_page=2' . $draft,
+    $sort . $ref . '&ledger_page=2&ledger_draft=clear'] as $context) {
     $check(PatientHistoryReturn::isDestination($patient, $ledgerPath . $context), 'Validated ledger context');
     $check(!PatientHistoryReturn::isDestination(102, $ledgerPath . $context), 'Ledger patient isolation');
 }
-foreach ([$ref . $ref, $ref . '&q=test', '&ledger_sort=7&ledger_dir=desc', '&ledger_sort=0&ledger_dir=down',
+foreach ([$draft . $draft, $draft . $ref, $draft . '&ledger_page=1', '&ledger_draft=raw', '&ledger_draft=' . str_repeat('F', 32),
+    $ref . $ref, $ref . '&q=test', '&ledger_sort=7&ledger_dir=desc', '&ledger_sort=0&ledger_dir=down',
     $sort . '&ledger_page=0', $sort . '&ledger_page=-1', $sort . '&ledger_page=1&return_to=patient/2',
     '&history_ref=raw', '&ledger_dir=asc', '&ledger_page=1&ledger_page=2'] as $invalid) {
     $check(!PatientHistoryReturn::isDestination($patient, $ledgerPath . $invalid), 'Invalid ledger context');
@@ -55,17 +59,22 @@ $filters = ['q'=>'فحص & review', 'start'=>'2023-11-14', 'end'=>'2023-11-15'];
 $selection = $filters + ['tab'=>'examinations', 'before'=>$cursor];
 $refs = $save($selection + ['return_to'=>'//foreign.invalid', 'notes'=>'not a filter']);
 $check($read($refs['filter_ref']) === $filters, 'Resident tabs use only shared filters');
+$restoreDraft = static fn($token) => PatientHistoryReturn::restoreLedgerDraft($session, $patient, $token);
+$check($restoreDraft($refs['filter_ref']) === $filters, 'Draft uses existing scoped filters');
+$check($restoreDraft('clear') === ['q'=>'', 'start'=>'', 'end'=>''], 'Explicit clear preserves the applied selection');
+$check($restoreDraft($refs['page_ref']) === null, 'A page cursor cannot become a draft');
+$check(PatientHistoryReturn::restoreLedgerDraft($session, 102, $refs['filter_ref']) === null, 'Different patient');
 $check($read($refs['page_ref']) === $selection, 'Only validated query fields and continuation');
 $check($save($selection) === $refs && count($session->temp) === 3, 'Same selection reuses references');
 $check(PatientHistoryReturn::restore($session, 102, $refs['page_ref']) === null, 'Patient isolation');
 foreach (['', 'abc', [], $refs['page_ref']."\n", str_repeat('0', 33)] as $token) {
-    $check($read($token) === null, 'Invalid reference');
+    $check($read($token) === null && $restoreDraft($token) === null, 'Invalid reference');
 }
 $scope = $session->scope;
 foreach ([['user_id'=>9], ['active_clinic_id'=>13], ['global_mode'=>true],
     ['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $changed) {
     $session->scope = $changed + $scope;
-    $check($read($refs['page_ref']) === null, 'Other actor, clinic or mode');
+    $check($read($refs['page_ref']) === null && $restoreDraft($refs['filter_ref']) === null, 'Other actor, clinic or mode');
 }
 foreach ([['user_id'=>0], ['active_clinic_id'=>0], ['global_mode'=>true],
     ['is_impersonating'=>true], ['impersonated_clinic_id'=>13]] as $invalid) {
@@ -82,6 +91,9 @@ $check(count($session->temp) === 17 && $session->temp['other_workflow'] && $read
     'Sixteen references maximum, unrelated workflow preserved');
 $single = $save(['q'=>'0'] + $empty);
 $check($single['page_ref'] === $single['filter_ref'] && $read($single['page_ref']) === ['q'=>'0'], 'Literal zero search');
+$check($restoreDraft($single['filter_ref']) === ['q'=>'0', 'start'=>'', 'end'=>''], 'Missing fields and literal zero');
+$session->removeTempdata('patient_history_' . $single['filter_ref']);
+$check($restoreDraft($single['filter_ref']) === null, 'Expired draft');
 $page = $save(['before'=>$cursor] + $empty);
 $check($page['filter_ref'] === null && $read($page['page_ref']) === ['tab'=>'examinations','before'=>$cursor], 'Cursor without filters');
 

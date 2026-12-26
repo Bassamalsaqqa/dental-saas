@@ -904,41 +904,37 @@ class Patient extends BaseController
         }
 
         // Bounded candidate batches preserve explicit continuation, including sparse searches.
-        $historyQuery = ['q' => '', 'start' => null, 'end' => null, 'tab' => 'details', 'before' => null];
         $historyRef = $this->request->getGet('history_ref');
+        $tab = $this->request->getGet('tab');
+        $search = $this->request->getGet('history_q');
+        $start = $this->request->getGet('history_start');
+        $end = $this->request->getGet('history_end');
+        $encoded = $this->request->getGet('ledger_query');
+
         // A newly submitted search replaces the whole selection, including its cursor.
-        if ($historyRef !== null && ($this->request->getGet('history_q') !== null || $this->request->getGet('history_start') !== null
-            || $this->request->getGet('history_end') !== null || $this->request->getGet('ledger_query') !== null)) {
+        if ($search !== null || $start !== null || $end !== null || $encoded !== null) {
             $historyRef = null;
         }
         $savedHistory = PatientHistoryReturn::restore(session(), (int) $id, $historyRef);
         $historyExpired = $historyRef !== null && $savedHistory === null;
-        foreach (['q' => 'history_q', 'start' => 'history_start', 'end' => 'history_end', 'tab' => 'tab'] as $key => $parameter) {
-            $raw = $this->request->getGet($parameter);
-            if ($key !== 'tab' && $raw === null) {
-                $raw = $savedHistory[$key] ?? null;
-            }
-            // Internal return paths accept ASCII only. Validate decoded filters exactly like direct input.
-            if ($key === 'q' && $raw === null && $this->request->getGet('tab') === 'finances') {
-                $encoded = $this->request->getGet('ledger_query');
-                if (is_string($encoded) && preg_match('/^(?:[a-f0-9]{2}){1,800}$/D', $encoded)) {
-                    $raw = hex2bin($encoded);
-                }
-            }
-            if ($raw === null || $raw === '') { continue; }
-            if (!is_string($raw) || preg_match('//u', $raw) !== 1 || mb_strlen($raw) > 200 || preg_match('/[\x00-\x1f\x7f]/', $raw)) {
-                return $this->response->setStatusCode(400)->setBody('Invalid history filter.');
-            }
-            $historyQuery[$key] = trim($raw);
+
+        // Older finance return paths encoded non-ASCII search terms. Apply the same
+        // validation as for direct input and the scoped filter reference.
+        if ($search === null && $tab === 'finances' && is_string($encoded)
+            && preg_match('/^(?:[a-f0-9]{2}){1,800}$/D', $encoded)) {
+            $search = hex2bin($encoded);
         }
-        foreach (['start', 'end'] as $key) {
-            if ($historyQuery[$key] !== null && !\App\Services\ClinicSchedulingSettings::validDate($historyQuery[$key])) {
-                return $this->response->setStatusCode(400)->setBody('Invalid history date.');
-            }
+        try {
+            $historyQuery = self::historyQuery([
+                'q' => $search ?? $savedHistory['q'] ?? null,
+                'start' => $start ?? $savedHistory['start'] ?? null,
+                'end' => $end ?? $savedHistory['end'] ?? null,
+                'tab' => $tab,
+            ]);
+        } catch (\InvalidArgumentException $e) {
+            return $this->response->setStatusCode(400)->setBody($e->getMessage());
         }
-        if ($historyQuery['start'] !== null && $historyQuery['end'] !== null && $historyQuery['start'] > $historyQuery['end']) {
-            return $this->response->setStatusCode(400)->setBody('Invalid history date range.');
-        }
+
         $historyCursor = $historyExpired ? null : $this->request->getGet('history_before');
         if ($historyCursor !== null) {
             if (!is_string($historyCursor) || strlen($historyCursor) > 512 || !preg_match('/^[a-zA-Z0-9_-]+$/D', $historyCursor)
@@ -1149,6 +1145,10 @@ class Patient extends BaseController
         $data['workspace_history'] += PatientHistoryReturn::remember(session(), (int) $id, $historyQuery) + [
             'resumed' => $savedHistory !== null,
             'expired' => $historyExpired,
+            // A draft only repopulates controls. It never selects records or changes pagination.
+            'ledger_draft' => $canViewFinance && $historyQuery['tab'] === 'finances'
+                ? PatientHistoryReturn::restoreLedgerDraft(session(), (int) $id, $this->request->getGet('ledger_draft'))
+                : null,
         ];
 
         // Inactivity alone is not evidence that this workflow archived the file.
@@ -2214,4 +2214,55 @@ class Patient extends BaseController
         return $ordered + $errors;
     }
 
+    private static function historyQuery(array $input): array
+    {
+        $query = ['q' => '', 'start' => null, 'end' => null, 'tab' => 'details', 'before' => null];
+        foreach (['q', 'start', 'end', 'tab'] as $key) {
+            $raw = $input[$key] ?? null;
+            if ($raw === null || $raw === '') { continue; }
+            if (!is_string($raw) || preg_match('//u', $raw) !== 1 || mb_strlen($raw) > 200 || preg_match('/[\x00-\x1f\x7f]/', $raw)) {
+                throw new \InvalidArgumentException('Invalid history filter.');
+            }
+            $query[$key] = trim($raw);
+        }
+        foreach (['start', 'end'] as $key) {
+            if ($query[$key] !== null && !\App\Services\ClinicSchedulingSettings::validDate($query[$key])) {
+                throw new \InvalidArgumentException('Invalid history date.');
+            }
+        }
+        if ($query['start'] !== null && $query['end'] !== null && $query['start'] > $query['end']) {
+            throw new \InvalidArgumentException('Invalid history date range.');
+        }
+        return $query;
+    }
+
+    /** Save filters for a document return without sending search terms in its URL. */
+    public function historyReference($id)
+    {
+        $clinic = (int) session('active_clinic_id');
+        $response = $this->response->setHeader('Cache-Control', 'private, no-store');
+        $error = static fn(int $status) => $response->setStatusCode($status)->setJSON([]);
+        if (!$this->request->isAJAX() || $clinic <= 0 || session('global_mode')
+            || !StudioContext::matchesSubmission($this->request) || !has_permission('finance', 'view')) {
+            return $error(403);
+        }
+        if (!$this->patientModel->select('id')->where('clinic_id', $clinic)->where('id', $id)->first()) {
+            return $error(404);
+        }
+        try {
+            $filters = self::historyQuery([
+                'q' => $this->request->getPost('q'),
+                'start' => $this->request->getPost('start'),
+                'end' => $this->request->getPost('end'),
+                'tab' => 'finances',
+            ]);
+        } catch (\InvalidArgumentException) {
+            return $error(400);
+        }
+        $ref = PatientHistoryReturn::remember(session(), (int) $id, $filters)['filter_ref'];
+        if ($ref === null && ($filters['q'] !== '' || $filters['start'] !== null || $filters['end'] !== null)) {
+            return $error(403);
+        }
+        return $response->setJSON(['history_ref' => $ref]);
+    }
 }

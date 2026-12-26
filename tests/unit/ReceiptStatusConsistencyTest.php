@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Services\FinanceDaySummary;
+use App\Services\FinanceDocumentSummary;
+use App\Services\MoneyTrailService;
 use App\Services\ReceiptAllocation;
 use App\Services\StandaloneReceiptProjection;
 use CodeIgniter\Test\CIUnitTestCase;
@@ -411,7 +413,8 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
             ['currency' => 'USD', 'exchange_rate' => '3.580000', 'amount_original' => '25.00'], [], [], 'fx_converted',
         ];
         $child = ['id' => 34, 'clinic_id' => 7, 'finance_id' => 17, 'currency' => 'ILS', 'exchange_rate' => '1.000000',
-            'amount' => '20.00', 'amount_original' => '20.00', 'payment_date' => '2026-12-23', 'created_at' => '2026-12-23 11:00:00'];
+            'amount' => '20.00', 'amount_original' => '20.00', 'payment_date' => '2026-12-23', 'created_at' => '2026-12-23 11:00:00',
+            'booked_unit' => 'ILS', 'transaction_type' => 'payment'];
         foreach (['payment', 'adjustment', 'void', 'refund'] as $type) {
             yield 'unexpected ' . $type => [[], [compact('type') + $child], [], 'has_unlinked_payments'];
         }
@@ -422,6 +425,12 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         yield 'missing child' => [[], [], [$link], 'has_unlinked_payments'];
         yield 'wrong child identity' => [[], [['id' => 35] + $refund], [$link], 'has_unlinked_payments'];
         yield 'extra child' => [[], [$refund, ['id' => 35, 'type' => 'payment'] + $child], [$link], 'has_unlinked_payments'];
+        yield 'extra refund' => [[], [$refund, ['id' => 35] + $refund], [$link], 'has_unlinked_payments'];
+        yield 'duplicate child' => [[], [$refund, $refund], [$link], 'has_unlinked_payments'];
+        foreach (['amount' => '19.99', 'amount_original' => '21.00', 'payment_date' => '2026-12-22',
+            'exchange_rate' => '2', 'currency' => 'USD', 'booked_unit' => 'USD', 'type' => 'void', 'clinic_id' => 8] as $key => $value) {
+            yield "wrong child $key" => [[], [[$key => $value] + $refund], [$link], 'has_unlinked_payments'];
+        }
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('correctionEvidence')]
@@ -436,9 +445,6 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
             'total_amount' => '89.50', 'balance_due' => '0.00', 'paid_date' => $today, 'transaction_date' => $today,
             'created_at' => '2026-12-23 10:00:00',
         ];
-        if ($history) {
-            $receipt['standalone_receipt'] = StandaloneReceiptProjection::position($receipt, $history);
-        }
         $tables = [
             'settings' => [['setting_value' => 'ILS', 'updated_at' => '2026-01-01 00:00:00']],
             'finance_payments' => $children, ReceiptAllocation::TABLE => $history,
@@ -459,6 +465,33 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         try {
             $service = new ReceiptAllocation($db);
             $detail = $service->inspect(7, $receipt, $today, $history, $children);
+            $projection = new StandaloneReceiptProjection($db);
+            [$receipt] = $projection->withBalances([$receipt], 7, [17 => $children]);
+            self::assertSame([$receipt], $projection->withBalances([$receipt], 7));
+            if ($history) {
+                $account = FinanceDocumentSummary::patientAccount([$receipt], $children, [], 'ILS', $today)['amounts'];
+                $trail = (new \ReflectionMethod(MoneyTrailService::class, 'buildTrail'))->invoke(
+                    new MoneyTrailService($db), [], [$receipt], $children, [], [], 'patient'
+                );
+                $summary = $trail['summary'];
+                $unknown = lang('Finance.historicalBalanceUnavailable');
+                self::assertSame(array_column($children, 'id'), array_column($trail['payment_rows'], 'id'));
+                self::assertSame('89.50 ILS', $account['Finance.moneyReceived']);
+                self::assertSame(89.50, $summary['cash_received']);
+                self::assertSame($expected ? $unknown : '20.00 ILS', $account['Finance.refundsAndVoids']);
+                self::assertSame($expected ? $unknown : '69.50 ILS', $account['Finance.netCashReceived']);
+                self::assertSame($expected ? null : 20.0, $summary['refunded']);
+                self::assertSame($expected ? null : 69.50, $summary['net_settled']);
+                self::assertSame($expected !== null, StandaloneReceiptProjection::status($receipt)['unknown']);
+                if ($expected) {
+                    self::assertNull($detail['funds']);
+                    $config->receiptLinksEnabled = false;
+                    self::assertNull($service->inspect(7, $receipt, $today, $history, $children)['funds']);
+                    $config->receiptLinksEnabled = true;
+                    self::assertSame($unknown, $summary['refunded_display']);
+                    self::assertSame($unknown, $summary['net_settled_display']);
+                }
+            }
             $reasons = $service->batchLedgerRestrictions(7, [$receipt], $today);
             self::assertSame($reasons, $service->batchLedgerRestrictions(7, [$receipt], $today, [17 => $children]));
             $day = FinanceDaySummary::withAuthoritativeVoidStatus(['rows' => [

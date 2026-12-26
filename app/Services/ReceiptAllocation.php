@@ -256,11 +256,17 @@ final class ReceiptAllocation
 
     /**
      * Batched advisory eligibility for payment rows on a patient ledger or finance list (O(1) queries, zero N+1).
-     * Optional payments must be the complete clinic-scoped history grouped by parent, before display filters.
+     * When supplying payments, pass the complete clinic-scoped history grouped by parent
+     * together with the rows projected by withBalances() from that same history.
      * Returns [financeId => reasonCode] for restricted payment rows; omits rows with no advisory restriction.
      */
     public function batchLedgerRestrictions(int $clinic, array $finances, string $today, ?array $paymentsByFinance = null): array
     {
+        if ($paymentsByFinance === null) {
+            $projection = new StandaloneReceiptProjection($this->db);
+            $paymentsByFinance = $projection->ledgerPayments($finances, $clinic);
+            $finances = $projection->withBalances($finances, $clinic, $paymentsByFinance);
+        }
         $reasons = [];
         $candidates = [];
         $units = [];
@@ -299,6 +305,15 @@ final class ReceiptAllocation
                 $reasons[$id] = 'currency_unverified';
                 continue;
             }
+            // Linked children were reconciled during projection. An unlinked receipt must have none.
+            if (!isset($row['standalone_receipt']) && !empty($paymentsByFinance[$id])) {
+                $reasons[$id] = 'has_unlinked_payments';
+                continue;
+            }
+            if (isset($row['standalone_receipt']) && !isset($sr['net_base'])) {
+                $reasons[$id] = 'invalid_link_history';
+                continue;
+            }
             $candidates[$id] = $row;
             $units[$unit][$id] = $row;
             $pid = (int) ($row['patient_id'] ?? 0);
@@ -325,7 +340,10 @@ final class ReceiptAllocation
         }
         foreach ($units as $unit => $unitRows) {
             foreach (array_chunk(array_intersect_key($unitRows, $candidates), 500, true) as $batch) {
-                $reasons += $this->batchPaymentEvidenceIssues($clinic, $unit, $batch, $paymentsByFinance);
+                $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, $batch, $unit, $paymentsByFinance);
+                foreach ($batch as $id => $row) {
+                    if (empty($compatible[$id])) $reasons[$id] = 'currency_unverified';
+                }
             }
         }
         $candidates = array_diff_key($candidates, $reasons);
@@ -384,32 +402,6 @@ final class ReceiptAllocation
             }
         }
         return $reasons;
-    }
-
-    /** Check every child against the same link evidence as inspect(), independently of booked balances. */
-    private function batchPaymentEvidenceIssues(int $clinic, string $unit, array $batch, ?array $payments): array
-    {
-        $history = $issues = [];
-        $ids = array_keys($batch);
-        $payments ??= (new StandaloneReceiptProjection($this->db))->ledgerPayments($batch, $clinic);
-        // The balance projection identifies linked receipts but omits the child IDs and dates.
-        $linked = array_keys(array_filter($batch, static fn(array $row): bool => isset($row['standalone_receipt'])));
-        if ($linked) {
-            foreach ($this->db->table(self::TABLE)
-                ->select('clinic_id, receipt_id, operation, currency, void_payment_id, business_date, amount_base')
-                ->where('clinic_id', $clinic)->whereIn('receipt_id', $linked)->get()->getResultArray() as $leg) {
-                $history[$leg['receipt_id']][] = $leg;
-            }
-        }
-        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, $batch, $unit, $payments);
-        foreach ($ids as $id) {
-            if (!self::verifyReceiptPayments($clinic, $id, $unit, $payments[$id] ?? [], $history[$id] ?? [])) {
-                $issues[$id] = 'has_unlinked_payments';
-            } elseif (empty($compatible[$id])) {
-                $issues[$id] = 'currency_unverified';
-            }
-        }
-        return $issues;
     }
 
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
@@ -730,6 +722,7 @@ final class ReceiptAllocation
         foreach ($rows as $row) {
             $public[] = [
                 'id' => (int)$row['id'],
+                'clinic_id' => $clinic,
                 'receipt_id' => (int)$row['receipt_id'],
                 'invoice_id' => $row['invoice_id'] !== null ? (int)$row['invoice_id'] : null,
                 'void_payment_id' => isset($row['void_payment_id']) ? (int)$row['void_payment_id'] : null,
@@ -793,7 +786,7 @@ final class ReceiptAllocation
     }
 
     /** Exact 1:1 bijection between finance_payments on a direct receipt and void/refund links. */
-    private static function verifyReceiptPayments(int $clinic, int $source, string $unit, array $payments, array $history): bool
+    public static function verifyReceiptPayments(int $clinic, int $source, string $unit, array $payments, array $history): bool
     {
         $expected = [];
         foreach ($history as $leg) {
@@ -833,7 +826,9 @@ final class ReceiptAllocation
             } catch (\DomainException) {
                 return false;
             }
-            if (($payment['currency'] ?? null) !== $unit || !preg_match('/^1(?:\.0+)?$/D', (string)($payment['exchange_rate'] ?? ''))) {
+            if (($payment['currency'] ?? null) !== $unit
+                || (array_key_exists('booked_unit', $payment) && $payment['booked_unit'] !== $unit)
+                || !preg_match('/^1(?:\.0+)?$/D', (string)($payment['exchange_rate'] ?? ''))) {
                 return false;
             }
             unset($expected[$pid]);
@@ -1021,6 +1016,13 @@ final class ReceiptAllocation
             return ['reason_code' => 'clinic_mismatch', 'restricted_reason' => 'restricted'] + $base;
         }
         $history ??= self::history($this->db, $clinic, $source);
+        // Even read-only and voided receipts must reconcile before we can quote any funds.
+        if ($history) {
+            $payments ??= $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $source])->get()->getResultArray();
+            if (!self::verifyReceiptPayments($clinic, $source, $unit, $payments, $history)) {
+                return ['reason_code' => 'has_unlinked_payments', 'restricted_reason' => self::restrictionReasonKey('has_unlinked_payments')] + $base;
+            }
+        }
         $funds = null;
         try {
             $total = Money::nonNegative($receipt['total_amount'] ?? null);
@@ -1085,10 +1087,10 @@ final class ReceiptAllocation
             return ['reason_code' => 'has_provider_payouts', 'restricted_reason' => self::restrictionReasonKey('has_provider_payouts')] + $base;
         }
         $payments ??= $this->db->table('finance_payments')->where(['clinic_id' => $clinic, 'finance_id' => $source])->orderBy('id')->get()->getResultArray();
-        if (!self::verifyReceiptPayments($clinic, $source, $unit, $payments, $history)) {
+        if (!$history && $payments) {
             return ['reason_code' => 'has_unlinked_payments', 'restricted_reason' => self::restrictionReasonKey('has_unlinked_payments')] + $base;
         }
-        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, [$receipt], $unit);
+        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, [$receipt], $unit, [$source => $payments]);
         if (empty($compatible[$source])) {
             return ['reason_code'=>'currency_unverified', 'restricted_reason'=>self::restrictionReasonKey('currency_unverified')] + $base;
         }

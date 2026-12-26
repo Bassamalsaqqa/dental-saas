@@ -20,7 +20,8 @@ final class PatientHistoryReturn
         }
         $tabs = '(?:timeline|appointments|examinations|treatments)(?:&history_ref=[a-f0-9]{32})?'
             . '|details|prescriptions|attachments|contracts'
-            . '|finances(?:&ledger_sort=[0-6]&ledger_dir=(?:asc|desc))?(?:&history_ref=[a-f0-9]{32})?(?:&ledger_page=[1-9][0-9]{0,8})?';
+            . '|finances(?:&ledger_sort=[0-6]&ledger_dir=(?:asc|desc))?(?:&history_ref=[a-f0-9]{32})?(?:&ledger_page=[1-9][0-9]{0,8})?'
+            . '(?:&ledger_draft=(?:[a-f0-9]{32}|clear))?';
         return preg_match('#^patients?/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
     }
 
@@ -36,7 +37,7 @@ final class PatientHistoryReturn
         return [$actor, $clinic, $patientId, $acting];
     }
 
-    /** Called only after Patient::show and the history reader have validated the selection. */
+    /** Store only validated filters and, for a workspace page, its validated continuation. */
     public static function remember(object $session, int $patientId, array $query): array
     {
         $refs = ['filter_ref' => null, 'page_ref' => null];
@@ -130,6 +131,17 @@ final class PatientHistoryReturn
     public static function restore(object $session, int $patientId, mixed $ref): ?array
     {
         return self::read($session, self::PREFIX, $patientId, $ref);
+    }
+
+    /** The pending controls are independent of the filters and cursor that selected the visible rows. */
+    public static function restoreLedgerDraft(object $session, int $patientId, mixed $ref): ?array
+    {
+        $empty = ['q' => '', 'start' => '', 'end' => ''];
+        if ($ref === 'clear') {
+            return self::scope($session, $patientId) === null ? null : $empty;
+        }
+        $saved = self::restore($session, $patientId, $ref);
+        return $saved && !array_diff_key($saved, $empty) ? $saved + $empty : null;
     }
 
     private static function read(object $session, string $prefix, ?int $patientId, mixed $ref): ?array
