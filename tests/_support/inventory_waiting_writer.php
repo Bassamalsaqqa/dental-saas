@@ -25,4 +25,4 @@ echo $db->connID->thread_id."\n";
 $result = (new \App\Services\InventoryUsageService())->record((int) $clinic, [
     'usage_date'=>date('Y-m-d'), 'items'=>[['item_id'=>$item, 'quantity'=>2]],
 ], (int) $actor);
-exit(!$result['success'] && str_contains($result['message'], 'Insufficient stock') && !$db->transDepth ? 0 : 3);
+exit($result['success'] && $result['shortage'] && !$db->transDepth ? 0 : 3);

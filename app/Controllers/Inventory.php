@@ -568,7 +568,7 @@ class Inventory extends BaseController
             'item_name' => 'required|min_length[2]|max_length[100]',
             'category' => 'required|in_list[medication,equipment,supplies,consumables,other]',
             'description' => 'permit_empty|max_length[500]',
-            'quantity' => 'required|integer|greater_than_equal_to[0]',
+            'quantity' => 'required|integer',
             'min_quantity' => 'required|integer|greater_than_equal_to[0]',
             'unit_price' => 'required|decimal|greater_than_equal_to[0]',
             'unit' => 'permit_empty|in_list[pieces,boxes,bottles,tubes,packs,sets]',
@@ -617,10 +617,16 @@ class Inventory extends BaseController
                     $inventoryData['supplier_id'] = $row['supplier_id'];
                     $inventoryData['supplier'] = $row['supplier'];
                 }
-                $quantity = InventoryStockService::integer($inventoryData['quantity'],true);
+                // A descriptive edit may preserve a recorded deficit, never create or deepen one.
+                $quantity = (int) $row['quantity'];
+                if ((string) $inventoryData['quantity'] === (string) $quantity) {
+                    unset($inventoryData['quantity']);
+                } else {
+                    $quantity = InventoryStockService::integer($inventoryData['quantity'], true);
+                }
                 $expected = $this->request->getPost('expected_quantity');
                 if ($expected !== null && $expected !== '') {
-                    if (InventoryStockService::integer($expected,true) !== (int)$row['quantity']) {
+                    if (!is_scalar($expected) || (string) $expected !== (string) $row['quantity']) {
                         throw new \DomainException(lang('Inventory.stockChangedRefresh'));
                     }
                 } elseif ($quantity !== (int)$row['quantity']) {
@@ -835,7 +841,7 @@ class Inventory extends BaseController
             COUNT(*) AS total_items,
             COUNT(CASE WHEN status = 'active' THEN 1 END) AS active_items,
             COUNT(CASE WHEN status = 'active' AND quantity <= min_quantity THEN 1 END) AS low_stock_items,
-            COUNT(CASE WHEN status = 'active' AND quantity = 0 THEN 1 END) AS out_of_stock_items,
+            COUNT(CASE WHEN status = 'active' AND quantity <= 0 THEN 1 END) AS out_of_stock_items,
             SUM(CASE WHEN status = 'active' THEN quantity * unit_price END) AS total_value", false)
             ->where('clinic_id', $clinicId)->first();
         $stats['total_value'] ??= 0;
@@ -1369,13 +1375,12 @@ class Inventory extends BaseController
                 $cost = round((float)$cost,2);
                 $before = (int)$row['quantity'];
                 $after = $before+$quantity;
-                InventoryStockService::integer($after,true);
                 $stock->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
                 $movement = (new InventoryMovementService($this->inventoryModel->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
                 $batchId = null;
                 if ($lotNumber !== '' || $expiry) {
                     $db = $this->inventoryModel->db;
-                    if ($this->batchModel->db !== $db || !$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>$quantity,'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor]) || $db->affectedRows() !== 1) {
+                    if ($this->batchModel->db !== $db || !$this->batchModel->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>min($quantity, max(0, $after)),'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor]) || $db->affectedRows() !== 1) {
                         $rawErrors = $this->batchModel->errors();
                         $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
                         log_message('error', 'Inventory batch insert failed: event=INVENTORY_BATCH_INSERT_FAILED fields={fields}', [
@@ -1507,6 +1512,9 @@ class Inventory extends BaseController
                 return redirect()->to(base_url('inventory/usage-history'))->with('error', lang('Inventory.saveUnconfirmed'));
             }
             return $this->retryUsage($result['message'] ?? lang('Inventory.stockOperationFailed'));
+        }
+        if ($result['shortage']) {
+            session()->setFlashdata('warning', lang('Inventory.usageShortage'));
         }
         return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Studio.noticeUsageSaved'));
     }

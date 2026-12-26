@@ -500,7 +500,7 @@ class Treatment extends BaseController
         ];
 
         try {
-            $treatmentId = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $appointmentContext) {
+            $treatmentId = ClinicalWriteTransaction::run($this->db, function () use (&$usageResult, $clinicId, $treatmentData, $currentUserId, $appointmentContext) {
                 ClinicalWriteTransaction::lockParents(
                     $this->db, (int) $clinicId, $treatmentData['patient_id'],
                     $treatmentData['examination_id']
@@ -578,7 +578,7 @@ class Treatment extends BaseController
             (int) $treatmentData['patient_id'], $examinationId, $context['return_to'] ?? null, $appointmentContext['id'] ?? null
         ) ?? ($examinationId ? 'examination/' . $examinationId : 'treatment');
         return $this->redirectAfterWorkflow($returnTo, [], null, false)
-            ->with('success', lang('Treatment.created'));
+            ->with('success', lang('Treatment.created') . (!empty($usageResult['shortage']) ? ' ' . lang('Inventory.usageShortage') : ''));
     }
 
     public function show($id)
@@ -923,7 +923,7 @@ class Treatment extends BaseController
         }
 
         try {
-            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $treatmentData, $currentUserId, $id, $treatment, $revision, $supplementOnly) {
+            ClinicalWriteTransaction::run($this->db, function () use (&$usageResult, $clinicId, $treatmentData, $currentUserId, $id, $treatment, $revision, $supplementOnly) {
                 $lockedTreatment = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatmentData['patient_id']);
                 $state = $this->editState((int) $clinicId, $lockedTreatment, true);
                 RecordRevision::check($revision, $state['record_revision']);
@@ -1005,7 +1005,7 @@ class Treatment extends BaseController
         $target = $this->request->getPost('return_to');
         $returnTo = $this->editDestination((int) $id, (int) $treatmentData['patient_id'], $treatment, $target);
         return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
-            ->with('success', lang('Treatment.updated'));
+            ->with('success', lang('Treatment.updated') . (!empty($usageResult['shortage']) ? ' ' . lang('Inventory.usageShortage') : ''));
     }
 
     public function delete($id)

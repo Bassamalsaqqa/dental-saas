@@ -813,14 +813,13 @@ class Reports extends BaseController
 
         $result = $this->getActivityOverview($startDate, $endDate, $compareWindow);
         $cash = $this->reportCash((int) $clinicId);
-        $scope = $cash->receiptOverview((int) $clinicId, $startDate, $endDate);
-        $monthlyRevenueData = $cash->receiptKeys((int) $clinicId, null, $endDate)->where('report_date >=', $startDate)
-            ->select("DATE_FORMAT(report_date,'%Y-%m-01') AS period, SUM(total_amount) AS total_amount", false)
-            ->groupBy('period')->orderBy('period')->get()->getResultArray();
+        $scope = $cash->receiptOverview((int) $clinicId, $startDate, $endDate, $compareWindow);
+        $monthlyRevenueData = $scope['monthly'];
+        $comparison = $scope['comparison'];
+        unset($scope['monthly'], $scope['comparison']);
         foreach ($monthlyRevenueData as &$month) {
             $month['month_key'] = substr($month['period'], 0, 7);
             $month['month'] = FinanceDocumentSummary::monthLabel($month['period'], $this->request->getLocale());
-            $month['total_amount'] = (float) $month['total_amount'];
             unset($month['period']);
         }
         unset($month);
@@ -838,9 +837,7 @@ class Reports extends BaseController
             ? null : round(array_sum(array_column($monthlyRevenueData, 'total_amount')), 2);
         $result['charts']['monthly_revenue'] = $monthlyRevenueData;
         if (isset($result['comparison'])) {
-            $result['comparison']['summary']['revenue_this_period'] = $scope['currency'] === 'UNKNOWN' ? null : $cash->comparisonInflow(
-                (int) $clinicId, $compareWindow['start_date'], $compareWindow['end_date']
-            );
+            $result['comparison']['summary']['revenue_this_period'] = $comparison;
         }
         return $result;
     }
@@ -963,112 +960,6 @@ class Reports extends BaseController
             'monthly_appointments' => $this->getMonthlyAppointmentsData($startDate, $endDate, $filters),
             'status_distribution' => $appointments->select('status, COUNT(*) as count')
                 ->groupBy('status')->get()->getResultArray(),
-        ];
-    }
-
-    private function buildFinanceCashLedger(int $clinicId, string $startDate, string $endDate, array $filters = []): array
-    {
-        $ledger = $this->reportCash((int) $clinicId)->ledger($clinicId, $startDate, $endDate);
-        $patient = (int) ($filters['patient_id'] ?? 0);
-        $type = (string) ($filters['transaction_type'] ?? '');
-        $method = (string) ($filters['payment_method'] ?? '');
-        $rows = [];
-        foreach ($ledger['rows'] as $row) {
-            if ($row['event_source'] === 'liquidity_transfer') {
-                continue;
-            }
-            $payout = $row['event_source'] === 'provider_payout_payment';
-            $event = $payout ? 'provider_payout' : $row['event_type'];
-            $expenseRefund = $event === 'vendor_refund' && $type === 'expense';
-            if (($patient > 0 && $row['patient_id'] !== $patient)
-                || ($type !== '' && $type !== $event && !$expenseRefund)
-                || ($method !== '' && $method !== $row['payment_method'])) {
-                continue;
-            }
-            if ($payout) {
-                $row['event_source'] = 'provider_payout';
-            }
-            $rows[] = $row + [
-                'transaction_id' => $row['reference'],
-                'patient_name' => $row['patient_label'],
-                'counterparty_name' => $row['counterparty'],
-                'transaction_type' => $event,
-            ];
-
-        }
-        return $rows;
-    }
-
-    private function summarizeFinanceCashLedger(array $rows): array
-    {
-        $grossCollections = 0.0;
-        $expenseTotal = 0.0;
-        $providerPaidCash = 0.0;
-        $refundCount = 0;
-        $refundTotal = 0.0;
-        $safeCashIn = 0.0;
-        $safeCashOut = 0.0;
-        $externalInflow = 0.0;
-        $externalOutflow = 0.0;
-        $unknownIn = $unknownOut = false;
-
-        foreach ($rows as $row) {
-            $type = (string) ($row['transaction_type'] ?? '');
-            if ($row['signed_amount_base'] === null && $type !== 'adjustment') {
-                if (in_array($type, ['payment', 'vendor_refund'], true)) {
-                    $unknownIn = true;
-                } else {
-                    $unknownOut = true;
-                }
-            }
-            $signed = floatval($row['signed_amount_base'] ?? 0);
-            if ($type !== 'adjustment') {
-                $externalInflow += max(0, $signed);
-                $externalOutflow += max(0, -$signed);
-            }
-            $method = strtolower((string) ($row['payment_method'] ?? ''));
-
-            if (in_array($type, ['payment', 'refund', 'void'], true)) {
-                $grossCollections += $signed;
-            }
-            if (in_array($type, ['expense', 'vendor_refund'], true)) {
-                $expenseTotal -= $signed;
-            }
-            if ($type === 'provider_payout') {
-                $providerPaidCash += abs($signed);
-            }
-            if (in_array($type, ['refund', 'void'], true)) {
-                $refundCount++;
-                $refundTotal += abs($signed);
-            }
-
-            if ($method === 'cash') {
-                if ($type === 'payment' && $signed > 0) {
-                    $safeCashIn += $signed;
-                }
-
-                if (in_array($type, ['refund', 'void', 'expense', 'provider_payout'], true)) {
-                    $safeCashOut += abs($signed);
-                }
-            }
-        }
-
-        $unconverted = array_filter($rows, static fn(array $r): bool => ($r['transaction_type'] ?? '') === 'provider_payout' && $r['amount_base'] === null);
-        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['transaction_type'] ?? '') === 'provider_payout'))));
-        return [
-            'provider_currency_unavailable' => (bool) $unconverted,
-            'provider_cash_summary' => $nativeCash,
-            'external_inflow' => $unknownIn ? null : round($externalInflow, 2),
-            'external_outflow' => $unknownOut ? null : round($externalOutflow, 2),
-            'count' => count($rows),
-            'gross_collections' => round($grossCollections, 2),
-            'expense_total' => round($expenseTotal, 2),
-            'provider_paid_cash' => $unconverted ? null : round($providerPaidCash, 2),
-            'refund_count' => $refundCount,
-            'refund_total' => round($refundTotal, 2),
-            'safe_cash_in' => round($safeCashIn, 2),
-            'safe_cash_out' => $unconverted ? null : round($safeCashOut, 2),
-            'safe_cash_net' => $unconverted ? null : round($safeCashIn - $safeCashOut, 2),
         ];
     }
 

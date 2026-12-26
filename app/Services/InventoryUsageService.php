@@ -63,13 +63,12 @@ class InventoryUsageService
                 }
                 $rows = [];
                 $this->movementService->requireConnection($this->db);
+                $shortage = false;
                 $usageData = [];
                 $totalCost = 0.0;
                 foreach ($items as $id=>$quantity) {
                     $row = $stock->lockRow($clinicId,$id);
-                    if ((int)$row['quantity'] < $quantity) {
-                        throw new \DomainException(lang('Inventory.usageShortage', [$row['item_name']]));
-                    }
+                    $shortage = $shortage || (int) $row['quantity'] < $quantity;
                     $cost = $row['unit_price'] ?? null;
                     if (!is_numeric($cost) || !is_finite((float)$cost) || (float)$cost < 0 || (float)$cost > 99999999.99) {
                         throw new \DomainException(lang('Inventory.usagePriceInvalid'));
@@ -107,7 +106,7 @@ class InventoryUsageService
                         throw new \RuntimeException('Inventory expense was not recorded.');
                     }
                 }
-                $result = ['success'=>true,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
+                $result = ['success'=>true,'shortage'=>$shortage,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
                 if ($audit !== null && !$audit($result)) {
                     throw new \RuntimeException('Failed to record inventory usage activity.');
                 }

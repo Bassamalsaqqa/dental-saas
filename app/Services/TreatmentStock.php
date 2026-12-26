@@ -37,8 +37,7 @@ final class TreatmentStock
     {
         return $model->select('id, item_name, quantity, unit, unit_price'.($withExpiry ? ', status, expiry_date' : ''))
             ->where('clinic_id', $clinicId)
-            ->where('status', 'active')
-            ->where('quantity >', 0);
+            ->where('status', 'active');
     }
 
     /** One extra row answers whether another page exists without counting the catalogue. */

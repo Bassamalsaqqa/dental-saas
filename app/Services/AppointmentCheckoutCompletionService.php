@@ -22,7 +22,7 @@ final class AppointmentCheckoutCompletionService
         $needsExam = in_array($visit['status'] ?? '', ['in_chair', 'checkout'], true)
             && !array_filter($review['examinations'] ?? [], static fn(array $exam): bool =>
                 ClinicalEncounterActionResolver::belongsToVisit((int) ($visit['clinic_id'] ?? 0), $visit, $exam)
-                && in_array($exam['status'] ?? '', ['pending', 'in_progress', 'completed'], true)
+                && in_array($exam['status'] ?? '', \App\Models\ExaminationModel::VISIT_STATUSES, true)
             );
         $issues = [];
         $hasClinicalRecords = !empty($review['examinations'])

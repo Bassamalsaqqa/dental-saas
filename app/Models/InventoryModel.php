@@ -170,7 +170,7 @@ class InventoryModel extends TenantAwareModel
     public function searchInventoryByClinic($clinicId, $searchTerm = null, $limit = 20, $category = null)
     {
         $builder = $this->where('clinic_id', $clinicId)
-                        ->where('quantity >', 0);
+                        ->where('status', 'active');
 
         if ($category) {
             $builder->where('category', $category);
@@ -194,7 +194,7 @@ class InventoryModel extends TenantAwareModel
     {
         return $this->select('inventory.*, 
                             CASE 
-                                WHEN quantity = 0 THEN "out_of_stock"
+                                WHEN quantity <= 0 THEN "out_of_stock"
                                 WHEN quantity <= min_quantity THEN "low_stock"
                                 WHEN expiry_date < CURDATE() THEN "expired"
                                 ELSE "in_stock"
@@ -213,7 +213,7 @@ class InventoryModel extends TenantAwareModel
 
     public function getOutOfStockItems()
     {
-        return $this->where('quantity', 0)
+        return $this->where('quantity <=', 0)
                     ->where('status', 'active')
                     ->orderBy('item_name', 'ASC')
                     ->findAll();
@@ -244,7 +244,7 @@ class InventoryModel extends TenantAwareModel
         $row = $this->db->table($this->table)->select("COUNT(*) AS total_items,
             COALESCE(SUM(status='active' AND quantity>0),0) AS in_stock_items,
             COALESCE(SUM(status='active' AND quantity<=min_quantity),0) AS low_stock_items,
-            COALESCE(SUM(status='active' AND quantity=0),0) AS out_of_stock_items", false)
+            COALESCE(SUM(status='active' AND quantity<=0),0) AS out_of_stock_items", false)
             ->where('clinic_id', $clinicId)->get()->getRowArray();
         return array_map('intval', $row);
     }
@@ -255,7 +255,7 @@ class InventoryModel extends TenantAwareModel
             'total_items' => $this->countAllResults(),
             'active_items' => $this->where('status', 'active')->countAllResults(),
             'low_stock_items' => $this->where('quantity <= min_quantity', null, false)->where('status', 'active')->countAllResults(),
-            'out_of_stock_items' => $this->where('quantity', 0)->where('status', 'active')->countAllResults(),
+            'out_of_stock_items' => $this->where('quantity <=', 0)->where('status', 'active')->countAllResults(),
             'expired_items' => $this->where('expiry_date <', date('Y-m-d'))->where('status', 'active')->countAllResults(),
             'total_value' => $this->selectSum('quantity * unit_price')->where('status', 'active')->first()['quantity * unit_price'] ?? 0,
         ];

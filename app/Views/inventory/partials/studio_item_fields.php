@@ -29,7 +29,7 @@ $categories=$editing?($categories??[]):['medication'=>lang('Inventory.categoryMe
 </div><div class="form-field item-description"><label for="description"><?= esc(lang('Inventory.description')) ?></label><textarea id="description" name="description" rows="2"><?= esc($value('description')) ?></textarea></div></section>
 <section class="form-section"><header><h2><?= esc(lang('Studio.stockAndPrice')) ?></h2></header><div class="item-stock-grid">
     <?php if($editing): ?><input type="hidden" name="expected_quantity" value="<?= esc($value('expected_quantity',$item['quantity']??''),'attr') ?>"><?php endif; ?>
-    <?php $field('quantity','quantityRequired','number','min="0" step="1" required');$field('min_quantity','minimumQuantityRequired','number','min="0" step="1" required'); ?>
+    <?php $field('quantity','quantityRequired','number', $editing && $item['quantity'] < 0 ? 'readonly' : 'min="0" step="1" required');$field('min_quantity','minimumQuantityRequired','number','min="0" step="1" required'); ?>
     <div class="form-field"><label for="unit"><?= esc(lang('Inventory.unit')) ?></label><select id="unit" name="unit"><?php foreach(['pieces','boxes','bottles','tubes','packs','sets'] as $unit): ?><option value="<?= $unit ?>" <?= $value('unit','pieces')===$unit?'selected':'' ?>><?= esc(lang('Inventory.unit'.ucfirst($unit))) ?></option><?php endforeach; ?></select></div>
     <?php $field('unit_price','unitPriceRequired','number','min="0" step="0.01" required'); ?>
 </div></section>

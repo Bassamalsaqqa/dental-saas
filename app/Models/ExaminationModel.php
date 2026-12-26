@@ -7,6 +7,8 @@ use CodeIgniter\Model;
 
 class ExaminationModel extends TenantAwareModel
 {
+    public const VISIT_STATUSES = ['pending', 'in_progress', 'completed'];
+
     /** Page-scoped counts in one query; never reuse a mutable per-patient model builder. */
     public function countByPatientIdsForClinic(int $clinicId, array $patientIds): array
     {
@@ -47,6 +49,8 @@ class ExaminationModel extends TenantAwareModel
                 ->select('id, examination_id, clinic_id, patient_id, appointment_id, status, examination_date, examination_type')
                 ->where('clinic_id', $clinicId)
                 ->whereIn('appointment_id', $chunk)
+                ->where('deleted_at', null)
+                ->whereIn('status', self::VISIT_STATUSES)
                 ->orderBy('id', 'ASC');
 
             $query = $builder->get();

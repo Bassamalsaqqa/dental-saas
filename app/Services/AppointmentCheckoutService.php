@@ -66,6 +66,7 @@ final class AppointmentCheckoutService
             ->join('users u', 'u.id = e.created_by', 'left')
             ->where('e.clinic_id', $clinicId)
             ->where('e.patient_id', $patientId)
+            ->where('e.deleted_at', null)
             ->groupStart()
             ->where('e.appointment_id', $appointmentId)
             ->orWhere('DATE(e.examination_date)', $appointmentDate)

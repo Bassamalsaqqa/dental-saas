@@ -1198,6 +1198,12 @@ PHP;
                 $retry->assertJSONFragment(['error' => 'CONFLICT', 'current_status' => $to]);
             }
             if ($to === 'in_chair') {
+                $cancelled = $this->saveExam($id);
+                $deleted = $this->saveExam($id);
+                $this->db->table('examinations')->where('id', $cancelled)->update(['status' => 'cancelled']);
+                $this->db->table('examinations')->where('id', $deleted)->update(['deleted_at' => date('Y-m-d H:i:s')]);
+                $model = new \App\Models\ExaminationModel($this->db);
+                self::assertSame([], $model->getAssociatedByAppointmentIdsForClinic($this->clinic, [$id])[$id]);
                 $missing = $this->receptionPage("appointment/$id");
                 self::assertCount(0, $missing->query("//input[@name='status' and @value='completed']"));
                 $this->saveExam($id);
@@ -1210,7 +1216,7 @@ PHP;
             self::assertSame($this->actor, (int) end($rows)['user_id']);
         }
         $this->reopenVisit($id, $locale, 'completed', null);
-        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+        self::assertSame(3, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
         foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }

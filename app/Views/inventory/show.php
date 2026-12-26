@@ -1,7 +1,7 @@
 <?php
 helper('asset');include APPPATH.'Views/inventory/partials/movement_labels.php';include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';
 $tr=static fn(string $key)=>lang('Inventory.'.$key);$canEdit=$v4Can('inventory','edit');$canDelete=$v4Can('inventory','delete');$id=(int)$item['id'];
-$stockLabel=$tr((int)$item['quantity']===0?'outOfStockStatus':((int)$item['quantity']<=(int)$item['min_quantity']?'lowStockStatus':'inStockStatus'));
+$stockLabel=$tr((int)$item['quantity']<=0?'outOfStockStatus':((int)$item['quantity']<=(int)$item['min_quantity']?'lowStockStatus':'inStockStatus'));
 $unallocated = (int) ($batches[0]['unallocated_qty'] ?? $item['quantity']);
 $display=static fn($v)=>esc($v===null||$v===''?'—':(string)$v);
 $backLabel = match (strtok($return_to ?? '', '?')) {

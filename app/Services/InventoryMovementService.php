@@ -25,6 +25,23 @@ class InventoryMovementService
         }
     }
 
+    public static function validSource(string $movementType, string $referenceType, int $quantityChange, int $quantityBefore, int $quantityAfter): bool
+    {
+        if (!$quantityChange || $quantityBefore + $quantityChange !== $quantityAfter
+            || min($quantityBefore, $quantityAfter) < -2147483648 || max($quantityBefore, $quantityAfter) > 2147483647
+            || ($quantityAfter < 0 && $quantityChange < 0 && $movementType !== 'usage_consume')) {
+            return false;
+        }
+        return match ($movementType) {
+            'initial_stock' => $quantityBefore === 0 && $quantityChange > 0 && $referenceType === 'inventory_item',
+            'receive_stock' => $quantityChange > 0 && $referenceType === 'inventory_receive',
+            'manual_adjust_in', 'manual_adjust_out' => ($movementType === 'manual_adjust_in') === ($quantityChange > 0)
+                && in_array($referenceType, ['inventory_adjustment', 'inventory_item'], true),
+            'usage_consume' => $quantityChange < 0 && $referenceType === 'inventory_usage',
+            default => false,
+        };
+    }
+
     public function record(
         int $clinicId,
         int $inventoryId,
@@ -40,8 +57,7 @@ class InventoryMovementService
         ?int $batchId = null
     ): int {
         if ($createdBy !== InventoryStockService::actor() || $clinicId < 1 || $inventoryId < 1
-            || $quantityChange === 0 || $quantityBefore + $quantityChange !== $quantityAfter
-            || min($quantityBefore, $quantityAfter) < 0 || max($quantityBefore, $quantityAfter) > 2147483647) {
+            || !self::validSource($movementType, (string) $referenceType, $quantityChange, $quantityBefore, $quantityAfter)) {
             throw new \DomainException('Invalid inventory movement.');
         }
         $unitCost = InventoryStockService::unitCost($unitCost);
@@ -52,15 +68,7 @@ class InventoryMovementService
 
         $this->requireTransaction();
         $active = ApiRuntimeContext::getClinicId() ?? session()->get('active_clinic_id');
-        $valid = match ($movementType) {
-            'initial_stock' => $quantityBefore === 0 && $quantityChange > 0 && $referenceType === 'inventory_item',
-            'receive_stock' => $quantityChange > 0 && $referenceType === 'inventory_receive',
-            'manual_adjust_in', 'manual_adjust_out' => ($movementType === 'manual_adjust_in') === ($quantityChange > 0)
-                && in_array($referenceType, ['inventory_adjustment', 'inventory_item'], true),
-            'usage_consume' => $quantityChange < 0 && $referenceType === 'inventory_usage',
-            default => false,
-        };
-        if (!$valid || $clinicId !== InventoryStockService::integer($active) || $batchId !== null
+        if ($clinicId !== InventoryStockService::integer($active) || $batchId !== null
             || ($movementType === 'usage_consume' ? $referenceId < 1 : $referenceId !== $inventoryId)) {
             throw new \DomainException('Invalid inventory movement reference.');
         }
@@ -71,7 +79,7 @@ class InventoryMovementService
         if ($movementType === 'usage_consume') {
             $this->requireUsage($clinicId, $referenceId, $inventoryId, -$quantityChange);
         }
-        if ($quantityChange < 0) {
+        if ($quantityChange < 0 && $quantityAfter >= 0) {
             $batchId = $this->soleBatch($clinicId, $inventoryId, $quantityBefore);
         }
 
@@ -92,7 +100,7 @@ class InventoryMovementService
         ];
 
         $movementId = $this->insertMovement($payload);
-        if ($batchId !== null || $quantityAfter === 0) {
+        if ($batchId !== null || $quantityAfter <= 0) {
             // At zero no lot can still have stock. A mixed withdrawal still has no single batch ID.
             $balances = $this->db->table('inventory_batches')->where([
                 'clinic_id' => $clinicId, 'inventory_id' => $inventoryId,
@@ -102,7 +110,7 @@ class InventoryMovementService
             } else {
                 $balances->where('remaining_qty >', 0);
             }
-            if (!$balances->update(['remaining_qty' => $quantityAfter, 'updated_at' => date('Y-m-d H:i:s')])
+            if (!$balances->update(['remaining_qty' => max(0, $quantityAfter), 'updated_at' => date('Y-m-d H:i:s')])
                 || ($batchId !== null && $this->db->affectedRows() !== 1)) {
                 throw new \RuntimeException('Inventory batch update failed.');
             }

@@ -100,7 +100,11 @@ expectBatch((int)$latest()['batch_id'] === 11 && (int)$stored(11)['remaining_qty
 expectBatch($stock->adjust(1, 1, 1, 'subtract', 'Count', 7) === 2 && (int)$stored(11)['remaining_qty'] === 2,
     'Adjustment should follow the same lot');
 expectBatch((int)$latest()['batch_id'] === 11 && (int)$latest()['quantity_change'] === -1, 'Linked adjustment');
-expectBatch(!$usage->record(1, $usageInput, 7)['success'] && (int)$stored(11)['remaining_qty'] === 2, 'Insufficient stock');
+$db->transBegin();
+$deficit = $usage->record(1, $usageInput, 7);
+expectBatch($deficit['success'] && $deficit['shortage'] && (int)$stored(11)['remaining_qty'] === 0
+    && $latest()['batch_id'] === null && (int)$latest()['quantity_after'] < 0, 'Unassigned shortage');
+$db->transRollback();
 $single = ['usage_date'=>'2030-01-07', 'items'=>[['item_id'=>1,'quantity'=>1]]];
 $before = $latest();
 $failed = $usage->record(1, $single, 7, [], static fn()=>false);

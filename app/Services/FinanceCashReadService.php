@@ -369,22 +369,41 @@ final class FinanceCashReadService
             ->where('total_amount >', 0);
     }
 
-    /** Keep the verified subtotal and make exclusions visible without another ledger scan. */
-    public function receiptOverview(int $clinic, string $start, string $end): array
+    /** A single receipt snapshot for lifetime totals, monthly points and the previous period. */
+    public function receiptOverview(int $clinic, string $start, string $end, ?array $previous = null): array
     {
         $unit = $this->ledgerUnit($clinic);
         $known = "booked_currency <> 'UNKNOWN' AND booked_currency = " . $this->db->escape($unit);
         $from = $this->db->escape($start);
-        $row = $this->positiveEvents($clinic, null, $end)
-            ->select("SUM(CASE WHEN {$known} THEN total_amount ELSE 0 END) amount,
-                COUNT(CASE WHEN {$known} THEN NULL ELSE 1 END) excluded,
-                COUNT(CASE WHEN {$known} THEN NULL WHEN report_date >= {$from} THEN 1 END) excluded_period", false)
-            ->get()->getRowArray();
+        $prior = $previous ? 'WHEN report_date BETWEEN ' . $this->db->escape($previous['start_date'])
+            . ' AND ' . $this->db->escape($previous['end_date']) . " THEN 'prior'" : '';
+        $rows = $this->positiveEvents($clinic, null, $end)
+            ->select("CASE WHEN report_date >= {$from} THEN DATE_FORMAT(report_date,'%Y-%m-01')
+                       {$prior} ELSE 'older' END period,
+                SUM(CASE WHEN {$known} THEN total_amount ELSE 0 END) amount,
+                COUNT(CASE WHEN {$known} THEN NULL ELSE 1 END) excluded", false)
+            ->groupBy('period')->orderBy('period')->get()->getResultArray();
+
+        $monthly = [];
+        $excluded = 0;
+        $comparison = $unit === 'UNKNOWN' || !$previous ? null : 0.0;
+        foreach ($rows as $row) {
+            if ($row['period'] === 'prior') {
+                $comparison = $row['excluded'] || $unit === 'UNKNOWN' ? null : (float) $row['amount'];
+            } elseif ($row['period'] !== 'older') {
+                $excluded += (int) $row['excluded'];
+                if ($row['amount'] > 0) {
+                    $monthly[] = ['period' => $row['period'], 'total_amount' => (float) $row['amount']];
+                }
+            }
+        }
         return [
             'currency' => $unit,
-            'amount' => $unit === 'UNKNOWN' ? null : round((float) $row['amount'], 2),
-            'excluded' => (int) $row['excluded'],
-            'excluded_period' => (int) $row['excluded_period'],
+            'amount' => $unit === 'UNKNOWN' ? null : round(array_sum(array_column($rows, 'amount')), 2),
+            'excluded' => array_sum(array_column($rows, 'excluded')),
+            'excluded_period' => $excluded,
+            'monthly' => $monthly,
+            'comparison' => $comparison,
         ];
     }
 

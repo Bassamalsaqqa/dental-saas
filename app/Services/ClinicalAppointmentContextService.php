@@ -130,8 +130,9 @@ class ClinicalAppointmentContextService
             }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
             if ($visit && $model instanceof \App\Models\ExaminationModel && $this->db->query(
-                'SELECT id FROM examinations WHERE clinic_id = ? AND patient_id = ? AND appointment_id = ? LIMIT 1 FOR UPDATE',
-                [$clinicId, $row['patient_id'], $visit['id']]
+                $this->db->table('examinations')->select('id')
+                    ->where(['clinic_id' => $clinicId, 'patient_id' => $row['patient_id'], 'appointment_id' => $visit['id'], 'deleted_at' => null])
+                    ->whereIn('status', $model::VISIT_STATUSES)->limit(1)->getCompiledSelect() . ' FOR UPDATE'
             )->getRowArray()) {
                 throw new DomainException(lang('DoctorScheduleSettings.existingExam'));
             }

@@ -54,10 +54,8 @@ try{
  $directory=$model->getDirectoryProvidersByClinic(1,$run);
  $check(count($directory)===4,'Stable directory identities retained across native currencies');
  $check($model->getStatsByClinic($other)===$otherBefore,'Other tenant unchanged');
- $config=config('App');$request=new CodeIgniter\HTTP\IncomingRequest($config,new CodeIgniter\HTTP\SiteURI($config,'finance/reports'),null,new CodeIgniter\HTTP\UserAgent());
- foreach([['Finance','buildFinancialLedger'],['Reports','buildFinanceCashLedger']]as[$class,$method]){
-  $controllerName='App\\Controllers\\'.$class;$controller=new $controllerName();$controller->initController($request,new CodeIgniter\HTTP\Response($config),service('logger'));
-  $reflection=new ReflectionMethod($controller,$method);$ledger=$reflection->invoke($controller,1,$date,$date);$rows=$class==='Finance'?$ledger['rows']:$ledger;
+ foreach(['Finance','Reports'] as $class){
+  $rows=(new \App\Services\FinanceCashReadService($db,$class==='Reports'?1:null))->ledger(1,$date,$date)['rows'];
   $native=array_values(array_filter($rows,static fn($r)=>in_array((int)($r['provider_payout_id']??0),$ids,true)));
   $check(count($native)===3,$class.' retains every owned native cash row');
   $ilsRows=array_values(array_filter($native,static fn($r)=>$r['currency']==='ILS'));$check(count($ilsRows)===1&&(float)$ilsRows[0]['amount_base']===7.0,$class.' known base native cash remains available');

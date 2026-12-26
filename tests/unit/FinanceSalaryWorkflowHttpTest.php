@@ -6208,16 +6208,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([$item,$item,$item,$first,$first,$item,$usage,$usage],array_map('intval',array_column($moves,'reference_id')));
         self::assertSame([], $after['finances']);
 
-        // A shortage on the second item must also leave the first withdrawal unapplied.
-        $lots = $batches();
-        $failed = $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
-            'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>5]]]);
-        $failed->assertRedirect();
-        $retry = $this->rejectedStockUsage($failed);
-        self::assertSame('Insufficient stock for Edited.', $retry['error']);
-        self::assertSame([$first, $item], array_map('intval', array_column($retry['draft']['items'], 'item_id')));
+        // Record actual use even when the second item runs out. No invented lot for the deficit.
+        $this->postFinance('/inventory/record-usage', ['usage_date'=>date('Y-m-d'),
+            'items'=>[['item_id'=>$first, 'quantity'=>1], ['item_id'=>$item, 'quantity'=>6]]])->assertRedirect();
+        self::assertSame(lang('Inventory.usageShortage'), session()->getFlashdata('warning'));
+        $saved = $snapshot();
+        self::assertSame([1, -2], array_map('intval', array_column($saved['inventory'], 'quantity')));
+        self::assertNull(end($saved['inventory_stock_movements'])['batch_id']);
+        self::assertSame(0, (int) $batches()[0]['remaining_qty']);
+        $json("/inventory/$item/adjust", ['type'=>'subtract','adjustment'=>1] + $this->reviewedForm("/inventory/$item", 'adjust'), false);
+        self::assertSame($saved, $snapshot());
+        foreach ([[1, -1, 0], [4, 3, 3]] as [$received, $balance, $remaining]) {
+            $json("/inventory/$item/receive", ['quantity'=>$received,'lot_number'=>"New $received",'unit_cost'=>0]
+                + $this->reviewedForm("/inventory/$item", 'receive'));
+            self::assertSame($balance, (int) $snapshot()['inventory'][1]['quantity']);
+            $lots = array_column($batches(), null, 'lot_number');
+            self::assertSame($remaining, (int) $lots["New $received"]['remaining_qty']);
+        }
         self::assertSame(0, $this->db->transDepth);
-        self::assertSame([$after, $lots], [$snapshot(), $batches()]);
     }
 
     public function testStockCostsAndUnconfirmedCommit(): void
@@ -6408,10 +6416,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         self::assertSame(0, $exit);
         $winner = $this->stockEvidence($probe);
-        self::assertSame([1,1], array_map('intval', array_column($winner['inventory'], 'quantity')));
-        self::assertCount(2, $winner['inventory_usage']);
-        self::assertCount(4, $winner['inventory_stock_movements']);
-        self::assertCount(2, $winner['finances']);
+        self::assertSame([-1,1], array_map('intval', array_column($winner['inventory'], 'quantity')));
+        self::assertCount(3, $winner['inventory_usage']);
+        self::assertCount(5, $winner['inventory_stock_movements']);
+        self::assertCount(3, $winner['finances']);
         $source = $winner['inventory_usage'][1];
         $ledger = new \App\Services\FinanceLedgerService($db);
         self::assertSame((int) $winner['finances'][1]['id'], $ledger->upsertInventoryUsageCogsExpense(
@@ -6424,7 +6432,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         } catch (\DomainException) {
             self::assertSame(0, $db->transDepth);
         }
-        self::assertFalse($record([])['success']);
+        self::assertFalse($record(['items'=>[['item_id'=>$items[0]['item_id'], 'quantity'=>0]]])['success']);
         self::assertSame($winner, $this->stockEvidence($probe));
     }
 
@@ -6512,7 +6520,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $labels = require APPPATH . "Language/$locale/Studio.php";
         self::assertSame($labels['noticeAppointmentBooked'], $visit['message']);
         $db->table('inventory')->insert(['clinic_id'=>$clinic, 'item_name'=>'Synthetic supply', 'category'=>'supplies',
-            'quantity'=>5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>8, 'status'=>'active', 'created_by'=>$this->actor]);
+            'quantity'=>$handoff ? 1 : 5, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>8, 'status'=>'active', 'created_by'=>$this->actor]);
         $item = (int) $db->insertID();
         $treatmentInput = [
             'patient_id'=>$patient, 'appointment_id'=>$visit['id'], 'source_schedule_revision'=>'0',
@@ -6546,9 +6554,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $usage = $row('inventory_usage', ['treatment_id'=>$treatment['id']]);
         self::assertSame($treatmentAuthor, (int) $usage['recorded_by']);
         self::assertSame(16.0, (float) $usage['total_cost']);
-        self::assertSame(3, (int) $row('inventory')['quantity']);
+        self::assertSame($handoff ? -1 : 3, (int) $row('inventory')['quantity']);
         $movement = $row('inventory_stock_movements', ['reference_type'=>'inventory_usage','reference_id'=>$usage['id']]);
         self::assertSame(-2, (int) $movement['quantity_change']);
+        self::assertSame($handoff ? 1 : 5, (int) $movement['quantity_before']);
+        self::assertSame($handoff ? -1 : 3, (int) $movement['quantity_after']);
+        self::assertNull($movement['batch_id']);
         self::assertSame($treatmentAuthor, (int) $movement['created_by']);
         $cost = $row('finances', ['source_entity_type'=>'inventory_usage','source_entity_id'=>$usage['id']]);
         self::assertSame($treatmentAuthor, (int) $cost['created_by']);
@@ -7072,17 +7083,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertContains($cogs, array_column($finance['rows'], 'finance_id'));
         self::assertNotContains($usage, array_column($finance['rows'], 'finance_id'));
         self::assertSame('2026-11-06', array_column($finance['rows'], 'report_date', 'finance_id')[$direct]);
-        $reports = (new \ReflectionClass(\App\Controllers\Reports::class))->newInstanceWithoutConstructor();
-        (new \ReflectionProperty(\App\Controllers\Reports::class,'db'))->setValue($reports,$db);
-        $reportRows = (new \ReflectionMethod($reports, 'buildFinanceCashLedger'))->invoke($reports, ...$window);
-        $report = (new \ReflectionMethod($reports, 'summarizeFinanceCashLedger'))->invoke($reports, $reportRows);
-        self::assertSame(160.0, $report['external_inflow']);
-        self::assertSame(150.0, $report['external_outflow']);
-        $types = $supportsAdjustment ? ['payment','adjustment','void','refund','payment','expense','expense']
-            : ['payment','void','refund','payment','expense','expense'];
-        self::assertSame($types, array_column($reportRows, 'transaction_type'));
-        $patientRows = (new \ReflectionMethod($reports, 'buildFinanceCashLedger'))
-            ->invoke($reports, ...[...$window, ['patient_id'=>$this->patient]]);
+        $read = new \App\Services\FinanceCashReadService($db, $this->clinic);
+        $overview = $read->receiptOverview(...$window);
+        self::assertSame([['period'=>'2026-11-01', 'total_amount'=>160.0]], $overview['monthly']);
+        $patientRows = array_filter($finance['rows'], fn($row) => ($row['patient_id'] ?? null) === $this->patient);
         self::assertContains($direct, array_column($patientRows, 'finance_id'));
         self::assertNotContains($legacy, array_column($patientRows, 'finance_id'));
 

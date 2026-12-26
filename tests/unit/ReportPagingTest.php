@@ -210,6 +210,22 @@ final class ReportPagingTest extends \Tests\Support\PhaseBFixture
         $expected = array_values(array_filter($expected, static fn(array $row) => $row["signed_amount_base"] !== null));
         self::assertCount(255, $expected);
         self::assertNull($cash->comparisonInflow($this->clinic, $date, $date));
+        $reader = new FinanceCashReadService($this->db, $this->clinic);
+        $queries = 0;
+        $count = static function () use (&$queries): void { $queries++; };
+        \CodeIgniter\Events\Events::on('DBQuery', $count);
+        try {
+            $next = $reader->receiptOverview($this->clinic, '2026-12-16', '2027-01-15',
+                ['start_date'=>'2026-11-15', 'end_date'=>$date]);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $count);
+        }
+        self::assertSame(1, $queries);
+        self::assertSame(510.0, $next['amount']);
+        self::assertSame([], $next['monthly']);
+        self::assertNull($next['comparison']);
+        self::assertSame(3, $next['excluded']);
+        self::assertSame(0, $next['excluded_period']);
         $filters = ['report_type'=>'overview','start_date'=>$date,'end_date'=>$date];
         $table = $this->report('buildDetailTables','overview')[0];
         $actual = [];

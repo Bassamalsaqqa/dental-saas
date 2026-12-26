@@ -122,21 +122,12 @@ final class InventoryCorrection
         $change = (int) ($source['quantity_change'] ?? 0);
         $itemId = (int) $item['id'];
         $reference = $source['reference_type'] ?? '';
-        $valid = match ($source['movement_type'] ?? '') {
-            'receive_stock' => $change > 0 && $reference === 'inventory_receive',
-            'initial_stock' => $change > 0 && $reference === 'inventory_item',
-            'manual_adjust_in', 'manual_adjust_out' =>
-                ($change > 0) === ($source['movement_type'] === 'manual_adjust_in')
-                && in_array($reference, ['inventory_adjustment', 'inventory_item'], true),
-            'usage_consume' => $change < 0 && $reference === 'inventory_usage',
-            default => false,
-        };
+        $valid = InventoryMovementService::validSource($source['movement_type'] ?? '', $reference, $change,
+            (int) $source['quantity_before'], (int) $source['quantity_after']);
         if (!$valid || $batches === null || $corrected < 0 || !is_numeric($source['unit_cost'] ?? null)
             || (float) $source['unit_cost'] < 0 || (float) $source['unit_cost'] > 99999999.99
-            || min((int) $source['quantity_before'], (int) $source['quantity_after']) < 0
             || (int) $source['clinic_id'] !== (int) $item['clinic_id'] || (int) $source['inventory_id'] !== $itemId
-            || (int) $source['reference_id'] < 1 || ($reference !== 'inventory_usage' && (int) $source['reference_id'] !== $itemId)
-            || (int) $source['quantity_before'] + $change !== (int) $source['quantity_after']) {
+            || (int) $source['reference_id'] < 1 || ($reference !== 'inventory_usage' && (int) $source['reference_id'] !== $itemId)) {
             return 0;
         }
         $available = $change > 0 ? (int) $item['quantity'] : 2147483647 - (int) $item['quantity'];

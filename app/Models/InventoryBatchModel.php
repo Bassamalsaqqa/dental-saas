@@ -274,7 +274,7 @@ class InventoryBatchModel extends TenantAwareModel
         // up by primary key instead of scanning all movements for each receipt.
         $lots = "SELECT b.id, b.clinic_id, b.inventory_id, b.expiry_date, i.quantity, $depletion
                     CASE
-                        WHEN i.quantity = 0 OR b.remaining_qty = 0 THEN 0
+                        WHEN i.quantity <= 0 OR b.remaining_qty = 0 THEN 0
                         WHEN r.id IS NULL OR b.remaining_qty NOT BETWEEN 0 AND b.received_qty THEN NULL
                         WHEN h.last_empty > r.id AND NOT EXISTS (
                             SELECT 1 FROM $moves restored JOIN $moves original

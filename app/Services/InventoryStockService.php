@@ -106,7 +106,9 @@ class InventoryStockService
 
     public function writeQuantity(int $clinicId, array $row, int $after, array $extra = []): void
     {
-        self::integer($after, true);
+        if ($after < -2147483648 || $after > 2147483647) {
+            throw new \DomainException(lang('Inventory.stockWholeNumber'));
+        }
         $data = array_merge($extra, ['quantity'=>$after, 'updated_at'=>date('Y-m-d H:i:s')]);
         $ok = $this->db->table('inventory')->where('clinic_id', $clinicId)->where('id', $row['id'])->where('quantity', $row['quantity'])->update($data);
         if (!$ok || ($after !== (int) $row['quantity'] && $this->db->affectedRows() !== 1)) {
@@ -127,7 +129,7 @@ class InventoryStockService
             $before = (int) $row['quantity'];
             $delta = $type === 'add' ? $quantity : -$quantity;
             $after = $before + $delta;
-            if ($after < 0 || $after > 2147483647) {
+            if ($after < 0 && $delta < 0) {
                 throw new \DomainException('Insufficient stock or quantity exceeds the supported range.');
             }
             $this->writeQuantity($clinicId,$row,$after);
