@@ -428,6 +428,7 @@ final class OfflineReceiptRecoverySql extends CIUnitTestCase
         $this->withSession()->withHeaders(['Cookie' => $config->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash]);
         return $this->postRenderedFields("/finance/$id/receipt-link", $post + [
             'rendered_clinic_id' => (string) $clinicId,
+            'rendered_context' => StudioContext::marker(),
             $config->tokenName => $hash,
         ]);
     }

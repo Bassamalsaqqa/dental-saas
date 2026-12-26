@@ -71,7 +71,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $config = config('Security');
         $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
         return $this->postRenderedFields("/finance/$id/receipt-link", $post +
-            ['rendered_clinic_id'=>(string)$this->clinic, $config->tokenName=>$hash]);
+            ['rendered_clinic_id'=>(string)$this->clinic, 'rendered_context'=>\App\Libraries\StudioContext::marker(), $config->tokenName=>$hash]);
     }
 
     private function record(int $amount, bool $payment = false, ?string $date = null, array $overrides = []): int
@@ -2220,7 +2220,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $clinic = $this->clinic;
         $actor = $this->actor;
         $receipt = $this->record(100, true);
-        $scope = "receipt_review_{$clinic}_{$actor}_{$receipt}_";
+        $scope = "receipt_review_{$clinic}_{$actor}_{$receipt}_" . \App\Libraries\StudioContext::marker() . '_';
         $draftRef = bin2hex(random_bytes(16));
         session()->setTempdata($scope . 'draft_' . $draftRef, [
             'draft' => ['operation' => 'apply', 'amount' => '10.00'],

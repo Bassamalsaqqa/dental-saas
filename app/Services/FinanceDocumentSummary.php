@@ -179,7 +179,7 @@ final class FinanceDocumentSummary
             return self::totals($entries, $column, 'unit');
         };
         $unknown = lang('Finance.historicalBalanceUnavailable');
-        $balance = $incomplete || $cashUnknown ? [] : self::patientBalance($current, $direct, $receiptCredits);
+        $balance = $incomplete || $cashUnknown ? [] : self::patientBalance($current, $direct, $receiptCredits, $returned);
         return [
             'net_cents' => $balance['net'] ?? null,
             'available_cents' => $balance['available'] ?? null,
@@ -200,9 +200,13 @@ final class FinanceDocumentSummary
     }
 
     /** Invoice positions already include applied money. Only free funds offset the remainder. */
-    private static function patientBalance(array $positions, array $direct, array $credits): array
+    private static function patientBalance(array $positions, array $direct, array $credits, array $returned): array
     {
         $units = [];
+        foreach ($returned as $event) {
+            $units[ProviderCurrencySummary::currency($event['unit'])] = true;
+        }
+        if (!$positions && !$direct) return [];
         $outstanding = $available = 0;
         try {
             foreach ($positions as $position) {

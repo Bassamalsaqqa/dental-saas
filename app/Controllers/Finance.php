@@ -6024,8 +6024,7 @@ class Finance extends BaseController
 
     private function receiptReviewScope(int $clinic, int $actor, int $id): string
     {
-        $scope = "receipt_review_{$clinic}_{$actor}_{$id}_";
-        return session('is_impersonating') ? $scope . StudioContext::marker() . '_' : $scope;
+        return "receipt_review_{$clinic}_{$actor}_{$id}_" . StudioContext::marker() . '_';
     }
 
     private function handleReceiptLink($id)
@@ -6036,8 +6035,7 @@ class Finance extends BaseController
         $input = $this->request->getPost();
         if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
             || ($input['rendered_clinic_id'] ?? null) !== (string)$clinic || !$this->receiptContextAllowed()
-            || ((session('is_impersonating') || array_key_exists('rendered_context', $input) || $this->request->hasHeader('X-Studio-Context'))
-                && !StudioContext::matchesSubmission($this->request))) {
+            || !StudioContext::matchesSubmission($this->request)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 

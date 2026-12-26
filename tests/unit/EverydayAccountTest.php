@@ -31,6 +31,67 @@ final class EverydayAccountTest extends CIUnitTestCase
         self::assertTrue(ImpersonationVisit::allowsClinicWork(false));
     }
 
+    public function testClassifiedAndSameDayCreditsUseOneLookup(): void
+    {
+        $today = '2026-12-26';
+        $rows = $events = [];
+        foreach ([1,2,3,4,5,6] as $id) {
+            $date = in_array($id, [1,4], true) ? $today : '2026-09-19';
+            $rows[$id] = ['id'=>$id, 'clinic_id'=>7, 'patient_id'=>9, 'transaction_type'=>'payment',
+                'paid_date'=>$date, 'transaction_date'=>$date, 'total_amount'=>'100.00'];
+        }
+        foreach ([2=>'patient_advance', 3=>'separate_income', 4=>'patient_advance'] as $id=>$kind) {
+            $events[] = ['entity_id'=>$id, 'metadata'=>json_encode(['classification'=>$kind,
+                'receipt_terms_hash'=>\App\Services\ReceiptAllocation::classificationTermsHash($rows[$id])])];
+        }
+        $rows[4]['patient_id'] = 10;
+        $events[] = ['entity_id'=>5, 'metadata'=>'{'];
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $latest = $this->createMock(\CodeIgniter\Database\BaseBuilder::class);
+        $query = $this->createMock(\CodeIgniter\Database\BaseBuilder::class);
+        $db->expects(self::once())->method('table')->with('activity_logs')->willReturn($latest);
+        $latest->expects(self::once())->method('where')->with(['clinic_id'=>7,'entity_type'=>'finance','action'=>'receipt_classify'])->willReturnSelf();
+        $latest->expects(self::once())->method('whereIn')->with('entity_id', array_keys($rows))->willReturnSelf();
+        $latest->method('select')->willReturnSelf();
+        $latest->method('groupBy')->willReturnSelf();
+        $db->expects(self::once())->method('newQuery')->willReturn($query);
+        $query->method('fromSubquery')->with($latest, 'latest')->willReturnSelf();
+        $query->method('select')->willReturnSelf();
+        $query->method('join')->willReturnSelf();
+        $result = $this->createMock(\CodeIgniter\Database\BaseResult::class);
+        $query->expects(self::once())->method('get')->willReturn($result);
+        $result->method('getResultArray')->willReturn($events);
+        $service = new \App\Services\ReceiptAllocation($db);
+        self::assertSame([1=>10000,2=>10000,3=>0], $service->patientCredits(7, $rows, $today, []));
+    }
+
+    public function testRestrictedZeroDoesNotProveReceiptIntegrity(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->expects(self::never())->method('table');
+        $service = new \App\Services\ReceiptAllocation($db);
+        $row = ['id'=>1, 'clinic_id'=>7, 'transaction_type'=>'payment', 'standalone_receipt'=>['available_base'=>'0.00']];
+        foreach (['ambiguous_legacy_refund','ledger_mismatch','currency_unverified'] as $reason) {
+            self::assertSame([], $service->patientCredits(7, [$row], '2026-12-26', [1=>$reason]));
+        }
+        foreach (['already_voided','restricted_no_refund'] as $reason) {
+            self::assertSame([1=>0], $service->patientCredits(7, [$row], '2026-12-26', [1=>$reason]));
+        }
+        self::assertSame([], $service->patientCredits(8, [$row], '2026-12-26', []));
+    }
+
+    public function testInvoiceCreditAndRefundUnits(): void
+    {
+        $invoice = ['id'=>4,'transaction_type'=>'invoice','total_amount'=>'1000.00','booked_currency'=>'ILS'];
+        $positions = [4=>['id'=>4,'currency'=>'ILS','remaining'=>'0.00','patient_credit'=>'200.00','payment_count'=>0,'history_unknown'=>0]];
+        $summary = static fn($rows) => FinanceDocumentSummary::patientAccount($rows, [], $positions, 'ILS', '2026-12-26');
+        self::assertSame(-20000, $summary([$invoice])['net_cents']);
+        foreach ([null, 'USD'] as $unit) {
+            $refund = ['id'=>5,'transaction_type'=>'refund','total_amount'=>'20.00','booked_currency'=>$unit];
+            self::assertNull($summary([$invoice, $refund])['net_cents']);
+        }
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith(['8600.00', [80000,50000,39000], 691000])]
     #[\PHPUnit\Framework\Attributes\TestWith(['6910.00', [0,0,0], 691000])]
     #[\PHPUnit\Framework\Attributes\TestWith(['7410.00', [0,50000,0], 691000])]

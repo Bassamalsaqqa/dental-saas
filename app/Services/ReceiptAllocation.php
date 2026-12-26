@@ -416,7 +416,8 @@ final class ReceiptAllocation
             }
             if (isset($row['standalone_receipt'])) {
                 $free = $row['standalone_receipt']['available_base'] ?? null;
-                if ($free !== null && (!isset($restrictions[$id]) || $free === '0.00')) {
+                $terminal = $free === '0.00' && in_array($restrictions[$id] ?? null, ['already_voided', 'restricted_no_refund'], true);
+                if ($free !== null && (!isset($restrictions[$id]) || $terminal)) {
                     $credits[$id] = Money::nonNegative($free);
                 }
             } elseif (!isset($restrictions[$id])) {
@@ -426,8 +427,8 @@ final class ReceiptAllocation
         foreach (array_chunk($unlinked, 500, true) as $batch) {
             $latest = $this->db->table('activity_logs')->select('entity_id, MAX(id) AS id')
                 ->where(['clinic_id'=>$clinic, 'entity_type'=>'finance', 'action'=>'receipt_classify'])
-                ->whereIn('entity_id', array_keys($batch))->groupBy('entity_id')->getCompiledSelect();
-            $events = $this->db->table("($latest) latest")->select('latest.entity_id, a.metadata')
+                ->whereIn('entity_id', array_keys($batch))->groupBy('entity_id');
+            $events = $this->db->newQuery()->fromSubquery($latest, 'latest')->select('latest.entity_id, a.metadata')
                 ->join('activity_logs a', 'a.id=latest.id')->get()->getResultArray();
             $byId = array_column($events, null, 'entity_id');
             foreach ($batch as $id => $row) {

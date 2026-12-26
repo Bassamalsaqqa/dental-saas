@@ -1040,7 +1040,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('data-rl-confirm-form', $get($key));
         $confirm = ['key' => $key, 'confirm' => '1', 'rendered_clinic_id' => (string) $this->clinic];
         $this->webPost($path, $confirm);
-        $flash = "receipt_review_{$this->clinic}_{$this->actor}_{$id}_message";
+        $flash = "receipt_review_{$this->clinic}_{$this->actor}_{$id}_" . StudioContext::marker() . '_message';
         foreach ([true, false] as $hasFlash) {
             if (!$hasFlash) session()->remove($flash);
             $body = $get($key);

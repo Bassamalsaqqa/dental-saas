@@ -364,7 +364,7 @@ $jsConfig = [
                 <form method="post" action="<?= $action ?>" class="rl-confirm-form" data-rl-confirm-form>
                     <?= csrf_field() ?>
                     <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
-            <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
+                    <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
                     <input type="hidden" name="key" value="<?= esc($review['input']['key'], 'attr') ?>">
                     <input type="hidden" name="confirm" value="1">
                     <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
@@ -776,7 +776,7 @@ $jsConfig = [
                       <?php if ($op === 'refund' && $hasRefundableWithRelease): ?>data-rl-refundable-with-release-cents="<?= $refundableWithReleaseCents ?>"<?php endif ?>>
                     <?= csrf_field() ?>
                     <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
-            <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
+                    <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
                     <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
                     <input type="hidden" name="page" value="<?= $choicePage ?>">
                     <input type="hidden" name="operation" value="<?= $op ?>">
