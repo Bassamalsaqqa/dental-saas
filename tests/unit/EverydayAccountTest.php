@@ -95,6 +95,27 @@ final class EverydayAccountTest extends CIUnitTestCase
         self::assertSame([], $service->patientCredits(8, [$row], '2026-12-26', []));
     }
 
+    public function testMistakenReceiptIsReversedOnceWithoutReturningCash(): void
+    {
+        $rows = [['id'=>4,'transaction_type'=>'invoice','total_amount'=>'8600.00','booked_currency'=>'ILS']];
+        foreach (['800.00','500.00','390.00'] as $i=>$amount) {
+            $rows[] = ['id'=>$i+1,'transaction_type'=>'payment','total_amount'=>$amount,'booked_currency'=>'ILS',
+                'standalone_receipt'=>['void_base'=>$i === 1 ? '500.00' : '0.00','refund_base'=>'0.00']];
+        }
+        $positions = [4=>['id'=>4,'currency'=>'ILS','remaining'=>'7410.00','history_unknown'=>0,'payment_count'=>0]];
+        $void = ['finance_id'=>2,'transaction_type'=>'payment','type'=>'void','amount'=>'500.00','booked_unit'=>'ILS'];
+        $read = static fn($docs, $events) => FinanceDocumentSummary::patientAccount(
+            $docs, $events, $positions, 'ILS', '2026-12-26', [1=>0,2=>0,3=>0]
+        );
+        $account = $read($rows, [$void]);
+        self::assertSame(741000, $account['net_cents']);
+        self::assertSame('1,190.00 ILS', $account['amounts']['Finance.netCashReceived']);
+        self::assertNull($read($rows, [])['net_cents']);
+        self::assertNull($read($rows, [$void,$void])['net_cents']);
+        $rows[2]['standalone_receipt']['void_base'] = '499.99';
+        self::assertNull($read($rows, [$void])['net_cents']);
+    }
+
     public function testInvoiceCreditAndRefundUnits(): void
     {
         $invoice = ['id'=>4,'transaction_type'=>'invoice','total_amount'=>'1000.00','booked_currency'=>'ILS'];

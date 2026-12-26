@@ -122,7 +122,7 @@ final class FinanceDocumentSummary
                         if (isset($voids[$id]) || isset($directRefunds[$id]) || $amount !== $sourceTotal) {
                             $cashUnknown = true;
                         }
-                        $voids[$id] = true;
+                        $voids[$id] = $amount;
                     } else {
                         $directRefunds[$id] = InvoiceCorrectionMoney::sum($directRefunds[$id] ?? 0, $amount);
                         if (isset($voids[$id]) || $directRefunds[$id] > $sourceTotal) {
@@ -152,7 +152,7 @@ final class FinanceDocumentSummary
             $hasRefundBase = array_key_exists('refund_base', $source['standalone_receipt']);
             $refundBase = $source['standalone_receipt']['refund_base'] ?? null;
             try {
-                if ($void === null || ($void !== '0.00') !== isset($voids[$id])) {
+                if (InvoiceCorrectionMoney::nonNegative($void) !== ($voids[$id] ?? 0)) {
                     $cashUnknown = true;
                 } elseif ($hasRefundBase) {
                     if ($refundBase === null || InvoiceCorrectionMoney::nonNegative($refundBase) !== ($directRefunds[$id] ?? 0)) {
