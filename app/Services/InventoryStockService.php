@@ -116,6 +116,49 @@ class InventoryStockService
         }
     }
 
+    public function receive(int $clinicId, int $id, int $quantity, mixed $cost, mixed $revision,
+        string $reason, string $currency, string $lotNumber = '', ?string $expiry = null, bool $purchase = false): array
+    {
+        self::integer($quantity);
+        return $this->transaction($clinicId, function () use ($clinicId, $id, $quantity, $cost, $revision,
+            $reason, $currency, $lotNumber, $expiry, $purchase) {
+            $actor = self::actor();
+            $row = $this->lockReviewedRow($clinicId, $id, $revision);
+            if ($purchase && $row['status'] !== 'active') {
+                throw new \DomainException(lang('Inventory.stockItemMissing'));
+            }
+            $cost = self::unitCost($cost === '' || $cost === null ? $row['unit_price'] : $cost);
+            $before = (int)$row['quantity'];
+            $after = $before+$quantity;
+            $this->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
+            $movement = (new InventoryMovementService($this->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
+            $batchId = null;
+            if ($lotNumber !== '' || $expiry) {
+                $db = $this->db;
+                $batches = new \App\Models\InventoryBatchModel($db);
+                if ($batches->db !== $db || !$batches->insert(['clinic_id'=>$clinicId,'inventory_id'=>$id,'lot_number'=>$lotNumber!==''?$lotNumber:null,'expiry_date'=>$expiry?:null,'received_qty'=>$quantity,'remaining_qty'=>min($quantity, max(0, $after)),'unit_cost'=>$cost,'currency'=>$currency,'source_movement_id'=>$movement,'notes'=>$reason!==''?$reason:null,'created_by'=>$actor]) || $db->affectedRows() !== 1) {
+                    $rawErrors = $batches->errors();
+                    $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
+                    log_message('error', 'Inventory batch insert failed: event=INVENTORY_BATCH_INSERT_FAILED fields={fields}', [
+                        'fields' => $errorFields !== [] ? implode(',', $errorFields) : 'none',
+                    ]);
+                    throw new \RuntimeException('Failed to record received batch.');
+                }
+                $batchId = InventoryStockService::integer($batches->getInsertID());
+                if (!(new \App\Models\InventoryStockMovementModel($db))->where(['clinic_id'=>$clinicId,'inventory_id'=>$id,
+                    'movement_type'=>'receive_stock','batch_id'=>null])->update($movement,['batch_id'=>$batchId])
+                    || $db->affectedRows() !== 1) {
+                    throw new \RuntimeException('Failed to link receipt movement to batch.');
+                }
+            }
+            $logger = new ActivityLogger(new \App\Models\ActivityLogModel($this->db));
+            if (!$logger->logInventoryActivity('receive_stock',$id,"Stock received for '{$row['item_name']}' - Qty: {$quantity}, Unit Cost: ".settings()->getCurrencySymbol().number_format($cost,2).($reason!==''?", Ref: {$reason}":''))) {
+                throw new \RuntimeException('Cannot audit stock receipt.');
+            }
+            return ['new_quantity'=>$after,'batch_id'=>$batchId,'movement_id'=>$movement];
+        });
+    }
+
     public function adjust(int $clinicId, $id, $quantity, string $type, string $reason, ?int $actor, ?string $reviewed = null): int
     {
         $id = self::integer($id);

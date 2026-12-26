@@ -93,15 +93,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     if ($serviceTypeLabel === 'Finance.' . $serviceTypeKey) {
         $serviceTypeLabel = ucfirst(str_replace('_', ' ', $serviceTypeKey));
     }
-    $expenseCategoryMap = [
-        'rent' => ['en' => 'Rent', 'ar' => 'إيجار'],
-        'utilities' => ['en' => 'Utilities', 'ar' => 'مرافق'],
-        'supplies' => ['en' => 'Supplies', 'ar' => 'مستلزمات'],
-        'marketing' => ['en' => 'Marketing', 'ar' => 'تسويق'],
-        'miscellaneous' => ['en' => 'Miscellaneous', 'ar' => 'متفرقات'],
-    ];
     $expenseCategoryKey = $finance['expense_category'] ?? 'miscellaneous';
-    $expenseCategoryLabel = $expenseCategoryMap[$expenseCategoryKey][service('request')->getLocale()] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
+    $expenseCategoryLabel = $expense_category_options[$expenseCategoryKey] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
     $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
     if (isset($currentInvoice)) {

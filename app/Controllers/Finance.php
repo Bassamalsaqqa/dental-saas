@@ -210,31 +210,11 @@ class Finance extends BaseController
 
     private function getExpenseCategoryOptions(): array
     {
-        $defaults = [
-            'rent' => 'Rent',
-            'utilities' => 'Utilities',
-            'salaries' => 'Salaries',
-            'laboratory' => 'Laboratory',
-            'supplies' => 'Supplies',
-            'equipment' => 'Equipment',
-            'maintenance' => 'Maintenance',
-            'software' => 'Software',
-            'marketing' => 'Marketing',
-            'taxes' => 'Taxes',
-            'fees' => 'Fees',
-            'inventory_purchase' => 'Inventory Purchase',
-            'inventory_cogs' => 'Inventory COGS',
-            'miscellaneous' => 'Miscellaneous',
-        ];
-
-        foreach ($defaults as $key => $fallback) {
-            $translated = lang('Finance.expenseCategory.' . $key);
-            $defaults[$key] = is_string($translated) && $translated !== 'Finance.expenseCategory.' . $key
-                ? $translated
-                : $fallback;
+        $options = [];
+        foreach (explode(',', FinanceModel::EXPENSE_CATEGORY_LIST) as $key) {
+            $options[$key] = lang('Finance.expenseCategory.' . $key);
         }
-
-        return $defaults;
+        return $options;
     }
 
     private function getFinanceAttachmentPurposeCodeMap(): array
@@ -1265,6 +1245,18 @@ class Finance extends BaseController
         return $this->response->setStatusCode(409)->setBody(lang('Finance.receiptBillExists'));
     }
 
+    private function purchaseItemId(mixed $value): ?int
+    {
+        if ($value === null) {
+            return null;
+        }
+        $id = \App\Services\ClinicSchedulingSettings::positiveInt($value);
+        if (!$id || !$this->hasActorPermission('inventory', 'view') || !$this->hasActorPermission('inventory', 'edit')) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        return $id;
+    }
+
     public function createExpense()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1275,6 +1267,18 @@ class Finance extends BaseController
         $retry = FormRetry::take(session(), 'finance/expenses/create', $this->request->getGet('retry'));
         $receipt = $this->expenseStockReceipt((int) $clinicId, $retry ? $retry['receipt'] : $this->request->getGet('stock_receipt'));
         $data = $this->buildExpenseViewData();
+        $item = $this->purchaseItemId($retry ? ($retry['draft']['purchase_item'] ?? null) : $this->request->getGet('purchase_item'));
+        if ($item) {
+            $row = (new \App\Models\InventoryModel($this->db))->forReview((int) $clinicId, $item);
+            if (!$row || $receipt || $row['status'] !== 'active') {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            $links = (new \App\Models\InventorySupplierLinkModel($this->db))->getByInventory((int) $clinicId, $item);
+            $data['purchase'] = $row;
+            $data['purchase_revision'] = $retry['draft']['purchase_revision'] ?? \App\Services\InventoryItemReview::revision($row, $links);
+            $data['expense_category_preset'] = 'inventory_purchase';
+            $data['employee_request_key'] = '';
+        }
         $employee = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('employee_id'), PHP_INT_MAX);
         if ($retry) {
             $data['selected_supplier_id'] = null;
@@ -1313,6 +1317,7 @@ class Finance extends BaseController
         }
 
         $receipt = $this->expenseStockReceipt((int) $clinicId, $this->request->getPost('stock_receipt'));
+        $item = $this->purchaseItemId($this->request->getPost('purchase_item'));
         $employee = $this->request->getPost('employee_id');
         $hasEmployee = $employee !== null && $employee !== '';
         $employeeKey = $this->request->getPost('employee_request_key');
@@ -1333,6 +1338,13 @@ class Finance extends BaseController
         $quick = $this->request->getPost('quick_expense') === '1';
         if ($quick && ($receipt || $hasEmployee || $this->request->getPost('source_modal') !== 'studio_finance_expense')) {
             return $this->retryCreateExpense($receipt, lang('Finance.billPaymentDetailsRequired'));
+        }
+        if (!$item && ($this->request->getPost('purchase_quantity') !== null || $this->request->getPost('purchase_revision') !== null)) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        if ($item && ($quick || $receipt || $hasEmployee || $this->request->getPost('expense_category') !== 'inventory_purchase'
+            || !\App\Services\FinanceSettlementRequestService::validCreationKey($this->request->getPost('request_key')))) {
+            return $this->response->setStatusCode(409)->setBody(esc(lang('Finance.settlementConflictHelp')));
         }
         $ordinary = !$receipt && !$hasEmployee;
         $identified = $ordinary && ($quick || $this->request->getPost('creation_identity') !== null
@@ -1413,9 +1425,9 @@ class Finance extends BaseController
             }
 
             $rules = [
-                'counterparty_name' => ($hasEmployee || $quick ? 'permit_empty' : 'required') . '|max_length[150]',
+                'counterparty_name' => ($hasEmployee || $quick || $item ? 'permit_empty' : 'required') . '|max_length[150]',
                 'supplier_id' => 'permit_empty|integer',
-                'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
+                'expense_category' => 'required|in_list[' . FinanceModel::EXPENSE_CATEGORY_LIST . ']',
                 'amount_original' => 'required|decimal|greater_than[0]',
                 'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
                 'payment_method' => 'permit_empty|in_list[cash,card,bank_transfer,check,insurance,other]',
@@ -1439,7 +1451,7 @@ class Finance extends BaseController
                 $this->db->transRollback();
                 return $this->retryCreateExpense($receipt, $e->getMessage());
             }
-            if ($receipt && (!$supplierId || $this->request->getPost('expense_category') === 'salaries')) {
+            if (($receipt || $item) && (!$supplierId || $this->request->getPost('expense_category') === 'salaries')) {
                 $this->db->transRollback();
                 return $this->retryCreateExpense($receipt, lang('Finance.receiptSupplierRequired'));
             }
@@ -1500,9 +1512,19 @@ class Finance extends BaseController
                 'created_by' => $this->resolveActorUserId(),
             ];
 
-            if ($receipt) {
+            if ($item) {
+                $stock = new \App\Services\InventoryStockService($this->db);
+                $quantity = $stock::integer($this->request->getPost('purchase_quantity'));
+                $cents = \App\Services\InvoiceCorrectionMoney::nonNegative($totalAmount);
+                if (!$cents || $cents % $quantity) {
+                    throw new \DomainException(lang('Finance.purchasePrecision'));
+                }
+                $delivery = $stock->receive((int) $clinicId, $item, $quantity, intdiv($cents, $quantity) / 100,
+                    $this->request->getPost('purchase_revision'), $counterpartyName, $baseCurrency, purchase: true);
+            }
+            if ($receipt || $item) {
                 $financeData['source_entity_type'] = 'inventory_receive';
-                $financeData['source_entity_id'] = (int) $receipt['id'];
+                $financeData['source_entity_id'] = (int) ($delivery['movement_id'] ?? $receipt['id']);
             }
 
             if (!$this->financeModel->insert($financeData)) {
@@ -1599,6 +1621,9 @@ class Finance extends BaseController
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
             log_message('error', 'Expense create failed: ' . $e::class);
+            if ($item && $e instanceof \App\Libraries\RecordChanged) {
+                return redirect()->to(site_url('inventory/'.$item))->with('error', lang('Inventory.itemChanged'));
+            }
             if ($commitAttempted && $receipt) {
                 return $this->retryCreateExpense($receipt, lang('Finance.receiptBillUnconfirmed'));
             }
@@ -2357,6 +2382,7 @@ class Finance extends BaseController
             $this->response->noCache();
             $data['receiptDraft'] = \App\Services\ReceiptDraft::take(session(), $receiptSource, $this->request->getGet('receipt_draft'));
         }
+        $data['expense_category_options'] = $this->getExpenseCategoryOptions();
         return $this->view('finance/show', $data);
     }
 
@@ -2814,7 +2840,7 @@ class Finance extends BaseController
                 'counterparty_name' => (trim((string)($before['counterparty_name'] ?? '')) === ''
                     && $this->request->getPost('expense_category') !== 'salaries' ? 'permit_empty' : 'required') . '|max_length[150]',
                 'supplier_id' => 'permit_empty|integer',
-                'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
+                'expense_category' => 'required|in_list[' . FinanceModel::EXPENSE_CATEGORY_LIST . ']',
                 'amount_original' => 'required|decimal|greater_than[0]',
                 'currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
                 'payment_method' => 'permit_empty|in_list[cash,card,bank_transfer,check,insurance,other]',

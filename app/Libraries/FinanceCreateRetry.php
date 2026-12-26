@@ -20,7 +20,7 @@ final class FinanceCreateRetry
     public static function expense(object $request, ?array $receipt): array
     {
         $draft = FormRetry::fields($request, [
-            ...self::DOCUMENT, 'expense_category', 'supplier_id', 'counterparty_name', 'payment_status', 'amount_paid',
+            ...self::DOCUMENT, 'purchase_item', 'purchase_quantity', 'purchase_revision', 'expense_category', 'supplier_id', 'counterparty_name', 'payment_status', 'amount_paid',
         ]);
         $key = $request->getPost('employee_request_key');
         $employee = $request->getPost('employee_id');

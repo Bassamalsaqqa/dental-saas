@@ -7,6 +7,8 @@ use App\Libraries\ApiRuntimeContext;
 
 class FinanceModel extends TenantAwareModel
 {
+    public const EXPENSE_CATEGORY_LIST = 'rent,utilities,salaries,laboratory,supplies,equipment,maintenance,software,marketing,taxes,fees,inventory_purchase,inventory_cogs,miscellaneous';
+
     public function linkedHistoryIds(
         int $clinicId,
         int $financeId,
@@ -92,7 +94,7 @@ class FinanceModel extends TenantAwareModel
         'liquidity_account' => 'permit_empty|in_list[safe_cash,bank,undeposited_checks]',
         'payment_status' => 'required|in_list[pending,paid,partial,overdue,cancelled]',
         'service_type' => 'permit_empty|in_list[consultation,treatment,medication,procedure,other]',
-        'expense_category' => 'permit_empty|in_list[rent,utilities,salaries,laboratory,supplies,equipment,maintenance,software,marketing,taxes,fees,inventory_purchase,inventory_cogs,miscellaneous]',
+        'expense_category' => 'permit_empty|in_list[' . self::EXPENSE_CATEGORY_LIST . ']',
         'counterparty_name' => 'permit_empty|max_length[150]',
         'supplier_id' => 'permit_empty|integer',
         'source_entity_type' => 'permit_empty|max_length[50]',

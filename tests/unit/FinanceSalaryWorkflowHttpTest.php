@@ -6912,7 +6912,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
-    public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void
+    private function stockSupplier(): array
     {
         $db = $this->db;
         foreach (['view', 'edit'] as $action) {
@@ -6928,6 +6928,68 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'status' => 'active', 'created_by' => $this->actor,
         ]);
         $item = (int) $db->insertID();
+        return [$item, $supplier];
+    }
+
+    public function testPurchaseCommitsStockBillAndPaymentTogetherOnce(): void
+    {
+        [$item,$supplier] = $this->stockSupplier();
+        $db = $this->db;
+        $stock = ['clinic_id'=>$this->clinic, 'inventory_id'=>$item];
+        try {
+            $get = $this->withSession()->withHeaders([])->get('finance/expenses/create?purchase_item='.$item);
+            $get->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($get->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $xpath = new \DOMXPath($doc);
+            $terms = ['purchase_quantity'=>'125', 'supplier_id'=>(string) $supplier, 'expense_category'=>'inventory_purchase',
+                'payment_status'=>'partial','amount_original'=>'1000.00','amount_paid'=>'400.00','payment_method'=>'cash',
+                'paid_date'=>'2026-12-02','transaction_date'=>'2026-12-01','currency'=>'ILS','exchange_rate'=>'1'];
+            foreach (['purchase_item','purchase_revision','creation_identity','request_key'] as $field) {
+                $terms[$field] = $xpath->query("//input[@name='$field']")->item(0)->getAttribute('value');
+            }
+            self::assertSame((string)$item,$terms['purchase_item']);
+            $url = 'finance/expenses/store';
+            $count = fn () => $db->table('inventory_stock_movements')->where($stock)->countAllResults();
+            $this->postFinance($url,['purchase_quantity'=>'129']+$terms)->assertRedirect();
+            self::assertSame(0, $count());
+            foreach ([FailedPurchaseCommit::class, FinalizedExpenseCommitFault::class] as $controller) {
+                $this->withRoutes([['post', $url, '\\'.$controller.'::storeExpense',
+                    ['filter'=>['auth','tenant','subscription','permission:finance,create']]]]);
+                $this->postFinance($url,$terms)->assertRedirect();
+                $this->withRoutes(null);
+                $committed = $controller === FailedPurchaseCommit::class ? 0 : 1;
+                self::assertSame($committed, $count());
+                foreach (['finances','finance_payments'] as $table) {
+                    self::assertSame($committed, $db->table($table)->where('clinic_id',$this->clinic)->countAllResults());
+                }
+                self::assertSame(125 * $committed, (int)$db->table('inventory')
+                    ->where(['clinic_id'=>$this->clinic,'id'=>$item])->get()->getRow('quantity'));
+            }
+            $this->postFinance($url,$terms)->assertRedirect();
+            $this->postFinance($url,['purchase_quantity'=>'100']+$terms)->assertStatus(409);
+            self::assertSame(1,$count());
+            $movement = $db->table('inventory_stock_movements')->where($stock)->get()->getRowArray();
+            self::assertSame(125,(int)$movement['quantity_after']);
+            self::assertSame(8.0,(float)$movement['unit_cost']);
+            $bills = (new \App\Models\FinanceModel($db))->stockReceiptBills($this->clinic, (int)$movement['id']);
+            self::assertCount(1, $bills);
+            $bill = $db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$bills[0]['id']])->get()->getRowArray();
+            self::assertSame($supplier,(int)$bill['supplier_id']);
+            self::assertSame('600.00',$bill['balance_due']);
+            self::assertSame(['400.00'],array_column($db->table('finance_payments')
+                ->where(['clinic_id'=>$this->clinic,'finance_id'=>$bill['id']])->get()->getResultArray(),'amount'));
+        } finally {
+            $this->withRoutes(null);
+            $db->table('inventory_stock_movements')->where($stock)->delete();
+            $db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->delete();
+        }
+    }
+
+    public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void
+    {
+        $db = $this->db;
+        [$item, $supplier] = $this->stockSupplier();
         $receive = function (int $quantity = 3) use ($item): int {
             $delivery = ['quantity' => $quantity, 'unit_cost' => 8] + $this->reviewedForm("/inventory/$item", 'receive');
             try {
@@ -7414,6 +7476,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
 
 /** The transaction commits, but the caller loses confirmation of its outcome. */
+final class FailedPurchaseCommit extends \App\Controllers\Finance
+{
+    protected function commitExpenseCreation(): bool
+    {
+        return false;
+    }
+}
+
 final class FinalizedExpenseCommitFault extends \App\Controllers\Finance
 {
     protected function commitExpenseCreation(): bool

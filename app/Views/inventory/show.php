@@ -155,6 +155,9 @@ $field=static function(string $name,string $label,string $type='text',string $at
     <?php if (($item['status'] ?? '') === 'active'): ?>
         <a class="button <?= $inStock ? 'primary' : 'secondary' ?>" href="<?= esc(workflow_context_url('inventory/usage?item_id='.(int) $id,'inventory/'.$id),'attr') ?>"><?= esc($tr('recordUsage')) ?></a>
     <?php endif ?>
+    <?php if ($v4Can('finance','create') && $item['status'] === 'active'): ?>
+        <a class="button secondary" href="<?= esc(site_url('finance/expenses/create?purchase_item='.$id), 'attr') ?>"><?= esc(lang('Finance.recordPurchase')) ?></a>
+    <?php endif ?>
     <button type="button" class="button <?= $inStock ? 'secondary' : 'primary' ?>" id="receive" data-dialog="stock-receive"><?= $studioIcon('box') ?><?= esc($tr('receiveStock')) ?></button>
     <button type="button" class="button secondary" data-dialog="stock-adjust"><?= $studioIcon('plus') ?><?= esc($tr('adjustStock')) ?></button>
     <button type="button" class="button secondary" id="reorder" data-dialog="stock-reorder" aria-haspopup="dialog"><?= $studioIcon('plus') ?><?= esc($tr('addToReorderList')) ?></button>
