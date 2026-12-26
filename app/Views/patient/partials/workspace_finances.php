@@ -27,12 +27,14 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         <?php if ($net !== null): ?>
             <h2><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
                 <bdi dir="ltr"><?= esc($money(abs($net))) ?></bdi></h2>
+            <?php if ($patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0): ?>
             <dl class="patient-statement">
                 <div><dt><?= esc(lang('Finance.invoiceOutstanding')) ?></dt>
                     <dd><bdi dir="ltr"><?= esc($money($net + $patient_account['available_cents'])) ?></bdi></dd></div>
                 <div><dt><?= esc(lang('Finance.unappliedMoney')) ?></dt>
                     <dd><bdi dir="ltr"><?= esc($money($patient_account['available_cents'])) ?></bdi></dd></div>
             </dl>
+            <?php endif ?>
             <?php unset($amounts['Finance.balanceDue']); ?>
         <?php else: ?>
             <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
@@ -177,7 +179,7 @@ if ($largeLedger) {
                                     </div>
                                 </td>
                                 <?php if ($showSources): ?>
-                                <td>
+                                <td class="ledger-source">
                                     <?php foreach ($ledgerRow['clinical_sources'] ?? [] as $source): ?>
                                         <?php if (empty($source['url'])): ?>
                                             <span><?= esc($source['label']) ?></span>

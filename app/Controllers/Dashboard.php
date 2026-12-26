@@ -215,6 +215,9 @@ class Dashboard extends BaseController
             $monthlyRevenue = $can('finance', 'reports') ? $this->getMonthlyRevenueForChartByClinic($clinicId) : [];
             $treatmentTypes = $can('treatments', 'view') ? $this->getTreatmentTypesForChartByClinic($clinicId) : [];
             
+            if ($monthlyRevenue === null) {
+                throw new \RuntimeException('Revenue unavailable.');
+            }
             $data = [
                 'monthly_revenue' => $monthlyRevenue,
                 'treatment_types' => $treatmentTypes,
@@ -238,6 +241,9 @@ class Dashboard extends BaseController
             $currentYear = date('Y');
             $monthlyRevenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $currentYear);
             
+            if ($monthlyRevenue === null) {
+                return null;
+            }
             $revenueData = [];
             $existingData = array_column($monthlyRevenue, 'total_amount', 'month');
             for ($i = 1; $i <= 12; $i++) {
@@ -250,7 +256,7 @@ class Dashboard extends BaseController
             return $revenueData;
         } catch (\Exception) {
             log_message('error', 'event=DASHBOARD_REVENUE_CHART_FAILED');
-            return [];
+            return null;
         }
     }
 

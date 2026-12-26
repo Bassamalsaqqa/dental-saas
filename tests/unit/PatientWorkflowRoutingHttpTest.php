@@ -534,6 +534,10 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             ]));
         }
         $result = $summary();
+        $page = $history->keys($this->clinic, $this->patient, 100);
+        self::assertNull($page['next']);
+        $all = $history->workspaceRows($this->clinic, $this->patient, ['timeline'=>$page])['timeline'];
+        self::assertSame($result, $history->summary($this->clinic, $this->patient, '2026-12-19', null, false, $all));
         self::assertSame(4, $result['counts']['treatments']);
         self::assertSame(2, $result['active_treatments']);
         self::assertSame([], $result['latest']);

@@ -357,7 +357,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             <?php if ($showBooked): ?>
                 <div><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></div>
             <?php endif ?>
-            <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
+            <?php if ($after !== $dueText): ?>
+                <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
+            <?php endif ?>
             <div><?= esc(lang('Finance.remainingNow')) ?> <b><bdi dir="ltr"><?= esc($dueText) ?></bdi></b></div>
         </div>
         <?php

@@ -435,6 +435,26 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame([null, 155.25], array_column($range, 'total_amount'));
     }
 
+    public function testFailedRevenueReadIsNotAnEmptyYear(): void
+    {
+        $model = new \App\Models\FinanceModel($this->db);
+        $dashboard = (new \ReflectionClass(\App\Controllers\Dashboard::class))->newInstanceWithoutConstructor();
+        (new \ReflectionProperty($dashboard, 'financeModel'))->setValue($dashboard, $model);
+        $chart = new \ReflectionMethod($dashboard, 'getMonthlyRevenueForChartByClinic');
+        self::assertSame(array_fill(0, 12, 0), array_column($chart->invoke($dashboard, $this->clinic), 'total_amount'));
+        // Shadow only this disposable connection's table and restore it even on assertion failure.
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
+        $this->db->query("CREATE TEMPORARY TABLE {$table} (id INT)");
+        try {
+            self::assertNull($chart->invoke($dashboard, $this->clinic));
+            self::assertNull($model->getFinanceStatsByClinic($this->clinic)['total_revenue']);
+            self::assertNull($model->getMonthlyRevenueByClinicRange($this->clinic, '2026-01-01', '2026-12-31'));
+        } finally {
+            $this->db->query("DROP TEMPORARY TABLE {$table}");
+        }
+        self::assertSame([], $model->getMonthlyRevenueByClinic($this->clinic));
+    }
+
     public function testCashAndDebtAreConserved(): void
     {
         $clinic = $this->clinic;

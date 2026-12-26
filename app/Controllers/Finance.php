@@ -3841,6 +3841,9 @@ class Finance extends BaseController
 
         $revenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $year);
 
+        if ($revenue === null) {
+            return $this->response->noCache()->setStatusCode(503)->setJSON(['error'=>lang('Studio.dashboardChartUnavailable')]);
+        }
         return $this->response->setJSON($revenue);
     }
 

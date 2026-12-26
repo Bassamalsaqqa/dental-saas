@@ -246,6 +246,29 @@ class PermissionService
         return $permissions;
     }
 
+    /** Evaluate one read's related permissions together. Never retain results for a later request or write. */
+    public function readPermissions(int $actor, array $checks): array
+    {
+        if ($actor <= 0) {
+            return array_fill_keys(array_keys($checks), false);
+        }
+        if (session('global_mode') === true || session('is_impersonating') === true) {
+            return array_map(fn($check) => $this->hasPermission($actor, ...$check), $checks);
+        }
+        $grants = $this->getUserPermissions($actor);
+        return array_map(fn($check) => $this->granted($grants, ...$check), $checks);
+    }
+
+    private function granted(array $grants, string $module, string $action): bool
+    {
+        foreach ($this->getActionCandidates($action) as $candidate) {
+            if (isset($grants[$module][$candidate])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Build a presentation-only checker closure from one fresh canonical snapshot.
      * Reuses existing isSuperAdmin(), isActiveClinic(), getUserPermissions(), and
@@ -277,33 +300,8 @@ class PermissionService
                 }
             }
 
-            $granted = [];
-            foreach ($this->getUserPermissions($userId) as $module => $actions) {
-                foreach ($actions as $action => $_permission) {
-                    $granted[$module][$action] = true;
-                }
-            }
-
-            if ($granted === []) {
-                return $deny;
-            }
-
-            $results = [];
-            return function (string $module, string $action) use ($granted, &$results): bool {
-                $key = $module . "\0" . $action;
-                if (array_key_exists($key, $results)) {
-                    return $results[$key];
-                }
-                if (!isset($granted[$module])) {
-                    return $results[$key] = false;
-                }
-                foreach ($this->getActionCandidates($action) as $candidate) {
-                    if (!empty($granted[$module][$candidate])) {
-                        return $results[$key] = true;
-                    }
-                }
-                return $results[$key] = false;
-            };
+            $granted = $this->getUserPermissions($userId);
+            return fn(string $module, string $action): bool => $this->granted($granted, $module, $action);
         } catch (\Throwable $e) {
             log_message('error', 'RBAC presentation checker failed: event=RBAC_PRESENTATION_CHECKER_FAILED user_id={user_id} exception={exception}', [
                 'user_id' => $userId,

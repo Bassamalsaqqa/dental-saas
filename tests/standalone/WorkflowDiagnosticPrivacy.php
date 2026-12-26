@@ -67,7 +67,7 @@ namespace {
         public function getMonthlyRevenueByClinic($id, $year) { throw new RuntimeException(MARKER); }
     });
     checkFailure('event=DASHBOARD_REVENUE_CHART_FAILED',
-        (new ReflectionMethod($dashboard, 'getMonthlyRevenueForChartByClinic'))->invoke($dashboard, 2), []);
+        (new ReflectionMethod($dashboard, 'getMonthlyRevenueForChartByClinic'))->invoke($dashboard, 2), null);
 
     checkFailure('PLATFORM_SECRET_DECRYPT_FAILED', (new App\Models\PlatformSecretModel())->getSecret(MARKER), null);
 

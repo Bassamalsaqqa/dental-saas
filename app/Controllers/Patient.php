@@ -923,7 +923,9 @@ class Patient extends BaseController
                 ->findAll();
             $attachments = array_map(\App\Libraries\PatientAttachmentReview::forWorkspace(...), $attachments);
 
-            $storageUsageBytes = $this->attachmentModel->getTotalSizeByClinic($clinicId);
+            if ($storageLimitGb > 0) {
+                $storageUsageBytes = $this->attachmentModel->getTotalSizeByClinic($clinicId);
+            }
         }
 
         // Resolve exact links against this clinic and patient's existing list. A stale selection
@@ -995,14 +997,18 @@ class Patient extends BaseController
             $historyQuery['before'] = $savedHistory['before'];
         }
         $historyDb = \Config\Database::connect();
-        $canViewFinance = has_permission('finance', 'view');
-        $canCreateFinance = has_permission('finance', 'create');
+        $access = (new \App\Services\PermissionService($historyDb))->readPermissions((int) ($this->getCurrentUser()->id ?? 0), [
+            'finance'=>['finance','view'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
+            'examine'=>['examinations','create'], 'book'=>['appointments','create'],
+        ]);
+        $canViewFinance = $access['finance'];
+        $canCreateFinance = $access['bill'];
         $financeRetry = $canCreateFinance
             ? FormRetry::take(session(), 'patient/' . (int) $id . '/finance', $this->request->getGet('retry'))
             : null;
-        $canCreateTreatment = has_permission('treatments', 'create');
-        $canChooseDoctor = $canCreateTreatment || has_permission('examinations', 'create');
-        $booking = has_permission('appointments', 'create')
+        $canCreateTreatment = $access['treat'];
+        $canChooseDoctor = $canCreateTreatment || $access['examine'];
+        $booking = $access['book']
             ? \App\Services\ProviderDirectoryService::bookingContextForView((int) $clinicId) : null;
         // Booking and clinical entry use the same active roster. A room lookup failure
         // should not disable clinical entry when the roster itself is available.
@@ -1048,7 +1054,9 @@ class Patient extends BaseController
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
         $clinicNowTime = $clinicNow->format('H:i:s');
-        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime, false);
+        $completeTimeline = $historyQuery['before'] === null && $historyPages['timeline']['next'] === null;
+        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime,
+            false, $completeTimeline ? $historyRows['timeline'] : null);
         $historySummary['clinic_today'] = $clinicToday;
         $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];

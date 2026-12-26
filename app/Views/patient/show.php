@@ -328,10 +328,8 @@ foreach (($deferLedger ? [] : $finances) as $financeItem) {
     if (!empty($financeItem['description'])) {
         $descriptionParts[] = trim((string) $financeItem['description']);
     }
-    if (!empty($financeItem['service_type'])) {
+    if (!empty($financeItem['service_type']) && $financeItem['service_type'] !== 'other') {
         $descriptionParts[] = $financeTypeLabel((string) $financeItem['service_type']);
-    } elseif (!empty($financeItem['payment_method'])) {
-        $descriptionParts[] = $financeMethodLabel((string) $financeItem['payment_method']);
     }
 
     $signedAmount = $totalAmount;
@@ -420,10 +418,7 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
     $timestamp = !empty($settlement['payment_date']) ? strtotime((string) $settlement['payment_date']) : false;
     $recordedBy = trim(((string) ($settlement['creator_first_name'] ?? '')) . ' ' . ((string) ($settlement['creator_last_name'] ?? '')));
     $settlementNotes = trim((string) ($settlement['notes'] ?? ''));
-    $recordNote = $settlementNotes !== '' ? $settlementNotes : $reference;
-    if ($recordedBy !== '') {
-        $recordNote .= ' - ' . $recordedBy;
-    }
+    $recordNote = implode(' - ', array_filter([$settlementNotes, $recordedBy], static fn(string $part): bool => $part !== ''));
 
     $canCorrectSettlement = false;
     $settlementRestriction = null;
@@ -774,25 +769,28 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                         <?php endif; ?>
                     </nav>
 
-                    <!-- Search and Filter Controls -->
-                    <div id="historyControls" class="patient-filter-strip hidden">
-                        <div>
-                            <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
-                            <input type="search" dir="auto" id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '', 'attr') ?>">
+                    <?php $filters = $workspace_history['query'] ?? []; ?>
+                    <details id="historyControls" class="hidden"<?= !empty($filters['q']) || !empty($filters['start']) || !empty($filters['end']) || isset($workspace_history['ledger_draft']) ? ' open' : '' ?>>
+                        <summary><?= esc(lang('UI.patientSearchHistory')) ?></summary>
+                        <div class="patient-filter-strip">
+                            <div>
+                                <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
+                                <input type="search" dir="auto" id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '', 'attr') ?>">
+                            </div>
+                            <div>
+                                <label><?= esc(lang('Studio.dateFrom')) ?>
+                                    <input type="text" data-clinic-date="1"
+                                           id="startDate" value="<?= esc($workspace_history['query']['start'] ?? '', 'attr') ?>">
+                                </label>
+                                <label><?= esc(lang('Studio.dateTo')) ?>
+                                    <input type="text" data-clinic-date="1"
+                                           id="endDate" value="<?= esc($workspace_history['query']['end'] ?? '', 'attr') ?>">
+                                </label>
+                                <button id="historySearchAll" class="button secondary" type="button" data-patient-history-apply><?= esc(lang('PatientHistory.search')) ?></button>
+                                <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
+                            </div>
                         </div>
-                        <div>
-                            <label><?= esc(lang('Studio.dateFrom')) ?>
-                                <input type="text" data-clinic-date="1"
-                                       id="startDate" value="<?= esc($workspace_history['query']['start'] ?? '', 'attr') ?>">
-                            </label>
-                            <label><?= esc(lang('Studio.dateTo')) ?>
-                                <input type="text" data-clinic-date="1"
-                                       id="endDate" value="<?= esc($workspace_history['query']['end'] ?? '', 'attr') ?>">
-                            </label>
-                            <button id="historySearchAll" class="button secondary" type="button" data-patient-history-apply><?= esc(lang('PatientHistory.search')) ?></button>
-                            <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
-                        </div>
-                    </div>
+                    </details>
                 </div>
             </div>
 

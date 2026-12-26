@@ -60,6 +60,7 @@ if (!($v4Scope instanceof \App\Libraries\ViewPermissionScope)
             $globalMode,
             $isImpersonating,
             $impersonatedClinicId,
+            $isImpersonating && \App\Libraries\ImpersonationVisit::hasCurrentVisit() ? 'visit' : 'none',
             $apiUserId === null ? 'null' : (string) $apiUserId,
             $apiClinicId === null ? 'null' : (string) $apiClinicId,
             $dbKey,

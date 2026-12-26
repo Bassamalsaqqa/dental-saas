@@ -37,12 +37,15 @@ class ExportReportsJob extends TenantJob
 
         $stats = $this->financeModel->getFinanceStatsByClinic($this->clinicId, $startDate, $endDate);
         
+        if (!isset($stats['total_revenue'], $stats['pending_payments'], $stats['total_transactions'])) {
+            throw new \RuntimeException('Financial report unavailable.');
+        }
         $content = "Financial Report for " . $this->clinic['name'] . "\n";
         $content .= "Period: {$startDate} to {$endDate}\n";
         $content .= "-----------------------------------\n";
-        $content .= "Total Revenue: " . ($stats['total_revenue'] ?? 0) . "\n";
-        $content .= "Pending Payments: " . ($stats['pending_payments'] ?? 0) . "\n";
-        $content .= "Total Transactions: " . ($stats['total_transactions'] ?? 0) . "\n";
+        $content .= "Total Revenue: " . $stats['total_revenue'] . "\n";
+        $content .= "Pending Payments: " . $stats['pending_payments'] . "\n";
+        $content .= "Total Transactions: " . $stats['total_transactions'] . "\n";
         $content .= "-----------------------------------\n";
         $content .= "Generated at: " . date('Y-m-d H:i:s') . " (Background Job)\n";
 

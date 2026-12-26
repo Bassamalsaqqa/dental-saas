@@ -86,6 +86,25 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         self::assertNull($this->permissions->getTenantRoleId(1, 10));
     }
 
+    public function testReadBatchMatchesAliasGrantsAndDoesNotCacheAuthority(): void
+    {
+        session()->set(['active_clinic_id'=>10,'global_mode'=>false]);
+        $db = $this->memoryDb;
+        $db->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY, module TEXT, action TEXT, sort_order INTEGER)');
+        $db->query('CREATE TABLE role_permissions (role_id INTEGER, permission_id INTEGER, granted INTEGER)');
+        $db->query("INSERT INTO permissions VALUES (1,'finance','read',0),(2,'finance','create',1)");
+        $db->query('INSERT INTO role_permissions VALUES (3,1,1),(3,2,0)');
+        $checks = [['finance','view'],['finance','create'],['patients','view']];
+        $read = fn() => $this->permissions->readPermissions(1, $checks);
+        self::assertSame([true,false,false], $read());
+        self::assertSame(array_map(fn($check) => $this->permissions->hasPermission(1,...$check), $checks), $read());
+        session()->set('active_clinic_id',20);
+        self::assertSame([false,false,false], $read());
+        session()->set('active_clinic_id',10);
+        $db->query('UPDATE role_permissions SET granted=0');
+        self::assertSame([false,false,false], $read());
+    }
+
     public function testPermissionGrantIsNotReusedAfterRevocation(): void
     {
         session()->set(['active_clinic_id' => 10, 'global_mode' => false]);

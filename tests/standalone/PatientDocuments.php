@@ -4,6 +4,9 @@ namespace Config {
     class Database { static function connect() { return null; } }
 }
 namespace App\Services {
+    class PermissionService {
+        function readPermissions($actor, $checks) { return array_map(fn($check) => has_permission(...$check), $checks); }
+    }
     class PatientWorkspaceHistoryService {
         const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance'];
         public static array $events = [], $calls = [];
@@ -120,6 +123,7 @@ namespace {
         }
     }
     class DocumentController extends App\Controllers\Patient {
+        protected function getCurrentUser() { return (object)['id'=>1]; }
         private array $data;
         protected function view(string $name, array $data = [], array $options = []): string {
             $this->data = $data;

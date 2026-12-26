@@ -52,6 +52,11 @@ final class ImpersonationVisit
             && self::currentId() !== null;
     }
 
+    public static function hasCurrentVisit(): bool
+    {
+        return self::currentId() !== null;
+    }
+
     private static function currentId(): ?string
     {
         $visit = session('impersonation_visit');

@@ -40,15 +40,20 @@
 .patient-identity-facts dd { font-size: var(--studio-font-17, 17px); font-weight: 750; margin: 2px 0 0; }
 .patient-identity-facts a { display: inline-flex; align-items: center; min-height: 44px; }
 .patient-record > .medical-assessment-note { max-inline-size: none; margin: 0; padding: 10px 16px; font-size: var(--studio-font-16, 16px); }
+.patient-record:has(#finances-tab.active) :is(.patient-command-workspace, .patient-identity-facts > div:has(#snapshot-card-val-finances)),
+.patient-identity-facts:not(:has(dt)) { display: none; }
+#finances-content .management-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#historyControls summary { cursor: pointer; padding-block: 12px; font-weight: 700; }
+.patient-alert-banner > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .patient-alert-banner {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 6px;
     background: var(--color-danger-soft);
     color: var(--color-danger);
-    padding: 14px 18px;
+    padding: 8px 12px;
     border-radius: 14px;
     overflow-wrap: anywhere;
 }
@@ -230,9 +235,10 @@
 .patient-shell-nav nav{gap:6px}
 .patient-workspace .tab-button{padding:10px;font-size:var(--studio-font-16,16px)}}
 @media(max-width:650px){
-    .patient-identity { padding: 14px; gap: 12px; }
+    .patient-identity { padding: 12px; gap: 4px 12px; }
     .patient-identity h1 { font-size: var(--studio-font-26, 26px); }
-    .patient-identity-name, .patient-identity-contact, .patient-identity-actions, .patient-identity-facts { flex-basis: 100%; }
+    .patient-identity-name { flex-basis: 100%; }
+    .patient-identity-contact, .patient-identity-actions { flex: 1 1 auto; }
     .patient-identity-contact, .patient-identity-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; }
     .patient-identity-avatar { font-size: var(--studio-font-18, 18px); }
     .patient-identity-actions > * { flex: 1 1 auto; text-align: center; }
@@ -321,6 +327,15 @@ a.patient-timeline-link .patient-timeline-title{color:var(--color-action);text-d
     text-underline-offset: 4px;
 }
 @container records (max-width: 64rem) {
+    .studio .patient-workspace .record-scroll table.studio-grid[data-record-type="finances"] tbody > tr:not([hidden]):not(.hidden) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: center;
+        gap: 4px 10px;
+    }
+    .studio .patient-workspace .record-scroll table[data-record-type="finances"] tbody > tr > td { display: block; }
+    .studio .patient-workspace .record-scroll table[data-record-type="finances"] tbody > tr > td::before { content: none; }
+    .patient-workspace [data-ledger-row] > :is(.ledger-source, td:last-child) { grid-column: 1 / -1; }
+    .patient-workspace [data-ledger-row] .ledger-source:not(:has(a, span)) { display: none; }
     .studio .record-scroll table.patient-record-table > .patient-record-sort { display: block; text-align: start; min-width: 0; }
     .studio .record-scroll table.patient-record-table > .patient-record-sort select { width: min(100%, 22rem); min-width: 0; }
     .studio .record-scroll table.patient-record-table:has(> .patient-record-sort) > thead { display: none; }

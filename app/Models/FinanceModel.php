@@ -634,25 +634,21 @@ class FinanceModel extends TenantAwareModel
             ->groupEnd();
     }
 
+    private static function unavailableStats(): array
+    {
+        return array_fill_keys([
+            'total_revenue', 'total_invoices', 'pending_payments', 'pending_amount', 'overdue_payments',
+            'monthly_revenue', 'outstanding_invoices', 'total_expenses', 'net_income', 'total_transactions',
+            'average_transaction', 'credited_invoice_total', 'net_invoice_total', 'patient_credit_liability',
+        ], null) + ['transaction_summary'=>[]];
+    }
+
     public function getFinanceStatsByClinic($clinicId, $startDate = null, $endDate = null)
     {
         try {
             $clinicId = (int) $clinicId;
             if ($clinicId <= 0) {
-                return [
-                    'total_revenue' => 0,
-                    'total_invoices' => 0,
-                    'pending_payments' => 0,
-                    'pending_amount' => 0,
-                    'overdue_payments' => 0,
-                    'monthly_revenue' => 0,
-                    'outstanding_invoices' => 0,
-                    'total_expenses' => 0,
-                    'net_income' => 0,
-                    'total_transactions' => 0,
-                    'average_transaction' => 0,
-                    'transaction_summary' => []
-                ];
+                return self::unavailableStats();
             }
 
             $builder = $this->db->table('finances')->where('clinic_id', $clinicId);
@@ -808,26 +804,14 @@ class FinanceModel extends TenantAwareModel
                 'average_transaction' => $averageTransaction,
                 'transaction_summary' => $transactionSummary
             ];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if ($e instanceof \UnexpectedValueException && $e->getPrevious() !== null) { throw $e; }
             log_message('error', 'CLINIC_FINANCE_STATS_FAILED');
-            return [
-                'total_revenue' => 0,
-                'total_invoices' => 0,
-                'pending_payments' => 0,
-                'pending_amount' => 0,
-                'overdue_payments' => 0,
-                'monthly_revenue' => 0,
-                'outstanding_invoices' => 0,
-                'total_expenses' => 0,
-                'net_income' => 0,
-                'total_transactions' => 0,
-                'average_transaction' => 0,
-                'transaction_summary' => []
-            ];
+            return self::unavailableStats();
         }
     }
 
+    /** An empty result means no matching receipts. A failed read is unavailable. */
     public function getMonthlyRevenueByClinic($clinicId, $year = null)
     {
         try {
@@ -842,13 +826,13 @@ class FinanceModel extends TenantAwareModel
                 $result[] = ['month' => (int) substr($key, 5), 'total_amount' => $total];
             }
             return $result;
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'CLINIC_MONTHLY_REVENUE_FAILED');
-            return [];
+            return null;
         }
     }
 
-    public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): array
+    public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): ?array
     {
         try {
             if ($clinicId <= 0 || $clinicId !== $this->resolveReportingClinicId(null)) {
@@ -871,9 +855,9 @@ class FinanceModel extends TenantAwareModel
             }
 
             return $result;
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'CLINIC_REVENUE_RANGE_FAILED');
-            return [];
+            return null;
         }
     }
 
@@ -905,36 +889,10 @@ class FinanceModel extends TenantAwareModel
     {
         try {
             $resolvedClinicId = $this->resolveReportingClinicId($clinicId);
-            if ($resolvedClinicId <= 0) {
-                log_message('warning', 'FinanceModel::getFinanceStats called without clinic context. Returning empty summary.');
-                return [
-                    'total_revenue' => 0,
-                    'total_invoices' => 0,
-                    'pending_payments' => 0,
-                    'pending_amount' => 0,
-                    'overdue_payments' => 0,
-                    'total_expenses' => 0,
-                    'net_income' => 0,
-                    'total_transactions' => 0,
-                    'average_transaction' => 0,
-                    'transaction_summary' => []
-                ];
-            }
             return $this->getFinanceStatsByClinic($resolvedClinicId, $startDate, $endDate);
         } catch (\Exception $e) {
             log_message('error', 'FINANCE_STATS_FAILED');
-            return [
-                'total_revenue' => 0,
-                'total_invoices' => 0,
-                'pending_payments' => 0,
-                'pending_amount' => 0,
-                'overdue_payments' => 0,
-                'total_expenses' => 0,
-                'net_income' => 0,
-                'total_transactions' => 0,
-                'average_transaction' => 0,
-                'transaction_summary' => []
-            ];
+            return self::unavailableStats();
         }
     }
 
@@ -993,12 +951,16 @@ class FinanceModel extends TenantAwareModel
     public function hasInvoiceCorrections(int $clinicId): bool
     {
         if ($clinicId <= 0) { return false; }
-        $service = new \App\Services\InvoiceCorrectionService($this->db);
-        if ($this->db->tableExists('finance_receipt_links') && $this->db->table('finance_receipt_links')
-            ->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray()) return true;
-        return $service->supportsSchema()
-            && ($this->db->table('invoice_corrections')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null
-                || $this->db->table('invoice_credit_applications')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null);
+        $tables = $this->db->tableExists('finance_receipt_links') ? ['finance_receipt_links'] : [];
+        if ((new \App\Services\InvoiceCorrectionService($this->db))->supportsSchema()) {
+            array_push($tables, 'invoice_corrections', 'invoice_credit_applications');
+        }
+        $checks = [];
+        foreach ($tables as $table) {
+            $query = $this->db->table($table)->select('1', false)->where('clinic_id', $clinicId)->getCompiledSelect();
+            $checks[] = "EXISTS ({$query})";
+        }
+        return $checks && (bool) $this->db->query('SELECT '.implode(' OR ', $checks).' AS present')->getRow('present');
     }
 
     /**
@@ -1009,14 +971,13 @@ class FinanceModel extends TenantAwareModel
     public function withInvoiceCorrectionBalances(array $rows, int $clinicId, ?string $asOf = null): array
     {
         if ($clinicId <= 0 || $rows === []) { return $rows; }
-        $service = new \App\Services\InvoiceCorrectionService($this->db);
-        if (!$this->hasInvoiceCorrections($clinicId)) { return $rows; }
         $ids = [];
         foreach ($rows as $row) {
             if (($row['transaction_type'] ?? 'invoice') === 'invoice' && (int) ($row['id'] ?? 0) > 0) {
                 $ids[] = (int) $row['id'];
             }
         }
+        if (!$ids || !$this->hasInvoiceCorrections($clinicId)) { return $rows; }
         $positions = (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinicId, $ids, $asOf);
         foreach ($rows as &$row) {
             $position = $positions[(int) ($row['id'] ?? 0)] ?? null;
