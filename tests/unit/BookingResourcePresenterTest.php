@@ -15,6 +15,16 @@ final class BookingResourcePresenterTest extends TestCase
         return $dom;
     }
 
+    public function testPreferredRoomIsOfferedWithoutSelectingEitherResource(): void
+    {
+        foreach (['en', 'ar'] as $locale) {
+            $xp = new \DOMXPath($this->render($locale, 'clinic-registration'));
+            self::assertSame(1, $xp->query('//option[@value="11" and @data-preferred-room="32"]')->length);
+            self::assertSame(1, $xp->query('//button[@id="booking-preferred-room" and @type="button" and @hidden]')->length);
+            self::assertSame(0, $xp->query('//select[@id="roomSelect" or @id="providerSelect"]/option[@selected and @value!=""]')->length);
+        }
+    }
+
     public function testOnlyMissingAuthorizedResourcesAreOfferedBeforeFirstBooking(): void
     {
         foreach (['en', 'ar'] as $locale) {

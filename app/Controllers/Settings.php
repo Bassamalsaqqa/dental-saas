@@ -740,6 +740,13 @@ class Settings extends BaseController
 
         $actor = (int) (new \App\Libraries\IonAuth())->getUserId();
         try {
+            if ($action === 'preference') {
+                (new \App\Services\ClinicRoomLifecycleService())->prefer(
+                    (int) session('active_clinic_id'), $actor, $this->request->getPost('doctor_id'),
+                    $this->request->getPost('room_id'), $this->submittedRevision()
+                );
+                return $this->settingsResult('hours', ['success'=>'ClinicRooms.preferenceSaved'], fragment: '#clinic-doctors');
+            }
             (new \App\Services\ClinicRoomLifecycleService())->save(
                 (int) session('active_clinic_id'), $actor, $action,
                 $this->request->getPost('room_id'), $this->request->getPost('room_name'),

@@ -16,9 +16,11 @@ The December 26 owner decisions govern this work. The previous milestone remains
 | 19A, 20A | Partial. Short registration needs nullable phone, date of birth and gender. Other schemas retain the required fields. The proposal is outside migration discovery. Shared family phone and name matching tested on synthetic records. |
 | 21A | Partial. For staff with patient view and create access, the dialog stages details in the session for 15 minutes. Only an accepted slot reaches patient insertion in the appointment transaction. Synthetic EN/AR dialog tests used a mocked response. ClinicOnlyBooking mocks registration and checks conflicts, changed scope, retry and reuse. Real audit, rollback, concurrent booking and session loss need MariaDB proof. |
 | 26A | Partial. One Booked filter covers scheduled and previously confirmed appointments in the dashboard, calendar and directory. Exact old links and status evidence remain intact. The visit page no longer asks staff to confirm a booking. SQLite verifies list and count with amendments and tenant separation. Clinical transition automation remains open. |
-| 25A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
+| 31A | Partial. An optional setting per doctor is reviewed against the clinic and active room list. EN/AR synthetic booking checks showed room 32 only after selecting the doctor. An explicit click chose it. Room 31 selected first survived doctor changes. Settings access denial, revision and markup have focused checks. MariaDB save, reload, concurrent changes and retirement still need proof. |
+| 41A | Partial. The existing Users and ClinicMembershipService paths support a doctor without credentials and later login. AppointmentDoctorSetup checks the form and return journey. DoctorIdentityWorkflow requires an isolated database and remains unrun. |
+| 25A, 27B, 28A, 29A, 30C | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
 | 35A | Partial. The ledger dialog records a fully paid ordinary expense in the clinic currency. FinanceTaskEntry, FinanceCreationRetry and FinanceSalaryProviderAccounting cover four required fields, optional details, retained request key, date and exact payment. Use the full page for payroll, lab bills, inventory, foreign currency, partial and unpaid bills. Verify actual settlement, attachment, drawer, replay and edit after reload in MariaDB. |
-| 32A, 33B, 34A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
+| 32A, 33B, 34A, 36A, 37A, 38A+C, 39A, 40A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
 | 44A, 47A, 48A | Partial. Synthetic account and booking views checked in EN/AR at 390, 768 and 1366 px with no page overflow. Browser capture preceded the final review fixes. Full keyboard, device and return journeys remain open. |
 | 45A, 46B | Partial. StudioVisitAccess checks seven permission mixes in EN/AR, primary and More order and active destinations. DashboardQueueCounts exercises five role combinations in SQLite. The stats and chart endpoints now skip ungranted reads. Withheld values are null or empty series. The dashboard template and mocked controller checks cover 34 cases. Verify installed roles and actual plan entitlements before acceptance. |
 | 49A | Open. Platform administration still needs cross-role acceptance. |
@@ -39,11 +41,13 @@ Two subsequent AGY reviews through `fea83a8b` and `d04d72d0` informed allocation
 unit=(php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result)
 "${unit[@]}" tests/unit/{BookingCurrencyReview,EverydayAccount,MoneyTrailCurrency,ReceiptStatusConsistency,ReceiptAllocationContract,Issue36PaymentCorrection}Test.php
 "${unit[@]}" --filter testFinanceModelSearchPredicatesGenerateSafeFullNameSql tests/unit/Issue36PersonNameSearchTest.php
-"${unit[@]}" --filter 'testOnlyMissing|testRetiredSettings|testBookingSettings|testDynamicScheduling|testClinicHours' tests/unit/BookingResourcePresenterTest.php
+"${unit[@]}" --filter 'testPreferredRoom|testOnlyMissing|testRetiredSettings|testBookingSettings|testDynamicScheduling|testClinicHours' tests/unit/BookingResourcePresenterTest.php
 node --test tests/js/{FinanceReceiptTest,ReceiptLinkControlsTest,FinancePaymentEntryTest}.cjs
 for f in PhaseBEditSlotPreservationTest PhaseBSlotTransportTest StudioDoctorPickerTest AppointmentRebooking; do node tests/js/$f.cjs || exit 1; done
 php tests/standalone/ReceiptHandoff.php
 php tests/standalone/ReceiptLinkView.php
+"${unit[@]}" tests/unit/ClinicRoomLifecycleTest.php
+"${unit[@]}" --filter 'testClinicHoursShowDoctors' tests/unit/Batch1UnusedHydrationAndMiniSvgTest.php
 php tests/standalone/StudioVisitAccess.php
 php tests/standalone/DashboardQueueCounts.php
 "${unit[@]}" tests/unit/DashboardTodayTableTemplateTest.php

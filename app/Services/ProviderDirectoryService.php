@@ -244,6 +244,20 @@ class ProviderDirectoryService
             }
         }
         $providers = $schemaReady ? $this->fetchProvidersForClinic($clinicId, true) : [];
+        if ($providers && $rooms) {
+            try {
+                $preferences = $settings->get($clinicId, 'doctor_room_preferences', []);
+                $active = array_column($rooms, 'name', 'id');
+                foreach ($providers as $index => $doctor) {
+                    $preferred = $preferences[$doctor['user_id']] ?? null;
+                    if (is_int($preferred) && isset($active[$preferred])) {
+                        $providers[$index]['preferred_room_id'] = $preferred;
+                    }
+                }
+            } catch (\DomainException) {
+                log_message('warning', 'Invalid room preferences ignored.');
+            }
+        }
 
         return [
             'enabled'       => true,

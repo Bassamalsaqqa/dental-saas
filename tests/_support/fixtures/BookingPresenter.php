@@ -174,6 +174,7 @@ if (in_array($scenario,['clinic-registration','clinic-create','clinic-multiple',
     $editing=in_array($scenario,['clinic-edit','clinic-locked'],true);
     $booking_context=['enabled'=>true,'mode'=>'clinic_only','schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],
         'rooms'=>[['id'=>31,'name'=>'غرفة ١'],['id'=>32,'name'=>'Room two']], 'chair_options'=>[]];
+    if ($scenario==='clinic-registration') $booking_context['providers'][0]['preferred_room_id']=32;
     if ($scenario==='clinic-create') $booking_context['rooms']=[$booking_context['rooms'][0]];
     if ($scenario==='clinic-multiple') $booking_context['providers'][]=['user_id'=>12,'name'=>'Other Doctor'];
     if ($editing) {

@@ -1,5 +1,11 @@
 <?php
 return [
+    'savePreference' => 'حفظ التفضيل',
+    'preference' => 'الغرفة المفضلة',
+    'noPreference' => 'بلا تفضيل',
+    'suggested' => 'الغرفة المقترحة',
+    'preferenceSaved' => 'تم حفظ تفضيل الغرفة.',
+    'preferenceHelp' => 'تُقترح هذه الغرفة عند الحجز. يمكنك اختيار أي غرفة متاحة.',
     'unavailableReason' => 'غرفة العلاج غير متاحة أو متوقفة.',
     'retirement' => 'إيقاف الغرفة',
     'retire' => 'مراجعة إيقاف الغرفة',

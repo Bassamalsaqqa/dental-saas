@@ -4,6 +4,27 @@ const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
 const booking = time.form;
+const preferredRoom = document.getElementById('booking-preferred-room');
+if (preferredRoom && resource && room) {
+    const offerRoom = () => {
+        const id = resource.selectedOptions[0]?.dataset.preferredRoom;
+        const option = id && Array.from(room.options).find(o => o.value === id && !o.disabled && !o.hasAttribute('data-picker-retired'));
+        preferredRoom.hidden = !option || Boolean(room.value) || room.disabled || resource.disabled;
+        preferredRoom.value = preferredRoom.hidden ? '' : id;
+        preferredRoom.querySelector('bdi').textContent = preferredRoom.hidden ? '' : option.textContent;
+    };
+    preferredRoom.addEventListener('click', () => {
+        offerRoom();
+        if (preferredRoom.hidden) return;
+        room.value = preferredRoom.value;
+        room.dispatchEvent(new Event('change', {bubbles:true}));
+        date.focus();
+    });
+    resource.addEventListener('change', offerRoom);
+    room.addEventListener('change', offerRoom);
+    booking?.addEventListener('reset', () => queueMicrotask(offerRoom));
+    offerRoom();
+}
 const suggestion = document.getElementById('booking-slot-suggestion');
 suggestion?.addEventListener('click', () => {
     if (time.disabled || suggestion.hidden) return;

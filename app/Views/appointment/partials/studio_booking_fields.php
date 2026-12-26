@@ -190,7 +190,7 @@ if ($patientId !== '') {
 <?php if(!$schemaReady): ?><option value="<?= (int)($currentProviderUserId??0)?:'' ?>"><?= esc(lang('DoctorScheduling.schemaNotReadyTitle')) ?></option>
 <?php elseif(!$providers): ?><option value="<?= (int)($currentProviderUserId??0)?:'' ?>"><?= esc(lang('DoctorScheduling.noEligibleProviders')) ?></option>
 <?php else: ?><?php if($editing&&$currentProviderUserId!==null&&!$isCurrentProviderActive): ?><option value="<?= $currentProviderUserId ?>" data-picker-retired <?= $selectedProviderId===$currentProviderUserId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forInactiveOption($currentProviderUserId,$storedChairName)) ?></option><?php elseif($editing&&$currentProviderUserId===null&&$storedChairName!==''): ?><option value="" <?= $selectedProviderId===''?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forUnassignedOption($storedChairName)) ?></option><?php else: ?><option value=""><?= esc(lang('DoctorScheduling.selectDoctor')) ?></option><?php endif; ?>
-<?php foreach($providers as $provider):$pId=(int)($provider['user_id']??$provider['id']??0);$pName=(string)($provider['name']??trim(($provider['first_name']??'').' '.($provider['last_name']??''))); ?><option value="<?= $pId ?>" <?= $selectedProviderId===$pId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($pId,$pName)) ?></option><?php endforeach;endif; ?></select>
+<?php foreach($providers as $provider):$pId=(int)($provider['user_id']??$provider['id']??0);$pName=(string)($provider['name']??trim(($provider['first_name']??'').' '.($provider['last_name']??''))); ?><option value="<?= $pId ?>"<?php if (!empty($provider['preferred_room_id'])): ?> data-preferred-room="<?= (int)$provider['preferred_room_id'] ?>"<?php endif ?> <?= $selectedProviderId===$pId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($pId,$pName)) ?></option><?php endforeach;endif; ?></select>
 </div>
 <div class="form-field"><label for="roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
 <select id="roomSelect" name="room_id" data-appointment-room required
@@ -208,7 +208,13 @@ if ($patientId !== '') {
     ?>
     <option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($roomLabel) ?></option>
 <?php endforeach ?>
-</select></div>
+</select>
+<?php if (!$notesOnlyLocked && array_column($providers, 'preferred_room_id')): ?>
+<button type="button" class="button secondary" id="booking-preferred-room" hidden>
+    <?= esc(lang('ClinicRooms.suggested')) ?> <bdi></bdi>
+</button>
+<?php endif ?>
+</div>
 <div class="form-field"><label for="appointmentDate"><?= esc(lang('UI.appointmentDateRequired')) ?></label><input id="appointmentDate" type="date" name="appointment_date" value="<?= esc($bookingValue('appointment_date',$appointment['appointment_date']??$requested_date??$clinicToday),'attr') ?>" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_date')?' aria-invalid="true"':'' ?>><?php if(!$editing): ?><p id="booking-past-date-hint" class="field-help" role="status" hidden></p><?php endif; ?></div>
 <div class="form-field">
     <?php

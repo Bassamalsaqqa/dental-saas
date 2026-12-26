@@ -76,6 +76,47 @@ class ClinicRoomLifecycleService
         }
     }
 
+    /** A suggestion only. Never alter a visit, a room's capacity or a doctor's eligibility. */
+    public function prefer(int $clinic, int $actor, mixed $doctorId, mixed $roomId, string $revision): void
+    {
+        $doctor = ClinicSchedulingSettings::positiveInt($doctorId);
+        $room = $roomId === '' ? null : ClinicSchedulingSettings::positiveInt($roomId);
+        if (!$doctor || ($roomId !== '' && !$room)) throw new DomainException('invalidInput');
+        if ($this->db->transDepth !== 0 || !$this->db->transStatus() || !$this->db->transBegin()) {
+            throw new DomainException('saveFailed');
+        }
+        try {
+            $this->lockState($clinic, $actor);
+            $this->authorize($clinic, $actor);
+            if (!$this->schemaReady()) throw new DomainException('schemaMissing');
+            $directory = new ProviderDirectoryService($this->db);
+            if (!$directory->findBookable($clinic, $doctor, true)) throw new DomainException('invalidInput');
+            $rooms = (new ClinicRoomDirectoryService($this->db))->listActive($clinic);
+            $preferences = (new ClinicSchedulingSettings($this->db))->get($clinic, 'doctor_room_preferences', []);
+            if (!is_array($preferences)) throw new DomainException('invalidInput');
+            RecordRevision::check($revision, ClinicSettingsReview::roomPreference($clinic, $doctor, $preferences, $rooms));
+            if ($room && !in_array($room, array_map('intval', array_column($rooms, 'id')), true)) {
+                throw new DomainException('invalidInput');
+            }
+            $old = $preferences[$doctor] ?? null;
+            if ($room !== $old) {
+                if ($room) $preferences[$doctor] = $room;
+                else unset($preferences[$doctor]);
+                if (!(new \App\Models\SettingsModel($this->db))->setSetting('doctor_room_preferences', $preferences, 'json')) {
+                    throw new RuntimeException('Preference save failed');
+                }
+                $this->audit($clinic, $actor, 'preference', (int)($room ?? $old),
+                    ['doctor_id'=>$doctor, 'room_id'=>$old], ['doctor_id'=>$doctor, 'room_id'=>$room]);
+            }
+            if ($this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new RuntimeException('Preference commit failed');
+            }
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth > 0) $this->db->transRollback();
+            throw $e;
+        }
+    }
+
     public function retire(int $clinicId, int $actorId, array $input, ?array $proof = null): array
     {
         if ($this->db->transDepth !== 0) throw new DomainException('saveFailed');
