@@ -289,6 +289,20 @@ function buildHarness({ mode = 'edit', draft = null, preservesDraft = '0', confi
   };
 }
 
+test('changing the first invoice drops only an untouched suggested split', () => {
+  for (const amount of ['0.01','3.00']) {
+    const h = buildHarness();
+    h.targetSelect.add(new El('option', {value:'102'}));
+    h.secondSelect.value = '102';
+    h.splitInput.defaultValue = '0.01';
+    h.splitInput.value = amount;
+    h.targetSelect.value = '102';
+    h.targetSelect.dispatchEvent(new Event('change'));
+    assert.equal(h.secondSelect.value, '');
+    assert.equal(h.splitInput.value, amount === '0.01' ? '' : amount);
+  }
+});
+
 test('capturing invalid event opens collapsed nested details before focus', () => {
   const h = buildHarness();
   h.secondSelect.value = '102';

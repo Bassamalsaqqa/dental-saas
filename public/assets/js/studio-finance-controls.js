@@ -223,7 +223,10 @@
       const secondary = fromSelect && targetSelect ? targetSelect : (targetSelect && secondSelect ? secondSelect : null);
       if (primary && secondary) {
         const syncChoices = () => {
-          if (primary.value && secondary.value === primary.value) secondary.value = '';
+          if (primary.value && secondary.value === primary.value) {
+            secondary.value = '';
+            if (splitInput && form.dataset.rlHasDraft !== '1' && splitInput.value === splitInput.defaultValue) splitInput.value = '';
+          }
           for (const option of secondary.options) {
             const serverIneligible = option.dataset?.rlIneligible === '1';
             option.disabled = serverIneligible || Boolean(primary.value && primary.value === option.value);

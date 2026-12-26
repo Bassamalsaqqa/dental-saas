@@ -801,9 +801,6 @@ $jsConfig = [
                         <strong><?= $t($op === 'void' ? 'noRefund' : ($op === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
                     </p>
 
-                    <?php if ($suggested): ?>
-                        <p class="rl-meta"><?= $t('suggestOldest') ?></p>
-                    <?php endif ?>
                     <?php foreach ($staleWarnings as $staleKey): ?>
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>
                     <?php endforeach ?>
@@ -823,7 +820,7 @@ $jsConfig = [
                     <?php endif ?>
 
                     <?php if ($op === 'apply'): ?>
-                        <p class="rl-meta"><?= $t('applyOneHelp') ?></p>
+                        <p class="rl-meta"><?= $t($suggested ? 'suggestOldest' : 'applyOneHelp') ?></p>
                     <?php endif ?>
 
                     <?php if ($op === 'move' || $op === 'release' || ($op === 'refund' && $linkedMap)):
