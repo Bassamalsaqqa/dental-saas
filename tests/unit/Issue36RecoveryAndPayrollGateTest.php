@@ -12,6 +12,7 @@ use CodeIgniter\HTTP\SiteURI;
 use CodeIgniter\HTTP\UserAgent;
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Services;
+use Locale;
 
 /**
  * Focused tests for Issue #36:
@@ -21,8 +22,20 @@ use Config\Services;
  */
 final class Issue36RecoveryAndPayrollGateTest extends CIUnitTestCase
 {
+    private string $originalDefaultLocale;
+    private string $originalLanguageLocale;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->originalDefaultLocale = Locale::getDefault();
+        $this->originalLanguageLocale = service('language')->getLocale();
+    }
+
     protected function tearDown(): void
     {
+        Locale::setDefault($this->originalDefaultLocale);
+        service('language')->setLocale($this->originalLanguageLocale);
         Services::resetSingle('permission');
         Services::resetSingle('request');
         session()->destroy();
