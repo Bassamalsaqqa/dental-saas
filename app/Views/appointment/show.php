@@ -27,6 +27,7 @@ $checkoutStatePresentation = [
         'reviewed' => ['label' => lang('UI.checkoutClinicalReviewed')],
     ],
     'billing' => [
+        'captured' => ['label' => lang('UI.checkoutBillingCaptured')],
         'not_captured' => ['label' => lang('UI.checkoutBillingNotCaptured')],
         'ready_to_invoice' => ['label' => lang('UI.checkoutBillingReady')],
         'invoiced' => ['label' => lang('UI.checkoutBillingInvoiced')],

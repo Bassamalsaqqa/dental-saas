@@ -867,7 +867,14 @@ class Patient extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }
         $lines = (new \App\Services\ClinicalChargeLineService())->plannedCharges($clinic, (int) $id);
+        foreach ($lines as $line) {
+            if (!\App\Services\ClinicalChargeLineService::invoiceCurrency([$line])) {
+                return $this->response->noCache()->setStatusCode(409)->setBody(esc(lang('Finance.providerCurrencyUnavailable')));
+            }
+        }
+        $zone = (new \App\Services\ClinicSchedulingSettings(\Config\Database::connect()))->timezone($clinic);
         return $this->response->noCache()->setBody(view('treatment/quotation', [
+            'today'=>\App\Services\ClinicTemporalPolicyService::now($zone)->format('Y-m-d'),
             'patient'=>$patient, 'lines'=>$lines, 'clinic'=>settings()->getClinicInfo(),
         ]));
     }

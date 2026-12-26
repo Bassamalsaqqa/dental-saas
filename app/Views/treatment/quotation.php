@@ -24,6 +24,6 @@ foreach ($groups as $rows) {
     }
 }
 echo view('layouts/clinical_print', [
-    'heading'=>lang('Treatment.quotation'), 'reference'=>date('Y-m-d'), 'printCopy'=>!empty($lines),
+    'heading'=>lang('Treatment.quotation'), 'reference'=>$today, 'printCopy'=>!empty($lines),
     'clinic'=>$clinic, 'sections'=>$sections,
 ]);

@@ -80,6 +80,24 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $this->assertEqualsCanonicalizing(['100.00 ILS','25.00 USD'],explode(' · ',$review['summary']['open_charge_amount_display']));
     }
 
+    public function testConflictingSourceChargesDoNotPromptAnInvoice(): void
+    {
+        [$clinic,$patient,$visit] = $this->createVisitFixture();
+        $exam = $this->createExamination($clinic,$patient);
+        $treatment = $this->createTreatment($clinic,$patient,$exam);
+        $first = $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'55.00','ILS');
+        $other = $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'60.00','ILS');
+        $service = new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($this->db));
+        foreach ([['status'=>'planned'], ['status'=>'invoiced','source_entity_type'=>'manual']] as $state) {
+            $this->db->table('clinical_charge_lines')->where('id',$other)->update($state);
+            $review = (new AppointmentCheckoutService($this->db))->review($clinic,$visit);
+            self::assertSame('captured', $review['billing_state']);
+            self::assertSame([], $review['invoiceable_charge_line_ids']);
+            self::assertSame(0, $review['summary']['open_charge_lines']);
+            self::assertFalse($service->prepareInvoiceSelection($clinic,$patient,[$first])['success']);
+        }
+    }
+
     public function testUnquotableCurrencyKeepsRecordedZero(): void
     {
         [$clinicId, $patientId, $appointmentId] = $this->createVisitFixture();

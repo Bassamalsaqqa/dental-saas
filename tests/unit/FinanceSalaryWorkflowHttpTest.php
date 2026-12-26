@@ -5678,7 +5678,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         // Pause the edit immediately after its charge lock, before the update.
         $blocked = null;
         $listener = static function ($query) use (&$blocked,$billing,$claim,$stale) {
-            if ($blocked !== null || !preg_match('/SELECT .* FROM .?clinical_charge_lines.? WHERE .*source_entity_type.*ORDER BY id DESC FOR UPDATE NOWAIT/is',(string) $query)) {
+            if ($blocked !== null || !preg_match('/SELECT .* FROM .?clinical_charge_lines.? WHERE .*treatment_id.*ORDER BY id DESC FOR UPDATE NOWAIT/is',(string) $query)) {
                 return;
             }
             $blocked = false;

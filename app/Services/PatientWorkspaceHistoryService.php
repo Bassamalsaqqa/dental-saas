@@ -152,12 +152,20 @@ final class PatientWorkspaceHistoryService
             if ($projection === null) {
                 $booked = (new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at');
                 $query->select($booked . ' AS clinical_charge_invoice_unit', false);
+                $query->select(self::readyCharge($this->db) . ' AS clinical_charge_ready', false);
             }
             $latest = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_charge_lines'));
             $query->join($latest . ' ccl', "ccl.id=(SELECT cl.id FROM " . $latest . " cl WHERE cl.treatment_id=h.id AND cl.clinic_id=h.clinic_id AND cl.source_entity_type='treatment' AND cl.status!='voided' ORDER BY cl.id DESC LIMIT 1)", 'left', false)
                 ->join('finances f', 'f.id=ccl.finance_id AND f.clinic_id=ccl.clinic_id', 'left');
         }
         return $query;
+    }
+
+    private static function readyCharge(BaseConnection $db): string
+    {
+        return "h.status='completed' AND ccl.status='completed' AND ccl.source_entity_id=h.id
+            AND ccl.patient_id=h.patient_id AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0 AND NOT "
+            . \App\Models\ClinicalChargeLineModel::conflictProjection($db);
     }
 
     /** At most one detail row per requested candidate key; no clinical narratives beyond the existing summary fields. */
@@ -280,8 +288,7 @@ final class PatientWorkspaceHistoryService
             $nextQuery->where('h.appointment_date >=', $clinicToday);
         }
         $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
-        $open = "h.status='completed' AND ccl.status='completed' AND ccl.source_entity_id=h.id
-            AND ccl.patient_id=h.patient_id AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
+        $open = $this->includeFinance ? self::readyCharge($this->db) : '0';
         $rows = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
             ccl.currency, ccl.net_production_amount, ($open) AS is_open,
             COALESCE(f.balance_due,0)>0.009 AS unpaid

@@ -186,7 +186,16 @@ final class AppointmentCheckoutService
             static fn(array $row): bool => (string) ($row['status'] ?? '') !== 'completed'
         ));
         $summary = $trail['summary'] ?? [];
-        $openChargeCount = (int) ($summary['open_charge_lines'] ?? 0);
+        $billing = 'not_captured';
+        foreach ($trail['charge_lines'] ?? [] as $line) {
+            if (\App\Models\ClinicalChargeLineModel::isOpen($line)) {
+                $billing = 'captured';
+                break;
+            }
+            if (!empty($line['finance_id'])) {
+                $billing = 'invoiced';
+            }
+        }
         $settlementState = self::settlementState($summary);
 
         return [
@@ -204,8 +213,7 @@ final class AppointmentCheckoutService
             'clinical_state' => $procedures === [] && $treatments === []
                 ? 'not_recorded'
                 : (($openProcedureCount > 0 || ($procedures === [] && $legacyOpenTreatmentCount > 0)) ? 'needs_review' : 'reviewed'),
-            'billing_state' => $openChargeCount > 0 ? 'ready_to_invoice'
-                : (array_filter(array_column($trail['charge_lines'] ?? [], 'finance_id')) ? 'invoiced' : 'not_captured'),
+            'billing_state' => $invoiceableChargeLines ? 'ready_to_invoice' : $billing,
             'settlement_state' => $settlementState,
             'open_procedure_count' => $openProcedureCount,
             'legacy_open_treatment_count' => $legacyOpenTreatmentCount,

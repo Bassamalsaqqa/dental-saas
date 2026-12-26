@@ -989,6 +989,7 @@ return [
     'checkoutClinicalNotRecorded' => 'No clinical work recorded',
     'checkoutClinicalNeedsReview' => 'Needs review',
     'checkoutClinicalReviewed' => 'Reviewed',
+    'checkoutBillingCaptured' => 'Charge recorded, not ready to invoice',
     'checkoutBillingNotCaptured' => 'No charge captured',
     'checkoutBillingReady' => 'Ready to invoice',
     'checkoutBillingInvoiced' => 'Invoiced',

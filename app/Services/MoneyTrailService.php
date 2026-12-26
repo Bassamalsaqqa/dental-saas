@@ -195,6 +195,7 @@ class MoneyTrailService
         }
 
         $builder = $this->db->table('clinical_charge_lines ccl')
+            ->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false)
             ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, t.status AS treatment_status, f.transaction_id')
             ->join('patients p', 'p.id = ccl.patient_id AND p.clinic_id = ccl.clinic_id', 'left')
             ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id', 'left')

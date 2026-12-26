@@ -1109,6 +1109,7 @@ return [
     'checkoutClinicalNotRecorded' => 'لا يوجد عمل سريري مسجل',
     'checkoutClinicalNeedsReview' => 'يحتاج مراجعة',
     'checkoutClinicalReviewed' => 'تمت المراجعة',
+    'checkoutBillingCaptured' => 'تم تسجيل التكلفة، وهي غير جاهزة للفوترة',
     'checkoutBillingNotCaptured' => 'لا توجد مطالبة مسجلة',
     'checkoutBillingReady' => 'جاهز للفوترة',
     'checkoutBillingInvoiced' => 'تمت الفوترة',

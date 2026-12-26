@@ -25,7 +25,6 @@ class ClinicalChargeLineService
         $rows = $this->chargeLineModel
             ->where('clinic_id', $clinicId)
             ->where('treatment_id', $treatmentId)
-            ->where('source_entity_type', 'treatment')
             ->orderBy('id', 'DESC')
             ->findAll();
 
@@ -38,7 +37,8 @@ class ClinicalChargeLineService
         $active = null;
         $protected = false;
         foreach ($rows as $row) {
-            if ($row['status'] !== 'voided') {
+            if ($row['status'] !== 'voided' && ($row['source_entity_type'] ?? 'treatment') === 'treatment') {
+                $protected = $protected || $active !== null;
                 $active ??= $row;
             }
             if ($row['finance_id'] !== null || $row['status'] === 'invoiced') {
@@ -52,9 +52,7 @@ class ClinicalChargeLineService
     private function unclaimedCharges(int $clinic, int $patient)
     {
         return $this->chargeLineModel->db->table('clinical_charge_lines c')
-            ->join($this->chargeLineModel->db->prefixTable('clinical_charge_lines') . ' prior', "c.source_entity_type='treatment' AND prior.source_entity_type='treatment'
-                AND prior.clinic_id=c.clinic_id AND prior.treatment_id=c.treatment_id AND prior.id<>c.id
-                AND (prior.status<>'voided' OR prior.finance_id IS NOT NULL)", 'left', false)
+            ->join($this->chargeLineModel->db->prefixTable('clinical_charge_lines') . ' prior', ClinicalChargeLineModel::conflictCondition('c'), 'left', false)
             ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient, 'c.finance_id'=>null, 'prior.id'=>null])
             ->where('c.net_production_amount >', 0);
     }
@@ -88,8 +86,12 @@ class ClinicalChargeLineService
         }
         $sql = $query->orderBy('c.id')->getCompiledSelect();
         $result = $db->query($sql . ($lock ? ' FOR UPDATE NOWAIT' : ''));
-        if (!$result && $lock) {
-            return [];
+        if (!$result) {
+            $code = (int) $db->error()['code'];
+            if ($lock && in_array($code, [1020,1205], true)) {
+                return [];
+            }
+            throw new \RuntimeException('Cannot verify invoiceable charges.', $code);
         }
         return array_values(array_filter($result->getResultArray(), ClinicalChargeLineModel::isInvoiceable(...)));
     }
@@ -284,7 +286,7 @@ class ClinicalChargeLineService
         }
         $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
         $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND treatment_id = ?
-            AND source_entity_type = 'treatment' ORDER BY id DESC FOR UPDATE NOWAIT",
+            ORDER BY id DESC FOR UPDATE NOWAIT",
             [$clinicId, $treatmentId]);
         if (!$query) {
             throw new \RuntimeException('Could not lock treatment charge.');

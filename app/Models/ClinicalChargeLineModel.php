@@ -12,10 +12,25 @@ class ClinicalChargeLineModel extends TenantAwareModel
             && array_key_exists('finance_id', $line) && $line['finance_id'] === null;
     }
 
+    /** Both the locked claim and the display queries use this same exclusion. */
+    public static function conflictCondition(string $line): string
+    {
+        return "$line.source_entity_type='treatment' AND prior.clinic_id=$line.clinic_id
+            AND prior.treatment_id=$line.treatment_id AND prior.id<>$line.id
+            AND (prior.finance_id IS NOT NULL OR prior.status='invoiced'
+                OR (prior.source_entity_type='treatment' AND prior.status<>'voided'))";
+    }
+
+    public static function conflictProjection(\CodeIgniter\Database\BaseConnection $db): string
+    {
+        $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
+        return "EXISTS (SELECT 1 FROM $table prior WHERE " . self::conflictCondition('ccl') . ')';
+    }
+
     /** Quotes remain editable. Only finished work can create debt. */
     public static function isInvoiceable(array $line): bool
     {
-        if (($line['status'] ?? '') !== 'completed' || !self::isOpen($line)
+        if (!empty($line['charge_conflict']) || ($line['status'] ?? '') !== 'completed' || !self::isOpen($line)
             || (float) ($line['net_production_amount'] ?? 0) <= 0) {
             return false;
         }
@@ -216,7 +231,7 @@ class ClinicalChargeLineModel extends TenantAwareModel
         return $this->select('clinical_charge_lines.*, patients.patient_id AS patient_number, patients.first_name, patients.last_name, examinations.examination_id AS examination_number, treatments.treatment_id AS treatment_number, treatments.treatment_name, treatments.status AS treatment_status, finances.transaction_id')
             ->join('patients', 'patients.id = clinical_charge_lines.patient_id AND patients.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->join('examinations', 'examinations.id = clinical_charge_lines.examination_id AND examinations.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id AND treatments.patient_id = clinical_charge_lines.patient_id', 'left')
+            ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id AND treatments.patient_id = clinical_charge_lines.patient_id AND treatments.deleted_at IS NULL', 'left')
             ->join('finances', 'finances.id = clinical_charge_lines.finance_id AND finances.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->where('clinical_charge_lines.clinic_id', $clinicId);
     }
