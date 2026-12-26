@@ -327,12 +327,19 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         ? 'Finance.bookingConflict' : 'ReceiptLink.' . $reason);
     $receiptDetails = $isInvoice && !empty($patient) ? $entryRows : [];
     $receipt_balances ??= [];
-    $receiptSummary = static function (array $entry) use ($receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
+    $receiptAmounts = static function (array $entry): array {
         $unit = $entry['booked_unit'] ?? null;
-        $received = isset($entry['amount_original'])
+        $received = is_numeric($entry['amount_original'] ?? null)
             ? ProviderCurrencySummary::native($entry['amount_original'], $entry['currency'] ?? null)
             : lang('Finance.unknown');
-        $booked = ProviderCurrencySummary::native($entry['amount'] ?? null, $unit);
+        $booked = is_numeric($entry['amount'] ?? null)
+            ? ProviderCurrencySummary::native($entry['amount'], $unit)
+            : lang('Finance.unknown');
+        return [$received, $booked, $received !== $booked || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'];
+    };
+    $receiptSummary = static function (array $entry) use ($receiptAmounts, $receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
+        [$received, $booked, $showBooked] = $receiptAmounts($entry);
+        $unit = $entry['booked_unit'] ?? null;
         $after = isset($receipt_balances[$entry['id']])
             ? ProviderCurrencySummary::native($receipt_balances[$entry['id']], $unit)
             : lang('Finance.historicalBalanceUnavailable');
@@ -343,7 +350,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 · <bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></div>
             <div><?= esc(lang('Finance.receiptAmountReceived')) ?> <b><bdi dir="ltr"><?= esc($received) ?></bdi></b>
                 · <?= esc(FinanceDocumentSummary::method($entry['payment_method'] ?? null)) ?></div>
-            <?php if ($received !== $booked || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'): ?>
+            <?php if ($showBooked): ?>
                 <div><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></div>
             <?php endif ?>
             <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
@@ -1111,13 +1118,18 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         id="selected-receipt-actions" aria-labelledby="selected-receipt-title" tabindex="-1">
                         <strong id="selected-receipt-title"><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></strong>
                         <?php if ($selectedReceipt): ?>
-                            <?php $unit = $selectedReceipt['booked_unit'] ?? null; ?>
+                            <?php
+                            [$received, $booked, $showBooked] = $receiptAmounts($selectedReceipt);
+                            $remaining = $reversible[$selectedReceiptId]['amount'] ?? null;
+                            ?>
                             <div class="fr-selected-facts">
                                 <bdi dir="ltr"><?= esc(!empty($selectedReceipt['payment_date']) ? formatDate($selectedReceipt['payment_date']) : lang('Finance.unknown')) ?></bdi>
-                                <span><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($selectedReceipt['amount'] ?? null, $unit)) ?></bdi></span>
-                                <?php $remaining = $reversible[$selectedReceiptId]['amount'] ?? null; ?>
-                                <?php if ($remaining !== null && (float) $remaining !== (float) $selectedReceipt['amount']): ?>
-                                    <span><?= esc(lang('ReceiptLink.reversibleAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($remaining, $unit)) ?></bdi></span>
+                                <span><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($received) ?></bdi></span>
+                                <?php if ($showBooked): ?>
+                                    <span><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></span>
+                                <?php endif ?>
+                                <?php if (is_numeric($remaining)): ?>
+                                    <span><?= esc(lang('ReceiptLink.reversibleAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($remaining, $selectedReceipt['booked_unit'] ?? null)) ?></bdi></span>
                                 <?php endif ?>
                             </div>
                         <?php endif ?>

@@ -35,6 +35,7 @@ function guardPatientContext() {
                 if (current !== generation) return;
                 if (result.context === meta.content) {
                     document.body.style.visibility = '';
+                    document.dispatchEvent(new Event('studio:patient-context-verified'));
                     return;
                 }
                 denied = true;

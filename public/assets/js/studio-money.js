@@ -634,7 +634,9 @@ function showTransaction(row,identity){
     if(c.permissions.view)action(L.open,withReturn(url),collect||(c.permissions.edit&&row.can_correct_receipt===true)?'secondary':'primary');
     if(c.permissions.view&&row.transaction_type==='invoice')printInvoice(row.id);
     if(c.permissions.edit&&row.edit_mode!=='locked'){
-        action(row.edit_mode==='details'?(L.editDetailsOnly||L.edit):L.edit,withReturn(url+'/edit'));
+        const label = row.transaction_type === 'invoice' ? L.internalNote
+            : row.edit_mode === 'details' ? L.editDetailsOnly : L.edit;
+        action(label,withReturn(url+'/edit'));
     }
     if(c.permissions.delete&&row.transaction_type==='expense'&&row.payment_status==='pending')actionButton(L.delete,event=>ask(event.currentTarget,L.confirmDelete,async()=>{
         let data;

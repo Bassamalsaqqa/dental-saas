@@ -74,6 +74,7 @@ $moneyConfig['labels']['linkedVoid']=lang('Finance.linkedVoid');
 $moneyConfig['labels']['netReceived']=lang('ReceiptLink.netBacked');
 $moneyConfig['labels']['correctPayment']=lang('ReceiptLink.correct');
 $moneyConfig['labels']['editDetailsOnly']=lang('ReceiptLink.editDetailsOnly');
+$moneyConfig['labels']['internalNote']=lang('Finance.internalNote');
 foreach(['payment'=>'payment','invoice'=>'invoice','refund'=>'refund','adjustment'=>'adjustment','expense'=>'expenseTransaction'] as $key=>$label)$moneyConfig['types'][$key]=lang('Finance.'.$label);
 foreach(['paid','pending','partial','overdue','cancelled','unpaid','void'] as $key)$moneyConfig['statuses'][$key]=lang('Finance.'.$key);
 $moneyConfig['statuses']['partially_refunded']=lang('ReceiptLink.partiallyRefunded');

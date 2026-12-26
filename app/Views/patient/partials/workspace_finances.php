@@ -5,8 +5,17 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
 ?>
-<div data-history-ref="<?= esc($workspace_history['filter_ref'] ?? '', 'attr') ?>" id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
+<div data-history-ref="<?= esc($workspace_history['filter_ref'] ?? '', 'attr') ?>" id="finances-content"
+     <?php if (isset($workspace_history['ledger_draft'])): ?>
+     data-ledger-draft="<?= esc(json_encode($workspace_history['ledger_draft']), 'attr') ?>"
+     <?php endif ?>
+     data-history-url="<?= esc(base_url($patientContextReturnTo), 'attr') ?>"
+     data-history-reference="<?= esc(base_url($patientContextReturnTo . '/history-reference'), 'attr') ?>"
+     data-filter-failed="<?= esc(lang('PatientHistory.filterSaveFailed'), 'attr') ?>"
+     data-filter-continue="<?= esc(lang('PatientHistory.openWithoutFilters'), 'attr') ?>"
+     class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
 <section class="patient-finance-workspace"><div class="patient-form-stack">
+    <p id="ledger-pending" class="form-notice" role="status" hidden><?= esc(lang('PatientHistory.filtersPending')) ?></p>
     <div class="management-actions">
         <?php if (!empty($patientPaymentUrl)): ?>
             <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
@@ -113,7 +122,7 @@ if ($largeLedger) {
                                     : ($settlementPaymentId > 0 ? $baseRecordUrl . '#receipt-' . $settlementPaymentId : $baseRecordUrl))
                                 : $baseRecordUrl;
                             ?>
-                            <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
+                            <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>" data-ledger-row="<?= esc($ledgerRow['row_id'] ?? '', 'attr') ?>">
                                 <td >
                                     <?= !empty($ledgerRow['document_date']) ? formatDate($ledgerRow['document_date']) : esc(lang('UI.patientNa')) ?>
                                 </td>
@@ -183,17 +192,17 @@ if ($largeLedger) {
                                 </td>
                                 <td >
                                     <div class="patient-table-actions">
-                                        <a href="<?= esc($recordUrl, 'attr') ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
+                                        <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
                                             <?php if ($settlementPaymentId > 0): ?>aria-label="<?= esc(lang('UI.patientView'), 'attr') ?> #<?= $settlementPaymentId ?>"<?php endif ?>><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
-                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
                                             <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
-                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
                                             <?php $correctUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
-                                            <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                            <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>
                                     <?php if (!empty($ledgerRow['restriction_reason'])): ?>

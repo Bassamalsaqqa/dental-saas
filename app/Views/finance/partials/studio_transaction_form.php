@@ -48,7 +48,11 @@ $expenseLinked=$historical||($expense&&$editing&&!empty($expense_has_settlement_
 $paymentEditLock = ($editing && !$expense && in_array($finance['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)) ? ($payment_edit_lock ?? null) : null;
 $linkedPaymentLocked = $paymentEditLock === 'linked';
 $metadataOnlyPayment = $paymentEditLock !== null && !$linkedPaymentLocked;
-$title=$expense?lang('Finance.'.($isSalary&&!$editing?'recordSalary':($editing?'editExpense':'recordBill'))):($editing?lang($metadataOnlyPayment?'ReceiptLink.editDetailsOnly':'Finance.editTransaction'):($type==='payment'?lang('Finance.recordPaymentLabel'):($type==='invoice'?lang('Studio.issueInvoice'):lang('Finance.createTransaction'))));$back=workflow_cancel($editing?'finance/'.(int)$finance['id']:'finance',$return_to??null);$action=$editing?'finance/'.(int)$finance['id'].'/update':($expense?'finance/expenses/store':'finance/store');
+$editTitle = $lockedInvoice ? 'Finance.internalNote'
+    : ($metadataOnlyPayment ? 'ReceiptLink.editDetailsOnly' : 'Finance.editTransaction');
+$submitLabel = $editing ? ($lockedInvoice ? 'saveInternalNote' : 'updateTransaction')
+    : ($isSalary ? 'recordSalary' : ($expense ? 'recordBill' : 'createTransaction'));
+$title=$expense?lang('Finance.'.($isSalary&&!$editing?'recordSalary':($editing?'editExpense':'recordBill'))):($editing?lang($editTitle):($type==='payment'?lang('Finance.recordPaymentLabel'):($type==='invoice'?lang('Studio.issueInvoice'):lang('Finance.createTransaction'))));$back=workflow_cancel($editing?'finance/'.(int)$finance['id']:'finance',$return_to??null);$action=$editing?'finance/'.(int)$finance['id'].'/update':($expense?'finance/expenses/store':'finance/store');
 if (!empty($incomeRoute) && !$expense && !$editing) $action .= '?origin=income';
 $problems = [];
 if ($editing && $expense) {
@@ -259,7 +263,7 @@ if ($editing && $expense) {
 <?php endif; ?>
 <?php if($lockedInvoice): ?></fieldset><section class="form-section"><header><h2><?= esc(lang('Finance.internalNote')) ?></h2><p><?= esc(lang('Finance.internalNoteHelp')) ?></p></header><div class="form-field"><label for="invoiceInternalNote"><?= esc(lang('Finance.internalNote')) ?></label><textarea id="invoiceInternalNote" name="internal_note" rows="3" maxlength="5000"><?= esc($editDraft['internal_note'] ?? '') ?></textarea></div></section><?php endif; ?>
 <?php if(empty($studioInDialog)): ?><footer class="finance-entry-footer task-actions">
-<button type="submit" class="button primary" data-entry-submit<?= ($editing && $expense && empty($expenseContext)) ? ' disabled' : '' ?>><?= esc(lang('Finance.'.($editing?'updateTransaction':($isSalary?'recordSalary':($expense?'recordBill':'createTransaction'))))) ?></button>
+<button type="submit" class="button primary" data-entry-submit<?= ($editing && $expense && empty($expenseContext)) ? ' disabled' : '' ?>><?= esc(lang('Finance.' . $submitLabel)) ?></button>
 <a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc(lang('Finance.cancel')) ?></a>
 </footer><?php endif ?></form>
 <dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title"><header><div><h2 id="discard-title"><?= esc(lang('Studio.discardTitle')) ?></h2><p><?= esc(lang('Studio.discardHelp')) ?></p></div><button class="icon-button" type="button" data-close aria-label="<?= esc(lang('Studio.close'),'attr') ?>"><?= $studioIcon('close') ?></button></header><div class="discard-actions"><button class="button secondary" type="button" data-discard-stay><?= esc(lang('Studio.keepEditing')) ?></button><button class="button primary" type="button" data-discard-confirm><?= esc(lang('Studio.discardChanges')) ?></button></div></dialog>

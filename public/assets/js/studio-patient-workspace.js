@@ -31,6 +31,7 @@
         const target = new URL(row.dataset.href, location.href);
         if (target.origin !== location.origin) return;
         if (event.ctrlKey || event.metaKey || event.shiftKey) window.open(target.href, '_blank', 'noopener');
+        else if (row.dataset.ledgerRow) row.querySelector('[data-ledger-action="view"]')?.click();
         else location.assign(target.href);
     });
 

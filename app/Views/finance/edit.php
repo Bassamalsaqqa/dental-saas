@@ -10,7 +10,7 @@
     $reviewPath = $note ? 'activity-log?entity_type=finance&action=update' : 'finance/' . (int) $finance['id'];
     ?>
     <section class="money-workspace">
-        <h1><?= esc(lang('Finance.editTransaction')) ?> · <bdi><?= esc($finance['transaction_id']) ?></bdi></h1>
+        <h1><?= esc(lang($note ? 'Finance.internalNote' : 'Finance.editTransaction')) ?> · <bdi><?= esc($finance['transaction_id']) ?></bdi></h1>
         <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc($canReview ? $directRetry['error'] : lang('Finance.editAskManager')) ?></p>
         <div class="task-actions">
             <?php if ($canReview): ?>

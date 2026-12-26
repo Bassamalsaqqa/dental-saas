@@ -129,6 +129,7 @@
     });
 
     function showTab(tabName, event = null) {
+        if (event) document.dispatchEvent(new Event('studio:history-navigation'));
         event?.preventDefault?.();
         const panel = document.getElementById(tabName + '-content');
         const trigger = event?.target?.closest('[data-patient-tab]');
@@ -230,17 +231,27 @@
             || (tab === 'finances' && !!document.getElementById('ledger-pages'));
     }
 
+    function historyFilters(defaults = false) {
+        const value = id => document.getElementById(id)[defaults ? 'defaultValue' : 'value'].trim();
+        const date = id => window.parseClinicDateToIso ? window.parseClinicDateToIso(value(id)) : value(id);
+        return {q: value('historySearch'), start: date('startDate'), end: date('endDate')};
+    }
+
     function applyHistoryFilters() {
+        document.dispatchEvent(new Event('studio:history-navigation'));
         if (currentTab !== 'finances' && !isBoundedHistoryTab(currentTab)) { filterHistory(); return; }
         const url = new URL(window.location.href);
+        if (currentTab === 'finances') {
+            url.pathname = new URL(document.getElementById('finances-content').dataset.historyUrl, location.href).pathname;
+        }
         url.searchParams.set('tab', currentTab);
         url.searchParams.delete('history_before');
         url.searchParams.delete('history_ref');
+        url.searchParams.delete('ledger_draft');
         url.searchParams.delete('ledger_page');
         url.searchParams.delete('ledger_query');
-        const filters = {history_q: document.getElementById('historySearch').value, history_start: document.getElementById('startDate').value, history_end: document.getElementById('endDate').value};
-        for (const [key, raw] of Object.entries(filters)) {
-            const value = key === 'history_q' ? raw.trim() : (window.parseClinicDateToIso ? window.parseClinicDateToIso(raw) : raw);
+        for (const [field, value] of Object.entries(historyFilters())) {
+            const key = 'history_' + field;
             if (value) { url.searchParams.set(key, value); } else { url.searchParams.delete(key); }
         }
         window.location.assign(url.toString());
@@ -254,11 +265,10 @@
     }
 
     function filterTable(tabName) {
-        const searchTerm = document.getElementById('historySearch').value.toLowerCase();
-        const startDateRaw = document.getElementById('startDate').value;
-        const endDateRaw = document.getElementById('endDate').value;
-        const startDate = window.parseClinicDateToIso ? window.parseClinicDateToIso(startDateRaw) : startDateRaw;
-        const endDate = window.parseClinicDateToIso ? window.parseClinicDateToIso(endDateRaw) : endDateRaw;
+        // A paged search may now fit on one page. Its pending controls still await Search.
+        const pending = tabName === 'finances' && !!document.getElementById('finances-content')?.dataset.ledgerDraft;
+        const {q, start: startDate, end: endDate} = historyFilters(pending);
+        const searchTerm = q.toLowerCase();
         
         const tableBody = document.querySelector(`#${tabName}-content table tbody`);
         const cardList = document.querySelector(`#${tabName}-content [data-patient-record-list]`);
@@ -308,10 +318,12 @@
     }
 
     function clearFilters() {
+        document.dispatchEvent(new Event('studio:history-navigation'));
         document.getElementById('historySearch').value = '';
         document.getElementById('startDate').value = '';
         document.getElementById('endDate').value = '';
-        if (isBoundedHistoryTab(currentTab) || (currentTab === 'finances' && document.getElementById('finances-content')?.dataset.historyRef)) { applyHistoryFilters(); return; }
+        const ledger = currentTab === 'finances' && document.getElementById('finances-content')?.dataset;
+        if (isBoundedHistoryTab(currentTab) || ledger?.historyRef || ledger?.ledgerDraft) { applyHistoryFilters(); return; }
         
         if (currentTab !== 'details') {
             filterTable(currentTab);
@@ -351,13 +363,18 @@
             return;
         }
 
-        if (table.dataset.recordType === 'finances' && document.getElementById('ledger-pages')) {
-            const url = new URL(location.href);
+        const pager = table.dataset.recordType === 'finances' && document.getElementById('ledger-pages');
+        if (pager) {
+            document.dispatchEvent(new Event('studio:history-navigation'));
+            const url = new URL(document.getElementById('finances-content').dataset.historyUrl, location.href);
+            url.search = pager.dataset.ledgerReturn.split('?')[1];
             url.searchParams.set('ledger_sort', columnIndex);
             url.searchParams.set('ledger_dir', direction);
             url.searchParams.delete('ledger_page');
             url.hash = 'finances-tab';
-            location.assign(url);
+            if (pager.dispatchEvent(new CustomEvent('studio:ledger-sort', {cancelable:true, detail:url}))) {
+                location.assign(url);
+            }
             return;
         }
         const dataRows = Array.from(tbody.querySelectorAll('tr')).filter(row => row.children.length > 1);

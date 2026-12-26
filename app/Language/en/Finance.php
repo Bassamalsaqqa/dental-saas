@@ -716,6 +716,7 @@ return [
     'serviceDate' => 'Service Date',
     'tooth' => 'Tooth',
     'internalNote' => 'Internal note',
+    'saveInternalNote' => 'Save internal note',
     'internalNoteHelp' => 'Appended to the activity log; invoice content remains unchanged.',
     'internalNoteSaved' => 'Invoice preserved. Any supplied internal note was saved to the activity log.',
     'invoiceDocumentProtected' => 'Invoice values and printed notes are protected. Add an internal note below.',
