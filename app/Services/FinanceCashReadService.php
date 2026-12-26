@@ -318,9 +318,15 @@ final class FinanceCashReadService
         return [$financeRows, $invoicePaymentRows, $payoutPaymentRows];
     }
 
-    /** Same signed inflows as ledger(), before resolving the historical unit. */
     /** Net patient receipts. A month with incomplete or mixed booking evidence has no reliable total. */
-    public function monthlyReceipts(int $clinic, string $start, string $end): array
+    public function netReceipts(int $clinic, ?string $start, ?string $end): ?float
+    {
+        $months = $this->monthlyReceipts($clinic, $start, $end ?: '9999-12-31');
+        return in_array(null, $months, true) ? null : round(array_sum($months), 2);
+    }
+
+    /** Net patient receipts by booking unit and collection month. */
+    public function monthlyReceipts(int $clinic, ?string $start, string $end): array
     {
         [$direct, $linked] = $this->sources($clinic, $start, $end);
         $documents = $this->db->newQuery()->fromSubquery($direct, 'd')

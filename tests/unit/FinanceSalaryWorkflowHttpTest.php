@@ -6956,7 +6956,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             foreach ([FailedPurchaseCommit::class, FinalizedExpenseCommitFault::class] as $controller) {
                 $this->withRoutes([['post', $url, '\\'.$controller.'::storeExpense',
                     ['filter'=>['auth','tenant','subscription','permission:finance,create']]]]);
-                $this->postFinance($url,$terms)->assertRedirect();
+                $retry = $this->retryLocation($this->postFinance($url,$terms), '/finance/expenses/create');
                 $this->withRoutes(null);
                 $committed = $controller === FailedPurchaseCommit::class ? 0 : 1;
                 self::assertSame($committed, $count());
@@ -6965,6 +6965,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 }
                 self::assertSame(125 * $committed, (int)$db->table('inventory')
                     ->where(['clinic_id'=>$this->clinic,'id'=>$item])->get()->getRow('quantity'));
+                if ($committed) {
+                    $db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->update(['status'=>'inactive']);
+                }
+                $page = $this->retryPage($retry);
+                $doc->loadHTML($page, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+                $form = new \DOMXPath($doc);
+                foreach ($terms as $name => $original) {
+                    $control = $form->query("//input[@name='$name' and not(@disabled)] | //select[@name='$name' and not(@disabled)]/option[@selected]");
+                    self::assertCount(1, $control, $name);
+                    $value = $control->item(0)->getAttribute('value');
+                    self::assertEquals($original, $value, $name);
+                    $terms[$name] = $value;
+                }
             }
             $this->postFinance($url,$terms)->assertRedirect();
             $this->postFinance($url,['purchase_quantity'=>'100']+$terms)->assertStatus(409);

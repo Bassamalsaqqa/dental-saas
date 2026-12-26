@@ -1270,7 +1270,7 @@ class Finance extends BaseController
         $item = $this->purchaseItemId($retry ? ($retry['draft']['purchase_item'] ?? null) : $this->request->getGet('purchase_item'));
         if ($item) {
             $row = (new \App\Models\InventoryModel($this->db))->forReview((int) $clinicId, $item);
-            if (!$row || $receipt || $row['status'] !== 'active') {
+            if (!$row || $receipt || (!$retry && $row['status'] !== 'active')) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }
             $links = (new \App\Models\InventorySupplierLinkModel($this->db))->getByInventory((int) $clinicId, $item);
@@ -3839,6 +3839,9 @@ class Finance extends BaseController
 
         $year = $this->request->getGet('year') ?? substr($this->dbClinicToday((int) $clinicId), 0, 4);
 
+        if (!is_string($year) || !preg_match('/^[1-9][0-9]{3}$/D', $year)) {
+            return $this->response->noCache()->setStatusCode(400)->setJSON(['error'=>'INVALID_YEAR']);
+        }
         $revenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $year);
 
         if ($revenue === null) {

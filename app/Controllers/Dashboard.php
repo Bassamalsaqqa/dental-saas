@@ -224,10 +224,10 @@ class Dashboard extends BaseController
                 'success' => true
             ];
             
-            return $this->response->setJSON($data);
-        } catch (\Exception) {
+            return $this->response->noCache()->setJSON($data);
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_CHART_FAILED');
-            return $this->response->setJSON([
+            return $this->response->noCache()->setStatusCode(503)->setJSON([
                 'error' => lang('Studio.dashboardChartUnavailable'),
                 'message' => lang('Studio.dashboardChartRetry'),
                 'success' => false
@@ -254,7 +254,7 @@ class Dashboard extends BaseController
                 ];
             }
             return $revenueData;
-        } catch (\Exception) {
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_REVENUE_CHART_FAILED');
             return null;
         }
@@ -272,7 +272,7 @@ class Dashboard extends BaseController
                 'treatment_type' => $type,
                 'count' => $counts[strtolower($type)] ?? 0,
             ], $types);
-        } catch (\Exception) {
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_TREATMENT_CHART_FAILED');
             return [];
         }

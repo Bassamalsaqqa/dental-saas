@@ -663,38 +663,15 @@ class FinanceModel extends TenantAwareModel
             $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
             $balanceField = $this->db->fieldExists('balance_due', 'finances') ? 'balance_due' : '(' . $sumField . ' - COALESCE(amount_paid, 0))';
 
-            $standalonePayments = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'payment')->get()->getRow()->total_amount ?? 0;
-            $totalInvoices = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'invoice')->get()->getRow()->total_amount ?? 0;
-            $refunds = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'refund')->get()->getRow()->total_amount ?? 0;
-            $totalTransactions = (clone $builder)->countAllResults();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $startDate, $endDate)
-                ->select("SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $pendingPayments = (clone $builder)
-                ->selectSum($balanceField, 'total_amount')
-                ->where('transaction_type', 'invoice')
-                ->whereIn('payment_status', ['pending', 'partial', 'overdue'])
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $overduePayments = (clone $builder)
-                ->selectSum($balanceField, 'total_amount')
-                ->where('transaction_type', 'invoice')
-                ->where('due_date <', date('Y-m-d'))
-                ->where($balanceField . ' >', 0, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $outstandingInvoices = (clone $builder)
-                ->where('transaction_type', 'invoice')
-                ->where($balanceField . ' >', 0, false)
-                ->countAllResults();
+            $today = $this->db->escape(date('Y-m-d'));
+            $invoices = (clone $builder)->where('transaction_type', 'invoice')
+                ->select("SUM(CASE WHEN payment_status IN ('pending','partial','overdue') THEN $balanceField ELSE 0 END) pending,
+                    SUM(CASE WHEN due_date < $today AND $balanceField > 0 THEN $balanceField ELSE 0 END) overdue,
+                    COUNT(CASE WHEN $balanceField > 0 THEN 1 END) outstanding", false)
+                ->get()->getRowArray();
+            $pendingPayments = $invoices['pending'];
+            $overduePayments = $invoices['overdue'];
+            $outstandingInvoices = $invoices['outstanding'];
 
             $creditedInvoices = 0.0;
             $patientCreditLiability = 0.0;
@@ -712,43 +689,12 @@ class FinanceModel extends TenantAwareModel
                 $patientCreditLiability = (float) $correctionSummary['patient_credit_liability'];
             }
 
-            $monthStart = date('Y-m-01');
-            $monthEnd = date('Y-m-t');
-            $monthlyStandalonePayments = $this->db->table('finances')
-                ->selectSum($sumField, 'total_amount')
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'payment')
-                ->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($monthStart), null, false)
-                ->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($monthEnd), null, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyStandaloneRefunds = $this->db->table('finances')
-                ->selectSum($sumField, 'total_amount')
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'refund')
-                ->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($monthStart), null, false)
-                ->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($monthEnd), null, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyInvoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $monthStart, $monthEnd)
-                ->select("SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyRevenue = floatval($monthlyStandalonePayments) - floatval($monthlyStandaloneRefunds) + floatval($monthlyInvoicePayments);
-
-            $summaryBuilder = $this->db->table('finances')
-                ->select('transaction_type, COUNT(*) as count, SUM(' . $sumField . ') as total_amount')
-                ->where('clinic_id', $clinicId);
-            if ($startDate) {
-                $summaryBuilder->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($startDate), null, false);
-            }
-            if ($endDate) {
-                $summaryBuilder->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($endDate), null, false);
-            }
-            $summaryRows = $summaryBuilder->groupBy('transaction_type')->get()->getResultArray();
+            $cash = new \App\Services\FinanceCashReadService($this->db);
+            $monthlyRevenue = $cash->netReceipts($clinicId, date('Y-m-01'), date('Y-m-t'));
+            $summaryRows = $builder->select("transaction_type, COUNT(*) as count, SUM($sumField) as total_amount", false)
+                ->groupBy('transaction_type')->get()->getResultArray();
+            $totalTransactions = array_sum(array_column($summaryRows, 'count'));
+            $totalInvoices = array_column($summaryRows, 'total_amount', 'transaction_type')['invoice'] ?? 0;
             $transactionSummary = [];
             foreach ($summaryRows as $row) {
                 $count = intval($row['count'] ?? 0);
@@ -779,11 +725,10 @@ class FinanceModel extends TenantAwareModel
                 ->getRow()
                 ->total_amount ?? 0;
 
-            $legacyExpenses = (new \App\Services\FinanceCashReadService($this->db))
-                ->legacyExpenseTotal($clinicId, $startDate, $endDate);
+            $legacyExpenses = $cash->legacyExpenseTotal($clinicId, $startDate, $endDate);
             $expenses = $legacyExpenses === null ? null : (float) $expenseSettlements + $legacyExpenses;
-            $totalRevenue = floatval($standalonePayments) + floatval($invoicePayments) - floatval($refunds);
-            $netIncome = $expenses === null ? null : $totalRevenue - $expenses;
+            $totalRevenue = $cash->netReceipts($clinicId, $startDate, $endDate);
+            $netIncome = $expenses === null || $totalRevenue === null ? null : $totalRevenue - $expenses;
             $averageTransaction = $netIncome === null ? null : ($totalTransactions > 0 ? ($netIncome / $totalTransactions) : 0);
 
             return [
@@ -819,7 +764,7 @@ class FinanceModel extends TenantAwareModel
             if ((int) $clinicId <= 0 || (int) $clinicId !== $this->resolveReportingClinicId(null)
                 || (!is_int($year) && !is_string($year))
                 || !preg_match('/^[1-9][0-9]{3}$/D', (string) $year)) {
-                return [];
+                return null;
             }
             $result = [];
             foreach ((new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts((int) $clinicId, "$year-01-01", "$year-12-31") as $key => $total) {
@@ -836,7 +781,7 @@ class FinanceModel extends TenantAwareModel
     {
         try {
             if ($clinicId <= 0 || $clinicId !== $this->resolveReportingClinicId(null)) {
-                return [];
+                return null;
             }
             $merged = (new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts($clinicId, $startDate, $endDate);
             $start = new \DateTime(date('Y-m-01', strtotime($startDate)));

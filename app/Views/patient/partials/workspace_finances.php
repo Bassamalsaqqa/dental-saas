@@ -27,7 +27,13 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         <?php if ($net !== null): ?>
             <h2><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
                 <bdi dir="ltr"><?= esc($money(abs($net))) ?></bdi></h2>
-            <?php if ($patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0): ?>
+            <?php unset($amounts['Finance.balanceDue']); ?>
+        <?php else: ?>
+            <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
+        <?php endif ?>
+        <details<?= $net === null || ($patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0) ? ' open' : '' ?>>
+            <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
+            <?php if ($net !== null): ?>
             <dl class="patient-statement">
                 <div><dt><?= esc(lang('Finance.invoiceOutstanding')) ?></dt>
                     <dd><bdi dir="ltr"><?= esc($money($net + $patient_account['available_cents'])) ?></bdi></dd></div>
@@ -35,12 +41,6 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                     <dd><bdi dir="ltr"><?= esc($money($patient_account['available_cents'])) ?></bdi></dd></div>
             </dl>
             <?php endif ?>
-            <?php unset($amounts['Finance.balanceDue']); ?>
-        <?php else: ?>
-            <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
-        <?php endif ?>
-        <details<?= $net === null ? ' open' : '' ?>>
-            <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
             <dl class="patient-statement">
                 <?php foreach ($amounts as $label => $value): ?>
                     <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>

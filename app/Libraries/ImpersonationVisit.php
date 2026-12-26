@@ -52,9 +52,9 @@ final class ImpersonationVisit
             && self::currentId() !== null;
     }
 
-    public static function hasCurrentVisit(): bool
+    public static function permissionScope(): string
     {
-        return self::currentId() !== null;
+        return hash('sha256', self::currentId() ?? 'none');
     }
 
     private static function currentId(): ?string

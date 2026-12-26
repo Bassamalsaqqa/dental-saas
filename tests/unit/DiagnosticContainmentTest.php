@@ -113,7 +113,8 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
                     }
                 };
                 $result = $dashboard->getChartData();
-                self::assertSame(200, $result->getStatusCode());
+                self::assertSame(503, $result->getStatusCode());
+                self::assertStringContainsString('no-store', $result->getHeaderLine('Cache-Control'));
                 self::assertStringNotContainsString($marker, $result->getBody());
                 self::assertSame([
                     'error'=>lang('Studio.dashboardChartUnavailable', [], $locale),

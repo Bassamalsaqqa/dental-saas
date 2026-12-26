@@ -420,19 +420,23 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             ['month' => 4, 'total_amount' => 69.75],
         ];
         self::assertSame($expected, $model->getMonthlyRevenueByClinic($this->clinic, '2026'));
+        $stats = $model->getFinanceStatsByClinic($this->clinic, '2026-01-01', '2026-01-31');
+        self::assertSame(155.25, $stats['total_revenue']);
+        self::assertSame(500.0, $stats['total_invoices']);
         $model->where('transaction_type', 'expense');
         self::assertSame($expected, $model->getMonthlyRevenue(2026));
-        self::assertSame([], $model->getMonthlyRevenue(2026, $this->otherClinic));
-        self::assertSame([], $model->getMonthlyRevenue(2026, 0));
-        self::assertSame([], $model->getMonthlyRevenueByClinic($this->clinic, '2026-02'));
-        self::assertSame([], $model->getMonthlyRevenueByClinic($this->otherClinic, 2026));
-        self::assertSame([], $model->getMonthlyRevenueByClinicRange($this->otherClinic, '2026-01-01', '2026-03-31'));
+        self::assertNull($model->getMonthlyRevenue(2026, $this->otherClinic));
+        self::assertNull($model->getMonthlyRevenue(2026, 0));
+        self::assertNull($model->getMonthlyRevenueByClinic($this->clinic, '2026-02'));
+        self::assertNull($model->getMonthlyRevenueByClinic($this->otherClinic, 2026));
+        self::assertNull($model->getMonthlyRevenueByClinicRange($this->otherClinic, '2026-01-01', '2026-03-31'));
         $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-31', '2026-04-01');
         self::assertSame(['2025-12','2026-01','2026-02','2026-03','2026-04'], array_column($range, 'month_key'));
         self::assertSame([125.0, 155.25, 0.0, 49.75, 69.75], array_column($range, 'total_amount'));
         $this->record(5, true, '2025-12-30');
         $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-30', '2026-01-31');
         self::assertSame([null, 155.25], array_column($range, 'total_amount'));
+        self::assertNull($model->getFinanceStatsByClinic($this->clinic, '2025-12-30', '2026-01-31')['total_revenue']);
     }
 
     public function testFailedRevenueReadIsNotAnEmptyYear(): void
