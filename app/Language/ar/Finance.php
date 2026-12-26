@@ -558,6 +558,8 @@ return [
     'website' => 'الموقع الإلكتروني',
     'administrativeNotes' => 'ملاحظات إدارية',
     'amountRequired' => 'المبلغ *',
+    'collectedOn' => 'تاريخ التحصيل',
+    'postedOn' => 'تاريخ القيد',
     'patientOwes' => 'المطلوب من المريض',
     'patientHasCredit' => 'رصيد لصالح المريض',
     'invoiceOutstanding' => 'المتبقي على الفواتير',

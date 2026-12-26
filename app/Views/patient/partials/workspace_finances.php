@@ -68,6 +68,13 @@ $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 $historyRef = $workspace_history['filter_ref'] ?? null;
 if ($historyRef) $ledgerReturnTo .= '&history_ref=' . $historyRef;
 $largeLedger = count($financialLedgerRows) > 100;
+$showSources = false;
+foreach ($financialLedgerRows as $entry) {
+    if (!empty($entry['clinical_sources']) || !empty($entry['provider_payouts'])) {
+        $showSources = true;
+        break;
+    }
+}
 if ($largeLedger) {
     $query = $workspace_history['query'] ?? [];
     $column = $ledger_sort ?? 0;
@@ -84,7 +91,6 @@ if ($largeLedger) {
             continue;
         }
         $sources = array_column($row['clinical_sources'], 'label');
-        if (!$sources) $sources[] = lang('UI.patientNoClinicalSource');
         foreach ($row['provider_payouts'] as $share) {
             $sources[] = lang('UI.patientProviderCompensation') . ' ' . $share['provider_name'] . ' ' . $share['share_text'];
         }
@@ -118,13 +124,13 @@ if ($largeLedger) {
 <?php if (!empty($financialLedgerRows)): ?>
         <div >
             <div >
-                <table class="patient-record-table studio-grid" data-record-type="finances" data-grid-widths="11,16,13,13,12,9,10,16" dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
+                <table class="patient-record-table studio-grid" data-record-type="finances" data-grid-widths="<?= $showSources ? '11,16,13,13,12,9,10,16' : '12,14,12,13,10,10,29' ?>"<?= $showSources ? '' : ' data-without-source' ?> dir="<?= $isRtl ? 'rtl' : 'ltr' ?>">
                     <thead >
                         <tr>
                             <th ><?= esc(lang('UI.patientDate')) ?></th>
                             <th ><?= esc(lang('UI.patientType')) ?></th>
                             <th ><?= esc(lang('Finance.detailsReference')) ?></th>
-                            <th ><?= esc(lang('UI.patientClinicalSource')) ?></th>
+                            <?php if ($showSources): ?><th><?= esc(lang('UI.patientClinicalSource')) ?></th><?php endif ?>
                             <th ><?= esc(lang('Finance.amount')) ?></th>
                             <th ><?= esc(lang('Finance.method')) ?></th>
                             <th ><?= esc(lang('UI.patientStatus')) ?></th>
@@ -147,12 +153,20 @@ if ($largeLedger) {
                             ?>
                             <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>" data-ledger-row="<?= esc($ledgerRow['row_id'] ?? '', 'attr') ?>">
                                 <td >
-                                    <?= !empty($ledgerRow['document_date']) ? formatDate($ledgerRow['document_date']) : esc(lang('UI.patientNa')) ?>
+                                    <?php if (!empty($ledgerRow['collection_date']) && !empty($ledgerRow['posting_date'])
+                                        && $ledgerRow['collection_date'] !== $ledgerRow['posting_date']): ?>
+                                        <?= esc(lang('Finance.postedOn')) ?> <bdi dir="ltr"><?= esc(formatDate($ledgerRow['posting_date'])) ?></bdi>
+                                        <small><?= esc(lang('Finance.collectedOn')) ?> <bdi dir="ltr"><?= esc(formatDate($ledgerRow['collection_date'])) ?></bdi></small>
+                                    <?php else: ?>
+                                        <?= !empty($ledgerRow['document_date']) ? esc(formatDate($ledgerRow['document_date'])) : esc(lang('UI.patientNa')) ?>
+                                    <?php endif ?>
                                 </td>
                                 <td>
                                     <div class="patient-record-main">
                                         <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?><?php if ($settlementPaymentId > 0): ?> <bdi dir="ltr">#<?= $settlementPaymentId ?></bdi><?php endif ?></div>
-                                        <div class="patient-record-subtitle"><?= esc($ledgerRow['record_note'] !== '' ? $ledgerRow['record_note'] : lang('UI.patientNa')) ?></div>
+                                        <?php if ($ledgerRow['record_note'] !== ''): ?>
+                                            <div class="patient-record-subtitle"><?= esc($ledgerRow['record_note']) ?></div>
+                                        <?php endif ?>
                                     </div>
                                 </td>
                                 <td>
@@ -160,40 +174,23 @@ if ($largeLedger) {
                                         <div class="patient-record-title"><?= esc($ledgerRow['reference']) ?></div>
                                     </div>
                                 </td>
+                                <?php if ($showSources): ?>
                                 <td>
-                                    <?php if (!empty($ledgerRow['clinical_sources'])): ?>
-                                        <div >
-                                            <?php foreach ($ledgerRow['clinical_sources'] as $clinicalSource): ?>
-                                                <?php $clinicalSourceLabel = trim((string) ($clinicalSource['label'] ?? '')); ?>
-                                                <?php if ($clinicalSourceLabel === '') { continue; } ?>
-                                                <?php if (!empty($clinicalSource['url'])): ?>
-                                                    <a href="<?= esc($clinicalSource['url']) ?>" >
-
-                                                        <span><?= esc($clinicalSourceLabel) ?></span>
-                                                    </a>
-                                                <?php else: ?>
-                                                    <span >
-
-                                                        <span><?= esc($clinicalSourceLabel) ?></span>
-                                                    </span>
-                                                <?php endif; ?>
-                                            <?php endforeach; ?>
-                                        </div>
-                                    <?php else: ?>
-                                        <span ><?= esc(lang('UI.patientNoClinicalSource')) ?></span>
-                                    <?php endif; ?>
-                                    <?php if (!empty($ledgerRow['provider_payouts'])): ?>
-                                        <div >
-                                            <?php foreach ($ledgerRow['provider_payouts'] as $providerPayout): ?>
-                                                <a href="<?= esc($providerPayout['url']) ?>" >
-
-                                                    <span><?= esc(lang('UI.patientProviderCompensation')) ?>: <?= esc($providerPayout['provider_name']) ?></span>
-                                                    <span dir="ltr"><?= esc($providerPayout['share_text']) ?></span>
-                                                </a>
-                                            <?php endforeach; ?>
-                                        </div>
-                                    <?php endif; ?>
+                                    <?php foreach ($ledgerRow['clinical_sources'] ?? [] as $source): ?>
+                                        <?php if (empty($source['url'])): ?>
+                                            <span><?= esc($source['label']) ?></span>
+                                        <?php else: ?>
+                                            <a href="<?= esc($source['url'], 'attr') ?>"><?= esc($source['label']) ?></a>
+                                        <?php endif ?>
+                                    <?php endforeach ?>
+                                    <?php foreach ($ledgerRow['provider_payouts'] ?? [] as $share): ?>
+                                        <a href="<?= esc($share['url'], 'attr') ?>">
+                                            <span><?= esc(lang('UI.patientProviderCompensation')) ?> · <?= esc($share['provider_name']) ?></span>
+                                            <bdi dir="ltr"><?= esc($share['share_text']) ?></bdi>
+                                        </a>
+                                    <?php endforeach ?>
                                 </td>
+                                <?php endif ?>
                                 <td >
                                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rowAmount, $ledgerRow['booked_unit'] ?? null)) ?></bdi>
                                     <?php if (!empty($ledgerRow['receipt_status']['effective'])): $rs = $ledgerRow['receipt_status']; ?>
@@ -227,9 +224,16 @@ if ($largeLedger) {
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                                             $correctUrl = $correction . '#receipt-links';
-                                            if (($patient_account['receipt_credits'][$ledgerRow['finance_id']] ?? 0) > 0 && !empty($eligibleInvoices)): ?>
-                                                <a href="<?= esc($correction . '&receipt_action=apply#receipt-links', 'attr') ?>" data-ledger-action="apply" class="patient-table-action"><?= esc(lang('ReceiptLink.apply')) ?></a>
-                                            <?php endif ?>
+                                            $free = $patient_account['receipt_credits'][$ledgerRow['finance_id']] ?? null;
+                                            $actions = [
+                                                'apply' => $free > 0 && !empty($eligibleInvoices),
+                                                'release' => !empty($ledgerRow['can_release']),
+                                                'refund' => $free > 0 || !empty($ledgerRow['can_release']),
+                                                'void' => !empty($ledgerRow['can_void']),
+                                            ];
+                                            foreach (array_keys(array_filter($actions)) as $operation): ?>
+                                                <a href="<?= esc($correction . '&receipt_action=' . $operation . '#receipt-links', 'attr') ?>" data-ledger-action="<?= esc($operation) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.' . $operation)) ?></a>
+                                            <?php endforeach ?>
                                             <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>

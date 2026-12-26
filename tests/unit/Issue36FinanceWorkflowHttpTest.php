@@ -406,7 +406,10 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
             self::assertSame(1, $actions($unknown)->length);
             self::assertStringContainsString(lang('ReceiptLink.invoiceBalanceUnavailableReason'), $page->getBody());
-            self::assertSame(2, $actions($control)->length);
+            self::assertSame(4, $actions($control)->length);
+            foreach (['refund', 'void'] as $operation) {
+                self::assertSame(1, $xpath->query("//a[contains(@href,'/finance/$control?') and @data-ledger-action='$operation']")->length);
+            }
             self::assertStringContainsString('correct=1', $actions($control)->item(1)->getAttribute('href'));
             $detail = $this->withSession(session()->get())->get("finance/$control?correct=1");
             self::assertStringContainsString('data-rl-form="void"', $detail->getBody());
@@ -904,7 +907,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('id="provider-allocation-' . $payout . '"', $target);
     }
 
-    public function testInvoiceShortcutsMatchDetailDuringValidatedVisitsButStandaloneCorrectionsStayHidden(): void
+    public function testInvoiceAndStandaloneShortcutsMatchDetailDuringValidatedVisits(): void
     {
         [$invoice, $first, $second] = $this->paidInvoice('VISIT-INVOICE', siblings: 2);
         [, $blocked] = $this->paidInvoice('VISIT-BAD-RATE', 'ILS', '1.500000');
@@ -919,7 +922,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $assignment = ['user_id' => $this->actor, 'role_id' => $platformRole];
         $this->db->table('user_roles')->insert($assignment + ['assigned_by' => $this->actor, 'is_active' => 1]);
         $member = session()->get();
-        $visit = ['is_impersonating' => true, 'impersonated_clinic_id' => $this->clinic] + $member;
+        $visit = ['is_impersonating'=>true, 'global_mode'=>false, 'impersonated_clinic_id'=>$this->clinic,
+            'impersonation_visit'=>\App\Libraries\ImpersonationVisit::create($this->actor, $this->clinic)] + $member;
         $get = function (string $path, array $context): string {
             $page = $this->withSession($context)->withHeaders([])->get($path);
             $page->assertStatus(200);
@@ -932,26 +936,35 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $detail = $get("finance/$invoice?correct_receipt=$first", $visit);
         self::assertStringContainsString('data-preselect-receipt="' . $first . '"', $detail);
         self::assertStringContainsString('data-finance-void-payment="' . $first . '"', $detail);
-        self::assertStringNotContainsString('data-rl-form=', $get("finance/$standalone?correct=1", $visit));
-        $expected = $visible = [];
-        foreach ($paths as $path) {
-            $html = $get($path, $visit);
-            self::assertStringContainsString('VISIT-DIRECT', $html);
-            self::assertStringNotContainsString('correct=1#receipt-links', $html);
-            self::assertStringNotContainsString('correct_receipt=' . $blocked, $html);
-            $doc = new \DOMDocument();
-            $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
-            $xpath = new \DOMXPath($doc);
-            $expected[$path]['evidence warning'] = true;
-            $visible[$path]['evidence warning'] = str_contains($doc->textContent, lang('ReceiptLink.reasonReversalEvidenceMissing'));
-            foreach ([$first, $second] as $receipt) {
-                $link = "//a[contains(@href,'/finance/$invoice?') and contains(@href,'correct_receipt=$receipt')"
-                    . " and contains(@href,'#receipt-$receipt')]";
-                $expected[$path][$receipt] = 1;
-                $visible[$path][$receipt] = $xpath->query($link)->length;
+        $config = config('FinanceCheckout');
+        $previous = $config->receiptLinksEnabled;
+        $config->receiptLinksEnabled = true;
+        try {
+            $installed = $this->db->tableExists(\App\Services\ReceiptAllocation::TABLE);
+            $directDetail = $get("finance/$standalone?correct=1", $visit);
+            self::assertSame($installed, str_contains($directDetail, 'data-rl-form="void"'));
+            $expected = $visible = [];
+            foreach ($paths as $path) {
+                $html = $get($path, $visit);
+                self::assertStringContainsString('VISIT-DIRECT', $html);
+                self::assertSame($path !== $day || $installed, str_contains($html, 'correct=1#receipt-links'));
+                self::assertStringNotContainsString('correct_receipt=' . $blocked, $html);
+                $doc = new \DOMDocument();
+                $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+                $xpath = new \DOMXPath($doc);
+                $expected[$path]['evidence warning'] = true;
+                $visible[$path]['evidence warning'] = str_contains($doc->textContent, lang('ReceiptLink.reasonReversalEvidenceMissing'));
+                foreach ([$first, $second] as $receipt) {
+                    $link = "//a[contains(@href,'/finance/$invoice?') and contains(@href,'correct_receipt=$receipt')"
+                        . " and contains(@href,'#receipt-$receipt')]";
+                    $expected[$path][$receipt] = 1;
+                    $visible[$path][$receipt] = $xpath->query($link)->length;
+                }
             }
+            self::assertSame($expected, $visible);
+        } finally {
+            $config->receiptLinksEnabled = $previous;
         }
-        self::assertSame($expected, $visible);
         $assertRestricted = static function (array $context) use ($paths, $get, $first): void {
             foreach ($paths as $path) {
                 $html = $get($path, $context);

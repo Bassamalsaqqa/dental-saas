@@ -1074,6 +1074,11 @@ class Patient extends BaseController
                     foreach ($compatible as $invoiceId => $verified) {
                         if (isset($patientAccount['invoices'][$invoiceId])) {
                             $patientAccount['invoices'][$invoiceId]['booking_compatible'] = $verified;
+                            if ($verified && isset($positions[$invoiceId]) && $patientAccount['invoices'][$invoiceId]['due'] !== null) {
+                                $patientAccount['invoices'][$invoiceId]['reversible'] = \App\Services\FinanceObligationReadService::reversiblePayments(
+                                    $positions[$invoiceId], $paymentsByFinance[$invoiceId]
+                                );
+                            }
                         }
                     }
                 }

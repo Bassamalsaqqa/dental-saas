@@ -444,7 +444,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if (!empty($receipt_panel)): ?>
     <?= view('finance/partials/receipt_link', [
         'panel' => $receipt_panel,
-        'continueApply' => service('request')->getGet('receipt_action') === 'apply',
+        'requestedOperation' => service('request')->getGet('receipt_action'),
         'record' => $finance,
         'can_edit' => $v4Can('finance', 'edit'),
         'clinic_today' => $clinic_today ?? null,
@@ -500,7 +500,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <dl class="fr-context">
     <div><dt><?= esc(lang($recordedOnly ? 'ReceiptLink.recordedStatus' : 'Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
-    <div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : esc(lang('Finance.unknown')) ?></dd></div>
+    <?php if ($isPayment): ?>
+        <?php foreach (['paid_date'=>'collectedOn', 'transaction_date'=>'postedOn', 'created_at'=>'recordedAt'] as $field=>$label): ?>
+            <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc(empty($finance[$field])
+                ? lang('Finance.unknown') : ($field === 'created_at' ? formatDateTime($finance[$field]) : formatDate($finance[$field]))) ?></bdi></dd></div>
+        <?php endforeach ?>
+    <?php else: ?>
+        <div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : esc(lang('Finance.unknown')) ?></dd></div>
+    <?php endif ?>
     <div>
         <dt><?= esc($isInvoice ? lang('Finance.invoicePaymentMethod') : $ui['method']) ?></dt>
         <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd>

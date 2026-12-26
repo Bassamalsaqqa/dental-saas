@@ -558,6 +558,8 @@ return [
     'website' => 'Website',
     'administrativeNotes' => 'Administrative Notes',
     'amountRequired' => 'Amount *',
+    'collectedOn' => 'Collected on',
+    'postedOn' => 'Posted on',
     'patientOwes' => 'Patient owes',
     'patientHasCredit' => 'Patient credit',
     'invoiceOutstanding' => 'Outstanding invoices',

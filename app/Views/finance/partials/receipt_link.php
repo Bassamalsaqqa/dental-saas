@@ -603,8 +603,8 @@ $jsConfig = [
 
             // General correction is a choice. Only resume a permitted operation.
             $defaultOpen = count($tasks) === 1 ? $tasks[0] : null;
-            if (!empty($continueApply) && in_array('apply', $tasks, true)) {
-                $defaultOpen = 'apply';
+            if (in_array($requestedOperation ?? null, $tasks, true)) {
+                $defaultOpen = $requestedOperation;
             }
             $draft = is_array($panel['draft'] ?? null) ? $panel['draft'] : [];
             $draftOp = is_string($draft['operation'] ?? null) && in_array($draft['operation'], $tasks, true) ? $draft['operation'] : '';
@@ -679,7 +679,7 @@ $jsConfig = [
                             $page = $choicePage + $step;
                             if ($page < 1 || $page > $choicePages) continue; ?>
                             <a class="button secondary" data-rl-pager-link href="<?= esc($linkUrl([
-                                'correct' => 1, 'page' => $page, 'receipt_action' => !empty($continueApply) ? 'apply' : null,
+                                'correct' => 1, 'page' => $page, 'receipt_action' => $defaultOpen,
                             ]), 'attr') ?>"><?= $t($label) ?></a>
                         <?php endforeach ?>
                     </div>

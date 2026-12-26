@@ -367,6 +367,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             ];
             $data['financialLedgerRows'][] = [
                 'row_id'=>'finance-93', 'finance_id'=>93, 'can_correct'=>true, 'restriction_reason'=>null,
+                'can_release'=>true, 'can_void'=>true, 'collection_date'=>'2026-09-19', 'posting_date'=>'2026-09-20',
                 'status_key'=>'paid', 'status_label'=>lang('Finance.paid'),
             ] + $data['financialLedgerRows'][3];
             ob_start();
@@ -385,6 +386,11 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             self::assertStringContainsString(lang('ReceiptLink.correct'), $html);
             self::assertStringContainsString('finance/93?return_to=patient%2F12%3Ftab%3Dfinances&correct=1&receipt_action=apply#receipt-links', $decoded);
             self::assertStringContainsString(lang('Finance.patientOwes'), $html);
+            foreach (['release','refund','void'] as $operation) {
+                self::assertStringContainsString("receipt_action=$operation#receipt-links", $decoded);
+            }
+            self::assertStringContainsString(lang('Finance.collectedOn'), $html);
+            self::assertStringContainsString(lang('Finance.postedOn'), $html);
             foreach (['6,910.00','8,600.00','1,690.00'] as $amount) {
                 self::assertStringContainsString('<bdi dir="ltr">' . $amount . ' ILS</bdi>', $html);
             }

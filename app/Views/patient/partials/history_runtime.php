@@ -368,7 +368,9 @@
             document.dispatchEvent(new Event('studio:history-navigation'));
             const url = new URL(document.getElementById('finances-content').dataset.historyUrl, location.href);
             url.search = pager.dataset.ledgerReturn.split('?')[1];
-            url.searchParams.set('ledger_sort', columnIndex);
+            // The server keeps the clinical source at index 3 even when the whole column is empty.
+            const skipSource = table.hasAttribute('data-without-source') && columnIndex >= 3;
+            url.searchParams.set('ledger_sort', skipSource ? columnIndex + 1 : columnIndex);
             url.searchParams.set('ledger_dir', direction);
             url.searchParams.delete('ledger_page');
             url.hash = 'finances-tab';
@@ -448,7 +450,9 @@
             });
             if (ledger) {
                 const params = new URL(ledger.dataset.ledgerReturn, location.origin).searchParams;
-                const index = Number(params.get('ledger_sort'));
+                const stored = Number(params.get('ledger_sort'));
+                const index = table.hasAttribute('data-without-source') && stored >= 3
+                    ? (stored === 3 ? -1 : stored - 1) : stored;
                 if (headers[index]) update(index, params.get('ledger_dir') === 'asc' ? 'asc' : 'desc');
             }
             const appliedSort = chooser.value;

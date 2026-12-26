@@ -317,55 +317,7 @@ $invoiceSessionRestricted = session('global_mode') || (session('is_impersonating
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 
-// Precompute reversible invoice receipts in memory from already-loaded settlements + projected credit positions (zero per-row queries).
-$invoiceLookupForCap = [];
-foreach ($finances as $fRow) {
-    $fidCap = (int) ($fRow['id'] ?? 0);
-    if ($fidCap > 0) {
-        $invoiceLookupForCap[$fidCap] = $fRow;
-    }
-}
-$invoiceSettlementsById = [];
-foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $sRow) {
-    $sfid = (int) ($sRow['finance_id'] ?? 0);
-    if ($sfid > 0) {
-        $invoiceSettlementsById[$sfid][] = $sRow;
-    }
-}
-$reversibleByInvoice = [];
-foreach ($invoiceSettlementsById as $sfid => $sRows) {
-    $invRow = $invoiceLookupForCap[$sfid] ?? null;
-    if (($invRow['transaction_type'] ?? '') !== 'invoice') {
-        continue;
-    }
-    $invStatus = strtolower((string) ($patient_account['invoices'][$sfid]['status'] ?? ''));
-    if ($invStatus === '' || in_array($invStatus, ['unknown', 'cancelled'], true)) {
-        continue;
-    }
-    $cashCents = 0;
-    $validCash = true;
-    foreach ($sRows as $sRow) {
-        $sType = strtolower((string) ($sRow['type'] ?? ''));
-        if (!in_array($sType, ['payment', 'refund', 'void'], true)) {
-            continue;
-        }
-        if (!is_numeric($sRow['amount'] ?? null)) {
-            $validCash = false;
-            break;
-        }
-        $cents = (int) round((float) $sRow['amount'] * 100);
-        $cashCents += $sType === 'payment' ? $cents : -$cents;
-    }
-    $outgoingBase = $invRow['correction_position']['outgoing_base'] ?? null;
-    if (is_numeric($outgoingBase)) {
-        $cashCents = max(0, $cashCents - (int) round((float) $outgoingBase * 100));
-    }
-    if ($validCash && $cashCents > 0) {
-        $reversibleByInvoice[$sfid] = \App\Models\FinancePaymentModel::reversibleReceipts($sRows, $cashCents / 100);
-    }
-}
-
-foreach ($finances as $financeItem) {
+foreach (($deferLedger ? [] : $finances) as $financeItem) {
     $financeId = (int) ($financeItem['id'] ?? 0);
     if ($financeId > 0) {
         $financeLookup[$financeId] = $financeItem;
@@ -374,9 +326,6 @@ foreach ($finances as $financeItem) {
     $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
     $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
     $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
-    if ($deferLedger) {
-        continue;
-    }
     $documentDate = $financeItem['transaction_date'] ?? $financeItem['paid_date'] ?? $financeItem['created_at'] ?? null;
     $descriptionParts = [];
 
@@ -435,6 +384,8 @@ foreach ($finances as $financeItem) {
         'payment_id' => 0,
         'finance_id' => $financeId,
         'document_date' => $documentDate,
+        'collection_date' => $transactionType === 'payment' ? ($financeItem['paid_date'] ?? null) : null,
+        'posting_date' => $transactionType === 'payment' ? ($financeItem['transaction_date'] ?? null) : null,
         'document_date_iso' => !empty($documentDate) ? substr((string) $documentDate, 0, 10) : '',
         'timestamp' => $timestamp ?: 0,
         'record_label' => $financeTypeLabel($transactionType),
@@ -448,6 +399,9 @@ foreach ($finances as $financeItem) {
         'receipt_status' => ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus : null,
         'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
         'can_correct' => $canCorrectPayment,
+        'can_release' => $canCorrectPayment && isset($sr['allocated_base']) && $sr['allocated_base'] !== '0.00',
+        'can_void' => $canCorrectPayment && ($sr['refund_base'] ?? '0.00') === '0.00'
+            && (isset($sr['allocated_base']) || ($patient_account['receipt_credits'][$financeId] ?? null) !== 0),
         'can_correct_settlement' => false,
         'restriction_reason' => $restrictionReason,
         'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
@@ -506,7 +460,7 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
             $parentBookedUnit
         )) !== null) {
             $settlementRestriction = lang('ReceiptLink.' . $evidenceIssue);
-        } elseif (isset($reversibleByInvoice[$financeId][$paymentId])) {
+        } elseif (isset($patient_account['invoices'][$financeId]['reversible'][$paymentId])) {
             $canCorrectSettlement = true;
         } else {
             $settlementRestriction = lang('ReceiptLink.reasonAlreadyReversedOrUnavailable');

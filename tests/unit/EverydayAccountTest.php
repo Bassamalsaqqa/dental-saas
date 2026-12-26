@@ -31,6 +31,18 @@ final class EverydayAccountTest extends CIUnitTestCase
         self::assertTrue(ImpersonationVisit::allowsClinicWork(false));
     }
 
+    public function testReversalsUsePostedCashLessOutgoingCredit(): void
+    {
+        $entries = [['id'=>5, 'type'=>'payment', 'amount'=>'100.00', 'payment_date'=>'2026-12-26'],
+            ['id'=>6, 'type'=>'adjustment', 'amount'=>'50.00']];
+        $position = ['payment_count'=>2, 'cash'=>'100.00', 'outgoing'=>'20.01', 'history_unknown'=>0];
+        $available = static fn($row) => \App\Services\FinanceObligationReadService::reversiblePayments($row, $entries);
+        self::assertSame('79.99', $available($position)[5]['amount']);
+        foreach (['history_unknown'=>1, 'payment_count'=>1, 'cash'=>null, 'outgoing'=>'100.00'] as $key=>$value) {
+            self::assertSame([], $available([$key=>$value] + $position));
+        }
+    }
+
     public function testClassifiedAndSameDayCreditsUseOneLookup(): void
     {
         $today = '2026-12-26';

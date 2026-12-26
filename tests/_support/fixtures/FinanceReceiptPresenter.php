@@ -52,6 +52,33 @@ class ReceiptView
     public function render(bool $expense): void
     {
         $mode = $GLOBALS['argv'][2] ?? '';
+        if ($mode === 'account') {
+            require APPPATH . 'Services/InvoiceCorrectionMoney.php';
+            require APPPATH . 'Services/FinanceStatementReadService.php';
+            $patientContextReturnTo = 'patient/42';
+            $isRtl = $GLOBALS['locale'] === 'ar';
+            $finances = $financialLedgerRows = $credits = [];
+            foreach ([4=>390, 3=>500, 2=>800, 1=>8600] as $id=>$value) {
+                $payment = $id !== 1;
+                $type = $payment ? 'payment' : 'invoice';
+                $date = '2026-12-26';
+                if ($payment) $credits[$id] = $value * 100;
+                $finances[] = ['id'=>$id,'transaction_type'=>$type,'total_amount'=>$value,'booked_currency'=>'ILS'];
+                $financialLedgerRows[] = [
+                    'row_kind'=>'finance', 'row_id'=>'finance-'.$id, 'finance_id'=>$id, 'timestamp'=>0,
+                    'document_date'=>$date, 'document_date_iso'=>$date, 'record_label'=>lang('Finance.'.$type),
+                    'record_note'=>'', 'reference'=>'SYN-'.$id, 'clinical_sources'=>[], 'provider_payouts'=>[],
+                    'amount'=>$value, 'booked_unit'=>'ILS', 'method_label'=>$payment ? lang('Finance.cash') : '—',
+                    'status_label'=>lang($payment ? 'Finance.paid' : 'Finance.pending'),
+                    'can_correct'=>$payment, 'can_void'=>$payment, 'can_pay'=>!$payment,
+                ];
+            }
+            $position = ['id'=>1,'currency'=>'ILS','payment_count'=>0,'history_unknown'=>0,'remaining'=>'8600.00'];
+            $patient_account = \App\Services\FinanceDocumentSummary::patientAccount($finances, [], [1=>$position], 'ILS', $date, $credits);
+            $eligibleInvoices = $patient_account['eligible'];
+            require APPPATH . 'Views/patient/partials/workspace_finances.php';
+            return;
+        }
         if (in_array($mode, ['ledger', 'ledger-search', 'ledger-refunds'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';

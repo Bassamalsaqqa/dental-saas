@@ -116,7 +116,7 @@ final class FinanceObligationReadService
         $positions = [];
         foreach (array_chunk($ids, 500) as $batch) {
             $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
-            $rows = $this->db->query("SELECT id, history_unknown, booked_currency currency, payment_count, patient_credit, ledger_settled,
+            $rows = $this->db->query("SELECT id, history_unknown, booked_currency currency, payment_count, cash, outgoing, patient_credit, ledger_settled,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
                 FROM ({$sql}) p WHERE patient_id=?", [$patient])->getResultArray();
             $positions += array_column($rows, null, 'id');
@@ -177,6 +177,21 @@ final class FinanceObligationReadService
         return $actions;
     }
 
+    /** The SQL projection excludes noncash adjustments and counts reversals once. */
+    public static function reversiblePayments(array $position, array $entries): array
+    {
+        if (($position['history_unknown'] ?? true) || (int) ($position['payment_count'] ?? -1) !== count($entries)) {
+            return [];
+        }
+        try {
+            $cash = InvoiceCorrectionMoney::nonNegative($position['cash'] ?? null);
+            $outgoing = InvoiceCorrectionMoney::nonNegative($position['outgoing'] ?? null);
+        } catch (\DomainException) {
+            return [];
+        }
+        return \App\Models\FinancePaymentModel::reversibleReceipts($entries, ($cash - $outgoing) / 100);
+    }
+
     /** Only the visible daily page. A receipt can have later reversals outside this day. */
     public function invoiceReceiptActions(int $clinic, array $rows, string $unit): array
     {
@@ -202,9 +217,7 @@ final class FinanceObligationReadService
         foreach ($parents as $parent) {
             $id = (int) $parent['id'];
             $entries = $payments[$id] ?? [];
-            $available = \App\Models\FinancePaymentModel::reversibleReceipts(
-                $entries, (float) $parent['cash'] - (float) $parent['outgoing']
-            );
+            $available = self::reversiblePayments($parent, $entries);
             foreach ($entries as $payment) {
                 $receipt = (int) $payment['id'];
                 if (!isset($targets[$id][$receipt]) || $payment['type'] !== 'payment') continue;
