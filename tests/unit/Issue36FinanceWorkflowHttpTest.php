@@ -414,6 +414,76 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testStandaloneCorrectionsMatchEvidenceAcrossPatientFinanceDayAndDetail(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
+        $today = gmdate('Y-m-d');
+        $base = ['transaction_date' => $today, 'paid_date' => $today, 'created_at' => $today . ' 10:00:00',
+            'amount' => '89.50', 'amount_original' => '89.50', 'amount_paid' => '89.50', 'total_amount' => '89.50'];
+        $cases = [
+            'CURRENT' => [[], null], 'HISTORICAL' => [['transaction_date' => '2026-01-02'], null],
+            'ORIGINAL-MISSING' => [['currency' => ''], 'reasonCurrencyUnverified'],
+            'ORIGINAL-UNSUPPORTED' => [['currency' => 'BDT'], 'reasonCurrencyUnverified'],
+            'ORIGINAL-DIFFERENT' => [['currency' => 'USD'], 'reasonCurrencyUnverified'],
+            'FX' => [['currency' => 'USD', 'exchange_rate' => '3.580000', 'amount_original' => '25.00'], 'reasonFxConverted'],
+            'PAYMENT' => [[], 'reasonUnlinkedPayments'], 'ADJUSTMENT' => [[], 'reasonUnlinkedPayments'],
+            'VOID' => [[], 'reasonUnlinkedPayments'], 'PARTIAL' => [[], null],
+        ];
+        $ids = [];
+        foreach ($cases as $name => [$changes]) {
+            $id = $ids[$name] = $this->insertFinance(['transaction_id' => $name] + $changes + $base);
+            if (in_array($name, ['PAYMENT', 'ADJUSTMENT', 'VOID'], true)) {
+                $this->db->table('finance_payments')->insert([
+                    'clinic_id' => $this->clinic, 'finance_id' => $id, 'type' => strtolower($name), 'currency' => 'ILS',
+                    'amount' => '20.00', 'amount_original' => '20.00', 'exchange_rate' => '1.000000',
+                    'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'payment_date' => $today,
+                    'created_by' => $this->actor, 'created_at' => $today . ' 11:00:00', 'updated_at' => $today . ' 11:00:00',
+                ]);
+            }
+        }
+        $refund = ['key' => bin2hex(random_bytes(16)), 'operation' => 'refund', 'reason' => 'Verified partial refund',
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'amount' => '20.00',
+            'rendered_clinic_id' => (string) $this->clinic];
+        $path = 'finance/' . $ids['PARTIAL'] . '/receipt-link';
+        self::assertStringContainsString('review_link=', $this->webPost($path, $refund)->response()->getHeaderLine('Location'));
+        $this->webPost($path, ['confirm' => '1'] + $refund);
+        $list = $this->webPost('finance/getFinancesData', ['draw' => '1', 'start' => '0', 'length' => '50'],
+            ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json']);
+        $rows = array_column(json_decode($list->getJSON(), true, flags: JSON_THROW_ON_ERROR)['data'], null, 'id');
+        self::assertSame('69.50 ILS', $rows[$ids['PARTIAL']]['receipt_net_formatted']);
+        $get = function (string $path): \DOMXPath {
+            $page = $this->withSession()->withHeaders([])->get($path);
+            $page->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            return new \DOMXPath($doc);
+        };
+        $ledger = $get("patient/$this->patient?tab=finances");
+        $day = $get('finance?day_page=1');
+        $expected = $offered = [];
+        foreach ($cases as $name => [, $reason]) {
+            $id = $ids[$name];
+            $detail = $get("finance/$id?correct=1");
+            $patientRow = $ledger->query("//div[@id='finances-content']//tr[contains(@data-href,'/finance/$id?') and not(contains(@data-href,'#receipt-links'))]")->item(0);
+            self::assertNotNull($patientRow, $name);
+            $daily = "//section[@id='finance-day-rows']//li[.//bdi[text()='$name']]";
+            self::assertSame(1, $day->query($daily)->length, $name);
+            self::assertSame('89.50 ILS', $rows[$id]['amount_formatted'], $name);
+            $expected[$name] = array_fill(0, 4, $reason === null);
+            $offered[$name] = [
+                $rows[$id]['can_correct_receipt'],
+                $ledger->query(".//a[contains(@href,'correct=1#receipt-links')]", $patientRow)->length === 1,
+                $day->query("$daily//a[contains(@href,'correct=1#receipt-links')]")->length === 1,
+                $detail->query('//form[@data-rl-form]')->length > 0,
+            ];
+            if ($reason !== null) {
+                self::assertStringContainsString(lang('ReceiptLink.' . $reason), $detail->document->textContent, $name);
+                self::assertStringContainsString(lang('ReceiptLink.' . $reason), $patientRow->textContent, $name);
+            }
+        }
+        self::assertSame($expected, $offered, 'Finance list, patient ledger, daily receipts, receipt detail');
+    }
+
     public function testPostedDirectRefundAndAdjustmentAreDetailsOnlyOnBothTransports(): void
     {
         $ids = [];
@@ -585,12 +655,17 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('id="provider-allocation-' . $payout . '"', $target);
     }
 
-    public function testTimelineTargetsEachReceiptAndViewOnlyDailyLedgerCannotCorrect(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([['edit']], 'create and delete without edit')]
+    #[\PHPUnit\Framework\Attributes\TestWith([['create', 'edit', 'delete']], 'finance view and reports only')]
+    public function testTimelineTargetsEachReceiptAndViewOnlyDailyLedgerCannotCorrect(array $revoke): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
-        $edit = $this->db->table('permissions')->where(['module' => 'finance', 'action' => 'edit'])->get()->getRow('id');
-        $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $edit])->delete();
+        $permissions = $this->db->table('permissions')->where('module', 'finance')->whereIn('action', $revoke)->get()->getResultArray();
+        self::assertCount(count($revoke), $permissions);
+        $this->db->table('role_permissions')->where('role_id', $this->role)->whereIn('permission_id', array_column($permissions, 'id'))->delete();
         [$invoice, $first, $second] = $this->paidInvoice('VIEW-ONLY', siblings: 2);
+        $today = gmdate('Y-m-d');
+        $standalone = $this->insertFinance(['transaction_id' => 'VIEW-DIRECT', 'paid_date' => $today, 'transaction_date' => $today]);
         $timeline = $this->withSession()->get("patient/$this->patient?tab=timeline")->getBody();
         $day = $this->withSession()->get('finance?day_page=1')->getBody();
         $detail = $this->withSession()->get("finance/$invoice?correct_receipt=$first")->getBody();
@@ -605,6 +680,9 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringNotContainsString('data-finance-void-payment="' . $receipt . '"', $detail);
         }
         self::assertStringContainsString(lang('ReceiptLink.reasonViewOnly'), $day);
+        self::assertStringContainsString('VIEW-DIRECT', $day);
+        self::assertStringNotContainsString('class="finance-day-correct"', $day);
+        self::assertStringNotContainsString('data-rl-form=', $this->withSession()->get("finance/$standalone?correct=1")->getBody());
     }
 
     public function testRestrictedContractSourceOffersNeitherAnUnentitledLinkNorAStandaloneReversal(): void

@@ -290,11 +290,16 @@ final class ReceiptAllocation
                 $reasons[$id] = $baseReason;
                 continue;
             }
-            $candidates[$id] = $row;
-            $unit = (string) ($row['booked_currency'] ?? ($row['currency'] ?? ''));
-            if ($unit !== '') {
-                $units[$unit][$id] = $row;
+            // A verified booking does not establish what was originally tendered.
+            // Check this after the rate so converted receipts keep their FX guidance.
+            $unit = $row['currency'] ?? null;
+            if (!in_array($unit, FinanceTransferService::SUPPORTED_CURRENCIES, true)
+                || ($row['booked_currency'] ?? null) !== $unit) {
+                $reasons[$id] = 'currency_unverified';
+                continue;
             }
+            $candidates[$id] = $row;
+            $units[$unit][$id] = $row;
             $pid = (int) ($row['patient_id'] ?? 0);
             if ($pid > 0) {
                 $patientIds[$pid] = true;
@@ -317,22 +322,12 @@ final class ReceiptAllocation
                 }
             }
         }
-        if ($candidates) {
-            $currencyService = new FinanceBookedCurrency($this->db);
-            foreach ($units as $unit => $unitRows) {
-                $remaining = array_intersect_key($unitRows, $candidates);
-                if (!$remaining) {
-                    continue;
-                }
-                $compat = $currencyService->compatibleActions($clinic, array_values($remaining), $unit);
-                foreach ($remaining as $fid => $_) {
-                    if (empty($compat[$fid])) {
-                        $reasons[$fid] = 'currency_unverified';
-                        unset($candidates[$fid]);
-                    }
-                }
+        foreach ($units as $unit => $unitRows) {
+            foreach (array_chunk(array_intersect_key($unitRows, $candidates), 500, true) as $batch) {
+                $reasons += $this->batchPaymentEvidenceIssues($clinic, $unit, $batch);
             }
         }
+        $candidates = array_diff_key($candidates, $reasons);
         if ($candidates && $patientIds) {
             $refundsByPatient = [];
             foreach (array_chunk(array_keys($patientIds), 200) as $pBatch) {
@@ -388,6 +383,35 @@ final class ReceiptAllocation
             }
         }
         return $reasons;
+    }
+
+    /** Check every child against the same link evidence as inspect(), independently of booked balances. */
+    private function batchPaymentEvidenceIssues(int $clinic, string $unit, array $batch): array
+    {
+        $payments = $history = $issues = [];
+        $ids = array_keys($batch);
+        foreach ($this->db->table('finance_payments')->where('clinic_id', $clinic)
+            ->whereIn('finance_id', $ids)->get()->getResultArray() as $payment) {
+            $payments[$payment['finance_id']][] = $payment;
+        }
+        // The balance projection identifies linked receipts but omits the child IDs and dates.
+        $linked = array_keys(array_filter($batch, static fn(array $row): bool => isset($row['standalone_receipt'])));
+        if ($linked) {
+            foreach ($this->db->table(self::TABLE)
+                ->select('clinic_id, receipt_id, operation, currency, void_payment_id, business_date, amount_base')
+                ->where('clinic_id', $clinic)->whereIn('receipt_id', $linked)->get()->getResultArray() as $leg) {
+                $history[$leg['receipt_id']][] = $leg;
+            }
+        }
+        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, $batch, $unit, $payments);
+        foreach ($ids as $id) {
+            if (!self::verifyReceiptPayments($clinic, $id, $unit, $payments[$id] ?? [], $history[$id] ?? [])) {
+                $issues[$id] = 'has_unlinked_payments';
+            } elseif (empty($compatible[$id])) {
+                $issues[$id] = 'currency_unverified';
+            }
+        }
+        return $issues;
     }
 
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
