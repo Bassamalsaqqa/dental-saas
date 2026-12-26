@@ -211,4 +211,13 @@ window.initReceiptHandoff = (form, panel) => {
     clear();
     sync();
     if (panel.dataset.returned === '1') amount.focus();
+
+    // Patient drawers retain the same form between openings. Retire the lookup, not the entered values.
+    return {
+        open: sync,
+        close() {
+            current = dismissed = '';
+            clear();
+        }
+    };
 };

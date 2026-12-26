@@ -244,7 +244,7 @@ $jsConfig = [
             <strong><?= $msgText((string) $panel['message']) ?></strong>
             <?php if ($panel['message'] === 'saved' && $canApplyNow): ?>
                 <p><?= $t('savedNextApply') ?></p>
-                <a class="button secondary" href="<?= esc($linkUrl(['correct' => 1]), 'attr') ?>"><?= $t('continueApply') ?></a>
+                <a class="button secondary" href="<?= esc($linkUrl(['correct' => 1, 'receipt_action' => 'apply']), 'attr') ?>"><?= $t('continueApply') ?></a>
             <?php endif ?>
         </div>
     <?php endif ?>
@@ -593,12 +593,17 @@ $jsConfig = [
             if ($supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0))) $tasks[] = 'refund';
             if ($supportsOp('void') && !$isVoid) $tasks[] = 'void';
 
-            $defaultOpen = in_array('apply', $tasks, true) ? 'apply' : ($tasks[0] ?? null);
+            // General correction is a choice. Only resume a permitted operation.
+            $defaultOpen = count($tasks) === 1 ? $tasks[0] : null;
+            if (!empty($continueApply) && in_array('apply', $tasks, true)) {
+                $defaultOpen = 'apply';
+            }
             $draft = is_array($panel['draft'] ?? null) ? $panel['draft'] : [];
             $draftOp = is_string($draft['operation'] ?? null) && in_array($draft['operation'], $tasks, true) ? $draft['operation'] : '';
             if ($draftOp !== '') {
                 $defaultOpen = $draftOp;
             }
+            $showChoices = count($tasks) > 1 && !$defaultOpen && !$draft && empty($panel['message']);
             $draftTargetIneligible = false;
             if (is_string($draft['operation'] ?? null) && in_array($draft['operation'], ['apply', 'move'], true)) {
                 foreach (['target', 'second'] as $draftField) {
@@ -624,7 +629,15 @@ $jsConfig = [
             };
             $refundTreasury = new FinanceTreasuryService();
         ?>
-            <h2 tabindex="-1" autofocus><?= $t('correct') ?></h2>
+            <h2 tabindex="-1" autofocus<?= $showChoices ? ' id="receipt-correction-heading"' : '' ?>>
+                <?= $t('correct') ?>
+                <?php if ($showChoices): ?>
+                    <bdi dir="ltr">#<?= esc($record['transaction_id'] ?? $recordId) ?></bdi>
+                    <?php if ($totalCents > 0): ?>
+                        <span><?= $t('netBacked') ?> <bdi dir="ltr"><?= esc(Money::decimal($netBacked) . ' ' . $unit) ?></bdi></span>
+                    <?php endif ?>
+                <?php endif ?>
+            </h2>
             <p class="rl-meta"><?php if (in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
                 <?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
 

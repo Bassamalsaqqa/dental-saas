@@ -90,7 +90,7 @@ return [
     'overviewScopeHelp' => 'Received and paid cover the selected period. Funds and outstanding balances are as of the ending date. The transaction list below includes all dates.',
     'receiveInvoicePayment' => 'Receive payment',
     'receiveInvoicePaymentHelp' => 'Choose a patient, then open an unpaid invoice to record the payment. An existing invoice should be settled rather than recording a separate receipt.',
-    'otherMoneyReceivedHelp' => 'This records money received without settling an invoice. For an existing patient invoice, use Receive payment from Finance.',
+    'otherMoneyReceivedHelp' => 'This records money received without settling an invoice.',
     'otherMoneyReceived' => 'Other money received',
     'moreMoneyActions' => 'More actions',
     'providerStatementScope' => 'Statements are available for clinic doctors. Visiting-provider payments remain separate entries in Provider balances; names are not combined into accounts.',

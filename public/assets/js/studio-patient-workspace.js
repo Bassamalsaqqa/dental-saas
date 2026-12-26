@@ -56,6 +56,29 @@
         new MutationObserver(() => connectLabels(root)).observe(root, {childList:true, subtree:true});
     }
 
+    const paymentDrawer = document.getElementById('patientPaymentDrawer');
+    const reminder = paymentDrawer?.querySelector('[data-receipt-handoff]');
+    if (reminder) {
+        let handoff, loading = false;
+        const open = () => paymentDrawer.getAttribute('aria-hidden') === 'false';
+        const sync = async () => {
+            if (!open()) return handoff?.close();
+            if (handoff) return handoff.open();
+            if (loading) return;
+            loading = true;
+            try {
+                await import(reminder.dataset.module);
+                if (open()) handoff = window.initReceiptHandoff(reminder.closest('form'), reminder);
+            } catch {
+                reminder.querySelector('[data-invoice-status]').textContent = JSON.parse(reminder.dataset.receiptHandoff).failed;
+            } finally {
+                loading = false;
+            }
+        };
+        new MutationObserver(sync).observe(paymentDrawer, { attributes:true, attributeFilter:['aria-hidden'] });
+        sync();
+    }
+
     const dialog = document.getElementById('patient-whatsapp');
     if (!dialog || !window.StudioCommand) return;
     const form = dialog.querySelector('form');

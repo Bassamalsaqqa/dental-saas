@@ -51,14 +51,45 @@ function setup(returning = '') {
         }}}
     };
     vm.runInNewContext(source, sandbox);
-    sandbox.window.initReceiptHandoff(form, panel);
-    return {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
+    const handoff = sandbox.window.initReceiptHandoff(form, panel);
+    return {requests, drafts, form, fields, choose, handoff, focus:()=>focused, destination:()=>destination,
         node:key=>nodes['[data-invoice-' + key + ']'], first:()=>nodes.ul.querySelector('button'),
         pick(id) { fields.patient_id.value = id; fields.patient_id.dispatchEvent(new Event('change')); }};
 }
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
     uncertain:false, incompatible:false, rows:[{id:81, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+
+test('patient drawer refreshes on reopen without stale results, duplicate handlers or losing typed money', async () => {
+    const app = setup();
+    app.pick('7');
+    app.fields.amount_original.value = '12.00';
+    app.handoff.close();
+    assert.equal(app.requests[0].opts.signal.aborted, true);
+    app.handoff.open();
+    app.handoff.open();
+    assert.equal(app.requests.length, 2);
+    app.requests[1].respond(page(7, {count:2, total:'185.00'}));
+    app.requests[0].respond(page(7, {total:'999.00'}));
+    await settle();
+    assert.match(app.node('status').textContent, /2 .*185\.00 ILS/);
+    assert.equal(app.focus(), undefined);
+    app.choose.click();
+    app.node('continue').click();
+    assert.equal(app.focus(), app.fields.amount_original);
+    assert.equal(app.fields.amount_original.value, '12.00');
+    assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), true);
+    assert.equal(app.drafts.length, 0);
+    app.handoff.close();
+    app.handoff.open();
+    app.requests[2].respond(page(7));
+    await settle();
+    assert.equal(app.node('continue').hidden, false);
+    app.choose.click();
+    app.first().click();
+    await settle();
+    assert.equal(app.drafts.length, 1);
+});
 
 test('confirmed patient only, stale results ignored, no standalone save while selecting, reversible inline choice', async () => {
     const app = setup();

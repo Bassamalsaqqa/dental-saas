@@ -54,9 +54,10 @@ for (const options of [{confirmed:true}, {reviewing:true}]) {
 }
 
 // The browser focuses a fragment before the first responsive grid pass.
-function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus = false, persisted = false, followHistory = false } = {}) {
+function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus = false, persisted = false, followHistory = false, standalone = false } = {}) {
   const callbacks = new Map(), frames = [], events = [];
-  const location = { hash: '#receipt-31', search };
+  const hash = standalone ? '#receipt-links' : '#receipt-31';
+  const location = { hash, search };
   const target = name => ({
     id: name,
     focus() { events.push(['focus', name]); },
@@ -67,7 +68,8 @@ function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus =
     body, activeElement: {row, result, body}[initial],
     addEventListener() {}, querySelectorAll: () => [],
     querySelector: selector => confirmed && selector.includes('#settlement-result[autofocus]') ? result : null,
-    getElementById: id => ({'receipt-31': row, 'selected-receipt-actions': panel})[id],
+    getElementById: id => ({'receipt-31': row, 'selected-receipt-actions': panel,
+      'receipt-links': row, 'receipt-correction-heading': panel})[id],
   };
   vm.runInNewContext(source, {
     document, URLSearchParams, location,
@@ -79,9 +81,16 @@ function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus =
   if (followHistory) location.hash = '#receipt-32';
   frames.forEach(callback => callback());
   assert.equal(location.search, search);
-  assert.equal(location.hash, followHistory ? '#receipt-32' : '#receipt-31');
+  assert.equal(location.hash, followHistory ? '#receipt-32' : hash);
   return events;
 }
+test('standalone Correct brings the choice heading into view without stealing focus', () => {
+  const query = '?correct=1&return_to=patient%2F3%3Ftab%3Dfinances';
+  assert.deepEqual(landOnReceipt(query, {standalone:true}), [['focus','actions'], ['scroll','actions','start']]);
+  for (const option of ['moveFocus', 'persisted', 'followHistory']) {
+    assert.deepEqual(landOnReceipt(query, {standalone:true, [option]:true}), []);
+  }
+});
 assert.deepEqual(landOnReceipt('?correct_receipt=31'), [['focus','actions'], ['scroll','actions','start']]);
 for (const query of ['', '?correct_receipt=32']) {
   assert.deepEqual(landOnReceipt(query), [['focus','row'], ['scroll','row','start']]);

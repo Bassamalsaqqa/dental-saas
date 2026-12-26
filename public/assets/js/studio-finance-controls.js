@@ -45,7 +45,8 @@
     }
     const { hash } = location;
     const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
-    const target = historyTarget ? document.getElementById(hash.slice(1)) : null;
+    const choices = hash === '#receipt-links' && document.getElementById('receipt-correction-heading');
+    const target = historyTarget || choices ? document.getElementById(hash.slice(1)) : null;
     const selected = new URLSearchParams(location.search).get('correct_receipt');
     const selectedPanel = selected && hash === '#receipt-' + selected
       ? document.getElementById('selected-receipt-actions')
@@ -53,7 +54,7 @@
     // A success reload retains the original receipt fragment. Show what posted before offering another correction.
     const notice = acknowledgement();
     const result = selectedPanel && notice?.id === 'settlement-result' ? notice : null;
-    const destination = result || selectedPanel || target || (!hash && (notice || reviewEntry));
+    const destination = result || selectedPanel || choices || target || (!hash && (notice || reviewEntry));
     if (!destination) return;
     // Native fragment focus can land on the row before the grid stacks. Respect any user focus change.
     requestAnimationFrame(() => {

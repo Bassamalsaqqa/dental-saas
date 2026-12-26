@@ -239,6 +239,9 @@ if (in_array($pageType, ['workspace', 'treatment_create', 'treatment-reopen'], t
     }
 }
 if ($pageType === 'workspace') {
+    require_once APPPATH.'Libraries/FormRetry.php';
+    require_once APPPATH.'Services/ReceiptDraft.php';
+    $translations['ReceiptHandoff'] = require APPPATH.'Language/'.$locale.'/ReceiptHandoff.php';
     require_once APPPATH.'Services/InvoicePickerState.php';
     require_once APPPATH.'Services/ProviderAllocationInput.php';
 }

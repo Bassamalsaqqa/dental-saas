@@ -444,6 +444,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if (!empty($receipt_panel)): ?>
     <?= view('finance/partials/receipt_link', [
         'panel' => $receipt_panel,
+        'continueApply' => service('request')->getGet('receipt_action') === 'apply',
         'record' => $finance,
         'can_edit' => $v4Can('finance', 'edit'),
         'clinic_today' => $clinic_today ?? null,

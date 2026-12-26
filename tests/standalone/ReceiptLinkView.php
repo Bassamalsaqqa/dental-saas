@@ -245,6 +245,29 @@ foreach (['en', 'ar'] as $locale) {
     $checks++;
 }
 
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+    $fresh = [
+        'funds'=>['free'=>9000, 'refundable'=>9000], 'unit'=>'ILS', 'total'=>9000,
+        'operations'=>['apply','refund','void'], 'writes_enabled'=>true, 'can_edit'=>true,
+        'choices'=>['page'=>1,'pages'=>1,'count'=>2] + $choices,
+    ];
+    $record = ['transaction_id'=>'PAY-42'] + $baseRecord;
+    $html = renderReceiptLink($fresh, $record);
+    assertOk(substr_count($html, 'name="receipt-correction"') === 3
+        && !preg_match('/<details[^>]*name="receipt-correction"[^>]* open/', $html), "General correction leaves all choices together ($locale)");
+    assertOk(preg_match('~<h2[^>]*id="receipt-correction-heading"[^>]*>.*?#PAY-42.*?90.00 ILS.*?</h2>~s', $html) === 1,
+        "Landing identifies the original receipt and net amount ($locale)");
+    $apply = renderReceiptLink($fresh, $record, ['continueApply'=>true]);
+    assertOk(str_contains($apply, 'data-rl-op="apply" open'), "Explicit Apply remains open ($locale)");
+    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['continueApply'=>true]);
+    assertOk(str_contains($retry, 'data-rl-op="refund" open') && !str_contains($retry, 'id="receipt-correction-heading"'),
+        "Restored refund takes precedence ($locale)");
+    $notice = renderReceiptLink(['message'=>'locked'] + $fresh, $record);
+    assertOk(!str_contains($notice, 'id="receipt-correction-heading"'), "Keep notice focus ($locale)");
+    $checks++;
+}
+
 // 5. Saved state next-step copy MUST NOT overpromise apply when apply is not in server operations (Finding 9)
 $GLOBALS['rl_locale'] = 'en';
 $savedNoApplyHtml = renderReceiptLink([
@@ -270,6 +293,7 @@ $savedApplyHtml = renderReceiptLink([
     'history' => $history,
 ], $baseRecord);
 assertOk(str_contains($savedApplyHtml, lang('ReceiptLink.continueApply')), 'Offers continueApply when server allows apply and funds remain');
+assertOk(str_contains($savedApplyHtml, 'receipt_action=apply'), 'Continue Apply provides explicit intent');
 $checks++;
 
 // 6. Real refund preview (fixes previous fixture bug!) + apply preview in EN and AR
