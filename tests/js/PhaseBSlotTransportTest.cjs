@@ -158,7 +158,11 @@ async function verify(dir) {
   assert.equal(csrfHidden.value,'tok6');
   assert.equal(wrap.querySelector('.slot-load-error'),null);
   {
-    room.value='32';room.listeners.change();
+    const before = requests.length;
+    room.value='32';room.listeners.input?.();room.listeners.change();
+    assert.equal(requests.length-before,1,'one lookup per room selection');
+    duration.value='37';duration.listeners.input();duration.listeners.change?.();
+    assert.equal(requests.length-before,2,'one lookup per duration input including blur');
     assert.equal(new URL(requests.at(-1).url).searchParams.get('room_id'),'32');
     room.value='';const count=requests.length;room.listeners.change();assert.equal(requests.length,count);
     assert.match(time.options[0].textContent,dir==='rtl'?/الغرفة/:/room/);

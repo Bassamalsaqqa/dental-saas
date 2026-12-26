@@ -279,11 +279,13 @@
 
             wrap.__loadAppointmentSlots = loadSlots;
 
-            [dateInput, durationSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
-                element.addEventListener('change', loadSlots);
-                element.addEventListener('input', loadSlots);
+            durationSelect?.addEventListener('input', loadSlots);
+            // Select2 emits change too. Bind once so a selection does not cancel its own request.
+            [dateInput, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
                 if (window.jQuery) {
-                    window.jQuery(element).on('select2:select select2:clear change', loadSlots);
+                    window.jQuery(element).on('change', loadSlots);
+                } else {
+                    element.addEventListener('change', loadSlots);
                 }
             });
             window.setTimeout(loadSlots, 120);
