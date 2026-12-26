@@ -369,6 +369,9 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
 
     private function captureTreatmentCharge(ClinicalChargeLineService $service, int $clinicId, int $treatmentId, float $amount): array
     {
+        $this->db->table('treatments')->where('id', $treatmentId)->update([
+            'status'=>'completed', 'end_date'=>date('Y-m-d'), 'completion_date'=>date('Y-m-d H:i:s'),
+        ]);
         $result = $service->syncTreatmentChargeLine($clinicId, $this->treatment($treatmentId), [
             'charge_enabled' => '1',
             'charge_provider_type' => 'none',

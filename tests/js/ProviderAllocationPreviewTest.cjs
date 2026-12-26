@@ -28,7 +28,7 @@ function render(partial, locale) {
     `, locale, partial], {cwd: root, encoding: 'utf8'});
 }
 
-// Exercise both real initializers and their event handlers with only the DOM they use.
+// Exercise both mount paths and their event handlers with only the DOM they use.
 function mount(drawer, initial = [{}]) {
     let focused;
     const control = () => ({
@@ -83,12 +83,12 @@ function mount(drawer, initial = [{}]) {
     };
     const document = control();
     document.readyState = 'interactive';
-    document.querySelectorAll = key => key === (drawer ? '[data-context-split-rows]' : '[data-provider-rows]') ? [section] : [];
+    document.querySelectorAll = key => key === '[data-provider-rows], [data-context-split-rows]' ? [section] : [];
     const sandbox = vm.createContext({window: {}, document, console: {error(message, error) { throw error; }}});
     const run = name => vm.runInContext(asset(name), sandbox, {filename: name + '.js'});
     if (!drawer) run('studio-provider-allocations');
     run('finance-calc');
-    if (drawer) run('context-provider-split');
+    if (drawer) run('studio-provider-allocations');
     document.emit('DOMContentLoaded');
     assert.equal(rows.length, initial.length);
     return {rows, gross, form, add, totals: () => totals.map(field => field.textContent), focused: () => focused};

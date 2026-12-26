@@ -50,7 +50,11 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $this->assertSame([$examinationId], array_map('intval', array_column($review['examinations'], 'id')));
         $this->assertSame([$treatmentId], array_map('intval', array_column($review['treatments'], 'id')));
         $this->assertSame([$chargeLineId], $review['invoiceable_charge_line_ids']);
-        $this->assertSame('needs_review', $review['clinical_state']);
+        $this->assertSame('reviewed', $review['clinical_state']);
+        $this->db->table('treatments')->where('id',$treatmentId)->update(['status'=>'active']);
+        $active = (new AppointmentCheckoutService($this->db))->review($clinicId, $appointmentId);
+        $this->assertSame('needs_review', $active['clinical_state']);
+        $this->assertSame([], $active['invoiceable_charge_line_ids']);
         $this->assertSame('ready_to_invoice', $review['billing_state']);
         $this->assertSame('no_invoice', $review['settlement_state']);
         $this->assertSame(1, $review['summary']['open_charge_lines']);
@@ -85,7 +89,8 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $review = $service->review($clinicId,$appointmentId);
         self::assertNull($review['invoiceable_currency']);
         self::assertSame(0.0,$review['summary']['open_charge_amount']);
-        self::assertSame('0.00 CAD',$review['summary']['open_charge_amount_display']);
+        self::assertSame('0.00 CAD',$review['summary']['captured_charges_display']);
+        self::assertSame([], $review['invoiceable_charge_line_ids']);
         $this->createChargeLine($clinicId, $patientId, $appointmentId, $examinationId, null, '1.00', '');
         $review = $service->review($clinicId,$appointmentId);
         self::assertNull($review['invoiceable_currency']);
@@ -195,8 +200,10 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
             'treatment_id' => 'TRC' . substr($token, -8),
             'treatment_name' => 'Checkout Treatment',
             'treatment_type' => 'cleaning',
-            'status' => 'active',
+            'status' => 'completed',
             'start_date' => '2026-07-30',
+            'end_date' => '2026-07-30',
+            'completion_date' => '2026-07-30 10:00:00',
             'estimated_duration' => 30,
             'created_at' => date('Y-m-d H:i:s'),
             'updated_at' => date('Y-m-d H:i:s'),
@@ -233,7 +240,7 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
             'currency' => $currency,
             'service_date' => '2026-07-30',
             'charge_date' => '2026-07-30',
-            'status' => 'accepted',
+            'status' => 'completed',
             'created_at' => date('Y-m-d H:i:s'),
             'updated_at' => date('Y-m-d H:i:s'),
         ]);

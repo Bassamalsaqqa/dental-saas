@@ -63,7 +63,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     private function postFinance(string $url,array $data)
     {
         $security=service('security');$config=config('Security');$hash=$security->getHash();
-        return $this->withSession(session()->get())->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash,'X-Requested-With'=>'XMLHttpRequest'])->post($url,$data+[$config->tokenName=>$hash]);
+        return $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,'X-CSRF-TOKEN'=>$hash,'X-Requested-With'=>'XMLHttpRequest'])->post($url,$data+[$config->tokenName=>$hash]);
     }
 
     public static function clinicalExchangeRates(): iterable
@@ -4922,7 +4922,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         if (!getenv('DENTA_LIVE')) self::markTestSkipped('Requires provider-live/run.py');
         $this->setting('date_format', 'd/m/Y');
         $this->setting('ui_language', $locale);
-        [, $line, $manual] = $this->chargeFixture('completed', null, false);
+        [, $line, $manual] = $this->completedChargeFixture();
         $password = bin2hex(random_bytes(18));
         $this->db->table('users')->where('id',$this->actor)->update(['password'=>password_hash($password,PASSWORD_BCRYPT)]);
         $this->db->table('patients')->insert(['clinic_id'=>$this->clinic,'patient_id'=>$this->prefix.'C',
@@ -5032,7 +5032,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $clinical = $scenario === 'interrupt';
         $method = str_ends_with($scenario, 'Method');
         $studio = $clinical || $scenario === 'studioMethod';
-        if ($clinical) [, $line] = $this->chargeFixture('completed', null, false);
+        if ($clinical) [, $line] = $this->completedChargeFixture();
         $source = $studio ? 'finance_create' : 'patientPaymentDrawer';
         $path = $studio ? '/finance/create' : "/patient/$this->patient";
         $post = ['patient_id'=>(string)$this->patient,'transaction_type'=>$clinical ? 'invoice' : 'payment',
@@ -5197,6 +5197,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    private function completedChargeFixture(): array
+    {
+        [$id,$line,$manual] = $this->chargeFixture('completed', null, false);
+        $this->db->table('treatments')->where('id',$id)->update([
+            'status'=>'completed', 'completion_date'=>date('Y-m-d H:i:s'), 'end_date'=>date('Y-m-d'),
+        ]);
+        $this->db->table('clinical_charge_lines')->where('id',$manual)->update(['status'=>'completed']);
+        return [$id,$line,$manual];
+    }
+
     private function chargeFixture(string $status, ?int $invoice, bool $linked): array
     {
         $db = $this->db;
@@ -5240,9 +5250,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 ->update(['finance_id'=>$invoice['id']]);
         }
         $service = new \App\Services\ClinicalChargeLineService();
-        self::assertSame($mixed,in_array($line,array_map('intval',array_column($service->getInvoiceableForPatient($this->clinic,$this->patient),'id')),true));
+        self::assertSame(false,in_array($line,array_map('intval',array_column($service->getInvoiceableForPatient($this->clinic,$this->patient),'id')),true));
         self::assertSame($status === 'voided' ? 0 : $line, (int) ($service->getActiveForTreatment($this->clinic,$id)['id'] ?? 0));
-        self::assertSame($mixed,$service->prepareInvoiceSelection($this->clinic,$this->patient,[$line])['success']);
+        self::assertSame(false,$service->prepareInvoiceSelection($this->clinic,$this->patient,[$line])['success']);
         $before = $this->stockEvidence($probe);
         self::assertSame($linked ? $line : 0,(int) $before['clinical_procedures'][0]['clinical_charge_line_id']);
         self::assertNotEmpty($before['clinical_procedure_status_history']);
@@ -5319,9 +5329,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testTreatmentChargePricing(string $gross, string $net): void
     {
         $this->grantClinicalEdit();
-        [$id,$line] = $this->chargeFixture('completed',null,true);
+        [$id,$line] = $this->chargeFixture('planned',null,true);
         $this->db->table('clinical_charge_lines')->where('id',$line)->update([
-            'quantity'=>2,'unit_price'=>50,'discount_amount'=>5,'adjustment_amount'=>7,'tax_amount'=>3,
+            'provider_type'=>'none','quantity'=>2,'unit_price'=>50,'discount_amount'=>5,'adjustment_amount'=>7,'tax_amount'=>3,
             'gross_amount'=>$gross,'net_production_amount'=>$net,'charge_date'=>'2024-02-29',
         ]);
         $probe = \Config\Database::connect('tests',false);
@@ -5386,6 +5396,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $charge('invoiced',(int)$invoice['id'],40);
         [$mixed,$open] = $charge('accepted',null,30,$id);
         [$other,$second] = $charge('completed',null,10);
+        $db->table('treatments')->where('id', $other)->update(['status'=>'completed','end_date'=>$today,'completion_date'=>$today.' 10:00:00']);
         $charge('voided',(int)$invoice['id'],90,$mixed);
         [$reverse] = $charge('planned',null,70);
         $charge('completed',(int)$invoice['id'],60,$reverse);
@@ -5393,9 +5404,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $before = $this->stockEvidence($probe);
         $history = new \App\Services\PatientWorkspaceHistoryService($probe,true);
         $billing = $history->summary($this->clinic,$this->patient,$today)['clinical_billing'];
-        // The fixture's separate planned sibling contributes 100, the manual neighbor contributes nothing.
-        self::assertSame(3,$billing['open_count']);
-        self::assertSame(140.0,$billing['open_amount']);
+        self::assertSame(1,$billing['open_count']);
+        self::assertSame(10.0,$billing['open_amount']);
         self::assertSame(1,$billing['paid_count'] + $billing['unpaid_count']);
         self::assertSame(160.0,$history->sameDay($this->clinic,$this->patient,[$today])[$today]['captured_amount']);
         $keys = $history->keys($this->clinic,$this->patient,100,null,false,false,[],'treatment')['items'];
@@ -5410,20 +5420,19 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $response->assertOK();
         $html = html_entity_decode($response->getBody());
         preg_match_all('/data-patient-charge-line-open data-charge-line-id="(\d+)"/',$html,$matches);
-        self::assertCount(3,$matches[1]);
-        self::assertContains((string)$open,$matches[1]);
+        self::assertCount(1,$matches[1]);
+        self::assertNotContains((string)$open,$matches[1]);
         self::assertContains((string)$second,$matches[1]);
         self::assertStringContainsString($invoice['transaction_id'],$html);
         $ready = lang('UI.patientReadyToBill',[],$locale);
-        self::assertSame(3,substr_count($html,"<span>$ready</span>"));
-        self::assertSame(3,substr_count($html,"<small>$ready</small>"));
+        self::assertSame(1,substr_count($html,"<small>$ready</small>"));
         self::assertSame($before,$this->stockEvidence($probe));
         $probe->close();
     }
 
     public function testStrictClinicalSelectionsBeforeInvoiceFallback(): void
     {
-        [, $line] = $this->chargeFixture('completed',null,false);
+        [, $line] = $this->completedChargeFixture();
         $service = new \App\Services\ClinicalChargeLineService();
         $probe = \Config\Database::connect('tests',false);
         $snapshot = fn() => array_map(fn($table) => $probe->table($table)->where('clinic_id',$this->clinic)
@@ -5468,7 +5477,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $ids = [];
         foreach ([['ILS',100],['USD',30],['USD',10],['CAD',7],['',4],['',6],['ILS',25],['USD',-5]] as $i=>[$unit,$amount]) {
             $id = $this->legacyTreatment();
-            $this->db->table('treatments')->where('id',$id)->update(['start_date'=>$today]);
+            $this->db->table('treatments')->where('id',$id)->update(['start_date'=>$today,'status'=>'completed','end_date'=>$today,'completion_date'=>$today.' 10:00:00']);
             $this->db->table('clinical_charge_lines')->insert([
                 'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'treatment_id'=>$id,
                 'procedure_name'=>"Synthetic $i",'currency'=>$unit,'net_production_amount'=>$amount,'unit_price'=>100,
@@ -5574,7 +5583,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($line,(int) $current['id']);
             self::assertNull($current['finance_id']);
             self::assertSame('42.00',$current['net_production_amount']);
-            self::assertSame($mode === 'void' ? 'voided' : 'completed',$current['status']);
+            self::assertSame($mode === 'void' ? 'voided' : 'planned',$current['status']);
             if ($mode !== 'edit') {
                 $allowed = array_flip(['updated_at','status','voided_by','voided_at']);
                 self::assertSame(array_diff_key($previous,$allowed),array_diff_key($current,$allowed));
@@ -5630,7 +5639,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     {
         $this->grantClinicalEdit();
         [$invoice] = $this->siblingPayouts();
-        [$id,$line,$manual] = $this->chargeFixture('completed',null,false);
+        [$id,$line,$manual] = $this->completedChargeFixture();
         $db = $this->db;
         $probe = \Config\Database::connect('tests',false);
         $billing = \Config\Database::connect('tests',false);
@@ -5645,14 +5654,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $post = ['description'=>'Changed after preparation','patient_id'=>$this->patient,
             'treatment_type'=>'comprehensive_oral_evaluation','start_date'=>date('Y-m-d'),'estimated_duration'=>30,
             'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'42','charge_currency'=>'ILS'];
-        $route = "/treatment/$id/update";
-        $post += $this->reviewedForm("treatment/$id");
+        $editor = new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($db));
+        $treatment = $db->table('treatments')->where('id',$id)->get()->getRowArray();
+        $update = fn() => $editor->syncTreatmentChargeLine($this->clinic, $treatment, $post, $this->actor);
 
-        // Billing holds both rows while the routed edit reaches its NOWAIT lock.
+        // Billing holds both rows while the charge writer reaches its NOWAIT lock.
         self::assertTrue($billing->transBegin());
         try {
             self::assertTrue($claim($stale));
-            $this->postFinance($route,$post)->assertRedirect();
+            try {
+                $update();
+                self::fail('Charge changed under a billing lock');
+            } catch (\RuntimeException $error) {
+                self::assertSame(1205, $error->getCode());
+            }
             self::assertSame($before,$this->stockEvidence($probe));
         } finally {
             $billing->transRollback();
@@ -5677,14 +5692,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         \CodeIgniter\Events\Events::on('DBQuery',$listener);
         try {
-            $this->postFinance($route,$post)->assertRedirect();
+            self::assertTrue($update()['success']);
         } finally {
             \CodeIgniter\Events\Events::removeListener('DBQuery',$listener);
         }
         self::assertTrue($blocked);
         $edited = $this->stockEvidence($probe);
         self::assertSame('42.00',$edited['clinical_charge_lines'][1]['unit_price']);
-        self::assertSame($line,(int) $edited['clinical_procedures'][0]['clinical_charge_line_id']);
+        self::assertSame($before['clinical_procedures'], $edited['clinical_procedures']);
         self::assertTrue($billing->transBegin());
         self::assertFalse($claim($stale));
         self::assertTrue($billing->transRollback());
@@ -5728,7 +5743,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertTrue($billing->transBegin());
         self::assertFalse($claim($fresh));
         self::assertTrue($billing->transRollback());
-        $this->postFinance($route,['description'=>'Must roll back'] + $post)->assertStatus(409);
+        $this->postFinance("/treatment/$id/update", ['description'=>'Must roll back'] + $post)->assertStatus(409);
         self::assertSame($billed,$this->stockEvidence($probe));
         $billing->close();
         $probe->close();
@@ -6483,6 +6498,62 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($winner, $this->stockEvidence($probe));
     }
 
+    public function testStagedRegistrationSurvivesBookingRollbackAndLostConfirmation(): void
+    {
+        $db = $this->db;
+        $clinic = $this->clinic;
+        $create = $db->table('permissions')->where(['module'=>'patients','action'=>'create'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$create,'granted'=>1]);
+        $db->table('plans')->where('id', $this->plan)->update(['limits_json'=>'{"patients_active_max":10}']);
+        $this->login('en');
+        $db->table('clinic_rooms')->insert(['clinic_id'=>$clinic, 'name'=>'A', 'is_active'=>1,
+            'created_at'=>'2026-01-01 09:00:00', 'updated_at'=>'2026-01-01 09:00:00']);
+        $slot = $this->payload(['room_id'=>(int) $db->insertID()]);
+        $counts = static fn() => array_map(static fn($table) => $db->table($table)->where('clinic_id',$clinic)->countAllResults(),
+            ['patients','appointments']);
+        $before = $counts();
+        $response = $this->postFinance('/patient/store', [
+            'rendered_context'=>\App\Libraries\StudioContext::marker(), 'registration_contract'=>'issued',
+            'registration_key'=>\App\Libraries\PatientRegistrationKey::issue(), 'booking_only'=>'1',
+            'first_name'=>'Synthetic', 'last_name'=>'Staged', 'no_phone'=>'1', 'short_intake'=>'1',
+        ]);
+        $response->assertOK();
+        $staged = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertArrayNotHasKey('patient_id', $staged);
+        $ref = $slot['patient_id'] = $staged['pending_patient'];
+        self::assertMatchesRegularExpression('/^new-[a-f0-9]{32}$/D', $ref);
+        self::assertSame($before, $counts());
+        $trigger = 'booking_attempt_' . bin2hex(random_bytes(5));
+        $db->query('SET @booking_failure_reached = 0');
+        $db->query("CREATE TRIGGER $trigger BEFORE INSERT ON activity_logs FOR EACH ROW BEGIN
+            IF NEW.clinic_id=$clinic AND NEW.entity_type='appointment' AND NEW.action='create' THEN
+            SET @booking_failure_reached=1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic booking audit failure'; END IF; END");
+        try {
+            $failure = $this->postFinance('/appointment/store', $slot);
+            $db->resetTransStatus();
+            self::assertSame(1, (int) $db->query('SELECT @booking_failure_reached AS reached')->getRow('reached'));
+            $failure->assertStatus(500);
+            $failure->assertJSONFragment(['code'=>'EXECUTION_ERROR']);
+            self::assertSame($before, $counts());
+            self::assertNotNull(\App\Libraries\BookingPatient::fromSession($ref));
+        } finally {
+            $db->query("DROP TRIGGER $trigger");
+        }
+        $session = $_SESSION;
+        $this->postFinance('/appointment/store', $slot)->assertJSONFragment(['success'=>true]);
+        self::assertNull(\App\Libraries\BookingPatient::fromSession($ref));
+        self::assertSame([$before[0]+1, $before[1]+1], $counts());
+        $log = $db->table('activity_logs')->where(['clinic_id'=>$clinic,'entity_type'=>'appointment','action'=>'create'])
+            ->get()->getRowArray();
+        self::assertSame(hash('sha256', $ref), json_decode($log['metadata'], true)['intake_reference']);
+        $_SESSION = $session;
+        self::assertNotNull(\App\Libraries\BookingPatient::fromSession($ref));
+        $retry = $this->postFinance('/appointment/store', ['appointment_time'=>'11:00'] + $slot);
+        $retry->assertStatus(422);
+        $retry->assertJSONFragment(['code'=>'PATIENT_REVIEW']);
+        self::assertSame([$before[0]+1, $before[1]+1], $counts());
+    }
+
     private function visitStaff(string $name, array $grants, bool $isDoctor = false): int
     {
         $user = $this->newUser($name);
@@ -6513,12 +6584,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         if ($handoff) {
             $receptionist = $this->visitStaff('Receptionist', ['patients'=>['view','create'], 'appointments'=>['view','create']]);
             $doctor = $this->visitStaff('Doctor', ['patients'=>['view'], 'appointments'=>['view'],
-                'treatments'=>['view','create'], 'inventory'=>['view']], isDoctor: true);
+                'treatments'=>['view','create','edit'], 'inventory'=>['view']], isDoctor: true);
             $cashier = $this->visitStaff('Cashier', ['finance'=>['view','create','edit']]);
             self::assertCount(3, array_unique([$receptionist, $doctor, $cashier]));
             $treatmentAuthor = $doctor;
         } else {
             $receptionist = $treatmentAuthor = $cashier = $this->actor;
+            $this->allowTreatmentActions(['view','edit']);
             $doctor = $this->providers[0];
             $db->table('users')->where('id', $doctor)->update(['active'=>0,'username'=>null,'email'=>null,'password'=>null]);
             foreach (['patients'=>'create', 'treatments'=>'create', 'inventory'=>'view'] as $module=>$action) {
@@ -6583,6 +6655,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(0, $db->table('treatments')->where('clinic_id', $clinic)->countAllResults());
             $loginAs($doctor);
         }
+        $this->postFinance('/treatment/store', $treatmentInput)->assertRedirectTo(base_url('appointment/' . $visit['id']));
+        self::assertSame(0, $db->table('treatments')->where('clinic_id', $clinic)->countAllResults());
+        $db->table('examinations')->insert([
+            'clinic_id'=>$clinic, 'patient_id'=>$patient, 'appointment_id'=>$visit['id'], 'created_by'=>$treatmentAuthor,
+            'examination_id'=>'EX-' . bin2hex(random_bytes(4)), 'examination_date'=>date('Y-m-d'),
+            'examination_type'=>'follow_up', 'chief_complaint'=>'Synthetic visit', 'status'=>'pending',
+        ]);
+        $treatmentInput['examination_id'] = (int) $db->insertID();
         $this->postFinance('/treatment/store', $treatmentInput)->assertRedirect();
         $row = static function (string $table, array $where = []) use ($db, $clinic): array {
             $rows = $db->table($table)->where(['clinic_id'=>$clinic] + $where)->get()->getResultArray();
@@ -6612,6 +6692,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($treatmentAuthor, (int) $cost['created_by']);
         self::assertSame(16.0, (float) $cost['amount']);
         self::assertSame($patient, (int) $cost['patient_id']);
+        self::assertSame($treatmentInput['examination_id'], (int) $treatment['examination_id']);
+        $quote = $this->withSession(session()->get())->get("/patient/$patient/quotation");
+        if ($handoff) {
+            $quote->assertStatus(403);
+        } else {
+            $quote->assertOK();
+            self::assertStringContainsString('100.00 ILS', $quote->getBody());
+            self::assertStringContainsString(lang('Treatment.quotationScope'), html_entity_decode($quote->getBody()));
+            self::assertStringNotContainsString('Synthetic clinical workflow', $quote->getBody());
+        }
         $line = $row('clinical_charge_lines', ['treatment_id'=>$treatment['id']]);
         self::assertSame($treatmentAuthor, (int) $line['created_by']);
         self::assertSame($patient, (int) $line['patient_id']);
@@ -6630,6 +6720,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->postFinance('/treatment/store', $treatmentInput)->assertStatus(403);
             self::assertSame($treatment, $row('treatments'));
         }
+        $this->postFinance('/finance/store', $invoiceInput)->assertRedirect();
+        self::assertSame(0, $db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'invoice'])->countAllResults());
+        $loginAs($treatmentAuthor);
+        $path = '/treatment/' . $treatment['id'];
+        $this->postFinance($path . '/complete', ['record_revision'=>$this->reviewedRevision($path, 'treatment-complete')])
+            ->assertJSONFragment(['success'=>true]);
+        self::assertSame('completed', $row('clinical_charge_lines')['status']);
+        $loginAs($cashier);
         $this->postFinance('/finance/store', $invoiceInput)->assertRedirect();
         $invoice = $row('finances', ['transaction_type'=>'invoice']);
         self::assertSame($cashier, (int) $invoice['created_by']);

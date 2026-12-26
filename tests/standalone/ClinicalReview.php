@@ -141,6 +141,8 @@ foreach (['proposed','accepted','in_progress','completed','referred','rejected',
 $data = ['treatment'=>$completed->find(301) + ['patient_number'=>'P-101', 'first_name'=>'Pat'],
     'careMode'=>'supplement', 'charge_line'=>['id'=>2, 'status'=>'planned', 'currency'=>'ILS',
         'net_production_amount'=>'35.10', 'finance_id'=>null, 'provider_name_snapshot'=>'Charge provider']];
+clinicalHtml(view('treatment/show', $data), ['not(//a[contains(@href,"finance/create")])']);
+$data['charge_line']['status'] = 'completed';
 clinicalHtml(view('treatment/show', $data), [
     '//a[contains(@href,"patient_id=101") and contains(@href,"appointment_type=follow_up")]',
     'not(//*[@data-dialog="treatment-delete-dialog" or @data-dialog="treatment-complete-dialog"])',

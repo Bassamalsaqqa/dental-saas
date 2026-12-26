@@ -47,7 +47,7 @@ $currency = $chargeInput('charge_currency', $chargeLine['currency'] ?? $baseCurr
                 <div class="form-field">
                     <label for="<?= esc($idPrefix) ?>_status" class="charge-field-label"><?= esc(lang('Treatment.charge_status')) ?></label>
                     <select id="<?= esc($idPrefix) ?>_status" name="charge_status" class="<?= esc($inputClass) ?>" data-force-select2 data-minimum-results-for-search="Infinity">
-                        <?php foreach (['planned', 'accepted', 'completed'] as $status): ?>
+                        <?php foreach (['planned', 'accepted'] as $status): ?>
                             <option value="<?= esc($status) ?>" <?= $chargeInput('charge_status', $chargeLine['status'] ?? 'planned') === $status ? 'selected' : '' ?>><?= esc(lang('Treatment.charge_status_' . $status)) ?></option>
                         <?php endforeach; ?>
                     </select>

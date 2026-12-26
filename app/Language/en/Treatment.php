@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'quotation' => 'Treatment estimate',
+    'quotationScope' => 'Planned treatments with prices only. This is not an invoice.',
+    'noQuotation' => 'No planned treatments with prices.',
     'completionFailed' => 'Could not complete treatment. Refresh the patient record to check its status.',
     'completionUnconfirmed' => 'Completion could not be confirmed. Check the patient record and procedure history before trying again.',
     'patientLinked' => 'This treatment has an invoice or recorded stock usage. Keep it with the original patient.',

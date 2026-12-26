@@ -172,7 +172,7 @@ final class AppointmentCheckoutService
         $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout');
         $invoiceableChargeLines = array_values(array_filter(
             $trail['charge_lines'] ?? [],
-            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isInvoiceable($row)
         ));
         $invoiceCurrency = ClinicalChargeLineService::invoiceCurrency($invoiceableChargeLines);
 
@@ -204,9 +204,8 @@ final class AppointmentCheckoutService
             'clinical_state' => $procedures === [] && $treatments === []
                 ? 'not_recorded'
                 : (($openProcedureCount > 0 || ($procedures === [] && $legacyOpenTreatmentCount > 0)) ? 'needs_review' : 'reviewed'),
-            'billing_state' => $chargeLineIds === []
-                ? 'not_captured'
-                : ($openChargeCount > 0 ? 'ready_to_invoice' : 'invoiced'),
+            'billing_state' => $openChargeCount > 0 ? 'ready_to_invoice'
+                : (array_filter(array_column($trail['charge_lines'] ?? [], 'finance_id')) ? 'invoiced' : 'not_captured'),
             'settlement_state' => $settlementState,
             'open_procedure_count' => $openProcedureCount,
             'legacy_open_treatment_count' => $legacyOpenTreatmentCount,

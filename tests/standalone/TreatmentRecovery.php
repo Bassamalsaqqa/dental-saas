@@ -60,17 +60,20 @@ namespace App\Services {
         }
         public static function lockParents($db, $clinic, $patient, $exam) {
             $GLOBALS['locks'][] = [$clinic, (int) $patient, $exam];
+            return $exam ? $GLOBALS['exams'][$exam] + ['status'=>'pending'] : null;
         }
     }
 }
 namespace App\Models {
     class ClinicalChargeLineModel {
-        public static function isOpen($line) { return $line['status'] === 'planned'; }
+        public static function isOpen($line) { return in_array($line['status'], ['planned','accepted','completed'], true); }
+        public static function isInvoiceable($line) { return $line['status'] === 'completed' && !$line['finance_id']; }
     }
     class ClinicUserModel {
         public function getActiveUserDirectoryByClinic($id) { return []; }
     }
     class ExaminationModel {
+        public const VISIT_STATUSES = ['pending','in_progress','completed'];
         public function where($key, $id) {
             if ($key !== 'clinic_id' || $id !== 1) throw new \Exception('Clinic scope');
             return $this;
@@ -140,7 +143,7 @@ namespace {
     require APPPATH.'Services/DoctorWorkspace.php';
     require APPPATH.'Services/TreatmentStock.php';
     require_once APPPATH.'Libraries/StudioContext.php';
-    require APPPATH.'Libraries/FormRetry.php';
+    require_once APPPATH.'Libraries/FormRetry.php';
     require APPPATH.'Libraries/ClinicalFormRetry.php';
     require APPPATH.'Libraries/PatientHistoryReturn.php';
     require APPPATH.'Controllers/Treatment.php';
@@ -212,7 +215,7 @@ namespace {
             return $this;
         }
         public function whereIn($key, $ids) {
-            if ($this->filters !== ['clinic_id'=>1,'status'=>'active','quantity >'=>0]
+            if ($this->filters !== ['clinic_id'=>1,'status'=>'active']
                 || $key !== 'id' || $ids !== [4, 9]) throw new Error('Selected items');
             return $this;
         }
@@ -632,10 +635,9 @@ namespace {
     $permissionMode = 'all';
 
     $case = 'appointment only';
-    $render($retry(['examination_id'=>'', 'source_modal'=>'treatment_quick_create'] + $linked));
-    $check('//input[@name="appointment_id" and @value="23"]');
-    $check('//input[@name="examination_id" and @value=""]');
-    $check('not(//select[@name="patient_id"]) and //input[@type="hidden" and @name="patient_id" and @value="101"]');
+    $response = (new RecoveryController(['examination_id'=>''] + $linked, true))->store();
+    if ($response->url !== '/appointment/23') throw new Exception('Missing visit examination was accepted');
+    unset($GLOBALS['syntheticSession']);
     $case = 'standalone';
     $unlinked = ['appointment_id'=>'', 'examination_id'=>'', 'return_to'=>'treatments'] + $linked;
     unset($unlinked['source_provider_user_id'], $unlinked['source_schedule_revision']);

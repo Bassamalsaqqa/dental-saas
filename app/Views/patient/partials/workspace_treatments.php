@@ -8,7 +8,11 @@ $canOpenTreatment = $v4Can('treatments', 'view');
 ?>
 <div id="treatments-content" class="tab-content<?= ($workspace_history['query']['tab'] ?? '') === 'treatments' ? '' : ' hidden' ?>">
 <?= view('patient/partials/history_navigation',['history_page'=>$workspaceHistoryPages['treatments']??null,'history_navigation'=>$historyNavigation['treatments']??null]) ?>
-<section class="patient-tab-ambient patient-treatment-workspace"><header class="patient-section-header"><div><h3><?= esc(lang('UI.patientTreatments')) ?></h3><p><?php if ($canViewFinance): ?><?= esc(lang('UI.patientBilling')) ?> / <?php endif; ?><?= esc(lang('UI.patientStatus')) ?> / <?= esc(lang('Finance.provider')) ?></p></div><?php if($v4Can('treatments','create')): ?><button type="button" data-app-drawer-open="patientTreatmentDrawer"><?= esc(lang('UI.patientCreateTreatmentPlan')) ?></button><?php endif; ?></header>
+<section class="patient-tab-ambient patient-treatment-workspace"><header class="patient-section-header"><div><h3><?= esc(lang('UI.patientTreatments')) ?></h3><p><?php if ($canViewFinance): ?><?= esc(lang('UI.patientBilling')) ?> / <?php endif; ?><?= esc(lang('UI.patientStatus')) ?> / <?= esc(lang('Finance.provider')) ?></p></div>
+<?php if ($canViewFinance && $canOpenTreatment && !empty($treatments)): ?>
+<a class="button secondary" target="_blank" rel="noopener" href="<?= esc(base_url('patient/' . (int) $patient['id'] . '/quotation'), 'attr') ?>"><?= esc(lang('Treatment.quotation')) ?></a>
+<?php endif; ?>
+<?php if($v4Can('treatments','create')): ?><button type="button" data-app-drawer-open="patientTreatmentDrawer"><?= esc(lang('UI.patientCreateTreatmentPlan')) ?></button><?php endif; ?></header>
 <?php if ($canViewFinance): ?>
 <dl class="patient-treatment-summary"><div><dt><?= esc(lang('UI.patientUnbilledWork')) ?></dt><dd><bdi><?= esc($openClinicalChargeTotal) ?></bdi></dd><small><?= esc($openClinicalChargeCount) ?> <?= esc(lang('UI.patientTreatments')) ?></small></div><div><dt><?= esc(lang('UI.patientBilledPaid')) ?></dt><dd><?= esc($paidBilledTreatmentCount) ?></dd></div><div><dt><?= esc(lang('UI.patientBilledWithBalance')) ?></dt><dd><?= esc($unpaidBilledTreatmentCount) ?></dd></div></dl>
 <?php endif; ?>

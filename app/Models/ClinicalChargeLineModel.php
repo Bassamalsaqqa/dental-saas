@@ -12,6 +12,21 @@ class ClinicalChargeLineModel extends TenantAwareModel
             && array_key_exists('finance_id', $line) && $line['finance_id'] === null;
     }
 
+    /** Quotes remain editable. Only finished work can create debt. */
+    public static function isInvoiceable(array $line): bool
+    {
+        if (($line['status'] ?? '') !== 'completed' || !self::isOpen($line)
+            || (float) ($line['net_production_amount'] ?? 0) <= 0) {
+            return false;
+        }
+        $treatment = (int) ($line['treatment_id'] ?? 0);
+        if (($line['source_entity_type'] ?? '') === 'treatment'
+            && (!$treatment || (int) ($line['source_entity_id'] ?? 0) !== $treatment)) {
+            return false;
+        }
+        return !$treatment || ($line['treatment_status'] ?? '') === 'completed';
+    }
+
     protected $table = 'clinical_charge_lines';
     protected $primaryKey = 'id';
     protected $useAutoIncrement = true;
@@ -198,10 +213,10 @@ class ClinicalChargeLineModel extends TenantAwareModel
 
     private function baseDirectoryQuery(int $clinicId): self
     {
-        return $this->select('clinical_charge_lines.*, patients.patient_id AS patient_number, patients.first_name, patients.last_name, examinations.examination_id AS examination_number, treatments.treatment_id AS treatment_number, treatments.treatment_name, finances.transaction_id')
+        return $this->select('clinical_charge_lines.*, patients.patient_id AS patient_number, patients.first_name, patients.last_name, examinations.examination_id AS examination_number, treatments.treatment_id AS treatment_number, treatments.treatment_name, treatments.status AS treatment_status, finances.transaction_id')
             ->join('patients', 'patients.id = clinical_charge_lines.patient_id AND patients.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->join('examinations', 'examinations.id = clinical_charge_lines.examination_id AND examinations.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id', 'left')
+            ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id AND treatments.patient_id = clinical_charge_lines.patient_id', 'left')
             ->join('finances', 'finances.id = clinical_charge_lines.finance_id AND finances.clinic_id = clinical_charge_lines.clinic_id', 'left')
             ->where('clinical_charge_lines.clinic_id', $clinicId);
     }

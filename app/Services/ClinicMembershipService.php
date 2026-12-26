@@ -294,6 +294,21 @@ class ClinicMembershipService
         )->getRowArray() !== null;
     }
 
+    /** Lock the clinic and recheck authority before touching the target or role. */
+    private function lockMembershipContext(
+        BaseConnection $db, int $clinic, int $actor, string $mode, string $action,
+        string $denial = 'Actor authority could not be verified under lock.'
+    ): array {
+        $row = $db->query('SELECT status, name FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRowArray();
+        if (($row['status'] ?? '') !== 'active') {
+            return ['success'=>false, 'code'=>'clinic_inactive', 'message'=>'Clinic is not active.'];
+        }
+        if (!$this->revalidateActorUnderLock($db, $clinic, $actor, $mode, $action)) {
+            return ['success'=>false, 'code'=>'actor_authority_revoked', 'message'=>$denial];
+        }
+        return ['success'=>true, 'name'=>$row['name'] ?? null];
+    }
+
     protected function mutableTargetUnderLock(BaseConnection $db, int $targetUserId): ?array
     {
         $user = $db->query('SELECT id, active FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
@@ -566,23 +581,9 @@ class ClinicMembershipService
         }
 
         return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $userData, $roleId, $actorUserId, $auth, $email, $password, $firstName, $lastName, $withoutLogin) {
-            // Lock clinic row first
-            $lockedClinic = $db->query('SELECT id, status, name FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
-                return [
-                    'success' => false,
-                    'code' => 'clinic_inactive',
-                    'message' => 'Clinic is not active.',
-                ];
-            }
-
-            // Revalidate actor under lock
-            if (!$this->revalidateActorUnderLock($db, $clinicId, $actorUserId, $auth['mode'], 'create')) {
-                return [
-                    'success' => false,
-                    'code' => 'actor_authority_revoked',
-                    'message' => 'Actor authority could not be verified under lock.',
-                ];
+            $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], 'create');
+            if (!$access['success']) {
+                return $access;
             }
 
             // Revalidate role under lock
@@ -646,7 +647,7 @@ class ClinicMembershipService
                 'active' => $withoutLogin ? 0 : 1,
                 'first_name' => $firstName,
                 'last_name' => $lastName,
-                'company' => $lockedClinic['name'] ?? null,
+                'company' => $access['name'],
                 'phone' => $userData['phone'] ?? null,
                 'department' => $userData['department'] ?? null,
                 'hire_date' => ($userData['hire_date'] ?? '') ?: null,
@@ -770,23 +771,9 @@ class ClinicMembershipService
         }
 
         return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision) {
-            // Lock clinic row first
-            $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
-                return [
-                    'success' => false,
-                    'code' => 'clinic_inactive',
-                    'message' => 'Clinic is not active.',
-                ];
-            }
-
-            // Revalidate actor under lock
-            if (!$this->revalidateActorUnderLock($db, $clinicId, $actorUserId, $auth['mode'], 'edit')) {
-                return [
-                    'success' => false,
-                    'code' => 'actor_authority_revoked',
-                    'message' => 'Actor authority could not be verified under lock.',
-                ];
+            $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], 'edit');
+            if (!$access['success']) {
+                return $access;
             }
 
             if ($failure = $this->mutableTargetUnderLock($db, $targetUserId)) {
@@ -956,23 +943,9 @@ class ClinicMembershipService
         }
 
         return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newStatus, $actorUserId, $auth, $requiredAction, $revision) {
-            // Lock clinic row first
-            $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
-                return [
-                    'success' => false,
-                    'code' => 'clinic_inactive',
-                    'message' => 'Clinic is not active.',
-                ];
-            }
-
-            // Revalidate actor under lock
-            if (!$this->revalidateActorUnderLock($db, $clinicId, $actorUserId, $auth['mode'], $requiredAction)) {
-                return [
-                    'success' => false,
-                    'code' => 'actor_authority_revoked',
-                    'message' => 'Actor authority could not be verified under lock.',
-                ];
+            $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], $requiredAction);
+            if (!$access['success']) {
+                return $access;
             }
 
             if ($failure = $this->mutableTargetUnderLock($db, $targetUserId)) {
@@ -1170,23 +1143,9 @@ class ClinicMembershipService
         }
 
         return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $roleId, $actorUserId, $auth, $revision, $roleRevision) {
-            // Lock clinic row
-            $lockedClinic = $db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray();
-            if (!$lockedClinic || ($lockedClinic['status'] ?? '') !== 'active') {
-                return [
-                    'success' => false,
-                    'code' => 'clinic_inactive',
-                    'message' => 'Clinic is not active.',
-                ];
-            }
-
-            // Revalidate actor under lock
-            if (!$this->revalidateActorUnderLock($db, $clinicId, $actorUserId, $auth['mode'], 'create')) {
-                return [
-                    'success' => false,
-                    'code' => 'actor_authority_revoked',
-                    'message' => 'Platform administrator authority revoked.',
-                ];
+            $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], 'create', 'Platform administrator authority revoked.');
+            if (!$access['success']) {
+                return $access;
             }
 
             if ($failure = $this->mutableTargetUnderLock($db, $targetUserId)) {

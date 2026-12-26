@@ -856,6 +856,22 @@ class Patient extends BaseController
         }
     }
 
+    public function quotation($id)
+    {
+        $clinic = (int) session('active_clinic_id');
+        if (!$clinic || !has_permission('finance', 'view') || !has_permission('treatments', 'view')) {
+            return $this->response->setStatusCode(403)->setBody('');
+        }
+        $patient = $this->patientModel->select('patient_id, first_name, last_name')->where('clinic_id', $clinic)->find($id);
+        if (!$patient) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+        $lines = (new \App\Services\ClinicalChargeLineService())->plannedCharges($clinic, (int) $id);
+        return $this->response->noCache()->setBody(view('treatment/quotation', [
+            'patient'=>$patient, 'lines'=>$lines, 'clinic'=>settings()->getClinicInfo(),
+        ]));
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');

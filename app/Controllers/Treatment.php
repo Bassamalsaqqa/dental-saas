@@ -12,6 +12,7 @@ use App\Libraries\ClinicalFormRetry;
 use App\Libraries\RecordChanged;
 use App\Libraries\RecordRevision;
 use App\Services\ActivityLogger;
+use App\Models\ExaminationModel;
 use App\Services\ClinicalWriteTransaction;
 use App\Services\ClinicalActionRevision;
 use App\Services\ClinicalRecordChanged;
@@ -303,7 +304,7 @@ class Treatment extends BaseController
         $appointmentId = $context['appointment_id'] ?? '';
         $exam = null;
         if ($examRaw !== '') {
-            $exam = $examinationId ? (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
+            $exam = $examinationId ? (new ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
             if (!$exam) {
                 return redirect()->to('/treatment')->with('error', 'Examination not found.');
             }
@@ -339,6 +340,20 @@ class Treatment extends BaseController
             }
         } catch (DomainException $e) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException($e->getMessage());
+        }
+
+        if ($visit && !$exam && $draft === null) {
+            $id = (int) $visit['id'];
+            $linked = (new ExaminationModel())->getAssociatedByAppointmentIdsForClinic($clinicId, [$id]);
+            $matches = array_values(array_filter($linked[$id] ?? [], static fn($row) => (int) $row['patient_id'] === $patientId));
+            if (count($matches) !== 1) {
+                if ($linked !== null && !$matches && has_permission('examinations', 'create')) {
+                    return redirect()->to("/examination/create?patient_id=$patientId&appointment_id=$id");
+                }
+                return redirect()->to("/appointment/$id")->with('error', lang('DoctorScheduleSettings.reviewExam'));
+            }
+            $exam = $matches[0];
+            $examinationId = (int) $exam['id'];
         }
 
         $validation = $this->formErrors($retry);
@@ -460,7 +475,7 @@ class Treatment extends BaseController
         }
         $examinationId = ClinicSchedulingSettings::positiveInt($context['examination_id'] ?? null);
         if (($context['examination_id'] ?? '') !== '') {
-            $exam = $examinationId ? (new \App\Models\ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
+            $exam = $examinationId ? (new ExaminationModel())->where('clinic_id', $clinicId)->find($examinationId) : null;
             if (!$exam || (int) $exam['patient_id'] !== $patientId) {
                 return redirect()->to('/treatment')->with('error', 'Invalid examination selection.');
             }
@@ -472,6 +487,9 @@ class Treatment extends BaseController
             return redirect()->to('/treatment')->with('error', $e->getMessage());
         }
 
+        if ($appointmentContext && !$examinationId) {
+            return redirect()->to('/appointment/' . $appointmentContext['id'])->with('error', lang('DoctorScheduleSettings.reviewExam'));
+        }
         if ((!$appointmentContext && $hasSource)
             || (!empty($exam['appointment_id']) && (int) $exam['appointment_id'] !== (int) ($appointmentContext['id'] ?? 0))) {
             return redirect()->to('/treatment')->with('error', lang('DoctorScheduleSettings.changedVisit'));
@@ -501,10 +519,14 @@ class Treatment extends BaseController
 
         try {
             $treatmentId = ClinicalWriteTransaction::run($this->db, function () use (&$usageResult, $clinicId, $treatmentData, $currentUserId, $appointmentContext) {
-                ClinicalWriteTransaction::lockParents(
+                $lockedExam = ClinicalWriteTransaction::lockParents(
                     $this->db, (int) $clinicId, $treatmentData['patient_id'],
                     $treatmentData['examination_id']
                 );
+                if ((int) ($lockedExam['appointment_id'] ?? 0) !== (int) ($appointmentContext['id'] ?? 0)
+                    || ($lockedExam && !in_array($lockedExam['status'], ExaminationModel::VISIT_STATUSES, true))) {
+                    throw new DomainException(lang('DoctorScheduleSettings.reviewExam'));
+                }
                 $treatmentData += $this->appointmentContextService->attribution(
                     (int) $clinicId, (int) $treatmentData['patient_id'], $appointmentContext, $this->request->getPost()
                 );
@@ -690,7 +712,7 @@ class Treatment extends BaseController
         }
         if ($examinationId && $returnTo === 'examination/' . $examinationId) {
             // An unsigned examination can move after the treatment was recorded.
-            $exam = (new \App\Models\ExaminationModel())->where('clinic_id', (int) session()->get('active_clinic_id'))
+            $exam = (new ExaminationModel())->where('clinic_id', (int) session()->get('active_clinic_id'))
                 ->find($examinationId);
             return $exam && empty($exam['deleted_at']) && (int) $exam['patient_id'] === $patientId ? $returnTo : null;
         }
@@ -1150,6 +1172,7 @@ class Treatment extends BaseController
                     || $saved['completion_date'] !== $updateData['completion_date']) {
                     throw new RuntimeException('Treatment completion readback failed.');
                 }
+                $this->chargeLineService->completeTreatmentCharge($saved, $procedure);
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
                 $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
                 if (!$this->activityLogger->logTreatmentActivity('complete', $id,

@@ -926,12 +926,36 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ];
     }
 
+    public function testTreatmentEntryReusesOnlyOneCurrentVisitExam(): void
+    {
+        $form = $this->treatmentForm();
+        $source = $this->createAppointment('in_chair');
+        $query = "patient_id=$this->patient&appointment_id=$source";
+        $open = fn() => $this->withSession()->get("treatment/create?$query");
+        $cancelled = $this->createExamination(['appointment_id'=>$source,'status'=>'cancelled']);
+        $open()->assertRedirectTo(base_url("examination/create?$query"));
+        $exam = $this->createExamination(['appointment_id'=>$source]);
+        $page = $open();
+        $page->assertOK();
+        self::assertStringContainsString('name="examination_id" value="' . $exam . '"', $page->getBody());
+        $this->createExamination(['appointment_id'=>$source]);
+        $open()->assertRedirectTo(base_url("appointment/$source"));
+        foreach ([$cancelled, $this->createExamination()] as $invalid) {
+            $this->postWithCsrf('treatment/store', $form + [
+                'appointment_id'=>$source, 'examination_id'=>$invalid, 'description'=>'Visit exam check',
+                'source_schedule_revision'=>'0', 'source_provider_user_id'=>$form['treating_user_id'],
+            ])->assertRedirect();
+            self::assertSame(0, $this->db->table('treatments')->where('clinic_id', $this->clinic)->countAllResults());
+        }
+    }
+
     public function testPlannedTreatmentKeepsOneProcedureAndLedgerThroughSchedulingAndCompletionReplay(): void
     {
         $this->grantPermission('inventory', 'view');
         $this->setting('finance_auto_post_inventory_cogs', 1);
         $form = $this->treatmentForm() + ['description'=>'Synthetic treatment plan', 'tooth_number'=>'16'];
         $source = $this->createAppointment('in_chair');
+        $form['examination_id'] = $this->createExamination(['appointment_id'=>$source]);
         $rows = fn(string $table) => $this->db->table($table)->where('clinic_id', $this->clinic)
             ->orderBy('id')->get()->getResultArray();
         $one = static function (string $table) use ($rows): array {
@@ -946,7 +970,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $this->postWithCsrf('treatment/store', $form + [
             'procedure_intent'=>'planned', 'appointment_id'=>(string)$source,
             'source_schedule_revision'=>'0', 'source_provider_user_id'=>$form['treating_user_id'],
-        ])->assertRedirectTo(base_url('treatment'));
+        ])->assertRedirectTo(base_url('examination/' . $form['examination_id']));
         $id = (int)$one('treatments')['id'];
         $path = "treatment/$id";
         $planned = $one('clinical_procedures');
@@ -1050,7 +1074,10 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame(['proposed', 'accepted', 'scheduled', 'in_progress', 'completed'], array_column($history, 'to_status'));
         self::assertSame(array_fill(0, 5, $done['id']), array_column($history, 'procedure_id'));
         self::assertSame($saved['history'], array_slice($history, 0, 3));
-        self::assertSame($saved['ledger'], $ledger());
+        $promoted = $saved['ledger'];
+        $promoted[3][0]['status'] = 'completed';
+        $promoted[3][0]['updated_at'] = $one('clinical_charge_lines')['updated_at'];
+        self::assertSame($promoted, $ledger());
         $completed = $evidence();
         $replay = $complete($revision);
         $replay->assertStatus(409);

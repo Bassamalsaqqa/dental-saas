@@ -138,7 +138,9 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
     }
 
     $isOpen = \App\Services\ClinicalChargeLineService::invoiceQuote([['currency' => $currency, 'net_production_amount' => $amount]]) && array_key_exists('clinical_charge_finance_id', $treatmentRow)
-        && \App\Models\ClinicalChargeLineModel::isOpen([
+        && ($treatmentRow['status'] ?? '') === 'completed'
+        && \App\Models\ClinicalChargeLineModel::isInvoiceable([
+            'net_production_amount' => $amount,
             'status' => $treatmentRow['clinical_charge_status'] ?? null,
             'finance_id' => $treatmentRow['clinical_charge_finance_id'],
         ]);

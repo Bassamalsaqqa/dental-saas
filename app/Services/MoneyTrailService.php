@@ -195,10 +195,10 @@ class MoneyTrailService
         }
 
         $builder = $this->db->table('clinical_charge_lines ccl')
-            ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, f.transaction_id')
+            ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, t.status AS treatment_status, f.transaction_id')
             ->join('patients p', 'p.id = ccl.patient_id AND p.clinic_id = ccl.clinic_id', 'left')
             ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id', 'left')
-            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id', 'left')
+            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id AND t.patient_id = ccl.patient_id AND t.deleted_at IS NULL', 'left')
             ->join('finances f', 'f.id = ccl.finance_id AND f.clinic_id = ccl.clinic_id', 'left')
             ->where('ccl.clinic_id', $clinicId);
 
@@ -355,7 +355,7 @@ class MoneyTrailService
             if ($status !== 'voided') {
                 $captured[] = $row;
             }
-            if (\App\Models\ClinicalChargeLineModel::isOpen($row)) {
+            if (\App\Models\ClinicalChargeLineModel::isInvoiceable($row)) {
                 $summary['open_charge_lines']++;
                 $open[] = $row;
             }

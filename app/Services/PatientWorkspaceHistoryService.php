@@ -280,8 +280,8 @@ final class PatientWorkspaceHistoryService
             $nextQuery->where('h.appointment_date >=', $clinicToday);
         }
         $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
-        $statuses = implode(',', array_map($this->db->escape(...), \App\Models\ClinicalChargeLineModel::OPEN_STATUSES));
-        $open = "ccl.status IN ($statuses) AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
+        $open = "h.status='completed' AND ccl.status='completed' AND ccl.source_entity_id=h.id
+            AND ccl.patient_id=h.patient_id AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
         $rows = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
             ccl.currency, ccl.net_production_amount, ($open) AS is_open,
             COALESCE(f.balance_due,0)>0.009 AS unpaid
