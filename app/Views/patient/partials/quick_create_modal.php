@@ -45,6 +45,22 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
     .patient-create-modal .overflow-y-auto {
         scroll-padding-block: 12px;
     }
+    .patient-create-modal .form-section { padding: 1rem; border-radius: 1rem; background: white; }
+    .patient-create-modal :is(.registration-fields,.registration-contact-fields,.medical-alert-grid) {
+        display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: 1rem;
+    }
+    .patient-create-modal :is(header,.form-section-toggle,.medical-alert-heading) {
+        display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+    }
+    .patient-create-modal :is(h2,h3,.form-field>label) { font-weight: 700; }
+    .patient-create-modal :is(h2,h3,.registration-medical,.form-field>label) { display: block; margin-block: .5rem; }
+    .patient-create-modal .form-field :is(input:not([type=checkbox]),select,textarea) {
+        width: 100%; min-height: 44px; padding: .6rem; background: white; border: 1px solid #94a3b8; border-radius: .6rem;
+    }
+    .patient-create-modal input[type=checkbox] { width: 1.25rem; height: 1.25rem; vertical-align: middle; }
+    .patient-create-modal .button { min-height: 44px; color: #065f46; font-weight: 700; text-decoration: underline; }
+    .patient-create-modal .field-error { color: #b91c1c; }
+    .patient-create-modal [hidden] { display: none; }
     @media (prefers-reduced-motion: reduce) {
         .patient-create-modal__backdrop,
         .patient-create-modal__panel {
@@ -71,15 +87,8 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
         <div class="patient-create-modal__shell relative z-10 flex h-full items-center justify-center p-4" data-patient-create-modal-close>
             <form id="newPatientQuickCreateForm" action="<?= base_url('patient/store') ?>" method="POST" class="patient-create-modal__panel flex w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl" data-patient-create-form autocomplete="off" data-select2-dropdown-parent onclick="event.stopPropagation()">
                 <?= csrf_field() ?>
-                <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
-                <input type="hidden" name="registration_contract" value="issued">
-                <input type="hidden" name="registration_key" value="<?= \App\Libraries\PatientRegistrationKey::issue() ?>">
                 <input type="hidden" name="return_to" value="<?= esc($modalReturnTo) ?>">
                 <input type="hidden" name="source_modal" value="patient_quick_create">
-                <?php if (has_permission('patients', 'view')): ?>
-                    <input type="hidden" name="review_phone" value="1">
-                <?php endif ?>
-
                 <div class="flex flex-shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
                     <div class="flex items-center gap-3">
                         <span class="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg">
@@ -102,7 +111,6 @@ $modalReturnTo = (string) ($return_to ?? 'patients');
                         'validation' => null,
                         'errors' => [],
                         'is_rtl' => $isRtl,
-                        'sectionClass' => 'rounded-2xl border border-slate-200 bg-white p-5 md:p-6 shadow-sm',
                     ])) ?>
                 </div>
 

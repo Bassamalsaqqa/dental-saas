@@ -15,7 +15,7 @@ $patientGenderMap = [
     'female' => lang('UI.patientFemale'),
     'other' => lang('UI.patientOther'),
 ];
-$patientGenderLabel = $patientGenderMap[strtolower((string) ($patient['gender'] ?? 'other'))] ?? lang('UI.patientOther');
+$patientGenderLabel = $patientGenderMap[strtolower((string) ($patient['gender'] ?? ''))] ?? lang('UI.patientNotProvided');
 $patientStatusKeyMap = [
     'active' => 'patientStatusActive',
     'inactive' => 'patientStatusInactive',

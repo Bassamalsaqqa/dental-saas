@@ -3,6 +3,15 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Services/PatientIntake.php';
+function db_connect() {
+    return new class {
+        public function getFieldData($table) {
+            return array_map(static fn($name) => (object)['name'=>$name, 'nullable'=>$GLOBALS['mode'] === 'short'],
+                ['phone','date_of_birth','gender']);
+        }
+    };
+}
 require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Helpers/navigation_helper.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';

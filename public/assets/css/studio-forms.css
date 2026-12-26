@@ -180,8 +180,8 @@
 .studio-form [data-intake-identity] .registration-fields>.form-field { grid-column:auto }
 .studio-form [data-intake-identity] .registration-fields>.form-field--phone { grid-column:1/-1 }
 [data-intake-identity]>header { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:10px }
-[data-intake-identity] [data-shared-phone] { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer }
-[data-intake-identity] [data-shared-phone] input { flex:none; width:20px; height:20px; accent-color:var(--color-action) }
+[data-intake-identity] :is([data-shared-phone],[data-no-phone-choice]) { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer }
+[data-intake-identity] :is([data-shared-phone],[data-no-phone-choice]) input { flex:none; width:20px; height:20px; accent-color:var(--color-action) }
 [data-phone-search] { min-inline-size:0; overflow-wrap:anywhere }
 [data-phone-search] p { margin:0; color:var(--color-ink-muted) }
 .phone-candidates { display:grid; gap:4px }

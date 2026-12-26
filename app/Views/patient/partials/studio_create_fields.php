@@ -22,7 +22,7 @@ $studioContactFields=['email'=>'patientEmail','city'=>'patientCity'];
 if(!$studioEditing)$studioContactFields+=['insurance_provider'=>'patientInsuranceProvider','insurance_number'=>'patientInsuranceNumber'];
 $optionalTextKeys=['email','city','insurance_provider','insurance_number','notes','alert_allergies_details','alert_medications_details','alert_blood_thinners_details','alert_diabetes_details','alert_blood_pressure_details','alert_heart_condition_details','alert_pregnancy_details','alert_anesthesia_problem_details'];
 $optionalAlertKeys=['alert_has_allergies','alert_taking_medications','alert_blood_thinners','alert_diabetes','alert_high_blood_pressure','alert_heart_condition','alert_pregnant','alert_anesthesia_problem'];
-$optionalEnabled=$studioEditing || ($shortIntake && ($studioValue('date_of_birth') !== '' || $studioValue('gender') !== ''
+$optionalEnabled=$studioEditing || isset($studioFormErrors['email']) || ($shortIntake && ($studioValue('date_of_birth') !== '' || $studioValue('gender') !== ''
     || isset($studioFormErrors['date_of_birth']) || isset($studioFormErrors['gender'])));
 foreach($optionalTextKeys as $key){if($studioValue($key)!==''){$optionalEnabled=true;break;}}
 if(!$optionalEnabled){foreach($optionalAlertKeys as $key){if($studioChecked($key)){$optionalEnabled=true;break;}}}
@@ -56,7 +56,7 @@ $medicalAlerts=[
 <input type="hidden" name="registration_key" value="<?= \App\Libraries\PatientRegistrationKey::issue() ?>">
 <?php endif ?>
 <section class="form-section registration-basics"<?= $studioEditing ? '' : ' data-intake-identity' ?> aria-labelledby="patient-basics">
-    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
+    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup && empty($legacyIntake)): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
     <div class="registration-fields">
         <?php
         $names = ['first_name'=>'patientFirstName','last_name'=>'patientLastName'];
@@ -65,10 +65,10 @@ $medicalAlerts=[
             if ($name === 'phone'): ?>
         <div class="form-field form-field--phone">
             <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <?php if (!in_array('phone', $deferred, true)): ?><span aria-hidden="true">*</span><?php endif ?></label>
-            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" <?= in_array('phone', $deferred, true) ? '' : 'required' ?> value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
+            <input id="phone" name="phone" <?= isset($studioFormErrors['phone'])?'class="border-red-500"':'' ?> type="tel" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" <?= in_array('phone', $deferred, true) ? '' : 'required' ?> value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
             <?php if(isset($studioFormErrors['phone'])): ?><p class="field-error" id="phone-error"><?= esc($studioFormErrors['phone']) ?></p><?php endif; ?>
             <?php if ($shortIntake): ?>
-                <label><input type="checkbox" name="no_phone" value="1" <?= $studioChecked('no_phone')?'checked':'' ?>>
+                <label data-no-phone-choice><input type="checkbox" name="no_phone" value="1" <?= $studioChecked('no_phone')?'checked':'' ?>>
                     <?= esc(lang('UI.patientNoPhone')) ?></label>
             <?php endif ?>
             <?php if ($lookup): ?>

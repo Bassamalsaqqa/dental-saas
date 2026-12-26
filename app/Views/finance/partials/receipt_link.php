@@ -819,7 +819,7 @@ $jsConfig = [
                         </div>
                     <?php endif ?>
 
-                    <?php if ($op === 'apply'): ?>
+                    <?php if ($op === 'apply' && ($suggested || count($eligibleChoiceRows) > 1)): ?>
                         <p class="rl-meta"><?= $t($suggested ? 'suggestOldest' : 'applyOneHelp') ?></p>
                     <?php endif ?>
 

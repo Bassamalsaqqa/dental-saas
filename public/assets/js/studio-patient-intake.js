@@ -24,6 +24,15 @@ function bindPhoneSearch(form, phone, confirmation) {
     const next = panel.querySelector('[data-next]');
     const retry = panel.querySelector('[data-retry]');
     const dialog = form.closest('dialog');
+    const noPhone = form.querySelector('[name="no_phone"]');
+    const first = form.querySelector('[name="first_name"]');
+    const last = form.querySelector('[name="last_name"]');
+    function lookup() {
+        if (!noPhone?.checked) return /^\d{9,15}$/.test(phone.value) ? phone.value : '';
+        const given = first?.value.trim() || '';
+        const family = last?.value.trim() || '';
+        return given.length >= 2 && family.length >= 2 ? given + ' ' + family : '';
+    }
     let timer, pending, interrupted, page = 1;
 
     function stop() {
@@ -113,13 +122,13 @@ function bindPhoneSearch(form, phone, confirmation) {
         keepLoadingPosition();
         try {
             const {rows, more} = await window.StudioPatients.find(panel.dataset.url, number, request.signal, page);
-            if (request !== pending || number !== phone.value || form.hidden) return;
+            if (request !== pending || number !== lookup() || form.hidden) return;
             const keepResultsPosition = keepPosition();
             status.textContent = rows.length ? panel.dataset.matches : panel.dataset.empty;
             choices.replaceChildren(...rows.map(candidate));
             prev.hidden = page <= 1;
             next.hidden = !more;
-            if (rows.length) {
+            if (rows.length && !noPhone?.checked) {
                 // This control is an explicit acknowledgement. Editing the number
                 // invalidates it. The server still checks the exact submitted phone.
                 confirmation.value = number;
@@ -143,29 +152,33 @@ function bindPhoneSearch(form, phone, confirmation) {
     }
     function schedule() {
         reset();
-        const number = phone.value;
-        if (/^\d{9,15}$/.test(number)) timer = setTimeout(() => search(number, 1), 230);
+        const number = lookup();
+        if (number) timer = setTimeout(() => search(number, 1), 230);
     }
     phone.addEventListener('input', schedule);
+    noPhone?.addEventListener('change', schedule);
+    for (const field of [first, last]) {
+        field?.addEventListener('input', () => { if (noPhone?.checked) schedule(); });
+    }
     phone.addEventListener('keydown', event => {
         if (event.key === 'ArrowDown' && choices.firstElementChild) {
             event.preventDefault();
             choices.firstElementChild.focus();
         }
     });
-    prev.addEventListener('click', () => search(phone.value, Math.max(1,page - 1), true));
-    next.addEventListener('click', () => search(phone.value, page + 1, true));
-    retry.addEventListener('click', () => search(phone.value, page, true));
+    prev.addEventListener('click', () => search(lookup(), Math.max(1,page - 1), true));
+    next.addEventListener('click', () => search(lookup(), page + 1, true));
+    retry.addEventListener('click', () => search(lookup(), page, true));
     form.addEventListener('reset', reset);
     if (dialog) {
         form.addEventListener('studio:patient-saving', () => {
             if (!timer && !pending) return;
             const requestedPage = timer ? 1 : page;
             reset();
-            interrupted = {number:phone.value, page:requestedPage};
+            interrupted = {number:lookup(), page:requestedPage};
         });
         form.addEventListener('studio:patient-rejected', () => {
-            if (!dialog.open || form.hidden || interrupted?.number !== phone.value) return;
+            if (!dialog.open || form.hidden || !interrupted || interrupted.number !== lookup()) return;
             // Resume only the read. Never replay a save or check the acknowledgement.
             search(interrupted.number, interrupted.page);
         });
@@ -173,7 +186,7 @@ function bindPhoneSearch(form, phone, confirmation) {
         form.addEventListener('submit', stop);
     }
     dialog?.addEventListener('close', () => { if (!dialog.open) reset(); });
-    if (!dialog && phone.value) schedule();
+    if (!dialog && lookup()) schedule();
 }
 
 function resolveErrorControl(form, key) {
