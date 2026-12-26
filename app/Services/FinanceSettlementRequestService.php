@@ -63,12 +63,12 @@ class FinanceSettlementRequestService  {
     private function json(mixed $value):string {
         return json_encode($value,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_PRESERVE_ZERO_FRACTION);
     }
-    private function canonical(array $input):array  {
+    private function canonical(array $input, bool $normalizeMoney = true):array  {
         if(!array_is_list($input))ksort($input,SORT_STRING);
         foreach($input as $key=>&$value) {
-            if(is_array($value))$value=$this->canonical($value);
+            if(is_array($value))$value=$this->canonical($value, $normalizeMoney);
             elseif(is_object($value)||is_resource($value))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
-            elseif(in_array((string)$key,['amount','amount_original','exchange_rate'],true)&&is_numeric($value)&&is_finite((float)$value))$value=number_format(round((float)$value,$key==='exchange_rate'?6:2),$key==='exchange_rate'?6:2,'.','');
+            elseif($normalizeMoney && in_array((string)$key,['amount','amount_original','exchange_rate'],true)&&is_numeric($value)&&is_finite((float)$value))$value=number_format(round((float)$value,$key==='exchange_rate'?6:2),$key==='exchange_rate'?6:2,'.','');
         }
         unset($value);
         return $input;
@@ -337,7 +337,30 @@ class FinanceSettlementRequestService  {
                 $corrections=new InvoiceCorrectionService($this->db);
                 $refundable=$corrections->supportsSchema() ? (float)$corrections->position($clinic,(int)$parent['id'],true)['refundable_base'] : (new \App\Models\FinancePaymentModel($this->db))->getNetCashPaidTotal($clinic,(int)$parent['id']);
                 $result['facts']['patient_credit'] = $canonical['patient_credit_base'] ?? '0.00';
-                $result['reversible'] = \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                $reversible = !empty($result['booking_conflict']) ? []
+                    : \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
+                if ($reversible) {
+                    $supportsFx = $this->db->fieldExists('currency', 'finance_payments')
+                        && $this->db->fieldExists('amount_original', 'finance_payments')
+                        && $this->db->fieldExists('exchange_rate', 'finance_payments');
+                    $treasury = new FinanceTreasuryService();
+                    foreach ($snapshot['state'][0]['payments'] as $paymentRow) {
+                        $pid = (int) ($paymentRow['id'] ?? 0);
+                        if (!isset($reversible[$pid])) {
+                            continue;
+                        }
+                        if (\App\Models\FinancePaymentModel::reversalEvidenceIssue(
+                            $paymentRow,
+                            $supportsFx,
+                            FinanceTransferService::SUPPORTED_CURRENCIES,
+                            $treasury,
+                            (string) ($result['currency'] ?? '')
+                        ) !== null) {
+                            unset($reversible[$pid]);
+                        }
+                    }
+                }
+                $result['reversible'] = $reversible;
                 if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }
@@ -360,14 +383,8 @@ class FinanceSettlementRequestService  {
         $snapshot=$this->snapshot($clinic,$operation,$targets);
         $hash=hash('sha256',$this->json($this->terms($input)));
         $targetHash=$this->targetHash($targets);
-        $row=$this->db->query('SELECT * FROM '.$this->table('finance_settlement_requests').' WHERE clinic_id=? AND request_key=? FOR UPDATE',[$clinic,$key])->getRowArray();
-        if($row) {
-            if((int)$row['actor_id']!==$actor||$row['operation']!==$operation||!hash_equals($row['target_hash'],$targetHash)||!hash_equals($row['input_hash'],$hash)||!hash_equals($row['expected_revision'],$revision))throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT');
-            if(empty($row['completed_at'])||$row['result_json']===null||$row['terms_hash']===null)throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
-            $result=json_decode($row['result_json'],true,512,JSON_THROW_ON_ERROR);
-            if(!hash_equals($row['terms_hash'],hash('sha256',$this->json($result))))throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
-            return ['id'=>(int)$row['id'],'replayed'=>true,'result'=>$result];
-        }
+        $prior = $this->priorRequest($clinic, $actor, $operation, $key, $targetHash, $hash, $revision);
+        if ($prior) return $prior;
         if(!hash_equals($snapshot['revision'],$revision))throw new FinanceSettlementConflict('SETTLEMENT_STALE');
         // A statement can predate modal context issuance. Check its original
         // selection against the locked bill only after exact replay resolution.
@@ -379,9 +396,117 @@ class FinanceSettlementRequestService  {
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE');
             }
         }
-        if(!$this->db->table('finance_settlement_requests')->insert(['clinic_id'=>$clinic,'actor_id'=>$actor,'operation'=>$operation,'target_hash'=>$targetHash,'request_key'=>$key,'input_hash'=>$hash,'expected_revision'=>$revision,'created_at'=>date('Y-m-d H:i:s')]))throw new \RuntimeException('Unable to persist settlement request.');
-        return ['id'=>(int)$this->db->insertID(),'replayed'=>false,'clinic'=>$clinic,'operation'=>$operation,'targets'=>$targets,'snapshot'=>$snapshot];
+        return $this->startRequest($clinic, $actor, $operation, $key, $targetHash, $hash, $revision)
+            + ['targets'=>$targets,'snapshot'=>$snapshot];
     }
+
+    public static function validCreationKey(mixed $key): bool
+    {
+        return is_string($key) && preg_match('/^[A-Za-z0-9_-]{24,128}$/D', $key) === 1;
+    }
+
+    /**
+     * The ordinary creation form can switch document type. Bind the entire attempt
+     * before a finance ID exists. Combined checkout and receipt refunds own separate keys.
+     * Only an absent key on a legacy client can opt out.
+     */
+    public function claimCreation(int $clinic, int $actor, array $input): ?array
+    {
+        if (!array_key_exists('request_key', $input) && !array_key_exists('creation_identity', $input)) {
+            return null;
+        }
+        $this->owned();
+        if ($actor <= 0 || !self::validCreationKey($input['request_key'] ?? null)) {
+            throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED', 400);
+        }
+        $this->requireSchema();
+        $parent = (new FinanceCreationGuard($this->db))->validateAndLock([
+            'clinic_id' => $clinic, 'patient_id' => $input['patient_id'] ?? null,
+            'examination_id' => $input['examination_id'] ?? null, 'transaction_type' => $input['transaction_type'],
+        ], $clinic);
+        // Hash case-sensitive client keys before the database's case-insensitive comparison.
+        $key = 'v1.finance_create.' . hash('sha256', $input['request_key']);
+        unset($input['request_key'], $input['creation_identity']);
+        $target = $this->targetHash([$parent['patient_id'], $parent['examination_id']]);
+        // Creation has no prior document revision. Preserve exact precision and list order.
+        $hash = hash('sha256', $this->json($this->canonical($input, false)));
+        $prior = $this->priorRequest($clinic, $actor, 'finance_create', $key, $target, $hash, $hash);
+        if (!$prior) {
+            return $this->startRequest($clinic, $actor, 'finance_create', $key, $target, $hash, $hash);
+        }
+
+        $id = $prior['result']['finance_id'] ?? null;
+        if (!is_int($id) || $id <= 0) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        $query = $this->db->table('finances')->select('id, examination_id')->where([
+            'clinic_id' => $clinic, 'id' => $id, 'created_by' => $actor,
+            'patient_id' => $parent['patient_id'], 'transaction_type' => $parent['transaction_type'],
+        ])->getCompiledSelect();
+        $row = $this->db->query($query . ' FOR UPDATE NOWAIT')->getRowArray();
+        if (!$row || ($parent['examination_id'] && (int) $row['examination_id'] !== $parent['examination_id'])) {
+            throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+        }
+        // A create permission authorizes the original acknowledgement only. Never return later edits.
+        $result = $prior['result'];
+        $response = ['id' => $row['id']];
+        if (is_int($result['api_audit_id'] ?? null) && $result['api_audit_id'] > 0
+            && is_string($result['response_hash'] ?? null)) {
+            $audit = $this->db->table('activity_logs')->select('metadata')->where([
+                'id' => $result['api_audit_id'], 'clinic_id' => $clinic, 'user_id' => $actor,
+                'action' => 'create', 'entity_type' => 'finance', 'entity_id' => $id,
+            ])->get()->getRowArray();
+            $original = json_decode($audit['metadata'] ?? '', true)['finance_after'] ?? null;
+            if (is_array($original) && (int) ($original['id'] ?? 0) === $id
+                && hash_equals($result['response_hash'], $this->creationResponseHash($original))) {
+                $response = $original;
+            }
+        }
+        return $prior + ['finance' => $response];
+    }
+
+    private function creationResponseHash(array $row): string
+    {
+        return hash('sha256', $this->json($this->canonical($row, false)));
+    }
+
+    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null): void
+    {
+        $this->owned();
+        if ($claim['replayed'] || $claim['operation'] !== 'finance_create' || $financeId <= 0) {
+            throw new \LogicException('Invalid finance creation result.');
+        }
+        $result = ['finance_id' => $financeId];
+        if ($apiResponse !== null) {
+            if (!$auditId || (int) ($apiResponse['id'] ?? 0) !== $financeId) {
+                throw new \LogicException('Missing finance creation evidence.');
+            }
+            // Reuse the original audit snapshot without copying notes into the request ledger.
+            $result['api_audit_id'] = $auditId;
+            $result['response_hash'] = $this->creationResponseHash($apiResponse);
+        }
+        $this->finishRequest($claim, $result);
+    }
+
+    private function priorRequest(int $clinic, int $actor, string $operation, string $key, string $targetHash, string $hash, string $revision): ?array
+    {
+        $row=$this->db->query('SELECT * FROM '.$this->table('finance_settlement_requests').' WHERE clinic_id=? AND request_key=? FOR UPDATE',[$clinic,$key])->getRowArray();
+        if($row) {
+            if((int)$row['actor_id']!==$actor||$row['operation']!==$operation||!hash_equals($row['target_hash'],$targetHash)||!hash_equals($row['input_hash'],$hash)||!hash_equals($row['expected_revision'],$revision))throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT');
+            if(empty($row['completed_at'])||$row['result_json']===null||$row['terms_hash']===null)throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+            $result=json_decode($row['result_json'],true,512,JSON_THROW_ON_ERROR);
+            if(!hash_equals($row['terms_hash'],hash('sha256',$this->json($result))))throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
+            return ['id'=>(int)$row['id'],'replayed'=>true,'result'=>$result];
+        }
+        return null;
+    }
+
+    private function startRequest(int $clinic, int $actor, string $operation, string $key, string $targetHash, string $hash, string $revision): array
+    {
+        if(!$this->db->table('finance_settlement_requests')->insert(['clinic_id'=>$clinic,'actor_id'=>$actor,'operation'=>$operation,'target_hash'=>$targetHash,'request_key'=>$key,'input_hash'=>$hash,'expected_revision'=>$revision,'created_at'=>date('Y-m-d H:i:s')]))throw new \RuntimeException('Unable to persist settlement request.');
+        return ['id'=>(int)$this->db->insertID(),'replayed'=>false,'clinic'=>$clinic,'operation'=>$operation];
+    }
+
     public function complete(array $claim,array $outcome=[]):array  {
         $this->owned();
         if($claim['replayed'])throw new \LogicException('Cannot rewrite a completed operation.');
@@ -392,6 +517,11 @@ class FinanceSettlementRequestService  {
             foreach($state['provider_payments'] as $p)if(!in_array((int)$p['id'],$claim['snapshot']['receipt_ids']['provider'],true))$receipts['provider'][]=$p;
         }
         $result=['operation'=>$claim['operation'],'targets'=>$claim['targets'],'receipts'=>$receipts,'outcome'=>$outcome];
+        return $this->finishRequest($claim, $result);
+    }
+
+    private function finishRequest(array $claim, array $result): array
+    {
         $json=$this->json($result);
         if(!$this->db->table('finance_settlement_requests')->where('id',$claim['id'])->where('clinic_id',$claim['clinic'])->where('completed_at',null)->update(['result_json'=>$json,'terms_hash'=>hash('sha256',$json),'completed_at'=>date('Y-m-d H:i:s')])||$this->db->affectedRows()!==1)throw new \RuntimeException('Unable to complete settlement request.');
         return $result;

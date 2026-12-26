@@ -70,7 +70,7 @@ final class FinanceDaySummary
                 $cash[$bucket] += $movement;
             }
             $rows[] = compact('group', 'amount', 'movement', 'review') + array_intersect_key($event, array_flip([
-                'reference', 'finance_id', 'payment_method', 'liquidity_account', 'patient_label',
+                'id', 'reference', 'finance_id', 'provider_payout_id', 'payment_method', 'liquidity_account', 'patient_label',
                 'original_id', 'original_date', 'event_source', 'currency', 'amount_original',
             ]));
         }
@@ -105,7 +105,7 @@ final class FinanceDaySummary
     }
 
     /** Apply batched clinic-scoped StandaloneReceiptProjection status onto visible page results. */
-    public static function withAuthoritativeVoidStatus(array $day, array $projectedRecords): array
+    public static function withAuthoritativeVoidStatus(array $day, array $projectedRecords, array $advisoryRestrictions = []): array
     {
         $visibleIds = self::visibleDirectFinanceIds($day);
         if ($visibleIds === []) {
@@ -136,6 +136,7 @@ final class FinanceDaySummary
                 || !empty($rec['examination_id'])
                 || !empty($rec['source_entity_type'])
                 || !empty($rec['standalone_receipt_ambiguous'])
+                || !empty($advisoryRestrictions[$id])
                 || $exhausted) {
                 $voided[$id] = true;
             }

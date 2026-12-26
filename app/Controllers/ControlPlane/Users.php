@@ -12,6 +12,7 @@ use App\Services\ClinicAdminLifecycleService;
 use App\Services\MembershipReview;
 use App\Services\ClinicMembershipService;
 use App\Libraries\IonAuth;
+use App\Libraries\PersonNameSearch;
 use App\Libraries\RecordChanged;
 use App\Services\PlatformAccountActions;
 use App\Services\PlatformAccountResult;
@@ -115,13 +116,13 @@ class Users extends BaseController
             $builder->where('active', 0);
         }
 
+        $search = PersonNameSearch::normalize($search);
         if ($search !== '') {
-            $search = PlatformDirectory::literalSearch($search);
+            $literal = PersonNameSearch::literal($builder, $search);
             $builder->groupStart()
-                ->like('email', $search)
-                ->orLike('first_name', $search)
-                ->orLike('last_name', $search)
-                ->groupEnd();
+                ->like('email', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'first_name', 'last_name', $search);
+            $builder->groupEnd();
         }
 
         $users = $page->users($builder);

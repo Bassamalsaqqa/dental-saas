@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests\Unit;
 
 use App\Services\FinanceDaySummary;
+use App\Services\FinanceDocumentSummary;
+use App\Services\MoneyTrailService;
+use App\Services\ReceiptAllocation;
 use App\Services\StandaloneReceiptProjection;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -41,6 +44,64 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         } finally {
             $language->setLocale($previous);
         }
+    }
+
+    public function testOnlyTheCommittedReviewResolvesAndAllItsLegsMustMatch(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->expects(self::never())->method('table');
+        $service = new ReceiptAllocation($db);
+        $key = str_repeat('a', 32);
+        $hash = str_repeat('b', 64);
+        $review = ['input' => ['key' => $key, 'operation' => 'refund'],
+            'preview' => ['operation' => 'refund', 'input_hash' => $hash, 'changes' => []]];
+        $row = ['clinic_id' => 7, 'actor_id' => 8, 'receipt_id' => 9, 'request_key' => $key,
+            'input_hash' => $hash, 'operation' => 'refund', 'leg' => 1];
+        $outcome = fn(array $rows, array $held) => $service->reviewOutcome(7, 8, 9, $key, $held, $rows);
+        self::assertNull($outcome([], $review));
+        self::assertNull($outcome([['request_key' => str_repeat('c', 32)] + $row], $review));
+        self::assertSame('saved', $outcome([$row], $review));
+        foreach (['clinic_id' => 17, 'actor_id' => 18, 'receipt_id' => 19, 'input_hash' => str_repeat('d', 64),
+            'operation' => 'release', 'leg' => 2] as $field => $value) {
+            self::assertSame('identityConflict', $outcome([[$field => $value] + $row], $review), $field);
+        }
+        $review['preview']['changes'] = [40 => ['number' => 'INV-40']];
+        $release = ['operation' => 'release'] + $row;
+        self::assertSame('identityConflict', $outcome([$release], $review));
+        self::assertSame('saved', $outcome([$release, ['leg' => 2] + $row], $review));
+        unset($review['preview']['input_hash']);
+        self::assertNull($outcome([], $review), 'An unposted pre-upgrade review is still retryable.');
+        self::assertSame('identityConflict', $outcome([$release, ['leg' => 2] + $row], $review));
+    }
+
+    public function testClassificationReviewRequiresItsOwnScopedAuditEvenAfterReclassification(): void
+    {
+        $key = str_repeat('a', 32);
+        $hash = str_repeat('b', 64);
+        $review = ['input' => ['key' => $key, 'operation' => 'classify'],
+            'preview' => ['operation' => 'classify', 'input_hash' => $hash, 'classification' => 'patient_advance']];
+        $audit = static fn(string $request) => ['user_id' => 8, 'metadata' => json_encode([
+            'request_key' => $request, 'input_hash' => $hash, 'source_finance_id' => 9, 'classification' => 'patient_advance',
+        ], JSON_THROW_ON_ERROR)];
+        $logs = new class {
+            public array $rows = [];
+            public array $scope;
+            public function select(string $columns): self { return $this; }
+            public function where(array $scope): self { $this->scope = $scope; return $this; }
+            public function get(): self { return $this; }
+            public function getResultArray(): array { return $this->rows; }
+        };
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('table')->with('activity_logs')->willReturn($logs);
+        $service = new ReceiptAllocation($db);
+        $logs->rows = [$audit(str_repeat('d', 32))];
+        self::assertNull($service->reviewOutcome(7, 8, 9, $key, $review, []));
+        self::assertEquals(['clinic_id' => 7, 'entity_type' => 'finance', 'entity_id' => 9, 'action' => 'receipt_classify'], $logs->scope);
+        $logs->rows[] = $audit($key);
+        self::assertSame('saved', $service->reviewOutcome(7, 8, 9, $key, $review, []));
+        self::assertSame('identityConflict', $service->reviewOutcome(7, 18, 9, $key, $review, []));
+        $review['preview']['input_hash'] = str_repeat('c', 64);
+        self::assertSame('identityConflict', $service->reviewOutcome(7, 8, 9, $key, $review, []));
     }
 
     public function testStandaloneReceiptStatusCoversVoidPartialFullUnknownAndActive(): void
@@ -319,7 +380,8 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         $posData = strpos($controller, 'public function getFinancesData()');
         $posEndData = strpos($controller, 'private function validExport(', $posData);
         $dataMethod = substr($controller, $posData, $posEndData - $posData);
-        self::assertSame(1, substr_count($dataMethod, 'StandaloneReceiptProjection($this->db))->withBalances('));
+        self::assertSame(1, substr_count($dataMethod, 'new \App\Services\StandaloneReceiptProjection($this->db)'));
+        self::assertSame(1, substr_count($dataMethod, '$projection->withBalances('));
         self::assertStringContainsString('StandaloneReceiptProjection::status($finance, $booked)', $dataMethod);
 
         // Verify studio_money_config exposes effective status labels and breakdown labels.
@@ -396,6 +458,110 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         self::assertTrue($annotated['rows'][0]['eligible']);
         self::assertFalse($annotated['rows'][1]['eligible']);
         self::assertSame('destHasProviderPayout', $annotated['rows'][1]['ineligible_reason']);
+    }
+
+    public static function correctionEvidence(): iterable
+    {
+        yield 'ordinary payment' => [[], [], [], null];
+        yield 'historical classification' => [['paid_date' => '2026-12-20', 'transaction_date' => '2026-12-20'], [], [], null];
+        foreach ([null, '', 'XYZ', 'USD'] as $unit) {
+            yield 'original ' . var_export($unit, true) => [['currency' => $unit], [], [], 'currency_unverified'];
+        }
+        yield 'converted payment keeps its own reason' => [
+            ['currency' => 'USD', 'exchange_rate' => '3.580000', 'amount_original' => '25.00'], [], [], 'fx_converted',
+        ];
+        $child = ['id' => 34, 'clinic_id' => 7, 'finance_id' => 17, 'currency' => 'ILS', 'exchange_rate' => '1.000000',
+            'amount' => '20.00', 'amount_original' => '20.00', 'payment_date' => '2026-12-23', 'created_at' => '2026-12-23 11:00:00',
+            'booked_unit' => 'ILS', 'transaction_type' => 'payment'];
+        foreach (['payment', 'adjustment', 'void', 'refund'] as $type) {
+            yield 'unexpected ' . $type => [[], [compact('type') + $child], [], 'has_unlinked_payments'];
+        }
+        $refund = ['type' => 'refund'] + $child;
+        $link = ['clinic_id' => 7, 'receipt_id' => 17, 'operation' => 'refund', 'currency' => 'ILS',
+            'void_payment_id' => 34, 'business_date' => '2026-12-23', 'amount_base' => '20.00'];
+        yield 'linked refund' => [[], [$refund], [$link], null];
+        yield 'missing child' => [[], [], [$link], 'has_unlinked_payments'];
+        yield 'wrong child identity' => [[], [['id' => 35] + $refund], [$link], 'has_unlinked_payments'];
+        yield 'extra child' => [[], [$refund, ['id' => 35, 'type' => 'payment'] + $child], [$link], 'has_unlinked_payments'];
+        yield 'extra refund' => [[], [$refund, ['id' => 35] + $refund], [$link], 'has_unlinked_payments'];
+        yield 'duplicate child' => [[], [$refund, $refund], [$link], 'has_unlinked_payments'];
+        foreach (['amount' => '19.99', 'amount_original' => '21.00', 'payment_date' => '2026-12-22',
+            'exchange_rate' => '2', 'currency' => 'USD', 'booked_unit' => 'USD', 'type' => 'void', 'clinic_id' => 8] as $key => $value) {
+            yield "wrong child $key" => [[], [[$key => $value] + $refund], [$link], 'has_unlinked_payments'];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('correctionEvidence')]
+    public function testCorrectionEvidenceMatchesDetailWithoutChangingBookedStatus(
+        array $changes, array $children, array $history, ?string $expected
+    ): void {
+        $today = '2026-12-23';
+        $receipt = $changes + [
+            'id' => 17, 'clinic_id' => 7, 'patient_id' => 4, 'transaction_type' => 'payment', 'payment_status' => 'paid',
+            'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'currency' => 'ILS', 'booked_currency' => 'ILS',
+            'exchange_rate' => '1.000000', 'amount_original' => '89.50', 'amount' => '89.50', 'amount_paid' => '89.50',
+            'total_amount' => '89.50', 'balance_due' => '0.00', 'paid_date' => $today, 'transaction_date' => $today,
+            'created_at' => '2026-12-23 10:00:00',
+        ];
+        $tables = [
+            'settings' => [['setting_value' => 'ILS', 'updated_at' => '2026-01-01 00:00:00']],
+            'finance_payments' => $children, ReceiptAllocation::TABLE => $history,
+        ];
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('tableExists')->willReturn(true);
+        $db->method('table')->willReturnCallback(static fn(string $table) => new class($tables[$table] ?? []) {
+            public function __construct(private array $rows) {}
+            public function __call(string $method, array $arguments): self { return $this; }
+            public function getCompiledSelect(): string { return 'empty'; }
+            public function getResultArray(): array { return $this->rows; }
+            public function getRowArray(): ?array { return $this->rows[0] ?? null; }
+        });
+        $db->method('query')->willReturn($db->table('empty'));
+        $config = config('FinanceCheckout');
+        $previous = $config->receiptLinksEnabled;
+        $config->receiptLinksEnabled = true;
+        try {
+            $service = new ReceiptAllocation($db);
+            $detail = $service->inspect(7, $receipt, $today, $history, $children);
+            $projection = new StandaloneReceiptProjection($db);
+            [$receipt] = $projection->withBalances([$receipt], 7, [17 => $children]);
+            self::assertSame([$receipt], $projection->withBalances([$receipt], 7));
+            if ($history) {
+                $account = FinanceDocumentSummary::patientAccount([$receipt], $children, [], 'ILS', $today)['amounts'];
+                $trail = (new \ReflectionMethod(MoneyTrailService::class, 'buildTrail'))->invoke(
+                    new MoneyTrailService($db), [], [$receipt], $children, [], [], 'patient'
+                );
+                $summary = $trail['summary'];
+                $unknown = lang('Finance.historicalBalanceUnavailable');
+                self::assertSame(array_column($children, 'id'), array_column($trail['payment_rows'], 'id'));
+                self::assertSame('89.50 ILS', $account['Finance.moneyReceived']);
+                self::assertSame(89.50, $summary['cash_received']);
+                self::assertSame($expected ? $unknown : '20.00 ILS', $account['Finance.refundsAndVoids']);
+                self::assertSame($expected ? $unknown : '69.50 ILS', $account['Finance.netCashReceived']);
+                self::assertSame($expected ? null : 20.0, $summary['refunded']);
+                self::assertSame($expected ? null : 69.50, $summary['net_settled']);
+                self::assertSame($expected !== null, StandaloneReceiptProjection::status($receipt)['unknown']);
+                if ($expected) {
+                    self::assertNull($detail['funds']);
+                    $config->receiptLinksEnabled = false;
+                    self::assertNull($service->inspect(7, $receipt, $today, $history, $children)['funds']);
+                    $config->receiptLinksEnabled = true;
+                    self::assertSame($unknown, $summary['refunded_display']);
+                    self::assertSame($unknown, $summary['net_settled_display']);
+                }
+            }
+            $reasons = $service->batchLedgerRestrictions(7, [$receipt], $today);
+            self::assertSame($reasons, $service->batchLedgerRestrictions(7, [$receipt], $today, [17 => $children]));
+            $day = FinanceDaySummary::withAuthoritativeVoidStatus(['rows' => [
+                ['id' => 17, 'event_source' => 'direct_transaction', 'group' => 'gross', 'finance_id' => 17],
+            ]], [$receipt], $reasons);
+            self::assertSame($expected === null, $detail['eligible'] || $detail['can_classify']);
+            if ($expected !== null) self::assertSame($expected, $detail['reason_code']);
+            self::assertSame(StandaloneReceiptProjection::status($receipt, 'ILS'), $day['receipt_statuses'][17]);
+            self::assertSame([$expected, $expected !== null], [$reasons[17] ?? null, !empty($day['voided_finance_ids'][17])]);
+        } finally {
+            $config->receiptLinksEnabled = $previous;
+        }
     }
 
     public function testUnlinkedLegacyReversalIsAmbiguousAcrossSurfacesWhileCleanUnlinkedStaysPaid(): void

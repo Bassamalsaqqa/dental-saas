@@ -109,8 +109,18 @@ $fieldLabel = static function (string $key) use ($interactive): string {
                     <tr role="row">
                         <th scope="row" role="rowheader"<?= $fieldLabel('transactionId') ?>>
                             <?php if ($interactive && $event['finance_id']): ?>
-                                <?php $anchor = $event['provider_payout_id'] ? 'provider-allocation-' . $event['provider_payout_id'] : 'finance-settlement'; ?>
-                                <a href="<?= esc(workflow_context_url('finance/' . $event['finance_id'], $statement_return) . '#' . $anchor, 'attr') ?>"><?= esc($event['reference']) ?></a>
+                                <?php
+                                $source = $event['event_source'] ?? '';
+                                $eventAnchor = match (true) {
+                                    !empty($event['provider_payout_id']) => 'provider-allocation-' . (int) $event['provider_payout_id'],
+                                    ($source === 'invoice_settlement' || $source === 'expense_settlement') && !empty($event['id'])
+                                        => 'receipt-' . (int) $event['id'],
+                                    $source === 'direct_transaction' && ($event['event_type'] === 'payment' || !empty($event['original_id']))
+                                        => 'receipt-links',
+                                    default => 'finance-settlement',
+                                };
+                                ?>
+                                <a href="<?= esc(workflow_context_url('finance/' . $event['finance_id'], $statement_return) . '#' . $eventAnchor, 'attr') ?>"><?= esc($event['reference']) ?></a>
                             <?php else: ?>
                                 <?= esc($event['reference']) ?>
                             <?php endif ?>

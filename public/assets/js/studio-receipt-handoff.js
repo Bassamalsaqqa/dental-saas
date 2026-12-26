@@ -19,27 +19,13 @@ window.initReceiptHandoff = (form, panel) => {
         return {'X-Studio-Context': context.value, 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json'};
     };
 
-    // Number inputs can discard pasted Arabic digits before an input event reaches the calculator.
+    window.initReceiptMoneyInputs?.(form);
     const decimal = value => (window.StudioDigits?.(value) ?? value).replace(/٫/g, '.');
-    for (const field of [amount, form.elements.exchange_rate]) {
-        if (field?.type !== 'number' || !window.StudioDigits) continue;
-        field.type = 'text';
-        field.dir = 'ltr';
-        field.inputMode = 'decimal';
-        const positive = field === amount ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
-        field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
-        field.addEventListener('input', () => {
-            const normalized = decimal(field.value);
-            if (normalized === field.value) return;
-            const caret = field.selectionStart;
-            field.value = normalized;
-            field.setSelectionRange(caret, caret);
-        }, true);
-    }
 
     function clear() {
         request?.abort();
         request = result = null;
+        if (staging) form.inert = staging = false;
         choosing = false;
         status.textContent = '';
         choose.hidden = keep.hidden = retry.hidden = review.hidden = options.hidden = true;
@@ -148,28 +134,50 @@ window.initReceiptHandoff = (form, panel) => {
         }
         body.set('invoice_id', invoice);
         body.set('base_currency', form.dataset.baseCurrency);
+        const previousStatus = status.textContent;
+        const trigger = document.activeElement;
+        let ledger, restoreChoice = true;
+        const active = () => valid(pending) && (!ledger || ledger.current());
         staging = true;
         status.textContent = labels.loading;
         form.inert = true;
         try {
+            ledger = form.prepareLedgerReturn?.(body.get('return_to'), pending.signal);
+            if (ledger) {
+                const target = await ledger.target;
+                if (!target || !active()) return;
+                body.set('return_to', target);
+            }
             const {response, result: data} = await window.StudioCommand.send(panel.dataset.draftUrl, 'POST', body, headers());
+            if (!active()) return;
             if (!response.ok) throw Error('Unavailable');
-            if (!valid(pending)) return;
             if (!/^[a-f0-9]{32}$/.test(data.token)) throw Error('Missing draft');
             const target = new URL(panel.dataset.financeUrl + '/' + invoice);
             target.searchParams.set('receipt_draft', data.token);
+            if (data.return_to && data.return_to === body.get('return_to')) {
+                target.searchParams.set('return_to', data.return_to);
+            }
             target.hash = 'record-payment';
             // The server has retained the draft. The invoice still requires an explicit save.
+            restoreChoice = false;
             if (dialog) dialog.close();
             else form.dispatchEvent(new Event('studio:form-saved'));
             location.replace(target.href);
         } catch {
-            if (!valid(pending)) return;
+            if (!active()) return;
+            restoreChoice = false;
             status.textContent = labels.draftFailed;
             form.inert = false;
             status.focus();
         } finally {
-            form.inert = staging = false;
+            ledger?.finish();
+            if (request === pending) {
+                form.inert = staging = false;
+                if (restoreChoice) {
+                    status.textContent = previousStatus;
+                    if (document.activeElement === document.body && form.contains?.(trigger)) trigger.focus();
+                }
+            }
         }
     }
 
@@ -211,4 +219,13 @@ window.initReceiptHandoff = (form, panel) => {
     clear();
     sync();
     if (panel.dataset.returned === '1') amount.focus();
+
+    // Patient drawers retain the same form between openings. Retire the lookup, not the entered values.
+    return {
+        open: sync,
+        close() {
+            current = dismissed = '';
+            clear();
+        }
+    };
 };

@@ -214,7 +214,14 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             </p>
         <?php endif;
 
-        $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
+        $reminder = $type === 'payment' ? view('finance/partials/receipt_handoff', [
+            'isPayment' => true,
+            'receiptInDrawer' => true,
+            'receiptPatientId' => (string) $patientId,
+            'canReceiveInvoicePayment' => $v4Can('finance', 'view') && $v4Can('finance', 'edit'),
+            'receiptReturned' => false,
+        ]) : '';
+        $body = $formWrap($financeFormId, base_url('finance/store'), $reminder . view('finance/partials/form_fields', [
             'inPatientDrawer' => true,
             'financeRetry' => $drawerPicker['restore'] ? $financeRetry : null,
             'contextual' => true,
@@ -236,7 +243,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'id' => $drawerId,
             'title' => $title,
             'size' => 'wide',
-            'body' => ($type === 'payment' ? '<p class="form-help">' . esc(lang('Finance.otherMoneyReceivedHelp')) . '</p>' : '') . $body,
+            'body' => $body,
             'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
         ]) ?>
     <?php endforeach; ?>

@@ -7,18 +7,21 @@ final class PatientHistoryReturn
 {
     private const PREFIX = 'patient_history_';
     private const DIRECTORY = 'patient_directory_';
+    private const FINANCE = 'finance_directory_';
     private const VISITS = 'appointment_search_';
     private const LIMIT = 16;
     private const TTL = 600;
 
-    /** Accept only workspace tabs for this patient. Only paged clinical history uses references. */
+    /** Accept only this patient's workspace links. Search terms stay behind opaque references. */
     public static function isDestination(int $patientId, string $path): bool
     {
         if ($patientId <= 0) {
             return false;
         }
         $tabs = '(?:timeline|appointments|examinations|treatments)(?:&history_ref=[a-f0-9]{32})?'
-            . '|details|prescriptions|attachments|contracts|finances';
+            . '|details|prescriptions|attachments|contracts'
+            . '|finances(?:&ledger_sort=[0-6]&ledger_dir=(?:asc|desc))?(?:&history_ref=[a-f0-9]{32})?(?:&ledger_page=[1-9][0-9]{0,8})?'
+            . '(?:&ledger_draft=(?:[a-f0-9]{32}|clear))?';
         return preg_match('#^patients?/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
     }
 
@@ -34,7 +37,7 @@ final class PatientHistoryReturn
         return [$actor, $clinic, $patientId, $acting];
     }
 
-    /** Called only after Patient::show and the history reader have validated the selection. */
+    /** Store only validated filters and, for a workspace page, its validated continuation. */
     public static function remember(object $session, int $patientId, array $query): array
     {
         $refs = ['filter_ref' => null, 'page_ref' => null];
@@ -56,16 +59,31 @@ final class PatientHistoryReturn
      * reference travels in navigation URLs. Always re-read results on return. */
     public static function rememberDirectory(object $session, string $search, int $start, int $length, string $sort): ?string
     {
-        $scope = self::scope($session, null);
-        if (!$scope || strlen($search) > 1024) return null;
-        return self::store($session, self::DIRECTORY, $scope, [
-            'list' => compact('search', 'start', 'length', 'sort'),
-        ])['list'];
+        return self::rememberList($session, self::DIRECTORY, $search, $start, $length, $sort);
     }
 
     public static function restoreDirectory(object $session, mixed $ref): ?array
     {
         return self::read($session, self::DIRECTORY, null, $ref);
+    }
+
+    public static function rememberFinance(object $session, string $search, int $start, int $length, string $sort): ?string
+    {
+        return self::rememberList($session, self::FINANCE, $search, $start, $length, $sort);
+    }
+
+    private static function rememberList(object $session, string $prefix, string $search, int $start, int $length, string $sort): ?string
+    {
+        $scope = self::scope($session, null);
+        if (!$scope || strlen($search) > 1024) return null;
+        return self::store($session, $prefix, $scope, [
+            'list' => compact('search', 'start', 'length', 'sort'),
+        ])['list'];
+    }
+
+    public static function restoreFinance(object $session, mixed $ref): ?array
+    {
+        return self::read($session, self::FINANCE, null, $ref);
     }
 
     /** The schedule and calendar share a search term, never their permitted results. */
@@ -86,25 +104,36 @@ final class PatientHistoryReturn
         $refs = array_fill_keys(array_keys($wanted), null);
         // Keep both selections on the rendered page usable even when the session is full.
         $older = [];
+        $latest = 0;
         foreach ($session->getTempKeys() as $key) {
             if (!str_starts_with($key, $prefix)) {
                 continue;
             }
             $saved = $session->getTempdata($key);
+            $used = $saved['used'] ?? 0;
+            $latest = max($latest, $used);
             $name = ($saved['scope'] ?? null) === $scope ? array_search($saved['filters'], $wanted, true) : false;
             if ($name !== false) {
                 $refs[$name] = substr($key, strlen($prefix));
             } else {
-                $older[] = $key;
+                $older[$key] = $used;
             }
         }
-        foreach (array_slice($older, 0, count($wanted) - self::LIMIT) as $key) {
+        // A page can reuse the oldest applied filter just before saving a separate draft.
+        // Equal ranks (including legacy entries) keep their original insertion order.
+        if ($prefix === self::PREFIX) asort($older, SORT_NUMERIC);
+        foreach (array_slice(array_keys($older), 0, count($wanted) - self::LIMIT) as $key) {
             $session->removeTempdata($key);
         }
         foreach ($wanted as $name => $selection) {
+            $entry = ['scope' => $scope, 'filters' => $selection];
+            if ($prefix === self::PREFIX) $entry['used'] = $latest + 1;
             if ($refs[$name] === null) {
                 $refs[$name] = bin2hex(random_bytes(16));
-                $session->setTempdata($prefix . $refs[$name], ['scope' => $scope, 'filters' => $selection], self::TTL);
+                $session->setTempdata($prefix . $refs[$name], $entry, self::TTL);
+            } elseif ($prefix === self::PREFIX) {
+                // Session::set changes the value without renewing the existing tempdata expiry.
+                $session->set($prefix . $refs[$name], $entry);
             }
         }
         return $refs;
@@ -113,6 +142,17 @@ final class PatientHistoryReturn
     public static function restore(object $session, int $patientId, mixed $ref): ?array
     {
         return self::read($session, self::PREFIX, $patientId, $ref);
+    }
+
+    /** The pending controls are independent of the filters and cursor that selected the visible rows. */
+    public static function restoreLedgerDraft(object $session, int $patientId, mixed $ref): ?array
+    {
+        $empty = ['q' => '', 'start' => '', 'end' => ''];
+        if ($ref === 'clear') {
+            return self::scope($session, $patientId) === null ? null : $empty;
+        }
+        $saved = self::restore($session, $patientId, $ref);
+        return $saved && !array_diff_key($saved, $empty) ? $saved + $empty : null;
     }
 
     private static function read(object $session, string $prefix, ?int $patientId, mixed $ref): ?array

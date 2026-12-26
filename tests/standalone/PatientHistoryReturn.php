@@ -8,12 +8,19 @@ require __DIR__.'/../../app/Libraries/PatientHistoryReturn.php';
 $session = new class {
     public array $scope = ['user_id'=>8, 'active_clinic_id'=>12];
     public array $temp = ['other_workflow'=>true];
+    public array $expires = [];
+    public int $now = 1000;
     public function get($name) { return $this->scope[$name] ?? null; }
     public function getTempKeys() { return array_keys($this->temp); }
-    public function getTempdata($name) { return $this->temp[$name] ?? null; }
-    public function removeTempdata($name) { unset($this->temp[$name]); }
+    public function getTempdata($name) {
+        if (($this->expires[$name] ?? PHP_INT_MAX) <= $this->now) $this->removeTempdata($name);
+        return $this->temp[$name] ?? null;
+    }
+    public function removeTempdata($name) { unset($this->temp[$name], $this->expires[$name]); }
+    public function set($name, $value) { $this->temp[$name] = $value; }
     public function setTempdata($name, $value, $ttl) {
         if ($ttl !== 600) throw new Error('Unexpected expiry');
+        $this->expires[$name] = $this->now + $ttl;
         $this->temp[$name] = $value;
     }
 };
@@ -34,10 +41,51 @@ foreach (['timeline', 'appointments', 'examinations', 'treatments'] as $tab) {
         $check(!PatientHistoryReturn::isDestination($patient, $link . $invalid), 'Invalid filtered target');
     }
 }
-$check(!PatientHistoryReturn::isDestination($patient, 'patient/101?tab=finances' . $ref), 'Ledger uses its own context');
+$ledgerPath = 'patient/101?tab=finances';
+$sort = '&ledger_sort=6&ledger_dir=asc';
+$draft = '&ledger_draft=' . str_repeat('f', 32);
+$check(!PatientHistoryReturn::isDestination($patient, 'patient/101?tab=timeline' . $draft), 'Only finance accepts ledger drafts');
+foreach ([$ref, $sort . '&ledger_page=2', $sort . $ref . '&ledger_page=2', $draft, $sort . $ref . '&ledger_page=2' . $draft,
+    $sort . $ref . '&ledger_page=2&ledger_draft=clear'] as $context) {
+    $check(PatientHistoryReturn::isDestination($patient, $ledgerPath . $context), 'Validated ledger context');
+    $check(!PatientHistoryReturn::isDestination(102, $ledgerPath . $context), 'Ledger patient isolation');
+}
+foreach ([$draft . $draft, $draft . $ref, $draft . '&ledger_page=1', '&ledger_draft=raw', '&ledger_draft=' . str_repeat('F', 32),
+    $ref . $ref, $ref . '&q=test', '&ledger_sort=7&ledger_dir=desc', '&ledger_sort=0&ledger_dir=down',
+    $sort . '&ledger_page=0', $sort . '&ledger_page=-1', $sort . '&ledger_page=1&return_to=patient/2',
+    '&history_ref=raw', '&ledger_dir=asc', '&ledger_page=1&ledger_page=2'] as $invalid) {
+    $check(!PatientHistoryReturn::isDestination($patient, $ledgerPath . $invalid), 'Invalid ledger context');
+}
 $save = static fn(array $query) => PatientHistoryReturn::remember($session, $patient, $query);
 $read = static fn($token) => PatientHistoryReturn::restore($session, $patient, $token);
 $empty = ['q'=>'', 'start'=>null, 'end'=>null, 'before'=>null, 'tab'=>'examinations'];
+$full = clone $session;
+$ledgerQuery = ['tab'=>'finances'] + $empty;
+$apply = static fn($q) => PatientHistoryReturn::remember($full, $patient, ['q'=>$q] + $ledgerQuery)['filter_ref'];
+$oldest = $apply('applied');
+$nextOldest = $apply('next oldest');
+for ($i=2; $i<16; $i++) $apply('filter ' . $i);
+$full->now += 500;
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === ['q'=>'applied'], 'Applied selection exists at capacity');
+$check($apply('applied') === $oldest, 'Reusing identical filters preserves their reference');
+$pending = $apply('draft');
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === ['q'=>'applied'], 'Saving a draft preserves the reused applied selection');
+$check(PatientHistoryReturn::restore($full, $patient, $nextOldest) === null && count($full->expires) === 16,
+    'Evict the least recently used selection at capacity');
+$check(PatientHistoryReturn::restoreLedgerDraft($full, $patient, $pending)['q'] === 'draft', 'Pending draft survives');
+foreach ([['user_id'=>9], ['active_clinic_id'=>13], ['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $change) {
+    $other = clone $full;
+    $other->scope = $change + $full->scope;
+    $check(PatientHistoryReturn::restore($other, $patient, $oldest) === null, 'Reused filter stays scoped');
+    $check(PatientHistoryReturn::remember($other, $patient, ['q'=>'applied'] + $ledgerQuery)['filter_ref'] !== $oldest,
+        'Identical filters in another scope cannot reuse the reference');
+}
+$check(PatientHistoryReturn::remember(clone $full, 102, ['q'=>'applied'] + $ledgerQuery)['filter_ref'] !== $oldest,
+    'Identical filters for another patient cannot reuse the reference');
+$full->now += 101;
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === null
+    && PatientHistoryReturn::restoreLedgerDraft($full, $patient, $pending)['q'] === 'draft', 'Reuse leaves the original expiry intact');
+
 $none = ['filter_ref'=>null, 'page_ref'=>null];
 $check($save($empty) === $none && count($session->temp) === 1, 'Ordinary visits save nothing');
 $cursor = ['event_at'=>'2023-11-14 22:14:11', 'source_rank'=>0, 'source_order'=>0, 'id'=>51];
@@ -45,17 +93,22 @@ $filters = ['q'=>'فحص & review', 'start'=>'2023-11-14', 'end'=>'2023-11-15'];
 $selection = $filters + ['tab'=>'examinations', 'before'=>$cursor];
 $refs = $save($selection + ['return_to'=>'//foreign.invalid', 'notes'=>'not a filter']);
 $check($read($refs['filter_ref']) === $filters, 'Resident tabs use only shared filters');
+$restoreDraft = static fn($token) => PatientHistoryReturn::restoreLedgerDraft($session, $patient, $token);
+$check($restoreDraft($refs['filter_ref']) === $filters, 'Draft uses existing scoped filters');
+$check($restoreDraft('clear') === ['q'=>'', 'start'=>'', 'end'=>''], 'Explicit clear preserves the applied selection');
+$check($restoreDraft($refs['page_ref']) === null, 'A page cursor cannot become a draft');
+$check(PatientHistoryReturn::restoreLedgerDraft($session, 102, $refs['filter_ref']) === null, 'Different patient');
 $check($read($refs['page_ref']) === $selection, 'Only validated query fields and continuation');
 $check($save($selection) === $refs && count($session->temp) === 3, 'Same selection reuses references');
 $check(PatientHistoryReturn::restore($session, 102, $refs['page_ref']) === null, 'Patient isolation');
 foreach (['', 'abc', [], $refs['page_ref']."\n", str_repeat('0', 33)] as $token) {
-    $check($read($token) === null, 'Invalid reference');
+    $check($read($token) === null && $restoreDraft($token) === null, 'Invalid reference');
 }
 $scope = $session->scope;
 foreach ([['user_id'=>9], ['active_clinic_id'=>13], ['global_mode'=>true],
     ['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $changed) {
     $session->scope = $changed + $scope;
-    $check($read($refs['page_ref']) === null, 'Other actor, clinic or mode');
+    $check($read($refs['page_ref']) === null && $restoreDraft($refs['filter_ref']) === null, 'Other actor, clinic or mode');
 }
 foreach ([['user_id'=>0], ['active_clinic_id'=>0], ['global_mode'=>true],
     ['is_impersonating'=>true], ['impersonated_clinic_id'=>13]] as $invalid) {
@@ -72,6 +125,9 @@ $check(count($session->temp) === 17 && $session->temp['other_workflow'] && $read
     'Sixteen references maximum, unrelated workflow preserved');
 $single = $save(['q'=>'0'] + $empty);
 $check($single['page_ref'] === $single['filter_ref'] && $read($single['page_ref']) === ['q'=>'0'], 'Literal zero search');
+$check($restoreDraft($single['filter_ref']) === ['q'=>'0', 'start'=>'', 'end'=>''], 'Missing fields and literal zero');
+$session->removeTempdata('patient_history_' . $single['filter_ref']);
+$check($restoreDraft($single['filter_ref']) === null, 'Expired draft');
 $page = $save(['before'=>$cursor] + $empty);
 $check($page['filter_ref'] === null && $read($page['page_ref']) === ['tab'=>'examinations','before'=>$cursor], 'Cursor without filters');
 
@@ -85,9 +141,17 @@ $check(PatientHistoryReturn::restoreDirectory($directory, $list) === [
 ], 'Directory state excludes patient records');
 $check(PatientHistoryReturn::restore($directory, 101, $list) === null, 'No cross-purpose ref');
 $check(PatientHistoryReturn::rememberDirectory($directory, $term, 100, 100, 'asc') === $list, 'Same directory state reuses the ref');
+$ledger = PatientHistoryReturn::rememberFinance($directory, $term, 10, 10, '0:asc');
+$check(is_string($ledger) && preg_match('/^[a-f0-9]{32}$/D', $ledger), 'Opaque finance ref');
+$check(PatientHistoryReturn::restoreFinance($directory, $ledger) === [
+    'search'=>$term, 'start'=>10, 'length'=>10, 'sort'=>'0:asc',
+], 'Restore finance filters and paging');
+$check(PatientHistoryReturn::restoreDirectory($directory, $ledger) === null
+    && PatientHistoryReturn::restoreFinance($directory, $list) === null, 'Separate finance and patient searches');
 foreach ([['user_id'=>99],['active_clinic_id'=>4],['global_mode'=>true],['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $change) {
     $directory->scope = $change + ['user_id'=>8, 'active_clinic_id'=>12];
     $check(PatientHistoryReturn::restoreDirectory($directory, $list) === null, 'Different directory scope');
+    $check(PatientHistoryReturn::restoreFinance($directory, $ledger) === null, 'Different finance scope');
 }
 $directory->scope = ['user_id'=>8, 'active_clinic_id'=>12];
 for ($i=0; $i<18; $i++) PatientHistoryReturn::rememberDirectory($directory, 'file '.$i, 0, 50, 'desc');

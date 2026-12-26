@@ -116,6 +116,21 @@ final class FinanceSettlementRequestSchemaTest extends CIUnitTestCase
         $this->assertSame([$prefix . 'finance_settlement_requests', 'uq_settlement_clinic_request'], $queries[2]['binds']);
     }
 
+    public function testKeyedCreationCannotFallBackToUnprotectedWritesWhenStorageIsMissing(): void
+    {
+        $queries = [];
+        $db = $this->buildDb(array_slice($this->validEngines(), 1), '', $queries);
+        $db->method('__get')->with('transDepth')->willReturn(1);
+        $db->method('transStatus')->willReturn(true);
+        $db->expects(self::never())->method('table');
+        $service = new FinanceSettlementRequestService($db);
+        $this->assertRejected(static fn () => $service->claimCreation(7, 9, [
+            'transaction_type' => 'payment', 'request_key' => str_repeat('a', 48),
+        ]));
+        self::assertCount(1, $queries);
+        self::assertNull($service->claimCreation(7, 9, ['transaction_type' => 'payment']));
+    }
+
     public function testRejectsAnyMissingRequiredTable(): void
     {
         foreach (self::REQUIRED_TABLES as $missing) {

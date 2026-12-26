@@ -7,9 +7,11 @@ const {join} = require('node:path');
 const vm = require('node:vm');
 const root = join(__dirname, '../..');
 const source = readFileSync(join(root, 'public/assets/js/studio-receipt-handoff.js'), 'utf8');
+const calculator = readFileSync(join(root, 'public/assets/js/finance-calc.js'), 'utf8');
+const sections = readFileSync(join(root, 'public/assets/js/studio-patient-sections.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(returning = '') {
+function setup(returning = '', {drawer = false, approvedReturn} = {}) {
     const requests = [], drafts = [], nodes = {};
     let focused, destination;
     const element = (value = '') => Object.assign(new EventTarget(), {
@@ -26,7 +28,7 @@ function setup(returning = '') {
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        failed:'failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -42,23 +44,305 @@ function setup(returning = '') {
     choose.href = 'https://clinic.invalid/finance/statements?kind=patient&task=receive';
     const sandbox = {
         URL, URLSearchParams, Event, AbortController, setTimeout, clearTimeout,
-        document:{createElement: () => element()}, location:{replace(url) { destination = url; }},
+        document:{createElement: () => element(), querySelectorAll:()=>[]}, location:{replace(url) { destination = url; }},
         fetch:(url, opts) => new Promise(resolve => requests.push({url, opts,
             respond(data) { resolve({ok:true, json:async () => data}); }})),
         window:{StudioDigits: value => value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15)), StudioCommand:{send:async (path, method, body, headers) => {
             drafts.push({path, method, body, headers});
-            return {response:{ok:true}, result:{token:'a'.repeat(32)}};
+            return {response:{ok:true}, result:{token:'a'.repeat(32), return_to:approvedReturn}};
         }}}
     };
+    vm.runInNewContext(calculator, sandbox);
     vm.runInNewContext(source, sandbox);
-    sandbox.window.initReceiptHandoff(form, panel);
-    return {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
+    const app = {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
         node:key=>nodes['[data-invoice-' + key + ']'], first:()=>nodes.ul.querySelector('button'),
         pick(id) { fields.patient_id.value = id; fields.patient_id.dispatchEvent(new Event('change')); }};
+    if (!drawer) return {...app, handoff:sandbox.window.initReceiptHandoff(form, panel)};
+
+    let sync, hidden = true;
+    const loads = [];
+    const container = {querySelector:()=>panel, getAttribute:()=>String(hidden), querySelectorAll:()=>[form]};
+    Object.assign(form, {id:'patientPaymentDrawerForm', matches:()=>true, getAttribute:()=>null, hasAttribute:()=>false,
+        setAttribute(){}, removeAttribute(){}, querySelectorAll:()=>[],
+        querySelector:selector=>selector.includes('amount_original') ? fields.amount_original :
+            selector.includes('exchange_rate') ? fields.exchange_rate : null});
+    panel.closest = () => form;
+    panel.dataset.module = 'https://clinic.invalid/handoff.js?v=1';
+    panel.querySelector('[data-invoice-status]').textContent = '';
+    choose.hidden = panel.querySelector('[data-invoice-retry]').hidden = true;
+    fields.patient_id.value = '7';
+    Object.assign(sandbox.document, {querySelectorAll:()=>[], addEventListener(){},
+        getElementById:id=>id === 'patientPaymentDrawer' ? container : null});
+    sandbox.MutationObserver = class { constructor(fn) { sync = fn; } observe() {} };
+    sandbox.loadModule = url => new Promise((resolve, reject) => loads.push({url, resolve, reject}));
+    const workspace = readFileSync(join(root, 'public/assets/js/studio-patient-workspace.js'), 'utf8');
+    vm.runInNewContext(workspace.replace('import(', 'loadModule('), sandbox);
+    return {...app, loads, sandbox, toggle(show) {
+        hidden = !show;
+        if (show) sandbox.window.initFinanceCalculators(container);
+        sync();
+    }};
 }
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
     uncertain:false, incompatible:false, rows:[{id:81, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+
+test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {
+    const app = setup('', {drawer:true});
+    app.toggle(true);
+    app.fields.amount_original.value = '23.50';
+    assert.equal(app.choose.hidden, true);
+    assert.equal(app.node('status').textContent, 'loading');
+    app.loads[0].reject(new Error('offline'));
+    await settle();
+    assert.equal(app.node('status').textContent, 'load failed');
+    assert.equal(app.node('retry').hidden, false);
+    assert.equal(app.choose.hidden, true);
+    assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), true);
+    app.node('retry').click();
+    assert.equal(app.node('retry').hidden, true);
+    assert.notEqual(String(app.loads[0].url), String(app.loads[1].url));
+    app.loads[1].resolve();
+    await settle();
+    assert.equal(app.choose.hidden, true);
+    app.requests[0].respond(page(7));
+    await settle();
+    assert.equal(app.choose.hidden, false);
+    assert.equal(app.fields.amount_original.value, '23.50');
+    assert.equal(app.destination(), undefined);
+});
+
+test('drawer normalizes local decimals before focus, through failed import and retry, with one listener', async () => {
+    const app = setup('', {drawer:true});
+    const {amount_original:amount, exchange_rate:rate} = app.fields;
+    const input = (field, value, expected) => {
+        assert.equal(field.type, 'text');
+        assert.equal(field.inputMode, 'decimal');
+        field.value = value;
+        field.selectionStart = 2;
+        field.dispatchEvent(new Event('input'));
+        assert.equal(field.value, expected);
+        assert.equal(field.selectionStart, 2);
+    };
+    const {getEventListeners} = require('node:events');
+    const digits = app.sandbox.window.StudioDigits;
+    delete app.sandbox.window.StudioDigits;
+    app.toggle(true);
+    input(amount, '٢٣٫٤٥', '23.45');
+    app.sandbox.window.StudioDigits = digits;
+    const count = getEventListeners(amount, 'input').length;
+    app.loads[0].reject(new Error('offline'));
+    await settle();
+    input(rate, '۳٫۷۷', '3.77');
+    for (const field of [amount, rate]) {
+        const valid = new RegExp('^(?:' + field.pattern + ')$');
+        assert.ok(valid.test(field.value));
+        for (const invalid of ['-1','1.234','1e2','1.']) assert.ok(!valid.test(invalid));
+        assert.equal(valid.test('0.00'), field === amount);
+    }
+    app.node('retry').click();
+    app.loads[1].resolve();
+    await settle();
+    assert.equal(getEventListeners(amount, 'input').length, count);
+    assert.equal(amount.value, '23.45');
+    input(amount, '12.75', '12.75');
+    app.requests[0].respond(page(7));
+    await settle();
+});
+
+test('late import ignores closed drawer, reopening delegates retry to the invoice lookup', async () => {
+    const app = setup('', {drawer:true});
+    app.toggle(true);
+    app.toggle(false);
+    app.loads[0].resolve();
+    await settle();
+    assert.equal(app.requests.length, 0);
+    app.toggle(true);
+    app.loads[1].resolve();
+    await settle();
+    app.requests[0].respond(page(8));
+    await settle();
+    assert.equal(app.choose.hidden, true);
+    app.node('retry').click();
+    assert.equal(app.loads.length, 2);
+    assert.equal(app.requests.length, 2);
+    app.requests[1].respond(page(7));
+    await settle();
+    assert.equal(app.focus(), app.first());
+});
+
+async function ledgerDrawer({paged=false, restored='', proceed=false, send} = {}) {
+    const app = setup('', {drawer:true});
+    const {sandbox, fields} = app;
+    const {document, window, location} = sandbox;
+    const applied = {q:'PGTEST',start:'',end:''}, filters = {...applied};
+    const base = 'patient/7?tab=finances';
+    const ref = 'b'.repeat(32);
+    const origin = base + (paged ? '&ledger_sort=2&ledger_dir=asc' : '') + '&history_ref=' + ref + (paged ? '&ledger_page=2' : '');
+    const workspace = Object.assign(new EventTarget(), {dataset:{patientReturnBase:'patient/7'},querySelector(){},
+        querySelectorAll:key=>key === '.tab-button' ? [{dataset:{patientTab:'finances'},getAttribute:()=> 'true'}] : []});
+    const panel = {dataset:{historyRef:ref, historyReference:'/patient/7/history-reference'}};
+    if (restored) panel.dataset.ledgerDraft = JSON.stringify({...filters,q:'pending'});
+    const ids = {'finances-content':panel, patientPaymentDrawerForm:app.form,
+        'ledger-pages':paged ? Object.assign(new EventTarget(), {dataset:{ledgerReturn:origin}}) : null,
+        historySearch:{},startDate:{},endDate:{}};
+    const calls = [], notices = [];
+    fields.return_to = {value:''};
+    Object.assign(document, {getElementById:id=>ids[id],querySelector:key=>key === '.patient-workspace' ? workspace : {content:'scope',dataset:{}},
+        querySelectorAll:key=>key === '[data-patient-return]' ? [fields.return_to] : []});
+    Object.assign(location, {href:'https://clinic.invalid/' + origin + (restored ? '&ledger_draft=' + restored : '')});
+    Object.assign(window, {addEventListener(){},StudioHeaders:{'X-Studio-Context':'scope'},
+        StudioDialogs:{confirm:async()=>proceed,notice:()=>notices.push(true)}});
+    window.StudioCommand.send = async (path,method,body) => {
+        calls.push({path,method,body});
+        if (send) return send(path,body);
+        return {response:{ok:true},result:path === panel.dataset.historyReference
+            ? {history_ref:'c'.repeat(32)} : {token:'a'.repeat(32),return_to:body.get('return_to')}};
+    };
+    sandbox.historyFilters = defaults => ({...(defaults ? applied : filters)});
+    sandbox.MutationObserver = class {observe(){}};
+    vm.runInNewContext(sections, sandbox);
+    app.toggle(true);
+    app.loads[0].resolve();
+    await settle();
+    app.requests[0].respond(page(7));
+    await settle();
+    app.choose.click();
+    return {...app,origin,base,filters,calls,notices,workspace};
+}
+
+test('drawer uses opaque live filters or pending edits while retaining applied sort and page', async () => {
+    for (const paged of [false,true]) {
+        for (const change of ['unchanged','new','clear','restored']) {
+            const restored = change === 'restored' ? 'd'.repeat(32) : '';
+            const app = await ledgerDrawer({paged,restored});
+            if (change === 'new') Object.assign(app.filters,{q:'PGTEST-43',start:'2026-10-01'});
+            if (change === 'clear') app.filters.q = '';
+            if (restored) app.filters.q = 'pending';
+            app.first().click();
+            await settle();
+            if (change === 'new') {
+                const capture = app.calls.shift();
+                assert.equal(capture.path, '/patient/7/history-reference');
+                assert.equal(capture.method, 'POST');
+                assert.deepEqual(Object.fromEntries(capture.body), {...app.filters,rendered_context:'scope'});
+            }
+            assert.equal(app.calls.length, 1);
+            const expected = change === 'unchanged' ? app.origin : restored ? app.origin + '&ledger_draft=' + restored :
+                paged ? app.origin + '&ledger_draft=' + (change === 'clear' ? 'clear' : 'c'.repeat(32)) :
+                app.base + (change === 'clear' ? '' : '&history_ref=' + 'c'.repeat(32));
+            assert.equal(app.calls[0].body.get('return_to'), expected);
+            assert.equal(new URL(app.destination()).searchParams.get('return_to'), expected);
+            assert.doesNotMatch(app.destination(), /PGTEST|2026-/);
+            assert.equal(app.fields.return_to.value, app.origin);
+        }
+    }
+});
+
+test('drawer reference denial or cancelled fallback preserves selection and allows retry', async () => {
+    for (const status of [403,500]) {
+        let fail = true;
+        const app = await ledgerDrawer({proceed:status === 403,send:(path,body)=>fail
+            ? {response:{ok:false,status},result:{}}
+            : {response:{ok:true},result:{history_ref:'c'.repeat(32),token:'a'.repeat(32),return_to:body.get('return_to')}}});
+        app.filters.q = 'new';
+        app.first().click();
+        await settle();
+        assert.equal(app.destination(), undefined);
+        assert.equal(app.form.inert, false);
+        assert.equal(app.notices.length, Number(status === 403));
+        assert.equal(app.fields.amount_original.value, '74.00');
+        assert.notEqual(app.node('status').textContent, 'loading');
+        fail = false;
+        app.first().click();
+        await settle();
+        assert.deepEqual(app.calls.map(call=>call.path), ['/patient/7/history-reference','/patient/7/history-reference','/finance/receipt-draft']);
+        assert.equal(new URL(app.destination()).searchParams.get('return_to'), app.base + '&history_ref=' + 'c'.repeat(32));
+    }
+});
+
+test('explicit fallback on malformed reference retains the applied page without leaking pending filters', async () => {
+    const app = await ledgerDrawer({paged:true,proceed:true,send:(path,body)=>({
+        response:{ok:true},result:{history_ref:'bad',token:'a'.repeat(32),return_to:body.get('return_to')}
+    })});
+    app.filters.q = 'private';
+    app.first().click();
+    await settle();
+    assert.equal(app.calls.length, 2);
+    assert.equal(new URL(app.destination()).searchParams.get('return_to'), app.origin);
+    assert.doesNotMatch(app.destination(), /private/);
+});
+
+test('closed drawer or superseded filters cannot stage or navigate a stale invoice', async () => {
+    for (const step of ['history','draft']) for (const cancel of ['close','edit']) {
+        let resolve;
+        const delayed = new Promise(done=>{resolve=done;});
+        const response = {response:{ok:true},result:{history_ref:'a'.repeat(32),token:'b'.repeat(32)}};
+        const app = await ledgerDrawer({send:path=>path.includes(step) ? delayed : response});
+        app.filters.q = 'new';
+        app.first().click();
+        await settle();
+        if (cancel === 'close') app.toggle(false);
+        else app.workspace.dispatchEvent(new Event('input'));
+        resolve(response);
+        await settle();
+        assert.equal(app.calls.length, step === 'history' ? 1 : 2);
+        assert.equal(app.form.inert, false);
+        assert.equal(app.destination(), undefined);
+    }
+});
+
+test('invoice URL carries only the approved patient return with opaque history and page', async () => {
+    const ledger = 'patient/7?tab=finances&ledger_sort=2&ledger_dir=desc&history_ref=' + 'b'.repeat(32) + '&ledger_page=2';
+    for (const [submitted, approvedReturn] of [[ledger, ledger], [ledger + '&q=private', undefined]]) {
+        const app = setup('', {approvedReturn});
+        app.fields.return_to = {value:submitted};
+        app.pick('7');
+        app.requests[0].respond(page(7));
+        await settle();
+        app.choose.click();
+        app.first().click();
+        await settle();
+        assert.equal(app.drafts[0].body.get('return_to'), submitted);
+        const url = new URL(app.destination());
+        assert.equal(url.pathname, '/finance/81');
+        assert.equal(url.hash, '#record-payment');
+        assert.ok(url.searchParams.has('receipt_draft'));
+        assert.equal(url.searchParams.get('return_to'), approvedReturn ?? null);
+        assert.ok(!url.href.includes('private'));
+    }
+});
+
+test('patient drawer refreshes on reopen without stale results, duplicate handlers or losing typed money', async () => {
+    const app = setup();
+    app.pick('7');
+    app.fields.amount_original.value = '12.00';
+    app.handoff.close();
+    assert.equal(app.requests[0].opts.signal.aborted, true);
+    app.handoff.open();
+    app.handoff.open();
+    assert.equal(app.requests.length, 2);
+    app.requests[1].respond(page(7, {count:2, total:'185.00'}));
+    app.requests[0].respond(page(7, {total:'999.00'}));
+    await settle();
+    assert.match(app.node('status').textContent, /2 .*185\.00 ILS/);
+    assert.equal(app.focus(), undefined);
+    app.choose.click();
+    app.node('continue').click();
+    assert.equal(app.focus(), app.fields.amount_original);
+    assert.equal(app.fields.amount_original.value, '12.00');
+    assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), true);
+    assert.equal(app.drafts.length, 0);
+    app.handoff.close();
+    app.handoff.open();
+    app.requests[2].respond(page(7));
+    await settle();
+    assert.equal(app.node('continue').hidden, false);
+    app.choose.click();
+    app.first().click();
+    await settle();
+    assert.equal(app.drafts.length, 1);
+});
 
 test('confirmed patient only, stale results ignored, no standalone save while selecting, reversible inline choice', async () => {
     const app = setup();

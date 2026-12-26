@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Libraries\PersonNameSearch;
 use App\Services\AppointmentRecoveryQueueService;
 use App\Services\AppointmentEffectiveSchedule;
 use App\Services\AppointmentStageReview;
@@ -182,18 +183,16 @@ class AppointmentModel extends TenantAwareModel
             ->where('patients.clinic_id', $clinicId); // Extra join guard
 
         // Apply search filter
-        $search = trim((string) $search);
+        $search = PersonNameSearch::normalize((string) $search);
         if ($search !== '') {
-            $fullName = $this->db->DBDriver === 'SQLite3'
-                ? "TRIM(COALESCE(patients.first_name, '') || ' ' || COALESCE(patients.last_name, ''))"
-                : "TRIM(CONCAT_WS(' ', patients.first_name, patients.last_name))";
-            $query->groupStart()
-                ->like(new \CodeIgniter\Database\RawSql($fullName), $search)
-                ->orLike('patients.patient_id', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('patients.email', $search)
-                ->orLike('appointments.appointment_type', $search)
-                ->orLike('appointments.notes', $search)
+            $literal = PersonNameSearch::literal($query, $search);
+            $query->groupStart();
+            PersonNameSearch::whereFullName($query, 'patients.first_name', 'patients.last_name', $search);
+            $query->orLike('patients.patient_id', $literal)
+                ->orLike('patients.phone', $literal)
+                ->orLike('patients.email', $literal)
+                ->orLike('appointments.appointment_type', $literal)
+                ->orLike('appointments.notes', $literal)
                 ->groupEnd();
         }
 
@@ -339,14 +338,15 @@ class AppointmentModel extends TenantAwareModel
             ->join('patients', 'patients.id = appointments.patient_id');
         
         // Apply search filter
-        if (!empty($search)) {
-            $query->groupStart()
-                ->like('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('patients.email', $search)
-                ->orLike('appointments.appointment_type', $search)
-                ->orLike('appointments.notes', $search)
+        $search = PersonNameSearch::normalize((string) $search);
+        if ($search !== '') {
+            $literal = PersonNameSearch::literal($query, $search);
+            $query->groupStart();
+            PersonNameSearch::whereFullName($query, 'patients.first_name', 'patients.last_name', $search);
+            $query->orLike('patients.phone', $literal)
+                ->orLike('patients.email', $literal)
+                ->orLike('appointments.appointment_type', $literal)
+                ->orLike('appointments.notes', $literal)
                 ->groupEnd();
         }
         
@@ -367,14 +367,15 @@ class AppointmentModel extends TenantAwareModel
             ->join('patients', 'patients.id = appointments.patient_id');
         
         // Apply search filter
-        if (!empty($search)) {
-            $query->groupStart()
-                ->like('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('patients.email', $search)
-                ->orLike('appointments.appointment_type', $search)
-                ->orLike('appointments.notes', $search)
+        $search = PersonNameSearch::normalize((string) $search);
+        if ($search !== '') {
+            $literal = PersonNameSearch::literal($query, $search);
+            $query->groupStart();
+            PersonNameSearch::whereFullName($query, 'patients.first_name', 'patients.last_name', $search);
+            $query->orLike('patients.phone', $literal)
+                ->orLike('patients.email', $literal)
+                ->orLike('appointments.appointment_type', $literal)
+                ->orLike('appointments.notes', $literal)
                 ->groupEnd();
         }
         

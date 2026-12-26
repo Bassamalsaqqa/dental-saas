@@ -1,3 +1,33 @@
+// Restore only the originating link and scroll position. Never store the till count.
+(() => {
+    'use strict';
+    const context = document.querySelector('meta[name="studio-context"]')?.content;
+    const rows = document.querySelector('#finance-day-rows ul');
+    if (!context || !rows) return;
+    const key = 'finance-day:' + context;
+    rows.addEventListener('click', event => {
+        const link = event.target.closest('.finance-day-ref a');
+        if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        try {
+            sessionStorage.setItem(key, JSON.stringify({href: link.href, top: rows.scrollTop}));
+        } catch {}
+    });
+    window.addEventListener('pageshow', () => {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem(key));
+            if (!saved) return;
+            sessionStorage.removeItem(key);
+            if (location.hash || new URLSearchParams(location.search).has('ledger_ref')) return;
+            const link = [...rows.querySelectorAll('.finance-day-ref a')].find(node => node.href === saved.href);
+            if (link && document.activeElement === document.body) {
+                rows.scrollTop = saved.top;
+                link.focus({preventScroll: true});
+                link.scrollIntoView({block: 'nearest'});
+            }
+        } catch {}
+    });
+})();
+
 // Local arithmetic only. Opening and counted cash never leave this page.
 (() => {
     'use strict';

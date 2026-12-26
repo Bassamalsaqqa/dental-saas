@@ -1429,6 +1429,10 @@ class Inventory extends BaseController
         $selected = ClinicSchedulingSettings::positiveInt($this->request->getGet('item_id'));
         $rows = $draft['items'] ?? [['item_id' => $selected ?? '', 'quantity' => '']];
         $options = $options->selected($rows, $draft['treatment_id'] ?? null);
+        $requestedReturn = $this->request->getGet('return_to');
+        $safeReturn = is_string($requestedReturn)
+            ? $this->sanitizeInternalReturnTo($requestedReturn, ['inventory'])
+            : null;
         return $this->view('inventory/usage', [
             'title' => lang('Inventory.inventoryUsage'),
             'usageRows' => $rows,
@@ -1436,7 +1440,7 @@ class Inventory extends BaseController
             'usageDate' => $draft['usage_date'] ?? $today,
             'usageError' => $retry['error'] ?? null,
             'languageRetry' => $retry['languageRetry'] ?? null,
-            'inventoryReturn' => $retry['return_to'] ?? (isset($options['stockOptions'][$selected]) ? 'inventory/'.$selected : 'inventory'),
+            'inventoryReturn' => $retry['return_to'] ?? $safeReturn ?? (isset($options['stockOptions'][$selected]) ? 'inventory/'.$selected : 'inventory'),
         ] + $options);
     }
 
@@ -1735,19 +1739,20 @@ class Inventory extends BaseController
         $baseBuilder = $usageModel->historyQuery((int) $clinicId);
 
         // Apply search filter
+        $searchValue = \App\Libraries\PersonNameSearch::normalize((string) $searchValue);
         if ($searchValue !== '') {
+            $literal = \App\Libraries\PersonNameSearch::literal($baseBuilder, $searchValue);
             $baseBuilder->groupStart()
                 ->groupStart()
                     ->where('patients.id IS NOT NULL')
                     ->groupStart()
-                        ->like('treatments.treatment_id', $searchValue)
-                        ->orLike('treatments.treatment_name', $searchValue)
+                        ->like('treatments.treatment_id', $literal)
+                        ->orLike('treatments.treatment_name', $literal)
                     ->groupEnd()
-                ->groupEnd()
-                ->orLike('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
-                ->orLike('users.first_name', $searchValue)
                 ->groupEnd();
+            \App\Libraries\PersonNameSearch::orWhereFullName($baseBuilder, 'patients.first_name', 'patients.last_name', $searchValue);
+            \App\Libraries\PersonNameSearch::orWhereFullName($baseBuilder, 'users.first_name', 'users.last_name', $searchValue);
+            $baseBuilder->groupEnd();
         }
         
         // Get total count (scoped, no joins needed)

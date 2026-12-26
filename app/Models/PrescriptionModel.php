@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Libraries\ApiRuntimeContext;
 use App\Libraries\RecordRevision;
 use CodeIgniter\Exceptions\PageNotFoundException;
+use App\Libraries\PersonNameSearch;
 use DomainException;
 
 class PrescriptionModel extends TenantAwareModel
@@ -218,14 +219,15 @@ class PrescriptionModel extends TenantAwareModel
                         ->where('prescriptions.deleted_at', null)
                         ->where('prescriptions.clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        $searchValue = PersonNameSearch::normalize((string) ($searchValue ?? ''));
+        if ($searchValue !== '') {
+            $literal = PersonNameSearch::literal($builder, $searchValue);
             $builder->groupStart()
-                ->like('prescriptions.id', $searchValue)
-                ->orLike('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
-                ->orLike('patients.phone', $searchValue)
-                ->orLike('prescriptions.medication_name', $searchValue)
-                ->orLike('prescriptions.instructions', $searchValue)
+                ->like('prescriptions.id', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $searchValue);
+            $builder->orLike('patients.phone', $literal)
+                ->orLike('prescriptions.medication_name', $literal)
+                ->orLike('prescriptions.instructions', $literal)
                 ->groupEnd();
         }
 
@@ -239,14 +241,15 @@ class PrescriptionModel extends TenantAwareModel
                         ->where('prescriptions.deleted_at', null)
                         ->where('prescriptions.clinic_id', $clinicId);
 
-        if (!empty($searchValue)) {
+        $searchValue = PersonNameSearch::normalize((string) ($searchValue ?? ''));
+        if ($searchValue !== '') {
+            $literal = PersonNameSearch::literal($builder, $searchValue);
             $builder->groupStart()
-                ->like('prescriptions.id', $searchValue)
-                ->orLike('patients.first_name', $searchValue)
-                ->orLike('patients.last_name', $searchValue)
-                ->orLike('patients.phone', $searchValue)
-                ->orLike('prescriptions.medication_name', $searchValue)
-                ->orLike('prescriptions.instructions', $searchValue)
+                ->like('prescriptions.id', $literal);
+            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $searchValue);
+            $builder->orLike('patients.phone', $literal)
+                ->orLike('prescriptions.medication_name', $literal)
+                ->orLike('prescriptions.instructions', $literal)
                 ->groupEnd();
         }
 
@@ -331,15 +334,18 @@ class PrescriptionModel extends TenantAwareModel
 
     public function searchPrescriptions($searchTerm)
     {
-        return $this->select('prescriptions.*, patients.first_name, patients.last_name')
-                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id')
-                    ->groupStart()
-                        ->like('prescriptions.medication_name', $searchTerm)
-                        ->orLike('prescriptions.instructions', $searchTerm)
-                        ->orLike('patients.first_name', $searchTerm)
-                        ->orLike('patients.last_name', $searchTerm)
-                    ->groupEnd()
-                    ->orderBy('prescriptions.created_at', 'DESC')
+        $query = $this->select('prescriptions.*, patients.first_name, patients.last_name')
+                    ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id');
+        $searchTerm = PersonNameSearch::normalize((string) $searchTerm);
+        if ($searchTerm !== '') {
+            $literal = PersonNameSearch::literal($query, $searchTerm);
+            $query->groupStart()
+                ->like('prescriptions.medication_name', $literal)
+                ->orLike('prescriptions.instructions', $literal);
+            PersonNameSearch::orWhereFullName($query, 'patients.first_name', 'patients.last_name', $searchTerm);
+            $query->groupEnd();
+        }
+        return $query->orderBy('prescriptions.created_at', 'DESC')
                     ->findAll();
     }
 

@@ -142,6 +142,11 @@ final class FinanceDocumentSummary
         }
         // A direct void or refund has two records but only one monetary effect.
         foreach ($direct as $id => $source) {
+            // The patient ledger omits unlinked reversals, so the returned amount is unverified.
+            if (!empty($source['standalone_receipt_ambiguous'])) {
+                $cashUnknown = true;
+                continue;
+            }
             if (!isset($source['standalone_receipt'])) continue;
             $void = $source['standalone_receipt']['void_base'] ?? null;
             $hasRefundBase = array_key_exists('refund_base', $source['standalone_receipt']);

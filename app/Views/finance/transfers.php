@@ -109,7 +109,7 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-reports.css') ?>?v=<?= esc(asset_version('assets/css/studio-reports.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <div class="record-workspace">
-<header class="record-heading"><div><h1><?= esc($tr('treasuryTransfers')) ?></h1></div><nav><a class="button secondary" data-form-cancel href="<?= base_url('finance') ?>"><?= esc($tr('finance')) ?></a><?php if (!empty($can_access_finance_reports)): ?><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc($tr('backToReports')) ?></a><?php endif; ?></nav></header>
+<header class="record-heading"><div><h1><?= esc($tr('treasuryTransfers')) ?></h1></div><nav><a class="button secondary" data-form-cancel href="<?= esc(workflow_cancel('finance', $return_to ?? null), 'attr') ?>"><?= esc($tr('finance')) ?></a><?php if (!empty($can_access_finance_reports)): ?><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc($tr('backToReports')) ?></a><?php endif; ?></nav></header>
 <?= view('components/studio_workflow_navigation', ['workflowArea' => 'money', 'can_access_finance_reports' => $can_access_finance_reports ?? false]) ?>
 <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 
@@ -188,9 +188,10 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <?= view('components/studio_context') ?>
 <input type="hidden" name="key" value="<?= esc((string) ($review['input']['key'] ?? ''), 'attr') ?>">
 <input type="hidden" name="confirm" value="1">
+<?php if (!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc((string) $return_to, 'attr') ?>"><?php endif ?>
 <footer class="reports-filter-actions">
 <button type="submit" class="button primary"><?= esc($tt('confirmReverse')) ?></button>
-<a class="button secondary" href="<?= base_url('finance/transfers') ?>"><?= esc($tt('cancel')) ?></a>
+<a class="button secondary" href="<?= esc(base_url('finance/transfers' . (!empty($return_to) ? '?return_to=' . rawurlencode((string) $return_to) : '')), 'attr') ?>"><?= esc($tt('cancel')) ?></a>
 </footer>
 </form>
 <?php else: ?>
@@ -266,6 +267,7 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
             <?= csrf_field() ?>
             <?= view('components/studio_context') ?>
             <input type="hidden" name="key" value="<?= esc(bin2hex(random_bytes(16)), 'attr') ?>">
+            <?php if (!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc((string) $return_to, 'attr') ?>"><?php endif ?>
             <div class="transfer-reverse-field">
                 <label for="reverse-reason-<?= $tid ?>"><?= esc($tt('reason')) ?></label>
                 <input id="reverse-reason-<?= $tid ?>" type="text" name="reason" dir="auto" maxlength="240" required>

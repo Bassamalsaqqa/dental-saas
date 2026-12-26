@@ -1,6 +1,6 @@
 # Clinic finance
 
-[Installed PR 32 and activation](PROJECT_STATE.md) · [Finance and stock evidence](WORK_PROGRAM.md#finance-and-stock-evidence) · [Clinical traceability](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md#canonical-chain)
+[Installed release and activation](PROJECT_STATE.md) · [Finance and stock evidence](WORK_PROGRAM.md#finance-and-stock-evidence) · [Clinical traceability](refactor/CLINICAL_FINANCE_TRACEABILITY_PLAN.md#canonical-chain)
 
 ## Access and balances
 
@@ -9,7 +9,7 @@
 | Under `/finance` | Authority |
 | --- | --- |
 | Home, statements and print, payables, payouts, transfers | `finance:view`. Home shows all five figures. Transaction list spans all dates. |
-| `/reports` | `finance:reports` and report entitlement for detailed analysis |
+| Daily receipts on Home and `/reports` | `finance:reports` and report entitlement. Home also requires `finance:view`. |
 | Statement CSV | View plus `finance:export` and `exports.enabled` |
 | Documents, expenses and transfers | `finance:create` to create, `finance:edit` for edits and settlement, `finance:delete` for eligible removals |
 
@@ -28,13 +28,22 @@ Document dates establish obligations. Dated receipts, payouts and corrections es
 
 ## Settlement and recovery
 
-PR 22 (`9e1f8558`) deployed [settlement protection](../app/Services/FinanceSettlementRequestService.php). Require `finance_settlement_requests`, server-issued identities and locked revisions for payments, refunds, supplier and provider settlement. Fail closed on missing prerequisites. Exact retries return original results. Reject changed terms and stale writes. Preserve original calculations, receipts and history.
-
-### Local candidate on `c11a95fe`
+[Settlement protection](../app/Services/FinanceSettlementRequestService.php) requires `finance_settlement_requests`, server-issued identities and locked revisions for invoice payments and refunds, supplier and provider settlements. Fail closed on missing prerequisites. Exact retries return original results. Reject changed terms and stale writes. Preserve original calculations, receipts and history.
 
 - [Review](../app/Libraries/SettlementReview.php) a lost acknowledgement against the same request and receipt before starting another entry. [Rejected edits](../app/Libraries/FinanceEditRetry.php) retain eligible fields only while document and allocation versions match. Reattach files. Reconcile conflicts and unknown saves before retry. [Public conditional writes](API_CONTRACT.md#optional-conditional-writes) remain optional.
 - [Receipt copies](../app/Controllers/Finance.php) use passive GET `/finance/{id}/invoice?receipt={paymentId}` for a payment on that patient invoice. Keep full invoice print and archive independent. Show [balance after payment](../app/Services/InvoiceReceiptHistory.php) only when booked unit, receipt ID order, creation and audit sequence, matching acknowledgements or detailed payment evidence, reversals, adjustments and final balances reconcile. Backdated dates cannot establish posting order. Cancellation, correction effects, partial schema or incomplete proof withhold historical balances. Never substitute current due.
-- [First full void](../app/Controllers/Finance.php) of an untouched supported foreign receipt preserves valid original cents and stored rate. After refunds, convert only the remaining reversal at the validated rate. [Daily receipts](../tests/standalone/FinanceDayReceipts.php) separate physical cash from all methods.
+- [Daily receipts](../tests/standalone/FinanceDayReceipts.php) separate physical cash from all methods.
+
+### Payment corrections
+
+[Draft PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) keeps recorded status separate from verified balances. Paid alone cannot establish currency or available funds. Unknown invoices block collection. Standalone refund and void links must match posted events one for one. Missing or contradictory evidence blocks correction and withholds affected reversal, net and allocation totals. Preserve raw history, verified gross receipts and independent invoice balances.
+
+- **Access.** Correction shortcuts require `finance:view` and `finance:edit`. Invoice receipt actions also appear during a verified platform Super Admin visit to the matching active clinic. Standalone corrections require enabled receipt links and exclude impersonation and global mode. Match clinic and patient before linking examinations (`examinations:view`) or contracts (`patients:view` and contract entitlement).
+- **Edit.** Posted direct payments, refunds and adjustments allow changes only to `service_type`, `description`, `service_details` and `notes`. Blank service type preserves its value. Receipt-link history locks the document. No automatic reversal of direct refunds, adjustments or provider payouts.
+- **Standalone.** [Verify](../app/Services/ReceiptAllocation.php) dates, amounts, original and booked currency, rate 1, method, custody and complete history. Source links, provider shares and ambiguous refunds block automatic correction. Confirm eligible older unlinked funds as an advance before use. Apply, move or release without collecting again. Void releases allocations and reverses the entire payment without returning money. Refund records money returned. Any prior refund prevents a standalone void.
+- **Invoice receipt.** Select by ID and verify amount, currency, rate and custody. Show the original tender in its currency. Show the FX equivalent and reversible amount in booked currency. [Void](../app/Models/FinancePaymentModel.php) requires verified evidence and reverses the lesser of the receipt remainder and refundable invoice cash, even after partial refund. Voiding an untouched FX receipt in full preserves original cents and rate. Partial voids use the validated rate. Review the prior result before another refund.
+- **Replacement.** For a wrong patient, amount, method or date, verify the permitted void before recording one replacement. If blocked, reconcile the source and cash records. Never use a second refund or payment to offset an error. Payment forms retain the key through validation. [Exact keyed retries](APP_API_CONTRACT.md#finance-creation-and-edits) acknowledge the original creation. Legacy unkeyed requests can create duplicates.
+- **Patient ledger return.** Patient Finances alone uses AJAX `POST /patient/{id}/history-reference` for changed filters. It requires a matching web session and workspace, CSRF, `patients:view` and `finance:view`. Return links carry opaque references. On paged ledgers, `ledger_draft` restores pending controls separately from the applied filters, page and sort. [Patient history](../app/Libraries/PatientHistoryReturn.php) keeps up to 16 references per session scoped to actor, clinic, patient and impersonation. Reuse updates eviction priority without extending the ten-minute expiry. After full reversal, restore focus to View only for the same visible event in the verified context.
 
 ## Disabled features and gaps
 

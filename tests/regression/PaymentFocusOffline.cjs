@@ -128,6 +128,149 @@ async function check(browser, locale, width) {
     console.log(locale, width, 'payment reopen, late response and keyboard focus passed');
 }
 
+async function checkRefund(browser, locale) {
+    const html = execFileSync('php', ['tests/_support/fixtures/FinanceReceiptPresenter.php', locale, 'selected'], {encoding:'utf8'});
+    const trigger = html.match(/<button[^>]*data-preselect-receipt="31"[^]*?<\/button>/)[0];
+    const dialog = html.match(/<dialog id="refundModal"[^]*?<\/dialog>/)[0];
+    const actions = html.match(/<dialog id="studio-action-dialog"[^]*?<\/dialog>/)[0];
+    const runtime = html.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1];
+    const page = await browser.newPage({offline:true, serviceWorkers:'block'});
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const origin = 'http://127.0.0.1:57526';
+    await page.route('**/*', async route => {
+        const request = route.request(), url = new URL(request.url());
+        if (url.origin === origin && request.method() === 'GET') {
+            if (url.pathname === '/finance/17') return route.fulfill({contentType:'text/html;charset=utf-8',body:
+                '<!doctype html><html lang="'+locale+'" dir="'+(locale === 'ar'?'rtl':'ltr')+'"><body class="studio">'+trigger+dialog+actions+
+                '<script type="application/json" id="finance-task-config">{}</script>'+
+                '<script type="application/json" id="studio-settlement-config">{"base":"/finance","url":"/context","labels":{}}</script></body></html>'});
+            if (url.pathname === '/context' && url.searchParams.get('operation') === 'refund'
+                && url.searchParams.get('targets') === '17' && request.headers()['x-studio-target-receipt'] === '31') {
+                return route.fulfill({json:{success:true, context:{
+                    finance_id:17, request_key:'synthetic', settlement_revision:'review', currency:'ILS',
+                    facts:{total:'100.00', paid:'20.00', due:'80.00', refundable:'13.00', patient_credit:'0.00'},
+                    reversible:{31:{amount:'8.00', date:'2026-02-15'}, 32:{amount:'5.00', date:'2026-02-15'}}
+                }}});
+            }
+        }
+        errors.push('Unexpected request');
+        return route.abort();
+    });
+    await page.goto(origin+'/finance/17');
+    for (const name of ['studio','studio-theme','studio-forms','studio-scale','studio-finance-record','studio-finance-task','studio-controls']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    for (const name of ['studio','studio-dialogs','finance-calc','studio-settlement','studio-finance-task','studio-finance-controls']) {
+        await page.addScriptTag({path:'public/assets/js/'+name+'.js'});
+    }
+    await page.addScriptTag({content:runtime});
+    const open = page.locator('button[data-preselect-receipt]');
+    const modal = page.locator('#refundModal');
+    const hit = selector => modal.locator(selector).evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const box = el.getBoundingClientRect();
+        const panel = el.closest('.finance-inline-modal-panel');
+        const bounds = panel.getBoundingClientRect();
+        return box.top >= bounds.top && box.bottom <= bounds.bottom && box.height > 0
+            && box.left >= bounds.left && box.right <= bounds.right
+            && panel.scrollWidth <= panel.clientWidth + 1
+            && el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+    });
+    for (const [width,height,zoom] of [[320,800,100],[320,800,150],[320,800,200],[320,850,200],[390,844,200],[1366,768,100]]) {
+        const tag = [locale, width, height, zoom].join(' ');
+        await page.setViewportSize({width,height});
+        await page.evaluate(scale => document.documentElement.style.fontSize = scale+'%', zoom);
+        await open.press('Enter');
+        await modal.locator('#refundModalField1:focus').waitFor();
+        assert.equal(await modal.locator('#refundReceipt').inputValue(), '31');
+        assert.match(await modal.locator('#refundReceiptDetails').innerText(), /8\.00 ILS/);
+        for (const selector of ['#refundReceipt','#refundReceiptDetails','#refundModalField1']) {
+            assert(await hit(selector), tag+' on open '+selector);
+        }
+        await page.keyboard.press('Shift+Tab');
+        assert(await hit('#refundReceipt:focus'), tag+' original receipt');
+        const controls = ['#refundModalField1','#refundModalField2','#refundModalField4','#refundAccount',
+            '#refundModalField5','.fr-field button:first-child','.fr-field button:last-child',
+            '#refundModalField6','.finance-inline-modal-actions button[type=button]','button[type=submit]'];
+        for (const selector of controls) {
+            await page.keyboard.press('Tab');
+            assert(await hit(selector+':focus'), tag+' keyboard '+selector);
+        }
+        for (const selector of controls.slice(0, -1).reverse().concat('#refundReceipt','.finance-inline-modal-header button')) {
+            await page.keyboard.press('Shift+Tab');
+            assert(await hit(selector+':focus'), tag+' reverse keyboard '+selector);
+        }
+        await page.keyboard.press('Escape');
+        await page.locator('button[data-preselect-receipt]:focus').waitFor();
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+    console.log(locale, 'receipt, refund fields, Notes and actions reachable through 200% text');
+}
+
+async function checkMetadataActions(browser, locale) {
+    const html = execFileSync('php', ['-r', `
+        ob_start();
+        require 'tests/_support/fixtures/FinanceReceiptPresenter.php';
+        ob_end_clean();
+        require APPPATH.'Services/ReceiptAllocation.php';
+        function workflow_cancel($path) { return base_url($path); }
+        $studioEditing = true;
+        $payment_edit_lock = 'posted';
+        $finance = ['id'=>1701, 'transaction_id'=>'SYN-1701', 'transaction_type'=>'payment',
+            'service_type'=>'treatment', 'amount'=>100, 'currency'=>'ILS', 'transaction_date'=>'2026-12-25',
+            'notes'=>'Verified reference only'];
+        require APPPATH.'Views/finance/partials/studio_transaction_form.php';
+    `, locale], {encoding:'utf8'});
+    const page = await browser.newPage({offline:true, serviceWorkers:'block'});
+    await page.setContent('<!doctype html><html lang="'+locale+'" dir="'+(locale === 'ar'?'rtl':'ltr')+
+        '"><body class="studio"><main class="canvas">'+html.split('<dialog')[0]+'</main></body></html>');
+    for (const name of ['studio','studio-theme','studio-workspace','studio-scale','studio-forms','studio-money','studio-finance-entry','studio-controls']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    for (const [width,height,zoom] of [[320,800,100],[320,800,150],[320,800,200],[390,844,200],[1366,768,100]]) {
+        const tag = [locale, width, height, zoom].join(' ');
+        await page.setViewportSize({width,height});
+        await page.evaluate(scale => {
+            document.documentElement.style.fontSize = scale+'%';
+            window.scrollTo(0, 0);
+        }, zoom);
+        await page.focus('#entry-notes');
+        for (const selector of ['#entry-notes','footer [data-entry-submit]','footer [data-form-cancel]']) {
+            if (selector !== '#entry-notes') await page.keyboard.press('Tab');
+            const visible = await page.evaluate(async selector => {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const el = document.activeElement;
+                const r = el.getBoundingClientRect();
+                const footer = document.querySelector('.finance-entry-footer');
+                return el.matches(selector) && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight
+                    && r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
+                    && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
+                    && getComputedStyle(footer).position === 'static' && footer.scrollWidth <= footer.clientWidth;
+            }, selector);
+            assert(visible, tag+' visible focus '+selector);
+        }
+        const broken = await page.locator('.finance-entry-footer .button').evaluateAll(buttons => {
+            const range = document.createRange();
+            const split = [];
+            for (const button of buttons) {
+                const label = button.firstChild;
+                for (const word of label.textContent.matchAll(/\S+/g)) {
+                    range.setStart(label, word.index);
+                    range.setEnd(label, word.index + word[0].length);
+                    if (range.getClientRects().length !== 1) split.push(word[0]);
+                }
+            }
+            return split;
+        });
+        assert.deepEqual(broken, [], tag+' metadata action word wrapping');
+    }
+    await page.close();
+    console.log(locale, 'metadata Notes, Update and Cancel visible with intact words through 200% text');
+}
+
 async function checkFinanceRecordReflow(browser, locale) {
     const ar = locale === 'ar';
     const labels = ar
@@ -409,6 +552,8 @@ async function checkMoneyOverviewSummaryReflow(browser, locale) {
     try {
         for (const locale of ['en','ar']) {
             for (const width of [390,1366]) await check(browser, locale, width);
+            await checkRefund(browser, locale);
+            await checkMetadataActions(browser, locale);
             await checkFinanceRecordReflow(browser, locale);
             await checkTransferReversalReflow(browser, locale);
             await checkMoneyOverviewSummaryReflow(browser, locale);

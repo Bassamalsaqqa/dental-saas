@@ -55,6 +55,24 @@ class TenantFilter implements FilterInterface
             if ($pathOnly === '') {
                 return redirect()->to('/controlplane/dashboard');
             }
+            $userId = (int) ($session->get('user_id') ?? 0);
+            $canRecoverGlobal = false;
+            if ($userId > 0) {
+                try {
+                    $permissionService = service('permission') ?? new \App\Services\PermissionService();
+                    $canRecoverGlobal = $permissionService->isSuperAdmin($userId);
+                } catch (\Throwable) {
+                    $canRecoverGlobal = false;
+                }
+            }
+            if ($canRecoverGlobal) {
+                $this->applyStatusLocale($request, 'cp_ui_locale');
+                return service('response')->setStatusCode(404)->noCache()->setBody(view('errors/html/studio_status', [
+                    'statusPageCode' => 404,
+                    'statusContextReason' => 'global_mode_active',
+                    'statusRequestMethod' => strtoupper($request->getMethod()),
+                ], ['saveData' => false]));
+            }
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
@@ -133,9 +151,17 @@ class TenantFilter implements FilterInterface
         }
 
         if (\App\Libraries\StudioContext::stale($request)) {
-            return service('response')->setStatusCode(403)->setJSON([
-                'error' => ['code' => 'tenant_context_changed', 'message' => lang('Studio.contextChanged')],
-            ]);
+            if ($request->isAJAX() || $isApi) {
+                return service('response')->setStatusCode(403)->setJSON([
+                    'error' => ['code' => 'tenant_context_changed', 'message' => lang('Studio.contextChanged')],
+                ]);
+            }
+            $this->applyStatusLocale($request, $session->get('is_impersonating') ? 'cp_ui_locale' : 'ui_locale');
+            return service('response')->setStatusCode(403)->noCache()->setBody(view('errors/html/studio_status', [
+                'statusPageCode' => 403,
+                'statusContextReason' => 'stale_context',
+                'statusRequestMethod' => strtoupper($request->getMethod()),
+            ], ['saveData' => false]));
         }
 
         $isImpersonating = $session->get('is_impersonating') === true;
@@ -182,5 +208,24 @@ class TenantFilter implements FilterInterface
     public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
     {
         // Do nothing
+    }
+
+    private function applyStatusLocale(RequestInterface $request, string $sessionKey): void
+    {
+        try {
+            $resolver = service('localeResolver');
+            $app = config('App');
+            if (!$resolver || !$app) {
+                return;
+            }
+            $locale = $resolver->resolve($request, [
+                'supported' => $app->supportedLocales,
+                'session_key' => $sessionKey,
+                'default' => $app->defaultLocale,
+            ]);
+            $resolver->apply($request, $locale);
+        } catch (\Throwable) {
+            // Keep default request locale on error-page fallback.
+        }
     }
 }

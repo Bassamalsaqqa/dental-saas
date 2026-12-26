@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Libraries\FormRetry;
+use App\Libraries\PatientHistoryReturn;
 use App\Libraries\StudioContext;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Exceptions\PageNotFoundException;
@@ -48,7 +49,11 @@ final class ReceiptDraft
             'base' => $base, 'return_to' => $return, 'receipt_return' => true,
             'invoice' => (int) $invoice, 'invoice_version' => FinanceSettlementRequestService::parentVersion($record),
         ]);
-        return ['token' => $token, 'csrf_token' => csrf_hash()];
+        $response = ['token' => $token, 'csrf_token' => csrf_hash()];
+        if (PatientHistoryReturn::isDestination((int) $patient, $return)) {
+            $response['return_to'] = $return;
+        }
+        return $response;
     }
 
     private static function invoice(BaseConnection $db, int $clinic, string $invoice, string $patient): ?array

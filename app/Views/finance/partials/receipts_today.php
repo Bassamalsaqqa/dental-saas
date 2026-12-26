@@ -51,8 +51,8 @@ $figures = static function (array $values) use ($label, $money): void { ?>
         <?php if (!$summary['count']): ?>
             <p><?= $label('empty') ?></p>
         <?php else: ?>
-            <details id="finance-day-rows" <?= $summary['showRows'] ? 'open' : '' ?>>
-                <summary><?= $label('rows') ?> <bdi>(<?= (int) $summary['count'] ?>)</bdi></summary>
+            <section id="finance-day-rows" aria-labelledby="day-rows-heading">
+                <h3 id="day-rows-heading"><?= $label('rows') ?> <bdi>(<?= (int) $summary['count'] ?>)</bdi></h3>
                 <ul>
                     <?php
                     $voidedFinanceIds = is_array($summary['voided_finance_ids'] ?? null) ? $summary['voided_finance_ids'] : [];
@@ -65,9 +65,37 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             }
                         }
                     }
+                    $dayPage = (int) ($summary['page'] ?? 1);
+                    $dayReturnTo = 'finance?' . http_build_query(($period ?? []) + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
+                        $recordTargetUrl = $transfer || $row['finance_id'] ? workflow_context_url($url, $dayReturnTo) : site_url($url);
+                        if ($row['finance_id']) {
+                            $recordTargetUrl .= match ($row['event_source']) {
+                                'provider_payout_payment' => !empty($row['provider_payout_id']) ? '#provider-allocation-' . (int) $row['provider_payout_id'] : '',
+                                'invoice_settlement', 'expense_settlement' => !empty($row['id']) ? '#receipt-' . (int) $row['id'] : '',
+                                'direct_transaction' => !empty($row['original_id']) ? '#receipt-links' : '',
+                                default => '',
+                            };
+                        }
+                        $correctTargetUrl = '';
+                        $reason = null;
+                        if ($row['group'] === 'gross' && !empty($row['finance_id'])) {
+                            if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])) {
+                                $paymentId = (int) $row['id'];
+                                $eligibility = $summary['invoice_receipts'][$paymentId] ?? [];
+                                if (($canCorrectInvoice ?? false) === true && ($eligibility['can_correct'] ?? false) === true) {
+                                    $correctTargetUrl = workflow_context_url($url . '?correct_receipt=' . $paymentId, $dayReturnTo)
+                                        . '#receipt-' . $paymentId;
+                                } else {
+                                    $reason = ($canCorrectInvoice ?? false) ? ($eligibility['reason'] ?? null) : 'ReceiptLink.reasonViewOnly';
+                                }
+                            } elseif (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction'
+                                && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])) {
+                                $correctTargetUrl = $recordTargetUrl . (str_contains($recordTargetUrl, '?') ? '&' : '?') . 'correct=1#receipt-links';
+                            }
+                        }
                         $method = $row['payment_method'];
                         $account = $row['liquidity_account'];
                         $rowReceiptStatus = ($row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']))
@@ -85,9 +113,11 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                                 <?php endif ?>
                             </span>
                             <div class="finance-day-ref">
-                                <a href="<?= esc(site_url($url), 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
-                                <?php if (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']) && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])): ?>
-                                    <a class="finance-day-correct" href="<?= esc(site_url('finance/' . (int) $row['finance_id'] . '?correct=1#receipt-links'), 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
+                                <?php if ($correctTargetUrl !== ''): ?>
+                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                <?php elseif ($reason): ?>
+                                    <small><?= esc(lang($reason)) ?></small>
                                 <?php endif ?>
                             </div>
                             <span>
@@ -127,10 +157,10 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         <?php endif ?>
                     </footer>
                 <?php endif ?>
-            </details>
+            </section>
         <?php endif ?>
-        <details>
-            <summary><?= $label('count') ?></summary>
+        <section>
+            <h3><?= $label('count') ?></h3>
             <p><?= $label('openingHelp') ?></p>
             <?php if ($summary['cash'] === null): ?>
                 <p class="money-warning"><?= $label('cashGap') ?></p>
@@ -155,7 +185,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                     </dl>
                 </div>
             <?php endif ?>
-        </details>
+        </section>
     <?php endif ?>
     <h3><?= $label('grossReport') ?></h3>
     <p><?= $label('scope') ?></p>

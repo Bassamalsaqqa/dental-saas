@@ -18,7 +18,7 @@ def check(*options, expected=0, env=None):
 def main():
     report = check()
     assert not report['failures'] and not report['campaign_complete']
-    assert report['view_files_present'] == report['ledger_entries'] == 321
+    assert report['view_files_present'] == report['ledger_entries'] == 322
     assert report['unfinished_views'] >= 61
     assert any('unfinished view' in m for m in check('--final', expected=1)['failures'])
     prior = check('--pr33', expected=1)

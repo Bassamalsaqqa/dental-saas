@@ -190,8 +190,9 @@ class FinanceModel extends TenantAwareModel
 
     protected function protectExpenseHistory(array $data): array
     {
-        $sensitive = \App\Services\InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS;
-        $touched = array_intersect(array_keys($data['data'] ?? []), $sensitive);
+        // Posted documents have an allowlist. An expense basis list cannot protect
+        // their identity, settlement columns or future model fields.
+        $touched = array_diff(array_keys($data['data'] ?? []), ['updated_at']);
         if ($touched === []) {
             return $data;
         }
@@ -199,7 +200,7 @@ class FinanceModel extends TenantAwareModel
         $clinicId = $this->resolveActiveClinicId();
 
         if ((int) $this->db->transDepth < 1 || !$this->db->transStatus()) {
-            throw new \DomainException('Expense history edits require an active transaction.');
+            throw new \DomainException('Finance history edits require an active transaction.');
         }
 
         $ids = $data['id'] ?? null;
@@ -207,7 +208,7 @@ class FinanceModel extends TenantAwareModel
         if (count($ids) !== 1 || (!is_int(reset($ids)) && !is_string(reset($ids)))
             || !preg_match('/^[1-9][0-9]*$/D', (string) reset($ids))
             || strlen((string) reset($ids)) > 10 || (float) reset($ids) > 2147483647) {
-            throw new \DomainException('Explicit single expense target is required.');
+            throw new \DomainException('Explicit single finance target is required.');
         }
         $id = (int) reset($ids);
 
@@ -218,9 +219,15 @@ class FinanceModel extends TenantAwareModel
         )->getRowArray();
 
         if (!$row) {
-            throw new \DomainException('Expense history target does not belong to the active clinic.');
+            throw new \DomainException('Finance history target does not belong to the active clinic.');
         }
-        if (($row['transaction_type'] ?? '') !== 'expense') {
+        if (in_array($row['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)
+            && (array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)
+                || \App\Services\ReceiptAllocation::history($this->db, $clinicId, $id, true))) {
+            throw new \DomainException('Posted financial terms cannot be edited directly.');
+        }
+        if (($row['transaction_type'] ?? '') !== 'expense'
+            || !array_intersect($touched, \App\Services\InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS)) {
             return $data;
         }
 
@@ -582,20 +589,7 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        if (!empty($search)) {
-            $builder->groupStart()
-                ->like('finances.id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('finances.description', $search)
-                ->orLike('finances.transaction_id', $search)
-                ->orLike('finances.counterparty_name', $search)
-                ->orLike('finances.expense_category', $search)
-                ->orLike('finances.transaction_type', $search)
-                ->orLike('finances.payment_status', $search)
-                ->groupEnd();
-        }
+        $this->applyDirectorySearch($builder, (string) $search);
 
         $rows = $builder->orderBy($orderColumn, $orderDir)->limit($limit, $offset)->find();
         return $this->withInvoiceCorrectionBalances($rows, (int) $clinicId);
@@ -610,22 +604,30 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        if (!empty($search)) {
-            $builder->groupStart()
-                ->like('finances.id', $search)
-                ->orLike('patients.first_name', $search)
-                ->orLike('patients.last_name', $search)
-                ->orLike('patients.phone', $search)
-                ->orLike('finances.description', $search)
-                ->orLike('finances.transaction_id', $search)
-                ->orLike('finances.counterparty_name', $search)
-                ->orLike('finances.expense_category', $search)
-                ->orLike('finances.transaction_type', $search)
-                ->orLike('finances.payment_status', $search)
-                ->groupEnd();
-        }
+        $this->applyDirectorySearch($builder, (string) $search);
 
         return $builder->countAllResults();
+    }
+
+    private function applyDirectorySearch($builder, string $search): void
+    {
+        $normalized = \App\Libraries\PersonNameSearch::normalize($search);
+        if ($normalized === '') {
+            return;
+        }
+
+        $literal = \App\Libraries\PersonNameSearch::literal($builder, $normalized);
+        $builder->groupStart()
+            ->like('finances.id', $literal);
+        \App\Libraries\PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $normalized);
+        $builder->orLike('patients.phone', $literal)
+            ->orLike('finances.description', $literal)
+            ->orLike('finances.transaction_id', $literal)
+            ->orLike('finances.counterparty_name', $literal)
+            ->orLike('finances.expense_category', $literal)
+            ->orLike('finances.transaction_type', $literal)
+            ->orLike('finances.payment_status', $literal)
+            ->groupEnd();
     }
 
     public function getFinanceStatsByClinic($clinicId, $startDate = null, $endDate = null)

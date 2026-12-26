@@ -17,15 +17,23 @@ if ($moneyMode === 'payables') {
     ]);
     $moneyBills = array_map(static function (array $row) use ($billFields): array {
         $bill = array_intersect_key($row, $billFields);
-        $bill['total_formatted'] = formatCurrency((float) ($row['total_amount'] ?? 0));
-        $bill['balance_formatted'] = formatCurrency((float) ($row['balance_due'] ?? 0));
+        $hasUnit = array_key_exists('booked_currency', $row);
+        $bill['total_formatted'] = $hasUnit
+            ? \App\Services\ProviderCurrencySummary::native($row['total_amount'] ?? null, $row['booked_currency'] ?? null)
+            : formatCurrency((float) ($row['total_amount'] ?? 0));
+        $bill['balance_formatted'] = $hasUnit
+            ? \App\Services\ProviderCurrencySummary::native($row['balance_due'] ?? null, $row['booked_currency'] ?? null)
+            : formatCurrency((float) ($row['balance_due'] ?? 0));
         if (array_key_exists('amount_paid', $row)) {
-            $bill['paid_formatted'] = formatCurrency((float) $row['amount_paid']);
+            $bill['paid_formatted'] = $hasUnit
+                ? \App\Services\ProviderCurrencySummary::native($row['amount_paid'] ?? null, $row['booked_currency'] ?? null)
+                : formatCurrency((float) $row['amount_paid']);
         }
         return $bill;
     }, $moneyView ? ($rows ?? []) : []);
 }
 $moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'finance/getFinancesData':($moneyMode==='partners'?'providers/data':'finance/payouts/data')),'base'=>base_url('finance'),'statsUrl'=>in_array($moneyMode,['payouts','payables'],true)?null:base_url($moneyMode==='ledger'?'finance/stats':'providers/stats'),'supplierUrl'=>base_url('inventory/suppliers/quick-create'),
+    'ledgerReturn' => $ledger_return ?? null,
     'localRows' => $moneyBills,
     'currencyUnknown' => lang('Finance.providerCurrencyUnknown'),
     'permissions' => [
@@ -64,6 +72,9 @@ $moneyConfig['labels']['originalAmount']=lang('Finance.originalAmount');
 $moneyConfig['labels']['linkedRefund']=lang('Finance.linkedRefund');
 $moneyConfig['labels']['linkedVoid']=lang('Finance.linkedVoid');
 $moneyConfig['labels']['netReceived']=lang('ReceiptLink.netBacked');
+$moneyConfig['labels']['correctPayment']=lang('ReceiptLink.correct');
+$moneyConfig['labels']['editDetailsOnly']=lang('ReceiptLink.editDetailsOnly');
+$moneyConfig['labels']['internalNote']=lang('Finance.internalNote');
 foreach(['payment'=>'payment','invoice'=>'invoice','refund'=>'refund','adjustment'=>'adjustment','expense'=>'expenseTransaction'] as $key=>$label)$moneyConfig['types'][$key]=lang('Finance.'.$label);
 foreach(['paid','pending','partial','overdue','cancelled','unpaid','void'] as $key)$moneyConfig['statuses'][$key]=lang('Finance.'.$key);
 $moneyConfig['statuses']['partially_refunded']=lang('ReceiptLink.partiallyRefunded');

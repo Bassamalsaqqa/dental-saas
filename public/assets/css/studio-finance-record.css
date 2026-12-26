@@ -46,6 +46,17 @@
     .fr-invoice-balance > .button { flex: 1 1 auto; }
 }
 /* Receipt identifiers and the amount next to them must remain legible in wide histories. */
+#selected-receipt-actions:focus { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+#selected-receipt-actions bdi, .fr-table .receipt-copy bdi { white-space: nowrap; }
+#selected-receipt-actions .button { min-inline-size: 0; line-height: 1.35; }
+.fr-selected-facts {
+    display: flex; flex-wrap: wrap; gap: 4px 16px;
+    font-size: var(--studio-font-17, 17px); font-variant-numeric: tabular-nums;
+}
+@media (max-width: 480px) {
+    #selected-receipt-actions { padding-inline: 10px; }
+    #selected-receipt-actions .button { padding-inline: 8px; }
+}
 .studio .fr-table .grid-cell:has(> .receipt-copy) {
     height: auto;
     max-height: none;
@@ -89,6 +100,18 @@
 .receipt-links summary { cursor: pointer; font-weight: 700; min-block-size: 48px; padding-block: 12px; display: grid; gap: 2px; list-style-position: inside; }
 .receipt-links summary small { font-weight: 400; font-size: var(--studio-font-14, 14px); color: var(--color-ink-muted); }
 .receipt-links summary:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; border-radius: 6px; }
+#receipt-correction-heading { scroll-margin-block-start: 16px; }
+#receipt-correction-heading > span { display: block; font-size: var(--studio-font-17, 17px); margin-block-start: 4px; }
+#receipt-correction-heading ~ .rl-op > summary > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#receipt-correction-heading ~ .rl-op > summary > span::after {
+    content: ""; flex: none; inline-size: 9px; block-size: 9px;
+    border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg);
+}
+#receipt-correction-heading ~ .rl-op[open] > summary > span::after { transform: rotate(225deg); }
+@media (max-width: 600px) {
+    /* Keep all permitted choices together. Opening one reveals its effects before any fields. */
+    #receipt-correction-heading ~ .rl-op:not([open]) > summary > small { display: none; }
+}
 .receipt-links .rl-form { max-inline-size: 38rem; display: grid; gap: 12px; margin-block-start: 6px; }
 .receipt-links .rl-field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 12px; }
 .receipt-links .rl-field { display: grid; gap: 4px; min-width: 0; }

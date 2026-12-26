@@ -21,6 +21,7 @@ function base_url($path = '') { return '/' . $path; }
 function site_url($path) { return base_url($path); }
 function formatDate($date) { return $date; }
 function formatCurrency($amount) { return number_format($amount, 2) . ' ILS'; }
+function getCurrencySymbol() { return 'ILS'; }
 function esc($text) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function lang($key, $args = []) {
     static $labels = [];
@@ -91,6 +92,24 @@ foreach (['en', 'ar'] as $locale) {
         check(substr_count($dialog, 'Income &amp; notes') === 1 && substr_count($dialog, 'Income error') === 1
             && str_contains($dialog, 'href="#amountOriginal"'), 'only the submitted dialog restores notes and errors');
         $page = view('finance/create', $data + ['patients' => [['id' => 73]], 'transaction_type_preset' => 'payment']);
+        $drawers = view('patient/partials/context_quick_drawers', $data + [
+            'patient' => ['id'=>73], 'patient_command_base_currency'=>'ILS',
+        ]);
+        check(preg_match('~<form id="patientPaymentDrawerForm".*?</form>~s', $drawers, $forms), 'payment drawer');
+        $payment = $forms[0];
+        $canReceive = count($permissions) === 2;
+        check(substr_count($payment, $context) === 1 && substr_count($payment, 'name="csrf"') === 1
+            && substr_count($payment, 'name="request_key"') === 1 && str_contains($payment, 'name="creation_identity"')
+            && str_contains($payment, 'name="return_to" data-patient-return value="patient/73"'), 'drawer identity');
+        check(str_contains($payment, esc(lang('Finance.otherMoneyReceivedHelp'))), 'drawer explains standalone');
+        check(str_contains($payment, esc(lang('ReceiptHandoff.denied'))) === !$canReceive, 'drawer colleague guidance');
+        check(substr_count($drawers, 'data-receipt-handoff=') === (int) $canReceive, 'only payment offers handoff');
+        check(preg_match('/<a data-patient-statement [^>]*\bhidden\b/', $payment) === (int) $canReceive,
+            'drawer cannot navigate away while the invoice module is loading');
+        check(str_contains($payment, 'type="button" data-invoice-retry hidden') === $canReceive, 'non-submitting retry');
+        foreach (['data-invoice-continue','data-patient-statement','account=73','finance/receipt-draft','data-invoice-options'] as $field) {
+            check(str_contains($payment, $field) === $canReceive, 'drawer grant for ' . $field);
+        }
         check(substr_count($dialog, $context) === 2 && substr_count($page, $context) === 1,
             'transaction and expense templates and full page use current context');
         foreach ([$dialog, $page] as $html) {
@@ -100,6 +119,7 @@ foreach (['en', 'ar'] as $locale) {
             check(str_contains($html, 'data-show-patient-code'), 'duplicate patient identifier');
             check(str_contains($html, esc(lang('ReceiptHandoff.denied'))) === (count($permissions) < 2), 'permission handoff');
             check(substr_count($html, 'data-patient-statement') === (int) (count($permissions) === 2), 'settlement grants');
+            check(!preg_match('/<a data-patient-statement [^>]*\bhidden\b/', $html), 'retain full form fallback');
         }
     }
     check(str_contains($dialog, 'data-open-on-load="true"') && str_contains($dialog, 'value="payment" selected')

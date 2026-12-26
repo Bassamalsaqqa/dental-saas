@@ -21,7 +21,7 @@ Read `error.code` from `{"error":{"code":"unauthenticated","message":"Authentica
 
 ## Optional conditional writes
 
-Local candidate on `c11a95fe`, outside [installed PR 32](PROJECT_STATE.md). Under `/api/v1/`, copy the quoted strong `ETag` from detail GET into `If-Match` on the same URL for [appointments/{id}](../app/Controllers/Api/Appointment.php) PUT or [finances/{id}](../app/Controllers/Api/Finance.php) PUT/DELETE. Omission keeps legacy behavior without stale-read detection. Permissions, concealment, amendment and history restrictions still apply.
+Under `/api/v1/`, copy the quoted strong `ETag` from detail GET into `If-Match` on the same URL for [appointments/{id}](../app/Controllers/Api/Appointment.php) PUT or [finances/{id}](../app/Controllers/Api/Finance.php) PUT/DELETE. Omission keeps legacy behavior without stale-read detection. Permissions, concealment, amendment and history restrictions still apply. See [finance creation and edit rules](APP_API_CONTRACT.md#finance-creation-and-edits).
 
 [Under lock](../app/Libraries/ApiEntityTag.php), any matching strong tag in a valid list suffices. A lone `*` checks existence only. Stale, empty, unquoted or weak-only conditions reject the write with `status` 412, `error` `PRECONDITION_FAILED` and `messages.error`. Refetch and review before resubmitting. [Session patient PATCH](APP_API_CONTRACT.md#optional-conditional-edits) retains CSRF and its own error envelope. [Header cases](../tests/standalone/ApiEntityTag.php).
 

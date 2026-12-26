@@ -6,6 +6,7 @@ use App\Controllers\BaseController;
 use App\Models\ControlPlaneAuditModel;
 use App\Models\ClinicModel;
 use App\Libraries\ActivityPresentation;
+use App\Libraries\PersonNameSearch;
 
 class ActivityLog extends BaseController
 {
@@ -73,11 +74,14 @@ class ActivityLog extends BaseController
             if (is_numeric($userId)) {
                 $builder->where('control_plane_audits.actor_user_id', $userId);
             } else {
-                $builder->groupStart()
-                    ->like('users.first_name', $userId)
-                    ->orLike('users.last_name', $userId)
-                    ->orLike('users.email', $userId)
-                    ->groupEnd();
+                $normalizedUser = PersonNameSearch::normalize((string) $userId);
+                if ($normalizedUser !== '') {
+                    $literalUser = PersonNameSearch::literal($builder, $normalizedUser);
+                    $builder->groupStart();
+                    PersonNameSearch::whereFullName($builder, 'users.first_name', 'users.last_name', $normalizedUser);
+                    $builder->orLike('users.email', $literalUser)
+                        ->groupEnd();
+                }
             }
         }
 

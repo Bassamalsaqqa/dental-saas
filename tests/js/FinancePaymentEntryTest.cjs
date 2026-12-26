@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { test } = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../../public/assets/js/studio-finance-controls.js'), 'utf8');
@@ -19,7 +20,7 @@ function openFromHash({ hash = '#record-payment', trigger = true, modal = true, 
     closest: () => ({ focus() { focused.push('earlier-receipt'); }, scrollIntoView() {} })
   } : null;
   vm.runInNewContext(source, {
-    location, requestAnimationFrame: callback => callback(),
+    location, URLSearchParams, requestAnimationFrame: callback => callback(),
     history: { state: { retained: true }, replaceState: (...args) => { replacements.push(args); location.hash = ""; } },
     document: {
       body, activeElement: body,
@@ -50,5 +51,66 @@ for (const options of [{confirmed:true}, {reviewing:true}]) {
   assert.equal(recovered.calls.length, 0, 'No new payment context can cover an outstanding receipt or history review');
   assert.equal(recovered.replacements.length, 1);
   assert.deepEqual(recovered.focused, [options.confirmed ? 'settlement-result' : 'payment-history']);
+}
+
+// The browser focuses a fragment before the first responsive grid pass.
+function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus = false, persisted = false, followHistory = false, standalone = false } = {}) {
+  const callbacks = new Map(), frames = [], events = [];
+  const hash = standalone ? '#receipt-links' : '#receipt-31';
+  const location = { hash, search };
+  const target = name => ({
+    id: name,
+    focus() { events.push(['focus', name]); },
+    scrollIntoView(options) { events.push(['scroll', name, options.block]); },
+  });
+  const row = target('row'), panel = target('actions'), result = target('settlement-result'), body = {};
+  const document = {
+    body, activeElement: {row, result, body}[initial],
+    addEventListener() {}, querySelectorAll: () => [],
+    querySelector: selector => confirmed && selector.includes('#settlement-result[autofocus]') ? result : null,
+    getElementById: id => ({'receipt-31': row, 'selected-receipt-actions': panel,
+      'receipt-links': row, 'receipt-correction-heading': panel})[id],
+  };
+  vm.runInNewContext(source, {
+    document, URLSearchParams, location,
+    requestAnimationFrame: callback => frames.push(callback),
+    window: { addEventListener: (name, callback) => callbacks.set(name, callback) },
+  });
+  callbacks.get('pageshow')({persisted});
+  if (moveFocus) document.activeElement = {};
+  if (followHistory) location.hash = '#receipt-32';
+  frames.forEach(callback => callback());
+  assert.equal(location.search, search);
+  assert.equal(location.hash, followHistory ? '#receipt-32' : hash);
+  return events;
+}
+test('standalone Correct brings the choice heading into view without stealing focus', () => {
+  const query = '?correct=1&return_to=patient%2F3%3Ftab%3Dfinances';
+  assert.deepEqual(landOnReceipt(query, {standalone:true}), [['focus','actions'], ['scroll','actions','start']]);
+  for (const option of ['moveFocus', 'persisted', 'followHistory']) {
+    assert.deepEqual(landOnReceipt(query, {standalone:true, [option]:true}), []);
+  }
+});
+assert.deepEqual(landOnReceipt('?correct_receipt=31'), [['focus','actions'], ['scroll','actions','start']]);
+for (const query of ['', '?correct_receipt=32']) {
+  assert.deepEqual(landOnReceipt(query), [['focus','row'], ['scroll','row','start']]);
+}
+const selected = '?correct_receipt=31&return_to=patient%2F3%3Ftab%3Dfinances';
+for (const initial of ['row', 'result', 'body']) {
+  test('Show the posted result when native focus starts on ' + initial, () => {
+    assert.deepEqual(landOnReceipt(selected, { confirmed: true, initial }), [
+      ['focus', 'settlement-result'], ['scroll', 'settlement-result', 'start'],
+    ]);
+  });
+}
+test('A confirmation does not override an explicit history row', () => {
+  assert.deepEqual(landOnReceipt('?correct_receipt=32', { confirmed: true }), [['focus','row'], ['scroll','row','start']]);
+});
+test('Respect a history link followed before the queued frame', () => {
+  assert.deepEqual(landOnReceipt(selected, { confirmed: true, followHistory: true }), []);
+});
+for (const confirmed of [false, true]) {
+  assert.deepEqual(landOnReceipt(selected, { confirmed, moveFocus: true }), [], 'Keep focus if the user moved on');
+  assert.deepEqual(landOnReceipt(selected, { confirmed, persisted: true }), [], 'Preserve a restored tab');
 }
 console.log('FinancePaymentEntryTest: permitted entry opens once; missing/disabled controls and unrelated fragments do not open.');

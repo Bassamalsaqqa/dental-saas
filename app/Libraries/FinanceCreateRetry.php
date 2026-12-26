@@ -70,6 +70,9 @@ final class FinanceCreateRetry
             $draft['clinical_charge_line_ids'] = $post['clinical_charge_line_ids'];
         }
         $key = $post['checkout_request_key'] ?? null;
+        if (isset($post['request_key']) && \App\Services\FinanceSettlementRequestService::validCreationKey($post['request_key'])) {
+            $draft['request_key'] = $post['request_key'];
+        }
         if (!$drawer && is_string($key) && preg_match('/^[A-Za-z0-9_-]{24,128}$/D', $key)) {
             $draft['checkout_request_key'] = $key;
             $draft += FormRetry::fields($request, ['initial_payment_amount', 'initial_receipt']);

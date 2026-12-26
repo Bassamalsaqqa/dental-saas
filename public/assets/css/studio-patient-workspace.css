@@ -144,6 +144,7 @@
 .patient-workspace .patient-record-table{min-width:1100px}
 .patient-record-table .patient-table-action{display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-weight:750;text-decoration:none}
 .patient-record-title{font-weight:750}
+.patient-record-table[data-record-type="finances"] .patient-record-title bdi{white-space:nowrap}
 .patient-record-subtitle{font-size:var(--studio-font-14,14px);color:var(--color-ink-muted)}
 .patient-record-table td a{font-weight:700}
 .patient-table-actions{display:flex;flex-wrap:wrap;gap:8px;max-inline-size:100%}
@@ -206,6 +207,13 @@
 .app-drawer i{display:none}
 .app-drawer .hidden{display:none}
 .app-drawer form{display:grid;gap:20px}
+#patientPaymentDrawer .receive-invoices [hidden] { display: none; }
+#patientPaymentDrawer .receive-invoices { min-width: 0; overflow-wrap: anywhere; }
+#patientPaymentDrawer .receive-invoices p { margin: 0; }
+#patientPaymentDrawer .money-export-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#patientPaymentDrawer .receive-invoices :is(a, button) { min-block-size: 44px; white-space: normal; text-align: start; }
+#patientPaymentDrawer [data-invoice-status]:not(:empty) { margin-block: 8px; font-weight: 700; }
+#patientPaymentDrawer [data-invoice-options] ul { list-style: none; margin-block: 8px; padding: 0; display: grid; gap: 8px; }
 .app-drawer form label{display:block;font-size:var(--studio-font-17,17px);font-weight:700;margin-bottom:8px}
 .app-drawer input:not([type=hidden]):not([type=checkbox]):not([type=radio]),.app-drawer select,.app-drawer textarea{font:inherit;font-size:var(--studio-font-17,17px);color:var(--color-ink);background:var(--color-control);border:0;border-radius:8px;min-height:44px;width:100%;padding:10px 12px;box-sizing:border-box}
 .app-drawer input[type=checkbox],.app-drawer input[type=radio]{width:21px;height:21px;accent-color:var(--color-action)}
@@ -281,9 +289,9 @@
 .patient-workspace button:not(.grid-cell-reader){font-weight:750}
 .patient-finance-workspace .patient-statement{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
 @media(max-width:650px){
-.patient-filter-strip>div:last-child{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%;gap:12px}
+.patient-filter-strip>div:last-child{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));width:100%;gap:12px}
 .patient-filter-strip input{width:100%;min-width:0}
-.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px}
+.patient-filter-strip button{width:100%;font-size:var(--studio-font-16,16px);padding:12px;grid-column:1/-1;white-space:normal}
 .patient-finance-workspace .patient-statement{grid-template-columns:repeat(2,minmax(0,1fr))}
 .patient-finance-workspace .patient-statement>div:first-child{grid-column:1/-1}
 .patient-finance-workspace .patient-statement>div:first-child dd{font-size:var(--studio-font-22,22px)}}

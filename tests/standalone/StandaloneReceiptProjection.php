@@ -5,10 +5,15 @@ namespace CodeIgniter\Database {
     {
         public bool $installed = false;
         public array $links = [];
+        public array $payments = [];
+        private string $table;
         public bool $locked = false;
-        public function tableExists($table) { return $this->installed && $table === 'finance_receipt_links'; }
+        public function tableExists($table) { return $this->installed && in_array($table, ['finance_receipt_links', 'finance_payments'], true); }
+        public function prefixTable($name) { return $name; }
+        public function escapeIdentifiers($name) { return $name; }
         public function table($table) {
             if (!$this->tableExists($table)) throw new \RuntimeException('Unexpected table');
+            $this->table = $table;
             return $this;
         }
         public function where($key, $value) {
@@ -16,12 +21,12 @@ namespace CodeIgniter\Database {
             return $this;
         }
         public function whereIn($key, $ids) {
-            if ($key !== 'receipt_id' || $ids !== [3]) throw new \RuntimeException('Wrong receipt scope');
+            if ($key !== ($this->table === 'finance_payments' ? 'finance_id' : 'receipt_id') || $ids !== [3]) throw new \RuntimeException('Wrong receipt scope');
             return $this;
         }
         public function getCompiledSelect() { return 'fixture'; }
         public function query($sql) { $this->locked = str_ends_with($sql, ' FOR UPDATE'); return $this; }
-        public function getResultArray() { return $this->links; }
+        public function getResultArray() { return $this->table === 'finance_payments' ? $this->payments : $this->links; }
         public function __call($name, $args) { return $this; }
     }
 }
@@ -46,7 +51,7 @@ namespace {
     function lang($key) { return $key; }
     function check($ok, $why) { if (!$ok) throw new RuntimeException($why); }
     $app = dirname(__DIR__, 2) . '/app/';
-    foreach (['InvoiceCorrectionMoney','ReceiptAllocation','StandaloneReceiptProjection',
+    foreach (['InvoiceCorrectionMoney','ReceiptAllocation','StandaloneReceiptProjection','FinanceBookedCurrency',
         'ProviderCurrencySummary','FinanceDocumentSummary','FinanceStatementReadService'] as $name) {
         require $app . "Services/$name.php";
     }
@@ -73,7 +78,7 @@ namespace {
     $db->installed = true;
     check($project() === $rows && $tag->invoke($api, $receipt, $receipt) === $old, 'No historical credit or ETag churn');
 
-    $leg = ['id'=>1, 'receipt_id'=>3, 'invoice_id'=>8, 'operation'=>'apply', 'amount_base'=>'120.01',
+    $leg = ['id'=>1, 'clinic_id'=>7, 'receipt_id'=>3, 'invoice_id'=>8, 'operation'=>'apply', 'amount_base'=>'120.01',
         'currency'=>'ILS', 'reason'=>'private'];
     $db->links = [$leg];
     [$applied, $unchanged, $foreign] = $project();
@@ -94,7 +99,11 @@ namespace {
     check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
         'refund_base'=>'0.00','net_base'=>'200.00','allocated_base'=>'100.00','available_base'=>'100.00',
         'refundable_base'=>'100.00'], 'Release restored available and refundable without private fields');
-    $db->links[] = ['id'=>7,'invoice_id'=>null,'operation'=>'refund','amount_base'=>'25.00'] + $leg;
+    $db->links[] = ['id'=>7,'invoice_id'=>null,'operation'=>'refund','amount_base'=>'25.00',
+        'business_date'=>'2026-12-21','void_payment_id'=>17] + $leg;
+    check($project()[0]['standalone_receipt']['net_base'] === null, 'Missing child cannot establish a refund');
+    $event = ['clinic_id'=>7, 'finance_id'=>3, 'currency'=>'ILS', 'exchange_rate'=>'1.000000', 'payment_date'=>'2026-12-21'];
+    $db->payments = [['id'=>17, 'type'=>'refund', 'amount'=>'25.00', 'amount_original'=>'25.00'] + $event];
     check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
         'refund_base'=>'25.00','net_base'=>'175.00','allocated_base'=>'100.00','available_base'=>'75.00',
         'refundable_base'=>'75.00'], 'Refund reduced net, available and refundable without inflating allocated');
@@ -109,7 +118,9 @@ namespace {
         check(StandaloneReceiptProjection::position($receipt, [$invalid + $leg]) === $unknown, 'Invalid history');
     }
 
-    $db->links = [['invoice_id'=>null,'operation'=>'void','amount_base'=>'200.00'] + $leg];
+    $db->links = [['invoice_id'=>null,'operation'=>'void','amount_base'=>'200.00',
+        'business_date'=>'2026-12-21', 'void_payment_id'=>18] + $leg];
+    $db->payments = [['id'=>18, 'type'=>'void', 'amount'=>'200.00', 'amount_original'=>'200.00'] + $event];
     $voided = $project()[0];
     check($voided['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'200.00',
         'refund_base'=>'0.00','net_base'=>'0.00','allocated_base'=>'0.00','available_base'=>'0.00',
@@ -127,6 +138,7 @@ namespace {
         && $totals['Finance.netCashReceived'] === '175.00 ILS' && $totals['Finance.balanceDue'] === '325.00 ILS',
         'Refund counted once with no duplicate cash');
     $db->links = [$leg, ['id'=>9,'amount_base'=>'79.99'] + $leg];
+    $db->payments = [];
     $fullNoRefund = $project()[0];
     $totals = $account($fullNoRefund, [], '300.00');
     check($totals['Finance.netCashReceived'] === '200.00 ILS' && $totals['Finance.balanceDue'] === '300.00 ILS', 'No duplicate cash');

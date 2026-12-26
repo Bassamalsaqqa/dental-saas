@@ -18,6 +18,14 @@ $opHistoryKeys = [
 
 $recordId = (int) $record['id'];
 $url = site_url('finance/' . $recordId);
+$panelReturnTo = is_string($panel['return_to'] ?? null) && $panel['return_to'] !== '' ? $panel['return_to'] : null;
+$linkUrl = static function (array $params = []) use ($url, $panelReturnTo): string {
+    if ($panelReturnTo !== null) {
+        $params['return_to'] = $panelReturnTo;
+    }
+    $query = http_build_query(array_filter($params, static fn($v): bool => $v !== null && $v !== ''));
+    return $url . ($query !== '' ? '?' . $query : '') . '#receipt-links';
+};
 $action = esc($url . '/receipt-link', 'attr');
 $clinic = (int) $record['clinic_id'];
 $isInvoiceRecord = ($record['transaction_type'] ?? '') === 'invoice';
@@ -100,7 +108,7 @@ if (!$liquidityOptions) {
     }
 }
 
-if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($panel['message'])) {
+if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($panel['restricted_reason']) && empty($panel['message'])) {
     return;
 }
 
@@ -135,7 +143,7 @@ $reasonOptionsByOp = [
     ],
 ];
 $canShowClassify = $writesEnabled && $canEdit && $canClassify && !$isVoid && !$isInvoiceRecord && !$history;
-$renderClassifyForm = static function (array $targetClasses, string $summaryKey, int $pageNum = 1, string $draftReason = '', bool $open = false) use ($action, $clinic, $unit, $t, $tRaw, $reasonOptionsByOp): void {
+$renderClassifyForm = static function (array $targetClasses, string $summaryKey, int $pageNum = 1, string $draftReason = '', bool $open = false) use ($action, $clinic, $unit, $t, $tRaw, $reasonOptionsByOp, $panelReturnTo): void {
     $hasDraftReason = $draftReason !== '';
     ?>
     <details class="rl-op" name="receipt-correction" data-rl-op="classify"<?= $open ? ' open' : '' ?>>
@@ -150,6 +158,7 @@ $renderClassifyForm = static function (array $targetClasses, string $summaryKey,
             <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
             <input type="hidden" name="page" value="<?= $pageNum ?>">
             <input type="hidden" name="operation" value="classify">
+            <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
 
             <p class="rl-effect rl-effect--neutral">
                 <strong><?= $t('noCashChanges') ?></strong>
@@ -235,7 +244,7 @@ $jsConfig = [
             <strong><?= $msgText((string) $panel['message']) ?></strong>
             <?php if ($panel['message'] === 'saved' && $canApplyNow): ?>
                 <p><?= $t('savedNextApply') ?></p>
-                <a class="button secondary" href="<?= esc($url . '?correct=1#receipt-links', 'attr') ?>"><?= $t('continueApply') ?></a>
+                <a class="button secondary" href="<?= esc($linkUrl(['correct' => 1, 'receipt_action' => 'apply']), 'attr') ?>"><?= $t('continueApply') ?></a>
             <?php endif ?>
         </div>
     <?php endif ?>
@@ -356,11 +365,12 @@ $jsConfig = [
                     <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
                     <input type="hidden" name="key" value="<?= esc($review['input']['key'], 'attr') ?>">
                     <input type="hidden" name="confirm" value="1">
+                    <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
                     <div class="rl-actions">
                         <button type="submit" class="button primary<?= $isDangerOp ? ' rl-button-danger' : '' ?>" data-rl-submit><?= $t('confirm_' . $operation) ?></button>
                         <?php $backPage = max(1, (int) ($review['page'] ?? ($panel['return_page'] ?? ($choices['page'] ?? 1)))); ?>
-                        <a class="button secondary" data-rl-back-to-actions data-rl-preserves-draft="<?= !empty($panel['draft_preserved']) ? '1' : '0' ?>" href="<?= esc($url . '?correct=1' . ($backPage > 1 ? '&page=' . $backPage : '') . (!empty($panel['draft_preserved']) && isset($review['draft_ref']) ? '&draft=' . $review['draft_ref'] : '') . '#receipt-links', 'attr') ?>"><?= $t('backToActions') ?></a>
-                        <a class="button secondary" href="<?= esc($url . '#receipt-links', 'attr') ?>"><?= $t('cancel') ?></a>
+                        <a class="button secondary" data-rl-back-to-actions data-rl-preserves-draft="<?= !empty($panel['draft_preserved']) ? '1' : '0' ?>" href="<?= esc($linkUrl(['correct' => 1, 'page' => $backPage > 1 ? $backPage : null, 'draft' => (!empty($panel['draft_preserved']) && isset($review['draft_ref'])) ? $review['draft_ref'] : null]), 'attr') ?>"><?= $t('backToActions') ?></a>
+                        <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
                     </div>
                 </form>
             <?php else: ?>
@@ -368,7 +378,7 @@ $jsConfig = [
                     <p><?= $t(!$writesEnabled ? 'writesDisabled' : 'restricted') ?></p>
                 </div>
                 <div class="rl-actions">
-                    <a class="button secondary" href="<?= esc($url . '#receipt-links', 'attr') ?>"><?= $t('cancel') ?></a>
+                    <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
                 </div>
             <?php endif ?>
         </div>
@@ -401,11 +411,14 @@ $jsConfig = [
             <?php else: ?>
                 <p><?php if (!empty($panel['restricted_reason']) && is_string($panel['restricted_reason'])): ?><?= $msgText($panel['restricted_reason']) ?><?php else: ?><?= $t('restricted') ?><?php endif ?></p>
             <?php endif ?>
-            <?php if ($evidenceNeeded !== '' && $evidenceNeeded !== 'none'): ?>
+            <?php if (!in_array($evidenceNeeded, ['', 'none', 'manager_reconciliation'], true)): ?>
                 <?php $evKey = 'evidence_' . $evidenceNeeded; ?>
                 <?php if ($tRaw($evKey) !== 'ReceiptLink.' . $evKey): ?>
                     <p class="rl-meta"><?= $t($evKey) ?></p>
                 <?php endif ?>
+            <?php endif ?>
+            <?php if (!$requiresClassification && !$canShowClassify && $classStatus !== 'classified_income' && ($panel['restricted_reason'] ?? '') !== 'reasonViewOnly'): ?>
+                <p><?= $t('reconcileEvidence') ?></p>
             <?php endif ?>
             <?php if ($reviewerRole !== ''): ?>
                 <?php $revKey = 'reviewer_' . $reviewerRole; ?>
@@ -415,6 +428,15 @@ $jsConfig = [
             <?php endif ?>
             <?php if ($refundedCents > 0): ?>
                 <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
+            <?php endif ?>
+            <?php if (!empty($panel['contract_url'])): ?>
+                <a class="button secondary" href="<?= esc($panel['contract_url'], 'attr') ?>"><?= $t('openContract') ?></a>
+            <?php elseif (!empty($panel['payout_link'])): ?>
+                <a class="button secondary" href="#provider-payouts"><?= $t('openPayouts') ?></a>
+            <?php elseif (!empty($panel['clinical_source_url']) && ($panel['restricted_reason'] ?? '') === 'reasonClinicalLink'): ?>
+                <div class="rl-actions">
+                    <a class="button secondary" href="<?= esc((string) $panel['clinical_source_url'], 'attr') ?>"><?= esc(lang('Finance.viewClinicalRecord')) ?></a>
+                </div>
             <?php endif ?>
         </div>
         <?php if ($classStatus === 'classified_income' && $canShowClassify):
@@ -496,13 +518,39 @@ $jsConfig = [
             <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
         <?php endif ?>
 
-        <?php if (!$writesEnabled || !$canEdit || !$allowedOps): ?>
+        <?php if ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
+            && ($record['transaction_type'] ?? '') === 'payment' && $writesEnabled && $canEdit): ?>
+            <?php
+            $canFindPatient = ($panel['can_find_patient'] ?? false) === true;
+            $canCreatePayment = $canFindPatient && ($panel['can_create_payment'] ?? false) === true;
+            $replacementReturn = 'finance/' . $recordId;
+            if ($canCreatePayment && $panelReturnTo !== null
+                && \App\Libraries\PatientHistoryReturn::isDestination((int) ($record['patient_id'] ?? 0), $panelReturnTo)) {
+                $ledger = (string) parse_url($panelReturnTo, PHP_URL_QUERY);
+                if (str_starts_with($ledger, 'tab=finances')) $replacementReturn .= '?' . $ledger;
+            }
+            ?>
+            <div class="rl-notice rl-notice--status">
+                <strong><?= $t('voidDuplicate') ?></strong>
+                <p><?= $t('voidDetails') ?></p>
+                <p><?= $t('voidPatient') ?></p>
+                <p><?= $t($canCreatePayment ? 'voidRecordOnce' : 'voidHandoff') ?></p>
+                <?php if ($canFindPatient): ?>
+                    <div class="rl-actions">
+                        <a class="button secondary" href="<?= esc(site_url('patient'), 'attr') ?>"><?= $t('findPatient') ?></a>
+                        <?php if ($canCreatePayment): ?>
+                            <a class="button secondary" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', $replacementReturn), 'attr') ?>"><?= $t('recordVerifiedPayment') ?></a>
+                        <?php endif ?>
+                    </div>
+                <?php endif ?>
+            </div>
+        <?php elseif (!$writesEnabled || !$canEdit || !$allowedOps): ?>
             <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices): ?>
                 <p class="rl-meta"><?= $t('noEligibleActions') ?></p>
             <?php endif ?>
         <?php elseif (!$choices): ?>
             <div class="rl-actions">
-                <a class="button primary" href="<?= esc($url . '?correct=1#receipt-links', 'attr') ?>"><?= $t('correct') ?></a>
+                <a class="button primary" href="<?= esc($linkUrl(['correct' => 1]), 'attr') ?>"><?= $t('correct') ?></a>
             </div>
         <?php else:
             $onlySource = count($linkedMap) === 1 ? (int) array_key_first($linkedMap) : null;
@@ -551,12 +599,17 @@ $jsConfig = [
             if ($supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0))) $tasks[] = 'refund';
             if ($supportsOp('void') && !$isVoid) $tasks[] = 'void';
 
-            $defaultOpen = in_array('apply', $tasks, true) ? 'apply' : ($tasks[0] ?? null);
+            // General correction is a choice. Only resume a permitted operation.
+            $defaultOpen = count($tasks) === 1 ? $tasks[0] : null;
+            if (!empty($continueApply) && in_array('apply', $tasks, true)) {
+                $defaultOpen = 'apply';
+            }
             $draft = is_array($panel['draft'] ?? null) ? $panel['draft'] : [];
             $draftOp = is_string($draft['operation'] ?? null) && in_array($draft['operation'], $tasks, true) ? $draft['operation'] : '';
             if ($draftOp !== '') {
                 $defaultOpen = $draftOp;
             }
+            $showChoices = count($tasks) > 1 && !$defaultOpen && !$draft && empty($panel['message']);
             $draftTargetIneligible = false;
             if (is_string($draft['operation'] ?? null) && in_array($draft['operation'], ['apply', 'move'], true)) {
                 foreach (['target', 'second'] as $draftField) {
@@ -582,8 +635,17 @@ $jsConfig = [
             };
             $refundTreasury = new FinanceTreasuryService();
         ?>
-            <h2 tabindex="-1" autofocus><?= $t('correct') ?></h2>
-            <p class="rl-meta"><?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
+            <h2 tabindex="-1" autofocus<?= $showChoices ? ' id="receipt-correction-heading"' : '' ?>>
+                <?= $t('correct') ?>
+                <?php if ($showChoices): ?>
+                    <bdi dir="ltr">#<?= esc($record['transaction_id'] ?? $recordId) ?></bdi>
+                    <?php if ($totalCents > 0): ?>
+                        <span><?= $t('netBacked') ?> <bdi dir="ltr"><?= esc(Money::decimal($netBacked) . ' ' . $unit) ?></bdi></span>
+                    <?php endif ?>
+                <?php endif ?>
+            </h2>
+            <p class="rl-meta"><?php if (in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
+                <?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
 
             <?php if (!empty($choices['uncertain']) || !empty($choices['incompatible'])): ?>
                 <p class="rl-notice rl-notice--warning"><?= $t('partial') ?></p>
@@ -614,7 +676,9 @@ $jsConfig = [
                         <?php foreach (['previous' => -1, 'next' => 1] as $label => $step):
                             $page = $choicePage + $step;
                             if ($page < 1 || $page > $choicePages) continue; ?>
-                            <a class="button secondary" data-rl-pager-link href="<?= esc($url . '?correct=1&page=' . $page . '#receipt-links', 'attr') ?>"><?= $t($label) ?></a>
+                            <a class="button secondary" data-rl-pager-link href="<?= esc($linkUrl([
+                                'correct' => 1, 'page' => $page, 'receipt_action' => !empty($continueApply) ? 'apply' : null,
+                            ]), 'attr') ?>"><?= $t($label) ?></a>
                         <?php endforeach ?>
                     </div>
                     <p class="rl-meta"><?= $t('olderInvoiceHint') ?></p>
@@ -713,6 +777,7 @@ $jsConfig = [
                     <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
                     <input type="hidden" name="page" value="<?= $choicePage ?>">
                     <input type="hidden" name="operation" value="<?= $op ?>">
+                    <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
 
                     <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
                         <strong><?= $t($op === 'void' ? 'noRefund' : ($op === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
@@ -900,7 +965,7 @@ $jsConfig = [
                 $renderClassifyForm($classifyTargets, $classifyLabel, $choicePage, $classifyDraftReason, ($draft['operation'] ?? '') === 'classify');
             endif ?>
             <div class="rl-actions">
-                <a class="button secondary" data-rl-cancel="edit" href="<?= esc($url . '#receipt-links', 'attr') ?>"><?= $t('cancel') ?></a>
+                <a class="button secondary" data-rl-cancel="edit" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
             </div>
         <?php endif ?>
     <?php endif ?>
@@ -925,13 +990,16 @@ $jsConfig = [
                             <bdi dir="ltr" class="rl-history-amount"><?= esc((string) ($entry['amount_base'] ?? '') . ' ' . (string) ($entry['currency'] ?? '')) ?></bdi>
                         </div>
                         <div class="rl-history-meta">
-                            <?php if ($other): ?>
-                                <a href="<?= esc(site_url('finance/' . (int) $other) . '#receipt-links', 'attr') ?>">
+                            <?php if ($other):
+                                $otherQuery = $panelReturnTo !== null ? '?return_to=' . rawurlencode($panelReturnTo) : '';
+                                $otherCorrectQuery = '?correct=1' . ($panelReturnTo !== null ? '&return_to=' . rawurlencode($panelReturnTo) : '');
+                            ?>
+                                <a href="<?= esc(site_url('finance/' . (int) $other) . $otherQuery . '#receipt-links', 'attr') ?>">
                                     <?= $t($isInvoiceRecord ? 'receipt' : 'invoice') ?>
                                     <bdi dir="ltr"><?= esc($otherNumber) ?></bdi>
                                 </a>
                                 <?php if ($isInvoiceRecord && $canEdit && $writesEnabled): ?>
-                                    · <a class="rl-correct-link" href="<?= esc(site_url('finance/' . (int) $other) . '?correct=1#receipt-links', 'attr') ?>"><?= $t('correct') ?></a>
+                                    · <a class="rl-correct-link" href="<?= esc(site_url('finance/' . (int) $other) . $otherCorrectQuery . '#receipt-links', 'attr') ?>"><?= $t('correct') ?></a>
                                 <?php endif ?>
                             <?php endif ?>
                             <?php if (!empty($entry['reason'])): ?>

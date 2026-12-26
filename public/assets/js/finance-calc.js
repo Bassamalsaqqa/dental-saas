@@ -134,11 +134,34 @@
     sync();
   };
 
+  // Number fields can discard Arabic digits before input fires. A drawer can open
+  // before the deferred Studio script or its lazy invoice lookup has loaded.
+  window.initReceiptMoneyInputs = form => {
+    const {amount_original: amount, exchange_rate: rate} = form.elements;
+    for (const field of [amount, rate]) {
+      if (field?.type !== 'number') continue;
+      field.type = 'text';
+      field.dir = 'ltr';
+      field.inputMode = 'decimal';
+      const positive = field === amount ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
+      field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
+      field.addEventListener('input', () => {
+        const latin = window.StudioDigits?.(field.value) ?? field.value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15));
+        const normalized = latin.replace(/٫/g, '.');
+        if (normalized === field.value) return;
+        const caret = field.selectionStart;
+        field.value = normalized;
+        field.setSelectionRange(caret, caret);
+      }, true);
+    }
+  };
+
   const initForm = (target) => {
     const form = target?.matches?.('form') ? target : target?.closest?.('form');
     if (!form || form.dataset.financeCalcBound === '1') return;
     form.dataset.financeCalcBound = '1';
     bindPatientLink(form);
+    if (form.id === 'patientPaymentDrawerForm') window.initReceiptMoneyInputs(form);
 
     const field = (selector) => form.querySelector(selector);
     const amountInput = field('#amountOriginal, [name="amount_original"]');

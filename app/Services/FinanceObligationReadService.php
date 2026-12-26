@@ -177,6 +177,105 @@ final class FinanceObligationReadService
         return $actions;
     }
 
+    /** Only the visible daily page. A receipt can have later reversals outside this day. */
+    public function invoiceReceiptActions(int $clinic, array $rows, string $unit): array
+    {
+        $targets = [];
+        foreach ($rows as $row) {
+            if ($row['event_source'] === 'invoice_settlement' && $row['group'] === 'gross') {
+                $targets[(int) $row['finance_id']][(int) $row['id']] = true;
+            }
+        }
+        if (!$targets || $clinic <= 0) return [];
+
+        $ids = array_keys($targets);
+        $sql = (new InvoiceCorrectionReadService($this->db))->datedReceivableProjection($clinic, '9999-12-31', $ids);
+        $history = $this->withHistory($sql, '9999-12-31');
+        $parents = $this->db->query("SELECT id, patient_id, payment_status, created_at, booked_currency,
+            cash, outgoing, payment_count, history_unknown FROM ({$history}) p")->getResultArray();
+        $payments = [];
+        foreach ((new MoneyTrailService($this->db))->paymentRows($clinic, $ids) as $row) {
+            $payments[(int) $row['finance_id']][] = $row;
+        }
+        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, $parents, $unit, $payments);
+        $actions = [];
+        foreach ($parents as $parent) {
+            $id = (int) $parent['id'];
+            $entries = $payments[$id] ?? [];
+            $available = \App\Models\FinancePaymentModel::reversibleReceipts(
+                $entries, (float) $parent['cash'] - (float) $parent['outgoing']
+            );
+            foreach ($entries as $payment) {
+                $receipt = (int) $payment['id'];
+                if (!isset($targets[$id][$receipt]) || $payment['type'] !== 'payment') continue;
+                $issue = \App\Models\FinancePaymentModel::reversalEvidenceIssue(
+                    $payment, array_key_exists('currency', $payment) && array_key_exists('amount_original', $payment)
+                        && array_key_exists('exchange_rate', $payment),
+                    FinanceTransferService::SUPPORTED_CURRENCIES, null, (string) $parent['booked_currency'], !empty($compatible[$id])
+                );
+                $reason = match (true) {
+                    $parent['payment_status'] === 'cancelled' => 'ReceiptLink.reasonCancelled',
+                    $parent['history_unknown'] || empty($parent['patient_id'])
+                        || (int) $parent['payment_count'] !== count($entries) => 'ReceiptLink.invoiceBalanceUnavailableReason',
+                    $issue === 'bookingConflict' => 'Finance.bookingConflict',
+                    $issue !== null => 'ReceiptLink.' . $issue,
+                    !isset($available[$receipt]) => 'ReceiptLink.reasonAlreadyReversedOrUnavailable',
+                    default => null,
+                };
+                $actions[$receipt] = ['can_correct' => $reason === null, 'reason' => $reason];
+            }
+        }
+        return $actions;
+    }
+
+    /** Batched verified invoice collection eligibility matching patient/detail. */
+    public function invoiceActions(int $clinic, array $invoices, string $baseCurrency, string $today): array
+    {
+        $actions = [];
+        if ($clinic <= 0 || !$invoices) {
+            return $actions;
+        }
+        $byId = [];
+        foreach ($invoices as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            if ($id > 0 && ($row['transaction_type'] ?? '') === 'invoice') {
+                $byId[$id] = $row;
+                $actions[$id] = false;
+            }
+        }
+        if (!$byId) {
+            return $actions;
+        }
+        $projection = new InvoiceCorrectionReadService($this->db);
+        $positions = [];
+        foreach (array_chunk(array_keys($byId), 500) as $batch) {
+            // The same projection counts all children independently of the dated ones.
+            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
+            $posRows = $this->db->query(
+                "SELECT id, history_unknown, booked_currency currency, payment_count, all_payment_count, ledger_settled,
+                    CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
+                 FROM ({$sql}) p"
+            )->getResultArray();
+            foreach ($posRows as $pr) {
+                $positions[(int) $pr['id']] = $pr;
+            }
+        }
+        foreach ($byId as $id => $row) {
+            $position = $positions[$id] ?? null;
+            $unit = (string) ($position['currency'] ?? $row['booked_currency'] ?? 'UNKNOWN');
+            $evaluated = FinanceDocumentSummary::invoicePosition(
+                $row,
+                $position,
+                (int) ($position['all_payment_count'] ?? -1),
+                $unit,
+                $baseCurrency,
+                $today
+            );
+            $actions[$id] = !empty($evaluated['eligible']);
+        }
+        return $actions;
+    }
+
     /** All posted bills, using the same cutoff as statement settlement actions. */
     public function currentSupplierBills(int $clinic): string
     {
@@ -304,7 +403,7 @@ final class FinanceObligationReadService
                 s.name supplier_name, s.contact_person supplier_contact_person, s.phone supplier_phone, s.email supplier_email';
             $join = 'LEFT JOIN ' . $this->table('suppliers') . " s ON s.clinic_id={$clinic} AND s.id=a.supplier_id";
         }
-        $rows = $this->db->query("SELECT {$select}, a.gross total_amount, a.remaining balance_due,
+        $rows = $this->db->query("SELECT {$select}, a.booked_currency, a.gross total_amount, a.remaining balance_due,
                     a.effective_due due_date, a.transaction_date, a.created_at, a.days,
                     CASE WHEN a.remaining<a.gross THEN 'partial'
                          WHEN a.days>0 THEN 'overdue' ELSE 'pending' END payment_status,

@@ -225,7 +225,7 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
+    public function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
         if ($financeIds === []) {
             return [];
@@ -387,7 +387,11 @@ class MoneyTrailService
             $model = new \App\Models\FinanceModel($this->db);
             $financeRows = $model->withInvoiceCorrectionBalances($financeRows, $clinicId);
             if ($clinicId > 0) {
-                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId);
+                $children = [];
+                foreach ($paymentRows as $payment) {
+                    $children[$payment['finance_id']][] = $payment;
+                }
+                $financeRows = (new StandaloneReceiptProjection($this->db))->withBalances($financeRows, $clinicId, $children);
             }
         }
         $summary['credited'] = 0.0;
@@ -395,10 +399,12 @@ class MoneyTrailService
         $summary['credit_applied_in'] = 0.0;
         $summary['credit_applied_out'] = 0.0;
 
-        $invoiceUnits = [];
+        $invoiceUnits = $directReceipts = [];
         foreach ($financeRows as $row) {
             if (strtolower((string) ($row['transaction_type'] ?? '')) === 'invoice' && (int) ($row['id'] ?? 0) > 0) {
                 $invoiceUnits[(int) $row['id']] = ProviderCurrencySummary::currency($row['booked_currency'] ?? null);
+            } elseif (($row['transaction_type'] ?? '') === 'payment' && isset($row['id'])) {
+                $directReceipts[(int) $row['id']] = true;
             }
         }
         $mismatchedFinanceIds = [];
@@ -442,6 +448,10 @@ class MoneyTrailService
                 'unit' => $fxUnverified ? 'UNKNOWN' : $unit,
                 'invoice_id' => isset($invoiceUnits[$financeId]) ? $financeId : null,
             ];
+            // A direct receipt is itself the collection. Preserve anomalous children as evidence only.
+            if (isset($directReceipts[$financeId]) && in_array($type, ['payment', 'adjustment'], true)) {
+                continue;
+            }
             if ($type === 'payment') {
                 $cashEntries[] = $entry;
                 $paidEntries[] = $entry;
@@ -464,6 +474,7 @@ class MoneyTrailService
         $balanceDueEntries = [];
         $appliedEntries = [];
         $unappliedEntries = [];
+        $hasAmbiguousReversal = false;
         $creditEntries = ['credited' => [], 'patient_credit' => [], 'credit_applied_in' => [], 'credit_applied_out' => []];
         $hasPositiveInvoiceBalance = false;
         $hasUnverifiedInvoiceBalance = false;
@@ -508,8 +519,10 @@ class MoneyTrailService
             } elseif ($type === 'payment') {
                 // An unlinked receipt has no proven allocation. Use only the existing linked projection.
                 $receipt = $row['standalone_receipt'] ?? null;
-                if ($receipt !== null || !empty($row['standalone_receipt_ambiguous'])) {
+                $ambiguous = !empty($row['standalone_receipt_ambiguous']);
+                if ($receipt !== null || $ambiguous) {
                     $status = StandaloneReceiptProjection::status($row, $unit);
+                    $hasAmbiguousReversal = $hasAmbiguousReversal || $status['unknown'];
                     $verified = !$status['unknown'] && $unit !== 'UNKNOWN'
                         && isset($receipt['allocated_base'], $receipt['available_base'])
                         && InvoiceCorrectionMoney::cents($receipt['allocated_base']) + InvoiceCorrectionMoney::cents($receipt['available_base'])
@@ -591,6 +604,12 @@ class MoneyTrailService
                     $summary[$key . '_display'] = lang('Finance.historicalBalanceUnavailable');
                 }
             }
+        }
+
+        // Preserve the recorded events and independent currency checks. Only reconciled reversals establish net receipts.
+        if ($hasAmbiguousReversal) {
+            $summary['refunded'] = $summary['net_settled'] = null;
+            $summary['refunded_display'] = $summary['net_settled_display'] = lang('Finance.historicalBalanceUnavailable');
         }
 
         $chargedUnit = $chargedEntries ? $this->singleKnownUnit($chargedEntries) : null;

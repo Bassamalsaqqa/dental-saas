@@ -64,8 +64,12 @@ final class FinanceBookedCurrency
         }
     }
 
-    /** Preview a bounded page without taking writer locks. The writer repeats verification under lock. */
-    public function compatibleActions(int $clinic, array $parents, string $expected): array
+    /**
+     * Preview without writer locks. Callers that already read the complete clinic-scoped
+     * settlement history may pass it grouped by parent. Never pass a dated or paged subset.
+     * The writer always repeats verification under lock.
+     */
+    public function compatibleActions(int $clinic, array $parents, string $expected, ?array $payments = null): array
     {
         if (!$parents) {
             return [];
@@ -77,10 +81,13 @@ final class FinanceBookedCurrency
             return [];
         }
         $ids = array_column($parents, 'id');
-        $payments = $events = $valid = [];
-        foreach ($this->db->table('finance_payments')->select('finance_id,id,created_at')
-            ->where('clinic_id', $clinic)->whereIn('finance_id', $ids)->get()->getResultArray() as $row) {
-            $payments[$row['finance_id']][] = $row;
+        $events = $valid = [];
+        if ($payments === null) {
+            $payments = [];
+            foreach ($this->db->table('finance_payments')->select('finance_id,id,created_at')
+                ->where('clinic_id', $clinic)->whereIn('finance_id', $ids)->get()->getResultArray() as $row) {
+                $payments[$row['finance_id']][] = $row;
+            }
         }
         foreach ($this->db->table('activity_logs')->select('entity_id,action,metadata')
             ->where(['clinic_id'=>$clinic, 'entity_type'=>'finance'])->whereIn('entity_id', $ids)

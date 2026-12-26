@@ -31,7 +31,36 @@ function refreshRefundReceipts(form, receipt, context) {
     if (!validFacts) throw Error('Invalid refund preview');
     form.dataset.refundDue = context.facts.due;
     form.dataset.patientCredit = context.facts.patient_credit;
+    const preselect = form.dataset.preselectReceipt || '';
+    const expectedInput = form.querySelector('[data-expected-receipt-id]');
+    if (expectedInput) expectedInput.value = preselect;
+    const staleNotice = form.querySelector('[data-targeted-receipt-stale]');
+    if (staleNotice) staleNotice.hidden = true;
+    const details = form.querySelector('#refundReceiptDetails');
+    details.hidden = true;
+    details.textContent = '';
     receipt.replaceChildren();
+    if (preselect) {
+        const match = entries.find(([id]) => String(id) === preselect);
+        if (!match) {
+            receipt.add(new Option(<?= json_encode(lang('ReceiptLink.selectedReceiptStale')) ?>, '', true, true));
+            form.querySelector('button[type="submit"]').disabled = true;
+            if (staleNotice) staleNotice.hidden = false;
+            return;
+        }
+        const [id, entry] = match;
+        const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
+        // A native select clips long options at larger text sizes. The locked
+        // receipt keeps its number in the control and its full limit beside it.
+        const option = new Option('\u2066#' + id + '\u2069', id, true, true);
+        details.textContent = [date, entry.amount + ' ' + context.currency].filter(Boolean).join(' · ');
+        details.hidden = false;
+        option.dataset.limit = entry.amount;
+        receipt.add(option);
+        receipt.value = id;
+        form.querySelector('button[type="submit"]').disabled = false;
+        return;
+    }
     if (entries.length !== 1) {
         receipt.add(new Option(entries.length ? <?= json_encode(lang('Finance.selectRefundReceipt')) ?>
             : <?= json_encode(lang('Finance.nothingToReverse')) ?>, '', true, true));

@@ -7,7 +7,8 @@ const contextRows=[...root.querySelectorAll('[data-href]')];
 function rememberContext(tab){
  if(!/^patient\/[1-9][0-9]*$/.test(returnBase||''))return;
  const ledger = tab === 'finances' && document.getElementById('ledger-pages');
- const ref = document.getElementById(tab + '-content')?.querySelector('[data-history-ref]')?.dataset.historyRef;
+ const content=document.getElementById(tab + '-content');
+ const ref = content?.dataset.historyRef || content?.querySelector('[data-history-ref]')?.dataset.historyRef;
  const history = /^[a-f0-9]{32}$/.test(ref || '') ? '&history_ref=' + ref : '';
  const target = ledger?.dataset?.ledgerReturn || returnBase + (tab === 'details' ? '' : '?tab=' + encodeURIComponent(tab) + history);
  for(const input of contextInputs)input.value=target;
@@ -21,6 +22,207 @@ function rememberContext(tab){
  }
  for(const row of contextRows)row.dataset.href=contextual(row.dataset.href);
 }
+const marker = document.querySelector('meta[name="studio-context"]');
+const ledgerKey = 'patient-ledger:' + marker?.content;
+const financePanel = document.getElementById('finances-content');
+const pager = document.getElementById('ledger-pages');
+const draft = financePanel?.dataset.ledgerDraft ? JSON.parse(financePanel.dataset.ledgerDraft) : null;
+const pendingNotice = document.getElementById('ledger-pending');
+const applied = financePanel ? historyFilters(true) : null;
+const sameFilters = (a,b) => a.q === b.q && a.start === b.start && a.end === b.end;
+function showPending() {
+ if (pendingNotice) pendingNotice.hidden = !(pager || draft) || sameFilters(historyFilters(), applied);
+}
+if (draft) {
+ // Leave defaultValue as the applied selection. Restored dates use the clinic's display format.
+ document.getElementById('historySearch').value = draft.q;
+ for (const [id,date] of [['startDate',draft.start],['endDate',draft.end]]) {
+  document.getElementById(id).value = date && window.formatClinicDateFromIso ? window.formatClinicDateFromIso(date) : date;
+ }
+ showPending();
+}
+function savePosition(position) {
+ if (!marker?.content) return;
+ try { sessionStorage.setItem(ledgerKey, JSON.stringify({...position, top:window.scrollY})); } catch {}
+}
+function ledgerDocument(row) {
+ const url = new URL(row.dataset.href, location.href);
+ return url.origin + url.pathname + url.hash;
+}
+function rememberLedger(row, action, target) {
+ if (!row?.dataset.ledgerRow || !action) return;
+ const sort = row.closest('table')?.querySelector('.patient-record-sort select')?.value;
+ const source = financePanel.dataset.historyRef;
+ const ref = target ? new URL(target, location.href).searchParams.get('history_ref') || '' : source;
+ savePosition({patient:returnBase,row:row.dataset.ledgerRow,href:ledgerDocument(row),ref,source,action,sort});
+}
+
+// Only the current departure may navigate. Typing never writes a filter or starts a request.
+let departure;
+function cancelDeparture() {
+ departure?.link.removeAttribute('aria-busy');
+ departure = null;
+}
+window.addEventListener('pagehide', cancelDeparture);
+window.navigation?.addEventListener('navigate', cancelDeparture);
+for (const type of ['visibilitychange','studio:history-navigation','reset']) {
+ document.addEventListener(type, cancelDeparture, true);
+}
+document.addEventListener('submit', event => {
+ if (event.target.method !== 'dialog') cancelDeparture();
+}, true);
+for (const type of ['input','change']) root.addEventListener(type, () => {
+ cancelDeparture();
+ showPending();
+}, true);
+pager?.addEventListener('studio:ledger-sort', event => followLedger(event,pager,event.detail,true));
+root.addEventListener('click', event => {
+ if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+ const link = event.target.closest('a[href]');
+ if (link && link === departure?.link) { event.preventDefault(); return; }
+ cancelDeparture();
+ if (!link || link.target || link.hasAttribute('download')) return;
+ const timeline = link.closest('#timeline-content a.patient-timeline-link');
+ if (timeline && /^#(?:receipt-links|(?:receipt|provider-allocation)-\d+)$/.test(timeline.hash)) {
+  savePosition({timeline:timeline.href});
+  return;
+ }
+ if (!financePanel || !link.closest('#finances-content')) return;
+ return followLedger(event,link,new URL(link.href),!!link.closest('#ledger-pages'));
+}, true);
+const ledgerBase = returnBase + '?tab=finances';
+const ledgerOrigin = path => path === ledgerBase || path?.startsWith(ledgerBase + '&');
+function ledgerTarget(previous, reference) {
+ // Paged controls are drafts. Keep the applied filter, sort and page on return.
+ const pending = pager || draft;
+ const target = pending ? previous : ledgerBase;
+ return reference ? target + (pending ? '&ledger_draft=' : '&history_ref=') + reference : target;
+}
+async function filterReference(filters, current) {
+ const restored = draft && sameFilters(filters,draft) && new URL(location.href).searchParams.get('ledger_draft');
+ if (restored && /^(?:[a-f0-9]{32}|clear)$/.test(restored)) return restored;
+ if (!filters.q && !filters.start && !filters.end) return pager || draft ? 'clear' : '';
+ if (!marker?.content || marker.content !== window.StudioHeaders?.['X-Studio-Context']) {
+  window.StudioDialogs?.notice(marker?.dataset.context || financePanel.dataset.filterFailed);
+  return null;
+ }
+ try {
+  const body = new URLSearchParams({q:filters.q, start:filters.start || '', end:filters.end || '', rendered_context:marker.content});
+  const {response, result} = await window.StudioCommand.send(financePanel.dataset.historyReference, 'POST', body);
+  if (!current()) return null;
+  const denied = window.StudioAccessMessage?.(marker, response.status, result);
+  if (denied || [401,403].includes(response.status)) {
+   window.StudioDialogs?.notice(denied || marker.dataset.forbidden);
+   return null;
+  }
+  if (!response.ok || typeof result?.history_ref !== 'string' || !/^[a-f0-9]{32}$/.test(result.history_ref)) throw Error();
+  return result.history_ref;
+ } catch {
+  if (!current()) return null;
+  const proceed = await window.StudioDialogs?.confirm(financePanel.dataset.filterFailed, {
+   confirmLabel:financePanel.dataset.filterContinue
+  });
+  return proceed ? '' : null;
+ }
+}
+function beginDeparture(link, filters, active) {
+ cancelDeparture();
+ const context = marker?.content;
+ const attempt = {link};
+ departure = attempt;
+ link.setAttribute('aria-busy','true');
+ const current = () => departure === attempt && link.isConnected && active() && !financePanel.hidden
+  && marker?.content === context && context === window.StudioHeaders?.['X-Studio-Context'] && sameFilters(filters,historyFilters());
+ const finish = () => { if (departure === attempt) cancelDeparture(); };
+ return {current, finish};
+}
+
+// The drawer moves outside the workspace on open. Resolve its return only when
+// an invoice is selected, without changing the standalone form's hidden input.
+const payment = document.getElementById('patientPaymentDrawerForm');
+if (payment && financePanel && /^patient\/[1-9]\d*$/.test(returnBase)) {
+ payment.prepareLedgerReturn = (previous, signal) => {
+  if (financePanel.hidden || !ledgerOrigin(previous)) return;
+  const filters = historyFilters();
+  const attempt = beginDeparture(payment, filters, () => !signal.aborted && payment.elements.return_to.value === previous);
+  signal.addEventListener('abort', attempt.finish, {once:true});
+  const target = sameFilters(filters,applied) ? previous : filterReference(filters,attempt.current)
+   .then(reference => reference === null ? null : ledgerTarget(previous,reference));
+  return {...attempt, target};
+ };
+}
+
+async function followLedger(event, link, url, paging) {
+ const row = paging ? null : link.closest('tr[data-ledger-row]');
+ const previous = url.searchParams.get('return_to');
+ if (url.origin !== location.origin || !/^patient\/[1-9]\d*$/.test(returnBase)) return;
+ if (paging) {
+  if (url.pathname !== new URL(financePanel.dataset.historyUrl,location.href).pathname) return;
+ } else if (!ledgerOrigin(previous)) return;
+ const action = link.dataset.ledgerAction;
+ const filters = historyFilters();
+ if (sameFilters(filters,applied)) {
+  rememberLedger(row, action);
+  return;
+ }
+ event.preventDefault();
+ const attempt = beginDeparture(link, filters, () => link === pager || link.href === url.href);
+ try {
+  const reference = await filterReference(filters,attempt.current);
+  if (reference === null || !attempt.current()) return;
+  if (paging) {
+   if (reference) url.searchParams.set('ledger_draft',reference);
+  } else {
+   const target = ledgerTarget(previous,reference);
+   url.searchParams.set('return_to',target);
+   rememberLedger(row, action, target);
+  }
+  location.assign(url.href);
+ } finally {
+  attempt.finish();
+ }
+}
+window.addEventListener('pageshow', event => {
+ const tab = new URL(location.href).searchParams.get('tab');
+ if (!marker?.content || !['finances','timeline'].includes(tab)) return;
+ let saved;
+ try {
+  saved = JSON.parse(sessionStorage.getItem(ledgerKey));
+  sessionStorage.removeItem(ledgerKey);
+ } catch { return; }
+ if (!saved) return;
+ function restore() {
+  if (tab === 'finances') {
+   if (!pager) window.filterHistory?.();
+   showPending();
+  }
+  const traversal = event.persisted || window.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward';
+  const ref = financePanel?.dataset.historyRef;
+  const sameLedger = saved.patient === returnBase && (saved.ref === ref || (traversal && saved.source === ref));
+  const row = tab === 'finances' && sameLedger && saved.row
+   ? contextRows.find(node => node.dataset.ledgerRow === saved.row && ledgerDocument(node) === saved.href) : null;
+  const chooser = row?.closest('table')?.querySelector('.patient-record-sort select');
+  if (chooser && saved.sort && !pager && [...chooser.options].some(o=>o.value===saved.sort)) {
+   chooser.value = saved.sort;
+   chooser.dispatchEvent(new Event('change'));
+  }
+  const actions = row ? [...row.querySelectorAll('.patient-table-action')].filter(node => node.getClientRects().length) : [];
+  const link = tab === 'timeline'
+   ? contextLinks.find(node=>node.matches('#timeline-content a.patient-timeline-link') && node.href===saved.timeline)
+   : actions.find(node => node.dataset.ledgerAction === saved.action)
+     || actions.find(node => node.dataset.ledgerAction === 'view');
+  if (!link?.getClientRects().length) return;
+  const active = document.activeElement;
+  if (active !== document.body && active !== link && active !== document.getElementById(tab + '-tab')) return;
+  link.focus({preventScroll:true});
+  window.scrollTo({top:saved.top,behavior:'instant'});
+  link.scrollIntoView({block:'nearest',behavior:'instant'});
+ }
+ const schedule = () => requestAnimationFrame(restore);
+ if (event.persisted && document.body.style.visibility === 'hidden') {
+  document.addEventListener('studio:patient-context-verified', schedule, {once:true});
+ } else schedule();
+});
 function sync(){
  const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
  rememberContext(active.dataset.patientTab);

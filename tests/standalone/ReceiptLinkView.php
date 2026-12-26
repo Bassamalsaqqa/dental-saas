@@ -41,6 +41,14 @@ function site_url(string $path = ''): string
 {
     return 'https://clinic.test/' . ltrim($path, '/');
 }
+function workflow_context_url(string $target, ?string $returnTo = null): string
+{
+    $url = site_url($target);
+    if ($returnTo !== null && $returnTo !== '') {
+        $url .= (str_contains($url, '?') ? '&' : '?') . 'return_to=' . rawurlencode($returnTo);
+    }
+    return $url;
+}
 function csrf_field(): string
 {
     return '<input type="hidden" name="csrf_test_name" value="synthetic-csrf">';
@@ -62,6 +70,7 @@ function view(string $name, array $data = []): string
     return json_encode(['view' => $name, 'data' => $data], JSON_THROW_ON_ERROR);
 }
 
+require $root . '/app/Libraries/PatientHistoryReturn.php';
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
 require $root . '/app/Services/StandaloneReceiptProjection.php';
 require $root . '/app/Services/FinanceTreasuryService.php';
@@ -237,6 +246,45 @@ foreach (['en', 'ar'] as $locale) {
     $checks++;
 }
 
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+    $fresh = [
+        'funds'=>['free'=>9000, 'refundable'=>9000], 'unit'=>'ILS', 'total'=>9000,
+        'operations'=>['apply','refund','void'], 'writes_enabled'=>true, 'can_edit'=>true,
+        'choices'=>['page'=>1,'pages'=>1,'count'=>2] + $choices,
+    ];
+    $record = ['transaction_id'=>'PAY-42'] + $baseRecord;
+    $html = renderReceiptLink($fresh, $record);
+    assertOk(substr_count($html, 'name="receipt-correction"') === 3
+        && !preg_match('/<details[^>]*name="receipt-correction"[^>]* open/', $html), "General correction leaves all choices together ($locale)");
+    assertOk(preg_match('~<h2[^>]*id="receipt-correction-heading"[^>]*>.*?#PAY-42.*?90.00 ILS.*?</h2>~s', $html) === 1,
+        "Landing identifies the original receipt and net amount ($locale)");
+    $apply = renderReceiptLink($fresh, $record, ['continueApply'=>true]);
+    assertOk(str_contains($apply, 'data-rl-op="apply" open'), "Explicit Apply remains open ($locale)");
+    $origin = 'patient/5?tab=finances&history_ref=' . str_repeat('a', 32) . '&ledger_page=2';
+    $paged = ['choices'=>$choices, 'return_to'=>$origin] + $fresh;
+    foreach ([false, true] as $explicit) {
+        $rendered = renderReceiptLink($paged, $record, ['continueApply'=>$explicit]);
+        preg_match_all('/data-rl-pager-link href="([^"]+)"/', $rendered, $links);
+        assertOk(count($links[1]) === 2, "Both page directions available ($locale)");
+        foreach ($links[1] as $index => $href) {
+            $parts = parse_url(html_entity_decode($href));
+            parse_str($parts['query'], $query);
+            assertOk($query['correct'] === '1' && $query['page'] === ['1','3'][$index]
+                && $query['return_to'] === $origin && $parts['fragment'] === 'receipt-links'
+                && ($query['receipt_action'] ?? null) === ($explicit ? 'apply' : null), "Pager preserves intent and return ($locale)");
+        }
+    }
+    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['continueApply'=>true]);
+    assertOk(!str_contains($blocked, 'data-rl-op="apply"'), "Explicit intent cannot grant Apply ($locale)");
+    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['continueApply'=>true]);
+    assertOk(str_contains($retry, 'data-rl-op="refund" open') && !str_contains($retry, 'id="receipt-correction-heading"'),
+        "Restored refund takes precedence ($locale)");
+    $notice = renderReceiptLink(['message'=>'locked'] + $fresh, $record);
+    assertOk(!str_contains($notice, 'id="receipt-correction-heading"'), "Keep notice focus ($locale)");
+    $checks++;
+}
+
 // 5. Saved state next-step copy MUST NOT overpromise apply when apply is not in server operations (Finding 9)
 $GLOBALS['rl_locale'] = 'en';
 $savedNoApplyHtml = renderReceiptLink([
@@ -262,6 +310,7 @@ $savedApplyHtml = renderReceiptLink([
     'history' => $history,
 ], $baseRecord);
 assertOk(str_contains($savedApplyHtml, lang('ReceiptLink.continueApply')), 'Offers continueApply when server allows apply and funds remain');
+assertOk(str_contains($savedApplyHtml, 'receipt_action=apply'), 'Continue Apply provides explicit intent');
 $checks++;
 
 // 6. Real refund preview (fixes previous fixture bug!) + apply preview in EN and AR
@@ -600,8 +649,10 @@ foreach (['en', 'ar'] as $locale) {
             ['group' => 'gross', 'amount' => 15000, 'movement' => 15000, 'review' => false, 'reference' => 'PAY-ACTIVE', 'finance_id' => 78, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash', 'patient_label' => 'Test', 'original_id' => null, 'original_date' => null, 'event_source' => 'direct_transaction', 'currency' => 'ILS', 'amount_original' => 150.0],
         ],
     ]);
-    assertOk(!str_contains($crossPageDayHtml, 'finance/77?correct=1#receipt-links'), "Daily receipts hides Correct payment on cross-page voided receipt ($locale)");
-    assertOk(str_contains($crossPageDayHtml, 'finance/78?correct=1#receipt-links'), "Daily receipts keeps Correct payment on active receipt ($locale)");
+    $decodedDayHtml = html_entity_decode($crossPageDayHtml, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    assertOk(!str_contains($decodedDayHtml, 'finance/77?return_to=finance%3Fstart_date%3D2026-12-22%26end_date%3D2026-12-22&correct=1#receipt-links'), "Daily receipts hides Correct payment on cross-page voided receipt ($locale)");
+    assertOk(!str_contains($crossPageDayHtml, 'finance-day-correct" href="https://clinic.test/finance/77'), "Daily receipts hides Correct payment link on cross-page voided receipt ($locale)");
+    assertOk(str_contains($decodedDayHtml, 'finance/78?return_to=finance%3Fstart_date%3D2026-12-22%26end_date%3D2026-12-22&correct=1#receipt-links'), "Daily receipts keeps Correct payment with return_to on active receipt ($locale)");
 }
 $checks++;
 
@@ -1270,6 +1321,54 @@ foreach (['en', 'ar'] as $locale) {
     ], $baseRecord);
     assertOk(str_contains($draftBadHtml, esc(lang('ReceiptLink.destDraftIneligible'))), "Warns when draft target became ineligible ($locale)");
     assertOk(!str_contains($draftBadHtml, 'value="102" dir="ltr" data-due="200.00" data-due-cents="20000" disabled data-rl-ineligible="1" data-rl-ineligible-reason="' . esc(lang('ReceiptLink.destHasProviderPayout'), 'attr') . '" selected'), "Never leaves ineligible draft target selected ($locale)");
+    $checks++;
+}
+
+// A confirmed void is a permanent history entry. It does not tell us why it was voided or whether it was replaced.
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+    $voided = [
+        'writes_enabled' => true, 'can_edit' => true, 'can_find_patient' => true, 'can_create_payment' => true,
+        'classification' => ['status' => 'voided', 'reason_code' => 'already_voided'],
+        'history' => [['operation' => 'void', 'invoice_id' => null, 'amount_base' => '200.00'] + $history[0]],
+        'funds' => ['free' => 0, 'linked' => [], 'refunded' => 0, 'void' => true],
+        'total' => 20000, 'unit' => 'ILS', 'void' => true,
+    ];
+    $body = renderReceiptLink($voided, $baseRecord);
+    assertOk(!str_contains($body, lang('ReceiptLink.noEligibleActions')), "Verified void has a next step ($locale)");
+    foreach (['voidDuplicate', 'voidDetails', 'voidPatient', 'voidRecordOnce', 'findPatient', 'recordVerifiedPayment'] as $label) {
+        assertOk(str_contains($body, esc(lang('ReceiptLink.' . $label))), "Verified void guidance $label ($locale)");
+    }
+    assertOk(!str_contains($body, 'ReceiptLink.') && !str_contains($body, '<form'), "No untranslated labels or automatic replacement ($locale)");
+    $start = workflow_context_url('finance/create?transaction_type=payment', 'finance/42');
+    assertOk(str_contains($body, 'href="' . esc($start) . '"'), "New payment does not inherit patient or financial details ($locale)");
+    $ledger = 'tab=finances&ledger_sort=2&ledger_dir=asc&history_ref=' . str_repeat('a', 32)
+        . '&ledger_page=2&ledger_draft=' . str_repeat('b', 32);
+    $origin = 'patient/17?' . $ledger;
+    $renderFrom = static fn(string $target): string => renderReceiptLink(
+        ['return_to' => $target] + $voided, ['patient_id' => 17] + $baseRecord
+    );
+    foreach (['tab=finances', $ledger, str_replace(str_repeat('b', 32), 'clear', $ledger)] as $query) {
+        $url = workflow_context_url('finance/create?transaction_type=payment', 'finance/42?' . $query);
+        assertOk(str_contains($renderFrom('patient/17?' . $query), 'href="' . esc($url) . '"'),
+            "Verified payment keeps only the original receipt and flat ledger context ($locale)");
+    }
+    foreach (['patient/18?' . $ledger, 'patient/17?tab=timeline', 'finance/7?' . $ledger,
+        $origin . '&q=private', $origin . '&return_to=finance', 'patient/17?tab=finances&ledger_draft=raw'] as $invalid) {
+        assertOk(str_contains($renderFrom($invalid), 'href="' . esc($start) . '"'),
+            "Unrelated or invalid origins cannot enter the replacement form ($locale)");
+    }
+    $checks++;
+    assertOk(str_contains($body, 'href="' . site_url('patient') . '"'), "Patient search is independent of the original patient ($locale)");
+    foreach ([['can_edit' => false], ['writes_enabled' => false], ['can_find_patient' => false],
+        ['classification' => []], ['restricted' => true], ['history' => []]] as $override) {
+        $denied = renderReceiptLink($override + $voided, $baseRecord);
+        assertOk(!str_contains($denied, 'finance/create') && !str_contains($denied, 'href="' . site_url('patient') . '"'),
+            "Unavailable or unverified void has no handoff ($locale)");
+    }
+    $noCreation = renderReceiptLink(['can_create_payment' => false] + $voided, $baseRecord);
+    assertOk(!str_contains($noCreation, 'finance/create') && str_contains($noCreation, esc(lang('ReceiptLink.voidHandoff'))),
+        "Editor without create hands off the verified payment ($locale)");
     $checks++;
 }
 

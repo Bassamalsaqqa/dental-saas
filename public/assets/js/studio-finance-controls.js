@@ -43,14 +43,24 @@
         .forEach(resetReceiptSubmitState);
       return;
     }
-    const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(location.hash);
-    const destination = historyTarget ? document.getElementById(location.hash.slice(1))
-      : !location.hash && (acknowledgement() || reviewEntry);
-    if (!destination || (document.activeElement !== document.body && document.activeElement !== destination)) return;
-    destination.focus({ preventScroll: true });
-    // The responsive table switches to labeled rows on its first animation frame.
+    const { hash } = location;
+    const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
+    const choices = hash === '#receipt-links' && document.getElementById('receipt-correction-heading');
+    const target = historyTarget || choices ? document.getElementById(hash.slice(1)) : null;
+    const selected = new URLSearchParams(location.search).get('correct_receipt');
+    const selectedPanel = selected && hash === '#receipt-' + selected
+      ? document.getElementById('selected-receipt-actions')
+      : null;
+    // A success reload retains the original receipt fragment. Show what posted before offering another correction.
+    const notice = acknowledgement();
+    const result = selectedPanel && notice?.id === 'settlement-result' ? notice : null;
+    const destination = result || selectedPanel || choices || target || (!hash && (notice || reviewEntry));
+    if (!destination) return;
+    // Native fragment focus can land on the row before the grid stacks. Respect any user focus change.
     requestAnimationFrame(() => {
-      if (document.activeElement === destination) destination.scrollIntoView({ block: 'start' });
+      if (location.hash !== hash || ![document.body, target, destination].includes(document.activeElement)) return;
+      destination.focus({ preventScroll: true });
+      destination.scrollIntoView({ block: 'start', behavior: 'instant' });
     });
   });
 
@@ -637,7 +647,20 @@
     if (open) {
       event.preventDefault();
       const id = open.dataset.financeOpen;
-      if (document.getElementById(id)?.matches('[data-finance-modal-root]')) window.openFinanceModal?.(id, open);
+      const modal = document.getElementById(id);
+      if (id === 'refundModal' && modal) {
+        const refundForm = modal.querySelector('#invoiceRefundForm');
+        if (refundForm) {
+          const preselect = open.dataset.preselectReceipt && /^[1-9][0-9]*$/.test(open.dataset.preselectReceipt)
+            ? open.dataset.preselectReceipt
+            : '';
+          if (preselect) refundForm.dataset.preselectReceipt = preselect;
+          else delete refundForm.dataset.preselectReceipt;
+          const expectedInput = refundForm.querySelector('[data-expected-receipt-id]');
+          if (expectedInput) expectedInput.value = preselect;
+        }
+      }
+      if (modal?.matches('[data-finance-modal-root]')) window.openFinanceModal?.(id, open);
       return;
     }
     const close = event.target.closest('[data-finance-close]');

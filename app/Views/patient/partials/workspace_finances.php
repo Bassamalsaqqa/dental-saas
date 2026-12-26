@@ -5,8 +5,17 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
 ?>
-<div id="finances-content" class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
+<div data-history-ref="<?= esc($workspace_history['filter_ref'] ?? '', 'attr') ?>" id="finances-content"
+     <?php if (isset($workspace_history['ledger_draft'])): ?>
+     data-ledger-draft="<?= esc(json_encode($workspace_history['ledger_draft']), 'attr') ?>"
+     <?php endif ?>
+     data-history-url="<?= esc(base_url($patientContextReturnTo), 'attr') ?>"
+     data-history-reference="<?= esc(base_url($patientContextReturnTo . '/history-reference'), 'attr') ?>"
+     data-filter-failed="<?= esc(lang('PatientHistory.filterSaveFailed'), 'attr') ?>"
+     data-filter-continue="<?= esc(lang('PatientHistory.openWithoutFilters'), 'attr') ?>"
+     class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
 <section class="patient-finance-workspace"><div class="patient-form-stack">
+    <p id="ledger-pending" class="form-notice" role="status" hidden><?= esc(lang('PatientHistory.filtersPending')) ?></p>
     <div class="management-actions">
         <?php if (!empty($patientPaymentUrl)): ?>
             <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
@@ -33,6 +42,8 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     <?php endif ?>
 <?php
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
+$historyRef = $workspace_history['filter_ref'] ?? null;
+if ($historyRef) $ledgerReturnTo .= '&history_ref=' . $historyRef;
 $largeLedger = count($financialLedgerRows) > 100;
 if ($largeLedger) {
     $query = $workspace_history['query'] ?? [];
@@ -54,7 +65,8 @@ if ($largeLedger) {
         foreach ($row['provider_payouts'] as $share) {
             $sources[] = lang('UI.patientProviderCompensation') . ' ' . $share['provider_name'] . ' ' . $share['share_text'];
         }
-        $cells = [$date, $row['record_label'] . ' ' . $row['record_note'], $row['reference'],
+        $number = ($row['row_kind'] ?? '') === 'settlement' && ($row['payment_id'] ?? 0) > 0 ? ' #' . (int) $row['payment_id'] : '';
+        $cells = [$date, $row['record_label'] . $number . ' ' . $row['record_note'], $row['reference'],
             implode(' ', $sources), $row['amount'], $row['method_label'], $row['status_label']];
         if ($term !== '' && mb_stripos(implode(' ', $cells) . ' ' . \App\Services\ProviderCurrencySummary::native(abs($row['amount']), $row['booked_unit'] ?? null)
             . ' ' . ($date ? formatDate($row['document_date']) : ''), $term) === false) {
@@ -69,12 +81,10 @@ if ($largeLedger) {
     $offset = ($page - 1) * 100;
     $financialLedgerRows = array_map(static fn($key) => $financialLedgerRows[$key],
         array_slice(array_keys($keys), $offset, 100));
-    $filters = ['tab' => 'finances', 'ledger_sort' => $column, 'ledger_dir' => $direction,
-        'history_start' => $query['start'] ?? null, 'history_end' => $query['end'] ?? null];
-    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query($filters + ['ledger_page' => $page,
-        'ledger_query' => $term !== '' ? bin2hex($term) : null]);
+    $filters = ['tab' => 'finances', 'ledger_sort' => $column, 'ledger_dir' => $direction, 'history_ref' => $historyRef];
+    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query($filters + ['ledger_page' => $page]);
     $ledgerUrl = static fn(int $number) => site_url('patient/' . (int) $patient['id']) . '?'
-        . http_build_query($filters + ['history_q' => $term, 'ledger_page' => $number]) . '#finances-tab';
+        . http_build_query($filters + ['ledger_page' => $number]) . '#finances-tab';
 ?>
     <nav class="management-actions" id="ledger-pages" data-ledger-return="<?= esc($ledgerReturnTo, 'attr') ?>" aria-label="<?= esc(lang('UI.patientTabFinancials'), 'attr') ?>">
         <?php if ($page > 1): ?><a class="button secondary" href="<?= esc($ledgerUrl($page - 1), 'attr') ?>"><?= esc(lang('Studio.previous')) ?></a><?php endif ?>
@@ -102,15 +112,23 @@ if ($largeLedger) {
                         <?php foreach ($financialLedgerRows as $ledgerRow): ?>
                             <?php
                             $rowAmount = (float) ($ledgerRow['amount'] ?? 0);
-                            $recordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+                            $isSettlementRow = ($ledgerRow['row_kind'] ?? '') === 'settlement';
+                            $settlementPaymentId = $isSettlementRow ? (int) ($ledgerRow['payment_id'] ?? 0) : 0;
+                            $settlementParentType = strtolower((string) ($ledgerRow['parent_type'] ?? 'invoice'));
+                            $baseRecordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+                            $recordUrl = $isSettlementRow
+                                ? ($settlementParentType === 'payment'
+                                    ? $baseRecordUrl . '#receipt-links'
+                                    : ($settlementPaymentId > 0 ? $baseRecordUrl . '#receipt-' . $settlementPaymentId : $baseRecordUrl))
+                                : $baseRecordUrl;
                             ?>
-                            <tr class="patient-record-row" data-href="<?= esc($recordUrl) ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>">
+                            <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>" data-ledger-row="<?= esc($ledgerRow['row_id'] ?? '', 'attr') ?>">
                                 <td >
                                     <?= !empty($ledgerRow['document_date']) ? formatDate($ledgerRow['document_date']) : esc(lang('UI.patientNa')) ?>
                                 </td>
                                 <td>
                                     <div class="patient-record-main">
-                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?></div>
+                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?><?php if ($settlementPaymentId > 0): ?> <bdi dir="ltr">#<?= $settlementPaymentId ?></bdi><?php endif ?></div>
                                         <div class="patient-record-subtitle"><?= esc($ledgerRow['record_note'] !== '' ? $ledgerRow['record_note'] : lang('UI.patientNa')) ?></div>
                                     </div>
                                 </td>
@@ -174,15 +192,22 @@ if ($largeLedger) {
                                 </td>
                                 <td >
                                     <div class="patient-table-actions">
-                                        <a href="<?= esc($recordUrl) ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
+                                        <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
+                                            <?php if ($settlementPaymentId > 0): ?>aria-label="<?= esc(lang('UI.patientView'), 'attr') ?> #<?= $settlementPaymentId ?>"<?php endif ?>><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
-                                            <a href="<?= esc($recordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
-                                        <?php if (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
-                                            <?php $correctUrl = $recordUrl . (str_contains($recordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
-                                            <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                        <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
+                                            <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
+                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                        <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
+                                            <?php $correctUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
+                                            <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>
+                                    <?php if (!empty($ledgerRow['restriction_reason'])): ?>
+                                        <small class="patient-ledger-reason"><?= esc($ledgerRow['restriction_reason']) ?></small>
+                                    <?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

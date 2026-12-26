@@ -10,7 +10,7 @@ final class StandaloneReceiptProjection
 {
     public function __construct(private BaseConnection $db) {}
 
-    public function withBalances(array $rows, int $clinic): array
+    private static function receiptIds(array $rows, int $clinic): array
     {
         $ids = [];
         foreach ($rows as $row) {
@@ -19,7 +19,29 @@ final class StandaloneReceiptProjection
                 $ids[] = (int) $row['id'];
             }
         }
-        if ($clinic <= 0 || !$ids) {
+        return $clinic > 0 ? $ids : [];
+    }
+
+    /** Complete child history for both the balance and correction checks on a ledger page. */
+    public function ledgerPayments(array $rows, int $clinic): array
+    {
+        $payments = [];
+        foreach (array_chunk(self::receiptIds($rows, $clinic), 500) as $ids) {
+            $unit = (new FinanceBookedCurrency($this->db))->receipt($clinic, 'finance_payments');
+            foreach ($this->db->table('finance_payments')->select('finance_payments.*')
+                ->select($unit . ' AS booked_unit', false)->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $ids)->get()->getResultArray() as $payment) {
+                $payments[$payment['finance_id']][] = $payment;
+            }
+        }
+        return $payments;
+    }
+
+    /** Only pass complete clinic-scoped child history, never the day's cash events. */
+    public function withBalances(array $rows, int $clinic, ?array $paymentsByFinance = null): array
+    {
+        $ids = self::receiptIds($rows, $clinic);
+        if (!$ids) {
             return $rows;
         }
 
@@ -27,7 +49,7 @@ final class StandaloneReceiptProjection
         if ($this->db->tableExists(ReceiptAllocation::TABLE)) {
             foreach (array_chunk($ids, 500) as $batch) {
                 $links = $this->db->table(ReceiptAllocation::TABLE)
-                    ->select('receipt_id, invoice_id, operation, amount_base, currency')
+                    ->select('clinic_id, receipt_id, invoice_id, operation, amount_base, currency, void_payment_id, business_date')
                     ->where('clinic_id', $clinic)->whereIn('receipt_id', $batch)
                     ->orderBy('id')->get()->getResultArray();
                 foreach ($links as $link) {
@@ -35,54 +57,52 @@ final class StandaloneReceiptProjection
                 }
             }
         }
-        $unlinkedIds = array_values(array_diff($ids, array_map('intval', array_keys($history))));
-        $ambiguousIds = [];
-        if ($unlinkedIds && $this->db->tableExists('finance_payments')) {
-            foreach (array_chunk($unlinkedIds, 500) as $batch) {
-                $reversals = $this->db->table('finance_payments')
-                    ->select('finance_id')->distinct()
-                    ->where('clinic_id', $clinic)->whereIn('finance_id', $batch)
-                    ->groupStart()
-                        ->whereIn('type', ['void', 'refund', ''])
-                        ->orWhere('type IS NULL', null, false)
-                    ->groupEnd()
-                    ->get()->getResultArray();
-                foreach ($reversals as $rev) {
-                    $ambiguousIds[(int) $rev['finance_id']] = true;
-                }
-            }
-        }
+        $paymentsByFinance ??= $this->db->tableExists('finance_payments') ? $this->ledgerPayments($rows, $clinic) : [];
         foreach ($rows as $key => $row) {
             $rid = (int) ($row['id'] ?? 0);
             if ((int) ($row['clinic_id'] ?? $clinic) !== $clinic || ($row['transaction_type'] ?? '') !== 'payment') {
                 continue;
             }
-            if (isset($history[$rid])) {
-                $rows[$key]['standalone_receipt'] = self::position($row, $history[$rid]);
-            } elseif (isset($ambiguousIds[$rid])) {
-                $rows[$key]['standalone_receipt_ambiguous'] = true;
-            }
+            $rows[$key] = self::withHistory($clinic, $row, $history[$rid] ?? [], $paymentsByFinance[$rid] ?? []);
         }
         return $rows;
+    }
+
+    private const UNKNOWN = ['currency'=>null, 'original_base'=>null, 'void_base'=>null, 'refund_base'=>null,
+        'net_base'=>null, 'allocated_base'=>null, 'available_base'=>null, 'refundable_base'=>null];
+
+    /** Require the exact child events before deriving balances from a receipt's links. */
+    public static function withHistory(int $clinic, array $row, array $links, array $payments): array
+    {
+        unset($row['standalone_receipt'], $row['standalone_receipt_ambiguous']);
+        if ($links) {
+            if (ReceiptAllocation::verifyReceiptPayments($clinic, (int) $row['id'], (string) ($row['currency'] ?? ''), $payments, $links)) {
+                $row['standalone_receipt'] = self::position($row, $links);
+            } else {
+                $row['standalone_receipt'] = self::UNKNOWN;
+                $row['standalone_receipt_ambiguous'] = true;
+            }
+        } elseif (self::hasUnlinkedReversal([], $payments)) {
+            $row['standalone_receipt_ambiguous'] = true;
+        }
+        return $row;
     }
 
     /** Unlinked historical receipts have no established allocation policy. */
     public static function position(array $row, array $links): ?array
     {
         if (!$links) return null;
-        $unknown = ['currency'=>null, 'original_base'=>null, 'void_base'=>null, 'refund_base'=>null,
-            'net_base'=>null, 'allocated_base'=>null, 'available_base'=>null, 'refundable_base'=>null];
         try {
             $total = Money::nonNegative($row['total_amount'] ?? null);
             $unit = $row['currency'] ?? null;
             if (!$total || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'
                 || (array_key_exists('booked_currency', $row) && $row['booked_currency'] !== $unit)) {
-                return $unknown;
+                return self::UNKNOWN;
             }
             foreach ($links as $link) {
                 if ($link['currency'] !== $unit || (int) $link['receipt_id'] !== (int) $row['id']
                     || !in_array($link['operation'], ['apply', 'move', 'release', 'refund', 'void'], true)) {
-                    return $unknown;
+                    return self::UNKNOWN;
                 }
             }
             $state = ReceiptAllocation::funds($total, $links);
@@ -100,7 +120,7 @@ final class StandaloneReceiptProjection
                 'refundable_base' => Money::decimal($state['refundable']),
             ];
         } catch (\DomainException) {
-            return $unknown;
+            return self::UNKNOWN;
         }
     }
 

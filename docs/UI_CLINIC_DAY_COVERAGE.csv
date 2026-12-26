@@ -157,6 +157,7 @@ app/Views/finance/partials/modal_paymentModal.php,IMPLEMENTED_PENDING_ACCEPTANCE
 app/Views/finance/partials/modal_provider_payment.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET finance/([0-9]+) (EN/AR sample),
 app/Views/finance/partials/modal_refundModal.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET finance/([0-9]+) (EN/AR sample),
 app/Views/finance/partials/provider_split_section.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET patient/([0-9]+) (EN/AR sample),
+app/Views/finance/partials/receipt_handoff.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET patient/{id}?tab=finances (EN/AR payment drawer sample),
 app/Views/finance/partials/receipt_link.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET finance/{id}?correct=1 (isolated EN/AR HTML and browser sample),
 app/Views/finance/partials/receipts_today.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET finance (EN/AR sample),
 app/Views/finance/partials/receive_payment.php,IMPLEMENTED_PENDING_ACCEPTANCE,observed,GET finance/statements (EN/AR sample),
