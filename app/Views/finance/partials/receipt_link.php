@@ -113,6 +113,8 @@ if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($pa
 }
 
 $reasonOptionsByOp = [
+    'replace' => [$tRaw('incorrectDetails'), $tRaw('reasonOther')],
+    'transfer' => [$tRaw('incorrectPatient'), $tRaw('reasonOther')],
     'apply' => [
         $tRaw('reasonSeparate'),
         $tRaw('reasonOther'),
@@ -244,7 +246,6 @@ $jsConfig = [
         <div class="rl-notice rl-notice--status" role="status" tabindex="-1" autofocus>
             <strong><?= $msgText((string) $panel['message']) ?></strong>
             <?php if ($panel['message'] === 'saved' && $canApplyNow): ?>
-                <p><?= $t('savedNextApply') ?></p>
                 <a class="button secondary" href="<?= esc($linkUrl(['correct' => 1, 'receipt_action' => 'apply']), 'attr') ?>"><?= $t('continueApply') ?></a>
             <?php endif ?>
         </div>
@@ -260,6 +261,8 @@ $jsConfig = [
         $preview = $review['preview'];
         [$file, $first, $last] = $preview['identity'];
         $operation = (string) ($preview['operation'] ?? '');
+        $replacement = $preview['replacement'] ?? null;
+        $titleKey = $replacement['kind'] ?? $operation;
         $knownOp = isset($opHistoryKeys[$operation]);
         $isClassifyOp = $operation === 'classify';
         $isDangerOp = in_array($operation, ['void', 'refund'], true);
@@ -277,10 +280,18 @@ $jsConfig = [
                 <?php if ($isClassifyOp): ?>
                     <?= $t('classify') ?> · <?= $t($previewClass === 'separate_income' ? 'class_classified_income' : 'class_classified_advance') ?>
                 <?php else: ?>
-                    <?= $t($knownOp ? $operation : 'correct') ?> · <bdi dir="ltr"><?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
+                    <?= $t($knownOp ? $titleKey : 'correct') ?> · <bdi dir="ltr"><?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
                 <?php endif ?>
             </h2>
-            <?php if ($knownOp || $isClassifyOp): ?>
+            <?php if ($replacement): ?>
+                <p><strong><?= $t('correctedPayment') ?> · <bdi><?= esc(implode(' ', array_slice($replacement['identity'], 1))) ?></bdi>
+                    <bdi dir="ltr"><?= esc($replacement['identity'][0]) ?></bdi></strong>
+                    · <bdi dir="ltr"><?= esc($replacement['amount'].' '.$preview['unit']) ?></bdi>
+                    · <?= esc(lang('Finance.'.($replacement['method'] === 'bank_transfer' ? 'bankTransferShort' : $replacement['method']))) ?>
+                    · <?= esc($liquidityOptions[$replacement['account']] ?? '') ?>
+                    · <bdi dir="ltr"><?= esc($replacement['date']) ?></bdi></p>
+                <p><?= $t('replacementCredit') ?></p>
+            <?php elseif ($knownOp || $isClassifyOp): ?>
                 <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
                     <strong><?= $t($operation === 'void' ? 'noRefund' : ($operation === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
                     <?php if ($operation !== 'void'): ?><span><?= $t('effect_' . $operation) ?></span><?php endif ?>
@@ -369,7 +380,7 @@ $jsConfig = [
                     <input type="hidden" name="confirm" value="1">
                     <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
                     <div class="rl-actions">
-                        <button type="submit" class="button primary<?= $isDangerOp ? ' rl-button-danger' : '' ?>" data-rl-submit><?= $t('confirm_' . $operation) ?></button>
+                        <button type="submit" class="button primary<?= $isDangerOp ? ' rl-button-danger' : '' ?>" data-rl-submit><?= $t('confirm_' . $titleKey) ?></button>
                         <?php $backPage = max(1, (int) ($review['page'] ?? ($panel['return_page'] ?? ($choices['page'] ?? 1)))); ?>
                         <a class="button secondary" data-rl-back-to-actions data-rl-preserves-draft="<?= !empty($panel['draft_preserved']) ? '1' : '0' ?>" href="<?= esc($linkUrl(['correct' => 1, 'page' => $backPage > 1 ? $backPage : null, 'draft' => (!empty($panel['draft_preserved']) && isset($review['draft_ref'])) ? $review['draft_ref'] : null]), 'attr') ?>"><?= $t('backToActions') ?></a>
                         <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
@@ -520,7 +531,9 @@ $jsConfig = [
             <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
         <?php endif ?>
 
-        <?php if ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
+        <?php if ($isVoid && !empty($panel['replacement_id'])): ?>
+            <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$panel['replacement_id']), 'attr') ?>"><?= $t('correctedPayment') ?></a>
+        <?php elseif ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
             && ($record['transaction_type'] ?? '') === 'payment' && $writesEnabled && $canEdit): ?>
             <?php
             $canFindPatient = ($panel['can_find_patient'] ?? false) === true;
@@ -598,7 +611,10 @@ $jsConfig = [
             if ($supportsOp('move') && $linkedMap && array_diff($eligibleChoiceIds, [$onlySource])) $tasks[] = 'move';
             if ($supportsOp('release') && $linkedMap) $tasks[] = 'release';
             if ($supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0))) $tasks[] = 'refund';
-            if ($supportsOp('void') && !$isVoid) $tasks[] = 'void';
+            if ($supportsOp('void') && !$isVoid) {
+                if (!empty($panel['can_replace'])) array_push($tasks, 'replace', 'transfer');
+                $tasks[] = 'void';
+            }
 
             // General correction is a choice. Only resume a permitted operation.
             $defaultOpen = count($tasks) === 1 ? $tasks[0] : null;
@@ -645,7 +661,7 @@ $jsConfig = [
                     <?php endif ?>
                 <?php endif ?>
             </h2>
-            <p class="rl-meta"><?php if (in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
+            <p class="rl-meta"><?php if (empty($panel['can_replace']) && in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
                 <?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
 
             <?php if (!empty($choices['uncertain']) || !empty($choices['incompatible'])): ?>
@@ -692,6 +708,7 @@ $jsConfig = [
 
             <?php foreach ($tasks as $op):
                 $isDangerOp = in_array($op, ['void', 'refund'], true);
+                $replacing = in_array($op, ['replace', 'transfer'], true);
                 $isDraftOp = $op === $draftOp;
                 $draftHasValues = false;
                 $staleWarnings = [];
@@ -802,7 +819,7 @@ $jsConfig = [
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>
                     <?php endforeach ?>
 
-                    <?php if ($op === 'void' && $linkedMap): ?>
+                    <?php if (($op === 'void' || $replacing) && $linkedMap): ?>
                         <div class="rl-notice rl-notice--warning">
                             <p><?= $t('voidWillRestore') ?></p>
                             <ul>
@@ -851,7 +868,31 @@ $jsConfig = [
                         </div>
                     <?php endif ?>
 
-                    <?php if ($op !== 'void'):
+                    <?php if ($op === 'replace'): ?>
+                        <?php $values = ($isDraftOp ? $draft : []) + ['new_amount'=>$record['total_amount'], 'new_method'=>$record['payment_method'], 'new_date'=>$record['paid_date']]; ?>
+                        <label class="rl-field"><?= esc(lang('Finance.amount')) ?>
+                            <input required name="new_amount" inputmode="decimal" dir="ltr" value="<?= esc($values['new_amount'], 'attr') ?>"></label>
+                        <label class="rl-field"><?= esc(lang('Finance.paymentDate')) ?>
+                            <input required type="date" name="new_date" <?= empty($panel['manager']) ? 'readonly' : '' ?> max="<?= esc($panel['clinic_today'], 'attr') ?>" value="<?= esc($values['new_date'], 'attr') ?>"></label>
+                        <label class="rl-field"><?= esc(lang('Finance.paymentMethod')) ?>
+                            <select required name="new_method">
+                            <?php foreach (['cash','card','bank_transfer'] as $method): ?>
+                                <option value="<?= $method ?>" <?= $values['new_method'] === $method ? 'selected' : '' ?>><?= esc(lang('Finance.'.($method === 'bank_transfer' ? 'bankTransferShort' : $method))) ?></option>
+                            <?php endforeach ?>
+                            </select></label>
+                    <?php elseif ($op === 'transfer'): ?>
+                        <label for="replacementPatient"><?= $t('transfer') ?></label>
+                        <select required name="destination_patient" id="replacementPatient" data-studio-patient-picker data-show-patient-code
+                            data-url="<?= base_url('api/search/patients') ?>" data-no-phone="<?= esc(lang('UI.patientNoPhone'), 'attr') ?>"
+                            data-placeholder="<?= esc(lang('Finance.searchPatientsPlaceholder'), 'attr') ?>"
+                            data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>" data-search-loading="<?= esc(lang('Studio.loadingList'), 'attr') ?>"
+                            data-search-failed="<?= esc(lang('Studio.searchFail'), 'attr') ?>">
+                            <option value=""><?= esc(lang('Finance.selectPatient')) ?></option>
+                            <?php if ($isDraftOp && ($dest = $panel['destination'] ?? null)): ?>
+                                <option selected value="<?= (int)$dest['id'] ?>"><?= esc($dest['first_name'].' '.$dest['last_name'].' · '.$dest['patient_id']) ?></option>
+                            <?php endif ?>
+                        </select>
+                    <?php elseif ($op !== 'void'):
                         $refundFromRequired = $op === 'refund' && $linkedMap && $hasRefundable && $refundableCents === 0 && $refundableWithReleaseCents > 0;
                         $refundHelpKey = 'refundAmountHelp';
                         $initialRefundCap = $refundableCents;

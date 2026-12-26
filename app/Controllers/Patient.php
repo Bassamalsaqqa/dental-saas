@@ -997,7 +997,9 @@ class Patient extends BaseController
             $historyQuery['before'] = $savedHistory['before'];
         }
         $historyDb = \Config\Database::connect();
-        $access = (new \App\Services\PermissionService($historyDb))->readPermissions((int) ($this->getCurrentUser()->id ?? 0), [
+        $permissions = new \App\Services\PermissionService($historyDb);
+        $ledgerActor = (int) ($this->getCurrentUser()->id ?? 0);
+        $access = $permissions->readPermissions($ledgerActor, [
             'finance'=>['finance','view'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
             'examine'=>['examinations','create'], 'book'=>['appointments','create'],
         ]);
@@ -1019,9 +1021,12 @@ class Patient extends BaseController
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
         $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
         $historyLimit = 100;
+        $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $historyPages = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
+                // The ledger has its own chronology. Load clinical pages when their tab opens.
+                if ($ledgerLoaded) break;
                 // A complete timeline already contains each section in its canonical order.
                 if ($type !== null && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null) {
                     $historyPages[$section] = [
@@ -1054,13 +1059,13 @@ class Patient extends BaseController
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
         $clinicNowTime = $clinicNow->format('H:i:s');
-        $completeTimeline = $historyQuery['before'] === null && $historyPages['timeline']['next'] === null;
+        $completeTimeline = !$ledgerLoaded && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null;
         $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime,
             false, $completeTimeline ? $historyRows['timeline'] : null);
         $historySummary['clinic_today'] = $clinicToday;
         $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];
-        foreach (array_merge($appointments, $historyRows['timeline']['appointments']) as $historyAppointment) {
+        foreach (array_merge($appointments, $historyRows['timeline']['appointments'] ?? []) as $historyAppointment) {
             if (\App\Services\ClinicSchedulingSettings::validDate($historyAppointment['appointment_date'] ?? null)) {
                 $historyDates[] = $historyAppointment['appointment_date'];
             }
@@ -1073,7 +1078,6 @@ class Patient extends BaseController
         $ledgerPage = max(1, (int) $this->request->getGet('ledger_page'));
         $ledgerSort = (int) ($this->request->getGet('ledger_sort') ?? 0);
         $ledgerDirection = $this->request->getGet('ledger_dir') === 'asc' ? 'asc' : 'desc';
-        $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $moneyTrail = [];
         if ($canViewFinance) {
             $trail = new MoneyTrailService($historyDb);
@@ -1156,6 +1160,9 @@ class Patient extends BaseController
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
             'receipt_restrictions' => $receiptRestrictions,
+            'replacement_actor' => $canCreateFinance ? $ledgerActor : 0,
+            'replacement_manager' => $ledgerLoaded && $canCreateFinance && $finances
+                && \App\Services\ReceiptReplacement::manager($permissions, $ledgerActor),
             'patient_account' => $patientAccount,
             'defer_ledger' => !$ledgerLoaded,
             'ledger_page' => $ledgerPage,

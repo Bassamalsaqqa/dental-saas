@@ -141,7 +141,7 @@
       const fromSelect = form.querySelector('select[name="from"]');
       const targetSelect = form.querySelector('select[name="target"]');
       const secondSelect = form.querySelector('select[name="second"]');
-      const amountInput = form.querySelector('input[name="amount"]');
+      const amountInput = form.querySelector('input[name="amount"], input[name="new_amount"]');
       const splitInput = form.querySelector('input[name="split"]');
       const feedback = form.querySelector('[data-rl-feedback]');
       const submitBtn = form.querySelector('[data-rl-submit]');
@@ -532,7 +532,9 @@
         const picked = classificationInputs.find(el => el.checked);
         return picked ? picked.value : '';
       };
+      const replacementFields = Array.from(form.querySelectorAll('[name="new_date"], [name="new_method"], [name="destination_patient"]'));
       const formSnapshot = () => JSON.stringify([
+        ...replacementFields.map(field => field.value),
         fromSelect?.value || '',
         targetSelect?.value || '',
         secondSelect?.value || '',

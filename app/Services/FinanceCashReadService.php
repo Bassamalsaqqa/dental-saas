@@ -841,6 +841,7 @@ final class FinanceCashReadService
         $outflow = 0.0;
         $net = 0.0;
         $operatingCount = 0;
+        $netBySide = ['in'=>0, 'out'=>0];
         $unknownIn = $unknownOut = false;
         foreach ($rows as &$row) {
             $sign = $row['signed_amount_base'];
@@ -848,12 +849,20 @@ final class FinanceCashReadService
             $external = $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment';
             $payout = $row['event_source'] === 'provider_payout_payment';
             $directionSign = $payout ? ($row['amount_original'] > 0 ? -1 : 0) : $sign;
+            // A void corrects the original side. It is not a second movement of money.
+            if (!empty($row['is_void'])) $directionSign *= -1;
             $row['external_direction'] = !$external || !$directionSign ? null : ($directionSign > 0 ? 'in' : 'out');
             if ($row['base_currency'] === 'UNKNOWN' || ($account === null && $row['base_currency'] !== $baseCurrency)) {
                 $row['amount_base'] = $row['signed_amount_base'] = null;
             }
-            if ($row['signed_amount_base'] === null
-                && $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment') {
+            // Keep the gross statement intact. A correction can reverse a prior period,
+            // so the net for one side can be negative even with no new money moving.
+            $side = $row['external_direction'];
+            if ($side !== null && $netBySide[$side] !== null) {
+                $netBySide[$side] = $row['signed_amount_base'] === null ? null :
+                    $netBySide[$side] + (int) round($row['signed_amount_base'] * ($side === 'in' ? 100 : -100));
+            }
+            if ($row['signed_amount_base'] === null && $external) {
                 $unknownIn = $unknownIn || $sign > 0;
                 $unknownOut = $unknownOut || $sign < 0 || $row['event_source'] === 'provider_payout_payment';
             }
@@ -893,6 +902,8 @@ final class FinanceCashReadService
             'reporting_currency' => $baseCurrency,
             'summary' => [
                 'count' => $operatingCount,
+                'net_received' => $netBySide['in'] === null ? null : $netBySide['in'] / 100,
+                'net_paid' => $netBySide['out'] === null || $undatedAccounts ? null : $netBySide['out'] / 100,
                 'inflow_total' => $unknownIn ? null : $inflow,
                 'outflow_total' => $unknownOut || $undatedAccounts ? null : $outflow,
                 'booked_currency_unavailable' => $unknownIn || $unknownOut,
@@ -959,6 +970,7 @@ final class FinanceCashReadService
             'event_source' => $eventSource,
             'source_label' => $sourceLabel,
             'event_type' => $normalizedType,
+            'is_void' => $type === 'void',
             'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
             'report_date' => (string) ($row['payment_date'] ?? ''),
             'created_at' => $row['created_at'] ?? null,

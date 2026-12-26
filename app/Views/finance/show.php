@@ -1378,5 +1378,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if($showFinanceForms||$showProviderPayoutForms): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php include APPPATH.'Views/finance/partials/record_runtime.php'; ?>
+<?php if (!empty($receipt_panel['can_replace'])): ?>
+<script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= asset_version('assets/js/studio-patient-picker.js') ?>" defer></script>
+<?php endif ?>
 <script src="<?= base_url('assets/js/studio-finance-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-controls.js')) ?>" defer></script>
 <?= $this->endSection() ?>

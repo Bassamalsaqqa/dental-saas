@@ -9,7 +9,10 @@ final class PatientLedgerActions
         private bool $canEdit,
         private bool $writesEnabled,
         private bool $sessionRestricted,
-        private bool $invoiceRestricted
+        private bool $invoiceRestricted,
+        private int $actor = 0,
+        private string $today = '',
+        private bool $manager = false
     ) {}
 
     public function canAllocate(): bool
@@ -40,6 +43,8 @@ final class PatientLedgerActions
         }
 
         $receipt = $row['standalone_receipt'] ?? [];
+        $void = ($receipt['refund_base'] ?? '0.00') === '0.00' && (isset($receipt['allocated_base']) || $free !== 0);
+        $replace = $void && $this->actor && ReceiptReplacement::permitted($row, $this->actor, $this->today, $this->manager);
         $allocated = isset($receipt['allocated_base']) && $receipt['allocated_base'] !== '0.00';
         return [
             'can_correct' => true,
@@ -47,7 +52,9 @@ final class PatientLedgerActions
                 'apply' => $free > 0 && $invoices,
                 'release' => $allocated,
                 'refund' => $free > 0 || $allocated,
-                'void' => ($receipt['refund_base'] ?? '0.00') === '0.00' && (isset($receipt['allocated_base']) || $free !== 0),
+                'replace' => $replace,
+                'transfer' => $replace,
+                'void' => $void,
             ])),
         ];
     }

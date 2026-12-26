@@ -272,10 +272,6 @@ if ($clinicOwes !== null) {
 <section id="analysis-events" data-analysis-panel="events" class="analysis-panel">
     <header class="analysis-question">
         <h2><?= esc(lang('Studio.analysisEventsQuestion')) ?></h2>
-        <p>
-            <?= esc(lang('Finance.externalInflow')) ?> <bdi><?= esc($money($ledger_summary['inflow_total'] ?? null)) ?></bdi>
-            · <?= esc(lang('Finance.externalOutflow')) ?> <bdi><?= esc($money($ledger_summary['outflow_total'] ?? null)) ?></bdi>
-        </p>
     </header>
     <?= view('finance/partials/studio_analysis_ledger', array_merge($this->getData(), [
         'canViewFinance'=>$canViewFinance, 'liquidityLabels'=>$liquidityLabels,

@@ -3622,8 +3622,8 @@ class Finance extends BaseController
         );
         $treasuryClosing = \App\Services\ProviderCurrencySummary::guardBaseSummary($treasuryClosing, $closingLedger['treasury_rows']);
 
-        $moneyIn = $ledger['summary']['inflow_total'];
-        $moneyOut = $ledger['summary']['outflow_total'];
+        $moneyIn = $ledger['summary']['net_received'];
+        $moneyOut = $ledger['summary']['net_paid'];
         $baseCurrency = $ledger['reporting_currency'];
         // Aging uses the settings service. Withhold combined figures if its unit differs from this ledger.
         $sameUnit = $baseCurrency !== 'UNKNOWN'
@@ -5870,7 +5870,7 @@ class Finance extends BaseController
     private function storeCorrectionDraft(string $scope, array $terms, int $page, ?string $message = null): string
     {
         $draft = [];
-        foreach (['operation','target','second','from','amount','split','reason','payment_method','liquidity_account'] as $field) {
+        foreach (['operation','destination_patient','new_amount','new_date','new_method','target','second','from','amount','split','reason','payment_method','liquidity_account'] as $field) {
             $value = $terms[$field] ?? null;
             if (is_string($value) && mb_strlen($value) <= ($field === 'reason' ? 240 : 32)
                 && !preg_match('/[\x00-\x1F\x7F]/', $value)) {
@@ -5937,6 +5937,7 @@ class Finance extends BaseController
                 $terms = $review['input'];
                 $page = $review['page'] ?? 1;
                 $returnTo = $returnTo ?? ($review['return_to'] ?? null);
+                $draftScope = $scope;
                 if (($terms['operation'] ?? '') === 'classify') {
                     $service->classify(
                         $clinic,
@@ -5949,14 +5950,18 @@ class Finance extends BaseController
                     );
                 } else {
                     // Only the server-held terms can be posted. Keep the same identity for lost acknowledgements.
-                    $service->execute($clinic, $actor, $id, $review['input'], $review['preview']['current']);
+                    $result = $service->execute($clinic, $actor, $id, $review['input'], $review['preview']['current']);
+                    if (!empty($result['replacement_id'])) {
+                        $url = site_url('finance/' . $result['replacement_id']);
+                        $scope = $this->receiptReviewScope($clinic, $actor, (int) $result['replacement_id']);
+                    }
                 }
                 if (isset($review['draft_ref'])) {
-                    session()->removeTempdata($scope . 'draft_' . $review['draft_ref']);
+                    session()->removeTempdata($draftScope . 'draft_' . $review['draft_ref']);
                 }
                 return redirect()->to($this->receiptLinkUrl($url, [], $returnTo))->with($scope . 'message', 'saved');
             }
-            $allowed = ['operation', 'key', 'amount', 'target', 'from', 'second', 'split', 'reason', 'note',
+            $allowed = ['operation', 'key', 'new_amount', 'new_method', 'new_date', 'destination_patient', 'amount', 'target', 'from', 'second', 'split', 'reason', 'note',
                 'payment_method', 'liquidity_account', 'payment_date', 'business_date', 'classification'];
             $terms = array_intersect_key($input, array_flip($allowed));
             if (($terms['operation'] ?? '') === 'classify') {
@@ -6030,6 +6035,10 @@ class Finance extends BaseController
             $service = new \App\Services\ReceiptAllocation($this->db);
             $info = $service->inspect($clinic, $record, $today, $history, $payments);
             $panel['void'] = !empty($info['funds']['void']);
+            $panel['can_replace'] = !$panel['void'] && $canEdit && $writesEnabled
+                && $this->hasActorPermission('patients', 'view') && $this->hasActorPermission('finance', 'create')
+                && \App\Services\ReceiptReplacement::permitted($record, $actor, $today,
+                    $panel['manager'] = \App\Services\ReceiptReplacement::manager($this->permissionService, $actor));
             $panel['classification'] = [
                 'status' => $info['classification'],
                 'requires_classification' => $info['requires_classification'],
@@ -6067,6 +6076,7 @@ class Finance extends BaseController
                 }
             }
             if ($panel['void']) {
+                $panel['replacement_id'] = array_column($history, 'replacement_id')[0] ?? null;
                 $panel['can_find_patient'] = $canEdit && $writesEnabled && $this->hasActorPermission('patients', 'view');
                 $panel['can_create_payment'] = $panel['can_find_patient'] && $patient && $unit
                     && ($record['currency'] ?? '') === $unit && $this->hasActorPermission('finance', 'create');
@@ -6140,6 +6150,11 @@ class Finance extends BaseController
                         ? session()->getTempdata($scope . 'draft_' . $ref) : null;
                     if ($saved) {
                         $panel['draft'] = $saved['draft'];
+                        if ($panel['can_replace'] && !empty($panel['draft']['destination_patient'])) {
+                            $panel['destination'] = $this->patientModel->select('id,patient_id,first_name,last_name')
+                                ->where(['clinic_id'=>$clinic, 'status'=>'active', 'deleted_at'=>null])
+                                ->find((int)$panel['draft']['destination_patient']);
+                        }
                         if ($saved['message'] !== null && $saved['message'] !== '') {
                             $panel['message'] = $saved['message'];
                         }

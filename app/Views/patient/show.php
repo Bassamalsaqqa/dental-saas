@@ -310,7 +310,8 @@ $ledgerActions = new \App\Services\PatientLedgerActions(
     $canEditFinance,
     \App\Services\ReceiptAllocation::writesEnabled(),
     !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true),
-    session('global_mode') || (session('is_impersonating') && !$studioImpersonating)
+    session('global_mode') || (session('is_impersonating') && !$studioImpersonating),
+    $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false
 );
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
@@ -730,9 +731,6 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                 <!-- Patient Details Tab -->
                 <?php include APPPATH.'Views/patient/partials/workspace_details.php'; ?>
 
-                <!-- Timeline Tab -->
-                <?php include APPPATH.'Views/patient/partials/workspace_timeline.php'; ?>
-
                 <?php if (!empty($attachments_enabled)): ?>
                     <!-- Attachments Tab -->
                     <?php include APPPATH.'Views/patient/partials/workspace_attachments.php'; ?>
@@ -743,8 +741,8 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                     <?php include APPPATH.'Views/patient/partials/workspace_contracts.php'; ?>
                 <?php endif; ?>
 
-                <?php foreach (['examinations', 'appointments', 'treatments'] as $section): ?>
-                    <?php if (isset($workspaceHistoryPages[$section])): ?>
+                <?php foreach (['timeline', 'examinations', 'appointments', 'treatments'] as $section): ?>
+                    <?php if (isset($workspaceHistoryPages[$section]) || ($section === 'timeline' && !isset($workspace_history))): ?>
                         <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
                     <?php else: ?>
                         <div id="<?= esc($section) ?>-content" class="tab-content hidden" data-deferred-history>

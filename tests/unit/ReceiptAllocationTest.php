@@ -123,6 +123,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $replay = $service->execute($this->clinic, $this->actor, $source, $input, $preview['current']);
         self::assertTrue($replay['replayed']);
         self::assertSame($result['id'], $replay['id']);
+        if (!empty($result['replacement_id'])) self::assertSame($result['replacement_id'], $replay['replacement_id']);
         return [$preview, $result];
     }
 
@@ -259,6 +260,17 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
     {
         $this->ensureLinkSchema();
         $admin = $this->platformOperator();
+        $today = $this->day();
+        $originalDay = $this->shiftDay($today, -3);
+        $this->recordWebPayment($this->clinic, $originalDay);
+        $old = (int) $this->db->table('finances')->where(['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient,
+            'transaction_type'=>'payment', 'paid_date'=>$originalDay])->get()->getRow('id');
+        $oldInvoice = $this->record(75);
+        $allocation = new \App\Services\ReceiptAllocation($this->db);
+        $this->previewAndConfirm($allocation, $old, $this->linkRequest('apply',
+            ['target'=>(string)$oldInvoice, 'amount'=>'75.00']));
+        $edit = $this->linkRequest('replace', ['new_amount'=>'70.00', 'new_method'=>'cash', 'new_date'=>$today]);
+        $this->reject(fn () => $allocation->execute($this->clinic, $this->actor, $old, $edit));
         $receipt = $this->record(50, true);
         $invoice = $this->record(100);
         $email = $this->db->table('users')->where('id', $admin)->get()->getRow('email');
@@ -279,6 +291,21 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 'actor_user_id' => $admin, 'event_type' => 'clinic_impersonate',
             ])->countAllResults());
             $this->withSession(session()->get())->withHeaders([])->get("patient/{$this->patient}?tab=finances")->assertOK();
+            $unclassified = $this->record(10, true, $this->shiftDay($today, -40));
+            $this->reject(fn () => $allocation->execute($this->clinic, $admin, $unclassified, $edit));
+            $attested = $allocation->execute($this->clinic, $admin, $unclassified, ['classification'=>'patient_advance'] + $edit);
+            self::assertSame('replace', $attested['replacement']['kind']);
+            $review = $allocation->execute($this->clinic, $admin, $old, $edit);
+            $posted = $allocation->execute($this->clinic, $admin, $old, $edit, $review['current']);
+            $corrected = $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$posted['replacement_id']])->get()->getRowArray();
+            self::assertSame($admin, (int) $corrected['created_by']);
+            self::assertSame($originalDay, $corrected['transaction_date']);
+            self::assertSame($today, $corrected['paid_date']);
+            $legs = $this->db->table('finance_receipt_links')->where(['clinic_id'=>$this->clinic,'request_key'=>$edit['key']])->get()->getResultArray();
+            self::assertSame(['release'=>$today,'void'=>$originalDay], array_column($legs, 'business_date', 'operation'));
+            $cash = new \App\Services\FinanceCashReadService($this->db);
+            self::assertSame(0, $cash->dailyOwnerReceipts($this->clinic, $originalDay)['day']['totals']['net']);
+            self::assertSame(12000, $cash->dailyOwnerReceipts($this->clinic, $today)['day']['totals']['net']);
             $terms = $this->linkRequest('apply', ['target' => (string) $invoice, 'amount' => '50.00']);
             $this->confirmLinkOverWeb($receipt, $terms, '0.00', '50.00');
             self::assertSame(1, $this->db->table('activity_logs')->where([
@@ -314,6 +341,58 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
         }
         return $normalPost->getRedirectUrl();
+    }
+
+    public function testPaymentReplacementBindsBothPatientsAndReversesOnlyOnce(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $clinic = $this->clinic;
+        $actor = $this->actor;
+        $source = $this->record(390, true, null, ['notes'=>'Private original']);
+        $edit = $this->linkRequest('replace', ['new_method'=>'card', 'new_date'=>$this->day(), 'new_amount'=>'400.00']);
+        $call = fn ($id, $terms, $revision = null) => $service->execute($clinic, $actor, $id, $terms, $revision);
+        $this->reject(fn () => $call($source, ['new_amount'=>'-1'] + $edit));
+        $this->reject(fn () => $service->execute($clinic, $actor, $source, $edit, null, true, 'api'));
+        $proof = $call($source, $edit)['current'];
+        $this->reject(fn () => $call($source, ['new_amount'=>'800'] + $edit, $proof));
+        [, $result] = $this->previewAndConfirm($service, $source, $edit);
+        $corrected = $result['replacement_id'];
+        $original = $this->withSession()->get("/finance/$source");
+        $original->assertSee(lang('ReceiptLink.correctedPayment'));
+        $original->assertDontSee(lang('ReceiptLink.recordVerifiedPayment'));
+        $row = fn ($id) => $this->db->table('finances')->where(['clinic_id'=>$clinic,'id'=>$id])->get()->getRowArray();
+        self::assertSame('390.00', $row($source)['total_amount']);
+        self::assertSame('400.00', $row($corrected)['total_amount']);
+        self::assertSame('bank', $row($corrected)['liquidity_account']);
+        $invoice = $this->record(8600);
+        $this->previewAndConfirm($service, $corrected, $this->linkRequest('apply', ['target'=>(string)$invoice,'amount'=>'400.00']));
+        $patient = $this->createPatient('target');
+        $move = $this->linkRequest('transfer', ['destination_patient'=>(string)$patient]);
+        $this->reject(fn () => $call($corrected, ['destination_patient'=>(string)$this->patient] + $move));
+        $preview = $call($corrected, $move);
+        self::assertSame('8600.00', $preview['changes'][$invoice]['after']);
+        $this->db->table('patients')->where(['clinic_id'=>$clinic, 'id'=>$patient])->update(['first_name'=>'Renamed']);
+        $this->reject(fn () => $call($corrected, $move, $preview['current']));
+        $proof = $call($corrected, $move)['current'];
+        $this->withFailureTrigger('fail_replacement','activity_logs',"NEW.description='receipt_replacement'",
+            function () use ($call,$corrected,$move,$proof): void {
+                $failed = false;
+                try { $call($corrected, $move, $proof); } catch (\Throwable $e) { $failed = true; }
+                self::assertTrue($failed);
+                self::assertSame(0, $this->db->transDepth);
+                $this->db->resetTransStatus();
+            });
+        self::assertSame(0, $this->db->table('finances')->where(['clinic_id'=>$clinic,'patient_id'=>$patient])->countAllResults());
+        self::assertSame('8200.00', $row($invoice)['balance_due']);
+        [, $posted] = $this->previewAndConfirm($service, $corrected, $move);
+        $moved = $row($posted['replacement_id']);
+        self::assertSame($patient, (int) $moved['patient_id']);
+        self::assertEmpty($moved['notes']);
+        self::assertSame('8600.00', $row($invoice)['balance_due']);
+        $this->withSession()->get("/patient/$patient?tab=finances")->assertSee('400.00 ILS');
+        $stats = json_decode($this->withSession()->get('/finance/stats')->getJSON(), true, flags:JSON_THROW_ON_ERROR);
+        self::assertEquals([400,0,400], [$stats['money_received'],$stats['money_paid'],$stats['recorded_funds']]);
     }
 
     public function testReviewingANewPaymentLeavesInvoicesUntouchedUntilConfirmation(): void

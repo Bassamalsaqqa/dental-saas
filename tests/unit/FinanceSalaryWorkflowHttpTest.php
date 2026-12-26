@@ -7414,6 +7414,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(160.0, $finance['summary']['inflow_total']);
         self::assertSame(150.0, $finance['summary']['outflow_total']);
         self::assertSame(10.0, $finance['summary']['net_total']);
+        $correction = (new \App\Services\FinanceCashReadService($db))->ledger($this->clinic, '2026-11-04', '2026-11-04')['summary'];
+        self::assertEquals([-10, 0, -10], [$correction['net_received'], $correction['net_paid'], $correction['net_total']]);
         $legacyEvent = array_values(array_filter($finance['rows'], static fn(array $row): bool => $row['finance_id'] === $legacy))[0];
         self::assertNull($legacyEvent['amount_original'], 'Do not copy the document original amount onto a partial legacy payment.');
         self::assertContains($cogs, array_column($finance['rows'], 'finance_id'));
@@ -7431,8 +7433,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
         $landingStats->assertOK();
         $known = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(160.0, (float) $known['money_received']);
-        self::assertSame(150.0, (float) $known['money_paid']);
+        self::assertSame(150.0, (float) $known['money_received']);
+        self::assertSame(140.0, (float) $known['money_paid']);
         self::assertSame(10.0, (float) $known['net_clinic_cash']);
         self::assertSame('2026-11-01', $known['start_date']);
         self::assertSame('2026-11-30', $known['end_date']);
@@ -7467,7 +7469,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $landingStats = $this->withSession(session()->get())->get('/finance/stats' . $period);
         $landingStats->assertOK();
         $unknown = json_decode($landingStats->getJSON(), true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(160.0, (float) $unknown['money_received'], 'Missing expense dates do not erase known inflows.');
+        self::assertSame(150.0, (float) $unknown['money_received'], 'Missing expense dates do not erase known inflows.');
         self::assertSame(160.0, (float) $unknown['gross_collections']);
         foreach (['expenses_paid', 'net_clinic_cash', 'money_paid', 'recorded_funds'] as $key) {
             self::assertNull($unknown[$key], $key . ' cannot be shown as a number when a cash date is unproven.');

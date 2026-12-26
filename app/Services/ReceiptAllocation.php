@@ -683,7 +683,7 @@ final class ReceiptAllocation
             }
         }
 
-        $notesByLink = [];
+        $notesByLink = $replacements = [];
         $receiptIds = array_values(array_unique(array_filter(array_map('intval', array_column($rows, 'receipt_id')))));
         if ($receiptIds) {
             $logs = $db->table('activity_logs')->select('entity_id, action, metadata')
@@ -696,6 +696,10 @@ final class ReceiptAllocation
                 $logReceiptId = (int)($log['entity_id'] ?? 0);
                 $action = (string)($log['action'] ?? '');
                 $meta = json_decode((string)($log['metadata'] ?? ''), true);
+                if ($action === 'void' && ($meta['source_finance_id'] ?? null) === $logReceiptId
+                    && isset($meta['link_id'], $meta['replacement_id'])) {
+                    $replacements[$logReceiptId][(int) $meta['link_id']] = (int) $meta['replacement_id'];
+                }
                 if ($logReceiptId <= 0 || !is_array($meta) || !is_string($meta['note'] ?? null)) {
                     continue;
                 }
@@ -744,6 +748,9 @@ final class ReceiptAllocation
             $rowReceiptId = (int)($row['receipt_id'] ?? 0);
             $rowLinkId = (int)($row['id'] ?? 0);
             $rowOp = (string)($row['operation'] ?? '');
+            if ($rowOp === 'void' && isset($replacements[$rowReceiptId][$rowLinkId])) {
+                $row['replacement_id'] = $replacements[$rowReceiptId][$rowLinkId];
+            }
             $note = null;
             foreach ($allowedActionsByOp[$rowOp] ?? [] as $allowedAction) {
                 if (isset($notesByLink[$rowReceiptId][$allowedAction][$rowLinkId])) {
@@ -1494,7 +1501,7 @@ final class ReceiptAllocation
         $preview = $review['preview'];
         $operation = $preview['operation'];
         $hash = $preview['input_hash'] ?? '';
-        if (($review['input']['key'] ?? null) !== $key || ($review['input']['operation'] ?? null) !== $operation) {
+        if (($review['input']['key'] ?? null) !== $key || ($review['input']['operation'] ?? null) !== ($preview['replacement']['kind'] ?? $operation)) {
             return 'identityConflict';
         }
         if ($operation === 'classify') {
@@ -1660,6 +1667,14 @@ final class ReceiptAllocation
         if ($clinic < 1 || $actor < 1 || $source < 1 || !is_string($key) || !preg_match('/^[a-f0-9]{32}$/D', $key)) {
             throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED', 400);
         }
+        $replacement = null;
+        if (in_array($operation, ['replace', 'transfer'], true)) {
+            if ($channel !== 'web' || $directConfirm || \App\Libraries\ApiRuntimeContext::getUserId() !== null) {
+                throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
+            }
+            $replacement = ReceiptReplacement::terms($input);
+            $operation = 'void';
+        }
         if (!in_array($operation, self::OPERATIONS, true)) {
             throw new FinanceSettlementConflict('RECEIPT_UNSUPPORTED_OPERATION', 400);
         }
@@ -1707,13 +1722,14 @@ final class ReceiptAllocation
             // Membership and role writers take the clinic mutex first. Exact query preserved for race observers.
             $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$clinic]);
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
-            $this->assertAuthorized($clinic, $actor, $channel === 'api' && $operation === 'refund');
+            $this->assertAuthorized($clinic, $actor, $replacement !== null || ($channel === 'api' && $operation === 'refund'));
 
             $terms = [
                 $actor, $source, $operation, $reason, $note, $legs,
                 $refundFrom, $refundAmount, $refundMethod, $refundAccount,
                 $requestedDate, $requestedClass,
             ];
+            if ($replacement) $terms[] = $replacement;
             $hash = self::requestHash($terms, $revision);
 
             $snapshotIds = [$source, ...$explicitInvoiceIds];
@@ -1751,9 +1767,11 @@ final class ReceiptAllocation
                         $resultRow = $row;
                     }
                 }
+                $replacementId = $replacement ? ReceiptReplacement::replayId($this->db, $clinic, $source, (int) $resultRow['id']) : null;
                 $this->db->transRollback();
                 return [
                     'replayed' => true,
+                    'replacement_id' => $replacementId,
                     'id' => (int)$resultRow['id'],
                     'payment_id' => $resultRow['void_payment_id'] !== null ? (int)$resultRow['void_payment_id'] : null,
                     'business_date' => (string)$resultRow['business_date'],
@@ -1788,8 +1806,13 @@ final class ReceiptAllocation
             if ($this->ambiguousLegacyRefund($clinic, $receipt, true) !== null) {
                 throw new FinanceSettlementConflict('RECEIPT_AMBIGUOUS_REFUND', 409);
             }
-            $patientSql = $this->db->table('patients')->where(['clinic_id' => $clinic, 'id' => $patient])->getCompiledSelect();
-            $person = $this->db->query($patientSql . ' FOR UPDATE')->getRowArray();
+            $destination = $replacement['patient_id'] ?? $patient;
+            $patientSql = $this->db->table('patients')->where('clinic_id', $clinic)
+                ->whereIn('id', array_unique([$patient, $destination]))->orderBy('id')->getCompiledSelect();
+            $people = array_column($this->db->query($patientSql . ' FOR UPDATE')->getResultArray(), null, 'id');
+            $person = $people[$patient] ?? null;
+            $new = $replacement ? ReceiptReplacement::review($this->db, $receipt, $replacement,
+                $people[$destination] ?? [], $actor, $date) : null;
             if (!$person || !empty($person['deleted_at'])) {
                 throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
             }
@@ -1814,18 +1837,19 @@ final class ReceiptAllocation
 
             $storedClass = $this->storedClassification($clinic, $source, true);
             $classValid = $storedClass !== null && self::classificationMatchesReceipt($storedClass, $receipt);
+            $voidOnly = $operation === 'void' && !$new;
             $needsClassify = false;
             $classConflict = null;
             if ($history === []) {
                 if ($storedClass !== null && !$classValid) {
-                    if ($operation !== 'void' && $requestedClass !== 'patient_advance') {
+                    if (!$voidOnly && $requestedClass !== 'patient_advance') {
                         $classConflict = 'RECEIPT_CLASSIFICATION_REQUIRED';
                     } else {
-                        $needsClassify = $operation !== 'void';
+                        $needsClassify = !$voidOnly;
                     }
                 } elseif ($classValid && $storedClass['classification'] === 'separate_income') {
                     throw new FinanceSettlementConflict('RECEIPT_CLASSIFIED_SEPARATE_INCOME', 409);
-                } elseif ($operation !== 'void' && !self::isSameDayReceipt($receipt, $date) && (!$classValid || $storedClass['classification'] !== 'patient_advance')) {
+                } elseif (!$voidOnly && !self::isSameDayReceipt($receipt, $date) && (!$classValid || $storedClass['classification'] !== 'patient_advance')) {
                     if ($requestedClass !== 'patient_advance') {
                         $classConflict = 'RECEIPT_CLASSIFICATION_REQUIRED';
                     } else {
@@ -1838,7 +1862,7 @@ final class ReceiptAllocation
                 throw new FinanceSettlementConflict($classConflict, 409);
             }
             $effectiveClassification = $history !== [] ? 'linked_funds'
-                : ($classValid ? $storedClass['classification'] : ($operation === 'void' ? 'mistaken_entry' : ($needsClassify ? 'patient_advance' : 'same_day_direct')));
+                : ($classValid ? $storedClass['classification'] : ($voidOnly ? 'mistaken_entry' : ($needsClassify ? 'patient_advance' : 'same_day_direct')));
 
             $releaseLegs = [];
             if ($operation === 'apply') {
@@ -1891,7 +1915,7 @@ final class ReceiptAllocation
             $current = hash('sha256', json_encode([
                 $snapshot['revision'], $identity, $date, $actor, $clinic, $key, $source, $operation,
                 $legs, $releaseLegs, $reason, $note, $refundFrom, $refundAmount, $refundMethod, $refundAccount,
-                $effectiveClassification, $priorClassEvidence,
+                $effectiveClassification, $priorClassEvidence, ...($new ? [$new] : []),
             ], JSON_THROW_ON_ERROR));
             if ($revision !== null && !hash_equals($current, $revision)) {
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
@@ -1964,7 +1988,10 @@ final class ReceiptAllocation
                 ];
             }
 
+            // Reverse the mistaken collection on its original day. Audit time stays independent.
+            $effectiveDate = $new ? $receipt['paid_date'] : $date;
             $preview = [
+                'replacement' => $new,
                 'identity' => $identity,
                 'current' => $current,
                 'changes' => $changes,
@@ -1975,8 +2002,8 @@ final class ReceiptAllocation
                 'note' => $note,
                 'amount' => Money::decimal($opAmountCents),
                 'number' => $receipt['transaction_id'],
-                'business_date' => $date,
-                'effective_date' => $date,
+                'business_date' => $effectiveDate,
+                'effective_date' => $effectiveDate,
                 'receipt_date' => $receipt['paid_date'],
                 'original_receipt_date' => $receipt['paid_date'],
                 'original_transaction_date' => $receipt['transaction_date'],
@@ -2014,7 +2041,7 @@ final class ReceiptAllocation
                     'type' => $operation,
                     'payment_method' => $effectiveMethod,
                     'liquidity_account' => $effectiveAccount,
-                    'payment_date' => $date,
+                    'payment_date' => $effectiveDate,
                     'notes' => $payNote,
                     'created_by' => $actor,
                     'created_at' => $now,
@@ -2076,7 +2103,7 @@ final class ReceiptAllocation
                     'amount_base' => Money::decimal($cents),
                     'currency' => $unit,
                     'reason' => $reason,
-                    'business_date' => $date,
+                    'business_date' => $legOp === 'release' ? $date : $effectiveDate,
                     'created_at' => $now,
                 ])) {
                     throw new \RuntimeException();
@@ -2118,7 +2145,7 @@ final class ReceiptAllocation
                 'amount_base' => Money::decimal($opAmountCents),
                 'original_receipt_date' => $receipt['paid_date'],
                 'original_transaction_date' => $receipt['transaction_date'],
-                'business_date' => $date,
+                'business_date' => $effectiveDate,
                 'recorded_at' => $recordedAt,
                 'available_before' => Money::decimal($state['free']),
                 'available_after' => Money::decimal($availableCents),
@@ -2128,19 +2155,27 @@ final class ReceiptAllocation
                 'liquidity_account' => $effectiveAccount,
                 'released_links' => $releasedSummary,
             ];
-            if (!$this->db->table('activity_logs')->insert([
-                'clinic_id' => $clinic, 'user_id' => $actor, 'action' => $event,
-                'entity_type' => 'finance', 'entity_id' => $source, 'description' => $event,
-                'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
-                'ip_address' => $ip, 'created_at' => $now, 'updated_at' => $now,
+            $audit = [
+                'clinic_id'=>$clinic, 'user_id'=>$actor, 'entity_type'=>'finance',
+                'ip_address'=>$ip, 'created_at'=>$now, 'updated_at'=>$now,
+            ];
+            if ($new) {
+                $meta['replacement'] = array_diff_key($new, ['identity'=>true]);
+                $meta['replacement_id'] = ReceiptReplacement::post($this->db, $receipt, $new, $actor, $date,
+                    $audit + ['metadata'=>json_encode($meta, JSON_THROW_ON_ERROR)]);
+            }
+            if (!$this->db->table('activity_logs')->insert($audit + [
+                'action'=>$event, 'entity_id'=>$source, 'description'=>$event,
+                'metadata'=>json_encode($meta, JSON_THROW_ON_ERROR),
             ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException();
             }
             return [
                 'id' => $result,
                 'replayed' => false,
+                'replacement_id' => $meta['replacement_id'] ?? null,
                 'payment_id' => $paymentId,
-                'business_date' => $date,
+                'business_date' => $effectiveDate,
                 'operation' => $operation,
             ];
         } catch (\Throwable $e) {

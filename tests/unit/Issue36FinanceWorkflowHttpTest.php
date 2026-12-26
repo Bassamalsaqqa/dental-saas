@@ -406,8 +406,8 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             }
             self::assertSame(1, $actions($unknown)->length);
             self::assertStringContainsString(lang('ReceiptLink.invoiceBalanceUnavailableReason'), $page->getBody());
-            self::assertSame(4, $actions($control)->length);
-            foreach (['refund', 'void'] as $operation) {
+            self::assertSame(6, $actions($control)->length);
+            foreach (['refund', 'void', 'replace', 'transfer'] as $operation) {
                 self::assertSame(1, $xpath->query("//a[contains(@href,'/finance/$control?') and @data-ledger-action='$operation']")->length);
             }
             self::assertStringContainsString('correct=1', $actions($control)->item(1)->getAttribute('href'));

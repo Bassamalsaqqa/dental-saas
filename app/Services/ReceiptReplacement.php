@@ -1,0 +1,101 @@
+<?php
+namespace App\Services;
+
+use App\Models\FinanceModel;
+use App\Services\InvoiceCorrectionMoney as Money;
+use CodeIgniter\Database\BaseConnection;
+
+/** Replacement is one leg of a reviewed reversal. Never call it as a separate checkout. */
+final class ReceiptReplacement
+{
+    public static function terms(array $input): array
+    {
+        $kind = $input['operation'];
+        if ($kind === 'transfer') {
+            $id = ClinicSchedulingSettings::positiveInt($input['destination_patient'] ?? null, PHP_INT_MAX);
+            if (!$id) throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+            return ['kind'=>$kind, 'patient_id'=>$id];
+        }
+        try {
+            $amount = Money::nonNegative($input['new_amount'] ?? null);
+        } catch (\DomainException) {
+            $amount = 0;
+        }
+        if (!$amount || $amount > 9999999999) {
+            throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', 409);
+        }
+        $method = $input['new_method'] ?? '';
+        $day = $input['new_date'] ?? '';
+        if (!in_array($method, ['cash','bank_transfer','card'], true)
+            || !ClinicSchedulingSettings::validDate($day)) {
+            throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+        }
+        return ['kind'=>$kind, 'amount'=>Money::decimal($amount), 'method'=>$method, 'date'=>$day];
+    }
+
+    public static function manager(PermissionService $access, int $actor): bool
+    {
+        return $access->hasAnyRole($actor, ['super_admin','clinic_admin','practice_manager']);
+    }
+
+    public static function permitted(array $row, int $actor, string $today, bool $manager): bool
+    {
+        return $manager || ($actor > 0 && (int) ($row['created_by'] ?? 0) === $actor
+            && ($row['paid_date'] ?? '') === $today && ($row['transaction_date'] ?? '') === $today);
+    }
+
+    public static function review(BaseConnection $db, array $row, array $terms, array $person, int $actor, string $today): array
+    {
+        $access = new PermissionService($db);
+        $manager = self::manager($access, $actor);
+        $new = $terms + ['patient_id'=>(int) $row['patient_id'], 'amount'=>Money::decimal(Money::cents($row['total_amount'])),
+            'method'=>$row['payment_method'], 'date'=>$row['paid_date']];
+        if (!$access->hasPermission($actor, 'patients', 'view') || !self::permitted($row, $actor, $today, $manager)
+            || !$person || ($person['status'] ?? '') !== 'active' || !empty($person['deleted_at'])
+            || $new['date'] > $today || (!$manager && $new['date'] !== $today)
+            || ($new['patient_id'] === (int) $row['patient_id'] && $new['method'] === $row['payment_method']
+                && $new['date'] === $row['paid_date'] && Money::cents($new['amount']) === Money::cents($row['total_amount']))) {
+            throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+        }
+        $new['identity'] = [$person['patient_id'], $person['first_name'], $person['last_name']];
+        $new['account'] = $new['method'] === $row['payment_method'] ? $row['liquidity_account']
+            : (new FinanceTreasuryService())->defaultLiquidityAccount($new['method'], 'in', 'payment');
+        return $new;
+    }
+
+    public static function replayId(BaseConnection $db, int $clinic, int $source, int $leg): int
+    {
+        $events = $db->table('activity_logs')->select('metadata')->where([
+            'clinic_id'=>$clinic, 'entity_type'=>'finance', 'entity_id'=>$source, 'action'=>'void',
+        ])->get()->getResultArray();
+        foreach ($events as $event) {
+            $data = json_decode($event['metadata'], true);
+            if (($data['link_id'] ?? null) === $leg && ($data['source_finance_id'] ?? null) === $source
+                && ($data['replacement_id'] ?? 0) > 0) return (int) $data['replacement_id'];
+        }
+        throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
+    }
+
+    public static function post(BaseConnection $db, array $row, array $new, int $actor, string $today, array $audit): int
+    {
+        $fields = [
+            'clinic_id'=>$row['clinic_id'], 'patient_id'=>$new['patient_id'], 'created_by'=>$actor,
+            'transaction_type'=>'payment', 'payment_status'=>'paid', 'currency'=>$row['currency'],
+            'amount'=>$new['amount'], 'amount_original'=>$new['amount'], 'amount_paid'=>$new['amount'],
+            'exchange_rate'=>$row['exchange_rate'], 'balance_due'=>'0.00', 'payment_method'=>$new['method'],
+            'liquidity_account'=>$new['account'], 'paid_date'=>$new['date'], 'transaction_date'=>$row['transaction_date'],
+        ];
+        // Patient-specific text must not follow a transfer into someone else's account.
+        $fields += $new['kind'] === 'transfer' ? ['service_type'=>'other']
+            : array_intersect_key($row, array_flip(ReceiptAllocation::EDITABLE_DETAILS));
+        $model = new FinanceModel($db);
+        if ($db->transDepth !== 1 || !$model->insert($fields)) throw new \RuntimeException('Replacement failed.');
+        $id = (int) $model->getInsertID();
+        $saved = $db->table('finances')->where(['clinic_id'=>$row['clinic_id'], 'id'=>$id])->get()->getRowArray();
+        if (!$saved || !(new ReceiptAllocation($db))->recordAdvance($saved, $actor, $row['currency'], $today)
+            || !$db->table('activity_logs')->insert($audit + ['action'=>'create','entity_id'=>$id,'description'=>'receipt_replacement'])) {
+            throw new \RuntimeException('Replacement evidence failed.');
+        }
+        return $id;
+    }
+}
