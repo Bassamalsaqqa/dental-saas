@@ -94,6 +94,10 @@ if ($editing && $expense) {
     <?php if ($editing && !$expense): ?>data-prevent-repeat data-pending-text="<?= esc(lang('Studio.submittingForm'), 'attr') ?>"<?php endif ?>
  <?= $historical?'data-historical-expense':'' ?> <?= $expense&&$editing?'data-expense-edit data-settlement-edit':'' ?> data-unsaved-form<?= empty($studioInDialog) && (!empty($financeRetry['draft']) || !empty($editDraft)) ? ' data-recovered' : '' ?>><?= csrf_field() ?>
 <?= view('components/studio_context') ?><?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
+<?php if (!$editing && !$expense): ?>
+<input type="hidden" name="creation_identity" value="1">
+<input type="hidden" name="request_key" value="<?= esc($value('request_key', bin2hex(random_bytes(24))), 'attr') ?>">
+<?php endif; ?>
 <?php if ($editing && $expense && empty($expenseContext)): ?>
 <p class="money-warning" role="alert"><?= esc(lang('Finance.settlementConflictHelp')) ?></p>
 <?php elseif ($editing && $expense): ?>

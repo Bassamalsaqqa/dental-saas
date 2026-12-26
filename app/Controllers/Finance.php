@@ -1101,13 +1101,22 @@ class Finance extends BaseController
             try {
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
                 $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'));
+                if (!empty($receipts['day']['rows']) && $this->hasActorPermission('finance', 'edit')
+                    && !session('is_impersonating') && !session('global_mode')) {
+                    $receipts['day']['invoice_receipts'] = (new \App\Services\FinanceObligationReadService($this->db))
+                        ->invoiceReceiptActions((int) $clinicId, $receipts['day']['rows'], (string) $receipts['currency']);
+                }
                 if ($ids = \App\Services\FinanceDaySummary::visibleDirectFinanceIds($receipts['day'] ?? [])) {
                     $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,amount,total_amount,amount_original,amount_paid,balance_due,liquidity_account,currency,exchange_rate,discount_amount,tax_amount,payment_method,paid_date,transaction_date,examination_id,source_entity_type,source_entity_id,created_at')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
                     $projectedRecs = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($recs, (int) $clinicId);
                     $dayRestrictions = (new \App\Services\ReceiptAllocation($this->db))->batchLedgerRestrictions((int) $clinicId, $projectedRecs, $receiptDay);
                     $receipts['day'] = \App\Services\FinanceDaySummary::withAuthoritativeVoidStatus($receipts['day'], $projectedRecs, $dayRestrictions);
                 }
-            } catch (\Throwable $e) { $receiptDay ??= $this->clinicToday()->format('Y-m-d'); log_message('warning', 'Daily finance receipts unavailable.'); }
+            } catch (\Throwable $e) {
+                $receipts = null;
+                $receiptDay ??= $this->clinicToday()->format('Y-m-d');
+                log_message('warning', 'Daily finance receipts unavailable.');
+            }
         }
 
         $data = $this->expenseChoices((int) $clinicId) + [
@@ -1692,22 +1701,29 @@ class Finance extends BaseController
 
         $transactionStarted = false;
         $checkoutClaim = null;
+        $creationClaim = null;
         $checkoutService = null;
         $committedFinanceId = 0;
         $committedPatientId = null;
         $committedBalanceDue = 0.0;
         $committedTransactionType = '';
         try {
-            if ($checkoutRequested) {
+            $payload = $this->request->getPost();
+            if ($checkoutRequested || array_key_exists('request_key', $payload) || array_key_exists('creation_identity', $payload)) {
                 if (!$this->isTransactionContextSafe() || !$this->db->transBegin()) {
-                    throw new \RuntimeException('Unable to start invoice checkout.');
+                    throw new \RuntimeException('Unable to start finance creation.');
                 }
                 $transactionStarted = true;
                 $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
-                $payload = $this->request->getPost();
                 unset($payload[config('Security')->tokenName], $payload['checkout_request_key'], $payload['return_to'], $payload['source_modal']);
                 $scan = $this->request->getFile('check_scan');
                 $payload['_check_scan_sha256'] = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
+                if ($payload['_check_scan_sha256'] === false) {
+                    throw new \RuntimeException('Unable to verify the uploaded check.');
+                }
+            }
+            if ($checkoutRequested) {
+                unset($payload['request_key'], $payload['creation_identity']);
                 $checkoutService = new \App\Services\FinanceCheckoutRequestService($this->db);
                 $checkoutClaim = $checkoutService->claim((int) $clinicId, $this->resolveActorUserId(),
                     (string) ($this->request->getPost('checkout_request_key') ?? ''), $payload, $patientId, $examId ?: null);
@@ -1731,7 +1747,16 @@ class Finance extends BaseController
                 }
                 $lockedOwnershipError = $this->validateOwnedFinanceReferences((int) $clinicId, $patientId ?: null, $examId ?: null);
                 if ($lockedOwnershipError !== null) { throw new \DomainException($lockedOwnershipError); }
-
+            } elseif ($transactionStarted) {
+                unset($payload['rendered_context']);
+                $creationClaim = $this->settlementRequests()->claimCreation((int) $clinicId, $this->resolveActorUserId(), $payload);
+                if ($creationClaim['replayed']) {
+                    if (!$this->db->transCommit()) { throw new \RuntimeException('Unable to confirm prior transaction.'); }
+                    $transactionStarted = false;
+                    return $this->redirectAfterFinanceStoreCommit(
+                        (int) $clinicId, (int) $creationClaim['finance']['id'], $patientId, lang('Finance.settlementReplay')
+                    );
+                }
             }
 
         $clinicalChargeSelection = ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
@@ -1901,6 +1926,9 @@ class Finance extends BaseController
             );
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }
+            if ($creationClaim) {
+                $this->settlementRequests()->completeCreation($creationClaim, (int) $financeId);
+            }
 
             if ($this->db->transStatus() === false) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
@@ -1932,6 +1960,9 @@ class Finance extends BaseController
         } catch (\Throwable $e) {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
+            }
+            if ($e instanceof \App\Services\FinanceSettlementConflict) {
+                return $this->retryCreate(lang('Finance.settlementConflictHelp'));
             }
             log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
             return $this->retryCreate($e instanceof \DomainException ? $e->getMessage()
@@ -2024,11 +2055,6 @@ class Finance extends BaseController
     public function receiptLink($id)
     {
         return $this->handleReceiptLink($id);
-    }
-
-    private function receiptPanel(int $clinic, array $record, ?array $patient, ?string $unit): array
-    {
-        return $this->buildReceiptPanel($clinic, $record, $patient, $unit);
     }
 
     public function show($id)
@@ -2139,13 +2165,27 @@ class Finance extends BaseController
 
         $notice = session()->getFlashdata('settlement_' . $clinicId . '_' . $finance['id']);
         $reviewPayments = $this->request->getGet('review') === 'payments';
-        $receiptPanel = $this->receiptPanel((int)$clinicId, $finance, $patient, $bookedUnit);
+        $origin = $this->request->getGet('return_to');
+        $returnTo = $this->sanitizeInternalReturnTo(
+            is_string($origin) && !str_starts_with(trim($origin), '//') ? $origin : null,
+            ['patient', 'patients', 'finance', 'inventory/suppliers']
+        );
+        $patientOrigin = null;
+        if ($returnTo && preg_match('#^patients?/#', $returnTo)) {
+            if ($patient && $this->hasActorPermission('patients', 'view')
+                && \App\Libraries\PatientHistoryReturn::isDestination((int) $patient['id'], $returnTo)) {
+                $patientOrigin = $returnTo;
+            } else {
+                $returnTo = 'finance';
+            }
+        }
+        $receiptPanel = $this->buildReceiptPanel((int) $clinicId, $finance, $patient, $bookedUnit, $returnTo);
         $editMode = \App\Services\ReceiptAllocation::editMode($finance['transaction_type'], !empty($receiptPanel['history']));
         if (($finance['transaction_type'] ?? '') === 'payment' && $examination
             && ($receiptPanel['restricted_reason'] ?? '') === 'reasonClinicalLink') {
             $receiptPanel['clinical_source_url'] = workflow_context_url(
                 'examination/' . (int) $examination['id'],
-                $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers'])
+                $returnTo
             );
         }
         if (($receiptPanel['restricted_reason'] ?? '') === 'reasonContractLink' && $patient
@@ -2154,7 +2194,7 @@ class Finance extends BaseController
             $contract = (new \App\Models\TreatmentContractModel($this->db))->select('id')
                 ->where('clinic_id', $clinicId)->where('patient_id', $patient['id'])->find((int) $finance['source_entity_id']);
             if ($contract) {
-                $receiptPanel['contract_url'] = workflow_context_url('contracts/' . (int) $contract['id']);
+                $receiptPanel['contract_url'] = workflow_context_url('contracts/' . (int) $contract['id'], $patientOrigin ?? '');
             }
         }
         if ($providerPayouts && ($receiptPanel['restricted_reason'] ?? '') === 'reasonProviderPayout') {
@@ -2164,12 +2204,14 @@ class Finance extends BaseController
         $selectedReceiptId = ($finance['transaction_type'] ?? '') === 'invoice'
             ? (\App\Services\ClinicSchedulingSettings::positiveInt($selectedReceiptParam, PHP_INT_MAX) ?? 0)
             : 0;
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers']);
         $currentInvoice = $this->currentInvoice((int) $clinicId, $finance, $payments, $bookedUnit);
         $rawReversible = FinancePaymentModel::reversibleReceipts($payments, (float) $refundableCash);
         $reversalIssues = [];
         $reversible = $rawReversible;
         if (($finance['transaction_type'] ?? '') === 'invoice') {
+            $compatible = $payments ? (new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions(
+                (int) $clinicId, [$finance], (string) settings()->get('currency', 'ILS'), [(int) $finance['id'] => $payments]
+            ) : [];
             $supportsFx = $this->supportsFinancePaymentExchangeFields();
             $allowedCurrencies = $this->getFinanceCurrencyOptions();
             foreach ($payments as $pRow) {
@@ -2177,11 +2219,15 @@ class Finance extends BaseController
                 if ($pid <= 0 || ($pRow['type'] ?? '') !== 'payment') {
                     continue;
                 }
-                $unitBad = \App\Services\ProviderCurrencySummary::currency($bookedUnit) === 'UNKNOWN'
-                    || ($pRow['booked_unit'] ?? null) !== $bookedUnit;
-                $issue = $unitBad
-                    ? 'reasonCurrencyUnverified'
-                    : FinancePaymentModel::reversalEvidenceIssue($pRow, $supportsFx, $allowedCurrencies, $this->financeTreasuryService, $bookedUnit);
+                $issue = FinancePaymentModel::reversalEvidenceIssue(
+                    $pRow, $supportsFx, $allowedCurrencies, $this->financeTreasuryService, $bookedUnit,
+                    !empty($compatible[$finance['id']])
+                );
+                if (($finance['payment_status'] ?? '') === 'cancelled') {
+                    $issue = 'reasonCancelled';
+                } elseif (!$issue && ($currentInvoice['status'] ?? 'unknown') === 'unknown') {
+                    $issue = 'invoiceBalanceUnavailableReason';
+                }
                 if ($issue !== null) {
                     $reversalIssues[$pid] = $issue;
                     unset($reversible[$pid]);
@@ -2568,10 +2614,7 @@ class Finance extends BaseController
                     throw new \DomainException($lockedMessage);
                 }
             }
-            $financeData = array_intersect_key($post, array_flip($metadata));
-            if (($financeData['service_type'] ?? '') === '') {
-                unset($financeData['service_type']);
-            }
+            $financeData = \App\Services\ReceiptAllocation::preserveServiceType(array_intersect_key($post, array_flip($metadata)));
             if (!$financeData || array_filter($financeData, 'is_array')) {
                 throw new \DomainException(lang('Finance.editRejected'));
             }
@@ -6064,7 +6107,7 @@ class Finance extends BaseController
         return redirect()->to($this->receiptLinkUrl($url, ['correct' => 1, 'page' => $page, 'draft' => $draft], $returnTo));
     }
 
-    private function buildReceiptPanel(int $clinic, array $record, ?array $patient, ?string $unit): array
+    private function buildReceiptPanel(int $clinic, array $record, ?array $patient, ?string $unit, ?string $returnTo): array
     {
         if (!in_array($record['transaction_type'], ['payment', 'invoice'], true)
             || !$this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
@@ -6077,7 +6120,6 @@ class Finance extends BaseController
         $canEdit = $this->hasActorPermission('finance', 'edit') && !session('is_impersonating') && !session('global_mode');
         $today = $this->dbClinicToday($clinic);
         $history = \App\Services\ReceiptAllocation::displayHistory($this->db, $clinic, $id);
-        $returnTo = $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['patient', 'patients', 'finance', 'inventory/suppliers']);
         $panel = [
             'history' => $history,
             'message' => session()->getFlashdata($scope . 'message'),

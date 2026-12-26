@@ -14,6 +14,15 @@ final class ReceiptAllocation
     public const EDITABLE_DETAILS = ['service_type', 'description', 'service_details', 'notes'];
     public const MAX_LEG_COUNT = 254;
 
+    /** A blank optional selector leaves the posted service classification intact. */
+    public static function preserveServiceType(array $fields): array
+    {
+        if (($fields['service_type'] ?? '') === '') {
+            unset($fields['service_type']);
+        }
+        return $fields;
+    }
+
     public function __construct(private BaseConnection $db) {}
 
     /** Separate write activation from table presence. Readers always honor posted history. */

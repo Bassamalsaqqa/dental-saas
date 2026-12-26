@@ -259,6 +259,10 @@ class FinanceApiMutationService
 
             (new InvoiceReminderService($this->db))->assertNoProcessingForMutation($clinicId, $id);
 
+            if (in_array($existing['transaction_type'] ?? '', ReceiptAllocation::DIRECT_TYPES, true)) {
+                $payload = ReceiptAllocation::preserveServiceType($payload);
+            }
+
             // Preserve explicit FX inputs before removing identical roundtrip fields.
             $fxInput = array_intersect_key($payload, array_flip(['amount', 'currency', 'amount_original', 'exchange_rate']));
 

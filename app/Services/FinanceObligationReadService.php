@@ -177,6 +177,55 @@ final class FinanceObligationReadService
         return $actions;
     }
 
+    /** Only the visible daily page. A receipt can have later reversals outside this day. */
+    public function invoiceReceiptActions(int $clinic, array $rows, string $unit): array
+    {
+        $targets = [];
+        foreach ($rows as $row) {
+            if ($row['event_source'] === 'invoice_settlement' && $row['group'] === 'gross') {
+                $targets[(int) $row['finance_id']][(int) $row['id']] = true;
+            }
+        }
+        if (!$targets || $clinic <= 0) return [];
+
+        $ids = array_keys($targets);
+        $sql = (new InvoiceCorrectionReadService($this->db))->datedReceivableProjection($clinic, '9999-12-31', $ids);
+        $parents = $this->db->query($this->withHistory($sql, '9999-12-31'))->getResultArray();
+        $payments = [];
+        foreach ((new MoneyTrailService($this->db))->paymentRows($clinic, $ids) as $row) {
+            $payments[(int) $row['finance_id']][] = $row;
+        }
+        $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions($clinic, $parents, $unit, $payments);
+        $actions = [];
+        foreach ($parents as $parent) {
+            $id = (int) $parent['id'];
+            $entries = $payments[$id] ?? [];
+            $available = \App\Models\FinancePaymentModel::reversibleReceipts(
+                $entries, (float) $parent['cash'] - (float) $parent['outgoing']
+            );
+            foreach ($entries as $payment) {
+                $receipt = (int) $payment['id'];
+                if (!isset($targets[$id][$receipt]) || $payment['type'] !== 'payment') continue;
+                $issue = \App\Models\FinancePaymentModel::reversalEvidenceIssue(
+                    $payment, array_key_exists('currency', $payment) && array_key_exists('amount_original', $payment)
+                        && array_key_exists('exchange_rate', $payment),
+                    FinanceTransferService::SUPPORTED_CURRENCIES, null, (string) $parent['booked_currency'], !empty($compatible[$id])
+                );
+                $reason = match (true) {
+                    $parent['payment_status'] === 'cancelled' => 'ReceiptLink.reasonCancelled',
+                    $parent['history_unknown'] || empty($parent['patient_id'])
+                        || (int) $parent['payment_count'] !== count($entries) => 'ReceiptLink.invoiceBalanceUnavailableReason',
+                    $issue === 'bookingConflict' => 'Finance.bookingConflict',
+                    $issue !== null => 'ReceiptLink.' . $issue,
+                    !isset($available[$receipt]) => 'ReceiptLink.reasonAlreadyReversedOrUnavailable',
+                    default => null,
+                };
+                $actions[$receipt] = ['can_correct' => $reason === null, 'reason' => $reason];
+            }
+        }
+        return $actions;
+    }
+
     /** Batched verified invoice collection eligibility matching patient/detail. */
     public function invoiceActions(int $clinic, array $invoices, string $baseCurrency, string $today): array
     {

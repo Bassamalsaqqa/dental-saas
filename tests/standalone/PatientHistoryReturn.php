@@ -34,7 +34,17 @@ foreach (['timeline', 'appointments', 'examinations', 'treatments'] as $tab) {
         $check(!PatientHistoryReturn::isDestination($patient, $link . $invalid), 'Invalid filtered target');
     }
 }
-$check(!PatientHistoryReturn::isDestination($patient, 'patient/101?tab=finances' . $ref), 'Ledger uses its own context');
+$ledgerPath = 'patient/101?tab=finances';
+$sort = '&ledger_sort=6&ledger_dir=asc';
+foreach ([$ref, $sort . '&ledger_page=2', $sort . $ref . '&ledger_page=2'] as $context) {
+    $check(PatientHistoryReturn::isDestination($patient, $ledgerPath . $context), 'Validated ledger context');
+    $check(!PatientHistoryReturn::isDestination(102, $ledgerPath . $context), 'Ledger patient isolation');
+}
+foreach ([$ref . $ref, $ref . '&q=test', '&ledger_sort=7&ledger_dir=desc', '&ledger_sort=0&ledger_dir=down',
+    $sort . '&ledger_page=0', $sort . '&ledger_page=-1', $sort . '&ledger_page=1&return_to=patient/2',
+    '&history_ref=raw', '&ledger_dir=asc', '&ledger_page=1&ledger_page=2'] as $invalid) {
+    $check(!PatientHistoryReturn::isDestination($patient, $ledgerPath . $invalid), 'Invalid ledger context');
+}
 $save = static fn(array $query) => PatientHistoryReturn::remember($session, $patient, $query);
 $read = static fn($token) => PatientHistoryReturn::restore($session, $patient, $token);
 $empty = ['q'=>'', 'start'=>null, 'end'=>null, 'before'=>null, 'tab'=>'examinations'];

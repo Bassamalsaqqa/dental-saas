@@ -12,14 +12,15 @@ final class PatientHistoryReturn
     private const LIMIT = 16;
     private const TTL = 600;
 
-    /** Accept only workspace tabs for this patient. Only paged clinical history uses references. */
+    /** Accept only this patient's workspace links. Search terms stay behind opaque references. */
     public static function isDestination(int $patientId, string $path): bool
     {
         if ($patientId <= 0) {
             return false;
         }
         $tabs = '(?:timeline|appointments|examinations|treatments)(?:&history_ref=[a-f0-9]{32})?'
-            . '|details|prescriptions|attachments|contracts|finances';
+            . '|details|prescriptions|attachments|contracts'
+            . '|finances(?:&ledger_sort=[0-6]&ledger_dir=(?:asc|desc))?(?:&history_ref=[a-f0-9]{32})?(?:&ledger_page=[1-9][0-9]{0,8})?';
         return preg_match('#^patients?/' . $patientId . '(?:\?tab=(?:' . $tabs . '))?$#D', $path) === 1;
     }
 

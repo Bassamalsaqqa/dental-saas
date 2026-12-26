@@ -1051,10 +1051,30 @@ class Patient extends BaseController
             $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
                 $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday
             );
-            $ledgerTotalCount = count($finances) + count($financeSettlements);
-            if ($ledgerTotalCount <= 100 || ($historyQuery['tab'] ?? '') === 'finances') {
+            $ledgerLoaded = count($finances) + count($financeSettlements) <= 100 || ($historyQuery['tab'] ?? '') === 'finances';
+            if ($ledgerLoaded) {
                 $receiptRestrictions = (new \App\Services\ReceiptAllocation($historyDb))
                     ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday);
+            }
+            if ($ledgerLoaded && $financeSettlements
+                && has_permission('finance', 'edit') && !session('is_impersonating') && !session('global_mode')) {
+                $paymentsByInvoice = [];
+                foreach ($financeSettlements as $payment) {
+                    $paymentsByInvoice[$payment['finance_id']][] = $payment;
+                }
+                $invoices = array_filter($finances, static fn(array $row): bool =>
+                    isset($invoiceIds[$row['id']], $paymentsByInvoice[$row['id']]));
+                $financeBooking = new \App\Services\FinanceBookedCurrency($historyDb);
+                foreach (array_chunk($invoices, 500) as $batch) {
+                    $compatible = $financeBooking->compatibleActions(
+                        (int) $clinicId, $batch, (string) settings()->get('currency', 'ILS'), $paymentsByInvoice
+                    );
+                    foreach ($compatible as $invoiceId => $verified) {
+                        if (isset($patientAccount['invoices'][$invoiceId])) {
+                            $patientAccount['invoices'][$invoiceId]['booking_compatible'] = $verified;
+                        }
+                    }
+                }
             }
         }
 

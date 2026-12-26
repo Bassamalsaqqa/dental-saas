@@ -91,17 +91,27 @@ class FinancePaymentModel extends TenantAwareModel
 
     /**
      * Verify original receipt evidence before allowing void/refund without fabricating missing terms.
-     * Returns a localized ReceiptLink message key when evidence is incomplete or contradictory, or null when verified.
+     * Advisory callers with projected booking evidence also verify the current clinic unit.
      */
     public static function reversalEvidenceIssue(
         array $payment,
         bool $requiresExchangeFields,
         array $allowedCurrencies = [],
         ?\App\Services\FinanceTreasuryService $treasury = null,
-        string $bookedCurrency = ''
+        string $bookedCurrency = '',
+        ?bool $bookingCompatible = null
     ): ?string {
         if (($payment['type'] ?? '') !== 'payment') {
             return 'reasonNoncashAdjustment';
+        }
+        if ($bookingCompatible !== null) {
+            if (\App\Services\ProviderCurrencySummary::currency($bookedCurrency) === 'UNKNOWN'
+                || ($payment['booked_unit'] ?? null) !== $bookedCurrency) {
+                return 'reasonCurrencyUnverified';
+            }
+            if (!$bookingCompatible) {
+                return 'bookingConflict';
+            }
         }
         $method = (string) ($payment['payment_method'] ?? '');
         $account = (string) ($payment['liquidity_account'] ?? '');

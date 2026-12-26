@@ -14,6 +14,8 @@ use App\Models\PatientModel;
 use App\Models\ExaminationModel;
 use App\Models\ProviderPayoutModel;
 use App\Services\FinanceMutationService;
+use App\Services\FinanceSettlementRequestService;
+use App\Services\FinanceSettlementConflict;
 use App\Services\ReceiptAllocation;
 use App\Services\StandaloneReceiptProjection;
 
@@ -230,6 +232,15 @@ class Finance extends ResourceController
                 throw new \RuntimeException($invoice ? 'Unable to start invoice creation transaction.' : 'Unable to start finance creation transaction.');
             }
             $ownedTransaction = true;
+            $requests = new FinanceSettlementRequestService($db);
+            $creation = $requests->claimCreation($clinicId, $actorId, $payload);
+            if (!empty($creation['replayed'])) {
+                if (!$db->transCommit()) {
+                    throw new \RuntimeException('Unable to confirm prior transaction.');
+                }
+                $ownedTransaction = false;
+                return $this->respondCreated($creation['finance']);
+            }
             $base = (new \App\Services\FinanceBookedCurrency($db))->current($clinicId);
             $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
             $payload['created_by'] = $actorId;
@@ -255,11 +266,17 @@ class Finance extends ResourceController
             ])) {
                 throw new \RuntimeException('Unable to audit finance creation.');
             }
+            if ($creation) {
+                $requests->completeCreation($creation, $id);
+            }
             if (!$db->transStatus() || !$db->transCommit()) {
                 throw new \RuntimeException($invoice ? 'Unable to commit audited invoice creation.' : 'Unable to commit finance creation.');
             }
             $ownedTransaction = false;
             return $this->respondCreated($row);
+        } catch (FinanceSettlementConflict $e) {
+            if ($ownedTransaction && (int) $db->transDepth > 0) { $db->transRollback(); }
+            return $this->fail('Verify the original transaction before retrying.', $e->httpStatus, $e->reason);
         } catch (\InvalidArgumentException|\DomainException $e) {
             if ($ownedTransaction && (int) $db->transDepth > 0) { $db->transRollback(); }
             $key = $invoice ? 'invoice' : 'finance';

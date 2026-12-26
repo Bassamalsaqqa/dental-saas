@@ -190,8 +190,9 @@ class FinanceModel extends TenantAwareModel
 
     protected function protectExpenseHistory(array $data): array
     {
-        $sensitive = \App\Services\InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS;
-        $touched = array_intersect(array_keys($data['data'] ?? []), $sensitive);
+        // Posted documents have an allowlist. An expense basis list cannot protect
+        // their identity, settlement columns or future model fields.
+        $touched = array_diff(array_keys($data['data'] ?? []), ['updated_at']);
         if ($touched === []) {
             return $data;
         }
@@ -199,7 +200,7 @@ class FinanceModel extends TenantAwareModel
         $clinicId = $this->resolveActiveClinicId();
 
         if ((int) $this->db->transDepth < 1 || !$this->db->transStatus()) {
-            throw new \DomainException('Expense history edits require an active transaction.');
+            throw new \DomainException('Finance history edits require an active transaction.');
         }
 
         $ids = $data['id'] ?? null;
@@ -207,7 +208,7 @@ class FinanceModel extends TenantAwareModel
         if (count($ids) !== 1 || (!is_int(reset($ids)) && !is_string(reset($ids)))
             || !preg_match('/^[1-9][0-9]*$/D', (string) reset($ids))
             || strlen((string) reset($ids)) > 10 || (float) reset($ids) > 2147483647) {
-            throw new \DomainException('Explicit single expense target is required.');
+            throw new \DomainException('Explicit single finance target is required.');
         }
         $id = (int) reset($ids);
 
@@ -218,13 +219,15 @@ class FinanceModel extends TenantAwareModel
         )->getRowArray();
 
         if (!$row) {
-            throw new \DomainException('Expense history target does not belong to the active clinic.');
+            throw new \DomainException('Finance history target does not belong to the active clinic.');
         }
         if (in_array($row['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)
-            && array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)) {
+            && (array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)
+                || \App\Services\ReceiptAllocation::history($this->db, $clinicId, $id, true))) {
             throw new \DomainException('Posted financial terms cannot be edited directly.');
         }
-        if (($row['transaction_type'] ?? '') !== 'expense') {
+        if (($row['transaction_type'] ?? '') !== 'expense'
+            || !array_intersect($touched, \App\Services\InvoiceLifecyclePolicy::EXPENSE_HISTORY_SENSITIVE_FIELDS)) {
             return $data;
         }
 

@@ -225,7 +225,7 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
+    public function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
         if ($financeIds === []) {
             return [];

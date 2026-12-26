@@ -43,6 +43,10 @@ $showOptionalDetails = $previous('examination_id') !== null
     || trim((string) $previous('notes', '')) !== '';
 ?>
 <div class="contextual-fields context-money-fields" data-finance-calc data-provider-split data-base-currency="<?= esc($baseCurrency) ?>">
+    <?php if ($transactionTypePreset === 'payment'): ?>
+        <input type="hidden" name="creation_identity" value="1">
+        <input type="hidden" name="request_key" value="<?= esc($previous('request_key', bin2hex(random_bytes(24))), 'attr') ?>">
+    <?php endif; ?>
     <?php if ($financeRetry): ?>
         <?= view('finance/partials/creation_errors', ['rejection'=>$financeRetry, 'drawerPrefix'=>$idPrefix]) ?>
         <script>
