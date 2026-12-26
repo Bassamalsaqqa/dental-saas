@@ -12,7 +12,8 @@ final class PatientLedgerActions
         private bool $invoiceRestricted,
         private int $actor = 0,
         private string $today = '',
-        private bool $manager = false
+        private bool $manager = false,
+        private bool $invoiceCorrections = false
     ) {}
 
     public function canAllocate(): bool
@@ -30,6 +31,8 @@ final class PatientLedgerActions
                 default => null,
             } : null;
             return [
+                'can_review_invoice' => $type === 'invoice' && !$reason && $this->canEdit
+                    && $this->invoiceCorrections && !$this->invoiceRestricted && !$this->sessionRestricted,
                 'can_pay' => $type === 'invoice' && !$reason && $this->canEdit && isset($invoices[$row['id'] ?? 0]),
                 'restriction_reason' => $reason ? lang('ReceiptLink.' . $reason) : null,
             ];

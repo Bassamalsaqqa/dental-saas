@@ -26,19 +26,19 @@ $success = session()->getFlashdata('correction_success');
 
     <section class="ic-card">
         <dl class="ic-grid">
-            <?php foreach (['number' => 'document_number', 'invoice' => 'finance_id', 'amountLabel' => 'amount_original',
-                'currency' => 'currency', 'date' => 'issued_at', 'actor' => 'created_by'] as $label => $field): ?>
-                <div><dt><?= esc($tr($label)) ?></dt><dd><bdi><?= esc($correction[$field] ?? '') ?></bdi></dd></div>
-            <?php endforeach ?>
+            <?php if (isset($document['snapshot']['position_after'], $document['snapshot']['booked_unit'])): ?>
+                <?php foreach (['newTotal'=>'corrected_charge', 'remaining'=>'outstanding', 'patientCredit'=>'patient_credit'] as $label=>$key): ?>
+                    <div><dt><?= esc($tr($label)) ?></dt><dd><bdi dir="ltr"><?= esc($document['snapshot']['position_after'][$key].' '.$document['snapshot']['booked_unit']) ?></bdi></dd></div>
+                <?php endforeach ?>
+            <?php endif ?>
+            <div><dt><?= esc($tr('reduction')) ?></dt><dd><bdi dir="ltr"><?= esc($correction['amount_original'].' '.$correction['currency']) ?></bdi></dd></div>
+            <div><dt><?= esc($tr('invoice')) ?></dt><dd><bdi><?= esc($document['invoice']['transaction_id'] ?? $invoiceId) ?></bdi></dd></div>
+            <div><dt><?= esc($tr('number')) ?></dt><dd><bdi><?= esc($correction['document_number']) ?></bdi></dd></div>
         </dl>
-        <h2><?= esc($tr('reason')) ?></h2>
-        <p class="ic-reason" dir="auto"><?= esc($correction['reason']) ?></p>
-        <p class="ic-help"><?= esc($tr('audit')) ?>: <bdi><?= esc($correction['id']) ?></bdi></p>
+        <p class="ic-reason"><?= esc($tr('reason')) ?> · <bdi><?= esc($correction['reason']) ?></bdi></p>
+        <p class="ic-help"><?= esc($tr('date')) ?> <bdi><?= esc($correction['issued_at']) ?></bdi> · <?= esc($tr('actor')) ?> <bdi><?= esc($correction['created_by']) ?></bdi> · <?= esc($tr('audit')) ?> <bdi><?= esc($correctionId) ?></bdi></p>
     </section>
-    <div class="ic-note">
-        <p><?= esc($tr('preservation')) ?></p>
-        <p class="ic-help"><?= esc($tr('noEdit')) ?></p>
-    </div>
+    <details class="ic-noprint"><summary><?= esc($tr('noEdit')) ?></summary><p><?= esc($tr('preservation')) ?></p></details>
 
     <section class="ic-card ic-applications" aria-labelledby="ic-applications">
         <h2 id="ic-applications"><?= esc($tr('applications')) ?> <bdi>(<?= count($document['applications']) ?>)</bdi></h2>
@@ -56,7 +56,7 @@ $success = session()->getFlashdata('correction_success');
                 <?php if ($canWrite && empty($application['return_history'])): ?>
                     <form class="ic-noprint" method="post" aria-labelledby="ic-return-<?= $applicationId ?>" aria-describedby="ic-application-<?= $applicationId ?>"
                           action="<?= esc(site_url('finance/corrections/' . $correctionId . '/applications/' . $applicationId . '/return'), 'attr') ?>">
-                        <?= csrf_field() ?>
+                        <?= csrf_field() ?><?= view('components/studio_context') ?>
                         <input type="hidden" name="idempotency_key" value="<?= esc(bin2hex(random_bytes(24)), 'attr') ?>">
                         <h3 id="ic-return-<?= $applicationId ?>"><?= esc($tr('returnApplication')) ?> <bdi>#<?= esc($application['id']) ?></bdi></h3>
                         <label for="ic-return-reason-<?= $applicationId ?>"><?= esc($tr('returnReason')) ?></label>
@@ -73,7 +73,7 @@ $success = session()->getFlashdata('correction_success');
     <?php if ($canWrite && !empty($document['source_hash'])): ?>
         <form class="ic-card ic-noprint" method="post" aria-labelledby="ic-allocation"
               action="<?= esc(site_url('finance/corrections/' . $correctionId . '/allocate'), 'attr') ?>">
-            <?= csrf_field() ?>
+            <?= csrf_field() ?><?= view('components/studio_context') ?>
             <input type="hidden" name="source_hash" value="<?= esc($document['source_hash'], 'attr') ?>">
             <input type="hidden" name="idempotency_key" value="<?= esc($idempotencyKey, 'attr') ?>">
             <h2 id="ic-allocation"><?= esc($tr('allocation')) ?></h2>

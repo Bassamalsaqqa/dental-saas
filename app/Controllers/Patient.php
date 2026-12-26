@@ -1160,6 +1160,9 @@ class Patient extends BaseController
             'finances' => $finances,
             'finance_settlements' => $financeSettlements,
             'receipt_restrictions' => $receiptRestrictions,
+            'invoice_corrections' => $ledgerLoaded && $canCreateFinance && $finances
+                && config('InvoiceCorrections')->enabled && config('InvoiceCorrections')->documentMode === 'operational'
+                && (new \App\Services\InvoiceCorrectionService($historyDb))->supportsSchema(),
             'replacement_actor' => $canCreateFinance ? $ledgerActor : 0,
             'replacement_manager' => $ledgerLoaded && $canCreateFinance && $finances
                 && \App\Services\ReceiptReplacement::manager($permissions, $ledgerActor),

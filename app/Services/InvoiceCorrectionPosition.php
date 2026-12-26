@@ -5,6 +5,17 @@ namespace App\Services;
 /** Pure correction-aware position; never writes invoice or receipt history. */
 final class InvoiceCorrectionPosition
 {
+    /** Convert a reviewed final price to the existing credit-document contract. */
+    public static function reduction(array $position, string $reviewed, string $price): string
+    {
+        $current = $position['corrected_charge_cents'];
+        $next = InvoiceCorrectionMoney::nonNegative($price);
+        if (InvoiceCorrectionMoney::nonNegative($reviewed) !== $current || $next >= $current) {
+            throw new \DomainException('Review the current charge before reducing it.');
+        }
+        return InvoiceCorrectionMoney::decimal($current - $next);
+    }
+
     /** Inputs are integer minor units, already normalized in a single accounting currency. */
     public static function calculate(int $gross, int $credits, int $cash, int $adjustments, int $outgoing = 0, int $incoming = 0): array
     {

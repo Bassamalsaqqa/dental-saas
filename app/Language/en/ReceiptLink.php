@@ -163,6 +163,7 @@ return [
     'none' => 'No open invoices in this currency.',
     'partial' => 'Some balances could not be verified. Review the patient account.',
     'before' => 'Due now',
+    'creditAfter' => 'Invoice credit after correction',
     'after' => 'Due after correction',
     'invoice' => 'Invoice',
     'receipt' => 'Receipt',

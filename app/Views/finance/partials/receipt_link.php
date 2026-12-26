@@ -361,8 +361,13 @@ $jsConfig = [
                     <?php foreach ($preview['changes'] as $change): ?>
                         <div class="rl-change-row">
                             <span class="rl-change-doc"><?= $t('invoice') ?> <bdi dir="ltr"><?= esc($change['number']) ?></bdi></span>
+                            <?php if (isset($change['credit_before'])): ?>
+                                <span><?= esc(lang('InvoiceCorrections.patientCredit')) ?> <bdi dir="ltr"><?= esc($change['credit_before'].' '.$preview['unit']) ?></bdi></span>
+                                <strong><?= $t('creditAfter') ?> <bdi dir="ltr"><?= esc($change['credit_after'].' '.$preview['unit']) ?></bdi></strong>
+                            <?php else: ?>
                             <span><?= $t('before') ?> <bdi dir="ltr"><?= esc($change['before'] . ' ' . $preview['unit']) ?></bdi></span>
                             <strong><?= $t('after') ?> <bdi dir="ltr"><?= esc($change['after'] . ' ' . $preview['unit']) ?></bdi></strong>
+                            <?php endif ?>
                         </div>
                     <?php endforeach ?>
                 </div>

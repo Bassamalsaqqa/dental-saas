@@ -311,7 +311,7 @@ $ledgerActions = new \App\Services\PatientLedgerActions(
     \App\Services\ReceiptAllocation::writesEnabled(),
     !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true),
     session('global_mode') || (session('is_impersonating') && !$studioImpersonating),
-    $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false
+    $replacement_actor ?? 0, $clinicDate, $replacement_manager ?? false, $invoice_corrections ?? false
 );
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
@@ -324,7 +324,7 @@ foreach (($deferLedger ? [] : $finances) as $financeItem) {
 
     $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
     $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
-    $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
+    $totalAmount = (float) ($patient_account['invoices'][$financeId]['charge'] ?? $financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
     $documentDate = \App\Services\MoneyTrailService::ledgerDate($financeItem);
     $descriptionParts = [];
 

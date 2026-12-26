@@ -217,6 +217,10 @@ if ($largeLedger) {
                                     <div class="patient-table-actions">
                                         <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
                                             <?php if ($settlementPaymentId > 0): ?>aria-label="<?= esc(lang('UI.patientView'), 'attr') ?> #<?= $settlementPaymentId ?>"<?php endif ?>><?= esc(lang('UI.patientView')) ?></a>
+                                        <?php if (!empty($ledgerRow['can_review_invoice'])): ?>
+                                            <a class="patient-table-action" data-ledger-action="invoice-corrections"
+                                               href="<?= esc(site_url('finance/' . (int) $ledgerRow['finance_id'] . '/corrections'), 'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a>
+                                        <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
                                             <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>

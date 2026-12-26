@@ -14,6 +14,7 @@ function helper($name) {}
 function asset_version($path) { return 'fixture'; }
 function base_url($path) { return '/' . $path; }
 function site_url($path) { return '/' . $path; }
+function view($name) { if ($name !== 'components/studio_context') throw new RuntimeException($name); return '<input type="hidden" name="rendered_context" value="fixture">'; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="fixture">'; }
 function esc($text, $context = null) { return htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8'); }
 function lang($key)
@@ -41,9 +42,12 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
-    public function compose(bool $canWrite): string
+    public function compose(bool $canWrite, int $price = 10000): string
     {
-        $invoice = ['id'=>23, 'currency'=>'ILS', 'exchange_rate'=>1];
+        $invoice = ['id'=>23, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
+        $bookedUnit = 'ILS';
+        $canPrice = true;
+        $position = ['remaining_base'=>'0.00', 'effective_settlement'=>'100.00', 'corrected_charge_cents'=>$price, 'corrected_charge'=>number_format($price/100,2)];
         $corrections = [];
         $idempotencyKey = 'correction-fixture-key';
         ob_start();
@@ -78,6 +82,10 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     check(substr_count($html, 'data-reason-choices=') === 2, 'Only pending applications offer return reasons');
     check(substr_count($html, esc($labels['returnReasonRequired'])) === 2, 'Return-specific validation');
     $compose = $view->compose(true);
+    foreach (['name="new_total"', 'name="rendered_context"', 'name="reviewed_total" value="100.00"', esc($labels['editPrice'])] as $control) {
+        check(str_contains($compose, $control), "Missing $control");
+    }
+    check(!str_contains($view->compose(true, 0), 'name="new_total"'), 'No reduction on a fully credited invoice');
     check(str_contains($compose, esc(json_encode([$labels['priceError'], $labels['serviceCancelled']])))
         && str_contains($compose, esc($labels['reasonRequired'])), 'Correction suggestions and validation');
     check(!str_contains($view->compose(false), 'data-reason-choices='), 'No correction controls for viewer');

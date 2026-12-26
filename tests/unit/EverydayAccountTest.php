@@ -143,6 +143,10 @@ final class EverydayAccountTest extends CIUnitTestCase
         $positions = [4=>['id'=>4,'currency'=>'ILS','remaining'=>'0.00','patient_credit'=>'200.00','payment_count'=>0,'history_unknown'=>0]];
         $summary = static fn($rows) => FinanceDocumentSummary::patientAccount($rows, [], $positions, 'ILS', '2026-12-26');
         self::assertSame(-20000, $summary([$invoice])['net_cents']);
+        $unpaid = ['remaining'=>'800.00', 'corrected_charge'=>'800.00', 'credits'=>'200.00', 'patient_credit'=>'0.00'] + $positions[4];
+        $account = FinanceDocumentSummary::patientAccount([$invoice], [], [4=>$unpaid], 'ILS', '2026-12-26');
+        self::assertSame('pending', $account['invoices'][4]['status']);
+        self::assertSame('800.00 ILS', $account['amounts']['UI.patientTotalBilled']);
         foreach ([null, 'USD'] as $unit) {
             $refund = ['id'=>5,'transaction_type'=>'refund','total_amount'=>'20.00','booked_currency'=>$unit];
             self::assertNull($summary([$invoice, $refund])['net_cents']);

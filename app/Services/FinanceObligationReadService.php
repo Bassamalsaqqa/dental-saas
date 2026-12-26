@@ -116,7 +116,7 @@ final class FinanceObligationReadService
         $positions = [];
         foreach ($ids === null ? [[]] : array_chunk($ids, 500) as $batch) {
             $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch, $ids === null ? $patient : null), '9999-12-31');
-            $rows = $this->db->query("SELECT id, payment_status, all_payment_count, history_unknown, booked_currency currency, payment_count, cash, outgoing, patient_credit, ledger_settled,
+            $rows = $this->db->query("SELECT id, payment_status, all_payment_count, history_unknown, booked_currency currency, payment_count, cash, outgoing, patient_credit, ledger_settled, credits, gross - credits AS corrected_charge,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
                 FROM ({$sql}) p WHERE patient_id=?", [$patient])->getResultArray();
             $positions += array_column($rows, null, 'id');

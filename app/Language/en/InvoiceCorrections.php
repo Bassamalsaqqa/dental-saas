@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'currentPrice' => 'Current price',
+    'newTotal' => 'New invoice total',
+    'lowerTotal' => 'Enter a lower total. Enter zero to credit the full remaining price.',
+    'settled' => 'Applied to invoice',
+    'reduction' => 'Price reduction',
+    'editPrice' => 'Edit invoice price',
     'title' => 'Invoice corrections',
     'preview' => 'Review the correction',
     'document' => 'Operational correction document',

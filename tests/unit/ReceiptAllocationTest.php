@@ -67,10 +67,15 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 
     private function submitLink(int $id, array $post)
     {
+        return $this->postFinance("/finance/$id/receipt-link", $post);
+    }
+
+    private function postFinance(string $path, array $post, array $headers = [])
+    {
         $hash = service('security')->getHash();
         $config = config('Security');
-        $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
-        return $this->postRenderedFields("/finance/$id/receipt-link", $post +
+        $this->withSession()->withHeaders($headers + ['Cookie'=>$config->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
+        return $this->postRenderedFields($path, $post +
             ['rendered_clinic_id'=>(string)$this->clinic, 'rendered_context'=>\App\Libraries\StudioContext::marker(), $config->tokenName=>$hash]);
     }
 
@@ -2605,5 +2610,110 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             }
         }
         parent::tearDown();
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testPaidPriceCorrectionPreservesReceiptsAndShowsExcessOnce(bool $linked): void
+    {
+        $this->ensureLinkSchema();
+        if (!$this->db->tableExists('invoice_corrections')) {
+            require_once APPPATH.'Database/Migrations/2026-10-21-190000_CreateInvoiceCorrectionLedger.php';
+            (new \App\Database\Migrations\CreateInvoiceCorrectionLedger())->up();
+            $this->db->resetDataCache();
+        }
+        $invoice = $this->record(8600, false, null, $linked ? [] : ['amount_paid'=>1690, 'balance_due'=>6910, 'payment_status'=>'partial']);
+        $links = new \App\Services\ReceiptAllocation($this->db);
+        foreach ([800, 500, 390] as $amount) {
+            if ($linked) {
+                $source = $this->record($amount, true);
+                $this->previewAndConfirm($links, $source, $this->linkRequest('apply', ['target'=>(string)$invoice, 'amount'=>(string)$amount]));
+                continue;
+            }
+            $this->db->table('finance_payments')->insert([
+                'clinic_id'=>$this->clinic, 'finance_id'=>$invoice, 'amount'=>$amount, 'currency'=>'ILS',
+                'amount_original'=>$amount, 'exchange_rate'=>1, 'type'=>'payment', 'payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash', 'payment_date'=>$this->day(), 'created_by'=>$this->actor,
+                'created_at'=>date('Y-m-d H:i:s'),
+            ]);
+        }
+        $path = "/finance/$invoice/corrections";
+        $original = config('InvoiceCorrections');
+        self::assertFalse($original->enabled);
+        try {
+            $this->withSession()->get($path)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $disabled) {
+            self::assertSame(404, $disabled->getCode());
+        }
+        // PHPUnit-only capability double. No environment or release configuration changes.
+        $fixture = clone $original;
+        $fixture->enabled = true;
+        \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $fixture);
+        try {
+            self::assertStringContainsString('name="new_total"', $this->withSession()->get($path)->response()->getBody());
+            $input = ['reason'=>'Synthetic price change', 'idempotency_key'=>bin2hex(random_bytes(16))];
+            $preview = $this->postFinance("$path/preview", $input + ['new_total'=>'١٥٠٠٫٠٠', 'reviewed_total'=>'8600.00']);
+            $preview->assertOK();
+            $preview->assertSee('190.00 ILS');
+            self::assertSame(1, preg_match('/name="source_hash" value="([a-f0-9]{64})"/', $preview->response()->getBody(), $match));
+            $post = $input + ['confirm'=>'1','source_hash'=>$match[1], 'amount_original'=>'7100.00'];
+            $this->postFinance("$path/issue", ['amount_original'=>'7000.00'] + $post)->assertRedirect();
+            $rows = fn() => $this->db->table('invoice_corrections')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])->get()->getResultArray();
+            self::assertSame([], $rows());
+            $this->postFinance("$path/issue", $post)->assertRedirect();
+            self::assertCount(1, $rows());
+            $this->postFinance("$path/issue", $post)->assertRedirect();
+            self::assertCount(1, $rows());
+            $position = (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice);
+            self::assertSame('8600.00', $position['gross']);
+            self::assertSame('1500.00', $position['corrected_charge']);
+            self::assertSame('1690.00', $position['effective_settlement']);
+            self::assertSame('190.00', $position['patient_credit']);
+            self::assertCount($linked ? 0 : 3, $position['payments']);
+            $account = $this->withSession()->get("/patient/{$this->patient}?tab=finances");
+            $account->assertSee(lang('Finance.patientHasCredit'), 'h2');
+            $account->assertSee('190.00 ILS', 'h2');
+            self::assertStringContainsString('data-ledger-action="invoice-corrections"', $account->response()->getBody());
+            $account->assertSee('1,500.00 ILS');
+            if ($linked) {
+                $from = ['from'=>(string)$invoice];
+                $this->reject(fn() => $links->execute($this->clinic, $this->actor, $source,
+                    $this->linkRequest('release', $from + ['amount'=>'190.01'])));
+                $this->confirmLinkOverWeb($source, $this->linkRequest('refund',
+                    $from + ['amount'=>'90', 'payment_method'=>'cash','liquidity_account'=>'safe_cash']), '0.00', '100.00');
+                $this->previewAndConfirm($links, $source, $this->linkRequest('release', $from + ['amount'=>'100']));
+                $this->withSession()->get("/patient/{$this->patient}?tab=finances")->assertSee('100.00 ILS', 'h2');
+                $target = $this->record(100);
+                $this->previewAndConfirm($links, $source, $this->linkRequest('apply', ['target'=>(string)$target,'amount'=>'100']));
+                $this->withSession()->get("/patient/{$this->patient}?tab=finances")->assertSee('0.00 ILS', 'h2');
+            } else {
+                $payment = (string) $position['payments'][2]['id'];
+                $headers = ['X-Requested-With'=>'XMLHttpRequest', 'Accept'=>'application/json', 'X-Studio-Settlement'=>'document'];
+                $response = $this->withSession()->withHeaders($headers + ['X-Studio-Target-Receipt'=>$payment])
+                    ->get("finance/settlement-context?operation=refund&targets=$invoice");
+                $context = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR)['context'];
+                $refund = ['amount'=>'90.00', 'payment_date'=>$this->day(), 'notes'=>'Excess returned',
+                    'request_key'=>$context['request_key'], 'settlement_revision'=>$context['settlement_revision'],
+                    'expected_receipt_id'=>$payment, 'related_payment_id'=>$payment, 'payment_method'=>'cash','liquidity_account'=>'safe_cash'];
+                $result = $this->postFinance("finance/$invoice/payments/refund", $refund, $headers);
+                self::assertTrue(json_decode($result->getJSON(), true, 512, JSON_THROW_ON_ERROR)['success']);
+                $target = $this->record(100);
+                $service = new \App\Services\InvoiceCorrectionService($this->db);
+                $correction = (int) $rows()[0]['id'];
+                $service->linkReplacement($this->clinic, $invoice, $target, $this->actor);
+                $document = $service->getDocument($this->clinic, $correction);
+                $terms = ['amount_original'=>'100.00', 'target_finance_id'=>$target,
+                    'idempotency_key'=>bin2hex(random_bytes(16)), 'source_hash'=>$document['source_hash']];
+                $apply = fn() => $service->allocate($this->clinic, $correction, $this->actor, $terms);
+                $applied = $apply();
+                self::assertSame('0.00', $applied['position']['patient_credit']);
+                self::assertSame('0.00', $applied['target_position']['outstanding']);
+                self::assertTrue($apply()['idempotent']);
+            }
+            $cash = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic, $this->day())['day']['totals'];
+            self::assertSame([169000, 9000, 160000], [$cash['gross'], $cash['refunds'], $cash['net']]);
+        } finally {
+            \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $original);
+        }
     }
 }

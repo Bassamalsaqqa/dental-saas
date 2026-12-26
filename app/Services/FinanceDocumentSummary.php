@@ -90,7 +90,7 @@ final class FinanceDocumentSummary
             $status = match (true) {
                 $due <= 0 => 'paid',
                 !empty($row['due_date']) && $row['due_date'] < $today => 'overdue',
-                $due < (float) $row['total_amount'] => 'partial',
+                $due < (float) ($position['corrected_charge'] ?? $row['total_amount']) => 'partial',
                 default => 'pending',
             };
         }
@@ -119,6 +119,9 @@ final class FinanceDocumentSummary
                     $detail = self::invoicePosition($row, $position, $counts[$id] ?? 0, (string) $entry['unit'], $baseCurrency, $today);
                     $detail['settled'] = $detail['due'] !== null && is_numeric($position['ledger_settled'] ?? null)
                         ? (float) $position['ledger_settled'] : null;
+                    if ($detail['due'] !== null && ($position['credits'] ?? 0) > 0) {
+                        $detail['charge'] = $entry['value'] = $position['corrected_charge'];
+                    }
                     $details[$id] = $detail;
                     if ($detail['due'] === null) {
                         $incomplete = true;

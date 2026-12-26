@@ -1929,7 +1929,9 @@ final class ReceiptAllocation
                 $row = $entry['parent'];
                 $id = (int)$row['id'];
                 if ((int)$row['patient_id'] !== $patient || $entry['payouts']
-                    || array_filter(array_diff_key($entry['corrections'], ['receipt_links' => true]))
+                    || array_filter(array_diff_key($entry['corrections'], ['receipt_links' => true, 'invoice_corrections.finance_id' => true]))
+                    || (!empty($entry['corrections']['invoice_corrections.finance_id'])
+                        && ($id === $source || !in_array($operation, ['release', 'refund'], true)))
                     || $row['currency'] !== $unit || !ClinicSchedulingSettings::validDate($row['transaction_date'] ?? null)
                     || $row['transaction_date'] > $date) {
                     throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
@@ -1947,9 +1949,16 @@ final class ReceiptAllocation
                 }
                 $position = (new InvoiceCorrectionService($this->db))->position($clinic, $id, true);
                 $before = $position['outstanding_cents'];
-                $after = $before - $delta;
-                if ($position['legacy_unproven_cash'] || $position['patient_credit_cents']
-                    || Money::cents($row['balance_due']) !== $before
+                $credit = $position['patient_credit_cents'];
+                $cached = Money::cents($row['balance_due']);
+                // A price reduction preserves the original invoice. Release only its cash-backed excess.
+                $excess = $position['credits_cents'] > 0 && $credit > 0 && $delta < 0 && -$delta <= $credit
+                    && !$position['noncash_adjustments_cents'] && !$position['incoming'] && !$position['outgoing']
+                    && in_array($operation, ['release', 'refund'], true)
+                    && in_array($cached, [$before, $position['gross_cents'] - $position['effective_settlement_cents']], true);
+                $after = $excess ? $before : $before - $delta;
+                if ($position['legacy_unproven_cash']
+                    || (!$excess && ($credit || $position['credits_cents'] || $cached !== $before))
                     || Money::cents($row['amount_paid']) !== $position['ledger_settled_cents']) {
                     throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
                 }
@@ -1960,6 +1969,10 @@ final class ReceiptAllocation
                     throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
                 }
                 $changes[$id] = ['number' => $row['transaction_id'], 'before' => Money::decimal($before), 'after' => Money::decimal($after)];
+                if ($excess) {
+                    $changes[$id]['credit_before'] = Money::decimal($credit);
+                    $changes[$id]['credit_after'] = Money::decimal($credit + $delta);
+                }
             }
 
             $availableCents = match ($operation) {

@@ -25,7 +25,7 @@ class InvoiceCorrections extends BaseController
         $permission = $this->permissions();
         $clinicId = (int) ($permission->resolveCurrentClinicId() ?? 0);
         $actor = (int) $this->ionAuth->getUserId();
-        if ($clinicId < 1 || $actor < 1 || !$permission->getTenantRoleId($actor, $clinicId)
+        if ($clinicId < 1 || $actor < 1 || !$permission->allowsClinicWork($actor, $clinicId)
             || !$permission->hasPermission($actor, 'finance', 'view')
             || ($write && (!$permission->hasPermission($actor, 'finance', 'edit')
                 || !$permission->hasPermission($actor, 'finance', 'create')))
@@ -79,10 +79,13 @@ class InvoiceCorrections extends BaseController
         $this->assertInvoiceVisible($clinicId, $invoiceId);
         $service = new InvoiceCorrectionService();
         $position = $service->position($clinicId, $invoiceId);
+        $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
         return view('finance/corrections/index', [
             'title' => lang('InvoiceCorrections.title'),
             'invoice' => $position['original'], 'position' => $position,
-            'corrections' => $service->listForInvoice($clinicId, $invoiceId),
+            'bookedUnit' => $bookedUnit,
+            'canPrice' => InvoiceCorrectionService::canPriceInBookedUnit($position['original'], $bookedUnit),
+            'corrections' => $position['corrections'],
             'idempotencyKey' => bin2hex(random_bytes(24)),
             'canWrite' => $this->permissions()->hasPermission($actor, 'finance', 'edit')
                 && $this->permissions()->hasPermission($actor, 'finance', 'create'),
@@ -94,7 +97,12 @@ class InvoiceCorrections extends BaseController
         [$clinicId, $actor] = $this->context(true);
         try {
             $payload = $this->payload(['amount_original', 'reason', 'idempotency_key']);
+            if ($this->request->getPost('new_total') !== null) {
+                $payload += $this->payload(['new_total','reviewed_total']);
+                $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));
+            }
             $preview = (new InvoiceCorrectionService())->preview($clinicId, $invoiceId, $actor, $payload);
+            $payload['amount_original'] = $preview['amount_original'];
             return $this->previewPage($preview, $payload, $actor);
         } catch (\Throwable $error) {
             return $this->mutationFailure($error, $invoiceId);
@@ -126,6 +134,7 @@ class InvoiceCorrections extends BaseController
             if (!hash_equals($payload['source_hash'], (string) $preview['source_hash'])) {
                 throw new \RuntimeException('Approval is stale.');
             }
+            $payload['amount_original'] = $preview['amount_original'];
             return $this->previewPage($preview, $payload, $actor);
         } catch (\Throwable $error) {
             return $this->mutationFailure($error, $invoiceId);
