@@ -93,7 +93,7 @@ return [
     'effect_move' => 'Reopens the first invoice and reduces the chosen invoice. Cash stays unchanged.',
     'effect_release' => 'Removes this link and restores what is due on the invoice. Money actually received stays intact.',
     'effect_refund' => 'Records money actually returned to the patient from this receipt.',
-    'effect_void' => 'Removes the mistaken amount from collections. No money goes back to the patient.',
+    'effect_void' => 'Removes the mistaken amount from collections. No money goes back to the patient. The original stays in the audit history.',
     'target' => 'Choose an invoice',
     'from' => 'Move from invoice',
     'releaseFrom' => 'Invoice to remove from',

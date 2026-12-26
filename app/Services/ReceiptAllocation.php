@@ -418,7 +418,7 @@ final class ReceiptAllocation
                 $free = $row['standalone_receipt']['available_base'] ?? null;
                 $terminal = $free === '0.00' && in_array($restrictions[$id] ?? null, ['already_voided', 'restricted_no_refund'], true);
                 if ($free !== null && (!isset($restrictions[$id]) || $terminal)) {
-                    $credits[$id] = Money::nonNegative($free);
+                    $credits[$id] = $free;
                 }
             } elseif (!isset($restrictions[$id])) {
                 $unlinked[$id] = $row;
@@ -438,8 +438,15 @@ final class ReceiptAllocation
                 if ($kind === 'classified_income') {
                     $credits[$id] = 0;
                 } elseif (in_array($kind, ['classified_advance', 'same_day_direct'], true)) {
-                    $credits[$id] = Money::nonNegative($row['total_amount']);
+                    $credits[$id] = $row['total_amount'] ?? null;
                 }
+            }
+        }
+        foreach ($credits as $id => $amount) {
+            try {
+                $credits[$id] = Money::nonNegative($amount);
+            } catch (\DomainException) {
+                unset($credits[$id]); // Keep independent rows usable and withhold the account net.
             }
         }
         return $credits;

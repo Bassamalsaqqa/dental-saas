@@ -31,7 +31,7 @@ function describeBooking() {
     const identity = patient?.dataset?.bookingPatientLabel || label(patient);
     const visit = [label(appointmentType), label(resource), label(room)];
     const slot = [config.manualTime ? time.value : label(time), duration.value && duration.value + ' ' + duration.dataset.unit];
-    review.hidden = time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
+    review.hidden = duration.validity?.valid === false || time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
     if (review.hidden) {
         review.replaceChildren();
         return;
@@ -141,5 +141,6 @@ time.addEventListener('change',()=>{
 });
 booking?.addEventListener?.('studio:refresh-slots',load);
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
-[date,duration,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
+duration.addEventListener('input',load);
+[date,resource,room].forEach(element=>element?.addEventListener('change',load));retry.addEventListener('click',load);load();
 })();

@@ -56,6 +56,7 @@ final class EverydayAccountTest extends CIUnitTestCase
             $events[] = ['entity_id'=>$id, 'metadata'=>json_encode(['classification'=>$kind,
                 'receipt_terms_hash'=>\App\Services\ReceiptAllocation::classificationTermsHash($rows[$id])])];
         }
+        $rows[7] = ['id'=>7, 'total_amount'=>'0.001'] + $rows[1];
         $rows[4]['patient_id'] = 10;
         $events[] = ['entity_id'=>5, 'metadata'=>'{'];
         $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
@@ -83,6 +84,8 @@ final class EverydayAccountTest extends CIUnitTestCase
         $db->expects(self::never())->method('table');
         $service = new \App\Services\ReceiptAllocation($db);
         $row = ['id'=>1, 'clinic_id'=>7, 'transaction_type'=>'payment', 'standalone_receipt'=>['available_base'=>'0.00']];
+        $bad = ['standalone_receipt'=>['available_base'=>'-1.00']] + $row;
+        self::assertSame([], $service->patientCredits(7, [$bad], '2026-12-26', []));
         foreach (['ambiguous_legacy_refund','ledger_mismatch','currency_unverified'] as $reason) {
             self::assertSame([], $service->patientCredits(7, [$row], '2026-12-26', [1=>$reason]));
         }

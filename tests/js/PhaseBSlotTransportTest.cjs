@@ -161,6 +161,7 @@ async function verify(dir) {
     room.value='32';room.listeners.change();
     assert.equal(new URL(requests.at(-1).url).searchParams.get('room_id'),'32');
     room.value='';const count=requests.length;room.listeners.change();assert.equal(requests.length,count);
+    assert.match(time.options[0].textContent,dir==='rtl'?/الغرفة/:/room/);
     assert.equal(time.options.length,1);
     room.value='31';room.listeners.change();assert.equal(requests.length,count+1);
     assert.equal(new URL(requests.at(-1).url).searchParams.get('provider_user_id'),'42');

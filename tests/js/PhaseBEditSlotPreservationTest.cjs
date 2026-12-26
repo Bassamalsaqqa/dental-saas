@@ -224,7 +224,7 @@ const flush = () => new Promise(r => setImmediate(r));
       // Changed duration -> drops original 10:00
       parsed.dateEl.value = parsed.config.originalDate;
       parsed.durEl.value = '60';
-      parsed.durEl.listeners.change[0]();
+      parsed.durEl.listeners.input[0]();
       requests[4].resolve({ ok: true, json: async () => [] });
       await flush();
       assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
@@ -520,6 +520,10 @@ const flush = () => new Promise(r => setImmediate(r));
         }
         assert.equal(requests.length,1); checks++;
         assert.equal(requests[0].url.searchParams.get('duration'),'37'); checks++;
+        parsed.durEl.value = '481';
+        parsed.durEl.validity = {valid:false};
+        parsed.durEl.dispatchEvent({type:'input'});
+        assert.equal(parsed.timeEl.disabled,true);assert.equal(requests.length,1);checks+=2;
         requests[0].resolve({ok:true,json:async()=>[]}); await flush();
       }
       else if (scenario==='clinic-locked') { assert.equal(requests.length,0);assert.equal(parsed.roomEl.disabled,true);assert.equal(parsed.roomEl.value,'31');assert.ok(parsed.html.includes('Original room'));checks+=4; }
