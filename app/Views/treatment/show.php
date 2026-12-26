@@ -128,12 +128,12 @@ $linkedAppointmentTarget = !empty($appointment_target) && $v4Can('appointments',
 $identity = [$patientName, $treatment['patient_number'] ?? '', $treatment['treatment_id'] ?? ''];
 $editUrl = $canEdit ? workflow_context_url($treatmentReturnTarget.'/edit', $return_to ?? null) : '';
 $context = [
-    [$tr('patient'), $patientName],
     [$tr('status'), $statusLabel],
     [$tr('tooth_number'), $treatment['tooth_number'] ?? '—'],
     [$tr('start_date'), TreatmentTimeline::date($treatment['start_date'] ?? null)],
 ];
 $timeline = [
+    [$tr('treatment_id'), $treatment['treatment_id'] ?? ''],
     [$tr('treatment_type'), $typeLabel ?: '—'],
     [lang('DoctorScheduleSettings.treating'), $doctorName ?: '—'],
     [$tr('created_by'), $creator ?: '—'],
@@ -155,12 +155,15 @@ $timeline = [
         <div>
             <h1><?= esc($recordName) ?></h1>
             <p>
-                <?php foreach (array_values(array_filter($identity, 'strlen')) as $index => $value): ?>
+                <?php foreach (array_values(array_filter(array_slice($identity, 0, 2), 'strlen')) as $index => $value): ?>
                     <?= $index ? ' · ' : '' ?><bdi><?= esc($value) ?></bdi>
                 <?php endforeach ?>
             </p>
         </div>
         <nav class="clinical-actions">
+            <?php if ($canComplete): ?>
+                <button class="button primary" type="button" data-dialog="treatment-complete-dialog"><?= esc($tr('mark_as_completed')) ?></button>
+            <?php endif ?>
             <a class="button secondary" href="<?= esc(workflow_back('treatments', $return_to ?? null), 'attr') ?>"><?= esc($tr('back')) ?></a>
             <?php if ($canEdit): ?>
                 <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($editLabel) ?></a>
@@ -176,8 +179,11 @@ $timeline = [
     <?php if (session('error')): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p>
     <?php endif ?>
-    <dl class="clinical-context-strip">
-        <?php foreach ($context as [$label, $value]): ?>
+    <?php if (session('treatment_stock_warning') === (int)$treatment['id']): ?>
+        <p class="form-notice" role="alert"><?= esc($tr('successfully_completed').' '.lang('Inventory.usageShortage')) ?></p>
+    <?php endif ?>
+    <dl class="clinical-context-strip treatment-summary">
+        <?php foreach ($context as [$label, $value]): if ($value === '—' || $value === '') continue; ?>
             <div><dt><?= esc($label) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
         <?php endforeach ?>
     </dl>
@@ -190,16 +196,14 @@ $timeline = [
     <?php endif ?>
     <div class="clinical-record-layout">
         <div class="clinical-record-narrative">
-            <section class="record-panel">
-                <header><h2><?= esc($tr('treatment_description')) ?></h2></header>
-                <p class="clinical-narrative clinical-primary-narrative" dir="auto"><?= esc($treatment['treatment_description'] ?? $tr('no_description_provided')) ?></p>
-                <?php if (trim((string) ($treatment['treatment_notes'] ?? '')) !== ''): ?>
-                    <section class="clinical-history-entry">
-                        <h3><?= esc($tr('treatment_notes')) ?></h3>
-                        <p class="clinical-narrative" dir="auto"><?= esc($treatment['treatment_notes']) ?></p>
+            <?php foreach (['treatment_description','treatment_notes'] as $field): ?>
+                <?php if (trim((string)($treatment[$field] ?? '')) !== ''): ?>
+                    <section class="record-panel">
+                        <header><h2><?= esc($tr($field)) ?></h2></header>
+                        <p class="clinical-narrative" dir="auto"><?= esc($treatment[$field]) ?></p>
                     </section>
                 <?php endif ?>
-            </section>
+            <?php endforeach ?>
             <?php if (!empty($usage_records)): ?>
                 <section class="record-panel">
                     <header><h2><?= esc($tr('inventory_usage')) ?></h2></header>
@@ -233,7 +237,7 @@ $timeline = [
             <section class="record-panel">
                 <header><h2><?= esc($tr('treatment_timeline')) ?></h2></header>
                 <dl class="settings-summary">
-                    <?php foreach ($timeline as [$label, $value]): ?>
+                    <?php foreach ($timeline as [$label, $value]): if ($value === '—' || $value === '') continue; ?>
                         <div><dt><?= esc($label) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
                     <?php endforeach ?>
                 </dl>
@@ -253,9 +257,6 @@ $timeline = [
                         <a class="button secondary" href="<?= esc(workflow_context_url('appointment/create?' . http_build_query([
                             'patient_id' => (int) $treatment['patient_id'], 'appointment_type' => 'follow_up',
                         ]), $treatmentReturnTarget), 'attr') ?>"><?= esc(lang('ClinicalReview.followUp')) ?></a>
-                    <?php endif ?>
-                    <?php if ($canComplete): ?>
-                        <button class="button primary" type="button" data-dialog="treatment-complete-dialog"><?= esc($tr('mark_as_completed')) ?></button>
                     <?php endif ?>
                 </nav>
                 <?php if ($careMode !== 'edit'): ?>
@@ -425,7 +426,7 @@ $timeline = [
             <?php endif ?>
         </aside>
     </div>
-    <?php if ($canViewFinance): ?>
+    <?php if ($canViewFinance && !empty($money_trail['has_records'])): ?>
         <?= view('components/studio_money_trail', [
             'money_trail' => $money_trail ?? [], 'is_rtl' => $isRtl, 'return_to' => $treatmentReturnTarget,
             'patient_id' => (int) $treatment['patient_id'],
@@ -444,16 +445,22 @@ $timeline = [
         <?= view('components/record_action_dialog', ['studioIcon' => $studioIcon, 'command' => [
             'id' => 'treatment-complete', 'revision' => $command_revision ?? null, 'method' => 'POST',
             'url' => base_url($treatmentReturnTarget.'/complete'), 'return' => workflow_back('treatments', $return_to ?? null),
-            'identity' => [...$identity, ...$careIdentity, $procedureName === $recordName ? '' : $procedureName,
+            'identity' => [$patientName, ...$careIdentity, $procedureName === $recordName ? '' : $procedureName,
                 $procedureTeeth !== '' && $procedureTeeth !== $tooth ? $tr('tooth_number').' '.$procedureTeeth : '',
-                lang('ClinicalReview.complete')], 'headerOnly' => true,
-            'prompt' => $tr('confirm_mark_completed'), 'label' => $tr('mark_as_completed'),
+                lang('ClinicalReview.complete')], 'headerOnly' => empty($completionStock),
+            'materials' => $completionStock ?? null,
+            'prompt' => $tr('finishCare'), 'label' => $tr('mark_as_completed'),
             'failed' => $tr('completionFailed'),
         ]]) ?>
     <?php endif ?>
 </div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
+<?php if ($canComplete && !empty($completionStock)): ?>
+    <?php foreach (['studio-patient-picker','studio-treatment-form'] as $script): ?>
+        <script src="<?= base_url("assets/js/$script.js") ?>?v=<?= esc(asset_version("assets/js/$script.js")) ?>" defer></script>
+    <?php endforeach ?>
+<?php endif ?>
 <?php if ($canDelete || $canComplete): ?>
     <script src="<?= base_url('assets/js/studio-record-actions.js') ?>?v=<?= esc(asset_version('assets/js/studio-record-actions.js')) ?>" defer></script>
 <?php endif ?>

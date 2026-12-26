@@ -3,9 +3,52 @@
 namespace App\Services;
 
 use App\Models\InventoryModel;
+use App\Models\SettingsModel;
+use App\Libraries\RecordRevision;
+use App\Libraries\TreatmentCatalog;
 
 final class TreatmentStock
 {
+    private static function presetKey(int $actor, string $type): string
+    {
+        return "treatment_materials_{$actor}_{$type}";
+    }
+
+    /** Only item IDs and quantities are reusable. Notes, costs and patient data belong to one visit. */
+    public static function completion(int $clinic, int $actor, array $record, bool $additional): array
+    {
+        $type = (string) $record['treatment_type'];
+        $known = !$additional && isset(TreatmentCatalog::all()[$type]);
+        $rows = $known ? (new SettingsModel())->getSetting(self::presetKey($actor, $type), []) : [];
+        if (!is_array($rows)) $rows = [];
+        return [
+            'record'=>$record, 'additional'=>$additional,
+            'usageRows'=>$rows ?: [['item_id'=>'', 'quantity'=>'']],
+            'inventory_items'=>self::selected($clinic, $rows),
+            'presetRevision'=>$known ? RecordRevision::of('materials', [$clinic, $actor, $type], $rows) : null,
+        ];
+    }
+
+    /** The stock write already holds the clinic lock. A stale preference must not overwrite a newer one. */
+    public static function remember($db, int $clinic, int $actor, string $type, array $lines, mixed $revision): void
+    {
+        if (!isset(TreatmentCatalog::all()[$type]) || (int)session('active_clinic_id') !== $clinic || !$db->transDepth) {
+            throw new \RuntimeException('Missing materials context.');
+        }
+        $key = self::presetKey($actor, $type);
+        $table = $db->escapeIdentifiers($db->prefixTable('settings'));
+        $row = $db->query("SELECT setting_value FROM $table WHERE clinic_id = ? AND setting_key = ? FOR UPDATE",
+            [$clinic, $key])->getRowArray();
+        $old = $row ? json_decode($row['setting_value'], true, 512, JSON_THROW_ON_ERROR) : [];
+        if (!RecordRevision::matches($revision, RecordRevision::of('materials', [$clinic, $actor, $type], $old))) {
+            throw new ClinicalRecordChanged();
+        }
+        $items = array_map(static fn($item) => ['item_id'=>$item['item_id'], 'quantity'=>$item['quantity_used']], $lines);
+        if (!(new SettingsModel($db))->setSetting($key, $items, 'json')) {
+            throw new \RuntimeException('Could not save material defaults.');
+        }
+    }
+
     public static function drawerDraft(int $patientId): array
     {
         if (old('source_modal', '', false) !== 'patient_treatment_drawer'

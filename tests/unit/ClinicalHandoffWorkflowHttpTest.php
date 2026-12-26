@@ -107,7 +107,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'patient_id' => $targetPatient,
             'provider_user_id' => $this->providers[0],
             'appointment_id' => $apptCode,
-            'appointment_date' => date('Y-m-d'),
+            'appointment_date' => \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $targetClinic)->currentDate(),
             'appointment_time' => '10:00:00',
             'status' => $status,
             'appointment_type' => 'consultation',

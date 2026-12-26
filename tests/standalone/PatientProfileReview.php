@@ -187,7 +187,9 @@ namespace {
 
         $store->row = $original;
         $url = $post(['phone'=>'bad'] + $full);
-        checkProfile(!str_contains($url, 'bad') && str_contains($url, 'return_to=patient%2F15&retry='), 'Invalid return context');
+        // The random hexadecimal retry value can itself contain the sequence "bad".
+        checkProfile(preg_match('/^return_to=patient%2F15&retry=[a-f0-9]{32}$/D', parse_url($url, PHP_URL_QUERY)) === 1,
+            'Invalid return context');
         $review = $read($url);
         checkProfile(str_contains($review, 'value="bad"') && str_contains($review, 'draft alert')
             && str_contains($review, $labels['UI']['patientValidationPhoneFormat']), 'Matching validation draft lost');

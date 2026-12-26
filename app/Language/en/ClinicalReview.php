@@ -14,7 +14,7 @@ return [
     'review' => 'Review cancellation or reopening',
     'effects' => 'Check the procedure, tooth, doctor and materials with the responsible clinician. Ask the cashier to check charges and provider payments. Nothing is cancelled, reopened or returned here.',
     'stock' => 'Recorded material entries',
-    'complete' => 'Completing care does not issue an invoice, collect payment or book a visit.',
+    'complete' => 'Billing is separate.',
     'ready' => 'Ready for the cashier to invoice',
     'invoiceStatus' => 'Recorded invoice status',
     'payment' => 'Check the invoice and receipts to confirm payment.',

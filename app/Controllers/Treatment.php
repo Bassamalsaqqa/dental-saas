@@ -253,7 +253,7 @@ class Treatment extends BaseController
             $results[] = [
                 'id' => $item['id'],
                 'text' => $item['item_name'].' · '.$item['quantity'].' '.$item['unit'],
-                'price' => $item['unit_price'],
+                'price' => $item['unit_price'], 'quantity' => (int)$item['quantity'],
             ];
         }
         return $this->response->setCache(['no-store', 'private'])->setJSON([
@@ -648,19 +648,22 @@ class Treatment extends BaseController
                 $appointmentTarget = null;
             }
         }
+        $careMode = $this->careMode($treatment, $procedure);
         $data = [
             'title' => lang('Treatment.treatment_details'),
             'conflictDraft' => $comparison['comparison'] ?? [],
             'languageRetryPath' => $path,
             'languageRetry' => $comparison['languageRetry'] ?? null,
             'command_revision' => ClinicalActionRevision::forRecord('treatment', $treatment, $procedure, $usageRecords),
-            'careMode' => $this->careMode($treatment, $procedure),
+            'careMode' => $careMode,
             'removable' => has_permission('treatments', 'delete')
                 && $this->removable($treatment, $procedure, $usageRecords, false),
             'examination_target' => $examTarget,
             'appointment_target' => $appointmentTarget,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
+            'completionStock' => $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
+                ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $procedure,
             'money_trail' => $canViewFinance ? (new MoneyTrailService())->forTreatment((int) $clinicId, (int) $id) : [],
@@ -1129,9 +1132,10 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'Authenticated user context is required.']);
         }
 
+        $materialError = null;
         try {
             $revision = $this->reviewedRecordRevision();
-            ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $revision) {
+            $shortage = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $revision, &$materialError) {
                 $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
                 $completed = $locked['status'] === 'completed';
                 if (!$completed && $locked['status'] !== 'active') {
@@ -1140,7 +1144,10 @@ class Treatment extends BaseController
                 $procedure = $this->treatmentProcedureService->completeForTreatment(
                     (int) $clinicId, (int) $id, $currentUserId, $completed,
                     function (?array $procedure) use ($revision, $locked): void {
-                        $this->verifyTreatmentReview($revision, $locked, $procedure);
+                        $priorUsage = $this->verifyTreatmentReview($revision, $locked, $procedure);
+                        if ($priorUsage && $this->request->getPost('remember_materials') === '1') {
+                            throw new ClinicalRecordChanged();
+                        }
                         if ($locked['status'] !== 'completed' && $this->careMode($locked, $procedure) !== 'edit') {
                             throw new ClinicalRecordChanged();
                         }
@@ -1172,6 +1179,17 @@ class Treatment extends BaseController
                     || $saved['completion_date'] !== $updateData['completion_date']) {
                     throw new RuntimeException('Treatment completion readback failed.');
                 }
+                $usage = $this->recordInventoryUsage((int)$clinicId, (int)$id, $updateData['end_date']);
+                if ($usage && !$usage['success']) {
+                    $materialError = in_array($usage['message'] ?? '', [lang('Inventory.stockItemMissing'),
+                        lang('Inventory.usageQuantityHint'), lang('Inventory.usagePriceInvalid'), lang('Inventory.usageCostLimit')], true)
+                        ? $usage['message'] : lang('Treatment.checkMaterials');
+                    throw new RuntimeException('Materials were not recorded.');
+                }
+                if ($usage && $this->request->getPost('remember_materials') === '1') {
+                    \App\Services\TreatmentStock::remember($this->db, (int)$clinicId, $currentUserId,
+                        $locked['treatment_type'], $usage['usage_data'], $this->request->getPost('materials_revision'));
+                }
                 $this->chargeLineService->completeTreatmentCharge($saved, $procedure);
                 $patient = $this->patientModel->where('clinic_id', $clinicId)->find($locked['patient_id']);
                 $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
@@ -1179,6 +1197,7 @@ class Treatment extends BaseController
                     "Treatment completed for {$patientName} - {$locked['treatment_type']}")) {
                     throw new RuntimeException('Treatment activity failed.');
                 }
+                return !empty($usage['shortage']);
             }, true);
         } catch (ClinicalRecordChanged) {
             return $this->clinicalCommandFailure('treatment/'.(int) $id);
@@ -1187,10 +1206,11 @@ class Treatment extends BaseController
             log_message('error', 'Treatment completion failed: {exception}', ['exception'=>get_class($e)]);
             return $this->response->setStatusCode($uncertain ? 503 : 422)->setJSON([
                 'success'=>false, 'unconfirmed'=>$uncertain,
-                'message'=>lang($uncertain ? 'Treatment.completionUnconfirmed' : 'Treatment.completionFailed'),
+                'message'=>$uncertain ? lang('Treatment.completionUnconfirmed') : ($materialError ?? lang('Treatment.completionFailed')),
             ]);
         }
 
+        if ($shortage) session()->setFlashdata('treatment_stock_warning', (int)$id);
         return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.successfully_completed')]);
     }
 
@@ -1226,14 +1246,14 @@ class Treatment extends BaseController
             'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);
     }
 
-    private function recordInventoryUsage(int $clinicId, int $treatmentId): ?array
+    private function recordInventoryUsage(int $clinicId, int $treatmentId, ?string $date = null): ?array
     {
         $enabled = $this->request->getPost('usage_enabled');
         if (!$enabled) {
             return null;
         }
 
-        $usageDate = $this->request->getPost('usage_date');
+        $usageDate = $date ?? $this->request->getPost('usage_date');
         $notes = $this->request->getPost('usage_notes');
         $items = $this->request->getPost('usage_items');
         $items = is_array($items) ? $items : [];

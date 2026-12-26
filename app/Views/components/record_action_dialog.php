@@ -30,6 +30,9 @@ $details = array_filter($command['identity'], static fn($value) => trim((string)
                 <?= $index ? ' · ' : '' ?><bdi><?= esc($value) ?></bdi>
             <?php endforeach ?>
         </p>
+        <?php if (!empty($command['materials'])): ?>
+            <?= view('treatment/partials/usage_fields', ['atCompletion'=>true] + $command['materials']) ?>
+        <?php endif ?>
         <p data-command-pending role="status" tabindex="-1" hidden><?= esc(lang('Studio.commandPending')) ?></p>
         <p class="form-notice form-notice--error" data-command-error role="alert" tabindex="-1" hidden></p>
         <footer>

@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'materialShortage' => 'This will take stock below zero. You can still finish treatment.',
+    'checkMaterials' => 'Check each material and quantity. Nothing was saved.',
+    'recordMaterials' => 'Record materials used',
+    'additionalMaterials' => 'Record additional materials only',
+    'finishCare' => 'Finish treatment?',
+    'rememberMaterials' => 'Suggest these materials next time for this treatment type',
     'quotation' => 'Treatment estimate',
     'quotationScope' => 'Planned treatments with prices only. This is not an invoice.',
     'noQuotation' => 'No planned treatments with prices.',
@@ -44,7 +50,7 @@ return [
     'update_treatment' => 'Update Treatment',
     'print_treatment' => 'Print Treatment',
     'delete_treatment' => 'Delete Treatment',
-    'mark_as_completed' => 'Mark as Completed',
+    'mark_as_completed' => 'Finish treatment',
     'select_patient_required' => 'Select Patient *',
     'select_patient' => 'Select a patient',
     'reselect_patient' => 'Select the patient again before saving. Your other changes are still here.',

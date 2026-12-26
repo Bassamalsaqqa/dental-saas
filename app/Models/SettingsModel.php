@@ -229,7 +229,8 @@ class SettingsModel extends TenantAwareModel
             return $this->getGlobalSettings();
         }
 
-        $settings = $this->where('clinic_id', $clinicId)->findAll();
+        // Per-operator supply suggestions are loaded only on treatment completion screens.
+        $settings = $this->where('clinic_id', $clinicId)->notLike('setting_key', 'treatment_materials_', 'after')->findAll();
         $result = [];
         
         foreach ($settings as $setting) {

@@ -35,5 +35,5 @@ app/Controllers/Examination.php:578:            if ($this->db->query("SELECT id 
 app/Controllers/Patient.php:1730:            $last = $this->patientModel->db->table('activity_logs')->select('description')
 app/Controllers/Patient.php:1781:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:461:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
-app/Controllers/Treatment.php:796:        return $this->db->query(
-app/Controllers/Treatment.php:805:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"
+app/Controllers/Treatment.php:799:        return $this->db->query(
+app/Controllers/Treatment.php:808:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

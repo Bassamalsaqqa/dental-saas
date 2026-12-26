@@ -68,6 +68,7 @@ class InventoryUsageService
                 $totalCost = 0.0;
                 foreach ($items as $id=>$quantity) {
                     $row = $stock->lockRow($clinicId,$id);
+                    if ($row['status'] !== 'active') throw new \DomainException(lang('Inventory.stockItemMissing'));
                     $shortage = $shortage || (int) $row['quantity'] < $quantity;
                     $cost = $row['unit_price'] ?? null;
                     if (!is_numeric($cost) || !is_finite((float)$cost) || (float)$cost < 0 || (float)$cost > 99999999.99) {

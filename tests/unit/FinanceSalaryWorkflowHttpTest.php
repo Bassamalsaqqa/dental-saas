@@ -5943,6 +5943,62 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ])->countAllResults());
     }
 
+    public function testCompletionMaterialDefaultsAreOptionalAndAtomic(): void
+    {
+        $this->allowTreatmentActions(['view','edit']);
+        $this->setting('finance_auto_post_inventory_cogs', 1);
+        $db = $this->db;
+        $db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Synthetic material', 'category'=>'supplies',
+            'quantity'=>3, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>'8.12', 'status'=>'active', 'created_by'=>$this->actor]);
+        $item = (int)$db->insertID();
+        $count = fn() => (int)$db->table('inventory')->where('id', $item)->get()->getRow('quantity');
+        $review = function (int $id, string $expected = '') {
+            $page = $this->withSession(session()->get())->get("/treatment/$id");
+            $page->assertOK();
+            $dom = $this->htmlXPath($page->response()->getBody());
+            self::assertSame($expected, $dom->evaluate('string(//*[@id="usage-quantity-0"]/@value)'));
+            self::assertSame(0, $dom->query('//*[@id="usageEnabled" and @checked]')->length);
+            $token = $dom->evaluate('string(//input[@name="materials_revision"]/@value)');
+            self::assertSame(64, strlen($token));
+            return ['record_revision'=>$this->reviewedRevision("/treatment/$id", 'treatment-complete'), 'materials_revision'=>$token];
+        };
+        $fields = fn($n) => ['usage_enabled'=>'1', 'usage_items'=>[['item_id'=>$item,'quantity'=>$n]]];
+        $first = $this->legacyTreatment();
+        $second = $this->legacyTreatment();
+        $stale = $review($second);
+        $path = "/treatment/$first/complete";
+        $post = $review($first) + $fields(2) + ['remember_materials'=>'1'];
+        $this->postFinance($path, $post)->assertOK();
+        self::assertSame(1, $count());
+        $this->postFinance($path, $post)->assertStatus(409);
+        self::assertSame(1, $count());
+        $path = "/treatment/$second/complete";
+        $this->postFinance($path, $stale + $fields(4) + ['remember_materials'=>'1'])->assertStatus(409);
+        self::assertSame(1, $count());
+        self::assertSame('active', $db->table('treatments')->where('id',$second)->get()->getRow('status'));
+        $this->postFinance($path, $review($second, '2') + $fields(3))->assertOK();
+        self::assertSame(-2, $count());
+        $third = $this->legacyTreatment();
+        $this->postFinance("/treatment/$third/complete", $review($third, '2'))->assertOK();
+        self::assertSame(-2, $count());
+        self::assertSame(2, $db->table('inventory_usage')->where('clinic_id', $this->clinic)->countAllResults());
+        $fourth = $this->legacyTreatment();
+        $record = (new \App\Services\InventoryUsageService($db))->record($this->clinic, [
+            'treatment_id'=>$fourth, 'usage_date'=>date('Y-m-d'), 'items'=>[['item_id'=>$item, 'quantity'=>1]],
+        ], $this->actor);
+        self::assertTrue($record['success']);
+        $page = $this->withSession(session()->get())->get("/treatment/$fourth");
+        $page->assertSee(lang('Treatment.additionalMaterials'));
+        $page->assertDontSee('remember_materials');
+        $revision = $this->reviewedRevision("/treatment/$fourth", 'treatment-complete');
+        $this->postFinance("/treatment/$fourth/complete", ['record_revision'=>$revision, 'remember_materials'=>'1',
+            'materials_revision'=>$review($this->legacyTreatment(), '2')['materials_revision']] + $fields(1))->assertStatus(409);
+        self::assertSame(-3, $count());
+        $this->postFinance("/treatment/$fourth/complete", ['record_revision'=>$revision] + $fields(1))->assertOK();
+        self::assertSame(-4, $count());
+        $review($this->legacyTreatment(), '2');
+    }
+
     public function testCompletionOwnsTransitionsAndActivity(): void
     {
         $db = $this->db;

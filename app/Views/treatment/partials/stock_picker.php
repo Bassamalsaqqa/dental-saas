@@ -6,7 +6,7 @@
     data-search-empty="<?= esc(lang('Studio.listSummaryEmpty'), 'attr') ?>">
     <option value=""><?= esc($tr('select_item')) ?></option>
     <?php $item = $inventory_items[(string)($usage['item_id'] ?? '')] ?? null; if ($item): ?>
-        <option selected value="<?= (int)$item['id'] ?>" data-price="<?= esc($item['unit_price'],'attr') ?>"><?= esc($item['item_name'].' · '.$item['quantity'].' '.$item['unit']) ?></option>
+        <option selected data-quantity="<?= (int)$item['quantity'] ?>" value="<?= (int)$item['id'] ?>" data-price="<?= esc($item['unit_price'],'attr') ?>"><?= esc($item['item_name'].' · '.$item['quantity'].' '.$item['unit']) ?></option>
     <?php endif ?>
 </select>
 <?php if (!$item && !empty($usage['item_id'])): ?>

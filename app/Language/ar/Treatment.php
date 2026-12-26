@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'materialShortage' => 'ستصبح كمية المخزون سالبة. يمكنك إتمام العلاج.',
+    'checkMaterials' => 'راجع المواد والكميات. لم تُحفظ التغييرات.',
+    'recordMaterials' => 'تسجيل المواد المستخدمة',
+    'additionalMaterials' => 'تسجيل مواد إضافية فقط',
+    'finishCare' => 'إتمام العلاج؟',
+    'rememberMaterials' => 'اقترح هذه المواد لاحقًا لهذا النوع من العلاج',
     'quotation' => 'عرض سعر العلاج',
     'quotationScope' => 'يشمل العلاجات المخطط لها ذات الأسعار المحددة فقط. هذا العرض ليس فاتورة.',
     'noQuotation' => 'لا توجد علاجات مخطط لها بأسعار محددة.',
@@ -99,7 +105,7 @@ return [
     'update_treatment' => 'تحديث العلاج',
     'print_treatment' => 'طباعة العلاج',
     'delete_treatment' => 'حذف العلاج',
-    'mark_as_completed' => 'تعيين كمكتمل',
+    'mark_as_completed' => 'إتمام العلاج',
     'select_patient_required' => 'اختر المريض *',
     'select_patient' => 'اختر مريضاً',
     'reselect_patient' => 'اختر المريض مرة ثانية قبل الحفظ. باقي تعديلاتك ما زالت في النموذج.',
