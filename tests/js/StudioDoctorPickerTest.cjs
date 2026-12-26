@@ -137,8 +137,8 @@ for (const locale of ['en', 'ar']) {
   const presenter = scenario => execFileSync(process.env.PHP_BINARY || 'php',
     ['tests/_support/fixtures/BookingPresenter.php', locale, scenario], { encoding: 'utf8' });
   const single = presenter('clinic-create');
-  assert.match(single, /id="providerSelect"[^>]*>\s*<option value="">[^<]+<\/option><option value="11" selected/);
-  assert.match(single, /id="roomSelect"[^>]*>[\s\S]*?<option value="31" selected/);
+  assert.match(single, /id="providerSelect"[^>]*>\s*<option value="">[^<]+<\/option><option value="11"\s*>/);
+  assert.match(single, /id="roomSelect"[^>]*>[\s\S]*?<option value="31"\s*>/);
   assert.doesNotMatch(single, /data-studio-local-picker/);
   assert.match(presenter('clinic-multiple'), /id="providerSelect"[^>]*data-studio-local-picker/);
   assert.match(presenter('edit-dynamic'), /id="providerSelect"[^>]*data-studio-local-picker[\s\S]*<option value="11" selected/);

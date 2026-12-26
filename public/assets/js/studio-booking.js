@@ -30,7 +30,7 @@ function describeBooking() {
     const label = field => field?.value && field.selectedOptions?.[0]?.textContent.trim();
     const identity = patient?.dataset?.bookingPatientLabel || label(patient);
     const visit = [label(appointmentType), label(resource), label(room)];
-    const slot = [config.manualTime ? time.value : label(time), label(duration)];
+    const slot = [config.manualTime ? time.value : label(time), duration.value && duration.value + ' ' + duration.dataset.unit];
     review.hidden = time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
     if (review.hidden) {
         review.replaceChildren();
@@ -87,7 +87,7 @@ async function load(event) {
   time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
   if(preserveSavedTime)markReady();
  }
- if(!date.value||!duration.value||!resource?.value||resource.disabled||!room?.value||room.disabled){
+ if(!date.value||!duration.value||duration.validity?.valid===false||!resource?.value||resource.disabled||!room?.value||room.disabled){
   if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
   options([{value:'',label:config.labels.prerequisites}]);time.disabled=true;return;
  }

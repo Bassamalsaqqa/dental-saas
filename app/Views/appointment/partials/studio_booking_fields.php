@@ -31,17 +31,17 @@ $resumed = !$editing && !empty($resumed_booking);
 $bookingValue = static fn(string $key, $default = null) => $editing ? ($edit_retry['draft'][$key] ?? $default) : $default;
 $rawSelectedProvider=$bookingValue('provider_user_id',$editing?($currentProviderUserId??''):($provider_id_prefill??''));
 $selectedProviderId=($rawSelectedProvider!==''&&is_numeric($rawSelectedProvider))?(int)$rawSelectedProvider:'';
-if (!$editing && $selectedProviderId === '' && $bookingValue('provider_user_id') === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
+
 $currentRoomId = (string) ($appointment['room_id'] ?? '');
-$selectedRoomId = $bookingValue('room_id', $editing ? $currentRoomId : ($room_id_prefill ?? (count($rooms) === 1 ? (string) $rooms[0]['id'] : '')));
+$selectedRoomId = $bookingValue('room_id', $editing ? $currentRoomId : ($room_id_prefill ?? ''));
 $selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
 $roomIds = array_map(static fn($room) => (string) $room['id'], $rooms);
 $isCurrentRoomActive = in_array($currentRoomId, $roomIds, true);
 if (!$editing && $selectedRoomId !== '' && !in_array($selectedRoomId, $roomIds, true)) {
-    $selectedRoomId = count($roomIds) === 1 ? $roomIds[0] : '';
+    $selectedRoomId = '';
 }
 $defaultDuration = $appointment['duration'] ?? $duration_prefill ?? (int) getAppointmentDuration();
-$selectedDuration=(int)$bookingValue('duration',$defaultDuration);$durationOptions=[30,45,60,90,120,180];if($selectedDuration>0&&!in_array($selectedDuration,$durationOptions,true)){$durationOptions[]=$selectedDuration;sort($durationOptions,SORT_NUMERIC);}
+$selectedDuration = (int) $bookingValue('duration', $defaultDuration);
 $selectedPatient=$selected_patient??null;if($editing&&!$selectedPatient&&isset($appointment['patient_id']))$selectedPatient=['id'=>$appointment['patient_id'],'first_name'=>$appointment['first_name']??'','last_name'=>$appointment['last_name']??'','phone'=>$appointment['phone']??''];
 $patientId=(string)$bookingValue('patient_id',$selectedPatient['id']??'');$type=(string)$bookingValue('appointment_type',$appointment['appointment_type']??$appointment_type_prefill??'');
 $slotEditContext=($editing&&is_string($slot_edit_context??null)&&preg_match('/^[a-f0-9]{64}$/D',$slot_edit_context)===1)?$slot_edit_context:null;
@@ -89,7 +89,7 @@ if ($needsSetup):
             'duration' => $defaultDuration,
             'appointment_type' => $appointment_type_prefill ?? null,
             'provider_user_id' => $provider_id_prefill ?? null,
-            'room_id' => $room_id_prefill ?? (count($rooms) === 1 ? $rooms[0]['id'] : null),
+            'room_id' => $room_id_prefill ?? null,
             'examination_id' => $examination_id ?? null,
             'clinical_procedure_id' => $clinical_procedure_id ?? null,
             'return_to' => $bookingReturn ?? $return_to ?? null,
@@ -210,7 +210,14 @@ if ($patientId !== '') {
 <?php endforeach ?>
 </select></div>
 <div class="form-field"><label for="appointmentDate"><?= esc(lang('UI.appointmentDateRequired')) ?></label><input id="appointmentDate" type="date" name="appointment_date" value="<?= esc($bookingValue('appointment_date',$appointment['appointment_date']??$requested_date??$clinicToday),'attr') ?>" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_date')?' aria-invalid="true"':'' ?>><?php if(!$editing): ?><p id="booking-past-date-hint" class="field-help" role="status" hidden></p><?php endif; ?></div>
-<div class="form-field"><label for="duration"><?= esc(lang('UI.appointmentDurationRequired')) ?></label><select id="duration" name="duration" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('duration')?' aria-invalid="true"':'' ?>><?php foreach($durationOptions as $option): ?><option value="<?= $option ?>" <?= $selectedDuration===$option?'selected':'' ?>><?= $option ?> <?= esc(lang('UI.patientMinutes')) ?></option><?php endforeach; ?></select></div>
+<div class="form-field">
+    <?php
+    $durationId = 'duration';
+    $durationLocked = $notesOnlyLocked;
+    $durationInvalid = $hasError('duration');
+    require APPPATH . 'Views/appointment/partials/duration.php';
+    ?>
+</div>
 <?php $manualTime = !$editing && !$v4Can('appointments', 'view'); ?>
 <div class="form-field booking-time"><label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?></label><?php if ($manualTime || !empty($amending_schedule)): ?><input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?> <?= $manualTime ? 'aria-describedby="manual-time-help"' : '' ?>>
 <?php if ($manualTime): ?><p id="manual-time-help"><?= esc(lang('Studio.checkTimeOnSave')) ?></p><?php endif ?>

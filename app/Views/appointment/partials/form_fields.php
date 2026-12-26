@@ -29,17 +29,12 @@ $inputClass = 'context-field-control';
 $selectedType = $appointment_type_prefill ?? '';
 $rawTime = trim((string) ($requested_time ?? ''));
 $prefillTime = preg_match('/^((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::00)?$/D', $rawTime, $timeMatch) === 1 ? $timeMatch[1] : '';
-$durationOptions = [30, 45, 60, 90, 120, 180];
 $selectedDuration = (int) ($duration_prefill ?? getAppointmentDuration());
-if (!in_array($selectedDuration, $durationOptions, true) && $selectedDuration > 0) {
-    $durationOptions[] = $selectedDuration;
-    sort($durationOptions, SORT_NUMERIC);
-}
-$selectedRoomId = $room_id_prefill ?? (count($rooms) === 1 ? (string) $rooms[0]['id'] : '');
+$selectedRoomId = $room_id_prefill ?? '';
 $selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
 $rawSelectedProvider = $provider_id_prefill ?? $provider_user_id ?? '';
 $selectedProviderId = ($rawSelectedProvider !== '' && is_numeric($rawSelectedProvider)) ? (int) $rawSelectedProvider : '';
-if ($selectedProviderId === '' && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
+
 $clinicToday = is_string($clinic_today ?? null) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $clinic_today) === 1 ? $clinic_today : null;
 if ($clinicToday === null) {
     $clinicToday = date('Y-m-d');
@@ -129,12 +124,12 @@ if ($clinicToday === null) {
             <?php if ($fieldError('appointment_date') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('appointment_date')) ?></p><?php endif; ?>
         </div>
         <div>
-            <label for="<?= esc($fieldPrefix) ?>durationSelect" ><?= esc(lang('UI.appointmentDurationRequired')) ?></label>
-            <select name="duration" id="<?= esc($fieldPrefix) ?>durationSelect" class="<?= esc($inputClass) ?>" data-appointment-duration data-force-select2 data-allow-clear="false" required<?= $fieldError('duration') !== '' ? ' aria-invalid="true"' : '' ?>>
-                <?php foreach ($durationOptions as $duration): ?>
-                    <option value="<?= (int) $duration ?>" <?= $selectedDuration === (int) $duration ? 'selected' : '' ?>><?= (int) $duration ?> <?= esc(lang('UI.patientMinutes')) ?></option>
-                <?php endforeach; ?>
-            </select>
+            <?php
+            $durationId = $fieldPrefix . 'durationSelect';
+            $durationLocked = false;
+            $durationInvalid = $fieldError('duration') !== '';
+            require APPPATH . 'Views/appointment/partials/duration.php';
+            ?>
             <?php if ($fieldError('duration') !== ''): ?><p class="text-red-500 text-xs mt-1"><?= esc($fieldError('duration')) ?></p><?php endif; ?>
         </div>
         <div class="context-field-wide">

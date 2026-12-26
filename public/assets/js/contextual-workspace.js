@@ -112,7 +112,7 @@
                 loading: document.documentElement.dir === 'rtl' ? 'جارٍ تحميل الأوقات...' : 'Loading times...',
                 selectTime: document.documentElement.dir === 'rtl' ? 'اختر الوقت' : 'Select time',
                 none: document.documentElement.dir === 'rtl' ? 'لا توجد أوقات متاحة' : 'No available times',
-                prerequisites: document.documentElement.dir === 'rtl' ? 'اختر الطبيب والتاريخ والمدة أولًا' : 'Select doctor, date, and duration first',
+                prerequisites: document.documentElement.dir === 'rtl' ? 'اختر الطبيب والغرفة والتاريخ والمدة أولًا' : 'Select doctor, room, date and duration first',
                 failed: document.documentElement.dir === 'rtl' ? 'فشل تحميل الأوقات المتاحة' : 'Failed to load available times',
             };
 
@@ -176,7 +176,7 @@
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
                 clearSlotError();
 
-                if (!date || !duration || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
+                if (!date || !duration || durationSelect.validity?.valid === false || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
                     setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
                     applyPendingAppointmentTime(wrap, timeSelect);
                     return;

@@ -129,7 +129,7 @@ foreach (['en','ar'] as $locale) {
     $html = $renderer->render('create', $source, $draft);
     foreach (['name="rebook_from" value="17"', $draft['rebook_revision'], 'name="patient_id" value="35"', 'P35',
         'Dr &lt;Test&gt;', 'href="/appointment/22"', '"requiresUpcoming":true', '"selectedTime":"11:15"',
-        'value="45" selected', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
+        'value="45" list="duration-presets"', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
         check(str_contains($html, $needle), "Missing $locale $needle");
     }
     check(!str_contains($html, 'private text') && !str_contains($html, 'data-studio-patient-picker'), 'Fixed patient and no notes transfer');

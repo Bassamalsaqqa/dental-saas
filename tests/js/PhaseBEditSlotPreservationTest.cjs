@@ -81,11 +81,11 @@ function parseBookingHtml(html) {
     form,
   });
 
-  const durSelect = selectTag('duration');
-  const durEl = new MockElement('duration', durSelect ? selectedOptValue(durSelect.body) : '30', {
-    disabled: durSelect ? /\bdisabled\b/.test(durSelect.open) : false,
-    form,
+  const duration = inputTag('duration');
+  const durEl = new MockElement('duration', duration.match(/value="([^"]*)"/)[1], {
+    disabled: /\bdisabled\b/.test(duration), form,
   });
+  durEl.dataset = {unit: duration.match(/data-unit="([^"]*)"/)[1]};
 
   const resTag = selectTag('providerSelect');
   const resId = 'providerSelect';
@@ -343,6 +343,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.match(parsed.html, /<input type="time" id="appointmentTime" name="appointment_time" required/); checks++;
       assert.equal(parsed.config.manualTime, true); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       parsed.timeEl.value = '11:15';
       const requests = [];
       mountStudioBooking(parsed, url => requests.push(url));
@@ -356,6 +357,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.config.editing, false); checks++;
       assert.equal(parsed.config.slotEditContext, null); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
@@ -381,10 +383,12 @@ const flush = () => new Promise(r => setImmediate(r));
       const review = new ReviewNode('p');
       assert.match(parsed.html, /role="status" data-booking-review/); checks++;
       assert.ok(selectTag(patient.id).open.includes(locale === 'ar' ? 'الاسم أو الهاتف أو رقم الملف' : 'Name, phone or file number')); checks++;
-      for (const control of [type, parsed.resourceEl, parsed.roomEl, parsed.durEl]) {
+      for (const control of [type, parsed.resourceEl, parsed.roomEl]) {
         control.options = Array.from(selectTag(control.id).body.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g),
           ([,value,text]) => new MockOption(text, value));
       }
+      parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       patient.options = ['5','6'].map(id => new MockOption('ريم (0500000000) · \u2066F-00' + id + '\u2069', id));
       form.elements = {namedItem: name => ({patient_id:patient, appointment_type:type})[name]};
       form.querySelector = selector => selector === '[data-booking-review]' ? review : null;
@@ -405,7 +409,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.deepEqual(row(0), [patient.options[0].text]); checks++;
       assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', '#11 - Synthetic Doctor', 'Room one']); checks++;
       assert.equal(row(2)[1], '11:00'); checks++;
-      assert.equal(row(2)[2], parsed.durEl.selectedOptions[0].text); checks++;
+      assert.equal(row(2)[2], locale === 'ar' ? '30 دقيقة' : '30 minutes'); checks++;
       type.value = 'follow_up';
       listeners.change();
       assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
@@ -434,6 +438,7 @@ const flush = () => new Promise(r => setImmediate(r));
     {
       const html = execFileSync(phpBin, ['tests/standalone/AppointmentDoctorSetup.php', '--render', locale], {encoding:'utf8'});
       const parsed = parseBookingHtml(html);
+      parsed.resourceEl.value = "77"; parsed.roomEl.value = "31";
       assert.equal(parsed.config.selectedTime, '10:15'); checks++;
       assert.match(html, /name="resume_booking" value="[0-9a-f]{48}"/); checks++;
       const requests = [];
@@ -452,6 +457,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.durEl.value, '30'); checks++;
 
       const available = parseBookingHtml(html);
+      available.resourceEl.value = "77"; available.roomEl.value = "31";
       mountStudioBooking(available, async () => ({ok:true, json:async () => [{value:'10:15:00', display:'10:15'}]}));
       await flush();
       assert.equal(available.timeEl.value, '10:15'); checks++;
@@ -472,6 +478,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.config.clinicalProcedureId, 44); checks++;
       assert.equal(parsed.config.slotEditContext, null); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
@@ -501,7 +508,20 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.ok(parsed.roomEl);checks++;
       const requests=[];
       mountStudioBooking(parsed,url=>new Promise(resolve=>requests.push({url:new URL(url),resolve})));
-      if (scenario==='clinic-multiple') { assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,0);checks+=3; }
+      if (scenario==='clinic-multiple' || scenario==='clinic-create') {
+        assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,0);checks+=3;
+        const choices = [[parsed.resourceEl,'11'], [parsed.roomEl,'31']];
+        if (scenario === 'clinic-create') choices.reverse();
+        parsed.durEl.value = '37';
+        for (const [field, value] of choices) {
+          assert.equal(requests.length,0); checks++;
+          field.value = value;
+          field.dispatchEvent({type:'change'});
+        }
+        assert.equal(requests.length,1); checks++;
+        assert.equal(requests[0].url.searchParams.get('duration'),'37'); checks++;
+        requests[0].resolve({ok:true,json:async()=>[]}); await flush();
+      }
       else if (scenario==='clinic-locked') { assert.equal(requests.length,0);assert.equal(parsed.roomEl.disabled,true);assert.equal(parsed.roomEl.value,'31');assert.ok(parsed.html.includes('Original room'));checks+=4; }
       else {
         assert.equal(requests.length,1);assert.equal(requests[0].url.searchParams.get('room_id'),'31');assert.equal(requests[0].url.searchParams.get('provider_user_id'),'11');checks+=3;

@@ -110,6 +110,11 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2).'/app/');
     require_once APPPATH.'Libraries/StudioContext.php';
+    require_once APPPATH.'Libraries/PatientRegistrationKey.php';
+    function config($name) {
+        if ($name !== 'Session') throw new RuntimeException('Unexpected config');
+        return (object) ['expiration'=>7200];
+    }
     foreach (['Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
         'Libraries/AppointmentLabels','Libraries/AppointmentRoomLabel','Libraries/RecordRevision','Libraries/RoleLabels',
         'Services/AppointmentStageReview','Services/AppointmentEffectiveSchedule',
@@ -349,7 +354,7 @@ namespace {
         check(!str_contains(serialize($session->temp), 'Check doctor'), 'retire doctor retry');
         check($users->prepare([], $return + $post)->store()->url === '/appointment/create', 'return token cannot provision');
         $html = $appointments->prepare($return + ['patient_id'=>99, 'date'=>'2027-06-01'])->create();
-        foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" selected',
+        foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" list="duration-presets"',
             'value="32" selected','value="77" selected','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
             check(str_contains($html, $fragment), "restored $fragment");
         }
@@ -511,10 +516,11 @@ namespace {
         $ready = $appointments->prepare($retryQuery)->create();
         $retryFields = postedFields($ready);
         check(!isset($retryFields['clinical_procedure_id']) && !isset($retryFields['examination_id'])
-            && $retryFields['room_id'] === '33' && $retryFields['duration'] === '45'
+            && $retryFields['room_id'] === '' && $retryFields['duration'] === '45'
             && $retryFields['appointment_type'] === 'cleaning' && $retryFields['notes'] === 'Check <room>'
             && $retryFields['appointment_date'] === $ordinary['appointment_date']
             && str_contains($ready, '"selectedTime":"10:15"'), 'no cross-tab procedure on drawer retry');
+        $retryFields['room_id'] = '33';
         $retryFields['appointment_time'] = '10:15';
         check($appointments->prepare([], $retryFields)->store()->url === '/'.$ordinary['return_to'], 'return to filtered appointments tab');
         $writes = $appointments->saved();
@@ -532,7 +538,7 @@ namespace {
         $context['rooms'] = [['id'=>31, 'name'=>'One']];
         $ready = $appointments->prepare($query)->create();
         check(str_contains($ready, 'Test Patient') && str_contains($ready, '"selectedTime":"10:15"')
-            && postedFields($ready)['room_id'] === '31', 'stale room replaced by sole eligible option');
+            && postedFields($ready)['room_id'] === '', 'a retired room requires a fresh choice even with one option');
         $context['rooms'][] = ['id'=>33, 'name'=>'Three'];
         check(postedFields($appointments->prepare($query)->create())['room_id'] === '', 'multiple rooms require a fresh choice');
 
