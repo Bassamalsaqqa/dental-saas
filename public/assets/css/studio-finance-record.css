@@ -151,3 +151,10 @@
     .receipt-links .rl-actions .button { flex: 1 1 100%; }
     .receipt-links .rl-change-row { flex-direction: column; align-items: flex-start; }
 }
+
+.fr-record-details > summary { font-weight: 700; cursor: pointer; min-height: 44px; align-content: center; }
+.fr-record-details:not([open]) { padding-block: 6px; }
+@media (max-width: 1150px) {
+    .finance-record[data-bill] .fr-side { grid-row: 1; }
+    .finance-record[data-bill] .fr-layout, .finance-record[data-bill] { gap: 12px; }
+}

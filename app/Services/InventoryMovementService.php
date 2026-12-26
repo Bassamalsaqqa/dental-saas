@@ -54,14 +54,19 @@ class InventoryMovementService
         ?int $referenceId = null,
         ?string $notes = null,
         ?int $createdBy = null,
-        ?int $batchId = null
+        ?int $batchId = null,
+        ?int $purchaseCents = null
     ): int {
         if ($createdBy !== InventoryStockService::actor() || $clinicId < 1 || $inventoryId < 1
             || !self::validSource($movementType, (string) $referenceType, $quantityChange, $quantityBefore, $quantityAfter)) {
             throw new \DomainException('Invalid inventory movement.');
         }
         $unitCost = InventoryStockService::unitCost($unitCost);
-        $totalCost = round(abs($quantityChange) * $unitCost, 2);
+        if ($purchaseCents !== null && ($movementType !== 'receive_stock' || $purchaseCents <= 0)) {
+            throw new \DomainException('Invalid purchase amount.');
+        }
+        $totalCost = $purchaseCents === null ? round(abs($quantityChange) * $unitCost, 2)
+            : InvoiceCorrectionMoney::decimal($purchaseCents);
         if ($totalCost > 9999999999.99) {
             throw new \DomainException('Inventory movement cost exceeds the supported range.');
         }
@@ -160,6 +165,13 @@ class InventoryMovementService
             }
             $cost = InventoryStockService::unitCost($source['unit_cost']);
             $total = round($quantity * $cost, 2);
+            if ($source['movement_type'] === 'receive_stock' && isset($source['total_cost'])) {
+                // Allocate spare cents to the first units, once across successive corrections.
+                $cents = InvoiceCorrectionMoney::nonNegative($source['total_cost']);
+                $units = (int) $source['quantity_change'];
+                $extra = max(0, $cents % $units - $review['corrected']);
+                $total = (intdiv($cents, $units) * $quantity + min($quantity, $extra)) / 100;
+            }
             if ($total > 9999999999.99) {
                 throw new \DomainException(lang('StockCorrection.blocked'));
             }

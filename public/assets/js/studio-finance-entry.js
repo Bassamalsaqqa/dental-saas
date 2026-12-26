@@ -30,6 +30,10 @@ window.initStudioFinanceEntry=(root=document)=>{
     if (!status || paid.readOnly) return;
     const paidNow = status.value !== 'pending';
     if (newBill) {
+      if (form.querySelector('[data-purchase]')) {
+        method.closest('.form-field').hidden = !paidNow;
+        method.disabled = !paidNow;
+      }
       paidAmountField.hidden = !paidNow;
       paid.disabled = !paidNow;
     }
@@ -100,7 +104,7 @@ window.initStudioFinanceEntry=(root=document)=>{
     const visible=status.value!=='pending';
     accountField.hidden=!visible;
     account.disabled=!visible;
-    if(visible&&!account.value)account.value=method.value==='cash'?'safe_cash':'bank';
+    if(visible && method.value && !account.value)account.value=method.value==='cash'?'safe_cash':'bank';
     if(!visible)account.value='';
   }
   function syncStatusHelp(){

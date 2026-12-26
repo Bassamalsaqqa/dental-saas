@@ -415,10 +415,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <?php
     };
 ?>
-<div class="finance-record">
+<div class="finance-record"<?= $isExpense ? ' data-bill' : '' ?>>
 <header class="fr-heading">
     <div>
-        <h1><?= esc($transactionTypeLabel) ?> <bdi dir="ltr"><?= esc('#'.$finance['transaction_id']) ?></bdi></h1>
+        <h1><?= esc($isExpense && !empty($finance['counterparty_name']) ? $finance['counterparty_name'] : $transactionTypeLabel) ?></h1>
+        <?php if ($isInvoice): ?><small><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></small><?php endif ?>
+        <?php if (!empty($stock_receipt)): ?>
+            <strong><bdi><?= esc($stock_receipt['item_name']) ?></bdi> · <?= esc(lang('Inventory.receivedQty')) ?> <bdi><?= (int) $stock_receipt['quantity_change'] ?> <?= !empty($stock_receipt['unit']) ? esc(lang('Inventory.unit' . ucfirst($stock_receipt['unit']))) : '' ?></bdi></strong>
+        <?php endif ?>
         <?php if (($isInvoice || !empty($receipt_panel)) && !empty($patient)): ?>
             <strong><bdi><?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?></bdi></strong>
             <?php if (!empty($patient['patient_id'])): ?>
@@ -493,6 +497,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         </dl>
     </section>
 <?php endif ?>
+<div class="fr-layout">
+    <div class="fr-main">
+        <details class="fr-panel fr-record-details"<?= $isExpense && !$isConverted ? '' : ' open' ?>>
+            <summary><?= esc($ui['details']) ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?></summary>
+            <?php if (!$isInvoice): ?><p><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></p><?php endif ?>
 <dl class="fr-context">
     <div><dt><?= esc(lang($recordedOnly ? 'ReceiptLink.recordedStatus' : 'Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
     <?php if ($isPayment): ?>
@@ -509,28 +518,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     </div>
     <div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div>
 </dl>
-<div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
-                <div class="fr-panel">
-                    <div class="fr-panel-heading">
-                        <div >
-                            <div >
-
-                            </div>
-                            <h2 ><?= esc($ui['details']) ?></h2>
-                        </div>
-                        <span >
-                            <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?>
-                        </span>
-                    </div>
                     <div class="fr-panel-body">
                         <div >
                             <div class="fr-field-grid">
+                                <?php if (!empty($finance['description'])): ?>
                                 <div class="fr-fact">
-                                    <label class="fr-label"><?= $isExpense ? lang('Finance.expenseDescription') : lang('Finance.serviceDescription') ?></label>
-                                    <div >
-                                        <?= !empty($finance['description']) ? nl2br(htmlspecialchars($finance['description'])) : '<span class="text-gray-400 italic">' . esc(lang('Finance.noDescriptionProvided')) . '</span>' ?>
-                                    </div>
+                                    <span class="fr-label"><?= esc(lang($isExpense ? 'Finance.expenseDescription' : 'Finance.serviceDescription')) ?></span>
+                                    <div><?= nl2br(esc($finance['description'])) ?></div>
                                 </div>
+                                <?php endif ?>
                                 <div class="fr-fact">
                                     <label class="fr-label"><?= lang('Finance.createdByLabel') ?></label>
                                     <div >
@@ -562,6 +558,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif; ?>
                             </div>
 
+                            <?php if ($isConverted || (float) ($finance['discount_amount'] ?? 0) > 0 || (float) ($finance['tax_amount'] ?? 0) > 0 || (!$showSettlementSummary && !$isInvoice)): ?>
                             <div class="fr-breakdown">
                                 <div class="fr-lines">
                                     <div >
@@ -596,9 +593,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 
                                 </div>
                             </div>
+                        <?php endif ?>
                         </div>
                     </div>
-                </div>
+        </details>
 
                 <?php if (!empty($billedClinicalChargeLines)): ?>
                 <div class="fr-panel">
@@ -982,7 +980,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
-<a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>
+<a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Inventory.stockReceipt')) ?></a>
 <?php endif ?>
 <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?></div></section>
                     <?php if (!$isInvoice && $patient): ?>
@@ -1106,8 +1104,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif ?>
                             </p>
                             <?php endforeach ?>
-                        <?php else: ?>
-                            <p><?= esc($ui['historyHelp']) ?></p>
                         <?php endif ?>
                         <?php if ($showFinanceForms): ?>
                         <div id="void-task">

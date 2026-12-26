@@ -35,7 +35,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?><link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>"><link rel="stylesheet" href="<?= base_url('assets/css/studio-item-detail.css') ?>?v=<?= esc(asset_version('assets/css/studio-item-detail.css')) ?>"><?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc(lang('Studio.recordId')) ?> #<?= $id ?> · <?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr($backLabel)) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit',$return_to??'inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
+<div class="record-workspace item-workspace"><header class="record-heading"><div><h1><?= esc($item['item_name']) ?></h1><p><?= esc($stockLabel) ?></p></div><div class="detail-actions"><a class="button secondary" href="<?= esc(workflow_back('inventory',$return_to??null),'attr') ?>"><?= esc($tr($backLabel)) ?></a><?php if($canEdit): ?><a class="button primary" href="<?= esc(workflow_context_url('inventory/'.$id.'/edit',$return_to??'inventory/'.$id),'attr') ?>"><?= esc($tr('edit')) ?></a><?php endif; ?></div></header>
 <?php foreach(['error'] as $flash):if(session($flash)): ?><p role="<?= $flash==='error'?'alert':'status' ?>" class="form-notice <?= $flash==='error'?'form-notice--error':'' ?>"><?= esc(session($flash)) ?></p><?php endif;endforeach; ?>
 <?php if (!empty($correctedMovement)):
     $correctedDependency = !empty($correctedSource) ? \App\Services\InventoryCorrection::dependencyType($correctedSource) : null;
@@ -91,7 +91,10 @@ $field=static function(string $name,string $label,string $type='text',string $at
 <?php if (isset($correction)) include APPPATH.'Views/inventory/partials/correction.php'; ?>
 <?php if (!empty($received_stock)): ?>
 <section class="record-panel" id="stock-received" tabindex="-1">
-    <h2><?= esc(lang('Finance.receiptBillContext', ['id' => $received_stock['id'], 'item' => $received_stock['item_name'], 'quantity' => $received_stock['quantity_change']])) ?></h2>
+    <h2><?= esc($tr('stockReceipt')) ?> · <?= (int) $received_stock['quantity_change'] ?> <?= esc(lang('Inventory.unit' . ucfirst($item['unit'] ?? 'pieces'))) ?></h2>
+    <?php if (isset($received_stock['total_cost'])): ?>
+        <strong><?= esc($tr('totalCost')) ?> <bdi><?= esc(formatCurrency($received_stock['total_cost'])) ?></bdi></strong>
+    <?php endif ?>
     <p>
         <bdi><?= esc(formatDateTime($received_stock['created_at'])) ?></bdi>
         · <?= esc(lang('Studio.quantityBefore')) ?> <?= (int) $received_stock['quantity_before'] ?>
@@ -105,7 +108,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
     <?php if (!empty($receipt_bills) && $v4Can('finance', 'view')): ?>
         <ul class="detail-actions">
             <?php foreach ($receipt_bills as $bill): ?>
-                <li><a class="button secondary" href="<?= esc(site_url('finance/' . (int) $bill['id']), 'attr') ?>"><?= esc($bill['transaction_id']) ?></a></li>
+                <li><a class="button secondary" href="<?= esc(site_url('finance/' . (int) $bill['id']), 'attr') ?>"><?= esc($tr('openSupplierBill')) ?><?php if (count($receipt_bills) > 1): ?> · <bdi><?= esc($bill['transaction_id']) ?></bdi><?php endif ?></a></li>
             <?php endforeach ?>
         </ul>
     <?php elseif (empty($receipt_bills) && $v4Can('finance', 'create')): ?>
@@ -122,7 +125,7 @@ $field=static function(string $name,string $label,string $type='text',string $at
         [$tr('recordedStock'), $item['quantity'] . ' ' . lang('Inventory.unit' . ucfirst($item['unit'] ?? 'pieces'))],
         [$tr('minimum'), $item['min_quantity']],
         [$tr('unitPrice'), formatCurrency($item['unit_price'])],
-        [$tr('totalValue'), formatCurrency($item['quantity'] * $item['unit_price'])],
+        ...(!empty($received_stock) ? [] : [[$tr('estimatedValue'), formatCurrency($item['quantity'] * $item['unit_price'])]]),
     ] as [$label, $value]): ?>
         <div>
             <span><?= esc($label) ?></span>
@@ -130,8 +133,8 @@ $field=static function(string $name,string $label,string $type='text',string $at
         </div>
     <?php endforeach ?>
 </section>
-<div class="record-layout record-layout--stock"><section class="record-panel record-identity"><header><h2><?= esc(lang('Studio.itemIdentity')) ?></h2></header><p><?= $display($item['description']??'') ?></p><dl class="record-summary">
-<?php foreach(['category'=>'category','status'=>'status','location'=>'location','supplier'=>'supplier','purchase_date'=>'purchaseDate','expiry_date'=>'itemExpiry','created_at'=>'created','updated_at'=>'lastUpdated'] as $key=>$label):$value=$item[$key]??'';if($key==='category')$value=lang('Inventory.category'.ucfirst($value));if($key==='status')$value=lang('Inventory.status'.ucfirst($value));if(str_ends_with($key,'_date')&&$value)$value=formatDate($value);if(str_ends_with($key,'_at')&&$value)$value=formatDateTime($value); ?>
+<div class="record-layout record-layout--stock"><section class="record-panel record-identity"><header><h2><?= esc(lang('Studio.itemIdentity')) ?></h2></header><?php if (!empty($item['description'])): ?><p><?= $display($item['description']) ?></p><?php endif ?><dl class="record-summary">
+<?php foreach(['category'=>'category','status'=>'status','location'=>'location','supplier'=>'supplier','purchase_date'=>'purchaseDate','expiry_date'=>'itemExpiry','created_at'=>'created','updated_at'=>'lastUpdated'] as $key=>$label):$value=$item[$key]??'';if($value==='')continue;if($key==='category')$value=lang('Inventory.category'.ucfirst($value));if($key==='status')$value=lang('Inventory.status'.ucfirst($value));if(str_ends_with($key,'_date')&&$value)$value=formatDate($value);if(str_ends_with($key,'_at')&&$value)$value=formatDateTime($value); ?>
 <div><dt><?= esc($tr($label)) ?></dt><dd><?= $display($value) ?></dd></div><?php endforeach; ?>
 <?php $creator=trim(($item['creator_first_name']??'').' '.($item['creator_last_name']??''));if($creator!==''): ?><div><dt><?= esc($tr('actor')) ?></dt><dd><?= esc($creator) ?></dd></div><?php endif; ?></dl>
 <?php if(!empty($item['notes'])): ?><h3><?= esc($tr('notes')) ?></h3><p class="detail-preserve-lines"><?= esc($item['notes']) ?></p><?php endif; ?></section>

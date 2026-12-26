@@ -117,21 +117,24 @@ class InventoryStockService
     }
 
     public function receive(int $clinicId, int $id, int $quantity, mixed $cost, mixed $revision,
-        string $reason, string $currency, string $lotNumber = '', ?string $expiry = null, bool $purchase = false): array
+        string $reason, string $currency, string $lotNumber = '', ?string $expiry = null, ?int $purchaseCents = null): array
     {
         self::integer($quantity);
         return $this->transaction($clinicId, function () use ($clinicId, $id, $quantity, $cost, $revision,
-            $reason, $currency, $lotNumber, $expiry, $purchase) {
+            $reason, $currency, $lotNumber, $expiry, $purchaseCents) {
             $actor = self::actor();
             $row = $this->lockReviewedRow($clinicId, $id, $revision);
-            if ($purchase && $row['status'] !== 'active') {
-                throw new \DomainException(lang('Inventory.stockItemMissing'));
+            if ($purchaseCents !== null) {
+                if ($row['status'] !== 'active') throw new \DomainException(lang('Inventory.stockItemMissing'));
+                if ($purchaseCents <= 0) throw new \DomainException(lang('Finance.creationFields.amount_original'));
+                // Round only the displayed unit price. The receipt retains the exact bill amount.
+                $cost = intdiv($purchaseCents + intdiv($quantity, 2), $quantity) / 100;
             }
             $cost = self::unitCost($cost === '' || $cost === null ? $row['unit_price'] : $cost);
             $before = (int)$row['quantity'];
             $after = $before+$quantity;
             $this->writeQuantity($clinicId,$row,$after,['unit_price'=>$cost]);
-            $movement = (new InventoryMovementService($this->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor);
+            $movement = (new InventoryMovementService($this->db))->record($clinicId,$id,'receive_stock',$quantity,$before,$after,$cost,'inventory_receive',$id,$reason,$actor, purchaseCents: $purchaseCents);
             $batchId = null;
             if ($lotNumber !== '' || $expiry) {
                 $db = $this->db;

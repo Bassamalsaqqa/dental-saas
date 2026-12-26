@@ -11,3 +11,16 @@
         min-height:44px;
     }
 }
+
+.finance-expense-layout .finance-entry-settlement { margin-block: 0 12px; }
+.finance-expense-layout .finance-entry-details summary { list-style: disclosure-closed; }
+.finance-expense-layout .finance-entry-details[open] summary { list-style: disclosure-open; }
+[data-purchase] :is(.money-context-note, [data-expense-method-help]) { display: none; }
+[data-purchase] .finance-entry-total { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+[data-purchase] .finance-entry-total input { flex: 1; min-width: 0; text-align: end; }
+[data-purchase] .finance-entry-total label { margin: 0; }
+@media (max-width: 650px) {
+    [data-purchase] .finance-entry-value-fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+    [data-purchase] .finance-entry-dates { grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%),1fr)); gap: 10px; }
+    [data-purchase] :is(.finance-entry-total, .finance-entry-details) { margin-top: 12px; }
+}

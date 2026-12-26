@@ -1516,11 +1516,8 @@ class Finance extends BaseController
                 $stock = new \App\Services\InventoryStockService($this->db);
                 $quantity = $stock::integer($this->request->getPost('purchase_quantity'));
                 $cents = \App\Services\InvoiceCorrectionMoney::nonNegative($totalAmount);
-                if (!$cents || $cents % $quantity) {
-                    throw new \DomainException(lang('Finance.purchasePrecision'));
-                }
-                $delivery = $stock->receive((int) $clinicId, $item, $quantity, intdiv($cents, $quantity) / 100,
-                    $this->request->getPost('purchase_revision'), $counterpartyName, $baseCurrency, purchase: true);
+                $delivery = $stock->receive((int) $clinicId, $item, $quantity, null,
+                    $this->request->getPost('purchase_revision'), $counterpartyName, $baseCurrency, purchaseCents: $cents);
             }
             if ($receipt || $item) {
                 $financeData['source_entity_type'] = 'inventory_receive';

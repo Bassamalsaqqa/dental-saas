@@ -41,6 +41,8 @@ return [
     'backToMovements' => 'Back to movements',
     'backToReorder' => 'Back to reorder list',
     'backToExpiry' => 'Back to expiry dates',
+    'openSupplierBill' => 'Open supplier bill',
+    'estimatedValue' => 'Estimated stock value',
     'stockReceipt' => 'Stock receipt',
     'stockAdjustment' => 'Stock adjustment',
     'templateStockHelp' => 'New items start with zero stock',

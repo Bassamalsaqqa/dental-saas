@@ -41,6 +41,8 @@ return [
     'backToMovements' => 'الرجوع للحركات',
     'backToReorder' => 'الرجوع لقائمة الطلبات',
     'backToExpiry' => 'الرجوع لتواريخ الانتهاء',
+    'openSupplierBill' => 'فتح فاتورة المورّد',
+    'estimatedValue' => 'قيمة المخزون التقديرية',
     'stockReceipt' => 'استلام مخزون',
     'stockAdjustment' => 'تعديل المخزون',
     'templateStockHelp' => 'الكمية الأولية للأصناف الجديدة صفر',
