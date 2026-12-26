@@ -210,6 +210,67 @@ async function checkRefund(browser, locale) {
     console.log(locale, 'receipt, refund fields, Notes and actions reachable through 200% text');
 }
 
+async function checkMetadataActions(browser, locale) {
+    const html = execFileSync('php', ['-r', `
+        ob_start();
+        require 'tests/_support/fixtures/FinanceReceiptPresenter.php';
+        ob_end_clean();
+        require APPPATH.'Services/ReceiptAllocation.php';
+        function workflow_cancel($path) { return base_url($path); }
+        $studioEditing = true;
+        $payment_edit_lock = 'posted';
+        $finance = ['id'=>1701, 'transaction_id'=>'SYN-1701', 'transaction_type'=>'payment',
+            'service_type'=>'treatment', 'amount'=>100, 'currency'=>'ILS', 'transaction_date'=>'2026-12-25',
+            'notes'=>'Verified reference only'];
+        require APPPATH.'Views/finance/partials/studio_transaction_form.php';
+    `, locale], {encoding:'utf8'});
+    const page = await browser.newPage({offline:true, serviceWorkers:'block'});
+    await page.setContent('<!doctype html><html lang="'+locale+'" dir="'+(locale === 'ar'?'rtl':'ltr')+
+        '"><body class="studio"><main class="canvas">'+html.split('<dialog')[0]+'</main></body></html>');
+    for (const name of ['studio','studio-theme','studio-workspace','studio-scale','studio-forms','studio-money','studio-finance-entry','studio-controls']) {
+        await page.addStyleTag({path:'public/assets/css/'+name+'.css'});
+    }
+    for (const [width,height,zoom] of [[320,800,100],[320,800,150],[320,800,200],[390,844,200],[1366,768,100]]) {
+        const tag = [locale, width, height, zoom].join(' ');
+        await page.setViewportSize({width,height});
+        await page.evaluate(scale => {
+            document.documentElement.style.fontSize = scale+'%';
+            window.scrollTo(0, 0);
+        }, zoom);
+        await page.focus('#entry-notes');
+        for (const selector of ['#entry-notes','footer [data-entry-submit]','footer [data-form-cancel]']) {
+            if (selector !== '#entry-notes') await page.keyboard.press('Tab');
+            const visible = await page.evaluate(async selector => {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const el = document.activeElement;
+                const r = el.getBoundingClientRect();
+                const footer = document.querySelector('.finance-entry-footer');
+                return el.matches(selector) && r.height >= 44 && r.top >= 0 && r.bottom <= innerHeight
+                    && r.left >= 0 && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
+                    && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
+                    && getComputedStyle(footer).position === 'static' && footer.scrollWidth <= footer.clientWidth;
+            }, selector);
+            assert(visible, tag+' visible focus '+selector);
+        }
+        const broken = await page.locator('.finance-entry-footer .button').evaluateAll(buttons => {
+            const range = document.createRange();
+            const split = [];
+            for (const button of buttons) {
+                const label = button.firstChild;
+                for (const word of label.textContent.matchAll(/\S+/g)) {
+                    range.setStart(label, word.index);
+                    range.setEnd(label, word.index + word[0].length);
+                    if (range.getClientRects().length !== 1) split.push(word[0]);
+                }
+            }
+            return split;
+        });
+        assert.deepEqual(broken, [], tag+' metadata action word wrapping');
+    }
+    await page.close();
+    console.log(locale, 'metadata Notes, Update and Cancel visible with intact words through 200% text');
+}
+
 async function checkFinanceRecordReflow(browser, locale) {
     const ar = locale === 'ar';
     const labels = ar
@@ -492,6 +553,7 @@ async function checkMoneyOverviewSummaryReflow(browser, locale) {
         for (const locale of ['en','ar']) {
             for (const width of [390,1366]) await check(browser, locale, width);
             await checkRefund(browser, locale);
+            await checkMetadataActions(browser, locale);
             await checkFinanceRecordReflow(browser, locale);
             await checkTransferReversalReflow(browser, locale);
             await checkMoneyOverviewSummaryReflow(browser, locale);

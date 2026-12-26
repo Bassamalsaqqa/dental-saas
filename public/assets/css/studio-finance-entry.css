@@ -3,3 +3,11 @@
 @media(max-width:650px){.finance-entry-amount{grid-template-columns:minmax(0,1fr)}.finance-entry-identity{grid-template-columns:minmax(0,1fr)}.finance-entry-patient{grid-column:auto}.finance-entry-dates{grid-template-columns:1fr 1fr}.finance-entry-dates>.form-field:first-child{grid-column:1/-1}.finance-entry-value-fields{grid-template-columns:minmax(0,1fr)}.finance-provider-section{padding:18px}.provider-allocation-row{padding:14px}.finance-charge-choice{grid-template-columns:22px minmax(0,1fr)}.finance-charge-choice>span:last-child{grid-column:2}.finance-entry-footer{position:static;flex-wrap:wrap}.finance-entry-footer .button{flex:1}}
 
 .finance-entry-workspace .finance-entry-footer.task-actions{position:static}
+
+/* Only metadata edits omit the finance calculator. Wrap whole actions before splitting labels. */
+@media (max-width:650px) {
+    .finance-entry-form[data-prevent-repeat]:not([data-studio-finance-entry]) > .finance-entry-footer .button {
+        flex-basis:max-content;
+        min-height:44px;
+    }
+}
