@@ -518,7 +518,27 @@ $jsConfig = [
             <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
         <?php endif ?>
 
-        <?php if (!$writesEnabled || !$canEdit || !$allowedOps): ?>
+        <?php if ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
+            && ($record['transaction_type'] ?? '') === 'payment' && $writesEnabled && $canEdit): ?>
+            <?php
+            $canFindPatient = ($panel['can_find_patient'] ?? false) === true;
+            $canCreatePayment = $canFindPatient && ($panel['can_create_payment'] ?? false) === true;
+            ?>
+            <div class="rl-notice rl-notice--status">
+                <strong><?= $t('voidDuplicate') ?></strong>
+                <p><?= $t('voidDetails') ?></p>
+                <p><?= $t('voidPatient') ?></p>
+                <p><?= $t($canCreatePayment ? 'voidRecordOnce' : 'voidHandoff') ?></p>
+                <?php if ($canFindPatient): ?>
+                    <div class="rl-actions">
+                        <a class="button secondary" href="<?= esc(site_url('patient'), 'attr') ?>"><?= $t('findPatient') ?></a>
+                        <?php if ($canCreatePayment): ?>
+                            <a class="button secondary" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance/' . $recordId), 'attr') ?>"><?= $t('recordVerifiedPayment') ?></a>
+                        <?php endif ?>
+                    </div>
+                <?php endif ?>
+            </div>
+        <?php elseif (!$writesEnabled || !$canEdit || !$allowedOps): ?>
             <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices): ?>
                 <p class="rl-meta"><?= $t('noEligibleActions') ?></p>
             <?php endif ?>

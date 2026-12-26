@@ -6162,7 +6162,27 @@ class Finance extends BaseController
                 $panel['total'] = \App\Services\InvoiceCorrectionMoney::nonNegative($record['total_amount']);
                 $panel['unit'] = $unit ?: (string)($record['currency'] ?? '');
             }
+            $key = $this->request->getGet('review_link');
+            $review = null;
+            $outcome = null;
+            if (is_string($key) && preg_match('/^[a-f0-9]{32}$/D', $key) && $canEdit && $writesEnabled) {
+                // A receipt-wide flash may belong to a different tab. Keep the held review for exact POST replay.
+                if ($panel['message'] === 'saved') $panel['message'] = null;
+                $review = $info['funds'] !== null ? session()->getTempdata($scope . $key) : null;
+                if ($review) {
+                    if (empty($panel['return_to']) && !empty($review['return_to'])) {
+                        $panel['return_to'] = $this->sanitizeInternalReturnTo($review['return_to'], ['patient', 'patients', 'finance', 'inventory/suppliers']);
+                    }
+                    $outcome = $service->reviewOutcome($clinic, $actor, $id, $key, $review, $history);
+                    if ($outcome !== null) $panel['message'] = $outcome;
+                } else {
+                    $panel['message'] = 'locked';
+                }
+            }
             if ($panel['void']) {
+                $panel['can_find_patient'] = $canEdit && $writesEnabled && $this->hasActorPermission('patients', 'view');
+                $panel['can_create_payment'] = $panel['can_find_patient'] && $patient && $unit
+                    && ($record['currency'] ?? '') === $unit && $this->hasActorPermission('finance', 'create');
                 return $panel;
             }
             if (!$canEdit) {
@@ -6211,18 +6231,11 @@ class Finance extends BaseController
             } else {
                 $panel['operations'] = $info['operations'];
             }
-            $key = $this->request->getGet('review_link');
-            if (is_string($key) && preg_match('/^[a-f0-9]{32}$/D', $key)) {
-                $review = session()->getTempdata($scope . $key);
-                if ($review) {
-                    $draftRef = $review['draft_ref'] ?? '';
-                    $preserved = $draftRef !== '' && session()->getTempdata($scope . 'draft_' . $draftRef) !== null;
-                    if (empty($panel['return_to']) && !empty($review['return_to'])) {
-                        $panel['return_to'] = $this->sanitizeInternalReturnTo($review['return_to'], ['patient', 'patients', 'finance', 'inventory/suppliers']);
-                    }
-                    return $panel + ['review' => $review, 'draft_preserved'=>$preserved];
-                }
-                $panel['message'] = 'locked';
+            if ($review) {
+                if ($outcome !== null) return $panel;
+                $draftRef = $review['draft_ref'] ?? '';
+                $preserved = $draftRef !== '' && session()->getTempdata($scope . 'draft_' . $draftRef) !== null;
+                return $panel + ['review' => $review, 'draft_preserved'=>$preserved];
             }
             if ($this->request->getGet('correct') === '1') {
                 $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page'), 100000) ?? 1;

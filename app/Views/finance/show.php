@@ -323,6 +323,17 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $selectedReceiptId = $isInvoice ? (int) ($selected_receipt_id ?? 0) : 0;
     $selectedReceipt = $entryRows[$selectedReceiptId] ?? null;
     $canReverseSelected = $selectedReceipt && $showFinanceForms && isset($reversible[$selectedReceiptId]);
+    $selectedVoid = false;
+    if ($showFinanceForms && ($selectedReceipt['type'] ?? '') === 'payment' && !$canReverseSelected
+        && !isset($reversal_issues[$selectedReceiptId]) && isset($refundable_cash)) {
+        foreach ($entryRows as $entry) {
+            if ($entry['type'] === 'void' && (int) ($entry['related_payment_id'] ?? 0) === $selectedReceiptId
+                && ($entry['booked_unit'] ?? null) === $documentUnit && (float) $entry['amount'] > 0) {
+                $selectedVoid = true;
+                break;
+            }
+        }
+    }
     $reversalReason = static fn(string $reason): string => lang($reason === 'bookingConflict'
         ? 'Finance.bookingConflict' : 'ReceiptLink.' . $reason);
     $receiptDetails = $isInvoice && !empty($patient) ? $entryRows : [];
@@ -1156,6 +1167,17 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif ?>
                             </p>
                             <p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p>
+                        <?php elseif ($selectedVoid): ?>
+                            <p><strong><?= esc(lang('ReceiptLink.reasonPriorVoidEvent')) ?></strong> <?= esc(lang('ReceiptLink.voidDuplicate')) ?></p>
+                            <p><?= esc(lang('ReceiptLink.voidDetails')) ?></p>
+                            <p><?= esc(lang('ReceiptLink.voidPatient')) ?></p>
+                            <p><?= esc(lang($canRecordPayment && $balanceDue > 0 ? 'ReceiptLink.voidInvoice' : 'ReceiptLink.voidHandoff')) ?></p>
+                            <div class="rl-actions">
+                                <?php if ($v4Can('patients', 'view')): ?>
+                                    <a class="button secondary" href="<?= esc(site_url('patient'), 'attr') ?>"><?= esc(lang('ReceiptLink.findPatient')) ?></a>
+                                <?php endif ?>
+                                <a class="button secondary" href="#finance-settlement"><?= esc(lang('ReceiptLink.checkInvoiceBalance')) ?></a>
+                            </div>
                         <?php else: ?>
                             <p><?= esc($reversalReason($reversal_issues[$selectedReceiptId] ?? 'reasonSelectedReceiptUnavailable')) ?></p>
                         <?php endif ?>

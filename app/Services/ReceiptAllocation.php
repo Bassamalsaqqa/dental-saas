@@ -1391,6 +1391,53 @@ final class ReceiptAllocation
         ];
     }
 
+    private static function requestHash(array $terms, ?string $revision): string
+    {
+        return hash('sha256', json_encode([...$terms, $revision], JSON_THROW_ON_ERROR));
+    }
+
+    /** Read-only recovery for a server-held preview. Null leaves a genuinely unposted review retryable. */
+    public function reviewOutcome(int $clinic, int $actor, int $source, string $key, array $review, array $history): ?string
+    {
+        $preview = $review['preview'];
+        $operation = $preview['operation'];
+        $hash = $preview['input_hash'] ?? '';
+        if (($review['input']['key'] ?? null) !== $key || ($review['input']['operation'] ?? null) !== $operation) {
+            return 'identityConflict';
+        }
+        if ($operation === 'classify') {
+            // Explicit classification posts only an audit. The current label is not proof of this request.
+            $logs = $this->db->table('activity_logs')->select('user_id, metadata')
+                ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $source, 'action' => 'receipt_classify'])
+                ->get()->getResultArray();
+            foreach ($logs as $log) {
+                $meta = json_decode((string) ($log['metadata'] ?? ''), true);
+                if (($meta['request_key'] ?? null) !== $key) continue;
+                return (int) $log['user_id'] === $actor && (int) ($meta['source_finance_id'] ?? 0) === $source
+                    && ($meta['classification'] ?? null) === $preview['classification']
+                    && strlen($hash) === 64 && hash_equals($hash, (string) ($meta['input_hash'] ?? ''))
+                    ? 'saved' : 'identityConflict';
+            }
+            return null;
+        }
+
+        // History is ordered by insertion. A cash reversal follows any invoice releases in the same transaction.
+        $cash = in_array($operation, ['refund', 'void'], true);
+        $expected = count($preview['changes']) + (int) $cash;
+        $leg = 0;
+        foreach ($history as $row) {
+            if (($row['request_key'] ?? null) !== $key) continue;
+            ++$leg;
+            if ((int) $row['clinic_id'] !== $clinic || (int) $row['receipt_id'] !== $source || (int) $row['actor_id'] !== $actor
+                || (int) $row['leg'] !== $leg || $row['operation'] !== ($cash && $leg < $expected ? 'release' : $operation)
+                || strlen($hash) !== 64 || !hash_equals($hash, (string) ($row['input_hash'] ?? ''))) {
+                return 'identityConflict';
+            }
+        }
+        if (!$leg) return null;
+        return $leg === $expected ? 'saved' : 'identityConflict';
+    }
+
     /** Explicit authorized classification of a clean historical unlinked receipt. */
     public function classify(int $clinic, int $actor, int $source, string $classification, string $reason, string $key, ?string $revision = null): array
     {
@@ -1413,7 +1460,8 @@ final class ReceiptAllocation
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
             $this->assertAuthorized($clinic, $actor);
             $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, [$source]);
-            $hash = hash('sha256', json_encode([$actor, $source, 'classify', $classification, $reason, $revision], JSON_THROW_ON_ERROR));
+            $terms = [$actor, $source, 'classify', $classification, $reason];
+            $hash = self::requestHash($terms, $revision);
             $priorSql = $this->db->table('activity_logs')->select('id, metadata')
                 ->where(['clinic_id' => $clinic, 'entity_type' => 'finance', 'entity_id' => $source, 'action' => 'receipt_classify'])
                 ->orderBy('id', 'DESC')->getCompiledSelect();
@@ -1476,6 +1524,7 @@ final class ReceiptAllocation
                 $this->db->transRollback();
                 return [
                     'current' => $current,
+                    'input_hash' => self::requestHash($terms, $current),
                     'identity' => [$person['patient_id'], $person['first_name'], $person['last_name']],
                     'operation' => 'classify',
                     'classification' => $classification,
@@ -1587,11 +1636,12 @@ final class ReceiptAllocation
             SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
             $this->assertAuthorized($clinic, $actor, $channel === 'api' && $operation === 'refund');
 
-            $hash = hash('sha256', json_encode([
+            $terms = [
                 $actor, $source, $operation, $reason, $note, $legs,
                 $refundFrom, $refundAmount, $refundMethod, $refundAccount,
-                $requestedDate, $requestedClass, $revision,
-            ], JSON_THROW_ON_ERROR));
+                $requestedDate, $requestedClass,
+            ];
+            $hash = self::requestHash($terms, $revision);
 
             $snapshotIds = [$source, ...$explicitInvoiceIds];
             if ($operation === 'void') {
@@ -1867,6 +1917,7 @@ final class ReceiptAllocation
             ];
             if ($revision === null && !$directConfirm) {
                 $this->db->transRollback();
+                $preview['input_hash'] = self::requestHash($terms, $current);
                 return $preview;
             }
 

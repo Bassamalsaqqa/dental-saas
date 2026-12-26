@@ -1283,4 +1283,35 @@ foreach (['en', 'ar'] as $locale) {
     $checks++;
 }
 
+// A confirmed void is a permanent history entry. It does not tell us why it was voided or whether it was replaced.
+foreach (['en', 'ar'] as $locale) {
+    $GLOBALS['rl_locale'] = $locale;
+    $voided = [
+        'writes_enabled' => true, 'can_edit' => true, 'can_find_patient' => true, 'can_create_payment' => true,
+        'classification' => ['status' => 'voided', 'reason_code' => 'already_voided'],
+        'history' => [['operation' => 'void', 'invoice_id' => null, 'amount_base' => '200.00'] + $history[0]],
+        'funds' => ['free' => 0, 'linked' => [], 'refunded' => 0, 'void' => true],
+        'total' => 20000, 'unit' => 'ILS', 'void' => true,
+    ];
+    $body = renderReceiptLink($voided, $baseRecord);
+    assertOk(!str_contains($body, lang('ReceiptLink.noEligibleActions')), "Verified void has a next step ($locale)");
+    foreach (['voidDuplicate', 'voidDetails', 'voidPatient', 'voidRecordOnce', 'findPatient', 'recordVerifiedPayment'] as $label) {
+        assertOk(str_contains($body, esc(lang('ReceiptLink.' . $label))), "Verified void guidance $label ($locale)");
+    }
+    assertOk(!str_contains($body, 'ReceiptLink.') && !str_contains($body, '<form'), "No untranslated labels or automatic replacement ($locale)");
+    $start = workflow_context_url('finance/create?transaction_type=payment', 'finance/42');
+    assertOk(str_contains($body, 'href="' . esc($start) . '"'), "New payment does not inherit patient or financial details ($locale)");
+    assertOk(str_contains($body, 'href="' . site_url('patient') . '"'), "Patient search is independent of the original patient ($locale)");
+    foreach ([['can_edit' => false], ['writes_enabled' => false], ['can_find_patient' => false],
+        ['classification' => []], ['restricted' => true], ['history' => []]] as $override) {
+        $denied = renderReceiptLink($override + $voided, $baseRecord);
+        assertOk(!str_contains($denied, 'finance/create') && !str_contains($denied, 'href="' . site_url('patient') . '"'),
+            "Unavailable or unverified void has no handoff ($locale)");
+    }
+    $noCreation = renderReceiptLink(['can_create_payment' => false] + $voided, $baseRecord);
+    assertOk(!str_contains($noCreation, 'finance/create') && str_contains($noCreation, esc(lang('ReceiptLink.voidHandoff'))),
+        "Editor without create hands off the verified payment ($locale)");
+    $checks++;
+}
+
 echo "ReceiptLinkView passed {$checks} checks\n";

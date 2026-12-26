@@ -1021,6 +1021,76 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString("/finance/$id/receipt-link", $page->getBody());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['classify'])]
+    public function testCompletedReceiptReviewRecoversWithoutReconfirmingOrConsumingReplay(string $operation): void
+    {
+        $today = gmdate('Y-m-d');
+        $id = $this->insertFinance($operation === 'classify' ? [] : [
+            'transaction_date' => $today, 'paid_date' => $today, 'created_at' => $today . ' 10:00:00',
+        ]);
+        $key = bin2hex(random_bytes(16));
+        $path = "finance/$id/receipt-link";
+        $terms = ['key' => $key, 'operation' => $operation, 'reason' => 'Verified correction',
+            'rendered_clinic_id' => (string) $this->clinic];
+        $terms += $operation === 'classify' ? ['classification' => 'patient_advance']
+            : ['amount' => '20.00', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash'];
+        $get = fn(string $ref) => $this->withSession()->withHeaders([])->get("finance/$id?review_link=$ref")->getBody();
+        self::assertStringContainsString("review_link=$key", $this->webPost($path, $terms)->response()->getHeaderLine('Location'));
+        self::assertStringContainsString('data-rl-confirm-form', $get($key));
+        $confirm = ['key' => $key, 'confirm' => '1', 'rendered_clinic_id' => (string) $this->clinic];
+        $this->webPost($path, $confirm);
+        $flash = "receipt_review_{$this->clinic}_{$this->actor}_{$id}_message";
+        foreach ([true, false] as $hasFlash) {
+            if (!$hasFlash) session()->remove($flash);
+            $body = $get($key);
+            self::assertStringContainsString(lang('ReceiptLink.saved'), $body);
+            self::assertStringNotContainsString('data-rl-confirm-form', $body);
+            if ($operation === 'refund') self::assertStringContainsString('rl-history-item--refund', $body);
+        }
+        self::assertStringNotContainsString('draft=', $this->webPost($path, $confirm)->response()->getHeaderLine('Location'));
+        $scope = ['clinic_id' => $this->clinic];
+        $expected = (int) ($operation === 'refund');
+        self::assertSame($expected, $this->db->table('finance_receipt_links')->where($scope + ['receipt_id' => $id])->countAllResults());
+        self::assertSame($expected, $this->db->table('finance_payments')->where($scope + ['finance_id' => $id])->countAllResults());
+        self::assertSame(1, $this->db->table('activity_logs')->where($scope + ['entity_type' => 'finance',
+            'entity_id' => $id, 'action' => $operation === 'refund' ? 'refund' : 'receipt_classify'])->countAllResults());
+
+        // A different pending review must survive a prior success from another tab on this same receipt.
+        $next = bin2hex(random_bytes(16));
+        self::assertStringContainsString("review_link=$next",
+            $this->webPost($path, ['key' => $next] + $terms)->response()->getHeaderLine('Location'));
+        session()->setFlashdata($flash, 'saved');
+        $fresh = $get($next);
+        self::assertStringContainsString('data-rl-confirm-form', $fresh);
+        self::assertStringNotContainsString(lang('ReceiptLink.saved'), $fresh);
+        self::assertStringNotContainsString('data-rl-confirm-form', $get($key));
+        self::assertStringContainsString('data-rl-confirm-form', $get($next));
+    }
+
+    public function testSelectedInvoiceVoidKeepsItsGuidanceOffSiblingReceipts(): void
+    {
+        [$invoice, $first, $second] = $this->paidInvoice('VOID-GUIDANCE', siblings: 2);
+        $headers = ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'];
+        $response = $this->withSession()->withHeaders($headers)->get("finance/settlement-context?operation=void&targets=$invoice");
+        $context = json_decode($response->getJSON(), true, flags: JSON_THROW_ON_ERROR)['context'];
+        $void = $this->webPost("finance/$invoice/payments/$first/void", [
+            'request_key' => $context['request_key'], 'settlement_revision' => $context['settlement_revision'],
+            'notes' => 'Incorrect payment method',
+        ], $headers);
+        self::assertTrue(json_decode($void->getJSON(), true, flags: JSON_THROW_ON_ERROR)['success']);
+        $get = fn(int $entry) => $this->withSession()->withHeaders([])->get("finance/$invoice?correct_receipt=$entry")->getBody();
+        foreach ([$get($first), $get($first)] as $body) {
+            self::assertStringContainsString(lang('ReceiptLink.voidInvoice'), $body);
+            self::assertStringContainsString('href="#finance-settlement"', $body);
+            self::assertStringNotContainsString(lang('ReceiptLink.recordVerifiedPayment'), $body);
+            self::assertStringNotContainsString('data-finance-void-payment="' . $first . '"', $body);
+        }
+        $sibling = $get($second);
+        self::assertStringContainsString('data-finance-void-payment="' . $second . '"', $sibling);
+        self::assertStringNotContainsString(lang('ReceiptLink.voidInvoice'), $sibling);
+    }
+
     public function testReleasedInvoiceKeepsAuditOnlyNoteAndOriginalReceiptStaysLocked(): void
     {
         $invoice = $this->insertFinance(['transaction_type' => 'invoice', 'payment_status' => 'pending',
@@ -1036,6 +1106,9 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->webPost($path, ['confirm' => '1'] + $terms);
             self::assertSame(1, $this->db->table('finance_receipt_links')->where(['clinic_id' => $this->clinic,
                 'receipt_id' => $receipt, 'invoice_id' => $invoice, 'operation' => $operation])->countAllResults());
+            $after = $this->withSession()->get("finance/$receipt?review_link=" . $terms['key'])->getBody();
+            self::assertStringContainsString(lang('ReceiptLink.saved'), $after);
+            self::assertStringNotContainsString('data-rl-confirm-form', $after);
             $document = $this->withSession()->get("finance/$invoice")->getBody();
             self::assertStringContainsString("/finance/$invoice/edit", $document);
             self::assertStringNotContainsString("/finance/$receipt/edit", $this->withSession()->get("finance/$receipt")->getBody());
@@ -1290,6 +1363,19 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(1, $this->db->table('finance_receipt_links')->where([
             'clinic_id' => $this->clinic, 'receipt_id' => $original, 'operation' => 'void',
         ])->countAllResults());
+        foreach (["finance/$original?review_link=" . $void['key'], "finance/$original"] as $destination) {
+            $body = $this->withSession()->withHeaders([])->get($destination)->getBody();
+            self::assertStringContainsString(lang('ReceiptLink.voidDuplicate'), $body);
+            self::assertStringContainsString(lang('ReceiptLink.voidRecordOnce'), $body);
+            self::assertStringNotContainsString('data-rl-confirm-form', $body);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($body, LIBXML_NONET | LIBXML_NOERROR);
+            $links = new \DOMXPath($doc);
+            $replacement = $links->query("//section[@id='receipt-links']//a[contains(@href,'finance/create?')]")->item(0);
+            self::assertNotNull($replacement);
+            parse_str(parse_url($replacement->getAttribute('href'), PHP_URL_QUERY), $query);
+            self::assertEquals(['transaction_type' => 'payment', 'return_to' => "finance/$original"], $query);
+        }
 
         $terms = $this->replacementTerms();
         $read = fn() => $this->db->table('finances')->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();

@@ -46,6 +46,64 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         }
     }
 
+    public function testOnlyTheCommittedReviewResolvesAndAllItsLegsMustMatch(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->expects(self::never())->method('table');
+        $service = new ReceiptAllocation($db);
+        $key = str_repeat('a', 32);
+        $hash = str_repeat('b', 64);
+        $review = ['input' => ['key' => $key, 'operation' => 'refund'],
+            'preview' => ['operation' => 'refund', 'input_hash' => $hash, 'changes' => []]];
+        $row = ['clinic_id' => 7, 'actor_id' => 8, 'receipt_id' => 9, 'request_key' => $key,
+            'input_hash' => $hash, 'operation' => 'refund', 'leg' => 1];
+        $outcome = fn(array $rows, array $held) => $service->reviewOutcome(7, 8, 9, $key, $held, $rows);
+        self::assertNull($outcome([], $review));
+        self::assertNull($outcome([['request_key' => str_repeat('c', 32)] + $row], $review));
+        self::assertSame('saved', $outcome([$row], $review));
+        foreach (['clinic_id' => 17, 'actor_id' => 18, 'receipt_id' => 19, 'input_hash' => str_repeat('d', 64),
+            'operation' => 'release', 'leg' => 2] as $field => $value) {
+            self::assertSame('identityConflict', $outcome([[$field => $value] + $row], $review), $field);
+        }
+        $review['preview']['changes'] = [40 => ['number' => 'INV-40']];
+        $release = ['operation' => 'release'] + $row;
+        self::assertSame('identityConflict', $outcome([$release], $review));
+        self::assertSame('saved', $outcome([$release, ['leg' => 2] + $row], $review));
+        unset($review['preview']['input_hash']);
+        self::assertNull($outcome([], $review), 'An unposted pre-upgrade review is still retryable.');
+        self::assertSame('identityConflict', $outcome([$release, ['leg' => 2] + $row], $review));
+    }
+
+    public function testClassificationReviewRequiresItsOwnScopedAuditEvenAfterReclassification(): void
+    {
+        $key = str_repeat('a', 32);
+        $hash = str_repeat('b', 64);
+        $review = ['input' => ['key' => $key, 'operation' => 'classify'],
+            'preview' => ['operation' => 'classify', 'input_hash' => $hash, 'classification' => 'patient_advance']];
+        $audit = static fn(string $request) => ['user_id' => 8, 'metadata' => json_encode([
+            'request_key' => $request, 'input_hash' => $hash, 'source_finance_id' => 9, 'classification' => 'patient_advance',
+        ], JSON_THROW_ON_ERROR)];
+        $logs = new class {
+            public array $rows = [];
+            public array $scope;
+            public function select(string $columns): self { return $this; }
+            public function where(array $scope): self { $this->scope = $scope; return $this; }
+            public function get(): self { return $this; }
+            public function getResultArray(): array { return $this->rows; }
+        };
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('table')->with('activity_logs')->willReturn($logs);
+        $service = new ReceiptAllocation($db);
+        $logs->rows = [$audit(str_repeat('d', 32))];
+        self::assertNull($service->reviewOutcome(7, 8, 9, $key, $review, []));
+        self::assertEquals(['clinic_id' => 7, 'entity_type' => 'finance', 'entity_id' => 9, 'action' => 'receipt_classify'], $logs->scope);
+        $logs->rows[] = $audit($key);
+        self::assertSame('saved', $service->reviewOutcome(7, 8, 9, $key, $review, []));
+        self::assertSame('identityConflict', $service->reviewOutcome(7, 18, 9, $key, $review, []));
+        $review['preview']['input_hash'] = str_repeat('c', 64);
+        self::assertSame('identityConflict', $service->reviewOutcome(7, 8, 9, $key, $review, []));
+    }
+
     public function testStandaloneReceiptStatusCoversVoidPartialFullUnknownAndActive(): void
     {
         $baseRow = [
