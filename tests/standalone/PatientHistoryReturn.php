@@ -8,12 +8,19 @@ require __DIR__.'/../../app/Libraries/PatientHistoryReturn.php';
 $session = new class {
     public array $scope = ['user_id'=>8, 'active_clinic_id'=>12];
     public array $temp = ['other_workflow'=>true];
+    public array $expires = [];
+    public int $now = 1000;
     public function get($name) { return $this->scope[$name] ?? null; }
     public function getTempKeys() { return array_keys($this->temp); }
-    public function getTempdata($name) { return $this->temp[$name] ?? null; }
-    public function removeTempdata($name) { unset($this->temp[$name]); }
+    public function getTempdata($name) {
+        if (($this->expires[$name] ?? PHP_INT_MAX) <= $this->now) $this->removeTempdata($name);
+        return $this->temp[$name] ?? null;
+    }
+    public function removeTempdata($name) { unset($this->temp[$name], $this->expires[$name]); }
+    public function set($name, $value) { $this->temp[$name] = $value; }
     public function setTempdata($name, $value, $ttl) {
         if ($ttl !== 600) throw new Error('Unexpected expiry');
+        $this->expires[$name] = $this->now + $ttl;
         $this->temp[$name] = $value;
     }
 };
@@ -52,6 +59,33 @@ foreach ([$draft . $draft, $draft . $ref, $draft . '&ledger_page=1', '&ledger_dr
 $save = static fn(array $query) => PatientHistoryReturn::remember($session, $patient, $query);
 $read = static fn($token) => PatientHistoryReturn::restore($session, $patient, $token);
 $empty = ['q'=>'', 'start'=>null, 'end'=>null, 'before'=>null, 'tab'=>'examinations'];
+$full = clone $session;
+$ledgerQuery = ['tab'=>'finances'] + $empty;
+$apply = static fn($q) => PatientHistoryReturn::remember($full, $patient, ['q'=>$q] + $ledgerQuery)['filter_ref'];
+$oldest = $apply('applied');
+$nextOldest = $apply('next oldest');
+for ($i=2; $i<16; $i++) $apply('filter ' . $i);
+$full->now += 500;
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === ['q'=>'applied'], 'Applied selection exists at capacity');
+$check($apply('applied') === $oldest, 'Reusing identical filters preserves their reference');
+$pending = $apply('draft');
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === ['q'=>'applied'], 'Saving a draft preserves the reused applied selection');
+$check(PatientHistoryReturn::restore($full, $patient, $nextOldest) === null && count($full->expires) === 16,
+    'Evict the least recently used selection at capacity');
+$check(PatientHistoryReturn::restoreLedgerDraft($full, $patient, $pending)['q'] === 'draft', 'Pending draft survives');
+foreach ([['user_id'=>9], ['active_clinic_id'=>13], ['is_impersonating'=>true,'impersonated_clinic_id'=>12]] as $change) {
+    $other = clone $full;
+    $other->scope = $change + $full->scope;
+    $check(PatientHistoryReturn::restore($other, $patient, $oldest) === null, 'Reused filter stays scoped');
+    $check(PatientHistoryReturn::remember($other, $patient, ['q'=>'applied'] + $ledgerQuery)['filter_ref'] !== $oldest,
+        'Identical filters in another scope cannot reuse the reference');
+}
+$check(PatientHistoryReturn::remember(clone $full, 102, ['q'=>'applied'] + $ledgerQuery)['filter_ref'] !== $oldest,
+    'Identical filters for another patient cannot reuse the reference');
+$full->now += 101;
+$check(PatientHistoryReturn::restore($full, $patient, $oldest) === null
+    && PatientHistoryReturn::restoreLedgerDraft($full, $patient, $pending)['q'] === 'draft', 'Reuse leaves the original expiry intact');
+
 $none = ['filter_ref'=>null, 'page_ref'=>null];
 $check($save($empty) === $none && count($session->temp) === 1, 'Ordinary visits save nothing');
 $cursor = ['event_at'=>'2023-11-14 22:14:11', 'source_rank'=>0, 'source_order'=>0, 'id'=>51];

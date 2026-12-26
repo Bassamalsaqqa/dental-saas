@@ -104,25 +104,36 @@ final class PatientHistoryReturn
         $refs = array_fill_keys(array_keys($wanted), null);
         // Keep both selections on the rendered page usable even when the session is full.
         $older = [];
+        $latest = 0;
         foreach ($session->getTempKeys() as $key) {
             if (!str_starts_with($key, $prefix)) {
                 continue;
             }
             $saved = $session->getTempdata($key);
+            $used = $saved['used'] ?? 0;
+            $latest = max($latest, $used);
             $name = ($saved['scope'] ?? null) === $scope ? array_search($saved['filters'], $wanted, true) : false;
             if ($name !== false) {
                 $refs[$name] = substr($key, strlen($prefix));
             } else {
-                $older[] = $key;
+                $older[$key] = $used;
             }
         }
-        foreach (array_slice($older, 0, count($wanted) - self::LIMIT) as $key) {
+        // A page can reuse the oldest applied filter just before saving a separate draft.
+        // Equal ranks (including legacy entries) keep their original insertion order.
+        if ($prefix === self::PREFIX) asort($older, SORT_NUMERIC);
+        foreach (array_slice(array_keys($older), 0, count($wanted) - self::LIMIT) as $key) {
             $session->removeTempdata($key);
         }
         foreach ($wanted as $name => $selection) {
+            $entry = ['scope' => $scope, 'filters' => $selection];
+            if ($prefix === self::PREFIX) $entry['used'] = $latest + 1;
             if ($refs[$name] === null) {
                 $refs[$name] = bin2hex(random_bytes(16));
-                $session->setTempdata($prefix . $refs[$name], ['scope' => $scope, 'filters' => $selection], self::TTL);
+                $session->setTempdata($prefix . $refs[$name], $entry, self::TTL);
+            } elseif ($prefix === self::PREFIX) {
+                // Session::set changes the value without renewing the existing tempdata expiry.
+                $session->set($prefix . $refs[$name], $entry);
             }
         }
         return $refs;
