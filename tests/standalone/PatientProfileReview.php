@@ -59,7 +59,7 @@ namespace {
     define('APPPATH', __DIR__.'/../../app/');
     require_once APPPATH.'Libraries/StudioContext.php';
     foreach (['Libraries/RecordChanged', 'Libraries/RecordRevision', 'Libraries/FormRetry',
-        'Libraries/PatientProfileReview', 'Services/PatientAlertsChanged', 'Services/SettingsService', 'Controllers/Patient'] as $class) {
+        'Libraries/PatientProfileReview', 'Services/PatientAlertsChanged', 'Services/PatientIntake', 'Services/SettingsService', 'Controllers/Patient'] as $class) {
         require APPPATH.$class.'.php';
     }
 

@@ -66,6 +66,7 @@ return [
     'noEdit' => 'Issued corrections cannot be edited or deleted. Further corrections require a new auditable document.',
     'returnCorrections' => 'Back to correction history',
     'returnApplication' => 'Return credit application',
+    'returnReasonRequired' => 'Enter a reason for returning this credit.',
     'returnReason' => 'Reason for returning this application',
     'returnConfirm' => 'I confirm returning credit to the original invoice and reopening the replacement balance. No cash refund occurs.',
     'returned' => 'Application return recorded; original history preserved.',

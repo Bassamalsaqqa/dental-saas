@@ -38,16 +38,15 @@ namespace App\Services {
     }
 }
 namespace App\Models {
+    require __DIR__ . '/../_support/fixtures/ActivitySearch.php';
     class UserModel
     {
         public function find($id): array { return ['active'=>(int) service('session')->active]; }
     }
 
-    class ControlPlaneAuditModel
+    class ControlPlaneAuditModel extends \CodeIgniter\Database\BaseBuilder
     {
         private array $where = [];
-        private array $likes = [];
-        private bool $group = false;
         private array $order = [];
 
         public function select($fields): self
@@ -67,15 +66,6 @@ namespace App\Models {
             return $this;
         }
         public function where($field, $value): self { $this->where[$field] = $value; return $this; }
-        public function groupStart(): self { $this->group = true; return $this; }
-        public function groupEnd(): self { $this->group = false; return $this; }
-        public function like($field, $value): self
-        {
-            check($this->group, 'grouped search');
-            $this->likes[$field] = $value;
-            return $this;
-        }
-        public function orLike($field, $value): self { return $this->like($field, $value); }
         public function countAllResults(bool $reset): int { return count($this->getResultArray()); }
         public function findAll(int $limit, int $offset): array
         {
@@ -113,15 +103,7 @@ namespace App\Models {
                         continue 2;
                     }
                 }
-                foreach ($this->likes as $key => $term) {
-                    if (str_contains((string) $row[explode('.', $key)[1]], $term)) {
-                        $result[] = $row;
-                        continue 2;
-                    }
-                }
-                if (!$this->likes) {
-                    $result[] = $row;
-                }
+                if ($this->matchesActor($row)) $result[] = $row;
             }
             return $result;
         }
@@ -327,7 +309,7 @@ namespace {
     check($all[2] === ['1','2026-01-02 03:04:05','Test تجربة','','update',
         'POST','','192.0.2.1',''], 'column values');
     $filters = ['event_type'=>'update', 'limit'=>'1', 'offset'=>'4'];
-    foreach ([['user'=>'تجربة'], ['user'=>'9'], ['user_id'=>'9'], ['user'=>'Test','user_id'=>'8'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
+    foreach ([['user'=>'Test  تجربة'], ['user'=>'تجربة'], ['user'=>'9'], ['user_id'=>'9'], ['user'=>'Test','user_id'=>'8'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
         check(csvRows(runExport($filters + $actor)) === [$all[2]], 'filtered rows');
     }
     check(csvRows(runExport(['user'=>'absent'])) === [], 'empty');

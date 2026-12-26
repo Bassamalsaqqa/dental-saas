@@ -43,6 +43,7 @@ return [
     'classification_patient_advance' => 'Verified patient advance',
     'classification_separate_income' => 'Separate clinic income',
     'releasedLinks' => 'Links removed',
+    'invoiceDiscount' => 'Invoice discount',
     'dueBefore' => 'Balance due before',
     'dueAfter' => 'Balance due after',
     'originalVisit' => 'Original appointment',

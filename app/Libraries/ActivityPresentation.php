@@ -360,6 +360,14 @@ final class ActivityPresentation
             $amount = $meta['amount_base'] ?? $meta['amount']
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if ($action === 'create' && \App\Services\FinanceWebMoney::valid($meta['invoice_discount_amount'] ?? null)) {
+                self::amount($details, $meta['invoice_discount_amount'], $meta['booked_currency'] ?? null, 'invoiceDiscount');
+                $rate = $meta['invoice_discount_percent'] ?? null;
+                if (isset($details[lang('ActivityLog.invoiceDiscount')]) && \App\Services\FinanceWebMoney::valid($rate)
+                    && (float) $rate > 0 && (float) $rate <= 100) {
+                    $details[lang('ActivityLog.invoiceDiscount')] .= ' (' . \App\Services\FinanceWebMoney::amount($rate) . '%)';
+                }
+            }
             if (in_array($action, ['receipt_apply','receipt_move','receipt_release','void','refund'], true) && is_array($meta['balances'] ?? null)) {
                 foreach ($meta['balances'] as $id=>$balance) {
                     if (!self::id($id) || !is_array($balance)) continue;

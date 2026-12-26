@@ -1960,13 +1960,18 @@ class Finance extends BaseController
             $patient = $this->patientModel->find($financeData['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
-            // Log the finance creation activity
+            $audit = ['booked_currency' => $baseCurrency];
+            if ($transactionType === 'invoice' && $discountAmount > 0) {
+                $audit['invoice_discount_amount'] = FinanceWebMoney::amount($discountAmount);
+                if ($this->request->getPost('discount_mode') === 'percent') {
+                    $audit['invoice_discount_percent'] = FinanceWebMoney::amount($this->request->getPost('discount_amount'));
+                }
+            }
             $createdAudit = $this->activityLogger->logFinanceActivity(
                 'create',
                 $financeId,
                 "New {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " created for {$patientName}",
-                ['booked_currency' => $baseCurrency] + ($this->request->getPost('discount_mode') === 'percent'
-                    ? ['invoice_discount_percent'=>$this->request->getPost('discount_amount'), 'discount_amount'=>$discountAmount] : [])
+                $audit
             );
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }

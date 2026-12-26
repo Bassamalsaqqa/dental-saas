@@ -43,6 +43,7 @@ return [
     'classification_patient_advance' => 'دفعة مقدّمة موثّقة للمريض',
     'classification_separate_income' => 'إيراد منفصل للعيادة',
     'releasedLinks' => 'الروابط التي أُلغيت',
+    'invoiceDiscount' => 'خصم الفاتورة',
     'dueBefore' => 'الرصيد المستحق قبل التعديل',
     'dueAfter' => 'الرصيد المستحق بعد التعديل',
     'originalVisit' => 'الموعد الأصلي',

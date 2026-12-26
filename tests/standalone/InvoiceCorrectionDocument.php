@@ -76,6 +76,7 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     $document = compact('correction') + ['applications'=>$rows, 'source_hash'=>'source-fixture'];
     $html = $view->render($document, true);
     check(substr_count($html, 'data-reason-choices=') === 2, 'Only pending applications offer return reasons');
+    check(substr_count($html, esc($labels['returnReasonRequired'])) === 2, 'Return-specific validation');
     $compose = $view->compose(true);
     check(str_contains($compose, esc(json_encode([$labels['priceError'], $labels['serviceCancelled']])))
         && str_contains($compose, esc($labels['reasonRequired'])), 'Correction suggestions and validation');
