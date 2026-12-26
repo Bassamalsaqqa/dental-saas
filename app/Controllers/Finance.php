@@ -2205,13 +2205,12 @@ class Finance extends BaseController
         }
         $selectedReceiptParam = $this->request->getGet('correct_receipt');
         $selectedReceiptId = ($finance['transaction_type'] ?? '') === 'invoice'
-            ? (\App\Services\ClinicSchedulingSettings::positiveInt($selectedReceiptParam, PHP_INT_MAX) ?? 0)
-            : 0;
+            ? (\App\Services\ClinicSchedulingSettings::positiveInt($selectedReceiptParam, PHP_INT_MAX) ?? 0) : 0;
         $currentInvoice = $this->currentInvoice((int) $clinicId, $finance, $payments, $bookedUnit);
-        $rawReversible = FinancePaymentModel::reversibleReceipts($payments, (float) $refundableCash);
-        $reversalIssues = [];
-        $reversible = $rawReversible;
+        $reversalIssues = $reversible = [];
         if (($finance['transaction_type'] ?? '') === 'invoice') {
+            $receiptPreview = FinancePaymentModel::receiptReversalPreview($payments, (float) $refundableCash);
+            $reversible = $receiptPreview['reversible'];
             $compatible = $payments ? (new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions(
                 (int) $clinicId, [$finance], (string) settings()->get('currency', 'ILS'), [(int) $finance['id'] => $payments]
             ) : [];
@@ -2257,6 +2256,7 @@ class Finance extends BaseController
                 ? $this->financePaymentModel->getNetCashPaidTotal((int) $clinicId, (int) $finance['id']) : null,
             'refundable_cash' => $refundableCash,
             'reversible' => $reversible,
+            'fully_voided_receipts' => $receiptPreview['fully_voided'] ?? [],
             'reversal_issues' => $reversalIssues,
             'settlementNotice' => $notice,
             'settlementReview' => session('studio_settlement_reviews') && $this->hasActorPermission('finance', 'edit')

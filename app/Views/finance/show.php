@@ -324,7 +324,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $selectedReceipt = $entryRows[$selectedReceiptId] ?? null;
     $canReverseSelected = $selectedReceipt && $showFinanceForms && isset($reversible[$selectedReceiptId]);
     $selectedVoid = false;
-    if ($showFinanceForms && ($selectedReceipt['type'] ?? '') === 'payment' && !$canReverseSelected
+    if ($showFinanceForms && ($selectedReceipt['type'] ?? '') === 'payment' && !empty($fully_voided_receipts[$selectedReceiptId])
         && !isset($reversal_issues[$selectedReceiptId]) && isset($refundable_cash)) {
         foreach ($entryRows as $entry) {
             if ($entry['type'] === 'void' && (int) ($entry['related_payment_id'] ?? 0) === $selectedReceiptId

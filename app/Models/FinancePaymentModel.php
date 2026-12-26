@@ -161,31 +161,48 @@ class FinancePaymentModel extends TenantAwareModel
         if ($cash <= 0) {
             return [];
         }
+        return self::receiptReversalPreview($entries, $cash)['reversible'];
+    }
+
+    /**
+     * Only a reconciled receipt can explain a completed void. The invoice cash cap limits
+     * further actions, but cannot establish how much was reversed on a particular receipt.
+     *
+     * @return array{reversible: array, fully_voided: array<int, true>}
+     */
+    public static function receiptReversalPreview(array $entries, float $cash): array
+    {
+        $unverified = ['reversible' => [], 'fully_voided' => []];
         $originals = [];
         foreach ($entries as $entry) {
             if ($entry['type'] === 'payment') $originals[(int)$entry['id']] = (int)round($entry['amount'] * 100);
         }
-        $adjustments = [];
+        $adjustments = $voids = [];
         foreach ($entries as $entry) {
             if (in_array($entry['type'], ['refund', 'void'], true)) {
-                if (!isset($originals[(int)($entry['related_payment_id'] ?? 0)])) return [];
-                $id = (int) $entry['related_payment_id'];
-                $adjustments[$id] = ($adjustments[$id] ?? 0) + (int) round($entry['amount'] * 100);
-                if ($adjustments[$id] > $originals[$id]) return [];
+                $id = (int) ($entry['related_payment_id'] ?? 0);
+                if (!isset($originals[$id])) return $unverified;
+                $cents = (int) round($entry['amount'] * 100);
+                $adjustments[$id] = ($adjustments[$id] ?? 0) + $cents;
+                if ($adjustments[$id] > $originals[$id]) return $unverified;
+                if ($entry['type'] === 'void' && $cents > 0) $voids[$id] = true;
             }
         }
-        $receipts = [];
+        $receipts = $fullyVoided = [];
         foreach ($entries as $entry) {
             if ($entry['type'] !== 'payment') {
                 continue;
             }
             $id = (int) $entry['id'];
+            if (isset($voids[$id]) && $adjustments[$id] === $originals[$id]) {
+                $fullyVoided[$id] = true;
+            }
             $amount = min($cash, self::receiptRemaining((float) $entry['amount'], ($adjustments[$id] ?? 0) / 100));
             if ($amount > 0) {
                 $receipts[$id] = ['amount' => number_format($amount, 2, '.', ''), 'date' => $entry['payment_date']];
             }
         }
-        return $receipts;
+        return ['reversible' => $receipts, 'fully_voided' => $fullyVoided];
     }
 
     public function getRelatedAdjustmentsTotal(int $clinicId, int $paymentId): float

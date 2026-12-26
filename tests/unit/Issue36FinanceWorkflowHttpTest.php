@@ -1091,6 +1091,28 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString(lang('ReceiptLink.voidInvoice'), $sibling);
     }
 
+    public function testSelectedInvoiceVoidWithOverdrawnReceiptDoesNotSuggestReplacement(): void
+    {
+        [$invoice, $first, $second] = $this->paidInvoice('VOID-CONFLICT', siblings: 2);
+        $today = gmdate('Y-m-d');
+        // A legacy contradiction leaves 40.00 in aggregate cash, but the selected receipt was only 50.00.
+        $this->db->table('finance_payments')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $invoice, 'related_payment_id' => $first,
+            'type' => 'void', 'amount' => '60.00', 'currency' => 'ILS', 'amount_original' => '60.00',
+            'exchange_rate' => '1.000000', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+            'payment_date' => $today, 'created_by' => $this->actor,
+            'created_at' => $today . ' 11:00:00', 'updated_at' => $today . ' 11:00:00',
+        ]);
+        $page = $this->withSession()->withHeaders([])->get("finance/$invoice?correct_receipt=$first");
+        $page->assertStatus(200);
+        $body = $page->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.reasonSelectedReceiptUnavailable'), $body);
+        self::assertStringNotContainsString(lang('ReceiptLink.voidInvoice'), $body);
+        self::assertStringNotContainsString(lang('ReceiptLink.voidDuplicate'), $body);
+        self::assertStringNotContainsString('data-finance-void-payment="' . $first . '"', $body);
+        self::assertStringNotContainsString("correct_receipt=$second#receipt-$second", $body);
+    }
+
     public function testReleasedInvoiceKeepsAuditOnlyNoteAndOriginalReceiptStaysLocked(): void
     {
         $invoice = $this->insertFinance(['transaction_type' => 'invoice', 'payment_status' => 'pending',

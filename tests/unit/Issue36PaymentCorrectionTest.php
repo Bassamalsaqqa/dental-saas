@@ -504,6 +504,40 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertArrayNotHasKey(14, $reversible);
     }
 
+    public function testInvoiceVoidEvidenceRequiresReconciledReversalsAcrossAllReceipts(): void
+    {
+        $payment = ['type' => 'payment', 'amount' => '50.00', 'payment_date' => '2026-12-20'];
+        $siblings = [['id' => 11] + $payment, ['id' => 12] + $payment];
+        $void = ['id' => 13, 'related_payment_id' => 11, 'type' => 'void', 'amount' => '50.00'];
+        $preview = static fn(array $rows, float $cap) => FinancePaymentModel::receiptReversalPreview($rows, $cap);
+        $empty = ['reversible' => [], 'fully_voided' => []];
+        self::assertSame($empty, $preview([...$siblings, ['amount' => '60.00'] + $void], 40));
+        foreach ([['related_payment_id' => 99], ['related_payment_id' => null],
+            ['related_payment_id' => 12, 'amount' => '50.01']] as $conflict) {
+            $other = $conflict + ['id' => 14, 'type' => 'refund', 'amount' => '1.00'];
+            self::assertSame($empty, $preview([...$siblings, $void, $other], 0));
+        }
+        $valid = $preview([$void, ...$siblings], 50);
+        self::assertSame([11 => true], $valid['fully_voided']);
+        self::assertSame([12 => ['amount' => '50.00', 'date' => '2026-12-20']], $valid['reversible']);
+        self::assertSame($valid['reversible'], FinancePaymentModel::reversibleReceipts([$void, ...$siblings], 50));
+    }
+
+    public function testZeroInvoiceCashDoesNotProveTheSelectedReceiptWasVoided(): void
+    {
+        $payment = ['id' => 11, 'type' => 'payment', 'amount' => '50.00', 'payment_date' => '2026-12-20'];
+        $void = ['id' => 12, 'related_payment_id' => 11, 'type' => 'void', 'amount' => '50.00'];
+        $refund = ['id' => 13, 'type' => 'refund'] + $void;
+        $proof = static fn(array $rows) => FinancePaymentModel::receiptReversalPreview([$payment, ...$rows], 0)['fully_voided'];
+        self::assertSame([], $proof([]));
+        self::assertSame([], $proof([$refund]));
+        self::assertSame([], $proof([['amount' => '49.99'] + $void]));
+        self::assertSame([], $proof([$refund, ['amount' => '0.00'] + $void]));
+        self::assertSame([11 => true], $proof([$void]));
+        self::assertSame([11 => true], $proof([['amount' => '49.99'] + $refund, ['amount' => '0.01'] + $void]));
+        self::assertSame([], FinancePaymentModel::reversibleReceipts([$payment], 0));
+    }
+
     public function testSecondarySurfacesPreserveExactReceiptAnchorsReturnContextAndBookedUnits(): void
     {
         $moneyTrail = (string) file_get_contents(APPPATH . 'Views/components/money_trail_panel.php');
