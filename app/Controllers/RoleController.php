@@ -280,6 +280,12 @@ class RoleController extends BaseController
         }
         $fields = ['name'=>'roleNameInvalid', 'slug'=>'roleSlugInvalid', 'description'=>'roleDescriptionInvalid',
             'is_medical'=>'roleMedicalInvalid', 'is_active'=>'roleStatusInvalid'];
+        $clinicCreate = !$id && $clinicId && $route === 'roles';
+        $automaticCode = $clinicCreate && ($input['slug'] ?? '') === '';
+        if ($automaticCode) $input['slug'] = 'team_' . bin2hex(random_bytes(6));
+        if ($clinicCreate || ($clinicId && $route === 'roles' && empty($role['is_doctor']) && empty($role['is_system']))) {
+            $fields['is_doctor'] = 'roleMedicalInvalid';
+        }
         $draft = array_filter(array_intersect_key($input, $fields), 'is_scalar');
         $permissions = $input['permissions'] ?? [];
         $draft['permissions'] = is_array($permissions) ? array_values(array_filter($permissions, static fn($permission) =>
@@ -291,11 +297,15 @@ class RoleController extends BaseController
             'name' => 'required|string|max_length[100]', 'slug' => 'required|string|max_length[100]',
             'description' => 'permit_empty|string', 'is_medical' => 'permit_empty|in_list[0,1]',
             'is_active' => 'permit_empty|in_list[0,1]',
+            'is_doctor' => 'permit_empty|in_list[0,1]',
         ])) {
             $errors = array_intersect_key($fields, $this->validator->getErrors());
         }
         if (!is_array($permissions) || count($permissions) !== count($draft['permissions'])) {
             $errors['role-categories'] = 'roleGrantsInvalid';
+        }
+        if (!empty($role['is_doctor']) || !empty($draft['is_doctor'])) {
+            $draft['is_medical'] = '1';
         }
         $errors += $this->roleModel->identityErrors(array_diff_key($draft, $errors), $clinicId, $id);
         if (!$errors) {
@@ -322,6 +332,7 @@ class RoleController extends BaseController
             }
         }
 
+        if ($automaticCode) unset($draft['slug']);
         $return = $this->directoryTarget(true);
         $path = $route . ($id ? '/'.(int) $id.'/edit' : '/create');
         $target = $path;

@@ -15,7 +15,7 @@ $scope = $system ? 'roleSystemScope' : ($role['clinic_id'] === null ? 'rolePlatf
             <h1><bdi><?= esc($roleLabel ?? $role['name']) ?></bdi></h1>
             <p><bdi dir="ltr"><?= esc($role['slug']) ?></bdi> · <?= esc(lang('Studio.'.$scope)) ?> ·
                 <?= esc(lang(empty($role['is_active']) ? 'UserRole.inactive' : 'UserRole.active')) ?>
-                <?php if (!empty($role['is_medical'])): ?> · <?= esc(lang('UserRole.medical')) ?><?php endif ?>
+                <?php if (\App\Services\ProviderDirectoryService::isDoctorRole($role['slug'], (int)($role['is_doctor'] ?? 0))): ?> · <?= esc(lang('UserRole.doctorBooking')) ?><?php elseif (!empty($role['is_medical'])): ?> · <?= esc(lang('UserRole.medical')) ?><?php endif ?>
             </p>
             <?php if (!empty($role['description'])): ?><p><bdi><?= esc($role['description']) ?></bdi></p><?php endif ?>
         </div>

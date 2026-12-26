@@ -47,6 +47,54 @@ document.querySelectorAll('[data-role-form] [data-permission-tools]').forEach(to
         review.disabled = !reviewing && !selected;
     }
 
+    const manual = new Set();
+    const duties = form.querySelector('[data-duties]');
+    const doctor = form.elements.namedItem('is_doctor');
+    const medical = form.elements.namedItem('is_medical');
+    if (doctor) {
+        form.addEventListener('change', ({target}) => {
+            if (target.matches('.permission-checkbox')) manual.add(target);
+            if (target !== doctor && target.name !== 'is_medical') return;
+            manual.add(doctor);
+            if (target === doctor && doctor.checked) medical.value = '1';
+            if (target.name === 'is_medical' && medical.value === '0') {
+                if (doctor.disabled) medical.value = '1';
+                else doctor.checked = false;
+            }
+        });
+    }
+    if (duties) {
+        const name = form.elements.namedItem('name');
+        const note = duties.querySelector('[data-manager-note]');
+        let suggested = '';
+        form.addEventListener('reset', () => {
+            manual.clear();
+            note.hidden = true;
+        });
+        duties.addEventListener('change', () => {
+            const selected = [...duties.querySelectorAll('input:checked')];
+            const grants = new Set(selected.flatMap(input => input.dataset.grants.split(',')));
+            for (const {inputs} of groups) {
+                for (const input of inputs) {
+                    if (!input.disabled && !manual.has(input)) input.checked = grants.has(input.value);
+                }
+            }
+            if (!name.value || name.value === suggested) {
+                const labels = selected.map(input => input.closest('label').textContent.trim());
+                suggested = labels.length ? duties.dataset.team + ' · ' + lists.format(labels) : '';
+                name.value = suggested;
+            }
+            note.hidden = !selected.some(input => input.value === 'managerDuty');
+            if (!manual.has(doctor)) {
+                doctor.checked = selected.some(input => input.value === 'doctorDuty');
+                medical.value = doctor.checked ? '1' : '0';
+            }
+            reviewing = grants.size > 0;
+            refresh();
+        });
+        duties.hidden = false;
+    }
+
     category.addEventListener('change', refresh);
     review.addEventListener('click', () => {
         reviewing = !reviewing;
@@ -64,7 +112,10 @@ document.querySelectorAll('[data-role-form] [data-permission-tools]').forEach(to
             const action = event.target.closest('[data-permission-select]');
             if (!action) return;
             for (const input of inputs) {
-                if (!input.disabled) input.checked = action.dataset.permissionSelect === '1';
+                if (!input.disabled) {
+                    input.checked = action.dataset.permissionSelect === '1';
+                    if (duties) manual.add(input);
+                }
             }
             refresh();
         });

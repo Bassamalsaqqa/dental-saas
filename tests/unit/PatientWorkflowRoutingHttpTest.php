@@ -348,6 +348,32 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         }
     }
 
+    public function testClinicDutiesCombineSelectedRightsAndExplicitDoctorEligibility(): void
+    {
+        foreach (['roles','create','view'] as $action) $this->grantPermission('users', $action);
+        foreach (['appointments','inventory','treatments','finance'] as $module) $this->grantPermission($module, 'view');
+        $this->login('ar');
+        $page = $this->withSession()->withHeaders([])->get('/roles/create');
+        $page->assertOK();
+        $html = $page->getBody();
+        $selected = [];
+        foreach (['doctorDuty','inventoryDuty'] as $key) {
+            self::assertSame(1, preg_match('/value="'.$key.'" data-grants="([0-9,]+)"/', $html, $match));
+            $selected = array_merge($selected, explode(',', $match[1]));
+        }
+        $this->postWithCsrf('/roles/store', [
+            'name'=>$this->prefix.' combined', 'is_doctor'=>'1', 'permissions'=>array_unique($selected),
+        ])->assertRedirectTo(base_url('roles'));
+        $row = $this->db->table('roles')->where(['clinic_id'=>$this->clinic, 'name'=>$this->prefix.' combined'])->get()->getRowArray();
+        self::assertNotEmpty($row);
+        $this->noteEditorRole = (int)$row['id'];
+        self::assertTrue(\App\Services\ProviderDirectoryService::isDoctorRole($row['slug'], (int)$row['is_doctor']));
+        $model = new \App\Models\RoleModel();
+        foreach (['inventory','appointments','treatments'] as $module) self::assertTrue($model->hasPermission($row['id'],$module,'view'));
+        self::assertFalse($model->hasPermission($row['id'],'finance','view'));
+        self::assertFalse($model->hasPermission($row['id'],'users','roles'));
+    }
+
     public function testTenantRoleFormsAreTabBoundAndSelfEditsReturnToAnAccessibleScreen(): void
     {
         foreach (['roles','create','edit','view'] as $action) $this->grantPermission('users', $action);

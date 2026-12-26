@@ -2,7 +2,7 @@
 'use strict';
 
 document.querySelectorAll('[data-role-form]').forEach(form => {
-    if (form.dataset.roleMode === 'create') {
+    if (form.dataset.roleMode === 'create' && form.querySelector('#slug')?.type === 'text') {
         const name = form.querySelector('#name');
         const slug = form.querySelector('#slug');
         // A restored or manually entered identifier is deliberate, even if the display name changes.

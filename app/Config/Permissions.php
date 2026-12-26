@@ -98,6 +98,22 @@ class Permissions
         ];
     }
     
+    /** Clinic form suggestions only. Never sync these onto existing users. */
+    public static function clinicDuties(): array
+    {
+        $defaults = self::getDefaultRoles();
+        $desk = ['dashboard'=>['view'], 'patients'=>['view']];
+        $doctor = $defaults['doctor']['permissions'];
+        unset($doctor['finance'], $doctor['reports']);
+        return [
+            'managerDuty' => $defaults['practice_manager']['permissions'],
+            'receptionDuty' => array_intersect_key($defaults['receptionist']['permissions'], $desk + ['appointments'=>true]),
+            'doctorDuty' => $doctor,
+            'cashierDuty' => $desk + ['finance'=>['view','create','edit']],
+            'inventoryDuty' => ['dashboard'=>['view'], 'inventory'=>['view','create','edit']],
+        ];
+    }
+
     /**
      * Get default roles with their permissions
      */

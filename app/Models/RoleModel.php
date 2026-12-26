@@ -22,6 +22,7 @@ class RoleModel extends Model
         'is_active',
         'is_system',
         'is_medical',
+        'is_doctor',
         'clinic_id',
         'created_by'
     ];
@@ -40,6 +41,7 @@ class RoleModel extends Model
         'is_active' => 'permit_empty|in_list[0,1]',
         'is_system' => 'permit_empty|in_list[0,1]',
         'is_medical' => 'permit_empty|in_list[0,1]',
+        'is_doctor' => 'permit_empty|in_list[0,1]',
         'created_by' => 'required|integer',
         'clinic_id' => 'permit_empty|is_natural'
     ];
