@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 /**
- * Offline proposal only. Input is one clinic's complete evidence for one record
+ * Offline evidence review. Input is one clinic's complete evidence for one record
  * type. Ranges are independently attested inclusive clinic-local booking days.
  * Original tender and FX rate are never substituted for a historical base unit.
  */
@@ -76,6 +76,58 @@ final class BookingCurrencyReview
             }
         }
         return ['rows'=>$rows, 'counts'=>$counts, 'totals_cents'=>$totals];
+    }
+
+    /** Rehearse an attested repair on an isolated fixture. No live entry point. */
+    public static function recover(\CodeIgniter\Database\BaseConnection $db, int $clinic, int $actor, int $id, array $ranges): string
+    {
+        if (PHP_SAPI !== 'cli' || ENVIRONMENT !== 'testing' || $actor < 1 || $id < 1) {
+            throw new \LogicException('Offline test fixture required.');
+        }
+        self::preview($clinic, $ranges, []);
+        return ClinicalWriteTransaction::run($db, static function () use ($db, $clinic, $actor, $id, $ranges) {
+            $member = $db->table('clinic_users')->where(['clinic_id'=>$clinic,'user_id'=>$actor,'status'=>'active']);
+            if (!$db->query($member->getCompiledSelect().' FOR UPDATE')->getRowArray()) {
+                throw new \DomainException('Invalid clinic actor.');
+            }
+            $units = new FinanceBookedCurrency($db);
+            $pending = [];
+            foreach (['finances'=>'id', 'finance_payments'=>'finance_id'] as $table => $key) {
+                $document = $key === 'id';
+                $unit = $document ? $units->document($clinic, 'f.id', 'f.created_at') : $units->receipt($clinic, 'f');
+                $query = $db->table($table.' f')->select("f.*, {$unit} AS booked_currency", false)
+                    ->where(['f.clinic_id'=>$clinic,'f.'.$key=>$id])->orderBy('f.id')->getCompiledSelect();
+                $entries = $db->query($query.' FOR UPDATE')->getResultArray();
+                if ($document && !$entries) {
+                    throw new \DomainException('Missing clinic document.');
+                }
+                foreach ($entries as $entry) {
+                    $day = substr((string) $entry['created_at'], 0, 10);
+                    $row = ['id'=>(int) $entry['id'], 'clinic_id'=>$clinic, 'booking_day'=>$day,
+                        'related_units'=>[]] + $entry;
+                    $proposal = self::preview($clinic, $ranges, [$row])['rows'][$row['id']];
+                    if ($entry['booked_currency'] === 'UNKNOWN' || $proposal['status'] === 'contradictory'
+                        || ($proposal['unit'] !== null && $proposal['unit'] !== 'ILS')) {
+                        return 'contradictory';
+                    }
+                    if ($proposal['status'] === 'unresolved' || \App\Models\FinancePaymentModel::exchangeEvidenceIssue($entry, 'ILS')) {
+                        return 'unresolved';
+                    }
+                    if ($proposal['status'] === 'inferable') {
+                        $pending[] = ['booking_day'=>$day, 'booked_currency'=>'ILS', 'sources'=>$proposal['sources']]
+                            + ($document ? [] : ['receipt_id'=>$row['id']]);
+                    }
+                }
+            }
+            foreach ($pending as $proof) {
+                if (!$db->table('activity_logs')->insert(['clinic_id'=>$clinic, 'user_id'=>$actor,
+                    'entity_type'=>'finance', 'entity_id'=>$id, 'action'=>'currency_evidence',
+                    'metadata'=>json_encode($proof, JSON_THROW_ON_ERROR), 'created_at'=>date('Y-m-d H:i:s')])) {
+                    throw new \RuntimeException('Currency evidence not saved.');
+                }
+            }
+            return $pending ? 'recovered' : 'verified';
+        }, true);
     }
 
     private static function day(mixed $value): bool

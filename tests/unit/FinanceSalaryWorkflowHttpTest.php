@@ -7178,6 +7178,54 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertFalse($cash->hasUndatedExpenseCash($this->clinic));
     }
 
+    public function testEvidenceRecoveryUsesBookingDaysAndPreservesForeignTender(): void
+    {
+        $db = $this->db;
+        $common = ['clinic_id'=>$this->clinic,'created_by'=>$this->actor,'amount'=>300,'currency'=>'USD',
+            'amount_original'=>100,'exchange_rate'=>3,'payment_method'=>'cash'];
+        $db->table('finances')->insert($common + ['transaction_id'=>'ST'.bin2hex(random_bytes(6)),
+            'patient_id'=>$this->patient,'transaction_type'=>'invoice','service_type'=>'other',
+            'payment_status'=>'paid','total_amount'=>300,'amount_paid'=>300,'balance_due'=>0,
+            'transaction_date'=>'2024-08-01','created_at'=>'2025-01-01 10:00:00']);
+        $id = (int) $db->insertID();
+        $db->table('finance_payments')->insert($common + ['finance_id'=>$id,'type'=>'payment',
+            'payment_date'=>'2024-08-02','created_at'=>'2025-01-02 10:00:00']);
+        $receipt = (int) $db->insertID();
+        $originals = fn () => [$db->table('finances')->where('id',$id)->get()->getRowArray(),
+            $db->table('finance_payments')->where('id',$receipt)->get()->getRowArray()];
+        $before = $originals();
+        $range = ['clinic_id'=>$this->clinic,'from'=>'2025-01-01','through'=>'2025-01-02',
+            'unit'=>'ILS','source'=>'synthetic signed history'];
+        $recover = fn (...$ranges) => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id, $ranges);
+        $units = new \App\Services\FinanceBookedCurrency($db);
+        self::assertSame('unresolved', $recover(['through'=>'2025-01-01']+$range));
+        self::assertSame('contradictory', $recover($range, ['unit'=>'USD']+$range));
+        self::assertNull($units->documentUnit($this->clinic, $id));
+        try {
+            $recover(['through'=>'2025-01-01']+$range, ['from'=>'2025-01-02','source'=>"\xff"]+$range);
+            self::fail('Invalid second source must roll back document evidence.');
+        } catch (\JsonException) {
+            self::assertNull($units->documentUnit($this->clinic, $id));
+        }
+        $payment = $db->table('finance_payments');
+        $payment->where('id',$receipt)->update(['exchange_rate'=>2]);
+        self::assertSame('unresolved', $recover($range));
+        self::assertNull($units->documentUnit($this->clinic, $id));
+        $payment->where('id',$receipt)->update(['exchange_rate'=>3]);
+        self::assertSame('recovered', $recover($range));
+        self::assertSame('verified', $recover($range));
+        self::assertSame('ILS', $units->documentUnit($this->clinic, $id));
+        self::assertNull($units->documentUnit($this->otherClinic, $id));
+        self::assertSame([$id=>true], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));
+        self::assertSame($before, $originals());
+        $event = ['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'action'=>'currency_evidence'];
+        self::assertSame(2, $db->table('activity_logs')->where($event)->countAllResults());
+        $db->table('activity_logs')->insert($event+['user_id'=>$this->actor,'metadata'=>'{"booked_currency":"EUR"}','created_at'=>date('Y-m-d H:i:s')]);
+        self::assertSame('UNKNOWN', $units->documentUnit($this->clinic, $id));
+        self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));
+        self::assertSame('contradictory', $recover($range));
+    }
+
     public function testCashConsumersUseDatedLegacyReceiptsRefundVoidAndExcludeNoncashAndTransfers(): void
     {
         $db = $this->db;

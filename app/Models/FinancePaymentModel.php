@@ -122,6 +122,11 @@ class FinancePaymentModel extends TenantAwareModel
         if (!$requiresExchangeFields) {
             return null;
         }
+        return self::exchangeEvidenceIssue($payment, $bookedCurrency, $allowedCurrencies);
+    }
+
+    public static function exchangeEvidenceIssue(array $payment, string $bookedCurrency, ?array $allowedCurrencies = null): ?string
+    {
         $currency = $payment['currency'] ?? null;
         $normalized = \App\Services\ProviderCurrencySummary::currency(is_string($currency) ? $currency : null);
         if ($normalized === 'UNKNOWN' || ($allowedCurrencies && !in_array($normalized, $allowedCurrencies, true))) {

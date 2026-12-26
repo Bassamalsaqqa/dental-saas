@@ -106,7 +106,7 @@ final class FinanceBookedCurrency
         return $valid;
     }
 
-    private const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update'];
+    private const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update', 'currency_evidence'];
 
     private function verifyBooking(array $setting, array $parent, array $payments, array $events): string
     {
@@ -118,7 +118,7 @@ final class FinanceBookedCurrency
             if (!is_array($data) || !array_key_exists('booked_currency', $data)) {
                 continue;
             }
-            if ($event['action'] === 'create') {
+            if ($event['action'] === 'create' || ($event['action'] === 'currency_evidence' && !array_key_exists('receipt_id', $data))) {
                 $proof[0][] = $data['booked_currency'];
             }
             if (isset($data['receipt_id']) && (is_int($data['receipt_id']) || is_string($data['receipt_id']))
@@ -192,15 +192,7 @@ final class FinanceBookedCurrency
     /** Receipt identity ties the recorded unit to exactly one cash event. */
     public function receipt(int $clinic, string $alias): string
     {
-        $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
-        $recorded = self::recorded('booking');
-        $proved = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))";
-        $at = $this->at($clinic, $alias . '.created_at');
-        return "COALESCE((SELECT {$recorded} FROM {$audit} booking
-            WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance'
-                AND booking.entity_id={$alias}.finance_id AND booking.action IN ('create','payment','refund','void','write_off','update')
-                AND {$proved}=CAST({$alias}.id AS CHAR) AND {$recorded} IS NOT NULL
-            ORDER BY booking.id LIMIT 1), {$at})";
+        return $this->evidence($clinic, $alias . '.finance_id', $alias . '.created_at', $alias . '.id');
     }
 
     public function documentUnit(int $clinic, int $id): ?string
@@ -212,12 +204,23 @@ final class FinanceBookedCurrency
 
     public function document(int $clinic, string $id, string $bookedAt): string
     {
+        return $this->evidence($clinic, $id, $bookedAt, null);
+    }
+
+    private function evidence(int $clinic, string $id, string $bookedAt, ?string $receipt): string
+    {
         $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
         $recorded = self::recorded('booking');
+        $proved = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))";
+        $actions = implode("','", self::BOOKING_EVENTS);
+        $scope = $receipt === null
+            ? "(booking.action='create' OR (booking.action='currency_evidence' AND {$proved} IS NULL))"
+            : "booking.action IN ('{$actions}') AND {$proved}=CAST({$receipt} AS CHAR)";
         $at = $this->at($clinic, $bookedAt);
-        return "COALESCE((SELECT {$recorded} FROM {$audit} booking
+        return "COALESCE((SELECT CASE WHEN COUNT(DISTINCT BINARY {$recorded})=1
+                AND BINARY MAX({$recorded}) REGEXP '^[A-Z]{3}$' THEN MAX({$recorded}) ELSE 'UNKNOWN' END
+            FROM {$audit} booking
             WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance' AND booking.entity_id={$id}
-                AND booking.action='create' AND {$recorded} IS NOT NULL
-            ORDER BY booking.id LIMIT 1), {$at})";
+                AND {$scope} AND {$recorded} IS NOT NULL HAVING COUNT(*)>0), {$at})";
     }
 }

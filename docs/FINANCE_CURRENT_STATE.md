@@ -53,7 +53,7 @@ For direct cash, [reports](../app/Services/FinanceCashReadService.php) prefer co
 
 [Currency preview](../app/Services/BookingCurrencyReview.php) is a pure calculation for synthetic input. Supply a single clinic and record type, original booking days in local time, attested date ranges with source references and complete related booked units. An empty related list means no related records. Missing or malformed evidence stays unresolved. A conflicting range or related unit blocks inference. Only dated ILS evidence can propose a missing unit. The original tender, rate and today's setting cannot prove it. Totals are separate by status and unit. Never sum different record types as cash.
 
-Repeat with the same input for the same result. Discarding the report leaves the source untouched. No historical evidence importer or write path exists in this change. Before any future repair, verify the evidence independently, retain original values and source references, match unchanged rows under lock, and journal each approved update. Roll back only changes still matching their journal or reconcile subsequent changes separately.
+The offline testing method recover locks one clinic document and its receipts, checks conversion evidence, and appends sourced activity entries for missing units in one transaction. A conflict or incomplete evidence blocks the group. Repeating a completed repair adds no entries. Conflicting audit values appear as UNKNOWN and block settlement. No live importer or route is enabled. Production recovery requires independent verification of source ranges and separate authorization.
 
 ## Disabled features and gaps
 
