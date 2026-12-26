@@ -201,7 +201,8 @@ class Finance extends ResourceController
         $payload['service_type'] = $payload['service_type'] ?? 'other';
         $payload['payment_method'] = $payload['payment_method'] ?? 'cash';
         $payload['payment_status'] = $payload['payment_status'] ?? (($payload['transaction_type'] === 'invoice') ? 'pending' : 'paid');
-        if (!isset($payload['amount_paid'])) {
+        $defaultPaid = !isset($payload['amount_paid']);
+        if ($defaultPaid) {
             $payload['amount_paid'] = 0;
         }
         if (!isset($payload['balance_due'])) {
@@ -244,6 +245,21 @@ class Finance extends ResourceController
             $base = (new \App\Services\FinanceBookedCurrency($db))->current($clinicId);
             $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
             $payload['created_by'] = $actorId;
+            // Derive business-day defaults only after the original request identity has been checked.
+            if ($payload['transaction_type'] === 'payment') {
+                $today = (new \App\Services\InvoiceCorrectionReadService($db))->currentDate($clinicId);
+                if ($payload['payment_status'] === 'paid') {
+                    $payload['paid_date'] ??= $payload['transaction_date'] ?? $today;
+                    $payload['transaction_date'] ??= $payload['paid_date'];
+                    $payload['liquidity_account'] ??= (new \App\Services\FinanceTreasuryService())
+                        ->defaultLiquidityAccount((string) $payload['payment_method'], 'in', 'payment');
+                    if ($defaultPaid) {
+                        $payload['amount_paid'] = $this->model->computeGuardedTotals(
+                            $payload['amount'], $payload['discount_amount'] ?? 0, $payload['tax_percentage'] ?? 0
+                        )[4];
+                    }
+                }
+            }
 
             if (!$this->model->insert($payload)) {
                 if ($ownedTransaction && (int) $db->transDepth > 0) { $db->transRollback(); $ownedTransaction = false; }
@@ -261,7 +277,7 @@ class Finance extends ResourceController
             }
             if ($payload['transaction_type'] === 'payment') {
                 (new \App\Services\ReceiptAllocation($db))->recordAdvance(
-                    $row, $actorId, $base, \App\Services\ClinicWorkflowFormatter::forClinic($db, $clinicId)->currentDate()
+                    $row, $actorId, $base, $today
                 );
             }
             if (!$db->table('activity_logs')->insert([

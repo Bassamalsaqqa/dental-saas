@@ -54,14 +54,19 @@ class MoneyTrailService
         ];
     }
 
+    public static function ledgerDate(array $row): ?string
+    {
+        return in_array($row['transaction_type'] ?? '', ['payment', 'refund'], true)
+            ? ($row['paid_date'] ?? $row['transaction_date'] ?? $row['created_at'] ?? null)
+            : ($row['transaction_date'] ?? $row['paid_date'] ?? $row['created_at'] ?? null);
+    }
+
     /** Existing patient finance-tab projection, reusing already projected trail rows. */
     public static function patientFinanceRows(array $trail): array
     {
         $rows = array_values(array_filter($trail['finance_rows'] ?? [], static fn (array $row): bool => ($row['expense_category'] ?? null) !== 'inventory_cogs'));
         usort($rows, static function (array $left, array $right): int {
-            foreach (['transaction_date', 'created_at'] as $field) {
-                $a = $left[$field] ?? null;
-                $b = $right[$field] ?? null;
+            foreach ([[self::ledgerDate($left), self::ledgerDate($right)], [$left['created_at'] ?? null, $right['created_at'] ?? null]] as [$a, $b]) {
                 if ($a === $b) { continue; }
                 if ($a === null) { return 1; }
                 if ($b === null) { return -1; }

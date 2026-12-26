@@ -326,7 +326,7 @@ foreach (($deferLedger ? [] : $finances) as $financeItem) {
     $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
     $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
     $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
-    $documentDate = $financeItem['transaction_date'] ?? $financeItem['paid_date'] ?? $financeItem['created_at'] ?? null;
+    $documentDate = \App\Services\MoneyTrailService::ledgerDate($financeItem);
     $descriptionParts = [];
 
     if (!empty($financeItem['description'])) {

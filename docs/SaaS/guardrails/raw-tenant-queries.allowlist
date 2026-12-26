@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:256:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:267:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:272:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:283:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();

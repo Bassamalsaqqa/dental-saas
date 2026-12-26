@@ -1354,6 +1354,31 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(1, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
+    public function testMinimalApiPaymentPostsCreditOnceAndRetainsItTomorrow(): void
+    {
+        ApiRuntimeContext::clear();
+        session()->destroy();
+        $terms = ['patient_id'=>$this->patient, 'amount'=>'17.05', 'request_key'=>bin2hex(random_bytes(24))];
+        $headers = ['Authorization'=>'Bearer ' . $this->apiToken, 'X-Clinic-Id'=>(string) $this->clinic, 'Accept'=>'application/json'];
+        for ($request = 0; $request < 2; ++$request) {
+            $response = $this->withHeaders($headers)->withBodyFormat('json')->post('api/v1/finances', $terms);
+            $response->assertStatus(201);
+        }
+        $scope = ['clinic_id'=>$this->clinic, 'patient_id'=>$this->patient];
+        $rows = $this->db->table('finances')->where($scope)->get()->getResultArray();
+        self::assertCount(1, $rows);
+        $row = $rows[0];
+        self::assertSame('17.05', $row['amount_paid']);
+        self::assertSame('safe_cash', $row['liquidity_account']);
+        self::assertNotEmpty($row['paid_date']);
+        self::assertSame($row['paid_date'], $row['transaction_date']);
+        $row['booked_currency'] = (new \App\Services\FinanceBookedCurrency($this->db))->documentUnit($this->clinic, (int) $row['id']);
+        $next = (new \DateTimeImmutable($row['paid_date']))->modify('+1 day')->format('Y-m-d');
+        $allocation = new \App\Services\ReceiptAllocation($this->db);
+        $restrictions = $allocation->batchLedgerRestrictions($this->clinic, [$row], $next);
+        self::assertSame([(int) $row['id']=>1705], $allocation->patientCredits($this->clinic, [$row], $next, $restrictions));
+    }
+
     public function testApiStandaloneCreationReplayRejectsChangesAndPreservesLegacyClients(): void
     {
         ApiRuntimeContext::clear();

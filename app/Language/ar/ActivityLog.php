@@ -7,6 +7,7 @@ return [
     'action_receipt_apply' => 'تم ربط الدفعة دون استلام مبلغ جديد',
     'action_receipt_move' => 'تم نقل الدفعة بين الفواتير دون استلام مبلغ جديد',
     'action_receipt_release' => 'تم إلغاء ربط الدفعة دون ردّ أي مبلغ',
+    'advanceRecorded' => 'سُجلت الدفعة رصيدًا للمريض',
     'action_receipt_classify' => 'تم تصنيف إيصال سابق بشكل صريح',
     'entity_finance_transfer' => 'تحويل مالي بين الحسابات',
     'action_transfer_create' => 'تم تسجيل تحويل بين الحسابات',

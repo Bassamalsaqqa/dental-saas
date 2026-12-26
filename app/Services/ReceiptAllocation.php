@@ -1610,7 +1610,6 @@ final class ReceiptAllocation
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE', 409);
             }
             $recordedAt = date(DATE_ATOM);
-            $now = date('Y-m-d H:i:s');
             if ($revision === null) {
                 $this->db->transRollback();
                 return [

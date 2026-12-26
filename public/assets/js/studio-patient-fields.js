@@ -345,7 +345,6 @@ const clinicDateFormat = studio_patient_fieldsConfig.value0;
     window.initializeClinicDateInputs = initializeClinicDateInputs;
     window.initializeClinicTimeInputs = initializeClinicTimeInputs;
 
-    let isSyncingRequiredFieldMarkers = false;
 
 
 initializeClinicDateInputs();initializeClinicTimeInputs();

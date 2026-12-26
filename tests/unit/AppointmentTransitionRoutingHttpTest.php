@@ -956,7 +956,7 @@ PHP;
             if ($exception) {
                 self::assertCount(1, $dom->query("{$form}[ancestor::details]/button[contains(@class, 'destructive')]"));
             }
-            $alternate = ['arrived' => 'in_chair', 'in_chair' => 'completed'][$stage] ?? null;
+            $alternate = ['arrived' => 'ready', 'in_chair' => 'completed'][$stage] ?? null;
             if ($alternate !== null) {
                 $direct = $forms . "[input[@name='status' and @value='$alternate'] and not(ancestor::details)]";
                 self::assertCount(1, $dom->query("$direct/button[contains(@class,'secondary')]"));
@@ -1075,7 +1075,8 @@ PHP;
             [(int) $visit['patient_id'], (int) $visit['created_by'], (int) $visit['provider_user_id'], (int) $visit['room_id'],
                 $visit['room_name_snapshot'], $visit['appointment_date'], $visit['appointment_time'], (int) $visit['duration'], $visit['status']]);
         self::assertSame(1, $this->db->table('patients')->where('clinic_id', $this->clinic)->countAllResults());
-        foreach (['examinations', 'treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
+        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+        foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }
     }
@@ -1181,7 +1182,7 @@ PHP;
         $expected = $visit();
         self::assertCount(1, $expected);
         $audit = [];
-        foreach (['scheduled' => 'arrived', 'arrived' => 'ready', 'ready' => 'in_chair',
+        foreach (['scheduled' => 'arrived', 'arrived' => 'in_chair',
             'in_chair' => 'checkout', 'checkout' => 'completed'] as $from => $to) {
             $dom = $this->reopenVisit($id, $locale, $from, $to);
             $context = $dom->evaluate('string(//dl[@class="record-visit-context"])');
@@ -1191,10 +1192,15 @@ PHP;
             $response = $this->postTransition($id, $input);
             $response->assertOK();
             $response->assertJSONFragment(['success' => true, 'current_status' => $to]);
-            if (in_array($to, ['ready', 'completed'], true)) {
+            if (in_array($to, ['in_chair', 'completed'], true)) {
                 $retry = $this->postTransition($id, $input);
                 $retry->assertStatus(409);
                 $retry->assertJSONFragment(['error' => 'CONFLICT', 'current_status' => $to]);
+            }
+            if ($to === 'in_chair') {
+                $missing = $this->receptionPage("appointment/$id");
+                self::assertCount(0, $missing->query("//input[@name='status' and @value='completed']"));
+                $this->saveExam($id);
             }
             $expected[0]['status'] = $to;
             self::assertSame($expected, $visit());
@@ -1204,7 +1210,8 @@ PHP;
             self::assertSame($this->actor, (int) end($rows)['user_id']);
         }
         $this->reopenVisit($id, $locale, 'completed', null);
-        foreach (['examinations', 'treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
+        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+        foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }
         self::assertFalse(config('FinanceCheckout')->enabled);
@@ -1218,6 +1225,7 @@ PHP;
     {
         self::assertFalse(config('FinanceCheckout')->enabled);
         $id = $this->createAppointment('checkout');
+        $this->saveExam($id);
         $now = date('Y-m-d H:i:s');
         $today = substr($now, 0, 10);
         $amount = '85.25';
@@ -1300,12 +1308,8 @@ PHP;
     /**
      * Completion guard: outstanding checkout issues require explicit checkout_override.
      */
-    public function testCompletionGuardRequiresCheckoutOverride(): void
+    private function saveExam(int $appointmentId): int
     {
-        $appointmentId = $this->createAppointment('checkout');
-        $revision = $this->stageRevision($appointmentId);
-
-        // Insert pending examination and active treatment for this patient/appointment to generate an issue
         $this->db->table('examinations')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,
@@ -1313,14 +1317,20 @@ PHP;
             'examination_id' => 'EX-' . bin2hex(random_bytes(4)),
             'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial',
-            'chief_complaint' => 'Unfinished examination',
+            'chief_complaint' => 'Synthetic visit assessment',
             'status' => 'pending',
             'created_by' => $this->actor,
             'created_at' => date('Y-m-d H:i:s'),
             'updated_at' => date('Y-m-d H:i:s'),
         ]);
-        $examId = (int) $this->db->insertID();
+        return (int) $this->db->insertID();
+    }
 
+    public function testCompletionGuardRequiresCheckoutOverride(): void
+    {
+        $appointmentId = $this->createAppointment('checkout');
+        $examId = $this->saveExam($appointmentId);
+        $revision = $this->stageRevision($appointmentId);
         $this->db->table('treatments')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,
@@ -1365,24 +1375,8 @@ PHP;
     public function testCompletionWithLongOverrideMetadataPreservation(): void
     {
         $appointmentId = $this->createAppointment('checkout');
+        $examId = $this->saveExam($appointmentId);
         $revision = $this->stageRevision($appointmentId);
-
-        // Insert pending examination and active treatment to require override
-        $this->db->table('examinations')->insert([
-            'clinic_id' => $this->clinic,
-            'patient_id' => $this->patient,
-            'appointment_id' => $appointmentId,
-            'examination_id' => 'EX-' . bin2hex(random_bytes(4)),
-            'examination_date' => date('Y-m-d'),
-            'examination_type' => 'initial',
-            'chief_complaint' => 'Unfinished examination',
-            'status' => 'pending',
-            'created_by' => $this->actor,
-            'created_at' => date('Y-m-d H:i:s'),
-            'updated_at' => date('Y-m-d H:i:s'),
-        ]);
-        $examId = (int) $this->db->insertID();
-
         $this->db->table('treatments')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,

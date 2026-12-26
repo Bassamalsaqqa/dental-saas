@@ -209,6 +209,9 @@ final class ActivityPresentation
         } else {
             $record = ($type === 'inventory' && $action === 'usage' ? lang('ActivityLog.usageRecord') : self::entity($type))
                 . ($id ? ' #' . $id : '');
+            if ($type === 'finance' && $action === 'receipt_classify' && ($meta['origin'] ?? '') === 'creation') {
+                $config['title'] = lang('ActivityLog.advanceRecorded');
+            }
             if ($type === 'finance' && $action === 'payment' && self::id($meta['provider_payout_id'] ?? null)) {
                 $config['title'] = lang('ActivityLog.providerPayment');
             }
