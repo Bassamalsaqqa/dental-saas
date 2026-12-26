@@ -11,6 +11,7 @@ return [
     'supplierEarlier' => 'Earlier supplier payments corrected today',
     'unlinked' => 'Check original patient receipt',
     'supplierUnlinked' => 'Check original supplier payment',
+    'providerReturns' => 'Returned by doctors',
     'other' => 'Other income',
     'otherRefunds' => 'Other refunds paid',
     'outgoings' => 'Expenses and provider payments',

@@ -867,6 +867,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         </div>
                                     </div>
 
+                                    <?php if (($providerPayout['absorbed_amount'] ?? 0) > 0): ?>
+                                        <p><?= esc(lang('Finance.absorbed', [$providerPayout['absorbed_amount'], $providerPayout['currency']])) ?></p>
+                                    <?php endif ?>
+                                    <?php if (!empty($providerPayout['reviewLink'])): ?>
+                                        <a class="button secondary" href="<?= esc(site_url('finance/payouts').'#difference-'.(int)$providerPayout['id'],'attr') ?>">
+                                            <?= esc($providerPayout['reviewLink']) ?>
+                                        </a>
+                                    <?php endif ?>
                                     <div class="fr-provider-history">
                                         <div >
                                             <div>
@@ -892,7 +900,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                         <?php foreach ($providerPayoutPayments as $paymentRow): ?>
                                                             <tr >
                                                                 <td ><?= !empty($paymentRow['paid_date']) ? esc(formatDate($paymentRow['paid_date'])) : '-' ?></td>
-                                                                <td ><?= esc(lang('Finance.' . ($paymentRow['payment_method'] ?? ''))) ?></td>
+                                                                <td ><?= esc(lang('Finance.' . (!empty($paymentRow['commission_action']) ? 'difference_'.$paymentRow['commission_action'] : ($paymentRow['payment_method'] ?? '')))) ?>
+                                                                    <?php if (($paymentRow['commission_action'] ?? '') === 'repayment'): ?> · <?= esc(lang('Finance.'.$paymentRow['payment_method'])) ?><?php endif ?>
+                                                                </td>
                                                                 <td ><?= esc(\App\Services\ProviderCurrencySummary::native($paymentRow['amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></td>
                                                                 <td ><?= !empty($paymentRow['notes']) ? esc($paymentRow['notes']) : '-' ?></td>
                                                             </tr>

@@ -398,6 +398,7 @@ $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->get('stats', 'Finance::getFinanceStats', ['filter' => 'permission:finance,view']);
     $routes->get('monthly-revenue', 'Finance::getMonthlyRevenue', ['filter' => 'permission:finance,view']);
     $routes->get('payouts', 'Finance::providerPayouts', ['filter' => 'permission:finance,view']);
+    $routes->post('payouts/(:num)/difference', 'Finance::resolveCommission/$1', ['filter'=>['permission:finance,edit','studioform']]);
     $routes->post('payouts/data', 'Finance::getProviderPayoutsData', ['filter' => 'permission:finance,view']);
     $routes->post('payouts/(:num)/payments', 'Finance::addProviderPayoutPayment/$1', ['filter' => 'permission:finance,edit']);
     $routes->post('payouts/review-scope', 'Finance::validatePayoutReviewScope', ['filter' => 'permission:finance,view']);

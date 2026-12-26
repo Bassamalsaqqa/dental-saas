@@ -126,6 +126,7 @@ class ProviderPayoutModel extends TenantAwareModel
             $paidCashBuilder->where('ppp.paid_date <=', $endDate);
         }
 
+        \App\Services\ProviderDifference::cashOnly($paidCashBuilder,$this->db);
         $cashRows = $paidCashBuilder->select('SUM(ppp.amount) AS amount, pp.currency')->groupBy('pp.currency')->get()->getResultArray();
         return ProviderCurrencySummary::summarize($allocationRows, $cashRows);
     }
@@ -147,6 +148,8 @@ class ProviderPayoutModel extends TenantAwareModel
         $join = '';
         $share = 'pp.provider_share_amount';
         $legacy = '1';
+        $invalidAmount = $this->db->fieldExists('commission_action','provider_payout_payments')
+            ? "IF(commission_action IN ('deduct','repayment'),amount>=0,amount<0)" : 'amount<0';
         $invalid = '0';
         if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
             $positions = (new \App\Services\FinanceObligationReadService($this->db))->projection($clinicId,$asOf,true);
@@ -161,7 +164,7 @@ class ProviderPayoutModel extends TenantAwareModel
                     CASE WHEN pp.status='void' THEN pp.updated_at IS NULL OR pp.updated_at>{$cutoff}
                          ELSE (COALESCE(pp.provider_paid_amount,0)<>COALESCE(p.all_paid,0)
                             OR {$invalid} OR COALESCE(p.invalid,0)>0 OR pp.provider_share_amount IS NULL
-                            OR COALESCE(p.settled,0)<0 OR IF({$legacy},COALESCE(p.all_paid,0),COALESCE(p.settled,0))>{$share}
+                            OR COALESCE(p.settled,0)<0 OR ({$legacy} AND COALESCE(p.all_paid,0)>{$share})
                             OR pp.provider_share_amount<0
                             OR ({$legacy} AND pp.created_at>{$cutoff} AND pp.created_at>f.created_at)
                             OR (pp.updated_at>{$cutoff} AND ({$legacy} OR pp.updated_at<>pp.created_at)
@@ -173,7 +176,7 @@ class ProviderPayoutModel extends TenantAwareModel
                 {$join}
                 LEFT JOIN (SELECT provider_payout_id, SUM(amount) all_paid,
                     SUM(CASE WHEN paid_date<={$date} THEN amount ELSE 0 END) settled,
-                    SUM(paid_date IS NULL OR amount IS NULL OR amount<0) invalid
+                    SUM(paid_date IS NULL OR amount IS NULL OR {$invalidAmount}) invalid
                     FROM {$payments} WHERE clinic_id={$clinicId} GROUP BY provider_payout_id
                 ) p ON p.provider_payout_id=pp.id
                 WHERE pp.clinic_id={$clinicId}{$providerScope} AND {$documentDate}<={$date}

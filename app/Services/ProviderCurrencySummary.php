@@ -4,6 +4,21 @@ namespace App\Services;
 /** Native provider amounts have no recorded FX conversion. Never combine unlike units. */
 final class ProviderCurrencySummary
 {
+    public static function cash(array $events): array
+    {
+        $payments = [];
+        $missing = false;
+        foreach ($events as $event) {
+            if (($event['event_source'] ?? '') !== 'provider_payout_payment') continue;
+            $missing = $missing || $event['amount_base'] === null;
+            $payments[] = [
+                'currency' => $event['currency'],
+                'amount' => $event['event_type'] === 'providerRepayment' ? -$event['amount_original'] : $event['amount_original'],
+            ];
+        }
+        return [self::summarize([], $payments), $missing];
+    }
+
     public static function currency($value): string
     {
         $value = strtoupper(trim((string) $value));

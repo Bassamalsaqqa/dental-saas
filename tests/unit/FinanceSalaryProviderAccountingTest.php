@@ -395,6 +395,20 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertSame(4, $stats['total_transactions']);
     }
 
+    public function testDoctorReturnReducesPayoutCashWithoutAddingRevenue(): void
+    {
+        $stats = $this->summarizeCash([
+            $this->cashRow('provider_payout_payment', 'provider_payout_payment', 300.0, -1),
+            $this->cashRow('providerRepayment', 'provider_payout_payment', 60.0, 1),
+        ]);
+        self::assertSame(240.0, $stats['provider_paid_cash_total']);
+        self::assertSame(240.0, $stats['provider_cash_summary']['currency_buckets']['ILS']['total_provider_paid_cash']);
+        self::assertSame(60.0, $stats['safe_cash_in']);
+        self::assertSame(300.0, $stats['safe_cash_out']);
+        self::assertSame(-240.0, $stats['net_clinic_cash']);
+        self::assertCount(2, $stats['transaction_summary']);
+    }
+
     public function testInternalTransfersAndNoncashAdjustmentsDoNotChangeCashResult(): void
     {
         $stats = $this->summarizeCash([

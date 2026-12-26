@@ -9,6 +9,7 @@ return [
     'action_receipt_release' => 'Payment link removed without returning money',
     'advanceRecorded' => 'Payment recorded as patient credit',
     'action_receipt_classify' => 'Historical receipt explicitly classified',
+    'action_commission_difference' => 'Commission difference reviewed',
     'action_commission_basis' => 'Commission terms changed',
     'entity_finance_period' => 'Financial period',
     'action_close' => 'Closed through',

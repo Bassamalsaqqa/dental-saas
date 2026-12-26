@@ -150,6 +150,11 @@ final class FinanceCashReadService
         $documentCurrency = $provenance->document($clinicId, 'f.id', 'f.created_at');
         $receiptCurrency = $provenance->receipt($clinicId, 'fp');
         $payoutCurrency = $provenance->at($clinicId, 'ppp.created_at');
+        $hasDecisions = $this->db->fieldExists('commission_action','provider_payout_payments');
+        if ($hasDecisions) {
+            // A return was explicitly checked against the locked allocation and booking unit.
+            $payoutCurrency = "IF(ppp.commission_action='repayment', pp.currency, {$payoutCurrency})";
+        }
         $directReportDateExpr = self::receiptDateSql('f');
         $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
             ? 'f.total_amount'
@@ -306,6 +311,10 @@ final class FinanceCashReadService
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
             ->join('users u', \App\Models\ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('ppp.clinic_id', $clinicId);
+        ProviderDifference::cashOnly($payoutPaymentRowsBuilder,$this->db);
+        if ($hasDecisions) {
+            $payoutPaymentRowsBuilder->select('ppp.commission_action');
+        }
         if ($kind === 'provider') {
             $payoutPaymentRowsBuilder->where('pp.provider_user_id', $accountId);
         }
@@ -737,7 +746,8 @@ final class FinanceCashReadService
                 $providerLabel = (string) ($row['provider_name_snapshot'] ?? ('Provider #' . (string) ($row['provider_user_id'] ?? '0')));
             }
             $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $nativeAmount = floatval($row['amount'] ?? 0);
+            $returned = ($row['commission_action'] ?? null) === 'repayment';
+            $nativeAmount = ($returned ? -1 : 1) * floatval($row['amount'] ?? 0);
             $nativeCurrency = \App\Services\ProviderCurrencySummary::currency($row['provider_currency'] ?? null);
             $bookedCurrency = ProviderCurrencySummary::currency($row['booked_currency']);
             $amountBase = $nativeCurrency !== 'UNKNOWN' && $nativeCurrency === $bookedCurrency ? $nativeAmount : null;
@@ -748,8 +758,8 @@ final class FinanceCashReadService
                 'id' => (int) $row['id'],
                 'patient_id' => (int) ($row['patient_id'] ?? 0),
                 'event_source' => 'provider_payout_payment',
-                'source_label' => 'Provider payout',
-                'event_type' => 'provider_payout_payment',
+                'source_label' => $returned ? 'Provider repayment' : 'Provider payout',
+                'event_type' => $returned ? 'providerRepayment' : 'provider_payout_payment',
                 'event_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
                 'report_date' => (string) ($row['paid_date'] ?? ''),
                 'created_at' => $row['created_at'] ?? null,
@@ -767,7 +777,7 @@ final class FinanceCashReadService
                 'exchange_rate' => $amountBase !== null ? 1.0 : null,
                 'amount_original' => $nativeAmount,
                 'amount_base' => $amountBase,
-                'signed_amount_base' => $amountBase !== null ? -$amountBase : null,
+                'signed_amount_base' => $amountBase !== null ? ($returned ? $amountBase : -$amountBase) : null,
             ];
         }
 
@@ -865,7 +875,7 @@ final class FinanceCashReadService
             // Conversion can be unknown even when the cash movement is certain.
             $external = $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment';
             $payout = $row['event_source'] === 'provider_payout_payment';
-            $directionSign = $payout ? ($row['amount_original'] > 0 ? -1 : 0) : $sign;
+            $directionSign = $payout ? ($row['event_type'] === 'providerRepayment' ? 1 : ($row['amount_original'] > 0 ? -1 : 0)) : $sign;
             // A void corrects the original side. It is not a second movement of money.
             if (!empty($row['is_void'])) $directionSign *= -1;
             $row['external_direction'] = !$external || !$directionSign ? null : ($directionSign > 0 ? 'in' : 'out');
@@ -880,8 +890,8 @@ final class FinanceCashReadService
                     $netBySide[$side] + (int) round($row['signed_amount_base'] * ($side === 'in' ? 100 : -100));
             }
             if ($row['signed_amount_base'] === null && $external) {
-                $unknownIn = $unknownIn || $sign > 0;
-                $unknownOut = $unknownOut || $sign < 0 || $row['event_source'] === 'provider_payout_payment';
+                $unknownIn = $unknownIn || ($payout ? $directionSign : $sign) > 0;
+                $unknownOut = $unknownOut || ($payout ? $directionSign : $sign) < 0;
             }
         }
         unset($row);
@@ -891,8 +901,7 @@ final class FinanceCashReadService
             }
             return ['rows' => $rows];
         }
-        $unconverted = array_filter($rows, static fn(array $r): bool => $r['event_source'] === 'provider_payout_payment' && $r['amount_base'] === null);
-        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment'))));
+        [$nativeCash, $unconverted] = \App\Services\ProviderCurrencySummary::cash($rows);
         foreach ($rows as $row) {
             $eventType = (string) ($row['event_type'] ?? '');
             $eventSource = (string) ($row['event_source'] ?? '');

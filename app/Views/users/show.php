@@ -380,6 +380,7 @@
 <?= esc($payment['patient_name']??'') ?>
 </small>
 <small>
+<?php if (!empty($payment['commission_action'])): ?><?= esc(lang('Finance.difference_'.$payment['commission_action'])) ?> · <?php endif ?>
 <?= !empty($payment['paid_date'])?esc(formatDate((string)$payment['paid_date'])):esc(lang('Finance.notAvailable')) ?>
 </small>
 </span>

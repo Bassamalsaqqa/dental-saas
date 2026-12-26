@@ -13,7 +13,7 @@ final class FinanceDaySummary
         $unit = ProviderCurrencySummary::currency($ledger['reporting_currency']);
         $totals = array_fill_keys([
             'gross', 'corrections', 'refunds', 'earlier', 'supplier', 'supplierCorrections', 'supplierEarlier',
-            'other', 'otherRefunds', 'outgoings', 'transfersIn', 'transfersOut',
+            'providerReturns', 'other', 'otherRefunds', 'outgoings', 'transfersIn', 'transfersOut',
         ], $unit === 'UNKNOWN' ? null : 0);
         $cash = array_fill_keys(['cashIn', 'cashOut', 'cashTransfers', 'cashCorrections'], 0);
         $treasury = new FinanceTreasuryService();
@@ -178,6 +178,7 @@ final class FinanceDaySummary
         return match ($event['event_type']) {
             'payment' => $patient ? 'gross' : 'other',
             'refund' => $patient ? 'refunds' : 'otherRefunds',
+            'providerRepayment' => 'providerReturns',
             'vendor_refund' => 'supplier',
             'transfer_in' => 'transfersIn',
             'transfer_out' => 'transfersOut',
@@ -195,7 +196,7 @@ final class FinanceDaySummary
         } catch (\DomainException) {
             return null;
         }
-        $incoming = in_array($event['event_type'], ['payment', 'transfer_in', 'vendor_refund'], true)
+        $incoming = in_array($event['event_type'], ['payment', 'transfer_in', 'vendor_refund', 'providerRepayment'], true)
             || ($event['event_type'] === 'void' && $event['event_source'] === 'expense_settlement');
         return ($incoming ? $amount > 0 : $amount < 0) ? $amount : null;
     }

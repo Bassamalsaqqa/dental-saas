@@ -2879,6 +2879,131 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0,$this->db->table('finance_payments')->where('finance_id',$foreignId)->countAllResults());
     }
 
+    private function invoiceSettlement(int $id): \Closure
+    {
+        $requests = new \App\Services\FinanceSettlementRequestService($this->db);
+        return function ($op,$amount,$extra=[]) use ($requests,$id) {
+            $wire = $requests->issue($this->clinic,$this->actor,$op,[$id]);
+            if ($op === 'refund') \App\Libraries\SettlementReview::rememberNonDocumentRefund($id,$wire['request_key']);
+            $terms = $extra + ['amount'=>$amount, 'payment_date'=>'2026-11-04','currency'=>'ILS','exchange_rate'=>'1',
+                'payment_method'=>'cash','liquidity_account'=>'safe_cash'] + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
+            $path = '/finance/'.$id.'/payments'.($op==='refund' ? '/refund' : '');
+            $this->postFinance($path,$terms)->assertJSONFragment(['success'=>true]);
+            $this->postFinance($path,$terms)->assertJSONFragment(['request_replayed'=>true]);
+        };
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['cash'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['bank_transfer'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['absorb'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['deduct'])]
+    public function testManagerResolvesCommissionDifferenceOnce(string $choice): void
+    {
+        $db = $this->db;
+        $differences = new \App\Services\ProviderDifference($db);
+        if (!$differences->available()) self::markTestSkipped('Requires commission difference history.');
+        $day = \App\Services\ClinicWorkflowFormatter::forClinic($db,$this->clinic)->currentDate();
+        $invoice = function () use ($db) {
+            $this->postFinance('/finance/store',[
+                'patient_id'=>$this->patient,'transaction_type'=>'invoice','amount_original'=>'1000.00',
+                'transaction_date'=>'2026-11-01','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash',
+                'service_type'=>'treatment','provider_split_enabled'=>'1','provider_type'=>['user'],
+                'provider_user_id'=>[$this->providers[0]],'provider_split_mode'=>['percent'],
+                'provider_split_value'=>['30'],'provider_mark_paid_now'=>['0'],'provider_earning_basis'=>['collected'],
+            ])->assertRedirect();
+            $row = $db->table('provider_payouts')->where('clinic_id',$this->clinic)->orderBy('id','desc')->get()->getRowArray();
+            self::assertNotEmpty($row);
+            $post = $this->invoiceSettlement((int)$row['finance_id']);
+            $post('payment','1000.00');
+            return [$row,$post];
+        };
+        [$row,$post] = $invoice();
+        $id = (int)$row['id'];
+        $wire = (new \App\Services\FinanceSettlementRequestService($db))->issue($this->clinic,$this->actor,'provider_payment',[$id]);
+        $terms = ['amount'=>'300.00','payment_method'=>'cash','liquidity_account'=>'safe_cash','paid_date'=>'2026-11-04']
+            + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
+        $this->postFinance('/finance/payouts/'.$id.'/payments',$terms)->assertJSONFragment(['success'=>true]);
+        $receipt = $db->table('finance_payments')->where('finance_id',$row['finance_id'])->get()->getRow('id');
+        $post('refund','200.00',['related_payment_id'=>$receipt,'notes'=>'Partial return']);
+        $review = fn() => $differences->reviews($this->clinic,$this->actor);
+        self::assertSame([],$review());
+        $grants = [];
+        try {
+            $this->financeManager($grants);
+            $membership = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->get()->getRow('id');
+            session()->set('active_clinic_membership_id',$membership);
+            $change = function ($choice,$state) use ($id) {
+                $token = csrf_hash();
+                return $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$token])
+                    ->postRenderedFields('/finance/payouts/'.$id.'/difference', ['choice'=>$choice,'confirmed'=>'1',
+                        'revision'=>$state['revision'], csrf_token()=>$token, 'rendered_context'=>\App\Libraries\StudioContext::marker()]);
+            };
+            $state = $review()[$id];
+            self::assertSame('60.00',$state['amount']);
+            $this->withSession(session()->get())->get('/finance/payouts')->assertSee('60.00');
+            if ($choice === 'deduct') {
+                $change('defer',$state)->assertRedirect();
+                self::assertTrue($review()[$id]['pending']);
+                [$next] = $invoice();
+                $state = $review()[$id];
+                self::assertSame((int)$next['id'],(int)$state['next']);
+                $trigger = 'commission_offset_' . bin2hex(random_bytes(5));
+                $db->query("CREATE TRIGGER $trigger BEFORE INSERT ON provider_payout_payments FOR EACH ROW BEGIN
+                    IF NEW.clinic_id = {$this->clinic} AND NEW.commission_action = 'offset' THEN
+                    SET @offset_failed = 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic offset failure'; END IF; END");
+                try {
+                    $change('deduct',$state)->assertRedirect();
+                    $db->resetTransStatus();
+                    self::assertSame(1, (int)$db->query('SELECT @offset_failed AS failed')->getRow('failed'));
+                    self::assertSame($state, $review()[$id]);
+                } finally {
+                    $db->query("DROP TRIGGER $trigger");
+                }
+            }
+            $change($choice,$state)->assertRedirect();
+            self::assertSame([],$review());
+            $change($choice,$state)->assertRedirect();
+            $entries = $db->table('provider_payout_payments')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+            self::assertSame(match ($choice) {
+                'absorb' => ['300.00'],
+                'deduct' => ['300.00','-60.00','60.00'],
+                default => ['300.00','-60.00'],
+            }, array_column($entries,'amount'));
+            $audits = $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'commission_difference'])
+                ->orderBy('id')->get()->getResultArray();
+            self::assertCount($choice === 'deduct' ? 3 : 1, $audits);
+            if (isset($next)) {
+                self::assertEqualsCanonicalizing([$row['finance_id'],$next['finance_id']], array_column(array_slice($audits,1),'entity_id'));
+                self::assertSame((int)$next['id'], (int)json_decode($audits[2]['metadata'],true)['target_allocation']);
+            }
+            if ($choice === 'absorb') {
+                $position = fn() => $db->table('provider_payouts')->where('id',$id)->get()->getRowArray();
+                self::assertSame('60.00', $position()['absorbed_amount']);
+                $post('payment','200.00');
+                self::assertSame('300.00', $position()['provider_share_amount']);
+                self::assertSame('300.00', $position()['provider_paid_amount']);
+                self::assertSame('0.00', $position()['provider_balance_due']);
+                self::assertSame('0.00', $position()['absorbed_amount']);
+            }
+            if (isset($next)) self::assertSame('240.00',$db->table('provider_payouts')->where('id',$next['id'])->get()->getRow('provider_balance_due'));
+            $cash = (new \App\Services\FinanceCashReadService($db))->ledger($this->clinic,$day,$day);
+            $money = in_array($choice,['cash','bank_transfer'],true);
+            self::assertCount($money ? 1 : 0,$cash['rows']);
+            if ($money) {
+                self::assertSame('in',$cash['rows'][0]['external_direction']);
+                self::assertSame(60.0,$cash['rows'][0]['signed_amount_base']);
+                self::assertSame($choice === 'cash' ? 'safe_cash':'bank',$cash['rows'][0]['liquidity_account']);
+                $count = \App\Services\FinanceDaySummary::project($cash,$day,1);
+                self::assertSame(6000, $count['totals']['providerReturns']);
+                self::assertSame(0, $count['totals']['gross']);
+                self::assertSame(0, $count['totals']['other']);
+                self::assertSame($choice === 'cash' ? 6000 : 0,$count['rows'][0]['movement']);
+            }
+        } finally {
+            if ($grants) $db->table('role_permissions')->whereIn('id',$grants)->delete();
+        }
+    }
+
     public function testProviderEarningBasisTracksCollectionsAndFreezesTheAgreement(): void
     {
         $db = $this->db;
@@ -2922,16 +3047,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $create('completed');
         self::assertSame(['collected',null,'completed',null],array_column($rows(),'earning_basis'));
         self::assertSame(['0.00','100.00','300.00','100.00'],$shares());
-        $requests = new \App\Services\FinanceSettlementRequestService($db);
-        $post = function ($op,$amount,$extra=[]) use ($requests,$id) {
-            $wire = $requests->issue($this->clinic,$this->actor,$op,[$id]);
-            if ($op === 'refund') \App\Libraries\SettlementReview::rememberNonDocumentRefund($id,$wire['request_key']);
-            $terms = $extra + ['amount'=>$amount, 'payment_date'=>'2026-11-04','currency'=>'ILS','exchange_rate'=>'1',
-                'payment_method'=>'cash','liquidity_account'=>'safe_cash'] + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
-            $path = '/finance/'.$id.'/payments'.($op==='refund' ? '/refund' : '');
-            $this->postFinance($path,$terms)->assertJSONFragment(['success'=>true]);
-            $this->postFinance($path,$terms)->assertJSONFragment(['request_replayed'=>true]);
-        };
+        $post = $this->invoiceSettlement($id);
         $post('payment','400.00');
         self::assertSame(['120.00','100.00','300.00','100.00'],$shares());
         $payment = $db->table('finance_payments')->where('finance_id',$id)->get()->getRow('id');

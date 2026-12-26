@@ -9,6 +9,7 @@ return [
     'action_receipt_release' => 'تم إلغاء ربط الدفعة دون ردّ أي مبلغ',
     'advanceRecorded' => 'سُجلت الدفعة رصيدًا للمريض',
     'action_receipt_classify' => 'تم تصنيف إيصال سابق بشكل صريح',
+    'action_commission_difference' => 'تسوية فرق مستحقات الطبيب',
     'action_commission_basis' => 'تعديل أساس احتساب النسبة',
     'entity_finance_period' => 'الفترة المالية',
     'action_close' => 'إغلاق الفترة حتى',

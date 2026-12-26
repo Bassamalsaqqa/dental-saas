@@ -91,7 +91,7 @@ final class ProviderEarnings
         $base = self::base($position, $row['earning_basis']);
         $amount = FinanceWebMoney::percentage($base / 100, $row['split_value']);
         $paid = InvoiceCorrectionMoney::nonNegative($row['provider_paid_amount']);
-        $excess = max(0, $paid - InvoiceCorrectionMoney::nonNegative($amount));
+        $excess = max(0, $paid - InvoiceCorrectionMoney::nonNegative($amount) - InvoiceCorrectionMoney::nonNegative($row['absorbed_amount'] ?? 0));
         return ['revised_share'=>$amount, 'overpayment'=>InvoiceCorrectionMoney::decimal($excess)];
     }
 
@@ -114,7 +114,13 @@ final class ProviderEarnings
             $cents = InvoiceCorrectionMoney::nonNegative($earned);
             $total += $cents;
             $paid = InvoiceCorrectionMoney::nonNegative($row['provider_paid_amount']);
-            $changes[$row['id']] = [
+            // Only the still-existing excess can remain covered by an earlier decision.
+            if (isset($row['absorbed_amount'])) {
+                $changes[$row['id']]['absorbed_amount'] = InvoiceCorrectionMoney::decimal(
+                    min(InvoiceCorrectionMoney::nonNegative($row['absorbed_amount']), max(0, $paid - $cents))
+                );
+            }
+            $changes[$row['id']] = ($changes[$row['id']] ?? []) + [
                 'provider_share_amount'=>$earned,
                 'provider_balance_due'=>InvoiceCorrectionMoney::decimal(max(0, $cents-$paid)),
                 'status'=>$paid >= $cents ? 'paid' : ($paid ? 'partial' : 'unpaid'),
@@ -125,6 +131,9 @@ final class ProviderEarnings
         foreach ($rows as $row) {
             if ($row['status'] === 'void') continue;
             $update = ($changes[$row['id']] ?? []) + ['clinic_share_amount'=>$retained];
+            if (!empty($row['offset_pending']) && (float)($update['provider_share_amount'] ?? 0) >= (float)$row['provider_paid_amount']) {
+                $update['offset_pending'] = 0;
+            }
             if (!array_diff_assoc($update, $row)) continue;
             if (!$this->db->table('provider_payouts')->where(['id'=>$row['id'],'clinic_id'=>$clinic,'finance_id'=>$invoice])
                 // Derived amounts follow dated receipts. Preserve the agreement's own change timestamp.

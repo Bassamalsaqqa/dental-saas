@@ -837,7 +837,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString('$paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason(', $editMethod);
 
         $showStart = strpos($financeController, 'public function show($id)');
-        $showEnd = strpos($financeController, 'private function getProviderPayoutPaymentHistoryByFinanceId', $showStart);
+        $showEnd = strpos($financeController, 'public function edit($id)', $showStart);
         $showMethod = substr($financeController, $showStart, $showEnd - $showStart);
         self::assertStringContainsString("FinancePaymentModel::reversalEvidenceIssue(", $showMethod);
         self::assertStringContainsString("'reversal_issues' => \$reversalIssues", $showMethod);

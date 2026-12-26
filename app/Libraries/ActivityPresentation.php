@@ -345,6 +345,13 @@ final class ActivityPresentation
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
         $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'finance' && $action === 'commission_difference') {
+            if (in_array($meta['choice'] ?? null, ['deduct', 'defer', 'absorb', 'cash', 'bank_transfer'], true)) {
+                $details[lang('ActivityLog.action')] = lang('Finance.difference_' . $meta['choice']);
+                self::amount($details, $meta['amount'] ?? null, $meta['currency'] ?? null);
+            }
+            return;
+        }
         if ($type === 'user' && $action === 'commission_basis') {
             foreach (['before','after'] as $key) {
                 if (in_array($meta[$key] ?? null,['collected','completed'],true)) {

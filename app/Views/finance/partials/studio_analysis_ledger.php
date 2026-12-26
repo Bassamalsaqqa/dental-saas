@@ -52,7 +52,7 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
                     'direct_transaction' => lang('Finance.directTransaction'),
                     'invoice_settlement' => lang('Finance.invoiceSettlement'),
                     'expense_settlement' => lang('Finance.expenseSettlement'),
-                    'provider_payout_payment' => lang('Finance.providerPayout'),
+                    'provider_payout_payment' => lang($row['event_type'] === 'providerRepayment' ? 'Finance.providerRepayment' : 'Finance.providerPayout'),
                     'liquidity_transfer' => lang('Finance.liquidityTransfer'),
                     default => ucfirst(str_replace('_', ' ', $source)),
                 };
@@ -76,7 +76,7 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
                 $signed = $row['signed_amount_base'] ?? null;
                 $original = isset($row['amount_original'])
                     ? ProviderCurrencySummary::native($row['amount_original'], $row['currency'] ?? null) : '—';
-                $movement = $source === 'provider_payout_payment' && isset($row['amount_original']) ? '-' . $original
+                $movement = $row['event_type'] === 'provider_payout_payment' && isset($row['amount_original']) ? '-' . $original
                     : ($signed === null ? lang('Finance.historicalBalanceUnavailable')
                         : ($signed >= 0 ? '+' : '-') . ProviderCurrencySummary::native(abs($signed), $row['base_currency'] ?? null));
                 ?>

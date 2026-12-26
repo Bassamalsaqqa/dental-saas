@@ -2131,8 +2131,9 @@ class Finance extends BaseController
                 $paymentsByPayout[$payment['provider_payout_id']][] = $payment;
             }
         }
+        $differences = new \App\Services\ProviderDifference($this->db);
         foreach ($providerPayouts as &$providerPayout) {
-            $providerPayout['payments'] = $paymentsByPayout[$providerPayout['id']] ?? [];
+            $providerPayout['reviewLink'] = $differences->reviewLink((int)$clinicId, $this->resolveActorUserId(), $providerPayout);
         }
         unset($providerPayout);
 
@@ -2278,7 +2279,7 @@ class Finance extends BaseController
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
             'provider_payouts' => $providerPayouts,
             'provider_payout_summary' => $providerPayoutSummary,
-            'provider_payout_payment_history' => $this->getProviderPayoutPaymentHistoryByFinanceId((int) $clinicId, (int) $finance['id']),
+            'provider_payout_payment_history' => $paymentsByPayout,
             'expense_payable' => $finance['transaction_type'] === 'expense' && !empty(
                 (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, [$finance['id']])[$finance['id']]
             ),
@@ -2303,41 +2304,6 @@ class Finance extends BaseController
         }
         $data['expense_category_options'] = $this->getExpenseCategoryOptions();
         return $this->view('finance/show', $data);
-    }
-
-    private function getProviderPayoutPaymentHistoryByFinanceId(int $clinicId, int $financeId): array
-    {
-        $rows = $this->db->table('provider_payout_payments ppp')
-            ->select("
-                ppp.id,
-                ppp.provider_payout_id,
-                ppp.amount,
-                ppp.payment_method,
-                ppp.liquidity_account,
-                ppp.paid_date,
-                ppp.notes,
-                ppp.created_at,
-                ppp.created_by,
-                u.first_name AS creator_first_name,
-                u.last_name AS creator_last_name
-            ")
-            ->join('provider_payouts pp', 'pp.id = ppp.provider_payout_id AND pp.clinic_id = ppp.clinic_id', 'inner')
-            ->join('users u', 'u.id = ppp.created_by', 'left')
-            ->where('ppp.clinic_id', $clinicId)
-            ->where('pp.finance_id', $financeId)
-            ->orderBy('ppp.paid_date', 'DESC')
-            ->orderBy('ppp.id', 'DESC')
-            ->get()
-            ->getResultArray();
-
-        $history = [];
-        foreach ($rows as $row) {
-            $creatorName = trim((string) (($row['creator_first_name'] ?? '') . ' ' . ($row['creator_last_name'] ?? '')));
-            $row['created_by_label'] = $creatorName !== '' ? $creatorName : null;
-            $history[(int) ($row['provider_payout_id'] ?? 0)][] = $row;
-        }
-
-        return $history;
     }
 
     public function edit($id)
@@ -3511,7 +3477,7 @@ class Finance extends BaseController
     {
         $stats = $this->summarizeCashReport($ledger['rows']);
         if ($ledger['summary']['undated_expense_cash']) {
-            foreach (['expenses_paid', 'net_clinic_cash', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
+            foreach (['expenses_paid', 'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) {
                 $stats[$key] = null;
             }
             $stats['transaction_summary'] = [];
@@ -3610,7 +3576,7 @@ class Finance extends BaseController
                 $stats['expenses_paid'] -= $amountBase;
                 $stats['supplier_refunds'] += $amountBase;
             } elseif ($source === 'provider_payout_payment') {
-                $stats['provider_paid_cash_total'] += $amountBase;
+                $stats['provider_paid_cash_total'] += $type === 'providerRepayment' ? -$amountBase : $amountBase;
             }
 
             // Preserve the legacy cash fallback only when no account was recorded.
@@ -3629,7 +3595,7 @@ class Finance extends BaseController
                 }
             }
 
-            $summaryKey = $source === 'provider_payout_payment' ? 'provider_payout_payment' : $type;
+            $summaryKey = $type;
             if (!isset($summary[$summaryKey])) {
                 $summary[$summaryKey] = [
                     'transaction_type' => $summaryKey,
@@ -3669,11 +3635,10 @@ class Finance extends BaseController
             : 0.0;
         $stats['transaction_summary'] = $summary;
 
-        $unconverted = array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment' && $r['amount_base'] === null);
-        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment'))));
+        [$nativeCash, $unconverted] = \App\Services\ProviderCurrencySummary::cash($rows);
         $stats['provider_cash_summary'] = $nativeCash;
         $stats['provider_currency_unavailable'] = (bool) $unconverted;
-        if ($unconverted) { foreach (['provider_paid_cash_total', 'net_clinic_cash', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) { $stats[$key] = null; } $stats['transaction_summary'] = []; }
+        if ($unconverted) { foreach (['provider_paid_cash_total', 'net_clinic_cash', 'safe_cash_in', 'safe_cash_out', 'safe_cash_net', 'average_transaction'] as $key) { $stats[$key] = null; } $stats['transaction_summary'] = []; }
         foreach ($rows as $row) {
             if ($row['amount_base'] !== null || $row['event_source'] === 'provider_payout_payment'
                 || $row['event_source'] === 'liquidity_transfer' || $row['event_type'] === 'adjustment') {
@@ -3770,6 +3735,20 @@ class Finance extends BaseController
         return $this->response->setJSON($revenue);
     }
 
+    public function resolveCommission(int $id)
+    {
+        if ($this->payoutReviewScope() === null) return $this->response->setStatusCode(403);
+        $back = redirect()->to(site_url('finance/payouts'));
+        try {
+            (new \App\Services\ProviderDifference($this->db))->resolve((int)session('active_clinic_id'),
+                $this->resolveActorUserId(),$id,$this->request->getPost());
+            return $back->with('success',lang('Finance.differenceSaved'));
+        } catch (\Throwable $error) {
+            log_message('warning','Commission resolution rejected: {type}', ['type'=>get_class($error)]);
+            return $back->with('error',lang('Finance.differenceRetry'));
+        }
+    }
+
     public function providerPayouts()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -3787,6 +3766,7 @@ class Finance extends BaseController
         }
         $payoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId);
         $data = [
+            'differences' => (new \App\Services\ProviderDifference($this->db))->reviews((int)$clinicId,$this->resolveActorUserId()),
             'title' => 'Provider Payouts',
             'reviewScope' => $scope,
             'outstandingReviews' => $this->payoutReviews($scope),
