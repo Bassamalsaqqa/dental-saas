@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
+use App\Services\FinanceDocumentSummary;
 use App\Services\MoneyTrailService;
+use App\Services\StandaloneReceiptProjection;
 use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\Test\CIUnitTestCase;
 
@@ -461,6 +463,64 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         ]);
         self::assertStringNotContainsString($noteLabel, $unverifiedHtml);
         self::assertStringContainsString(lang('Finance.historicalBalanceUnavailable'), $unverifiedHtml);
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['void', '100.00'])]
+    public function testUnlinkedReversalsLeaveGrossAndInvoiceBalanceKnown(string $type, string $amount): void
+    {
+        $event = ['id' => 1, 'finance_id' => 14, 'transaction_type' => 'payment', 'type' => $type,
+            'amount' => $amount, 'booked_unit' => 'ILS', 'payment_date' => '2026-12-20'];
+        $receipt = ['id' => 14, 'transaction_type' => 'payment', 'payment_status' => 'paid',
+            'total_amount' => '100.00', 'currency' => 'ILS', 'booked_currency' => 'ILS',
+            'standalone_receipt_ambiguous' => StandaloneReceiptProjection::hasUnlinkedReversal([], [$event])];
+        $invoice = ['id' => 15, 'transaction_type' => 'invoice', 'payment_status' => 'pending',
+            'total_amount' => '75.00', 'balance_due' => '75.00', 'booked_currency' => 'ILS'];
+        $positions = [15 => ['id' => 15, 'payment_count' => 0, 'remaining' => '75.00', 'currency' => 'ILS', 'history_unknown' => 0]];
+        self::assertTrue(StandaloneReceiptProjection::status($receipt)['unknown']);
+
+        $this->bilingual(function (string $locale) use ($receipt, $invoice, $positions, $event): void {
+            // The patient ledger lists linked settlements only. The activity trail keeps the raw event.
+            $account = FinanceDocumentSummary::patientAccount([$receipt, $invoice], [], $positions, 'ILS', '2026-12-21');
+            $trail = $this->buildTrail([], [$receipt, $invoice], [$event]);
+            $summary = $trail['summary'];
+            $unknown = lang('Finance.historicalBalanceUnavailable');
+            self::assertSame([$event], $trail['payment_rows']);
+            self::assertSame('100.00 ILS', $account['amounts']['Finance.moneyReceived']);
+            self::assertSame('75.00 ILS', $account['amounts']['Finance.balanceDue']);
+            self::assertSame(1, $account['open']);
+            self::assertSame(100.0, $summary['cash_received']);
+            self::assertSame(75.0, $summary['balance_due']);
+            self::assertFalse($summary['currency_mismatch']);
+            self::assertSame($unknown, $account['amounts']['Finance.refundsAndVoids']);
+            self::assertSame($unknown, $account['amounts']['Finance.netCashReceived']);
+            foreach (['refunded', 'net_settled'] as $key) {
+                self::assertNull($summary[$key]);
+                self::assertSame($unknown, $summary[$key . '_display']);
+            }
+            $html = $this->renderTrail($trail, $locale === 'ar');
+            self::assertStringContainsString('<dt>' . lang('UI.moneyTrailReceived') . '</dt><dd><bdi dir="ltr">100.00 ILS</bdi></dd>', $html);
+            self::assertStringContainsString('<dt>' . lang('Finance.refund') . ' / ' . lang('Finance.void')
+                . '</dt><dd><bdi dir="ltr">' . $unknown . '</bdi></dd>', $html);
+            self::assertStringNotContainsString(lang('Finance.providerCurrencyWarning'), $html);
+        });
+    }
+
+    public function testUnlinkedPaymentWithoutReversalsUsesOnlyItsVerifiedBookingUnit(): void
+    {
+        $payment = ['id' => 14, 'transaction_type' => 'payment', 'payment_status' => 'paid', 'total_amount' => '100.00'];
+        foreach ([['ILS', 'ILS'], [null, 'ILS'], ['ILS', null]] as [$tender, $booked]) {
+            $row = $payment + ['currency' => $tender, 'booked_currency' => $booked];
+            $amounts = FinanceDocumentSummary::patientAccount([$row], [], [], 'ILS', '2026-12-21')['amounts'];
+            $expected = $booked === null ? lang('Finance.historicalBalanceUnavailable') : '100.00 ILS';
+            self::assertSame($expected, $amounts['Finance.moneyReceived']);
+            self::assertSame($expected, $amounts['Finance.netCashReceived']);
+            self::assertSame('—', $amounts['Finance.refundsAndVoids']);
+            $summary = $this->buildTrail([], [$row])['summary'];
+            self::assertSame($booked === null ? null : 100.0, $summary['net_settled']);
+            self::assertSame('—', $summary['refunded_display']);
+            self::assertSame($booked === null, $summary['currency_mismatch']);
+        }
     }
 
     public function testFullVoidPartialRefundAndAdjustmentDistinguishNetSettledInBothLocales(): void

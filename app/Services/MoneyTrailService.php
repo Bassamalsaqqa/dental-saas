@@ -464,6 +464,7 @@ class MoneyTrailService
         $balanceDueEntries = [];
         $appliedEntries = [];
         $unappliedEntries = [];
+        $hasAmbiguousReversal = false;
         $creditEntries = ['credited' => [], 'patient_credit' => [], 'credit_applied_in' => [], 'credit_applied_out' => []];
         $hasPositiveInvoiceBalance = false;
         $hasUnverifiedInvoiceBalance = false;
@@ -508,7 +509,9 @@ class MoneyTrailService
             } elseif ($type === 'payment') {
                 // An unlinked receipt has no proven allocation. Use only the existing linked projection.
                 $receipt = $row['standalone_receipt'] ?? null;
-                if ($receipt !== null || !empty($row['standalone_receipt_ambiguous'])) {
+                $ambiguous = !empty($row['standalone_receipt_ambiguous']);
+                $hasAmbiguousReversal = $hasAmbiguousReversal || $ambiguous;
+                if ($receipt !== null || $ambiguous) {
                     $status = StandaloneReceiptProjection::status($row, $unit);
                     $verified = !$status['unknown'] && $unit !== 'UNKNOWN'
                         && isset($receipt['allocated_base'], $receipt['available_base'])
@@ -591,6 +594,12 @@ class MoneyTrailService
                     $summary[$key . '_display'] = lang('Finance.historicalBalanceUnavailable');
                 }
             }
+        }
+
+        // Preserve the recorded events and independent currency checks. Only reconciled reversals establish net receipts.
+        if ($hasAmbiguousReversal) {
+            $summary['refunded'] = $summary['net_settled'] = null;
+            $summary['refunded_display'] = $summary['net_settled_display'] = lang('Finance.historicalBalanceUnavailable');
         }
 
         $chargedUnit = $chargedEntries ? $this->singleKnownUnit($chargedEntries) : null;

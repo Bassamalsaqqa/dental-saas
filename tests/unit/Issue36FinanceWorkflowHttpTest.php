@@ -414,6 +414,69 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00', null], 'unlinked refund')]
+    #[\PHPUnit\Framework\Attributes\TestWith(['void', '100.00', null], 'unlinked void')]
+    #[\PHPUnit\Framework\Attributes\TestWith(['refund', '20.00', '80.00'], 'linked partial refund')]
+    #[\PHPUnit\Framework\Attributes\TestWith(['void', '100.00', '0.00'], 'linked void')]
+    public function testPatientCashSummaryRequiresReconciledReversals(string $type, string $amount, ?string $net): void
+    {
+        $today = gmdate('Y-m-d');
+        $id = $this->insertFinance(['transaction_id' => 'CASH-HISTORY', 'transaction_date' => $today,
+            'paid_date' => $today, 'created_at' => $today . ' 10:00:00']);
+        $scope = ['clinic_id' => $this->clinic, 'finance_id' => $id];
+        if ($net === null) {
+            $this->db->table('finance_payments')->insert($scope + [
+                'type' => $type, 'amount' => $amount, 'currency' => 'ILS', 'amount_original' => $amount,
+                'exchange_rate' => '1.000000', 'payment_date' => $today, 'payment_method' => 'cash',
+                'liquidity_account' => 'safe_cash', 'created_by' => $this->actor, 'created_at' => $today . ' 11:00:00',
+            ]);
+        } else {
+            $path = "finance/$id/receipt-link";
+            $terms = ['key' => bin2hex(random_bytes(16)), 'operation' => $type, 'reason' => 'Confirmed correction',
+                'rendered_clinic_id' => (string) $this->clinic];
+            if ($type === 'refund') {
+                $terms += ['amount' => $amount, 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash'];
+            }
+            $review = $this->webPost($path, $terms);
+            self::assertStringContainsString('review_link=', $review->response()->getHeaderLine('Location'));
+            $this->webPost($path, ['confirm' => '1'] + $terms);
+        }
+        $events = fn() => $this->db->table('finance_payments')->where($scope)->get()->getResultArray();
+        $before = $events();
+        self::assertSame([$amount], array_column($before, 'amount'));
+        self::assertSame([$type], array_column($before, 'type'));
+        self::assertSame($net === null ? 0 : 1, $this->db->table('finance_receipt_links')->where([
+            'clinic_id' => $this->clinic, 'receipt_id' => $id, 'operation' => $type,
+        ])->countAllResults());
+        $trail = (new \App\Services\MoneyTrailService($this->db))->forPatient($this->clinic, $this->patient);
+        self::assertSame(['ILS'], array_column($trail['payment_rows'], 'booked_unit'));
+        self::assertSame($net === null, !empty($trail['finance_rows'][0]['standalone_receipt_ambiguous']));
+        self::assertSame(100.0, $trail['summary']['cash_received']);
+        self::assertSame($net === null ? null : (float) $amount, $trail['summary']['refunded']);
+        self::assertSame($net === null ? null : (float) $net, $trail['summary']['net_settled']);
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $page = $this->withSession()->get("patient/$this->patient?tab=finances");
+            $page->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            $xpath = new \DOMXPath($doc);
+            $amounts = [];
+            foreach ($xpath->query("//dl[contains(@class,'patient-statement')]/div") as $row) {
+                $amounts[$xpath->evaluate('string(dt)', $row)] = $xpath->evaluate('string(dd)', $row);
+            }
+            $unknown = lang('Finance.historicalBalanceUnavailable', [], $locale);
+            self::assertSame('100.00 ILS', $amounts[lang('Finance.moneyReceived', [], $locale)]);
+            self::assertSame($net === null ? $unknown : "$amount ILS", $amounts[lang('Finance.refundsAndVoids', [], $locale)]);
+            self::assertSame($net === null ? $unknown : "$net ILS", $amounts[lang('Finance.netCashReceived', [], $locale)]);
+            if ($net === null) {
+                self::assertStringContainsString(lang('ReceiptLink.reasonUnlinkedPayments', [], $locale), $doc->textContent);
+                self::assertStringNotContainsString(lang('ReceiptLink.reasonCurrencyUnverified', [], $locale), $doc->textContent);
+            }
+        }
+        self::assertSame($before, $events());
+    }
+
     public function testStandaloneCorrectionsMatchEvidenceAcrossPatientFinanceDayAndDetail(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
