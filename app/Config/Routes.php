@@ -353,6 +353,7 @@ $routes->group('odontogram', ['filter' => ['auth', 'tenant', 'subscription']], f
 // Finance routes
 $routes->group('finance', ['filter' => ['auth', 'tenant', 'subscription']], function ($routes) {
     $routes->get('/', 'Finance::index', ['filter' => 'permission:finance,view']);
+    $routes->post('cash-count', 'Finance::cashCount', ['filter' => ['permission:finance,create', 'studioform']]);
     $routes->get('income/create', 'Finance::create', ['filter' => 'permission:finance,create']);
     $routes->get('create', 'Finance::create', ['filter' => 'permission:finance,create']);
     $routes->post('store', 'Finance::store', ['filter' => ['permission:finance,create', 'studioform']]);

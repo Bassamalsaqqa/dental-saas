@@ -159,31 +159,54 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                 <?php endif ?>
             </section>
         <?php endif ?>
-        <section>
+        <section id="cash-count">
             <h3><?= $label('count') ?></h3>
-            <p><?= $label('openingHelp') ?></p>
+            <?php if (!empty($drawerMessage)): ?>
+                <p role="status"><?= $label($drawerMessage) ?></p>
+            <?php endif ?>
+            <?php $saveCount = !empty($canCount) && isset($receipts['last_count']);
+            if ($last = $receipts['last_count'] ?? []): ?>
+                <p><?= $label('lastCount') ?> · <bdi><?= esc(trim($last['first_name'].' '.$last['last_name']) ?: lang('ActivityLog.unknownActor')) ?></bdi>
+                    <bdi dir="ltr"><?= esc($last['time'] ?? '') ?></bdi></p>
+                <?php foreach (['opening','expected','counted','difference'] as $key): ?>
+                    <div><?= $label($key) ?> · <strong><bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($last[$key], $last['currency'])) ?></bdi></strong></div>
+                <?php endforeach ?>
+            <?php endif ?>
             <?php if ($summary['cash'] === null): ?>
                 <p class="money-warning"><?= $label('cashGap') ?></p>
             <?php else: ?>
-                <?php $figures($summary['cash']); ?>
+                <details<?= !empty($drawerMessage) && !in_array($drawerMessage, ['saved','alreadySaved'], true) ? ' open' : '' ?>>
+                    <summary class="button secondary"><?= $label($last ? 'recount' : 'startCount') ?></summary>
+                <?php $figures(array_filter($summary['cash'], static fn ($amount) => $amount !== 0)); ?>
                 <noscript><?= $label('javascript') ?></noscript>
+                <?php if ($saveCount): ?>
+                    <form action="<?= esc(site_url('finance/cash-count'), 'attr') ?>" method="post" id="save-cash-count">
+                        <?= csrf_field() ?><?= view('components/studio_context') ?>
+                        <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
+                        <input type="hidden" name="revision" value="<?= \App\Services\CashCount::revision($day, $receipts, $last) ?>">
+                    </form>
+                <?php endif ?>
                 <div class="finance-day-count" hidden data-day-count="<?= (int) array_sum($summary['cash']) ?>"
                      data-unit="<?= esc($unit, 'attr') ?>" data-pending="<?= esc(lang('FinanceDay.pending'), 'attr') ?>"
                      data-verify="<?= esc(lang('FinanceDay.verify'), 'attr') ?>">
                     <?php foreach (['opening', 'counted'] as $field): ?>
                         <div class="form-field">
                             <label for="day-<?= esc($field) ?>"><?= $label($field) ?> <bdi><?= esc($unit) ?></bdi></label>
-                            <input id="day-<?= esc($field) ?>" inputmode="decimal" autocomplete="off" dir="ltr"
+                            <input id="day-<?= esc($field) ?>" <?php if ($saveCount): ?>form="save-cash-count" name="<?= esc($field) ?>" required<?php endif ?> inputmode="decimal" autocomplete="off" dir="ltr"
                                    aria-describedby="day-<?= esc($field) ?>-error">
                             <small id="day-<?= esc($field) ?>-error" hidden><?= $label('invalid') ?></small>
                         </div>
                     <?php endforeach ?>
-                    <label><input type="checkbox" id="day-confirm" autocomplete="off"> <?= $label('confirm') ?></label>
+                    <label><input type="checkbox" id="day-confirm" <?php if ($saveCount): ?>form="save-cash-count" name="confirmed" value="1" required<?php endif ?> autocomplete="off"> <?= $label('confirm') ?></label>
                     <dl aria-live="polite" aria-atomic="true">
                         <div><dt><?= $label('expected') ?></dt><dd><bdi id="day-expected"></bdi></dd></div>
                         <div><dt><?= $label('difference') ?></dt><dd><bdi id="day-difference"></bdi></dd></div>
                     </dl>
+                    <?php if ($saveCount): ?>
+                        <button form="save-cash-count" class="button primary" type="submit" disabled><?= $label('save') ?></button>
+                    <?php endif ?>
                 </div>
+                </details>
             <?php endif ?>
         </section>
     <?php endif ?>

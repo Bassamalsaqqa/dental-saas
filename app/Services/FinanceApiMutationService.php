@@ -244,6 +244,7 @@ class FinanceApiMutationService
 
         $this->begin();
         try {
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
             $existing = $this->db->query(
                 'SELECT * FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
                 [$clinicId, $id]

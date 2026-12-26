@@ -9,6 +9,8 @@ return [
     'action_receipt_release' => 'تم إلغاء ربط الدفعة دون ردّ أي مبلغ',
     'advanceRecorded' => 'سُجلت الدفعة رصيدًا للمريض',
     'action_receipt_classify' => 'تم تصنيف إيصال سابق بشكل صريح',
+    'entity_cash_drawer' => 'جرد الصندوق',
+    'action_count' => 'تم الجرد',
     'entity_finance_transfer' => 'تحويل مالي بين الحسابات',
     'action_transfer_create' => 'تم تسجيل تحويل بين الحسابات',
     'action_transfer_reverse' => 'تم عكس التحويل بقيد معاكس',

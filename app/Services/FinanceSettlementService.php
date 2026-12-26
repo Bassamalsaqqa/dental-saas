@@ -328,6 +328,7 @@ class FinanceSettlementService
 
         $this->begin();
         try {
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
             $requests=$this->requests;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,$sanitizedIds,$requestIdentity,$overrides);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }

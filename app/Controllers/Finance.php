@@ -1092,6 +1092,23 @@ class Finance extends BaseController
         }
     }
 
+    public function cashCount()
+    {
+        $back = redirect()->to(base_url('finance').'#cash-count');
+        try {
+            $message = (new \App\Services\CashCount($this->db))->record((int)session('active_clinic_id'),
+                $this->resolveActorUserId(), $this->request->getPost());
+            return $back->with('drawer_message', $message);
+        } catch (\InvalidArgumentException) {
+            return $back->with('drawer_message', 'invalid');
+        } catch (\UnexpectedValueException) {
+            return $back->with('drawer_message', 'changed');
+        } catch (\Throwable $error) {
+            log_message('warning', 'Cash count not saved: {type}', ['type'=>get_class($error)]);
+            return $back->with('drawer_message', 'notSaved');
+        }
+    }
+
     public function index()
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1103,7 +1120,7 @@ class Finance extends BaseController
         if ($reports && $this->hasActorPermission('finance', 'reports')) {
             try {
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
-                $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'));
+                $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'), withCount: true);
                 if (!empty($receipts['day']['rows']) && !session('global_mode')
                     && $this->hasActorPermission('finance', 'edit')) {
                     $receipts['day']['invoice_receipts'] = (new \App\Services\FinanceObligationReadService($this->db))
@@ -4320,7 +4337,7 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start settlement transaction.');
             }
             $transactionStarted = true;
-
+            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$finance || !in_array(($finance['transaction_type'] ?? ''), ['invoice', 'expense'], true)) {
                 $this->db->transRollback();
@@ -4396,7 +4413,7 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start settlement transaction.');
             }
             $transactionStarted = true;
-
+            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
 
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
@@ -4673,7 +4690,7 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start settlement transaction.');
             }
             $transactionStarted = true;
-
+            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
                 $this->db->transRollback();

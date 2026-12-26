@@ -177,6 +177,8 @@ $ok(str_contains($financeSrc, 'canClassifyNow'), 'Finance::buildReceiptPanel all
 
 // 5b. Service source invariants (Huda confirmed FinanceBookedCurrency::transfer, no broad audit lock, rollback before ledger read, integer cents, locked subscription)
 $transferSvcSrc = (string) file_get_contents($root . '/app/Services/FinanceTransferService.php');
+$ok(substr_count($transferSvcSrc, '->lockClinicAndAuthorize(') === 2, 'Creation and reversal use the shared treasury guard');
+$transferSvcSrc .= file_get_contents($root . '/app/Services/TreasuryWriteGuard.php');
 $ok(str_contains($transferSvcSrc, "->transfer(\$clinic, 'ft')"), 'FinanceTransferService uses confirmed FinanceBookedCurrency::transfer($clinic, \'ft\')');
 $ok(str_contains($transferSvcSrc, 'lockCurrentSubscription($clinic)'), 'FinanceTransferService locks current subscription');
 $ok(!str_contains($transferSvcSrc, 'assertSubscriptionActive'), 'FinanceTransferService avoids throwing PageNotFoundException via PlanGuard');

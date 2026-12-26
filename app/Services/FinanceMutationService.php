@@ -114,6 +114,7 @@ class FinanceMutationService
         sort($ids, SORT_NUMERIC);
         $this->begin();
         try {
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
             $rows = [];
             foreach ($ids as $id) {
                 $row = $this->lockFinance($clinicId, $id);
@@ -247,6 +248,7 @@ class FinanceMutationService
 
         $this->begin();
         try {
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
             $requests=new FinanceSettlementRequestService($this->db);
             $terms=['amount'=>$amount,'payment_method'=>$method,'liquidity_account'=>$account,'notes'=>$notes];
             if($amount!==null)$terms['paid_date']=$paidDate;

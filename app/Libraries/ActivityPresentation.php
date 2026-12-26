@@ -332,6 +332,14 @@ final class ActivityPresentation
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
         $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'cash_drawer' && $action === 'count') {
+            foreach (['opening','expected','counted','difference'] as $key) {
+                if (is_numeric($meta[$key] ?? null) && preg_match('/^[A-Z]{3}$/D', $meta['currency'] ?? '')) {
+                    $details[lang('FinanceDay.'.$key)] = \App\Services\FinanceWebMoney::amount($meta[$key]).' '.$meta['currency'];
+                }
+            }
+            return;
+        }
         if ($type === 'finance_transfer') {
             if ($action === 'transfer_reverse') {
                 self::references($details, $meta, [

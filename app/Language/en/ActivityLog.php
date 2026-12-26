@@ -9,6 +9,8 @@ return [
     'action_receipt_release' => 'Payment link removed without returning money',
     'advanceRecorded' => 'Payment recorded as patient credit',
     'action_receipt_classify' => 'Historical receipt explicitly classified',
+    'entity_cash_drawer' => 'Cash drawer',
+    'action_count' => 'Count recorded',
     'entity_finance_transfer' => 'Treasury transfer',
     'action_transfer_create' => 'Treasury transfer recorded',
     'action_transfer_reverse' => 'Treasury transfer reversed (compensating entry)',

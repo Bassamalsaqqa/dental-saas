@@ -801,6 +801,60 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertArrayHasKey($ils, $requests->issue($this->clinic, $this->actor, 'refund', [$current])['reversible']);
     }
 
+    public function testDrawerCountRechecksCashExcludesBankAndKeepsEveryConfirmedDifference(): void
+    {
+        $plan = $this->db->table('plans');
+        $plan->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true}}']);
+        $day = gmdate('Y-m-d');
+        $dates = ['paid_date'=>$day,'transaction_date'=>$day];
+        $this->insertFinance($dates + ['transaction_id'=>'CASH']);
+        $this->insertFinance($dates + ['transaction_id'=>'BANK','payment_method'=>'card','liquidity_account'=>'bank']);
+        $form = function (): array {
+            $page = $this->withSession()->get('finance');
+            $page->assertOK();
+            $doc = new \DOMDocument();
+            @$doc->loadHTML($page->getBody());
+            $values = [];
+            foreach ((new \DOMXPath($doc))->query("//form[@id='save-cash-count']//input") as $field) {
+                $values[$field->getAttribute('name')] = $field->getAttribute('value');
+            }
+            self::assertArrayHasKey('revision', $values);
+            return ['revision'=>$values['revision'], 'key'=>$values['key'], 'opening'=>'25.00',
+                'counted'=>'120.50', 'confirmed'=>'1'];
+        };
+        $submit = fn ($terms) => $this->webPost('finance/cash-count', $terms)->assertRedirect();
+        $history = fn () => $this->db->table('activity_logs')->where([
+            'clinic_id'=>$this->clinic, 'entity_type'=>'cash_drawer', 'action'=>'count',
+        ])->orderBy('id','DESC')->get()->getResultArray();
+        $first = $form();
+        $submit(['confirmed'=>'0'] + $first);
+        self::assertSame([], $history());
+        $submit($first);
+        $submit($first);
+        $submit(['counted'=>'0'] + $first);
+        self::assertCount(1, $history());
+        $event = $history()[0];
+        self::assertSame($this->actor, (int)$event['user_id']);
+        $count = json_decode($event['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame([$day,'ILS','125.00','-4.50'], [$count['day'],$count['currency'],$count['expected'],$count['difference']]);
+        $stale = $form();
+        $this->insertFinance($dates + ['transaction_id'=>'LATER']);
+        $submit($stale);
+        self::assertCount(1, $history());
+        $second = ['counted'=>'225.00'] + $form();
+        $submit($second);
+        $submit($first);
+        self::assertSame('alreadySaved', session('drawer_message'));
+        $submit(['key'=>$first['key']] + $form());
+        self::assertSame('changed', session('drawer_message'));
+        self::assertCount(2, $history());
+        self::assertSame('0.00', json_decode($history()[0]['metadata'], true)['difference']);
+        $pending = $form();
+        $plan->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":false},"reports":false}']);
+        $submit($pending);
+        self::assertCount(2, $history());
+    }
+
     public function testMixedLedgerReadsStayBatchedAndIncludeRefundsOutsideTheDay(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);

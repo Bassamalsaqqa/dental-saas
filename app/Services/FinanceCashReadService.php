@@ -469,12 +469,22 @@ final class FinanceCashReadService
     }
 
     /** Finance home only. Keep the existing gross contract for reports and messaging. */
-    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0): ?array
+    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0, bool $withCount = false): ?array
     {
         if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
             throw new \LogicException('Report clinic changed.');
         }
-        return $this->consistentRead(fn () => $this->ownerDay($clinic, $date, $page));
+        return $this->consistentRead(function () use ($clinic, $date, $page, $withCount) {
+            $receipts = $this->ownerDay($clinic, $date, $page);
+            if ($withCount && isset($receipts['day'])) {
+                try {
+                    $receipts['last_count'] = (new CashCount($this->db))->latest($clinic, $date);
+                } catch (\Throwable) {
+                    log_message('warning', 'Cash count history unavailable.');
+                }
+            }
+            return $receipts;
+        });
     }
 
     public function drawerSnapshot(int $clinic, string $date): array
@@ -483,6 +493,13 @@ final class FinanceCashReadService
             $reader = new self($this->db, $clinic);
             return [$reader->ledger($clinic, null, $date), $reader->ownerDay($clinic, $date, 0)];
         });
+    }
+
+    /** Re-read after the clinic lock, using the writer's transaction. */
+    public function cashForCount(int $clinic, string $date): ?array
+    {
+        if ($this->db->transDepth !== 1) throw new \LogicException('Cash count requires its own transaction.');
+        return $this->ownerDay($clinic, $date, 0);
     }
 
     private function ownerDay(int $clinic, string $date, int $page): ?array
