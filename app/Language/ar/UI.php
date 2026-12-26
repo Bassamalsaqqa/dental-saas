@@ -1131,6 +1131,7 @@ return [
     'appointmentVisitStageEditHint' => 'استخدم عناصر التحكم في صفحة الموعد لتغيير مرحلة الزيارة.',
     'appointmentVisitProgress' => 'مسار الزيارة',
     'appointmentVisitProgressHint' => 'انقل المريض إلى المرحلة الفعلية التالية. تبقى السجلات السريرية والمالية في أقسامها.',
+    'appointmentStageBooked' => 'محجوز',
     'appointmentStageScheduled' => 'محجوز',
     'appointmentStageConfirmed' => 'مؤكد',
     'appointmentStageArrived' => 'وصل',

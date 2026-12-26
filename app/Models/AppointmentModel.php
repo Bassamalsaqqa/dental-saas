@@ -201,6 +201,8 @@ class AppointmentModel extends TenantAwareModel
             $query->whereIn('appointments.status', AppointmentRecoveryQueueService::STATUSES)
                 ->where('appointments.appointment_date >=', $from)
                 ->where('appointments.appointment_date <=', $through);
+        } elseif ($status === 'booked') {
+            $query->whereIn('appointments.status', \App\Libraries\AppointmentLabels::BOOKED);
         } elseif (!empty($status)) {
             $query->where('appointments.status', $status);
         }

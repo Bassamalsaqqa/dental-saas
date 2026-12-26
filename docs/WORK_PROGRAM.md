@@ -15,7 +15,8 @@ The December 26 owner decisions govern this work. The previous milestone remains
 | 22A, 23B, 24C | Partial. PhaseBEditSlotPreservation and PhaseBSlotTransport cover both selection orders, no silent single choice, presets, custom duration, recovery and invalidation. Existing server limit remains 1–480 minutes. Verify locked saves, conflicts and preserved legacy visits in MariaDB. |
 | 19A, 20A | Partial. Short registration needs nullable phone, date of birth and gender. Other schemas retain the required fields. The proposal is outside migration discovery. Shared family phone and name matching tested on synthetic records. |
 | 21A | Partial. For staff with patient view and create access, the dialog stages details in the session for 15 minutes. Only an accepted slot reaches patient insertion in the appointment transaction. Synthetic EN/AR dialog tests used a mocked response. ClinicOnlyBooking mocks registration and checks conflicts, changed scope, retry and reuse. Real audit, rollback, concurrent booking and session loss need MariaDB proof. |
-| 25A, 26A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
+| 26A | Partial. One Booked filter covers scheduled and previously confirmed appointments in the dashboard, calendar and directory. Exact old links and status evidence remain intact. The visit page no longer asks staff to confirm a booking. SQLite verifies list and count with amendments and tenant separation. Clinical transition automation remains open. |
+| 25A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
 | 35A | Partial. The ledger dialog records a fully paid ordinary expense in the clinic currency. FinanceTaskEntry, FinanceCreationRetry and FinanceSalaryProviderAccounting cover four required fields, optional details, retained request key, date and exact payment. Use the full page for payroll, lab bills, inventory, foreign currency, partial and unpaid bills. Verify actual settlement, attachment, drawer, replay and edit after reload in MariaDB. |
 | 32A, 33B, 34A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
 | 44A, 47A, 48A | Partial. Synthetic account and booking views checked in EN/AR at 390, 768 and 1366 px with no page overflow. Browser capture preceded the final review fixes. Full keyboard, device and return journeys remain open. |
@@ -55,6 +56,11 @@ php tests/standalone/PatientRegistrationContext.php
 "${unit[@]}" tests/unit/ClinicOnlyBookingTest.php
 node tests/js/StudioContextualPickerAndFinanceCalcTest.cjs
 php tests/standalone/AppointmentDoctorSetup.php
+php tests/standalone/AppointmentRecoveryBookings.php
+php tests/standalone/AppointmentReceiptAction.php
+for locale in en ar; do php tests/standalone/AppointmentIndex.php "$locale" || exit 1; done
+node tests/js/DashboardTodayTransitionsTest.cjs
+"${unit[@]}" tests/unit/AppointmentEditReviewTest.php
 php tests/standalone/AppointmentRebooking.php
 for locale in en ar; do php tests/standalone/PatientShowTabsAndTreatments.php "$locale" || exit 1; done
 bash scripts/ci/saas_guardrails.sh

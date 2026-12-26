@@ -21,7 +21,7 @@ $calendarPath = 'appointment/calendar?' . http_build_query(array_filter([
     'date' => $filters['date'], 'search_ref' => $filters['search_ref'], 'status' => $recent ? '' : $filters['status'],
 ], static fn($value) => $value !== '' && $value !== null), '', '&', PHP_QUERY_RFC3986);
 $bookingPath = $all ? 'appointment/create' : 'appointment/create?date='.rawurlencode($filters['date']);
-$stageLabels = \App\Libraries\AppointmentLabels::stages();
+$stageLabels = \App\Libraries\AppointmentLabels::deskStages();
 if ($all) {
     $stageLabels['recent_missed'] = lang($recent ? 'Studio.recoverTask' : 'Studio.recentMissed');
 }
@@ -112,7 +112,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
                     <label for="visit-status"><?= esc(lang('Studio.status')) ?></label>
                     <select id="visit-status" name="status">
                         <option value=""><?= esc(lang('Studio.all')) ?></option>
-                        <?php foreach ($stageLabels as $value => $label): ?>
+                        <?php foreach (\App\Libraries\AppointmentLabels::filters($stageLabels, $filters['status']) as $value => $label): ?>
                             <option value="<?= esc($value, 'attr') ?>" <?= $filters['status'] === $value ? 'selected' : '' ?>><?= esc($label) ?></option>
                         <?php endforeach ?>
                     </select>

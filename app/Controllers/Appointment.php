@@ -83,7 +83,7 @@ class Appointment extends BaseController
         $all = !$calendar && $this->request->getPost('view') === 'all';
         $filters = [
             'date' => is_string($date) && \App\Services\ClinicSchedulingSettings::validDate($date) ? $date : null,
-            'status' => is_string($status) && ($this->visitStageService->isKnown($status)
+            'status' => is_string($status) && ($status === 'booked' || $this->visitStageService->isKnown($status)
                 || ($all && $status === 'recent_missed')) ? $status : null,
             'search_ref' => $reference,
         ];
@@ -128,7 +128,8 @@ class Appointment extends BaseController
             $clinicToday = date('Y-m-d');
         }
         $date = $this->request->getGet('date') ?? $clinicToday;
-        $status = $this->request->getGet('status') ?? '';
+        $status = $this->request->getGet('status');
+        $status = is_string($status) ? $status : '';
         [$search, $searchRef, $searchExpired] = $this->visitSearch();
         // Get appointments with filters
         if ($view === 'all') {
@@ -155,7 +156,7 @@ class Appointment extends BaseController
             // Apply status filter for daily view
             if (!empty($status)) {
                 $appointments = array_filter($appointments, function($appointment) use ($status) {
-                    return $appointment['status'] === $status;
+                    return \App\Libraries\AppointmentLabels::matches($appointment['status'], $status);
                 });
             }
             
@@ -431,9 +432,14 @@ class Appointment extends BaseController
             return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
         }
 
-        $pending = \App\Libraries\BookingPatient::fromSession($this->request->getPost('patient_id'));
         $reference = $this->request->getPost('patient_id');
+        $pending = \App\Libraries\BookingPatient::fromSession($reference);
         if (!$pending && is_string($reference) && str_starts_with($reference, 'new-')) {
+            if ($this->request->isAJAX()) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'success'=>false, 'code'=>'PATIENT_REVIEW', 'errors'=>['patient_id'=>lang('Studio.bookingReviewPatient')],
+                ]);
+            }
             return $this->retryBooking($resume, 'Studio.bookingReviewPatient', ['patient_id'=>true]);
         }
         if ($pending && (!$this->hasPermission('patients', 'create') || !$this->hasPermission('patients', 'view')
@@ -1550,14 +1556,14 @@ class Appointment extends BaseController
         if (!is_string($selectedDate) || !\App\Services\ClinicSchedulingSettings::validDate($selectedDate)) $selectedDate = $clinicToday;
         $bookingContext = $this->providerDirectoryService->getBookingContext((int) $clinicId);
         $status = $this->request->getGet('status');
-        $status = is_string($status) && $this->visitStageService->isKnown($status) ? $status : '';
+        $status = is_string($status) && ($status === 'booked' || $this->visitStageService->isKnown($status)) ? $status : '';
         $type = $this->request->getGet('type');
         $type = in_array($type, ['consultation','treatment','follow_up','emergency','cleaning','checkup'], true) ? $type : '';
         [$search, $searchRef, $searchExpired] = $this->visitSearch();
         $agenda = $this->appointmentModel->getAppointmentsByDateByClinic($clinicId, $selectedDate);
         if ($status !== '' || $type !== '' || $search !== '') {
             $agenda = array_filter($agenda, static function (array $row) use ($status, $type, $search): bool {
-                if ($status !== '' && $row['status'] !== $status) return false;
+                if ($status !== '' && !\App\Libraries\AppointmentLabels::matches($row['status'], $status)) return false;
                 if ($type !== '' && $row['appointment_type'] !== $type) return false;
                 return $search === '' || mb_stripos(implode(' ', [
                     $row['first_name'], $row['last_name'], $row['patient_number'], $row['chair_name'] ?? '',

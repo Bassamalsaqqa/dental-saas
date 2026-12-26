@@ -461,6 +461,8 @@ namespace {
         $ajax = true;
         $before = $session->temp;
         $valid = ['appointment_time'=>'10:45'] + $modal;
+        [$http, $body] = $appointments->prepare([], ['patient_id'=>'new-'.str_repeat('a',32)] + $valid)->store();
+        check($http === 422 && $body['errors']['patient_id'] === lang('Studio.bookingReviewPatient'), 'expired staged patient stays in dialog');
         foreach (['SLOT_UNAVAILABLE'=>422, 'EXECUTION_ERROR'=>500] as $rejectBooking=>$status) {
             [$http, $body] = $appointments->prepare([], $valid)->store();
             check($http === $status && $body['code'] === $rejectBooking && !$body['success'], 'dialog failure protocol');

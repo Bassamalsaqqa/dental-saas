@@ -37,6 +37,8 @@ namespace {
     ob_start();
     require __DIR__.'/../_support/fixtures/PatientWorkflowPresenter.php';
     ob_end_clean();
+    require_once APPPATH.'Libraries/PatientHistoryReturn.php';
+    require_once APPPATH.'Libraries/PersonNameSearch.php';
     require APPPATH.'Libraries/DirectoryReturn.php';
     require APPPATH.'Services/NavigationService.php';
     require APPPATH.'Controllers/Appointment.php';
@@ -46,14 +48,14 @@ namespace {
     function uri_string() { return 'appointments'; }
     function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
     function stableHtml($html) {
-        return preg_replace('/name="print_request" value="[a-f0-9]{32}"/', 'name="print_request" value="nonce"', $html);
+        return preg_replace('/name="(print_request|registration_key)" value="[a-f0-9]{32}"/', 'name="$1" value="nonce"', $html);
     }
     class AppointmentFixture extends App\Controllers\Appointment {
         public function __construct(private array $query, private array $rows) {
             $this->request = $this->appointmentModel = $this;
             $this->providerDirectoryService = new App\Services\ProviderDirectoryService();
         }
-        public function getGet($key) { return $this->query[$key]; }
+        public function getGet($key) { return $this->query[$key] ?? null; }
         public function getAppointmentsByDateByClinic($clinic, $date) {
             if ([$clinic,$date] !== [1,'2026-12-18']) throw new Error('Date scope');
             return [...$this->rows, ['status'=>'confirmed','first_name'=>'Other'], ['status'=>'ready','first_name'=>$this->query['search']]];

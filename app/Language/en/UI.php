@@ -1128,6 +1128,7 @@ return [
     'appointmentVisitStageEditHint' => 'Use the visit controls on the appointment page to change operational stage.',
     'appointmentVisitProgress' => 'Visit progress',
     'appointmentVisitProgressHint' => 'Move the patient to the next real stage. Clinical records and finance remain in their own modules.',
+    'appointmentStageBooked' => 'Booked',
     'appointmentStageScheduled' => 'Scheduled',
     'appointmentStageConfirmed' => 'Confirmed',
     'appointmentStageArrived' => 'Arrived',

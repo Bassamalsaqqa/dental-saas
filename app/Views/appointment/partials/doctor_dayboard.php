@@ -62,7 +62,7 @@ usort($legacyAppointments, static function ($a, $b) {
     return strcmp((string) ($a['appointment_time'] ?? ''), (string) ($b['appointment_time'] ?? ''));
 });
 
-$statusLabelMap = \App\Libraries\AppointmentLabels::stages();
+$statusLabelMap = \App\Libraries\AppointmentLabels::deskStages();
 
 $columns = array_values($activeDoctors);
 if ($legacyAppointments) {

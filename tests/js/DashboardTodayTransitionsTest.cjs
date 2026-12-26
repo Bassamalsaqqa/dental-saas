@@ -653,6 +653,11 @@ function setupHarness(fetchHandler, options = {}) {
 }
 
 async function runTests() {
+  for (const initialStage of ['scheduled','confirmed','arrived']) {
+    const h = setupHarness(null, {initialStage});
+    h.context.window.StudioFilterVisits('booked');
+    assert.equal(h.row.hidden, initialStage === 'arrived');
+  }
   {
     const h = setupHarness(null, {initialStage: 'ready', filterValue: 'waiting', upcoming: true});
     const switchTab = upcoming => {

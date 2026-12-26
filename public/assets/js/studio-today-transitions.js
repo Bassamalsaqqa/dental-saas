@@ -482,7 +482,8 @@
           const group = ['arrived', 'ready'].includes(stage) ? 'waiting' : stage === 'in_chair' ? 'in_chair' : 'other';
           counts.all++;
           counts[group]++;
-          row.hidden = filter !== 'all' && filter !== group && filter !== stage;
+          row.hidden = filter === 'booked' ? !['scheduled', 'confirmed'].includes(stage)
+            : filter !== 'all' && filter !== group && filter !== stage;
           if (!row.hidden) visible++;
         });
 

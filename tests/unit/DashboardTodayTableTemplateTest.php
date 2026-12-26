@@ -59,7 +59,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
                 $this->assertSame(100, substr_count($html, 'data-visit-id="'));
                 $this->assertStringContainsString('data-can-edit="' . (int) $edit . '"', $html);
                 $this->assertSame($edit, str_contains($html, 'data-appointment-transition'));
-                $this->assertStringContainsString('<!-- unique labels 14, reads 14 -->', $html);
+                $this->assertStringContainsString('<!-- unique labels 13, reads 13 -->', $html);
             }
         }
     }
@@ -683,7 +683,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
             [, , $future] = $this->renderDashboardView('future_only', false, $locale, 'appointments_only');
             $this->assertSame('tab-upcoming', $future->evaluate('string(//*[@id="panel-upcoming"]//*[@role="region"]/@aria-labelledby)'));
             $options = $future->query('//*[@id="visit-filter"]/option[not(@disabled) and not(@hidden)]');
-            $this->assertSame(['all', 'scheduled', 'confirmed'], array_map(
+            $this->assertSame(['all', 'booked'], array_map(
                 static fn($option) => $option->getAttribute('value'), iterator_to_array($options)));
         }
     }

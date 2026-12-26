@@ -418,6 +418,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     function formatStatus(status) {
         const key = String(status || '').toLowerCase();
+        if (['scheduled','confirmed'].includes(key) && appointmentI18n.statuses.booked) return appointmentI18n.statuses.booked;
         if (appointmentI18n.statuses[key]) {
             return appointmentI18n.statuses[key];
         }
@@ -521,7 +522,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const eventStatus = String(event.status || '');
         const eventType = String(event.appointment_type || '').toLowerCase().replace(/\s+/g, '_');
 
-        if (selectedStatus && eventStatus !== selectedStatus) {
+        if (selectedStatus && (selectedStatus === 'booked' ? !['confirmed','scheduled'].includes(eventStatus) : eventStatus !== selectedStatus)) {
             return false;
         }
 

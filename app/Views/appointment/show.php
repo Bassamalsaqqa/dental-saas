@@ -60,7 +60,6 @@ $singleExamId = count($visitExams) === 1 ? (int) ($visitExams[0]['id'] ?? 0) : 0
 $canDeleteVisit = empty($deletion_protected) && $v4Can('appointments','delete');
 $currentVisitStage = (string) ($appointment['status'] ?? 'scheduled');
 $visitActionLabels = [
-    'confirmed' => lang('Studio.confirmVisit'),
     'arrived' => lang('UI.appointmentActionArrival'),
     'ready' => lang('UI.appointmentActionReady'),
     'in_chair' => lang('UI.appointmentActionStartVisit'),
@@ -74,7 +73,7 @@ $visitIsClosed = !empty($appointment_visit_is_closed);
 $canReviewReplacement = !empty($replacement_visit) && $v4Can('appointments', 'view');
 $visitPatientName = trim(($appointment['first_name'] ?? '') . ' ' . ($appointment['last_name'] ?? ''));
 $visitTime = formatDate($appointment['appointment_date']) . ' · ' . formatTime($appointment['appointment_time']);
-$visitStageLabels = \App\Libraries\AppointmentLabels::stages();
+$visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 ?>
 
 <div class="record-workspace visit-workspace">
@@ -155,9 +154,9 @@ $visitFacts = [
 <?php endif ?>
 <?php
 $primary = $primary_visit_stage ?? null;
-$stageChoices = $v4Can('appointments','edit') ? $allowedVisitStages : [];
+$stageChoices = $v4Can('appointments','edit') ? array_diff($allowedVisitStages, ['confirmed']) : [];
 // Keep every permitted care step and any required completion review visible.
-$otherStages = array_intersect($stageChoices, ['confirmed', 'cancelled', 'no_show']);
+$otherStages = array_intersect($stageChoices, ['cancelled', 'no_show']);
 $directStages = array_diff($stageChoices, $otherStages);
 $showVisitActions = $stageChoices || $canDeleteVisit || $visitIsClosed;
 $canAddTreatment = $v4Can('treatments', 'create');

@@ -31,7 +31,7 @@ $studioInitialTab = !$studioCompletedOnly && empty($studioVisits) && !empty($stu
 $studioCanVisits = !empty($can_route_appointments);
 $studioCanEditVisits = $studioCanVisits && $v4Can('appointments', 'edit');
 
-$studioStageLabels = \App\Libraries\AppointmentLabels::stages();
+$studioStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 
 $studioActionArrival = lang('UI.appointmentActionArrival');
 $studioActionReady = lang('UI.appointmentActionReady');
@@ -171,9 +171,9 @@ $renderUnavailable = static function (): void { ?>
           <?= $studioIcon('filter') ?>
           <span data-stage-filter hidden></span>
           <select id="visit-filter" aria-label="<?= esc(lang('Studio.deskMoreStages')) ?>">
-            <?php foreach (['all' => lang('Studio.deskAll'), 'waiting' => lang('Studio.deskWaiting'), 'other' => lang('Finance.other')] + $studioStageLabels as $status => $label):
+            <?php foreach (['all' => lang('Studio.deskAll'), 'waiting' => lang('Studio.deskWaiting'), 'other' => lang('Finance.other')] + \App\Libraries\AppointmentLabels::filters($studioStageLabels) as $status => $label):
               if ($status === 'completed') continue;
-              $todayOnly = !in_array($status, ['all', 'scheduled', 'confirmed'], true);
+              $todayOnly = !in_array($status, ['all', 'booked'], true);
             ?>
               <option value="<?= esc($status) ?>" <?= $todayOnly ? 'data-today-only' : '' ?> <?= $todayOnly && $studioInitialTab === 'upcoming' ? 'hidden disabled' : '' ?>><?= esc($label) ?></option>
             <?php endforeach; ?>
