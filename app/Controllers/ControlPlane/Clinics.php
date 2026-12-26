@@ -435,6 +435,13 @@ class Clinics extends BaseController
         return $this->subscriptionResult($id, 'start', $result);
     }
 
+    public function changeGrace(int $id)
+    {
+        return $this->subscriptionResult($id, 'grace', $this->subscriptionService->changeGrace(
+            $id, (int) session('user_id'), $this->request->getPost()
+        ));
+    }
+
     /**
      * POST /controlplane/clinics/{id}/subscription/extend
      */
@@ -452,7 +459,8 @@ class Clinics extends BaseController
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
             '/controlplane/clinics/' . $id . '/subscription/extend',
-            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id')),
+            $this->request->getPost('renew_today') === '1'
         );
 
         return $this->subscriptionResult($id, 'extend', $result);
@@ -550,6 +558,8 @@ class Clinics extends BaseController
     private static function subscriptionSummary(?array $subscription): string
     {
         if (!$subscription) return lang('Studio.pcMissingSubscription');
+        $term = ClinicSubscriptionModel::evaluateStanding($subscription);
+        if (isset($term['until'])) return lang('UI.subscriptionGrace', [gmdate('Y-m-d H:i', $term['until'])]);
         return lang('Studio.pcSubscription') . ' #' . (int) $subscription['id'] . ' · '
             . lang('Studio.pcState_' . $subscription['status']);
     }

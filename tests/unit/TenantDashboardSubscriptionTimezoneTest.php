@@ -587,6 +587,52 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
     // 6. Guard Path Boundary Agreement (Exact Start, End, Paused, Canceled)
     // -------------------------------------------------------------------------
 
+    public function testRenewalGrace(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            $this->markTestSkipped('Requires subscription grace schema');
+        }
+        $now = time();
+        $fixture = $this->createFixtureClinic('active', gmdate('Y-m-d H:i:s', $now-259200), gmdate('Y-m-d H:i:s', $now-86400));
+        $id = $fixture['subscription_id'];
+        $clinic = $fixture['clinic_id'];
+        $model = (new ClinicSubscriptionModel())->withoutTenantScope();
+        $admin = ['identity'=>$this->operator['email'], 'email'=>$this->operator['email'], 'user_id'=>(int)$this->operator['id'],
+            'last_check'=>$now, 'logged_in'=>true, 'global_mode'=>true];
+        $tenant = ['identity'=>$fixture['email'], 'email'=>$fixture['email'], 'user_id'=>$fixture['user_id'],
+            'last_check'=>$now, 'logged_in'=>true, 'global_mode'=>false, 'active_clinic_id'=>$clinic];
+        $route = "/controlplane/clinics/$clinic/subscription";
+        $tokens = static function () use ($model, $id) {
+            $row = $model->find($id);
+            return ['expected_subscription_id'=>$id, 'expected_grace_days'=>(string)$row['grace_days'],
+                'expected_end_at'=>$row['end_at'], 'expected_updated_at'=>$row['updated_at'] ?? '__NULL__'];
+        };
+        $initial = $tokens();
+        $result = $this->postWithCsrf("$route/grace", $initial + ['grace_days'=>'2'], $admin);
+        $dom = $this->assertSubscriptionFeedback($result, $clinic, 'UI.subscriptionCode_grace_saved', 'status');
+        $this->assertSame('1', $dom->evaluate('string(//input[@name="renew_today"]/@value)'));
+        $this->assertSame('2', $dom->evaluate('string(//input[@name="grace_days"]/@value)'));
+        $this->assertStringContainsString('Grace period ends', $dom->document->textContent);
+        $this->assertSame('GRACE', ClinicSubscriptionModel::evaluateStanding($model->find($id), $now+86399)['reason']);
+        $this->assertSame('EXPIRED', ClinicSubscriptionModel::evaluateStanding($model->find($id), $now+86400)['reason']);
+        $this->postWithCsrf("$route/grace", $initial + ['grace_days'=>'5'], $admin);
+        $this->assertSame(2, (int)$model->find($id)['grace_days']);
+        $this->withSession($tenant)->get('/dashboard')->assertSee('Grace period ends');
+        $this->postWithCsrf("$route/grace", $tokens() + ['grace_days'=>'0'], $admin);
+        $this->withSession($tenant)->get('/dashboard')->assertSee(lang('UI.subscriptionReadOnly'));
+        try {
+            $this->withSession($tenant)->get('/patient/create');
+            $this->fail('Expired clinic must not reach registration.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            $this->assertSame(404, $e->getCode());
+        }
+        $result = $this->postWithCsrf("$route/extend", $tokens() + ['duration'=>'monthly','renew_today'=>'1'], $admin);
+        $this->assertSubscriptionFeedback($result, $clinic, 'UI.subscriptionCode_extended', 'status');
+        $this->assertSame('ACTIVE', ClinicSubscriptionModel::evaluateStanding($model->find($id))['reason']);
+        $this->assertGreaterThanOrEqual($now, strtotime($model->find($id)['end_at'].' UTC -1 month'));
+        $this->withSession($tenant)->get('/dashboard')->assertDontSee(lang('UI.subscriptionReadOnly'));
+    }
+
     public function testGuardPathBoundaryAgreement(): void
     {
         $now = time();
@@ -605,7 +651,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $resStart = $this->withSession($sessionStart)->get('/dashboard');
         $resStart->assertStatus(200);
 
-        // Exact end equality: end_at == now -> Expired (404)
+        // At exact expiry, only a migrated clinic can open the read-only dashboard.
         $exactEndSub = $this->createFixtureClinic('active', gmdate('Y-m-d H:i:s', $now - 3600), gmdate('Y-m-d H:i:s', $now));
         $sessionEnd = [
             'identity' => $exactEndSub['email'],
@@ -616,11 +662,17 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'global_mode' => false,
             'active_clinic_id' => $exactEndSub['clinic_id'],
         ];
-        try {
-            $this->withSession($sessionEnd)->get('/dashboard');
-            $this->fail('Exact end equality must fail closed with 404.');
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            $this->assertSame(404, $e->getCode());
+        if ($this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            $page = $this->withSession($sessionEnd)->get('/dashboard');
+            $page->assertStatus(200);
+            $page->assertSee(lang('UI.subscriptionReadOnly'));
+        } else {
+            try {
+                $this->withSession($sessionEnd)->get('/dashboard');
+                $this->fail('Exact end equality must fail closed with 404 on legacy schemas.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                $this->assertSame(404, $e->getCode());
+            }
         }
 
         // Genuine future start -> NOT_STARTED (404)

@@ -3670,6 +3670,49 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNull($obligations->summary($this->clinic, '2026-12-01', false)['total_balance_due']);
     }
 
+    public function testRenewalGraceStatementPrintExportAndWriteDenial(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            $this->markTestSkipped('Requires subscription grace schema');
+        }
+        $bill = $this->salary('Synthetic archive', 'partial', '400.00');
+        $id = (int)$bill['id'];
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)
+            ->update(['end_at'=>gmdate('Y-m-d H:i:s', time()-86400), 'grace_days'=>0]);
+        $query = "kind=salary&account=$id&start_date=2026-11-02&end_date=2026-11-30";
+        [$screen] = $this->assertStatementFormats($query, ['ILS','1,000.00','-400.00','600.00']);
+        self::assertStringContainsString(lang('UI.subscriptionReadOnly'), $screen);
+        $this->withSession(session()->get())->get("/finance/$id/invoice")->assertStatus(200);
+        $this->postFinance('/finance/getFinancesData', ['start'=>0, 'length'=>10])->assertStatus(200);
+        $this->db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}',
+            'limits_json'=>'{"exports":5,"storage_gb":1}',
+        ]);
+        $this->login();
+        $export = $this->submitExport(['rendered_context'=>\App\Libraries\StudioContext::marker(),
+            'include_all_events'=>'0','all_history'=>'1','export_request'=>bin2hex(random_bytes(16)),csrf_token()=>csrf_hash()]);
+        $file = $this->db->table('file_attachments')->where(['clinic_id'=>$this->clinic, 'purpose'=>'finance_export'])->get()->getRowArray();
+        self::assertNotEmpty($file);
+        $path = '/file/download/'.$file['id'];
+        $export->assertRedirectTo($path);
+        $this->withSession(session()->get())->withHeaders([])->get($path)->assertStatus(200);
+        try {
+            $this->postFinance('/finance/expenses/store', ['expense_category'=>'salaries','amount_original'=>'100',
+                'currency'=>'ILS','payment_status'=>'paid','payment_method'=>'cash','transaction_date'=>date('Y-m-d')]);
+            self::fail('Expired clinic must not post expenses.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        self::assertSame([$bill], $this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getResultArray());
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)->update(['status'=>'paused']);
+        try {
+            $this->withSession(session()->get())->get('/finance/statements/export?'.$query);
+            self::fail('A paused subscription must never grant archive access.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+    }
+
     public function testUnlinkedSalaryStatementUsesExactPayeeTextAndTenant(): void
     {
         $bill = $this->salary('Synthetic Payee', 'partial', '400.00');

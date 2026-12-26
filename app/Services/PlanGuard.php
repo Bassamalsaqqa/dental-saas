@@ -54,6 +54,16 @@ class PlanGuard
         return !is_null(\App\Libraries\ApiRuntimeContext::getUserId());
     }
 
+    /** Web routes and API entry points enforce standing in their filters. */
+    private function checkJobStanding(int $clinicId, ?string $metric = null): void
+    {
+        if ($this->isWebRequest() || $this->isApiScope()) return;
+        // Routed CLI requests can still read records and produce permission-checked exports.
+        if (in_array($metric, [null, 'storage_gb', 'exports'], true)
+            && \App\Filters\SubscriptionFilter::readOnly($clinicId)) return;
+        $this->assertSubscriptionActive($clinicId);
+    }
+
     private function resolveActorUserId(): int
     {
         $apiUserId = \App\Libraries\ApiRuntimeContext::getUserId();
@@ -113,12 +123,7 @@ class PlanGuard
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Access Denied: Context missing.");
         }
 
-        // 2. Standing check ONLY for non-web entrypoints (CLI/Jobs)
-        // For API, the AuthFilter handles the standing check, but we can re-assert if cheap?
-        // Actually, API calls assertSubscriptionActive in the filter.
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId);
         
         $plan = $this->getClinicPlan($clinicId);
         if (!$plan && $this->isApiScope()) {
@@ -155,10 +160,7 @@ class PlanGuard
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Access Denied: Context missing.");
         }
 
-        // 2. Standing check ONLY for non-web entrypoints
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId, $metricKey);
         
         $plan = $this->getClinicPlan($clinicId);
         if (!$plan && $this->isApiScope()) {
@@ -530,9 +532,7 @@ class PlanGuard
         if ($clinicId <= 0) {
             return false;
         }
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId);
 
         $grants = $this->reportGrants($clinicId);
         if ($includesFinance && !$grants['finance']) {

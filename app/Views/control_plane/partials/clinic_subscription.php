@@ -4,6 +4,10 @@ use App\Models\ClinicSubscriptionModel;
 $standing = $subscription['status'] ?? '';
 $retryOperation = $platformOutcome['retryOperation'] ?? null;
 $editable = !empty($subscription['id']) && in_array($standing, ['active', 'paused'], true);
+$activeTerm = ($subscription['stored_status'] ?? $standing) === 'active';
+$term = $activeTerm ? ClinicSubscriptionModel::evaluateStanding(['status'=>'active'] + $subscription) : null;
+$renew = in_array($term['reason'] ?? null, ['EXPIRED','GRACE'], true);
+$extendLabel = $renew ? esc(lang('UI.renewToday')) : $cl('Extend');
 $dates = [];
 foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label) {
     $dates[$field] = empty($subscription[$field]) ? ''
@@ -47,11 +51,14 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                 </div>
             <?php endforeach ?>
         </dl>
+        <?php if (isset($term['until'])): ?>
+            <p class="form-notice"><?= esc(lang('UI.subscriptionGrace', [gmdate('Y-m-d H:i', $term['until'])])) ?></p>
+        <?php endif ?>
     <?php endif ?>
     <?php if (!empty($subscription_review['replacements']) && !empty($plans)): ?>
         <p class="clinic-note"><?= esc(lang('SettingsReview.allocation')) ?></p>
     <?php endif ?>
-    <?php if ($editable): ?>
+    <?php if ($editable || $renew): ?>
         <?php $currentTerm = static function () use ($subscription, $plan_name, $displayDate, $cl) { ?>
             <strong><?= esc(lang('SettingsReview.current')) ?></strong>
             <bdi><?= esc($plan_name ?? '—') ?></bdi> · <bdi dir="ltr">#<?= (int) $subscription['id'] ?></bdi>
@@ -61,10 +68,11 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <?php endforeach ?>
         <?php }; ?>
     <?php endif ?>
-    <?php if ($editable && $standing === 'active'): ?>
+    <?php if ($activeTerm && !empty($subscription['id'])): ?>
         <details class="clinic-advanced" <?= $retryOperation === 'extend' ? 'open' : '' ?>>
-            <summary><?= $cl('Extend') ?></summary>
-            <?php $clinicForm($clinicRoute . '/subscription/extend', $cl('Extend')); ?>
+            <summary><?= $extendLabel ?></summary>
+            <?php $clinicForm($clinicRoute . '/subscription/extend', $extendLabel); ?>
+            <?php if ($renew): ?><input type="hidden" name="renew_today" value="1"><?php endif ?>
             <?php $expected(['end_at', 'updated_at']) ?>
             <p class="clinic-note" data-review-note>
                 <?php $currentTerm() ?>
@@ -78,10 +86,23 @@ $expected = static function (array $keys) use ($subscription): void { ?>
                     <option value="yearly"><?= $cl('Year') ?></option>
                 </select>
             </div>
-            <?php $clinicEnd($cl('Extend')); ?>
+            <?php $clinicEnd($extendLabel); ?>
         </details>
+        <?php if (isset($subscription['grace_days'], $subscription['end_at'])): ?>
+        <details class="clinic-advanced" <?= $retryOperation === 'grace' ? 'open' : '' ?>>
+            <summary><?= esc(lang('UI.graceDays')) ?> · <?= (int) $subscription['grace_days'] ?></summary>
+            <?php $clinicForm($clinicRoute . '/subscription/grace', esc(lang('UI.graceDays'))); ?>
+            <?php $expected(['end_at', 'updated_at', 'grace_days']) ?>
+            <p class="clinic-note" data-review-note><?php $currentTerm() ?></p>
+            <div class="form-field">
+                <label for="clinic-grace"><?= esc(lang('UI.graceDays')) ?></label>
+                <input id="clinic-grace" name="grace_days" type="number" min="0" max="65535" required value="<?= (int) $subscription['grace_days'] ?>">
+            </div>
+            <?php $clinicEnd(esc(lang('UI.settingsSave'))); ?>
+        </details>
+        <?php endif ?>
     <?php endif ?>
-    <details class="clinic-advanced" <?= !$editable || $retryOperation === 'start' ? 'open' : '' ?>>
+    <details class="clinic-advanced" <?= (!$editable && !$renew) || $retryOperation === 'start' ? 'open' : '' ?>>
         <summary><?= $cl('ShortStart') ?></summary>
         <?php if (empty($plans)): ?>
             <p><?= $cl('NoPlans') ?></p>

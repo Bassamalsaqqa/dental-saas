@@ -157,6 +157,34 @@ class ControlPlaneSubscriptionService
         });
     }
 
+    public function changeGrace(int $clinic, int $actor, array $post): array
+    {
+        $days = filter_var($post['grace_days'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0,'max_range'=>65535]]);
+        if ($days === false || !is_string($post['grace_days'] ?? null)) {
+            return ['success'=>false,'code'=>'invalid_grace'];
+        }
+        return $this->requestTransaction($actor, true, function () use ($clinic, $actor, $days, $post) {
+            $this->lockClinic($clinic);
+            $row = $this->subscriptionModel->lockCurrentSubscription($clinic);
+            $this->authorizeLocked($clinic, $actor, true);
+            if (!isset($row['grace_days'], $row['end_at']) || $row['status'] !== 'active'
+                || (int) $row['id'] !== self::positiveId($post['expected_subscription_id'] ?? null)
+                || (string) $row['grace_days'] !== ($post['expected_grace_days'] ?? null)
+                || ($row['end_at'] ?? '__NULL__') !== ($post['expected_end_at'] ?? null)
+                || ($row['updated_at'] ?? '__NULL__') !== ($post['expected_updated_at'] ?? null)) {
+                throw new \RuntimeException('STALE_STATE: Subscription changed.');
+            }
+            if (!$this->subscriptionModel->update($row['id'], ['grace_days'=>$days])) {
+                throw new \RuntimeException('Unable to set grace period.');
+            }
+            if (!$this->auditService->logEvent('subscription_grace', [
+                'actor_user_id'=>$actor, 'route'=>"/controlplane/clinics/$clinic/subscription/grace", 'method'=>'POST',
+                'metadata'=>['clinic_id'=>$clinic,'subscription_id'=>$row['id'],'before'=>(int)$row['grace_days'],'after'=>$days],
+            ], true)) throw new \RuntimeException('AUDIT_LOG_FAILED');
+            return ['success'=>true, 'code'=>'grace_saved'];
+        });
+    }
+
     /**
      * Extend an active subscription by duration, computing end date strictly from the locked row.
      */
@@ -167,7 +195,8 @@ class ControlPlaneSubscriptionService
         ?string $expectedEndAt = null,
         ?string $expectedUpdatedAt = null,
         ?string $route = '/controlplane/clinics/subscription/extend',
-        int $expectedSubscriptionId = 0
+        int $expectedSubscriptionId = 0,
+        bool $renewToday = false
     ): array {
         if ($expectedSubscriptionId <= 0) {
             return ['success' => false, 'code' => 'missing_concurrency_token'];
@@ -183,14 +212,10 @@ class ControlPlaneSubscriptionService
 
         return $this->requestTransaction($actorUserId, true, function () use (
             $clinicId, $actorUserId, $duration, $expectedEndAt,
-            $expectedUpdatedAt, $expectedSubscriptionId, $route
+            $expectedUpdatedAt, $expectedSubscriptionId, $route, $renewToday
         ) {
             $this->lockClinic($clinicId);
-            $lockedSub = $this->db->query(
-                "SELECT id, clinic_id, status, start_at, end_at, updated_at FROM clinic_subscriptions WHERE clinic_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1 FOR UPDATE",
-                [$clinicId]
-            )->getRowArray();
-
+            $lockedSub = $this->subscriptionModel->lockCurrentSubscription($clinicId);
             $this->authorizeLocked($clinicId, $actorUserId, true);
             if (!$lockedSub || ($lockedSub['status'] ?? '') !== 'active') {
                 throw new \RuntimeException('NO_ACTIVE_SUBSCRIPTION: No active subscription to extend.');
@@ -207,6 +232,13 @@ class ControlPlaneSubscriptionService
 
             // Recompute end_at strictly from locked row
             $base = $lockedSub['end_at'] ?? ClinicSubscriptionModel::nowUtc();
+            if ($renewToday) {
+                $now = time();
+                if (!in_array(ClinicSubscriptionModel::evaluateStanding($lockedSub, $now)['reason'], ['EXPIRED','GRACE'], true)) {
+                    throw new \RuntimeException('STALE_STATE: Review the current term.');
+                }
+                $base = gmdate('Y-m-d H:i:s', $now);
+            }
             $newEndAt = ClinicSubscriptionModel::resolveEndAt($duration, $base);
             if ($newEndAt === false) {
                 throw new \RuntimeException('INVALID_DURATION: Failed to resolve extended subscription end date.');
@@ -227,6 +259,7 @@ class ControlPlaneSubscriptionService
                     'clinic_id' => $clinicId,
                     'subscription_id' => (int) $lockedSub['id'],
                     'duration' => $duration,
+                    'previous_end_at'=>$lockedSub['end_at'], 'extended_from'=>$base,
                     'new_end_at' => $newEndAt,
                 ],
             ], true)) {
@@ -337,14 +370,14 @@ class ControlPlaneSubscriptionService
     {
         $routes = [];
         foreach ($ids as $id) {
-            foreach (['suspend', 'reactivate', 'terminate', 'subscription/update-dates', 'subscription/extend'] as $path) {
+            foreach (['suspend', 'reactivate', 'terminate', 'subscription/update-dates', 'subscription/extend', 'subscription/grace'] as $path) {
                 $routes["/controlplane/clinics/$id/$path"] = $id;
             }
         }
         $rows = $this->db->table('control_plane_audits')->select('route, MAX(id) AS event_id')
             ->whereIn('route', array_keys($routes))
             ->whereIn('event_type', ['clinic_suspend', 'clinic_reactivate', 'clinic_terminate',
-                'subscription_dates_update', 'subscription_extend'])
+                'subscription_dates_update', 'subscription_extend', 'subscription_grace'])
             ->groupBy('route')->get()->getResultArray();
         $events = [];
         foreach ($rows as $row) {
@@ -798,8 +831,7 @@ class ControlPlaneSubscriptionService
     private function replacementRows(int|array $clinic, bool $lock): array
     {
         return $this->db->query(
-            "SELECT id, clinic_id, plan_id, status, start_at, end_at, updated_at
-             FROM clinic_subscriptions WHERE clinic_id IN ? AND status IN ('active', 'paused') ORDER BY id"
+            "SELECT * FROM clinic_subscriptions WHERE clinic_id IN ? AND status IN ('active', 'paused') ORDER BY id"
             . ($lock ? ' FOR UPDATE' : ''),
             [(array) $clinic]
         )->getResultArray();

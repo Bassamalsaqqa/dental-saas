@@ -24,6 +24,7 @@ $routes->group('controlplane', function ($routes) {
         $routes->post('clinics', 'ControlPlane\Clinics::index'); // CP-GLASS-06
         $routes->get('clinics/(:num)', 'ControlPlane\Clinics::show/$1'); // CP-UX-20 detail
         $routes->post('clinics/(:num)/subscription/start', 'ControlPlane\Clinics::startSubscription/$1');
+        $routes->post('clinics/(:num)/subscription/grace', 'ControlPlane\Clinics::changeGrace/$1');
         $routes->post('clinics/(:num)/subscription/extend', 'ControlPlane\Clinics::extendSubscription/$1');
         $routes->post('clinics/(:num)/subscription/cancel', 'ControlPlane\Clinics::cancelSubscription/$1');
         $routes->post('clinics/(:num)/subscription/update-dates', 'ControlPlane\Clinics::updateSubscriptionDates/$1');

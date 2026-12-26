@@ -124,11 +124,16 @@ class PermissionService
         return $role ? (int) $role['id'] : null;
     }
 
-    /**
-     * Check if user has permission
-     */
+    private function blockedDuringArchive($action): bool
+    {
+        return !in_array($action, ['view','print','export','reports','calendar'], true)
+            && class_exists(\App\Filters\SubscriptionFilter::class, false)
+            && \App\Filters\SubscriptionFilter::readOnly();
+    }
+
     public function hasPermission($userId, $module, $action)
     {
+        if ($this->blockedDuringArchive($action)) return false;
         $isApi = (\App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null);
 
         // Platform Super Admin in Global Mode or validated WEB impersonation
@@ -261,6 +266,7 @@ class PermissionService
 
     private function granted(array $grants, string $module, string $action): bool
     {
+        if ($this->blockedDuringArchive($action)) return false;
         foreach ($this->getActionCandidates($action) as $candidate) {
             if (isset($grants[$module][$candidate])) {
                 return true;

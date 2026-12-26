@@ -78,7 +78,10 @@ $useDock = $segment2 === '' && in_array($segment1, ['dashboard', 'appointments',
 <div class="workspace" id="studio-workspace">
 <?= view('components/studio_impersonation_banner', ['studioImpersonating'=>$studioImpersonating, 'clinic'=>$clinic ?? []]) ?>
 <?php include APPPATH . 'Views/layouts/partials/studio_toolbar.php'; ?>
-<main id="main" class="canvas"><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?= $this->renderSection('content') ?></main>
+<main id="main" class="canvas">
+<?php if (class_exists(\App\Filters\SubscriptionFilter::class, false) && ($notice = \App\Filters\SubscriptionFilter::notice()) !== ''): ?>
+    <p class="form-notice" role="status"><?= esc($notice) ?></p>
+<?php endif ?><?php if(session('success')): ?><div class="studio-flash" role="status"><?= $studioIcon('check') ?><p><?= esc(session('success')) ?></p></div><?php endif; ?><?= $this->renderSection('content') ?></main>
 </div></div>
 <?php if ($allowSwitch): ?>
 <form method="post" action="<?= base_url('clinic/switch') ?>" id="clinic-menu" popover class="popover clinic-popover" data-studio-menu-panel>
