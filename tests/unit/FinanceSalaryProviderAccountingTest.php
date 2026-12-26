@@ -318,6 +318,21 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $method->invoke($controller, 1, 1000.00);
     }
 
+    public function testProviderHalfCentRoundingPreservesHistoricalVoidShare(): void
+    {
+        $controller = $this->createFinanceControllerWithPost([
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_payout_id'=>['7'],
+            'provider_name_snapshot'=>['Example'], 'provider_split_mode'=>['percent'], 'provider_split_value'=>['10.000'],
+        ]);
+        $normalize = new \ReflectionMethod(Finance::class, 'normalizeProviderSplitPayloads');
+        $fresh = $normalize->invoke($controller, 1, 1.15)[0];
+        self::assertSame(0.12, $fresh['provider_share_amount']);
+        $prior = [7=>['status'=>'void', 'provider_share_amount'=>'0.11']];
+        $saved = $normalize->invoke($controller, 1, 1.15, $prior)[0];
+        self::assertSame(0.11, $saved['provider_share_amount']);
+        self::assertSame(1.04, $saved['clinic_share_amount']);
+    }
+
     public function testFixedShareAboveTransactionTotalIsCapped(): void
     {
         $controller = $this->createFinanceControllerWithPost([

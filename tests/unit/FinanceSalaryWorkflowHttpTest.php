@@ -3850,6 +3850,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $after = $snapshot();
             self::assertCount(count($before[2])+1, $after[2], (string) session('error'));
             self::assertSame($valid ? '2028-02-29' : date('Y-m-d'), end($after[2])['paid_date']);
+            self::assertSame(end($after[1])['updated_at'], end($after[2])['created_at']);
+            self::assertSame('8.00', end($after[1])['provider_balance_due']);
             $before = $after;
         }
     }

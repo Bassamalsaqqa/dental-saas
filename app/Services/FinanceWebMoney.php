@@ -47,6 +47,15 @@ final class FinanceWebMoney
             }
         }
         if ($mode !== 'percent') return (string)$input;
+        return self::percentage($gross, $input);
+    }
+
+    /** Both discounts and commissions are stored to two places. Round once at the cent boundary. */
+    public static function percentage(float $gross, mixed $input): string
+    {
+        if (!self::valid($input) || (float)$input > 100) {
+            throw new \DomainException(lang('Finance.twoDecimalAmount'));
+        }
         [$whole, $fraction] = array_pad(explode('.', (string)$input), 2, '');
         $points = (int)$whole * 100 + (int)str_pad($fraction, 2, '0');
         $cents = InvoiceCorrectionMoney::nonNegative($gross);

@@ -748,7 +748,7 @@ class Finance extends BaseController
         throw new \DomainException(lang('Finance.providerPaymentDateInvalid'));
     }
 
-    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount): array
+    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount, array $locked = []): array
     {
         $enabled = filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN);
         if (!$enabled) {
@@ -800,22 +800,20 @@ class Finance extends BaseController
                 throw new \RuntimeException('Please select a valid split mode.');
             }
 
-            $rawSplit = $this->requestArrayValue('provider_split_value', $index, 0);
-            if ($splitMode === 'fixed' && !FinanceWebMoney::valid($rawSplit)) {
+            $rawSplit = $this->requestArrayValue('provider_split_value', $index);
+            $id = (int) $this->requestArrayValue('provider_payout_id', $index, 0);
+            $prior = $locked[$id] ?? null;
+            $split = $splitMode === 'percent' ? \App\Services\ProviderAllocationRoundtripPolicy::decimal($rawSplit) : $rawSplit;
+            if (!FinanceWebMoney::valid($split)) {
                 throw new \DomainException(lang('Finance.twoDecimalAmount'));
             }
-            $splitValue = floatval($rawSplit);
-            if ($splitValue < 0) {
-                throw new \RuntimeException('Provider split value must be 0 or greater.');
-            }
+            $splitValue = (float) $split;
             if ($splitMode === 'percent' && $splitValue > 100) {
                 throw new \RuntimeException('Provider split percentage cannot exceed 100.');
             }
-
-            $providerShareAmount = $splitMode === 'percent'
-                ? round($grossAmount * ($splitValue / 100), 2)
-                : min(round($splitValue, 2), round($grossAmount, 2));
-            $providerShareAmount = max(0, min($providerShareAmount, round($grossAmount, 2)));
+            // Never recalculate historical void cents. The complete original terms are checked before any write.
+            $providerShareAmount = ($prior['status'] ?? '') === 'void' ? (float) $prior['provider_share_amount']
+                : ($splitMode === 'percent' ? (float) FinanceWebMoney::percentage($grossAmount, $split) : min($splitValue, $grossAmount));
             $totalProviderShare += $providerShareAmount;
 
             $markPaidNow = ((string) $this->requestArrayValue('provider_mark_paid_now', $index, '0')) === '1';
@@ -840,7 +838,7 @@ class Finance extends BaseController
             }
 
             $payloads[] = [
-                'id' => intval($this->requestArrayValue('provider_payout_id', $index, 0)) ?: null,
+                'id' => $id ?: null,
                 'provider_type' => $providerType,
                 'provider_user_id' => $providerUserId ?: null,
                 'provider_name_snapshot' => $providerNameSnapshot,
@@ -875,220 +873,75 @@ class Finance extends BaseController
 
     private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null): void
     {
-        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount);
-        // Cooperate with same parent -> payout ordering, locking current payment rows
-        $existingRows = $lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId);
-        $existingById = [];
-        foreach ($existingRows as $row) {
-            $existingById[(int) $row['id']] = $row;
-        }
-
-        if (empty($payloads)) {
-            foreach ($existingRows as $existing) {
-                $existingId = (int) $existing['id'];
-                if (($existing['status'] ?? '') === 'void') {
-                    throw new \DomainException(lang('Finance.voidProviderAllocationProtected'));
-                }
-                $payments = $this->financeMutationService->payoutPayments($clinicId, $existingId);
-                $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
-                $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
-                $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
-                if ($payments !== [] || $actualPaid > 0) {
-                    throw new \RuntimeException('Cannot disable clinical provider compensation after payout payments are recorded.');
-                }
-            }
-            foreach ($existingRows as $existing) {
-                if (!$this->providerPayoutModel->delete((int) $existing['id'])) {
-                    throw new \RuntimeException('Failed to delete provider allocation.');
-                }
-            }
-            return;
-        }
-
-        $keptIds = [];
+        $remaining = array_column($lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId), null, 'id');
+        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount, $remaining);
         foreach ($payloads as $payload) {
-            $payoutData = [
-                'finance_id' => $financeId,
-                'patient_id' => $patientId,
-                'provider_type' => $payload['provider_type'],
-                'provider_user_id' => $payload['provider_user_id'],
-                'provider_name_snapshot' => $payload['provider_name_snapshot'],
-                'split_mode' => $payload['split_mode'],
-                'split_value' => $payload['split_value'],
-                'gross_amount' => $payload['gross_amount'],
-                'provider_share_amount' => $payload['provider_share_amount'],
-                'clinic_share_amount' => $payload['clinic_share_amount'],
-                'provider_paid_amount' => $payload['provider_paid_amount'],
-                'provider_balance_due' => $payload['provider_balance_due'],
-                'status' => $payload['status'],
-                'currency' => $payload['currency'],
-                'notes' => $payload['notes'],
-                'created_by' => $this->resolveActorUserId(),
-            ];
-
-            $payoutId = null;
-            if (!empty($payload['id'])) {
-                $payoutId = (int) $payload['id'];
-                $existing = $existingById[$payoutId] ?? null;
-                if (!$existing) {
-                    throw new \RuntimeException('A provider allocation could not be matched for update.');
-                }
-
-                if (($existing['status'] ?? '') === 'void') {
-                    $this->assertVoidProviderAllocationRoundtrip($existing, $payoutData, $payload['split_value_input'] ?? null);
-                    // Exact form roundtrips may update unrelated metadata, never void history.
-                    $keptIds[] = $payoutId;
+            $id = $payload['id'];
+            $paidNow = $payload['provider_paid_amount'];
+            // Closing reports correlate the allocation and its inline payment by event time.
+            $now = date('Y-m-d H:i:s');
+            $data = $payload + ['finance_id'=>$financeId, 'patient_id'=>$patientId, 'updated_at'=>$now];
+            unset($data['id'], $data['split_value_input'], $data['provider_payment_method'], $data['provider_paid_date']);
+            if ($id) {
+                $prior = $remaining[$id] ?? throw new \RuntimeException('A provider allocation could not be matched for update.');
+                unset($remaining[$id]);
+                if ($prior['status'] === 'void') {
+                    \App\Services\ProviderAllocationRoundtripPolicy::assertEquivalent($prior, $data, $payload['split_value_input']);
                     continue;
                 }
-
-                $payments = $this->financeMutationService->payoutPayments($clinicId, $payoutId);
-                $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
-                $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
-                $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
-
-                if ($payments !== [] || $actualPaid > 0) {
-                    if ((int) ($existing['patient_id'] ?? 0) !== $patientId
-                        || $existing['provider_type'] !== $payload['provider_type']
-                        || (int) ($existing['provider_user_id'] ?? 0) !== (int) ($payload['provider_user_id'] ?? 0)) {
+                $payments = $this->financeMutationService->payoutPayments($clinicId, $id);
+                $paid = FinanceMutationService::providerPosition(['provider_share_amount'=>$data['provider_share_amount']] + $prior, $payments)['paid'];
+                if ($payments || $paid > 0) {
+                    if ((int) $prior['patient_id'] !== $patientId || $prior['provider_type'] !== $data['provider_type']
+                        || (int) $prior['provider_user_id'] !== (int) $data['provider_user_id']
+                        || ($prior['provider_type'] === 'guest' && trim((string)$prior['provider_name_snapshot']) !== $data['provider_name_snapshot'])) {
                         throw new \RuntimeException('Cannot reassign provider allocation after payout payments are recorded.');
                     }
-                    if ($existing['provider_type'] === 'guest'
-                        && trim((string) ($existing['provider_name_snapshot'] ?? '')) !== trim((string) ($payload['provider_name_snapshot'] ?? ''))) {
-                        throw new \RuntimeException('Cannot reassign provider allocation after payout payments are recorded.');
-                    }
-                    if ((string) ($existing['currency'] ?? '') !== (string) ($payload['currency'] ?? '')) {
+                    if ($prior['currency'] !== $data['currency']) {
                         throw new \RuntimeException('Cannot change currency of a provider allocation after payout payments are recorded.');
                     }
-                    if ($payload['provider_share_amount'] < $actualPaid) {
-                        throw new \RuntimeException('Provider share cannot be lower than payout already recorded.');
-                    }
                 }
-
-                $additionalPaymentAmount = round((float) ($payload['provider_paid_amount'] ?? 0), 2);
-                $remainingBeforeInlinePayment = round(max(0, $payload['provider_share_amount'] - $actualPaid), 2);
-                if ($additionalPaymentAmount > $remainingBeforeInlinePayment) {
+                $data['provider_paid_amount'] = round($paid + $paidNow, 2);
+                $data['provider_balance_due'] = round($data['provider_share_amount'] - $data['provider_paid_amount'], 2);
+                if ($data['provider_balance_due'] < 0) {
                     throw new \RuntimeException('Provider payment cannot exceed the remaining provider balance.');
                 }
-
-                if ($additionalPaymentAmount > 0) {
-                    $inlineMethod = $payload['provider_payment_method'] ?? 'cash';
-                    if (!in_array($inlineMethod, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
-                        $inlineMethod = 'cash';
-                    }
-                    $inlineAccount = $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout');
-                    $paidDate = $payload['provider_paid_date'] ?? date('Y-m-d');
-
-                    if (!$this->providerPayoutPaymentModel->insert([
-                        'clinic_id' => $clinicId,
-                        'provider_payout_id' => $payoutId,
-                        'amount' => $additionalPaymentAmount,
-                        'payment_method' => $inlineMethod,
-                        'liquidity_account' => $inlineAccount,
-                        'paid_date' => $paidDate,
-                        'notes' => 'Paid while updating transaction',
-                        'created_by' => $this->resolveActorUserId(),
-                    ])) {
-                        throw new \RuntimeException('Failed to record provider payout payment.');
-                    }
-
-                    $actualPaid = round($actualPaid + $additionalPaymentAmount, 2);
-                }
-
-                $payoutData['provider_paid_amount'] = $actualPaid;
-                $payoutData['provider_balance_due'] = round(max(0, $payload['provider_share_amount'] - $actualPaid), 2);
-                $payoutData['status'] = $payoutData['provider_balance_due'] <= 0 ? 'paid' : ($actualPaid > 0 ? 'partial' : 'unpaid');
-                unset($payoutData['created_by']);
-                if (!$this->providerPayoutModel->update($payoutId, $payoutData)) {
+                $data['status'] = $data['provider_balance_due'] == 0 ? 'paid' : ($data['provider_paid_amount'] > 0 ? 'partial' : 'unpaid');
+                if (!$this->providerPayoutModel->update($id, $data)) {
                     throw new \RuntimeException('Failed to update provider allocation.');
                 }
             } else {
-                if (!$this->providerPayoutModel->insert($payoutData)) {
+                $data['created_by'] = $this->resolveActorUserId();
+                $data['created_at'] = $now;
+                if (!$this->providerPayoutModel->insert($data) || ($id = (int)$this->providerPayoutModel->getInsertID()) <= 0) {
                     throw new \RuntimeException('Failed to insert provider allocation.');
                 }
-                $payoutId = (int) $this->providerPayoutModel->getInsertID();
-                if ($payoutId <= 0) {
-                    throw new \RuntimeException('Failed to retrieve provider allocation ID.');
-                }
-                if ($payload['provider_paid_amount'] > 0) {
-                    $inlineMethod = $payload['provider_payment_method'] ?? 'cash';
-                    if (!in_array($inlineMethod, ['cash', 'card', 'bank_transfer', 'check', 'other'], true)) {
-                        $inlineMethod = 'cash';
-                    }
-                    $inlineAccount = $this->normalizeLiquidityAccountInput($inlineMethod, 'out', 'provider_payout');
-                    if (!$this->providerPayoutPaymentModel->insert([
-                        'clinic_id' => $clinicId,
-                        'provider_payout_id' => $payoutId,
-                        'amount' => $payload['provider_paid_amount'],
-                        'payment_method' => $inlineMethod,
-                        'liquidity_account' => $inlineAccount,
-                        'paid_date' => $payload['provider_paid_date'] ?? date('Y-m-d'),
-                        'notes' => 'Paid at transaction creation',
-                        'created_by' => $this->resolveActorUserId(),
-                    ])) {
-                        throw new \RuntimeException('Failed to record provider payout payment.');
-                    }
-                }
             }
 
-            $keptIds[] = $payoutId;
-            $this->syncProviderPayoutStatus($clinicId, $payoutId);
+            if ($paidNow > 0) {
+                $method = $payload['provider_payment_method'];
+                if (!$this->providerPayoutPaymentModel->insert([
+                    'clinic_id'=>$clinicId, 'provider_payout_id'=>$id, 'amount'=>$paidNow, 'payment_method'=>$method,
+                    'liquidity_account'=>$this->normalizeLiquidityAccountInput($method, 'out', 'provider_payout'),
+                    'paid_date'=>$payload['provider_paid_date'], 'created_by'=>$this->resolveActorUserId(),
+                    'created_at'=>$now, 'updated_at'=>$now,
+                    'notes'=>$payload['id'] ? 'Paid while updating transaction' : 'Paid at transaction creation',
+                ])) {
+                    throw new \RuntimeException('Failed to record provider payout payment.');
+                }
+            }
         }
 
-        foreach ($existingRows as $existing) {
-            $existingId = (int) $existing['id'];
-            if (in_array($existingId, $keptIds, true)) {
-                continue;
-            }
-            if (($existing['status'] ?? '') === 'void') {
+        foreach ($remaining as $id => $prior) {
+            if ($prior['status'] === 'void') {
                 throw new \DomainException(lang('Finance.voidProviderAllocationProtected'));
             }
-            $payments = $this->financeMutationService->payoutPayments($clinicId, $existingId);
-            $ledgerPaid = round(array_sum(array_column($payments, 'amount')), 2);
-            $cachedPaid = round((float) ($existing['provider_paid_amount'] ?? 0), 2);
-            $actualPaid = round(max($ledgerPaid, $cachedPaid), 2);
-            if ($payments !== [] || $actualPaid > 0) {
+            if ($this->financeMutationService->payoutPayments($clinicId, $id) || (float)$prior['provider_paid_amount'] > 0) {
                 throw new \RuntimeException('Cannot remove a provider allocation after payout payments are recorded.');
             }
-            if (!$this->providerPayoutModel->delete($existingId)) {
+            if (!$this->providerPayoutModel->delete($id)) {
                 throw new \RuntimeException('Failed to delete provider allocation.');
             }
-        }
-    }
-
-    /** Void rows are retained verbatim; form normalization is not a cancellation workflow. */
-    private function assertVoidProviderAllocationRoundtrip(array $existing, array $proposed, mixed $rawSplitValue = null): void
-    {
-        \App\Services\ProviderAllocationRoundtripPolicy::assertEquivalent($existing, $proposed, $rawSplitValue);
-    }
-
-    private function syncProviderPayoutStatus(int $clinicId, int $payoutId): void
-    {
-        $payout = $this->providerPayoutModel->findByClinic($clinicId, $payoutId);
-        if (!$payout || ($payout['status'] ?? '') === 'void') {
-            return;
-        }
-
-        $payments = $this->financeMutationService->payoutPayments($clinicId, $payoutId);
-        $totalPaid = round(array_sum(array_column($payments, 'amount')), 2);
-        $cachedPaid = round((float) ($payout['provider_paid_amount'] ?? 0), 2);
-        $effectivePaid = round(max($totalPaid, $cachedPaid), 2);
-        $share = floatval($payout['provider_share_amount'] ?? 0);
-        $balance = max(0, round($share - $effectivePaid, 2));
-
-        $status = 'unpaid';
-        if ($share <= 0 || $balance <= 0) {
-            $status = 'paid';
-        } elseif ($effectivePaid > 0) {
-            $status = 'partial';
-        }
-
-        $this->providerPayoutModel->setValidationRules([]);
-        if (!$this->providerPayoutModel->update($payoutId, [
-            'provider_paid_amount' => $effectivePaid,
-            'provider_balance_due' => $balance,
-            'status' => $status,
-        ])) {
-            throw new \RuntimeException('Failed to sync provider payout status.');
         }
     }
 
