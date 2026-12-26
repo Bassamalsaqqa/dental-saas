@@ -403,13 +403,18 @@ namespace {
             ['id'=>43, 'metadata'=>json_encode(['invoice_discount_amount'=>'5.00','booked_currency'=>'ILS'])] + $sale,
             ['id'=>42, 'entity_id'=>998, 'metadata'=>json_encode($discount)] + $sale,
             ['id'=>41, 'metadata'=>json_encode(['booked_currency'=>null] + $discount)] + $sale,
+            ['id'=>40, 'metadata'=>json_encode(['invoice_discount_amount'=>'0.00'] + $discount)] + $sale,
+            ['id'=>39, 'metadata'=>json_encode(['invoice_discount_percent'=>'100.01'] + $discount)] + $sale,
         ];
         $entries = $controller->api()->json['activities'];
         $key = lang('ActivityLog.invoiceDiscount');
         check($entries[0]['details'] === ($granted ? [$key=>'15.00 ILS (12.50%)'] : []), 'authorized invoice discount');
         check($entries[1]['details'] === ($granted ? [$key=>'5.00 ILS'] : []), 'fixed invoice discount');
         check(!$entries[2]['details'] && !$entries[3]['details'], 'unavailable record or missing unit');
+        check(!$entries[4]['details'], 'zero discount omitted');
+        check($entries[5]['details'] === ($granted ? [$key=>'15.00 ILS'] : []), 'invalid relative rate omitted');
         $csv = $controller->export()->body;
+        check((bool) preg_match('/(?<![0-9])5[.]00 ILS/', $csv) === $granted && !str_contains($csv, '100.01%'), 'fixed discount and invalid rate in export');
         check(substr_count($csv, '15.00 ILS (12.50%)') === (int) $granted, 'authorized readable discount export');
     }
     // Verify export processes >100 rows in bounded batches (<=100 rows per enrichment call),
