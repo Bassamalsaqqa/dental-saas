@@ -43,7 +43,7 @@ return [
     'backToExpiry' => 'الرجوع لتواريخ الانتهاء',
     'openSupplierBill' => 'فتح فاتورة المورّد',
     'estimatedValue' => 'قيمة المخزون التقديرية',
-    'stockReceipt' => 'استلام مخزون',
+    'stockReceipt' => 'حركة استلام المخزون',
     'stockAdjustment' => 'تعديل المخزون',
     'templateStockHelp' => 'الكمية الأولية للأصناف الجديدة صفر',
     'templateSelect' => 'اختَر قالب واحد على الأقل.',

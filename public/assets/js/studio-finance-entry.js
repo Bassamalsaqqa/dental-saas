@@ -93,19 +93,39 @@ window.initStudioFinanceEntry=(root=document)=>{
     }
   }
 
+  const quantity = form.elements.purchase_quantity;
+  const estimate = form.querySelector('[data-unit-preview]');
+  function unitPrice() {
+    if (!estimate) return;
+    const units = Number(quantity.value);
+    const cents = Math.round(Number(totalLive.value) * 100);
+    estimate.hidden = !(Number.isSafeInteger(units) && units > 0 && cents > 0);
+    estimate.querySelector('bdi').textContent = estimate.hidden ? '' :
+      (Math.round(cents / units) / 100).toFixed(2) + ' ' + form.dataset.baseCurrency;
+  }
+  quantity?.addEventListener('input', unitPrice);
+  unitPrice();
   form.addEventListener('finance:totalsUpdated',()=>{
+    unitPrice();
     if(!newBill&&!isPaidLocked()&&status?.value==='paid'&&totalLive){
       paid.value=totalLive.value;
     }
   });
 
+  // Restored and explicitly selected accounts belong to the operator.
+  let manualAccount = Boolean(account?.value);
+  account?.addEventListener('change', () => { manualAccount = Boolean(account.value); liquidity(); });
   function liquidity(){
     if(!status||!account||!method)return;
     const visible=status.value!=='pending';
     accountField.hidden=!visible;
     account.disabled=!visible;
-    if(visible && method.value && !account.value)account.value=method.value==='cash'?'safe_cash':'bank';
-    if(!visible)account.value='';
+    if (!visible) {
+      account.value = '';
+      manualAccount = false;
+    } else if (!manualAccount || !account.value) {
+      account.value = !method.value ? '' : method.value === 'cash' ? 'safe_cash' : 'bank';
+    }
   }
   function syncStatusHelp(){
     if(!methodHelp||!status)return;

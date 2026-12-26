@@ -6934,7 +6934,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     #[\PHPUnit\Framework\Attributes\TestWith([125,'1000.00','400.00','600.00','8.00'])]
     #[\PHPUnit\Framework\Attributes\TestWith([3,'100.00','40.00','60.00','33.33'])]
     #[\PHPUnit\Framework\Attributes\TestWith([3,'100.01','40.00','60.01','33.34'])]
-    public function testPurchaseCommitsStockBillAndPaymentTogetherOnce(int $units, string $total, string $paid, string $due, string $unitPrice): void
+    #[\PHPUnit\Framework\Attributes\TestWith([3,'100.00','40.00','60.00','33.33','bank_transfer'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([3,'100.01','40.00','60.01','33.34','card'])]
+    public function testPurchaseCommitsStockBillAndPaymentTogetherOnce(int $units, string $total, string $paid, string $due, string $unitPrice, string $method = 'cash'): void
     {
         [$item,$supplier] = $this->stockSupplier();
         $db = $this->db;
@@ -6946,7 +6948,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $doc->loadHTML($get->getBody(), LIBXML_NONET | LIBXML_NOERROR);
             $xpath = new \DOMXPath($doc);
             $terms = ['purchase_quantity'=>(string)$units, 'supplier_id'=>(string) $supplier, 'expense_category'=>'inventory_purchase',
-                'payment_status'=>'partial','amount_original'=>$total,'amount_paid'=>$paid,'payment_method'=>'cash',
+                'payment_status'=>'partial','amount_original'=>$total,'amount_paid'=>$paid,'payment_method'=>$method,'liquidity_account'=>$method === 'cash' ? 'safe_cash' : 'bank',
                 'paid_date'=>'2026-12-02','transaction_date'=>'2026-12-01','currency'=>'ILS','exchange_rate'=>'1'];
             foreach (['purchase_item','purchase_revision','creation_identity','request_key'] as $field) {
                 $terms[$field] = $xpath->query("//input[@name='$field']")->item(0)->getAttribute('value');
@@ -6997,7 +6999,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($due,$bill['balance_due']);
             self::assertSame([$paid],array_column($db->table('finance_payments')
                 ->where(['clinic_id'=>$this->clinic,'finance_id'=>$bill['id']])->get()->getResultArray(),'amount'));
-            if ($units === 3) {
+            $account = $terms['liquidity_account'];
+            self::assertSame($account, $db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$bill['id']])->get()->getRow('liquidity_account'));
+            if ($method !== 'cash') {
+                $this->setting('finance_auto_post_inventory_cogs', 1);
+                \Config\Services::resetSingle('settings');
+                $db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->update(['status'=>'active']);
+                $usage = new \App\Services\InventoryUsageService($db);
+                foreach ([1=>'33.34', 2=>$total === '100.00' ? '66.66' : '66.67'] as $quantity=>$expected) {
+                    $result = $usage->record($this->clinic, ['usage_date'=>date('Y-m-d'),
+                        'items'=>[['item_id'=>$item,'quantity'=>$quantity]]], $this->actor);
+                    self::assertTrue($result['success']);
+                    self::assertSame($expected, $db->table('finances')->where(['clinic_id'=>$this->clinic,
+                        'source_entity_type'=>'inventory_usage','source_entity_id'=>$result['usage_id']])->get()->getRow('total_amount'));
+                    self::assertSame($expected, $db->table('inventory_stock_movements')->where($stock + [
+                        'reference_type'=>'inventory_usage','reference_id'=>$result['usage_id']])->get()->getRow('total_cost'));
+                }
+            } elseif ($units === 3) {
                 $db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->update(['status'=>'active']);
                 $service = new \App\Services\InventoryMovementService($db);
                 $parts = [];
@@ -7016,6 +7034,36 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $db->table('inventory_stock_movements')->where($stock)->delete();
             $db->table('inventory')->where(['clinic_id'=>$this->clinic,'id'=>$item])->delete();
         }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testReturnedAndUsedPurchaseUnitsShareRemainderWithReceiptCorrections(bool $missing): void
+    {
+        [$item] = $this->stockSupplier();
+        $stock = new \App\Services\InventoryStockService($this->db);
+        $revision = fn () => $this->reviewedForm("/inventory/$item", 'receive')['record_revision'];
+        $receipt = $stock->receive($this->clinic, $item, 3, null, $revision(), '', 'ILS', purchaseCents:10000);
+        $service = new \App\Services\InventoryMovementService($this->db);
+        $correct = fn ($id, $reason) => $service->correct($this->clinic, $item, [
+            'source_movement_id'=>$id, 'adjustment'=>1, 'correction_reason'=>$reason, 'record_revision'=>$revision(),
+        ]);
+        $use = fn ($quantity) => (new \App\Services\InventoryUsageService($this->db))->record($this->clinic,
+            ['usage_date'=>date('Y-m-d'), 'items'=>[['item_id'=>$item,'quantity'=>$quantity]]], $this->actor);
+        $first = $use(1);
+        self::assertSame(33.34, $first['total_cost']);
+        $movement = $this->db->table('inventory_stock_movements')->where(['clinic_id'=>$this->clinic,
+            'inventory_id'=>$item,'reference_type'=>'inventory_usage','reference_id'=>$first['usage_id']])->get()->getRow('id');
+        if ($missing) {
+            $this->db->table('inventory_stock_movements')->where(['clinic_id'=>$this->clinic,'id'=>$movement])->update(['total_cost'=>null]);
+            self::assertSame(66.66, $use(2)['total_cost']);
+            return;
+        }
+        $correct($movement, 'unused');
+        self::assertSame(66.67, $use(2)['total_cost']);
+        $last = $correct($receipt['movement_id'], 'quantity');
+        self::assertSame(0, $last['new_quantity']);
+        self::assertSame(33.33, $last['total_cost']);
     }
 
     public function testStockReceiptBillHandoffDoesNotCreateDuplicateDocuments(): void

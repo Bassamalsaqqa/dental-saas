@@ -7,6 +7,32 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../..');
 
+// Method defaults follow the current selection until an operator chooses an account.
+{
+  const field = value => Object.assign(new EventTarget(), {value});
+  const method = field('cash'), status = field('partial'), account = field('');
+  const inputs = {'select[name=payment_status]':status, '#expenseLiquidityAccount':account,
+    '#expenseLiquidityAccountField':{}, '[data-expense-paid-amount]':{}};
+  const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:()=>false,
+    elements:{payment_method:method,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
+  const document = {querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'public/assets/js/studio-finance-entry.js'),'utf8'),{window:{},document});
+  function select(input,value,expected) {
+    input.value=value;
+    input.dispatchEvent(new Event('change'));
+    assert.equal(account.value, expected);
+  }
+  assert.equal(account.value,'safe_cash');
+  select(method,'bank_transfer','bank');
+  select(method,'cash','safe_cash');
+  select(method,'card','bank');
+  select(account,'undeposited_checks','undeposited_checks');
+  select(method,'check','undeposited_checks');
+  select(account,'','bank');
+  select(status,'pending','');
+  select(status,'partial','bank');
+}
+
 // The supplier's canonical name wins only for a linked bill.
 {
   const supplier = new EventTarget();

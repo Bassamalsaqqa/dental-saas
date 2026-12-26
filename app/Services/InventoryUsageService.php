@@ -74,7 +74,7 @@ class InventoryUsageService
                         throw new \DomainException(lang('Inventory.usagePriceInvalid'));
                     }
                     $rows[$id] = $row;
-                    $lineCost = round((float)$cost*$quantity,2);
+                    $lineCost = $this->movementService->withdrawalCost($clinicId, $id, (int) $row['quantity'], $quantity, (float) $cost);
                     if (!is_finite($lineCost) || $lineCost > 99999999.99 || round($totalCost+$lineCost, 2) > 99999999.99) {
                         throw new \DomainException(lang('Inventory.usageCostLimit'));
                     }
