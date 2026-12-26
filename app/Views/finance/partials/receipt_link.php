@@ -523,6 +523,12 @@ $jsConfig = [
             <?php
             $canFindPatient = ($panel['can_find_patient'] ?? false) === true;
             $canCreatePayment = $canFindPatient && ($panel['can_create_payment'] ?? false) === true;
+            $replacementReturn = 'finance/' . $recordId;
+            if ($canCreatePayment && $panelReturnTo !== null
+                && \App\Libraries\PatientHistoryReturn::isDestination((int) ($record['patient_id'] ?? 0), $panelReturnTo)) {
+                $ledger = (string) parse_url($panelReturnTo, PHP_URL_QUERY);
+                if (str_starts_with($ledger, 'tab=finances')) $replacementReturn .= '?' . $ledger;
+            }
             ?>
             <div class="rl-notice rl-notice--status">
                 <strong><?= $t('voidDuplicate') ?></strong>
@@ -533,7 +539,7 @@ $jsConfig = [
                     <div class="rl-actions">
                         <a class="button secondary" href="<?= esc(site_url('patient'), 'attr') ?>"><?= $t('findPatient') ?></a>
                         <?php if ($canCreatePayment): ?>
-                            <a class="button secondary" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance/' . $recordId), 'attr') ?>"><?= $t('recordVerifiedPayment') ?></a>
+                            <a class="button secondary" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', $replacementReturn), 'attr') ?>"><?= $t('recordVerifiedPayment') ?></a>
                         <?php endif ?>
                     </div>
                 <?php endif ?>

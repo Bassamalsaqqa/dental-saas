@@ -1369,6 +1369,69 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(3, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([true], 'original patient')]
+    #[\PHPUnit\Framework\Attributes\TestWith([false], 'different patient')]
+    public function testVerifiedReplacementBackPreservesOnlyTheOriginalPatientsLedger(bool $samePatient): void
+    {
+        $id = $this->insertFinance(['transaction_id' => 'VOID-RETURN']);
+        $receipt = "finance/$id";
+        $void = ['key' => bin2hex(random_bytes(16)), 'operation' => 'void', 'reason' => 'Verified error',
+            'rendered_clinic_id' => (string) $this->clinic];
+        $this->webPost("$receipt/receipt-link", $void);
+        $this->webPost("$receipt/receipt-link", ['confirm' => '1'] + $void);
+
+        $get = function (string $path): \DOMXPath {
+            $page = $this->withSession()->withHeaders([])->get($path);
+            $page->assertStatus(200);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($page->getBody(), LIBXML_NONET | LIBXML_NOERROR);
+            return new \DOMXPath($doc);
+        };
+        $ledger = 'tab=finances&ledger_sort=2&ledger_dir=asc&history_ref=' . str_repeat('a', 32)
+            . '&ledger_page=2&ledger_draft=' . str_repeat('b', 32);
+        $origin = "patient/$this->patient?$ledger";
+        $back = "string(//header[@class='fr-heading']//a/@href)";
+        $start = "//section[@id='receipt-links']//a[contains(@href,'finance/create?')]/@href";
+        $link = $get("$receipt?return_to=" . rawurlencode($origin))->evaluate("string($start)");
+        self::assertSame(workflow_context_url('finance/create?transaction_type=payment', "$receipt?$ledger"), $link);
+        $create = $get('finance/create?' . parse_url($link, PHP_URL_QUERY));
+        $form = "//form[contains(@action,'/finance/store')][.//input[@name='source_modal' and @value='finance_create']]";
+        $target = $create->evaluate("string($form//input[@name='return_to']/@value)");
+        self::assertSame("$receipt?$ledger", $target);
+        $cancel = $create->evaluate("string(//header[@class='money-heading']//a[@data-form-cancel]/@href)");
+        self::assertSame(base_url($target), $cancel);
+        $cancelled = $get($target);
+        self::assertSame(base_url($origin), $cancelled->evaluate($back));
+        self::assertSame($link, $cancelled->evaluate("string($start)"));
+
+        $payload = ['source_modal' => 'finance_create', 'creation_identity' => '1',
+            'request_key' => $create->evaluate("string($form//input[@name='request_key']/@value)"),
+            'patient_id' => (string) ($samePatient ? $this->patient : $this->secondPatient),
+            'return_to' => $target] + $this->replacementTerms();
+        $saved = $this->webPost('finance/store', $payload)->response()->getHeaderLine('Location');
+        if (!$samePatient) {
+            $newId = $this->db->table('finances')->where(['clinic_id' => $this->clinic, 'patient_id' => $this->secondPatient])
+                ->get()->getRow('id');
+            self::assertNotEmpty($newId);
+            self::assertSame(base_url("finance/$newId"), $saved);
+            return;
+        }
+        self::assertSame(base_url($target), $saved);
+        self::assertSame(base_url($origin), $get($target)->evaluate($back));
+        foreach (["patient/$this->secondPatient?$ledger", $origin . '&q=private', $origin . '&return_to=finance'] as $invalid) {
+            $page = $get("$receipt?return_to=" . rawurlencode($invalid));
+            self::assertSame(workflow_context_url('finance/create?transaction_type=payment', $receipt), $page->evaluate("string($start)"));
+        }
+        self::assertSame(base_url('finance'), $get($target . '&q=private')->evaluate($back));
+        self::assertSame(base_url('finance'), $get($target . '&return_to=finance')->evaluate($back));
+        $permission = $this->db->table('permissions')->where(['module' => 'patients', 'action' => 'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $permission])->delete();
+        $this->login();
+        $restricted = $get($target);
+        self::assertSame(base_url('finance'), $restricted->evaluate($back));
+        self::assertSame('', $restricted->evaluate("string($start)"));
+    }
+
     public function testReplacementReplayPreservesOneCollectionAndIndependentNewPayments(): void
     {
         $original = $this->insertFinance(['transaction_id' => 'ORIGINAL']);

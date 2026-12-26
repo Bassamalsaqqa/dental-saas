@@ -70,6 +70,7 @@ function view(string $name, array $data = []): string
     return json_encode(['view' => $name, 'data' => $data], JSON_THROW_ON_ERROR);
 }
 
+require $root . '/app/Libraries/PatientHistoryReturn.php';
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
 require $root . '/app/Services/StandaloneReceiptProjection.php';
 require $root . '/app/Services/FinanceTreasuryService.php';
@@ -1341,6 +1342,23 @@ foreach (['en', 'ar'] as $locale) {
     assertOk(!str_contains($body, 'ReceiptLink.') && !str_contains($body, '<form'), "No untranslated labels or automatic replacement ($locale)");
     $start = workflow_context_url('finance/create?transaction_type=payment', 'finance/42');
     assertOk(str_contains($body, 'href="' . esc($start) . '"'), "New payment does not inherit patient or financial details ($locale)");
+    $ledger = 'tab=finances&ledger_sort=2&ledger_dir=asc&history_ref=' . str_repeat('a', 32)
+        . '&ledger_page=2&ledger_draft=' . str_repeat('b', 32);
+    $origin = 'patient/17?' . $ledger;
+    $renderFrom = static fn(string $target): string => renderReceiptLink(
+        ['return_to' => $target] + $voided, ['patient_id' => 17] + $baseRecord
+    );
+    foreach (['tab=finances', $ledger, str_replace(str_repeat('b', 32), 'clear', $ledger)] as $query) {
+        $url = workflow_context_url('finance/create?transaction_type=payment', 'finance/42?' . $query);
+        assertOk(str_contains($renderFrom('patient/17?' . $query), 'href="' . esc($url) . '"'),
+            "Verified payment keeps only the original receipt and flat ledger context ($locale)");
+    }
+    foreach (['patient/18?' . $ledger, 'patient/17?tab=timeline', 'finance/7?' . $ledger,
+        $origin . '&q=private', $origin . '&return_to=finance', 'patient/17?tab=finances&ledger_draft=raw'] as $invalid) {
+        assertOk(str_contains($renderFrom($invalid), 'href="' . esc($start) . '"'),
+            "Unrelated or invalid origins cannot enter the replacement form ($locale)");
+    }
+    $checks++;
     assertOk(str_contains($body, 'href="' . site_url('patient') . '"'), "Patient search is independent of the original patient ($locale)");
     foreach ([['can_edit' => false], ['writes_enabled' => false], ['can_find_patient' => false],
         ['classification' => []], ['restricted' => true], ['history' => []]] as $override) {

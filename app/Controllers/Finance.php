@@ -2282,7 +2282,7 @@ class Finance extends BaseController
             'supports_payment_exchange_fields' => $this->supportsFinancePaymentExchangeFields(),
             'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
             'finance_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient, 'attachment'),
-            'return_to' => $returnTo
+            'return_to' => $receiptPanel['patient_ledger_return'] ?? $returnTo
         ];
 
         if ($this->request->getGet('receipt_draft') !== null && $this->hasActorPermission('finance','create')
@@ -6183,6 +6183,14 @@ class Finance extends BaseController
                 $panel['can_find_patient'] = $canEdit && $writesEnabled && $this->hasActorPermission('patients', 'view');
                 $panel['can_create_payment'] = $panel['can_find_patient'] && $patient && $unit
                     && ($record['currency'] ?? '') === $unit && $this->hasActorPermission('finance', 'create');
+                // Save and Cancel return to this receipt. Only its current patient can supply the ledger path.
+                if ($this->request->getGet('return_to') === null && $this->request->getGet('tab') === 'finances') {
+                    $patientId = (int) ($patient['id'] ?? 0);
+                    $ledger = 'patient/' . $patientId . '?' . $this->request->getUri()->getQuery();
+                    $panel['patient_ledger_return'] = $panel['can_find_patient']
+                        && \App\Libraries\PatientHistoryReturn::isDestination($patientId, $ledger) ? $ledger : 'finance';
+                    $panel['return_to'] = $panel['patient_ledger_return'];
+                }
                 return $panel;
             }
             if (!$canEdit) {
