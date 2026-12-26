@@ -60,7 +60,8 @@ $success = session()->getFlashdata('correction_success');
                         <input type="hidden" name="idempotency_key" value="<?= esc(bin2hex(random_bytes(24)), 'attr') ?>">
                         <h3 id="ic-return-<?= $applicationId ?>"><?= esc($tr('returnApplication')) ?> <bdi>#<?= esc($application['id']) ?></bdi></h3>
                         <label for="ic-return-reason-<?= $applicationId ?>"><?= esc($tr('returnReason')) ?></label>
-                        <textarea id="ic-return-reason-<?= $applicationId ?>" name="reason" maxlength="2000" required></textarea>
+                        <textarea id="ic-return-reason-<?= $applicationId ?>" data-reason-choices="<?= esc(json_encode([$tr('wrongInvoice'), $tr('duplicateCredit')]), 'attr') ?>"
+                data-required-message="<?= esc($tr('reasonRequired'), 'attr') ?>" name="reason" maxlength="2000" required></textarea>
                         <label class="ic-check"><input type="checkbox" name="confirm" value="1" required><span><?= esc($tr('returnConfirm')) ?></span></label>
                         <button class="button primary" type="submit"><?= esc($tr('returnApplication')) ?></button>
                     </form>

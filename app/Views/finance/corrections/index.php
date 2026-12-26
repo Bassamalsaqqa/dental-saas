@@ -26,7 +26,8 @@
 <label for="ic-amount"><?= esc($tr('amount')) ?></label>
 <input id="ic-amount" name="amount_original" type="text" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" maxlength="20" value="<?= esc(old('amount_original', ''), 'attr') ?>" dir="ltr" required>
 <label for="ic-reason"><?= esc($tr('reason')) ?></label>
-<textarea id="ic-reason" name="reason" minlength="3" maxlength="2000" aria-describedby="ic-reason-help" required><?= esc(old('reason', '')) ?></textarea>
+<textarea id="ic-reason" data-reason-choices="<?= esc(json_encode([$tr('priceError'), $tr('serviceCancelled')]), 'attr') ?>"
+                data-required-message="<?= esc($tr('reasonRequired'), 'attr') ?>" name="reason" minlength="3" maxlength="2000" aria-describedby="ic-reason-help" required><?= esc(old('reason', '')) ?></textarea>
 <p id="ic-reason-help" class="ic-help"><?= esc($tr('reasonHelp')) ?></p>
 <div class="ic-actions"><button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button></div>
 </form>

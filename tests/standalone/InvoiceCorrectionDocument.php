@@ -8,6 +8,8 @@ function check(bool $ok, string $message): void
 {
     if (!$ok) throw new RuntimeException($GLOBALS['locale'] . ' ' . $message);
 }
+require_once APPPATH . 'Services/FinanceWebMoney.php';
+function old($name, $default) { return $default; }
 function helper($name) {}
 function asset_version($path) { return 'fixture'; }
 function base_url($path) { return '/' . $path; }
@@ -39,6 +41,15 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
+    public function compose(bool $canWrite): string
+    {
+        $invoice = ['id'=>23, 'currency'=>'ILS', 'exchange_rate'=>1];
+        $corrections = [];
+        $idempotencyKey = 'correction-fixture-key';
+        ob_start();
+        require APPPATH . 'Views/finance/corrections/index.php';
+        return ob_get_clean();
+    }
     public function render(array $document, bool $canWrite): string
     {
         $idempotencyKey = 'allocation-fixture-key';
@@ -64,6 +75,11 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     $flash = ['correction_success'=>'<issued>'];
     $document = compact('correction') + ['applications'=>$rows, 'source_hash'=>'source-fixture'];
     $html = $view->render($document, true);
+    check(substr_count($html, 'data-reason-choices=') === 2, 'Only pending applications offer return reasons');
+    $compose = $view->compose(true);
+    check(str_contains($compose, esc(json_encode([$labels['priceError'], $labels['serviceCancelled']])))
+        && str_contains($compose, esc($labels['reasonRequired'])), 'Correction suggestions and validation');
+    check(!str_contains($view->compose(false), 'data-reason-choices='), 'No correction controls for viewer');
     foreach (['studio-corrections.css?v=fixture', 'dir="' . $dir . '"', 'href="/finance/23/corrections"',
         'href="/finance/23"', 'role="status">&lt;issued&gt;', 'DOC-17', '123.40', '20.50 ILS',
         esc($correction['reason']), $history[0]['created_at'], esc($history[0]['reason'])] as $part) {

@@ -270,7 +270,8 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
             <?php if (!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc((string) $return_to, 'attr') ?>"><?php endif ?>
             <div class="transfer-reverse-field">
                 <label for="reverse-reason-<?= $tid ?>"><?= esc($tt('reason')) ?></label>
-                <input id="reverse-reason-<?= $tid ?>" type="text" name="reason" dir="auto" maxlength="240" required>
+                <input id="reverse-reason-<?= $tid ?>" data-reason-choices="<?= esc(json_encode([$tt('wrongAccount'), $tt('wrongAmount'), $tt('duplicateTransfer')]), 'attr') ?>"
+                data-required-message="<?= esc($tt('reasonRequired'), 'attr') ?>" type="text" name="reason" dir="auto" maxlength="240" required>
             </div>
             <div class="transfer-reverse-actions">
                 <button type="submit" class="button secondary"><?= esc($tt('reviewReverse')) ?></button>
