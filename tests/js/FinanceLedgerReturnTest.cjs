@@ -221,7 +221,7 @@ test('failed or malformed reference does not navigate without a deliberate fallb
     }
 });
 
-test('browser Back waits for context verification. A different clinic or changed permission cannot inherit focus', async () => {
+test('browser Back waits for context verification. Correct can fall back only to the same visible View in the same context', async () => {
     const before = ledger({send:async()=>({response:{ok:true},result:{history_ref:'b'.repeat(32)}})});
     before.ids.historySearch.value='live';
     await before.click(1);
@@ -231,7 +231,11 @@ test('browser Back waits for context verification. A different clinic or changed
     const restricted = ledger({stored:new Map(before.stored),ref:'b'.repeat(32)});
     restricted.rows[1].links.pop();
     await restricted.back();
-    assert.deepEqual(restricted.focus,[]);
+    assert.deepEqual(restricted.focus,[[32,'view']]);
+    const removed = ledger({stored:new Map(before.stored),ref:'b'.repeat(32)});
+    removed.rows[1].links.length = 0;
+    await removed.back();
+    assert.deepEqual(removed.focus,[]);
     const back = ledger({stored:before.stored});
     back.document.body.style.visibility='hidden';
     await back.back(true);
@@ -375,4 +379,33 @@ test('unchanged restored draft uses its existing reference without POST and Sear
     page.window.applyHistoryFilters();
     assert.equal(page.navigated[1].pathname,'/patient/42');
     assert.equal(page.navigated[1].searchParams.has('ledger_draft'),false);
+});
+
+test('server sorting keeps the applied direction and chooser until new rows arrive', () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const init = history.slice(history.indexOf('function initializePatientRecordTables('),history.lastIndexOf("document.addEventListener('DOMContentLoaded'"))
+        .replace(/<\?=.+?\?>/g,'label');
+    const control = () => Object.assign(new EventTarget(), {
+        attrs:{},textContent:'field', add(){},replaceChildren(button){this.button=button;},
+        getAttribute(name){return this.attrs[name];},setAttribute(name,value){this.attrs[name]=value;},
+        removeAttribute(name){delete this.attrs[name];}
+    });
+    const cells = [control(),control(),control()];
+    let select;
+    const table = {dataset:{recordType:'finances'},tHead:{rows:[{cells}]},
+        createCaption:()=>({append(node){select=node;}})};
+    const attempts = [];
+    vm.runInNewContext(init+'\ninitializePatientRecordTables();',{
+        document:{querySelectorAll:()=>[table],createElement:control,
+            getElementById:()=>({dataset:{ledgerReturn:'patient/42?tab=finances&ledger_sort=0&ledger_dir=desc'}})},
+        location:{origin:'https://studio.invalid'},URL,Option:class {},
+        sortPatientRecordTable:(_,index,dir)=>attempts.push([index,dir])
+    });
+    select.value='1-asc';
+    select.dispatchEvent(new Event('change'));
+    cells[1].button.dispatchEvent(new Event('click'));
+    assert.deepEqual(attempts,[[1,'asc'],[1,'asc']]);
+    assert.equal(select.value,'0-desc');
+    assert.equal(cells[0].getAttribute('aria-sort'),'descending');
+    assert.equal(cells[1].getAttribute('aria-sort'),undefined);
 });

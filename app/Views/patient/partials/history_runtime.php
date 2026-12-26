@@ -426,7 +426,9 @@
                 chooser.value = index + '-' + direction;
             };
             const sort = (index, direction) => {
-                update(index, direction);
+                // Only the next server page can confirm a new sort for this ledger.
+                if (ledger) chooser.value = appliedSort;
+                else update(index, direction);
                 sortPatientRecordTable(table, index, direction);
             };
             headers.forEach((header, index) => {
@@ -444,15 +446,16 @@
                 });
                 header.replaceChildren(button);
             });
-            chooser.addEventListener('change', () => {
-                const [index, direction] = chooser.value.split('-');
-                sort(Number(index), direction);
-            });
             if (ledger) {
                 const params = new URL(ledger.dataset.ledgerReturn, location.origin).searchParams;
                 const index = Number(params.get('ledger_sort'));
                 if (headers[index]) update(index, params.get('ledger_dir') === 'asc' ? 'asc' : 'desc');
             }
+            const appliedSort = chooser.value;
+            chooser.addEventListener('change', () => {
+                const [index, direction] = chooser.value.split('-');
+                sort(Number(index), direction);
+            });
         });
     }
 

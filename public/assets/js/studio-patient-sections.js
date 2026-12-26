@@ -176,9 +176,11 @@ window.addEventListener('pageshow', event => {
    chooser.value = saved.sort;
    chooser.dispatchEvent(new Event('change'));
   }
+  const actions = row ? [...row.querySelectorAll('.patient-table-action')].filter(node => node.getClientRects().length) : [];
   const link = tab === 'timeline'
    ? contextLinks.find(node=>node.matches('#timeline-content a.patient-timeline-link') && node.href===saved.timeline)
-   : row && [...row.querySelectorAll('.patient-table-action')].find(node=>node.dataset.ledgerAction === saved.action);
+   : actions.find(node => node.dataset.ledgerAction === saved.action)
+     || actions.find(node => node.dataset.ledgerAction === 'view');
   if (!link?.getClientRects().length) return;
   const active = document.activeElement;
   if (active !== document.body && active !== link && active !== document.getElementById(tab + '-tab')) return;
