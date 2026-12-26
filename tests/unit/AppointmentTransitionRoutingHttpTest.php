@@ -1222,6 +1222,9 @@ PHP;
             'status'=>'in_chair', 'return_to'=>"appointment/$id"];
         if ($queue) {
             $review = $this->receptionPage("appointment/$id");
+            $busyOption = $review->query("//select[@name='room_id']/option[@value='$room' and @disabled]");
+            self::assertCount(1, $busyOption);
+            self::assertStringContainsString(lang('Studio.busyNow'), $busyOption->item(0)->textContent);
             foreach (['provider_user_id','room_id'] as $field) {
                 self::assertCount(1, $review->query("//fieldset[@id='assign-chair']//select[@name='$field' and @required]/option[1][@value='']"));
             }

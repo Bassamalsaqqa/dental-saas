@@ -49,6 +49,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
     <div class="visit-heading">
         <h1><?= esc(lang('Studio.day')) ?></h1>
         <?php if ($canBook): ?>
+            <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
             <a class="button primary" data-booking-create-open href="<?= esc(workflow_context_url($bookingPath, $listReturn), 'attr') ?>">
                 <?= $studioIcon('plus') ?><?= esc(lang('Studio.book')) ?>
             </a>

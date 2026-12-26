@@ -895,7 +895,6 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   okHarness.doc.fire('click', { button: 0, target: okHarness.trigger });
   okHarness.dateInput.value = '2026-12-07';
   const review = new MockNode('p', {'data-booking-review': ''});
-  review.dataset.appointmentIdLabel = 'رقم الموعد:';
   const lines = ['ريم · F-006', 'متابعة · Doctor · Room one', '7 ديسمبر 2026 · 10:00'];
   review.childNodes = lines.map(textContent => ({
     cloneNode: deep => {
@@ -909,8 +908,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   await new Promise(setImmediate);
   assert.equal(okHarness.success.hidden, false);
   const saved = okHarness.success.querySelector('[data-intake-saved-name]');
-  assert.deepEqual(saved.children.map(node => node.textContent), [...lines, '#247']);
-  assert.equal(saved.children.at(-1).dir, 'ltr');
+  assert.deepEqual(saved.children.map(node => node.textContent), lines);
   assert.equal(okHarness.recordLink.href, 'https://example.test/appointment/247?return_to=appointments%3Fdate%3D2026-12-08');
   assert.equal(okHarness.events.at(-1).type, 'studio:appointment-created');
   okHarness.anotherBtn.fire('click');

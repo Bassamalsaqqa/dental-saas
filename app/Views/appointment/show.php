@@ -110,7 +110,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 <?php endif ?>
     </nav>
 </header>
-<?php if (isset($transition_retry['message'])): ?>
+<?php if (isset($transition_retry['message']) && !($waiting && $transition_retry['message'] === 'Studio.walkInBusy' && !empty($walk_in_resources) && in_array('in_chair', $allowedVisitStages, true))): ?>
     <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang($transition_retry['message'])) ?></p>
 <?php elseif(session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php if (!empty($schedule_amendment)): ?>
@@ -205,22 +205,33 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                             <input type="hidden" name="assign_walk_in" value="1">
                             <fieldset id="assign-chair" class="form-section">
                                 <legend><?= esc(lang('Studio.chooseChair')) ?></legend>
-                                <label><?= esc(lang('DoctorScheduling.doctorRequired')) ?>
-                                    <select name="provider_user_id" required>
-                                        <option value=""><?= esc(lang('DoctorScheduling.selectDoctor')) ?></option>
-                                        <?php foreach ($walk_in_resources['providers'] as $provider): ?>
-                                            <option value="<?= (int) $provider['user_id'] ?>"><?= esc($provider['name']) ?></option>
-                                        <?php endforeach ?>
-                                    </select>
-                                </label>
-                                <label><?= esc(lang('ClinicRooms.required')) ?>
-                                    <select name="room_id" required>
-                                        <option value=""><?= esc(lang('ClinicRooms.select')) ?></option>
-                                        <?php foreach ($walk_in_resources['rooms'] as $room): ?>
-                                            <option value="<?= (int) $room['id'] ?>"><?= esc($room['name']) ?></option>
-                                        <?php endforeach ?>
-                                    </select>
-                                </label>
+                                <?php if (($transition_retry['message'] ?? '') === 'Studio.walkInBusy'): ?>
+                                    <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.walkInBusy')) ?></p>
+                                <?php endif ?>
+                                <?php $refresh = false; foreach ([
+                                    ['provider_user_id', 'providers', 'user_id', 'DoctorScheduling.doctorRequired', 'DoctorScheduling.selectDoctor'],
+                                    ['room_id', 'rooms', 'id', 'ClinicRooms.required', 'ClinicRooms.select'],
+                                ] as [$field, $group, $key, $label, $prompt]):
+                                    $items = $walk_in_resources[$group] ?? [];
+                                    $busy = array_column($items, 'busy');
+                                    $free = count($busy) - count(array_filter($busy));
+                                    $refresh = $refresh || ($busy && $free < count($items));
+                                ?>
+                                    <div class="form-field">
+                                        <label for="<?= esc($field) ?>"><?= esc(lang($label)) ?></label>
+                                        <select id="<?= esc($field) ?>" name="<?= esc($field) ?>" required>
+                                            <option value=""><?= esc(lang($prompt)) ?><?= $busy ? ' · '.esc(lang('Studio.availableNow')).' ('.$free.')' : '' ?></option>
+                                            <?php foreach ($items as $item): ?>
+                                                <option value="<?= (int)$item[$key] ?>" <?= !empty($item['busy']) ? 'disabled' : '' ?>>
+                                                    <?= esc($item['name']) ?><?= isset($item['busy']) ? ' · '.esc(lang($item['busy'] ? 'Studio.busyNow' : 'Studio.availableNow')) : '' ?>
+                                                </option>
+                                            <?php endforeach ?>
+                                        </select>
+                                    </div>
+                                <?php endforeach ?>
+                                <?php if ($refresh): ?>
+                                    <a class="button secondary" href="<?= esc(base_url($visitDestination).'#assign-chair', 'attr') ?>"><?= esc(lang('Studio.refreshAvailability')) ?></a>
+                                <?php endif ?>
                             </fieldset>
                         <?php endif ?>
                         <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_override'])): ?>

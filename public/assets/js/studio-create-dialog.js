@@ -4,6 +4,10 @@
  document.querySelectorAll('[data-studio-create-dialog]').forEach(dialog=>{if(dialog.dataset.createBound)return;dialog.dataset.createBound='true';
  const form=dialog.querySelector('form'),feedback=dialog.querySelector('[data-create-feedback]'),discard=dialog.querySelector('[data-create-discard]'),success=dialog.querySelector('[data-create-success]');
  const patient=dialog.dataset.createKind==='patient';
+ const arrival = !patient && form.querySelector('#bookingWalkIn');
+ if (arrival?.dataset?.queueReady === '1') {
+    document.querySelectorAll('[data-walk-in-open]').forEach(button => button.hidden = false);
+ }
  const focusFirst=()=>{const first=form.querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])');if(!first)return;form.dataset.studioAutofocus='1';try{first.focus();}finally{delete form.dataset.studioAutofocus;}};
  const fields=()=>Array.from(form.elements).filter(e=>e.name&&!['hidden','submit','button'].includes(e.type));
  const snapshot=()=>JSON.stringify(fields().map(e=>[e.name,e.type==='checkbox'||e.type==='radio'?e.checked:e.value]));
@@ -26,7 +30,13 @@
  });
  const fieldErrors=[];
  function clearFeedback(){if(refreshSlots)refreshSlots.hidden=true;if(fallback)fallback.hidden=!!bookingButton && opener===bookingButton;recovery.hidden=true;feedback.hidden=true;feedback.querySelector('p').textContent='';feedback.querySelector('ul').replaceChildren();while(fieldErrors.length)fieldErrors.pop()();}
- function reset(){form.reset();form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','false');window.initPatientCreateForms?.(form);form.__syncPatientCreateForm?.();clearFeedback();if(!patient&&recovery&&defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}uncertain=false;denied=false;controls().forEach(b=>b.disabled=false);form.hidden=false;success.hidden=true;discard.hidden=true;dialog.classList.remove('is-confirming');original=snapshot();}
+ function reset(){
+    const title = dialog.querySelector('#booking-create-title');
+    if (title) {
+        title.hidden = false;
+        dialog.setAttribute('aria-labelledby', title.id);
+    }
+    form.reset();form.querySelector('#optionalEnabled')?.setAttribute('aria-expanded','false');window.initPatientCreateForms?.(form);form.__syncPatientCreateForm?.();clearFeedback();if(!patient&&recovery&&defaultReconcileHref){recovery.href=defaultReconcileHref;recovery.setAttribute('href',defaultReconcileHref);}uncertain=false;denied=false;controls().forEach(b=>b.disabled=false);form.hidden=false;success.hidden=true;discard.hidden=true;dialog.classList.remove('is-confirming');original=snapshot();}
  // Restore focus now. A queued close event can steal the next keystroke.
  function closeDialog(target=opener){dialog.close();target?.focus();opener=null;}
  function askClose(){if(busy)return;if(uncertain||denied){unresolved();return;}if(!discard.hidden){afterDiscard=null;discard.hidden=true;dialog.classList.remove('is-confirming');lastFocused?.focus();return;}if(form.hidden||snapshot()===original){closeDialog();return;}lastFocused=document.activeElement;discard.hidden=false;dialog.classList.add('is-confirming');discard.querySelector('[data-intake-keep]').focus();}
@@ -76,7 +86,8 @@
     });
  }
  document.addEventListener('click', event => {
-    const link = event.target.closest(patient ? '[data-patient-create-open]' : '[data-booking-create-open]');
+    const link = event.target.closest(patient ? '[data-patient-create-open]' : '[data-booking-create-open]')
+        || (arrival && event.target.closest('[data-walk-in-open]'));
     if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const fromBooking = link === bookingButton;
     if (patient && dialog.hasAttribute('data-booking-only') && !fromBooking) return;
@@ -104,8 +115,15 @@
         saveOnly.classList.toggle('secondary', !fromBooking);
     }
     if (saveOnly && !saveBook) saveOnly.textContent = saveOnlyLabel;
-    if (saveOnly && stagePatient()) saveOnly.textContent = bookingButton.dataset.pendingIntake;
+    if (saveOnly && stagePatient()) {
+        saveOnly.textContent = bookingButton.form.querySelector('#bookingWalkIn')?.checked
+            ? bookingButton.dataset.pendingArrival : bookingButton.dataset.pendingIntake;
+    }
     reset();
+    if (arrival && link.hasAttribute('data-walk-in-open')) {
+        arrival.checked = true;
+        original = snapshot();
+    }
     const nextField = fromBooking && prefillBookingPhone();
     dialog.showModal();
     if (nextField) nextField.focus();
@@ -165,7 +183,16 @@
     reset();
     finish();
  });
- dialog.querySelector('[data-intake-another]').addEventListener('click',()=>{reset();focusFirst();dialog.dispatchEvent(new Event('studio:create-open'));});
+ dialog.querySelector('[data-intake-another]').addEventListener('click',() => {
+    const again = arrival && arrival.checked;
+    reset();
+    if (again) {
+        arrival.checked = true;
+        original = snapshot();
+    }
+    focusFirst();
+    dialog.dispatchEvent(new Event('studio:create-open'));
+ });
 
  window.addEventListener('beforeunload',event=>{if(busy||uncertain||(dialog.open&&!form.hidden&&snapshot()!==original)){event.preventDefault();event.returnValue='';}});
  form.addEventListener('submit',async event=>{
@@ -174,7 +201,7 @@
   const data=new FormData(form);if(event.submitter?.name)data.set(event.submitter.name,event.submitter.value);
   if (stagePatient()) data.set('booking_only','1');
   const name=document.querySelector('meta[name=csrf-name]')?.content,token=document.querySelector('meta[name=csrf-token]')?.content;if(name&&token)data.set(name,token);
-  busy=true;clearFeedback();if(!patient)syncReconcileDate(String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
+  busy=true;clearFeedback();if(!patient)syncReconcileDate(data.get('walk_in') === '1' ? arrival.dataset.today : String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
   if (patient) form.dispatchEvent(new Event('studio:patient-saving'));
   let rejectedPatient = null;
   const savedName=patient?[data.get('first_name'),data.get('last_name')].filter(Boolean).join(' '):[data.get('appointment_date'),data.get('appointment_time')].filter(Boolean).join(' ');
@@ -250,17 +277,25 @@
    const review = !patient && form.querySelector('[data-booking-review]');
    const bookingTitle = !patient && dialog.querySelector('#booking-created-title');
    if (bookingTitle) {
+       const title = dialog.querySelector('#booking-create-title');
+       if (title) {
+           title.hidden = true;
+           dialog.setAttribute('aria-labelledby', bookingTitle.id);
+       }
        bookingTitle.dataset.booked ??= bookingTitle.textContent;
-       bookingTitle.textContent = data.get('walk_in') === '1' ? payload.message : bookingTitle.dataset.booked;
+       const arrived = data.get('walk_in') === '1';
+       bookingTitle.textContent = arrived ? payload.message : bookingTitle.dataset.booked;
+       for (const action of success.querySelectorAll('[data-arrival]')) {
+           action.dataset.booked ??= action.textContent;
+           action.textContent = arrived ? action.dataset.arrival : action.dataset.booked;
+       }
+       const calendar = success.querySelector('[data-intake-schedule]');
+       if (calendar) calendar.hidden = arrived;
    }
    if (review && !review.hidden && review.childElementCount) {
-       const reference = document.createElement('bdi');
-       reference.dir = 'ltr';
-       reference.textContent = '#' + id;
-       confirmation.replaceChildren(...Array.from(review.childNodes, node => node.cloneNode(true)),
-           review.dataset.appointmentIdLabel + ' ', reference);
+       confirmation.replaceChildren(...Array.from(review.childNodes, node => node.cloneNode(true)));
    } else {
-       confirmation.textContent = savedName + ' · #' + id;
+       confirmation.textContent = patient ? savedName + ' · #' + id : savedName;
    }
    const recordLink = dialog.querySelector('[data-intake-record]');
    if (recordLink) {

@@ -88,6 +88,7 @@ $renderUnavailable = static function (): void { ?>
         </a>
       <?php endif ?>
       <?php if ($openBooking): ?>
+            <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
         <a class="dashboard-btn-primary button primary" data-booking-create-open href="<?= base_url('appointment/create?return_to=dashboard') ?>">
           <?= $studioIcon('plus') ?>
           <span><?= esc(lang('Studio.deskBook')) ?></span>

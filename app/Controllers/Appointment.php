@@ -797,7 +797,7 @@ class Appointment extends BaseController
         $data = [
             'walk_in_resources' => \App\Services\AppointmentEffectiveSchedule::needsChair($appointment)
                 && has_permission('appointments', 'edit')
-                ? $this->providerDirectoryService->getBookingContextForPresentation((int) $clinicId) : null,
+                ? $this->schedulingService->walkInResources((int) $clinicId, $appointment) : null,
             'transition_retry' => $transitionRetry,
             'languageRetry' => $transitionRetry['languageRetry'] ?? null,
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],

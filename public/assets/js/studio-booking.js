@@ -92,6 +92,13 @@ async function load(event) {
     walkIn.parentElement.hidden = !available;
     const now = available && walkIn.checked;
     submit.textContent = now ? walkIn.dataset.save : bookLabel;
+    const title = owner?.querySelector?.('#booking-create-title');
+    const typeLabel = appointmentType?.labels?.[0];
+    for (const [element, label] of [[title, walkIn.dataset.save], [typeLabel, walkIn.dataset.typeLabel]]) {
+        if (!element || !label) continue;
+        element.dataset.bookingLabel ??= element.textContent;
+        element.textContent = now ? label : element.dataset.bookingLabel;
+    }
     const heading = booking.querySelector('[data-booking-schedule]');
     if (heading) heading.hidden = now && walkIn.dataset.queueReady === '1';
     const fields = walkIn.dataset.queueReady === '1' ? [date, time, resource, room] : [date, time];

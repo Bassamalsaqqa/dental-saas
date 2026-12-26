@@ -1140,6 +1140,42 @@ class AppointmentSchedulingService
         return min(count($context['providers']), count($context['rooms']));
     }
 
+    /** Advisory only. Starting a visit repeats the check under the clinic lock. */
+    public function walkInResources(int $clinic, array $visit): array
+    {
+        $context = $this->directoryService->getBookingContextForPresentation($clinic);
+        if (empty($context['queue_ready'])) return $context;
+        try {
+            return $this->withAvailability($context, $clinic, $visit);
+        } catch (\Throwable $error) {
+            log_message('warning', 'Walk-in availability unavailable: {type}', ['type'=>get_class($error)]);
+            return $context;
+        }
+    }
+
+    private function withAvailability(array $context, int $clinic, array $visit): array
+    {
+        $zone = $this->clinicSettings->timezone($clinic);
+        $now = ClinicTemporalPolicyService::now($zone);
+        $day = $now->format('Y-m-d');
+        $hours = $this->clinicSettings->hours($clinic);
+        $open = in_array(strtolower($now->format('l')), $hours['days'], true)
+            && $now->format('H:i') >= $hours['start']
+            && $now->modify('+'.(int)$visit['duration'].' minutes')->format('H:i') <= $hours['end'];
+        $rows = $this->reservations($clinic, $day, (int)$visit['id'], false);
+        $capacity = min(count($context['providers']), count($context['rooms']));
+        foreach (['providers'=>'user_id', 'rooms'=>'id'] as $group=>$field) {
+            foreach ($context[$group] as $index=>$item) {
+                $id = (int)$item[$field];
+                $context[$group][$index]['busy'] = !$open || ClinicScheduleAvailabilityService::conflicts(
+                    $rows, $day, $now->format('H:i'), (int)$visit['duration'], $zone,
+                    $group === 'providers' ? $id : -1, $group === 'rooms' ? $id : -1, $capacity
+                );
+            }
+        }
+        return $context;
+    }
+
     private function reservations(int $clinicId, string $date, ?int $excludeId, bool $lock): array
     {
         $schedule = new AppointmentEffectiveSchedule($this->db);
