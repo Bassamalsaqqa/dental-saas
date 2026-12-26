@@ -17,7 +17,7 @@ use DOMXPath;
  * - Header with column heads (Time & duration, Name, Resource, Status, Actions) and Actions head
  * - Single semantic list/listitem DOM convertible from desktop rows to mobile cards
  * - Arrival form for scheduled/confirmed
- * - Ready form for arrived
+ * - Start visit form for arrived
  * - Start visit form for ready ('بدء الزيارة / Start visit')
  * - In-chair actions: direct clinical encounter link + Ready for reception form ('جاهز للاستقبال / Ready for reception')
  * - Direct clinical encounter action variations (single, multiple, none)
@@ -154,21 +154,21 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertSame('Arrival', trim($button2->item(0)->textContent));
     }
 
-    public function testReadyActionRenderedForArrivedWhenPermitted(): void
+    public function testStartVisitActionRenderedForArrivedWhenPermitted(): void
     {
         [$html, $dom, $xpath] = $this->renderDashboardView('all_stages', true, 'en');
 
-        // Check arrived row Ready form (id=103)
+        // Check arrived row Start visit form (id=103)
         $form = $xpath->query('//*[@data-visit-id="103"]//form[@data-appointment-transition]');
         $this->assertSame(1, $form->length);
         $statusInput = $xpath->query('.//input[@name="status"]', $form->item(0));
-        $this->assertSame('ready', $statusInput->item(0)->getAttribute('value'));
+        $this->assertSame('in_chair', $statusInput->item(0)->getAttribute('value'));
         $expectedInput = $xpath->query('.//input[@name="expected_status"]', $form->item(0));
         $this->assertSame('arrived', $expectedInput->item(0)->getAttribute('value'));
 
         $button = $xpath->query('.//button[@type="submit"]', $form->item(0));
         $this->assertSame(1, $button->length);
-        $this->assertSame('Ready', trim($button->item(0)->textContent));
+        $this->assertSame('Start visit', trim($button->item(0)->textContent));
     }
 
     public function testStartVisitActionRenderedForReadyWhenPermitted(): void
@@ -376,7 +376,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $expected = [
             '101' => ['patient' => 'Scheduled Patient', 'action' => 'button', 'text' => 'Arrival', 'label' => 'Arrival - Scheduled Patient'],
             '102' => ['patient' => 'Confirmed Patient', 'action' => 'button', 'text' => 'Arrival', 'label' => 'Arrival - Confirmed Patient'],
-            '103' => ['patient' => 'Arrived Patient', 'action' => 'button', 'text' => 'Ready', 'label' => 'Ready - Arrived Patient'],
+            '103' => ['patient' => 'Arrived Patient', 'action' => 'button', 'text' => 'Start visit', 'label' => 'Start visit - Arrived Patient'],
             '104' => ['patient' => 'Ready Patient', 'action' => 'button', 'text' => 'Start visit', 'label' => 'Start visit - Ready Patient'],
             '106' => ['patient' => 'Checkout Patient', 'action' => 'a', 'text' => 'View', 'label' => 'View - Checkout Patient'],
         ];
@@ -414,7 +414,7 @@ final class DashboardTodayTableTemplateTest extends CIUnitTestCase
         $this->assertSame(1, $btn101->length);
         $this->assertStringContainsString('Scheduled Patient', $btn101->item(0)->getAttribute('aria-label'));
 
-        // Check arrived row in Arabic (ready action)
+        // Check arrived row in Arabic (start visit action)
         $btn103 = $xpath->query('//*[@data-visit-id="103"]//button[@type="submit"]');
         $this->assertSame(1, $btn103->length);
         $this->assertStringContainsString('Arrived Patient', $btn103->item(0)->getAttribute('aria-label'));

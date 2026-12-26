@@ -860,7 +860,6 @@ class AppointmentSchedulingService
             }
             $this->writeActivityLog($validClinicId, $validActorId, $actionLog, $appointmentId, 'appointment.' . $actionLog, $now, $metadata);
 
-            $pending?->consume();
             if ($this->db->transStatus() === false || !$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
             $committed = true;
             $committedId = $appointmentId;
@@ -884,6 +883,8 @@ class AppointmentSchedulingService
         // 22. Post-commit operations (only after actual commit success; never roll back or fail a committed write)
         $freshAppointment = $verifiedAppointment;
         try {
+            // A failed commit must leave the intake available. The committed audit guards replay.
+            $pending?->consume();
             $postCommitRow = $amending ? $verifiedAppointment : $this->readTenantAppointment($validClinicId, (int) $committedId);
             if ($postCommitRow !== null) {
                 $freshAppointment = $postCommitRow;

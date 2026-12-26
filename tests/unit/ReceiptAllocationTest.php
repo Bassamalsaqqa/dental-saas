@@ -295,6 +295,52 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    private function recordWebPayment(int $clinic, string $paid): void
+    {
+        $hash = service('security')->getHash();
+        $sec = config('Security');
+        $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
+        $normalPost = $this->postRenderedFields('/finance/store', [
+            'patient_id'=>(string)$this->patient, 'transaction_type'=>'payment',
+            'amount_original'=>'75.00', 'currency'=>'ILS', 'payment_method'=>'cash',
+            'liquidity_account'=>'safe_cash', 'exchange_rate'=>'1', 'description'=>'Synthetic receipt',
+            'rendered_clinic_id'=>(string)$clinic,
+            'service_type'=>'other', 'paid_date'=>$paid, 'transaction_date'=>$paid,
+            'rendered_context'=>\App\Libraries\StudioContext::marker(), $sec->tokenName=>$hash,
+        ]);
+        $normalPost->assertRedirect();
+        if (str_contains($normalPost->getRedirectUrl(), 'retry=')) {
+            $retry = \App\Libraries\FormRetry::take(session(), 'finance/create', explode('retry=', $normalPost->getRedirectUrl())[1]);
+            self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
+        }
+    }
+
+    public function testUnappliedWebPaymentRetainsItsCreditAcrossBusinessDays(): void
+    {
+        $this->ensureLinkSchema();
+        $clinic = $this->clinic;
+        $today = $this->day();
+        foreach ([$today, $this->shiftDay($today, -2)] as $paid) {
+            $this->recordWebPayment($clinic, $paid);
+            $payment = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'patient_id'=>$this->patient,
+                'transaction_type'=>'payment', 'paid_date'=>$paid])->get()->getRowArray();
+            self::assertNotNull($payment);
+            $payment['booked_currency'] = (new \App\Services\FinanceBookedCurrency($this->db))
+                ->documentUnit($clinic, (int) $payment['id']);
+            self::assertSame('ILS', $payment['booked_currency']);
+            $allocation = new \App\Services\ReceiptAllocation($this->db);
+            foreach ([0, 1, 31, 366] as $offset) {
+                $asOf = (new \DateTimeImmutable($today))->modify("+$offset days")->format('Y-m-d');
+                $restrictions = $allocation->batchLedgerRestrictions($clinic, [$payment], $asOf);
+                $credits = $allocation->patientCredits($clinic, [$payment], $asOf, $restrictions);
+                self::assertSame([(int) $payment['id'] => 7500], $credits);
+                $account = \App\Services\FinanceDocumentSummary::patientAccount([$payment], [], [], 'ILS', $asOf, $credits);
+                self::assertSame(-7500, $account['net_cents']);
+            }
+        }
+        $this->withSession()->get("/patient/{$this->patient}?tab=finances")->assertSee('150.00 ILS');
+    }
+
     public function testPatientStatementTracksExistingCashThroughAllocationReleaseAndVoid(): void
     {
         $this->ensureLinkSchema();
@@ -322,6 +368,12 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertSame(0, $cash['refunds']);
         };
 
+        $overview = $this->withSession()->get("/patient/{$this->patient}");
+        $overview->assertOK();
+        $html = $overview->response()->getBody();
+        self::assertStringContainsString('data-deferred-ledger', $html);
+        self::assertStringNotContainsString('class="patient-finance-workspace"', $html);
+        self::assertStringContainsString('finance/' . $invoice . '?', html_entity_decode($html));
         $assertStatement(6910, 8600, 1690, 1690);
         $due = 8600;
         foreach ($receipts as $amount => $receipt) {
@@ -342,9 +394,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
     public function testMonthlyRevenuePreservesSparseYearsAndContinuousRanges(): void
     {
         $this->ensureLinkSchema();
-        $this->record(125, true, '2025-12-31');
-        $this->record(100, true, '2026-01-01');
-        $this->record(25, true, '2026-01-02', ['transaction_type' => 'refund']);
+        $this->db->table('settings')->where(['clinic_id'=>$this->clinic, 'setting_key'=>'currency'])
+            ->update(['created_at'=>'2025-12-31 00:00:00', 'updated_at'=>'2025-12-31 00:00:00']);
+        $this->record(125, true, '2025-12-31', ['transaction_date' => '2026-01-01']);
+        $this->record(100, true, '2026-01-01', ['transaction_date' => '2025-12-30']);
+        $this->record(25, true, '2026-01-02', ['transaction_type' => 'refund', 'transaction_date' => '2026-02-01']);
         $this->record(40, true, '2026-03-31');
         $this->record(90, true, '2026-04-01');
         $invoice = $this->record(500, false, '2026-01-15');
@@ -376,6 +430,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-31', '2026-04-01');
         self::assertSame(['2025-12','2026-01','2026-02','2026-03','2026-04'], array_column($range, 'month_key'));
         self::assertSame([125.0, 155.25, 0.0, 49.75, 69.75], array_column($range, 'total_amount'));
+        $this->record(5, true, '2025-12-30');
+        $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-30', '2026-01-31');
+        self::assertSame([null, 155.25], array_column($range, 'total_amount'));
     }
 
     public function testCashAndDebtAreConserved(): void
@@ -2075,22 +2132,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 
         // Post a later ₪75 receipt through the NORMAL web creation workflow while receiptLinksEnabled=false.
         $countBeforeNormal = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->countAllResults();
-        $hash = service('security')->getHash();
-        $sec = config('Security');
-        $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
-        $normalPost = $this->postRenderedFields('/finance/store', [
-            'patient_id'=>(string)$this->patient, 'transaction_type'=>'payment',
-            'amount_original'=>'75.00', 'currency'=>'ILS', 'payment_method'=>'cash',
-            'liquidity_account'=>'safe_cash', 'exchange_rate'=>'1', 'description'=>'Synthetic receipt',
-            'rendered_clinic_id'=>(string)$clinic,
-            'service_type'=>'other', 'paid_date'=>$today, 'transaction_date'=>$today,
-            'rendered_context'=>\App\Libraries\StudioContext::marker(), $sec->tokenName=>$hash,
-        ]);
-        $normalPost->assertRedirect();
-        if (str_contains($normalPost->getRedirectUrl(), 'retry=')) {
-            $retry = \App\Libraries\FormRetry::take(session(), 'finance/create', explode('retry=', $normalPost->getRedirectUrl())[1]);
-            self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
-        }
+        $this->recordWebPayment($clinic, $today);
         self::assertSame($countBeforeNormal + 1, $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->countAllResults());
         $laterNormal = $this->db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'payment'])->orderBy('id', 'DESC')->limit(1)->get()->getRowArray();
         self::assertSame('75.00', $laterNormal['total_amount']);

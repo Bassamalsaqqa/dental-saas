@@ -797,14 +797,14 @@ async function runTests() {
     const nextForm = harness.actionCell.querySelector('form[data-appointment-transition]');
     assert.ok(nextForm, 'Arrived stage must render next transition form');
     const nextStatus = nextForm.querySelector('input[name="status"]');
-    assert.equal(nextStatus.value, 'ready');
+    assert.equal(nextStatus.value, 'in_chair');
     const nextExpected = nextForm.querySelector('input[name="expected_status"]');
     assert.equal(nextExpected.value, 'arrived');
     assert.equal(nextForm.querySelector('input[name="record_revision"]').value, freshRevision);
     assert.equal(harness.row.dataset.recordRevision, freshRevision);
     const nextBtn = nextForm.querySelector('button[type="submit"]');
     assert.ok(nextBtn);
-    assert.equal(nextBtn.getAttribute('aria-label'), 'Ready - Sarah Jenkins', 'Replacement Ready button must preserve patient-scoped aria-label');
+    assert.equal(nextBtn.getAttribute('aria-label'), 'Start visit - Sarah Jenkins', 'Replacement Start visit button must preserve patient-scoped aria-label');
   }
 
   // Test 2: HTTP 409 Conflict / Stale Status Handling (uses localized message, synchronizes actual stage)
@@ -930,6 +930,25 @@ async function runTests() {
     const hiddenBtn = harness.actionCell.querySelector('button, a');
     assert.equal(hiddenBtn._focused, false, 'Hidden button must not receive focus');
     assert.equal(harness.secondBtn._focused, true, 'Focus must move to next visible row action');
+  }
+
+  const encounter = 'https://clinic.test/examination/create?patient_id=12&appointment_id=42';
+  for (const [status, url, revision, expected] of [
+    [200, encounter, freshRevision, encounter],
+    [409, encounter, freshRevision, null],
+    [200, encounter, '', null],
+    [200, 'https://clinic.test.example/examination/1', freshRevision, null]
+  ]) {
+    const h = setupHarness(async () => ({
+      ok: status === 200, status, json: async () => ({
+        success: status === 200, record_revision: revision, status: 'in_chair', current_status: 'in_chair', encounter_url: url
+      })
+    }), {initialStage: 'ready', initialTargetStatus: 'in_chair', filterValue: 'waiting'});
+    let destination = null;
+    h.context.window.location = {origin: 'https://clinic.test', assign(value) { destination = value; }};
+    h.submitForm();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(destination, expected);
   }
 
   for (const status of [200, 409, 500]) {
@@ -1096,10 +1115,10 @@ async function runTests() {
     harness.submitForm(harness.secondBtn);
     await new Promise(resolve => setTimeout(resolve, 20));
 
-    // Verify row 1 replaced button has 'Ready - Sarah Jenkins'
+    // Verify row 1 replaced button has 'Start visit - Sarah Jenkins'
     const row1Btn = harness.actionCell.querySelector('button[type="submit"]');
     assert.ok(row1Btn);
-    assert.equal(row1Btn.getAttribute('aria-label'), 'Ready - Sarah Jenkins', 'Row 1 replacement button must retain Row 1 patient name');
+    assert.equal(row1Btn.getAttribute('aria-label'), 'Start visit - Sarah Jenkins', 'Row 1 replacement button must retain Row 1 patient name');
 
     // Verify row 2 replaced button has 'Start visit - طارق منصور'
     const row2ActionCell = harness.secondRow.querySelector('.visit-action');

@@ -137,6 +137,16 @@ class Examination extends BaseController
         // Link to the existing verified note. Never copy prior content into a new assessment.
         $priorExamId = null;
         if ($appointmentContext && has_permission('examinations', 'view')) {
+            if (!$retry) {
+                $id = (int) $appointmentContext['id'];
+                $existing = $this->examinationModel->getAssociatedByAppointmentIdsForClinic((int) $clinicId, [$id]);
+                $action = (new \App\Services\ClinicalEncounterActionResolver())->resolve(
+                    (int) $clinicId, $appointmentContext, $existing[$id] ?? null, true, false, (string) $returnTo, has_permission('patients', 'view')
+                );
+                if (in_array($action['type'], ['view', 'workspace'], true)) {
+                    return redirect()->to($action['url']);
+                }
+            }
             $priorExam = $this->examinationModel->select('id')
                 ->where('clinic_id', $clinicId)->where('patient_id', $selectedPatient['id'])
                 ->where('status', 'completed')->where('examination_date <=', $appointmentContext['appointment_date'])

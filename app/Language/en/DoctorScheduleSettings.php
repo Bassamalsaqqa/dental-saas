@@ -55,6 +55,8 @@ return [
     'invalidDoctor' => 'Select a clinic doctor.',
     'linkedPatient' => 'This record is linked to a visit. Its patient cannot change.',
     'changedDoctor' => 'The treating doctor changed. Check the selected doctor before saving.',
+    'examRequired' => 'Save an examination for this visit before finishing it.',
+    'existingExam' => 'This visit already has an examination. Open it from the visit to continue.',
     'changedVisit' => 'The appointment changed. Reopen it to check the doctor.',
     'roleHelp' => 'Doctors work during clinic hours.',
     'advancedSettings' => 'Personal hours for doctor-based schedules',

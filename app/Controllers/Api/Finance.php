@@ -259,6 +259,11 @@ class Finance extends ResourceController
                 }
                 $row = $this->model->where('clinic_id', $clinicId)->find($id);
             }
+            if ($payload['transaction_type'] === 'payment') {
+                (new \App\Services\ReceiptAllocation($db))->recordAdvance(
+                    $row, $actorId, $base, \App\Services\ClinicWorkflowFormatter::forClinic($db, $clinicId)->currentDate()
+                );
+            }
             if (!$db->table('activity_logs')->insert([
                 'clinic_id'=>$clinicId,'user_id'=>$actorId,'action'=>'create','entity_type'=>'finance','entity_id'=>$id,
                 'description'=>$invoice ? 'Invoice created through API; issuance is not proven unissued.' : 'Finance entry created through API.',

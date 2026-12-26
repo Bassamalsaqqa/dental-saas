@@ -7,6 +7,11 @@ use CodeIgniter\Database\BaseConnection;
 /** Canonical treasury and external cash events for the Finance and Reports consumers. */
 final class FinanceCashReadService
 {
+    public static function receiptDateSql(string $alias): string
+    {
+        return "COALESCE({$alias}.paid_date, {$alias}.transaction_date, DATE({$alias}.created_at))";
+    }
+
     private readonly ?string $reportCurrency;
 
     /** A report spans several reads. Pin its verified unit to this request and clinic only. */
@@ -145,7 +150,7 @@ final class FinanceCashReadService
         $documentCurrency = $provenance->document($clinicId, 'f.id', 'f.created_at');
         $receiptCurrency = $provenance->receipt($clinicId, 'fp');
         $payoutCurrency = $provenance->at($clinicId, 'ppp.created_at');
-        $directReportDateExpr = 'COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at))';
+        $directReportDateExpr = self::receiptDateSql('f');
         $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
             ? 'f.total_amount'
             : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
@@ -314,6 +319,29 @@ final class FinanceCashReadService
     }
 
     /** Same signed inflows as ledger(), before resolving the historical unit. */
+    /** Net patient receipts. A month with incomplete or mixed booking evidence has no reliable total. */
+    public function monthlyReceipts(int $clinic, string $start, string $end): array
+    {
+        [$direct, $linked] = $this->sources($clinic, $start, $end);
+        $documents = $this->db->newQuery()->fromSubquery($direct, 'd')
+            ->select("report_date, booked_currency, IF(transaction_type='refund', -amount_base, amount_base) net", false)
+            ->whereIn('transaction_type', ['payment', 'refund']);
+        $settlements = $this->db->newQuery()->fromSubquery($linked, 's')
+            ->select("payment_date, booked_currency, IF(type='payment', amount, -amount)", false)
+            ->where('finance_transaction_type !=', 'expense')->whereIn('type', ['payment', 'refund', 'void']);
+        $unit = $this->db->escape($this->ledgerUnit($clinic));
+        $rows = $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'cash')
+            ->select("DATE_FORMAT(report_date, '%Y-%m') month_key,
+                IF(COUNT(*)=SUM(IF(net IS NOT NULL AND BINARY booked_currency={$unit} AND {$unit}<>'UNKNOWN',1,0)),
+                    SUM(net), NULL) total", false)
+            ->groupBy('month_key')->orderBy('month_key')->get()->getResultArray();
+        $totals = [];
+        foreach ($rows as $row) {
+            $totals[$row['month_key']] = $row['total'] === null ? null : (float) $row['total'];
+        }
+        return $totals;
+    }
+
     private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end, inflowsOnly: true);

@@ -30,6 +30,30 @@ class MoneyTrailService
         );
     }
 
+    /** Keep timeline facts and links without building the ledger, totals or edit controls. */
+    public function forPatientTimeline(int $clinic, int $patient, array $events): array
+    {
+        $ids = [];
+        foreach ($events as $event) {
+            $ids[$event['event_type']][] = (int) $event['id'];
+        }
+        $documents = empty($ids['finance']) ? []
+            : $this->financeRows($clinic, ['f.patient_id' => $patient, 'f.id' => $ids['finance']]);
+        $payments = empty($ids['finance_payment']) ? []
+            : $this->payments($clinic)->where('f.patient_id', $patient)
+                ->whereIn('fp.id', $ids['finance_payment'])->get()->getResultArray();
+        $related = array_unique([...array_column($documents, 'id'), ...array_column($payments, 'finance_id')]);
+        $inventory = isset($ids['inventory_usage']) || isset($ids['examination']) || isset($ids['treatment']);
+        return [
+            'finance_rows' => $documents,
+            'payment_rows' => $payments,
+            'charge_lines' => $related ? $this->chargeLineRows($clinic, ['ccl.patient_id'=>$patient, 'ccl.finance_id'=>$related]) : [],
+            'provider_payouts' => $related || isset($ids['provider_payout'])
+                ? $this->providerPayoutRows($clinic, ['pp.patient_id'=>$patient], isset($ids['provider_payout']) ? [] : $related) : [],
+            'inventory_usage_rows' => $inventory ? $this->inventoryUsageRowsForPatient($clinic, $patient) : [],
+        ];
+    }
+
     /** Existing patient finance-tab projection, reusing already projected trail rows. */
     public static function patientFinanceRows(array $trail): array
     {
@@ -85,7 +109,6 @@ class MoneyTrailService
         }
 
         $chargeLineFinanceIds = [];
-        $captured = $open = [];
         foreach ($chargeLineRows as $row) {
             $financeId = (int) ($row['finance_id'] ?? 0);
             if ($financeId > 0) {
@@ -93,7 +116,7 @@ class MoneyTrailService
             }
         }
 
-        foreach ($this->financeRowsByIds($clinicId, $chargeLineFinanceIds) as $row) {
+        foreach ($chargeLineFinanceIds ? $this->financeRows($clinicId, ['f.id'=>$chargeLineFinanceIds]) : [] as $row) {
             $row['context_note'] = 'clinical_charge_line';
             $financeRows[] = $row;
         }
@@ -119,7 +142,7 @@ class MoneyTrailService
             return $this->buildTrail([], [], [], [], [], $context);
         }
 
-        $chargeLineRows = $this->chargeLineRowsByIds($clinicId, $chargeLineIds);
+        $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.id' => $chargeLineIds]);
         $financeIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row): int => (int) ($row['finance_id'] ?? 0),
             $chargeLineRows
@@ -128,7 +151,7 @@ class MoneyTrailService
             static fn(array $row): int => (int) ($row['treatment_id'] ?? 0),
             $chargeLineRows
         ))));
-        $financeRows = $this->financeRowsByIds($clinicId, $financeIds);
+        $financeRows = $financeIds ? $this->financeRows($clinicId, ['f.id' => $financeIds]) : [];
 
         return $this->buildTrail(
             $chargeLineRows,
@@ -150,30 +173,10 @@ class MoneyTrailService
             ->where('f.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {
-            $builder->where($field, $value);
+            is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
         return $builder
-            ->orderBy('COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at))', 'DESC', false)
-            ->orderBy('f.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
-    private function financeRowsByIds(int $clinicId, array $financeIds): array
-    {
-        $financeIds = array_values(array_unique(array_filter(array_map('intval', $financeIds))));
-        if ($financeIds === []) {
-            return [];
-        }
-
-        return $this->db->table('finances f')
-            ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
-            ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
-            ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->join('examinations e', 'e.id = f.examination_id AND e.clinic_id = f.clinic_id', 'left')
-            ->where('f.clinic_id', $clinicId)
-            ->whereIn('f.id', $financeIds)
             ->orderBy('COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at))', 'DESC', false)
             ->orderBy('f.id', 'DESC')
             ->get()
@@ -195,7 +198,7 @@ class MoneyTrailService
             ->where('ccl.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {
-            $builder->where($field, $value);
+            is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
         return $builder
@@ -205,46 +208,25 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function chargeLineRowsByIds(int $clinicId, array $chargeLineIds): array
-    {
-        if (!$this->db->tableExists('clinical_charge_lines') || $chargeLineIds === []) {
-            return [];
-        }
-
-        return $this->db->table('clinical_charge_lines ccl')
-            ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, f.transaction_id')
-            ->join('patients p', 'p.id = ccl.patient_id AND p.clinic_id = ccl.clinic_id', 'left')
-            ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id', 'left')
-            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id', 'left')
-            ->join('finances f', 'f.id = ccl.finance_id AND f.clinic_id = ccl.clinic_id', 'left')
-            ->where('ccl.clinic_id', $clinicId)
-            ->whereIn('ccl.id', $chargeLineIds)
-            ->orderBy('ccl.charge_date', 'DESC')
-            ->orderBy('ccl.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
     public function paymentRows(int $clinicId, array $financeIds, bool $withCreator = false): array
     {
-        if ($financeIds === []) {
-            return [];
-        }
-
-        $payments = $this->db->table('finance_payments fp');
+        if (!$financeIds) return [];
+        $payments = $this->payments($clinicId)->whereIn('fp.finance_id', $financeIds);
         if ($withCreator) {
             $payments->select('u.first_name AS creator_first_name, u.last_name AS creator_last_name')
                 ->join('users u', 'u.id = fp.created_by', 'left');
         }
-        return $payments->select('fp.*, f.transaction_id, f.transaction_type')
+        return $payments->get()->getResultArray();
+    }
+
+    private function payments(int $clinicId): \CodeIgniter\Database\BaseBuilder
+    {
+        return $this->db->table('finance_payments fp')->select('fp.*, f.transaction_id, f.transaction_type')
             ->select((new FinanceBookedCurrency($this->db))->receipt($clinicId, 'fp') . ' AS booked_unit', false)
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
-            ->whereIn('fp.finance_id', $financeIds)
             ->orderBy('fp.payment_date', 'DESC')
-            ->orderBy('fp.id', 'DESC')
-            ->get()
-            ->getResultArray();
+            ->orderBy('fp.id', 'DESC');
     }
 
     private function providerPayoutRows(int $clinicId, array $where, array $financeIds = []): array

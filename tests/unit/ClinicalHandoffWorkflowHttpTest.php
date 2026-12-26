@@ -374,7 +374,10 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ]);
         $startRes->assertStatus(200);
         $startRes->assertJSONFragment(['success' => true, 'status' => 'in_chair']);
-        $chairRevision = json_decode($startRes->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision'];
+        $started = json_decode($startRes->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        $chairRevision = $started['record_revision'];
+        $examPath = 'examination/create?patient_id=' . $this->patient . '&appointment_id=' . $aptId . '&return_to=dashboard';
+        self::assertSame(base_url($examPath), $started['encounter_url']);
 
         // INVARIANT CHECK: Start visit must NOT create any examination, invoice, or payment
         $examsAfterStart = $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults();
@@ -388,8 +391,15 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $auditsAfterStart = $this->db->table('activity_logs')->where('entity_id', $aptId)->where('action', 'status')->countAllResults();
         self::assertSame($auditsBefore + 1, $auditsAfterStart);
 
+        $blocked = $this->postTransition($aptId, [
+            'record_revision' => $chairRevision, 'status' => 'completed', 'expected_status' => 'in_chair',
+            'checkout_override' => '1', 'checkout_override_reason' => 'Do not bypass the examination',
+        ]);
+        $blocked->assertStatus(422);
+        $blocked->assertJSONFragment(['requires_override' => false]);
+
         // 2. GET examination/create with patient and appointment context
-        $createGetRes = $this->withSession(session()->get())->get('examination/create?patient_id=' . $this->patient . '&appointment_id=' . $aptId . '&return_to=dashboard');
+        $createGetRes = $this->withSession(session()->get())->get($examPath);
         $createGetRes->assertStatus(200);
         $createBody = (string) $createGetRes->response()->getBody();
         $doc = new \DOMDocument();
@@ -433,7 +443,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertStringContainsString('name="source_provider_user_id" value="' . $this->providers[0] . '"', $createBody);
 
         // 4. Valid examination submission with return_to=dashboard
-        $validRes = $this->postWithCsrf('examination/store', [
+        $examInput = [
             'patient_id' => $this->patient,
             'appointment_id' => $aptId,
             'source_schedule_revision' => '0',
@@ -444,7 +454,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'clinical_findings' => 'Deep carious lesion on tooth #36.',
             'diagnosis' => 'Irreversible pulpitis.',
             'return_to' => 'dashboard',
-        ]);
+        ];
+        $validRes = $this->postWithCsrf('examination/store', $examInput);
         $validRes->assertStatus(302);
         $validRes->assertRedirectTo(base_url('dashboard'));
 
@@ -458,6 +469,12 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame('pending', $createdExam['status'], 'Examination must be pending; NO auto-signing or auto-completion');
         self::assertSame($this->patient, (int) $createdExam['patient_id']);
         self::assertSame($aptId, (int) $createdExam['appointment_id']);
+
+        $this->withSession(session()->get())->get($examPath)
+            ->assertRedirectTo(base_url('examination/' . $createdExam['id'] . '?return_to=dashboard'));
+        $this->postWithCsrf('examination/store', $examInput)->assertStatus(302);
+        self::assertSame(1, $this->db->table('examinations')->where('clinic_id', $this->clinic)
+            ->where('appointment_id', $aptId)->countAllResults());
 
         // 5. Handoff transition: in_chair -> checkout
         $checkoutRes = $this->postTransition($aptId, [

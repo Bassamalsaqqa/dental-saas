@@ -186,6 +186,10 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                         <summary class="button secondary"><?= esc(lang('Studio.otherVisitActions')) ?></summary>
                 <?php endif ?>
                 <?php foreach ($stages as $targetStage): ?>
+                    <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_examination'])): ?>
+                        <p class="booking-warning"><?= esc(lang('DoctorScheduleSettings.examRequired')) ?></p>
+                        <?php continue ?>
+                    <?php endif ?>
                     <form method="post" action="<?= base_url('appointment/'.(int)$appointment['id'].'/transition') ?>">
                         <?= csrf_field() ?>
                         <input name="status" type="hidden" value="<?= esc($targetStage,'attr') ?>">

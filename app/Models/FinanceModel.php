@@ -297,7 +297,9 @@ class FinanceModel extends TenantAwareModel
 
     private function documentDateExpr(string $alias = 'finances'): string
     {
-        return "COALESCE({$alias}.transaction_date, {$alias}.paid_date, DATE({$alias}.created_at))";
+        $cashDate = \App\Services\FinanceCashReadService::receiptDateSql($alias);
+        return "CASE WHEN {$alias}.transaction_type IN ('payment','refund') THEN {$cashDate}
+            ELSE COALESCE({$alias}.transaction_date, {$alias}.paid_date, DATE({$alias}.created_at)) END";
     }
 
     private function resolveReportingClinicId($clinicId): int
@@ -834,7 +836,7 @@ class FinanceModel extends TenantAwareModel
                 return [];
             }
             $result = [];
-            foreach ($this->monthlyReceipts((int) $clinicId, "$year-01-01", "$year-12-31") as $key => $total) {
+            foreach ((new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts((int) $clinicId, "$year-01-01", "$year-12-31") as $key => $total) {
                 $result[] = ['month' => (int) substr($key, 5), 'total_amount' => $total];
             }
             return $result;
@@ -844,43 +846,13 @@ class FinanceModel extends TenantAwareModel
         }
     }
 
-    /** Group direct payments and refunds together. Linked cash uses its own settlement date. */
-    private function monthlyReceipts(int $clinicId, string $start, string $end): array
-    {
-        $amount = $this->db->fieldExists('total_amount', 'finances')
-            ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-        $date = $this->documentDateExpr();
-        $month = "DATE_FORMAT($date, '%Y-%m')";
-        // Reports must not inherit pending filters on a reused directory model.
-        $direct = $this->db->table('finances')->select("$month AS month_key,
-                SUM(CASE WHEN transaction_type = 'refund' THEN -$amount ELSE $amount END) AS total_amount", false)
-            ->where('finances.clinic_id', $clinicId)
-            ->whereIn('transaction_type', ['payment', 'refund'])
-            ->where("$date >= " . $this->db->escape($start), null, false)
-            ->where("$date <= " . $this->db->escape($end), null, false)
-            ->groupBy($month, false)->get()->getResultArray();
-
-        $linked = $this->invoicePaymentReceiptsBuilder($clinicId, $start, $end)
-            ->select("DATE_FORMAT(fp.payment_date, '%Y-%m') AS month_key,
-                SUM(CASE WHEN fp.type = 'payment' THEN fp.amount ELSE -fp.amount END) AS total_amount", false)
-            ->groupBy("DATE_FORMAT(fp.payment_date, '%Y-%m')", false)->get()->getResultArray();
-
-        $totals = [];
-        foreach (array_merge($direct, $linked) as $row) {
-            $key = $row['month_key'];
-            $totals[$key] = ($totals[$key] ?? 0) + (float) $row['total_amount'];
-        }
-        ksort($totals);
-        return $totals;
-    }
-
     public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): array
     {
         try {
             if ($clinicId <= 0 || $clinicId !== $this->resolveReportingClinicId(null)) {
                 return [];
             }
-            $merged = $this->monthlyReceipts($clinicId, $startDate, $endDate);
+            $merged = (new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts($clinicId, $startDate, $endDate);
             $start = new \DateTime(date('Y-m-01', strtotime($startDate)));
             $end = new \DateTime(date('Y-m-01', strtotime($endDate)));
             $end->modify('first day of next month');
@@ -892,7 +864,7 @@ class FinanceModel extends TenantAwareModel
                 $result[] = [
                     'month_key' => $key,
                     'month' => $month->format('M Y'),
-                    'total_amount' => round(floatval($merged[$key] ?? 0), 2),
+                    'total_amount' => array_key_exists($key, $merged) ? $merged[$key] : 0.0,
                 ];
             }
 

@@ -239,20 +239,14 @@ class Dashboard extends BaseController
             $monthlyRevenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $currentYear);
             
             $revenueData = [];
-            $existingData = [];
-            
-            foreach ($monthlyRevenue as $data) {
-                $existingData[(int)$data['month']] = (float)$data['total_amount'];
-            }
-            
+            $existingData = array_column($monthlyRevenue, 'total_amount', 'month');
             for ($i = 1; $i <= 12; $i++) {
                 $revenueData[] = [
                     'month' => $i,
                     'year' => $currentYear,
-                    'total_amount' => $existingData[$i] ?? 0
+                    'total_amount' => array_key_exists($i, $existingData) ? $existingData[$i] : 0
                 ];
             }
-            
             return $revenueData;
         } catch (\Exception) {
             log_message('error', 'event=DASHBOARD_REVENUE_CHART_FAILED');

@@ -129,6 +129,12 @@ class ClinicalAppointmentContextService
                 (new ExaminationNoteGovernanceService($this->db))->assertCopySource($clinicId, $copyFrom, (int) $row['patient_id']);
             }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
+            if ($visit && $model instanceof \App\Models\ExaminationModel && $this->db->query(
+                'SELECT id FROM examinations WHERE clinic_id = ? AND patient_id = ? AND appointment_id = ? LIMIT 1 FOR UPDATE',
+                [$clinicId, $row['patient_id'], $visit['id']]
+            )->getRowArray()) {
+                throw new DomainException(lang('DoctorScheduleSettings.existingExam'));
+            }
             $id = $model->insert($row);
             if (!$id || ($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
                 || !$this->db->transStatus() || !$this->db->transCommit()) {

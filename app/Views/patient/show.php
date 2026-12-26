@@ -307,7 +307,7 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 // Large ledgers can dominate a clinical page. Keep the full balance and payment
 // shortcut here, but render the searchable table only when its tab is opened.
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
-$deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
+$deferLedger = $defer_ledger ?? ($ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances');
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
 $receiptWritesEnabled = \App\Services\ReceiptAllocation::writesEnabled();
 $sessionRestricted = !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true);
@@ -773,7 +773,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                                 aria-controls="finances-content"
                                 tabindex="-1"
                                 class="tab-button">
-                            <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= $ledgerCount ?></span>
+                            <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <?php if (!$deferLedger): ?><span class="tab-count"><?= $ledgerCount ?></span><?php endif ?>
                         </button>
                         <?php endif; ?>
                     </nav>

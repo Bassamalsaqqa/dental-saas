@@ -801,6 +801,7 @@ class Appointment extends BaseController
                 || (new \App\Services\AppointmentEffectiveSchedule($this->db))->deletionProtected((int) $clinicId, (int) $id),
             'appointment_checkout' => $presentation,
             'appointment_checkout_completion' => [
+                'requires_examination' => $checkoutCompletion['requires_examination'],
                 'requires_override' => $checkoutCompletion['requires_override'],
                 'issue_codes' => $canViewFinance ? $checkoutCompletion['issue_codes'] : [],
             ],
@@ -1256,6 +1257,15 @@ class Appointment extends BaseController
                     );
                 } catch (\DomainException $e) {
                     $db->transRollback();
+                    if (!empty($assessment['requires_examination'])) {
+                        if (!$this->request->isAJAX()) {
+                            return $this->transitionFailure((int) $id, 'DoctorScheduleSettings.examRequired');
+                        }
+                        return $this->response->setStatusCode(422)->setJSON([
+                            'success' => false, 'message' => lang('DoctorScheduleSettings.examRequired'),
+                            'requires_override' => false, 'csrf_token' => csrf_hash(),
+                        ]);
+                    }
                     $canViewFinance = $this->canViewCheckoutFinance();
                     $issues = $canViewFinance ? $assessment['issue_codes'] : [];
                     $message = $canViewFinance ? $e->getMessage() : lang('UI.checkoutReviewRequired');
@@ -1395,11 +1405,37 @@ class Appointment extends BaseController
             }
         }
 
+        $returnTo = $this->sanitizeInternalReturnTo(
+            (string) $this->request->getPost('return_to'),
+            ['patient', 'patients', 'examination', 'appointment', 'appointments', 'dashboard']
+        );
+
+        $encounterUrl = null;
+        if ($targetStage === 'in_chair') {
+            // The transition has committed. A failed lookup must leave the visit accessible.
+            try {
+                $view = has_permission('examinations', 'view');
+                $create = has_permission('examinations', 'create');
+                if ($view || $create) {
+                    $exams = (new \App\Models\ExaminationModel())->getAssociatedByAppointmentIdsForClinic((int) $clinicId, [$id]);
+                    $action = (new ClinicalEncounterActionResolver())->resolve(
+                        (int) $clinicId, $appointment, $exams[$id] ?? null, $view, $create, $returnTo ?: 'appointment/' . (int) $id
+                    );
+                    if (in_array($action['type'], ['view', 'create'], true)) {
+                        $encounterUrl = $action['url'];
+                    }
+                }
+            } catch (\Throwable $e) {
+                log_message('warning', 'Visit started without examination link for appointment {id}', ['id' => (int) $id]);
+            }
+        }
+
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success' => true,
                 'message' => 'Visit stage updated',
                 'status' => $targetStage,
+                'encounter_url' => $encounterUrl,
                 'current_status' => $targetStage,
                 'record_revision' => AppointmentStageReview::revision($appointment, $targetStage),
                 'allowed_statuses' => $this->visitStageService->allowedNext($targetStage),
@@ -1407,13 +1443,8 @@ class Appointment extends BaseController
             ]);
         }
 
-        $returnTo = $this->sanitizeInternalReturnTo(
-            (string) $this->request->getPost('return_to'),
-            ['patient', 'patients', 'examination', 'appointment', 'appointments', 'dashboard']
-        );
-
         return redirect()
-            ->to(base_url($returnTo ?: 'appointment/' . (int) $id))
+            ->to($encounterUrl ?? base_url($returnTo ?: 'appointment/' . (int) $id))
             ->with('success', lang('Studio.noticeVisitUpdated'));
     }
 

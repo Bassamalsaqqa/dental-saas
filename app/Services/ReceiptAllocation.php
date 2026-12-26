@@ -1010,6 +1010,44 @@ final class ReceiptAllocation
             && hash_equals($hash, self::classificationTermsHash($receipt));
     }
 
+    /** Only called for a newly inserted patient payment in its creation transaction. */
+    public function recordAdvance(array $receipt, int $actor, string $unit, string $today): void
+    {
+        if (($receipt['currency'] ?? '') !== $unit || self::receiptBaseIneligibility($receipt, $today) !== null) {
+            return;
+        }
+        if ($this->db->transDepth !== 1 || $actor <= 0 || (int) $receipt['created_by'] !== $actor) {
+            throw new \RuntimeException('Missing payment creation context.');
+        }
+        $this->writeClassification($receipt, $actor, $unit, $today, date(DATE_ATOM), ['origin' => 'creation']);
+    }
+
+    private function writeClassification(array $receipt, int $actor, string $unit, string $day, string $at, array $details): void
+    {
+        $now = date('Y-m-d H:i:s');
+        $meta = $details + [
+            'audit_context' => ['channel' => $this->channel(), 'at' => $at],
+            'classification' => 'patient_advance',
+            'source_finance_id' => (int) $receipt['id'],
+            'patient_id' => (int) $receipt['patient_id'],
+            'total_amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
+            'receipt_terms_hash' => self::classificationTermsHash($receipt),
+            'booked_currency' => $unit,
+            'original_receipt_date' => $receipt['paid_date'],
+            'original_transaction_date' => $receipt['transaction_date'],
+            'business_date' => $day,
+            'recorded_at' => $at,
+        ];
+        if (!$this->db->table('activity_logs')->insert([
+            'clinic_id' => (int) $receipt['clinic_id'], 'user_id' => $actor, 'action' => 'receipt_classify',
+            'entity_type' => 'finance', 'entity_id' => (int) $receipt['id'], 'description' => 'receipt_classify',
+            'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
+            'ip_address' => $this->requestIp(), 'created_at' => $now, 'updated_at' => $now,
+        ])) {
+            throw new \RuntimeException('Unable to record payment purpose.');
+        }
+    }
+
     private function storedClassification(int $clinic, int $source, bool $lock = false): ?array
     {
         $sql = $this->db->table('activity_logs')->select('id, user_id, metadata, created_at')
@@ -1597,30 +1635,12 @@ final class ReceiptAllocation
                     'released_links' => [],
                 ];
             }
-            $meta = [
-                'audit_context' => ['channel' => $this->channel(), 'at' => $recordedAt],
-                'request_key' => $key,
-                'input_hash' => $hash,
-                'classification' => $classification,
-                'previous_classification' => $priorClassification,
-                'previous_classification_log_id' => $priorAuditId ?: null,
-                'source_finance_id' => $source,
-                'patient_id' => (int)$receipt['patient_id'],
-                'total_amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
-                'receipt_terms_hash' => self::classificationTermsHash($receipt),
-                'booked_currency' => $receipt['currency'],
-                'original_receipt_date' => $receipt['paid_date'],
-                'original_transaction_date' => $receipt['transaction_date'],
-                'business_date' => $today,
-                'recorded_at' => $recordedAt,
+            $this->writeClassification($receipt, $actor, $receipt['currency'], $today, $recordedAt, [
+                'request_key' => $key, 'input_hash' => $hash, 'classification' => $classification,
+                'previous_classification' => $priorClassification, 'previous_classification_log_id' => $priorAuditId ?: null,
                 'reason' => $reason,
-            ];
-            if (!$this->db->table('activity_logs')->insert([
-                'clinic_id' => $clinic, 'user_id' => $actor, 'action' => 'receipt_classify',
-                'entity_type' => 'finance', 'entity_id' => $source, 'description' => 'receipt_classify',
-                'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
-                'ip_address' => $this->requestIp(), 'created_at' => $now, 'updated_at' => $now,
-            ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
+            ]);
+            if (!$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new \RuntimeException();
             }
             return ['id' => (int)$this->db->insertID(), 'replayed' => false, 'classification' => $classification];
@@ -1978,30 +1998,10 @@ final class ReceiptAllocation
             $ip = $this->requestIp();
 
             if ($needsClassify) {
-                $classMeta = [
+                $this->writeClassification($receipt, $actor, $unit, $date, $recordedAt, [
+                    'request_key' => $key, 'input_hash' => $hash, 'reason' => $reason,
                     'audit_context' => ['channel' => $channel, 'at' => $recordedAt],
-                    'request_key' => $key,
-                    'input_hash' => $hash,
-                    'classification' => 'patient_advance',
-                    'source_finance_id' => $source,
-                    'patient_id' => (int)$receipt['patient_id'],
-                    'total_amount' => Money::decimal(Money::nonNegative($receipt['total_amount'])),
-                    'receipt_terms_hash' => self::classificationTermsHash($receipt),
-                    'booked_currency' => $unit,
-                    'original_receipt_date' => $receipt['paid_date'],
-                    'original_transaction_date' => $receipt['transaction_date'],
-                    'business_date' => $date,
-                    'recorded_at' => $recordedAt,
-                    'reason' => $reason,
-                ];
-                if (!$this->db->table('activity_logs')->insert([
-                    'clinic_id' => $clinic, 'user_id' => $actor, 'action' => 'receipt_classify',
-                    'entity_type' => 'finance', 'entity_id' => $source, 'description' => 'receipt_classify',
-                    'metadata' => json_encode($classMeta, JSON_THROW_ON_ERROR),
-                    'ip_address' => $ip, 'created_at' => $now, 'updated_at' => $now,
-                ])) {
-                    throw new \RuntimeException();
-                }
+                ]);
             }
 
             $paymentId = null;

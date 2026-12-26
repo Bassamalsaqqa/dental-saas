@@ -318,12 +318,8 @@
           group.appendChild(buildTransitionForm(visitId, 'arrived', stage, 'button primary transition-btn', config.actionArrival, patientName, row.dataset.recordRevision));
           return group;
         }
-        if (stage === 'arrived') {
-          group.appendChild(buildTransitionForm(visitId, 'ready', 'arrived', 'button secondary transition-btn', config.actionReady, patientName, row.dataset.recordRevision));
-          return group;
-        }
-        if (stage === 'ready') {
-          group.appendChild(buildTransitionForm(visitId, 'in_chair', 'ready', 'button primary transition-btn', config.actionStartVisit, patientName, row.dataset.recordRevision));
+        if (stage === 'arrived' || stage === 'ready') {
+          group.appendChild(buildTransitionForm(visitId, 'in_chair', stage, 'button primary transition-btn', config.actionStartVisit, patientName, row.dataset.recordRevision));
           return group;
         }
       }
@@ -685,8 +681,13 @@
             const actionCell = reconcile(row, confirmedStatus, data);
 
             if (!follow) return;
+            if (['arrived', 'ready'].includes(startingStage) && confirmedStatus === 'in_chair' && row.dataset.recordRevision
+                && typeof data.encounter_url === 'string' && data.encounter_url.startsWith(window.location.origin + '/')) {
+              window.location.assign(data.encounter_url);
+              return;
+            }
             if (row.hidden) {
-              if (startingStage === 'ready' && confirmedStatus === 'in_chair' && showHandoff(row, actionCell)) return;
+              if (['arrived', 'ready'].includes(startingStage) && confirmedStatus === 'in_chair' && showHandoff(row, actionCell)) return;
               moveFocusWhenRowDisappears(row);
             } else if (actionCell) {
               const newActionBtn = actionCell.querySelector('button, a');

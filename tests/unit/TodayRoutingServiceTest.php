@@ -28,7 +28,7 @@ final class TodayRoutingServiceTest extends CIUnitTestCase
         $this->assertSame(1, $result['completed_count']);
         $this->assertSame(5, $result['open_count']);
         $this->assertSame('arrived', $result['groups']['expected'][0]['primary_next_stage']);
-        $this->assertSame('ready', $result['groups']['waiting'][0]['primary_next_stage']);
+        $this->assertSame('in_chair', $result['groups']['waiting'][0]['primary_next_stage']);
         $this->assertSame('in_chair', $result['groups']['waiting'][1]['primary_next_stage']);
     }
 

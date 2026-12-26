@@ -109,14 +109,14 @@ final class FinanceObligationReadService
     }
 
     /** Bound the all-history statement projection to invoices already shown in one patient file. */
-    public function patientPositions(int $clinic, int $patient, array $ids): array
+    public function patientPositions(int $clinic, int $patient, ?array $ids = null): array
     {
-        if ($patient <= 0 || !$ids) return [];
+        if ($clinic <= 0 || $patient <= 0 || $ids === []) return [];
         $projection = new InvoiceCorrectionReadService($this->db);
         $positions = [];
-        foreach (array_chunk($ids, 500) as $batch) {
-            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
-            $rows = $this->db->query("SELECT id, history_unknown, booked_currency currency, payment_count, cash, outgoing, patient_credit, ledger_settled,
+        foreach ($ids === null ? [[]] : array_chunk($ids, 500) as $batch) {
+            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch, $ids === null ? $patient : null), '9999-12-31');
+            $rows = $this->db->query("SELECT id, payment_status, all_payment_count, history_unknown, booked_currency currency, payment_count, cash, outgoing, patient_credit, ledger_settled,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
                 FROM ({$sql}) p WHERE patient_id=?", [$patient])->getResultArray();
             $positions += array_column($rows, null, 'id');

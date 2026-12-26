@@ -18,6 +18,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     private array $queries;
     private array $writes;
     private array $settings;
+    private bool $commitFails = false;
     private bool $eligible = true;
     private bool $schemaReady = true;
     private array $rooms;
@@ -38,7 +39,16 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $this->memoryDb = $this->createMock(ClinicOnlyMemoryConnection::class);
         $this->memoryDb->transDepth = 0;
         $this->memoryDb->method('transBegin')->willReturnCallback(function () { $this->memoryDb->transDepth = 1; return true; });
-        foreach (['transCommit','transRollback'] as $method) $this->memoryDb->method($method)->willReturnCallback(function () { $this->memoryDb->transDepth = 0; return true; });
+        $this->memoryDb->method('transCommit')->willReturnCallback(function () {
+            if ($this->commitFails) return false;
+            $this->memoryDb->transDepth = 0;
+            return true;
+        });
+        $this->memoryDb->method('transRollback')->willReturnCallback(function () {
+            $this->memoryDb->transDepth = 0;
+            if ($this->commitFails) $this->rows = $this->writes = [];
+            return true;
+        });
         $this->memoryDb->method('transStatus')->willReturn(true);
         $this->memoryDb->method('fieldExists')->willReturn(true);
         $this->memoryDb->method('tableExists')->willReturn(false);
@@ -205,6 +215,12 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         self::assertSame([], $this->writes);
         self::assertSame(0, $this->memoryDb->transDepth);
         $service->rejectRegistration = false;
+        $this->commitFails = true;
+        self::assertSame('EXECUTION_ERROR', $service->createForClinic(7, $input, 42)['code']);
+        self::assertNotNull(BookingPatient::fromSession($reference));
+        self::assertSame(0, $this->memoryDb->transDepth);
+        self::assertSame([], $this->writes);
+        $this->commitFails = false;
         $result = $service->createForClinic(7, $input, 42);
         self::assertTrue($result['success'], json_encode($result));
         self::assertSame(88, $result['appointment']['patient_id']);

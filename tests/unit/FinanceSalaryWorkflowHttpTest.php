@@ -6490,11 +6490,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $room = (int) $db->insertID();
         $email = $this->prefix . '@example.test';
         $name = $locale === 'ar' ? 'تجربة' : 'Synthetic';
+        $short = $handoff && \App\Services\PatientIntake::available();
         $intake = $this->postFinance('/patient/store', [
             'rendered_context' => \App\Libraries\StudioContext::marker(),
             'first_name'=>$name, 'last_name'=>$locale === 'ar' ? 'زيارة' : 'Visit', 'email'=>$email,
+        ] + ($short ? ['short_intake'=>'1', 'no_phone'=>'1'] : [
             'phone'=>'0598123456', 'date_of_birth'=>'1988-10-20', 'gender'=>'female',
-        ]);
+        ]));
         $intake->assertOK();
         $saved = json_decode($intake->getJSON(), true, 512, JSON_THROW_ON_ERROR);
         self::assertTrue($saved['success']);
@@ -6605,6 +6607,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($receptionist, (int) $registered['created_by']);
         self::assertSame($patient, (int) $registered['id']);
         self::assertSame($name, $registered['first_name']);
+        if ($short) {
+            foreach (['phone', 'date_of_birth', 'gender'] as $field) self::assertNull($registered[$field]);
+        }
         $appointment = $row('appointments');
         self::assertSame($receptionist, (int) $appointment['created_by']);
         self::assertSame($doctor, (int) $appointment['provider_user_id']);
@@ -6767,8 +6772,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'status' => 'active', 'created_by' => $this->actor,
         ]);
         $item = (int) $db->insertID();
-        $receive = function () use ($item): int {
-            $delivery = ['quantity' => 3, 'unit_cost' => 8] + $this->reviewedForm("/inventory/$item", 'receive');
+        $receive = function (int $quantity = 3) use ($item): int {
+            $delivery = ['quantity' => $quantity, 'unit_cost' => 8] + $this->reviewedForm("/inventory/$item", 'receive');
             try {
                 $result = $this->withBody(json_encode($delivery))->withSession(session()->get())
                     ->withHeaders(['X-Requested-With' => 'XMLHttpRequest', 'X-CSRF-TOKEN' => service('security')->getHash()])
@@ -6791,10 +6796,10 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->assertUnpaidStockBillSettlement($item, $receive(), $bill);
 
             // A second delivery of the same item has its own bill and initial payment, even if confirmation is lost.
-            $receipt = $receive();
+            $receipt = $receive(125);
             $terms = [
                 'stock_receipt' => (string) $receipt, 'payment_status' => 'partial',
-                'amount_paid' => '8.00', 'payment_method' => 'cash', 'paid_date' => '2026-12-02',
+                'amount_original' => '1000.00', 'amount_paid' => '400.00', 'payment_method' => 'cash', 'paid_date' => '2026-12-02',
             ] + $bill;
             $this->withRoutes([['post', 'finance/expenses/store',
                 '\\Tests\\unit\\FinalizedExpenseCommitFault::storeExpense',
@@ -6819,7 +6824,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'clinic_id' => $this->clinic, 'finance_id' => $bills[0]['id'],
             ])->get()->getResultArray();
             self::assertCount(1, $receipts);
-            self::assertSame(8.0, (float) $receipts[0]['amount']);
+            self::assertSame(400.0, (float) $receipts[0]['amount']);
+            $stored = $db->table('finances')->where(['clinic_id'=>$this->clinic, 'id'=>$bills[0]['id']])->get()->getRowArray();
+            self::assertSame('1000.00', $stored['total_amount']);
+            self::assertSame('600.00', $stored['balance_due']);
+            self::assertSame(128, (int) $db->table('inventory')->where(['clinic_id'=>$this->clinic, 'id'=>$item])->get()->getRow('quantity'));
             self::assertSame('2026-12-02', $receipts[0]['payment_date']);
         } finally {
             $db->table('inventory_stock_movements')->where(['clinic_id' => $this->clinic, 'inventory_id' => $item])->delete();

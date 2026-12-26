@@ -1960,6 +1960,11 @@ class Finance extends BaseController
             $patient = $this->patientModel->find($financeData['patient_id']);
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
+            if ($transactionType === 'payment') {
+                (new \App\Services\ReceiptAllocation($this->db))->recordAdvance(
+                    $this->lockOwnedFinanceRow((int) $clinicId, (int) $financeId), $this->resolveActorUserId(), $baseCurrency, $today
+                );
+            }
             $audit = ['booked_currency' => $baseCurrency];
             if ($transactionType === 'invoice' && $discountAmount > 0) {
                 $audit['invoice_discount_amount'] = FinanceWebMoney::amount($discountAmount);

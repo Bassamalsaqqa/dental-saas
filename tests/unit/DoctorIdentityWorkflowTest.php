@@ -57,7 +57,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         $this->bookAfterSetup(true);
     }
 
-    public function testFirstBookingUsesSoleDoctorAndRoom(): void
+    public function testFirstBookingRequiresExplicitDoctorAndRoom(): void
     {
         $this->bookAfterSetup(false);
     }
@@ -190,7 +190,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
 
         // A fresh form has no draft or resource IDs to supply the sole selections.
         $sole = $fields($page('appointment/create'), 'appointment/store');
-        self::assertSame([$id, $room, '60'], [$sole['provider_user_id'], $sole['room_id'], $sole['duration']]);
+        self::assertSame(['', '', '60'], [$sole['provider_user_id'], $sole['room_id'], $sole['duration']]);
 
         // A second eligible doctor prevents sole-option selection from masking lost identity.
         if ($secondEligibleDoctor) {
@@ -268,11 +268,13 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
             $selection = $fields($free, 'appointment/store');
             $prefill = json_decode($free->evaluate('string(//script[@id="booking-config"])'), true, 512, JSON_THROW_ON_ERROR);
             self::assertSame('10:00', $prefill['selectedTime']);
-            self::assertSame([$id, $room, $day, '60', $back], [
+            self::assertSame(['', '', $day, '60', $back], [
                 $selection['provider_user_id'], $selection['room_id'], $selection['appointment_date'],
                 $selection['duration'], $selection['return_to'],
             ]);
             self::assertContains($prefill['selectedTime'], $times(['date'=>$day, 'duration'=>$selection['duration']]));
+            $selection['provider_user_id'] = $id;
+            $selection['room_id'] = $room;
             $selection['appointment_time'] = $prefill['selectedTime'];
             $selection['patient_id'] = (string) $this->patient;
             $selection['appointment_type'] = 'consultation';

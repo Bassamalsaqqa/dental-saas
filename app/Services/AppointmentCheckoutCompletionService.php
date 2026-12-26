@@ -18,6 +18,12 @@ final class AppointmentCheckoutCompletionService
 
     public function assessReview(array $review): array
     {
+        $visit = $review['appointment'] ?? [];
+        $needsExam = in_array($visit['status'] ?? '', ['in_chair', 'checkout'], true)
+            && !array_filter($review['examinations'] ?? [], static fn(array $exam): bool =>
+                ClinicalEncounterActionResolver::belongsToVisit((int) ($visit['clinic_id'] ?? 0), $visit, $exam)
+                && in_array($exam['status'] ?? '', ['pending', 'in_progress', 'completed'], true)
+            );
         $issues = [];
         $hasClinicalRecords = !empty($review['examinations'])
             || !empty($review['treatments'])
@@ -44,13 +50,17 @@ final class AppointmentCheckoutCompletionService
         return [
             'issues' => $issues,
             'issue_codes' => array_column($issues, 'code'),
-            'requires_override' => $issues !== [],
-            'can_complete_without_override' => $issues === [],
+            'requires_examination' => $needsExam,
+            'requires_override' => !$needsExam && $issues !== [],
+            'can_complete_without_override' => !$needsExam && $issues === [],
         ];
     }
 
     public function authorize(array $assessment, bool $override, ?string $reason): array
     {
+        if (!empty($assessment['requires_examination'])) {
+            throw new DomainException(lang('DoctorScheduleSettings.examRequired'));
+        }
         if (empty($assessment['requires_override'])) {
             return ['override' => false, 'reason' => null, 'issue_codes' => []];
         }

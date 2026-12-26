@@ -51,6 +51,33 @@ final class FinanceDocumentSummary
             && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN' && ($position['currency'] ?? null) === $unit;
     }
 
+    /** The patient header needs only the open count and verified payment destinations. */
+    public static function invoiceShortcuts(array $positions, string $baseCurrency, string $today, array $documents): array
+    {
+        $current = [];
+        $open = 0;
+        $unknown = false;
+        foreach ($positions as $id => $row) {
+            if (($row['payment_status'] ?? '') === 'cancelled') continue;
+            if (!self::verifiedPosition((int) $id, $row, (int) $row['all_payment_count'], $row['currency'])) {
+                $unknown = true;
+                continue;
+            }
+            if ((float) $row['remaining'] > 0) $open++;
+            $current[] = $row;
+        }
+        $invoices = [];
+        foreach ($documents as $document) {
+            if ($document['transaction_type'] !== 'invoice') continue;
+            $id = (int) $document['id'];
+            $position = $positions[$id] ?? null;
+            $invoices[$id] = self::invoicePosition($document, $position, (int) ($position['all_payment_count'] ?? -1),
+                (string) $document['booked_currency'], $baseCurrency, $today);
+        }
+        return ['invoices'=>$invoices, 'open' => $unknown ? null : $open,
+            'eligible' => FinanceStatementReadService::settlementAmounts($current, 'patient', $baseCurrency)];
+    }
+
     /** Same position as the patient file, separate from the original document used for receipt evidence. */
     public static function invoicePosition(array $row, ?array $position, int $count, string $unit, string $baseCurrency, string $today): array
     {
