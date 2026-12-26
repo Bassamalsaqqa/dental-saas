@@ -191,7 +191,10 @@
         rejectedPatient = data.get('patient_id');
     }
     // Patient store returns db_errors only after confirming rollback.
-    let errors=payload.errors;
+    let errors = payload.errors;
+    if (rejectedPatient && !errors && typeof payload.message === 'string') {
+        errors = {patient_id:payload.message};
+    }
     if(patient&&response.ok&&payload.success===false&&payload.db_errors){
      errors=payload.db_errors;
      if(!Object.values(errors).some(value=>typeof value==='string'&&value.trim()))throw new Error('unconfirmed');

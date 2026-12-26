@@ -136,24 +136,25 @@
 
   // Number fields can discard Arabic digits before input fires. A drawer can open
   // before the deferred Studio script or its lazy invoice lookup has loaded.
+  const decimalInput = (field, requirePositive = false) => {
+    if (field?.type !== 'number') return;
+    field.type = 'text';
+    field.dir = 'ltr';
+    field.inputMode = 'decimal';
+    const positive = !requirePositive ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
+    field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
+    field.addEventListener('input', () => {
+      const latin = window.StudioDigits?.(field.value) ?? field.value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15));
+      const normalized = latin.replace(/٫/g, '.');
+      if (normalized === field.value) return;
+      const caret = field.selectionStart;
+      field.value = normalized;
+      field.setSelectionRange(caret, caret);
+    }, true);
+  };
   window.initReceiptMoneyInputs = form => {
-    const {amount_original: amount, exchange_rate: rate} = form.elements;
-    for (const field of [amount, rate]) {
-      if (field?.type !== 'number') continue;
-      field.type = 'text';
-      field.dir = 'ltr';
-      field.inputMode = 'decimal';
-      const positive = field === amount ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
-      field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
-      field.addEventListener('input', () => {
-        const latin = window.StudioDigits?.(field.value) ?? field.value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15));
-        const normalized = latin.replace(/٫/g, '.');
-        if (normalized === field.value) return;
-        const caret = field.selectionStart;
-        field.value = normalized;
-        field.setSelectionRange(caret, caret);
-      }, true);
-    }
+    decimalInput(form.elements.amount_original);
+    decimalInput(form.elements.exchange_rate, true);
   };
 
   const initForm = (target) => {
@@ -170,6 +171,8 @@
     const convertedOutput = field('[data-finance-converted], #amountConverted');
     const discountInput = field('#discountAmount, [name="discount_amount"]');
     const discountMode = field('[name="discount_mode"]');
+    const discountError = field('[data-discount-error]');
+    if (discountMode) decimalInput(discountInput);
     const taxInput = field('#taxPercentage, [name="tax_percentage"]');
     const totalOutput = field('[data-finance-total], #totalAmountLive');
     const methodSelect = field('#paymentMethod, [name="payment_method"]');
@@ -221,7 +224,13 @@
       let discount = scaled(discountInput?.value || '0', 2);
       if (discountMode && discountInput) {
         const duplicate = discount > 0n && selectedChargeLines().some(line => line.dataset.discounted === '1');
-        discountInput.setCustomValidity(duplicate ? discountMode.dataset.lineDiscount : '');
+        const invalid = discount === null || (discountMode.value === 'percent' && discount > 10000n);
+        const message = duplicate ? discountMode.dataset.lineDiscount : invalid ? discountMode.dataset.invalid : '';
+        discountInput.setCustomValidity(message);
+        if (discountError) {
+          discountError.textContent = message;
+          discountError.hidden = !message;
+        }
         if (duplicate) discount = null;
         if (discountMode.value === 'percent') {
           discount = discount !== null && discount <= 10000n && amount !== null
@@ -339,21 +348,22 @@
 
     let pickerLockedAmount = false;
     let pickerDetails = null;
-    const discountDrafts = {};
-    let previousMode = discountMode?.value;
+    let discountDrafts = {};
+    let invoiceMode = discountMode?.value;
+    let previousMode;
     const syncDiscount = () => {
       if (!discountMode || !discountInput) return;
       const invoice = transactionTypeSelect?.value === 'invoice';
+      if (invoice && previousMode === 'other') discountMode.value = invoiceMode;
       discountMode.disabled = discountMode.hidden = !invoice;
-      if (!invoice) discountMode.value = 'amount';
-      if (previousMode !== discountMode.value) {
+      if (invoice) invoiceMode = discountMode.value;
+      else discountMode.value = 'amount';
+      const mode = invoice ? invoiceMode : 'other';
+      if (previousMode && previousMode !== mode) {
         discountDrafts[previousMode] = discountInput.value;
-        previousMode = discountMode.value;
-        discountInput.value = discountDrafts[previousMode] || '';
+        discountInput.value = discountDrafts[mode] || '';
       }
-      if (previousMode === 'percent') discountInput.max = '100';
-      else discountInput.removeAttribute('max');
-      discountInput.setCustomValidity('');
+      previousMode = mode;
     };
     discountMode?.addEventListener('change', () => { syncDiscount(); updateConverted(); });
     const syncClinicalChargePicker = () => {
@@ -514,6 +524,14 @@
         setOptionalDetails(optionalToggle.getAttribute('aria-expanded') === 'true');
       }
     };
+
+    if (discountMode) form.addEventListener('reset', event => setTimeout(() => {
+      if (event.defaultPrevented) return;
+      discountDrafts = {};
+      previousMode = undefined;
+      invoiceMode = discountMode.value;
+      recomputeAll();
+    }, 0));
 
     const notifyInitialValuesReady = () => {
       form.dispatchEvent(new Event('studio:initial-values-ready', { bubbles: true }));

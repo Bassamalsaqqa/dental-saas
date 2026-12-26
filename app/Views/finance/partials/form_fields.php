@@ -201,7 +201,7 @@ $showOptionalDetails = $previous('examination_id') !== null
                 <div>
                     <label for="<?= esc($fieldId('discountAmount')) ?>"><?= esc(lang('Finance.discount')) ?></label>
                     <?= view('finance/partials/discount_mode', ['invoice'=>$picker['type'] === 'invoice', 'unit'=>$baseCurrency, 'mode'=>$previous('discount_mode')]) ?>
-                    <input type="number" name="discount_amount" id="<?= esc($fieldId('discountAmount')) ?>" value="<?= esc($previous('discount_amount', 0)) ?>" step="0.01" min="0" class="<?= esc($inputClass) ?>" placeholder="0.00">
+                    <input type="number" name="discount_amount" <?= $previous('discount_mode') === 'percent' ? 'max="100"' : '' ?> id="<?= esc($fieldId('discountAmount')) ?>" value="<?= esc($previous('discount_amount', 0)) ?>" step="0.01" min="0" class="<?= esc($inputClass) ?>" placeholder="0.00">
                 </div>
                 <div>
                     <label ><?= lang('Finance.taxPercentage') ?></label>

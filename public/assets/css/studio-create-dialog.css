@@ -41,7 +41,7 @@
     #booking-create-dialog .booking-resource-grid>.form-field:nth-child(-n+2) { grid-column:span 3 }
 }
 @media(max-width:600px){#booking-create-dialog{width:100%;max-width:100vw}#booking-create-dialog .booking-person-grid{grid-template-columns:1fr}#booking-create-dialog .booking-resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:480px){#booking-create-dialog .booking-resource-grid{grid-template-columns:1fr}}
+@media(max-width:480px){#booking-create-dialog .booking-resource-grid{grid-template-columns:minmax(0,1fr)}}
 
 /* Let the whole intake scroll when enlarged headings and actions crowd out the fields. */
 :is(#booking-create-dialog,#patient-intake-dialog){overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;overflow-wrap:anywhere}
