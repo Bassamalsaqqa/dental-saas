@@ -2033,7 +2033,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $receipt = $this->record(450, true, $today);
         $p2Html = $this->get("/finance/$receipt?correct=1&page=2")->response()->getBody();
         self::assertStringContainsString(lang('ReceiptLink.previous'), $p2Html);
-        self::assertStringContainsString('value="'.$olderInv.'"', $p2Html);
+        self::assertStringContainsString('value="'.$newInv.'"', $p2Html);
+        $p1Html = $this->get("/finance/$receipt?correct=1&page=1")->response()->getBody();
+        self::assertStringContainsString('value="'.$olderInv.'"', $p1Html);
 
         $this->confirmLinkOverWeb($receipt, $this->linkRequest('apply', ['target'=>(string)$olderInv, 'amount'=>'100.00']), '350.00', '0.00');
         self::assertSame('350.00', (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances([['id'=>$receipt,'clinic_id'=>$clinic,'patient_id'=>$this->patient,'transaction_type'=>'payment','total_amount'=>'450.00','currency'=>'ILS']], $clinic)[0]['standalone_receipt']['available_base']);

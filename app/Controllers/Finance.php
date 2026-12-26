@@ -6275,7 +6275,7 @@ class Finance extends BaseController
                 }
                 if (!$isClassifiedIncome) {
                     $choices = (new FinanceStatementReadService($this->db))->openInvoices(
-                        $clinic, (int)$patient['id'], $unit, $page
+                        $clinic, (int)$patient['id'], $unit, $page, oldestFirst: true
                     );
                     $panel['choices'] = $service->annotateChoices($clinic, (int)$patient['id'], $unit, $today, $choices);
                 }

@@ -10,7 +10,8 @@ The December 26 owner decisions govern this work. The previous milestone remains
 | --- | --- |
 | 1A, 7A, 9A, 17A | Partial. EverydayAccount and Issue36PaymentCorrection cover clinic context, free credit, reversals and direct actions. A verified clinic visit can reach standalone corrections. Recheck actual manager, platform and staff writes and audit attribution. The existing receipt workflow still handles each payment separately. |
 | 6A, 10A | Partial. BookingCurrencyReview covers synthetic date ranges, conflicts, replay and separate totals. Receipt details distinguish dates. No repair or new backdating authority. See [evidence limits](FINANCE_CURRENT_STATE.md#everyday-branch--evidence-and-limits). |
-| 2A, 3A, 4A, 5A, 8A, 11A, 12C, 13B, 14A, 15A, 16A, 18A | Open. Credit creation, split proposals, transfers, own-entry policy, period controls, compensation, invoice editing, document continuity and reasons require further implementation or verification. |
+| 3A | Partial. ReceiptHandoff verifies oldest-first ordering before pagination while statements retain their order. ReceiptLinkView checks EN/AR suggestions for up to two eligible invoices on the first page, a one-cent split, excess funds and blank retries. The existing review and confirmation remain mandatory. MariaDB writes and reload remain unverified. |
+| 2A, 4A, 5A, 8A, 11A, 12C, 13B, 14A, 15A, 16A, 18A | Open. Credit creation, transfers, own-entry policy, period controls, compensation, invoice editing, document continuity and reasons require further implementation or verification. |
 | 22A, 23B, 24C | Partial. PhaseBEditSlotPreservation and PhaseBSlotTransport cover both selection orders, no silent single choice, presets, custom duration, recovery and invalidation. Existing server limit remains 1–480 minutes. Verify locked saves, conflicts and preserved legacy visits in MariaDB. |
 | 19A, 20A, 21A, 25A, 26A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
 | 32A, 33B, 34A, 35A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
@@ -21,7 +22,7 @@ The December 26 owner decisions govern this work. The previous milestone remains
 
 **Review.** Two independent read-only reviews through `c1ebf598`. Fixed mixed refund units, restricted zero balances, stale form context, Arabic room guidance, malformed amounts and duration feedback. Large ledgers reload on tab activation. Keep the requested delete wording with explicit audit retention and no cash return. The subsequent patches, currency preview and exact void check have local tests only.
 
-**Measurement.** Against the base, the patient show template lost 48 lines. Application and public sources added 456 and removed 190 lines overall. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
+**Measurement.** Against the base, the patient show template lost 48 lines. Application and public sources added 485 and removed 197 lines overall. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
 
 **Reproduce offline** from the branch root with existing dependencies.
 
@@ -32,6 +33,8 @@ unit=(php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cac
 "${unit[@]}" --filter 'testOnlyMissing|testRetiredSettings|testBookingSettings|testDynamicScheduling|testClinicHours' tests/unit/BookingResourcePresenterTest.php
 node --test tests/js/{FinanceReceiptTest,ReceiptLinkControlsTest,FinancePaymentEntryTest}.cjs
 for f in PhaseBEditSlotPreservationTest PhaseBSlotTransportTest StudioDoctorPickerTest AppointmentRebooking; do node tests/js/$f.cjs || exit 1; done
+php tests/standalone/ReceiptHandoff.php
+php tests/standalone/ReceiptLinkView.php
 php tests/standalone/AppointmentDoctorSetup.php
 php tests/standalone/AppointmentRebooking.php
 for locale in en ar; do php tests/standalone/PatientShowTabsAndTreatments.php "$locale" || exit 1; done

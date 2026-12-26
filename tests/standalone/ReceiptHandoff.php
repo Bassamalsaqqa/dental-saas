@@ -73,6 +73,9 @@ namespace {
     $empty = $read->openInvoices(4, 5, 'ILS');
     check(!$empty['rows'] && !$empty['uncertain'] && !$empty['incompatible'] && $empty['total'] === '0.00', 'verified zero');
     check($read->openInvoices(4, 5, 'UNKNOWN')['uncertain'] && count($db->queries) === 3, 'no fallback unit');
+    $read->openInvoices(4, 5, 'ILS', oldestFirst: true);
+    check(str_contains(end($db->queries), 'ORDER BY eligible DESC, document_date IS NULL, document_date ASC, id ASC'),
+        'Allocation orders dated invoices before paging with deterministic ties');
     $session = new class {
         public array $data = ['active_clinic_id'=>4, 'user_id'=>7], $temp = [];
         public function get($key) { return $this->data[$key] ?? null; }

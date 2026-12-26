@@ -70,6 +70,8 @@ function view(string $name, array $data = []): string
     return json_encode(['view' => $name, 'data' => $data], JSON_THROW_ON_ERROR);
 }
 
+function session($key) { return ['active_clinic_id'=>7,'user_id'=>8][$key] ?? null; }
+require $root . '/app/Libraries/StudioContext.php';
 require $root . '/app/Libraries/PatientHistoryReturn.php';
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
 require $root . '/app/Services/StandaloneReceiptProjection.php';
@@ -259,12 +261,27 @@ foreach (['en', 'ar'] as $locale) {
         && !preg_match('/<details[^>]*name="receipt-correction"[^>]* open/', $html), "General correction leaves all choices together ($locale)");
     assertOk(preg_match('~<h2[^>]*id="receipt-correction-heading"[^>]*>.*?#PAY-42.*?90.00 ILS.*?</h2>~s', $html) === 1,
         "Landing identifies the original receipt and net amount ($locale)");
-    $apply = renderReceiptLink($fresh, $record, ['continueApply'=>true]);
+    $apply = renderReceiptLink($fresh, $record, ['requestedOperation'=>'apply']);
     assertOk(str_contains($apply, 'data-rl-op="apply" open'), "Explicit Apply remains open ($locale)");
+    $split = renderReceiptLink(['funds'=>['free'=>15001], 'total'=>15001] + $fresh, $record);
+    assertOk(preg_match('/id="rl-apply-target"[^>]*>.*?value="101"[^>]*selected/s', $split)
+        && preg_match('/id="rl-apply-amount"[^>]*value="150.00"/', $split)
+        && preg_match('/id="rl-apply-second"[^>]*>.*?value="102"[^>]*selected/s', $split)
+        && preg_match('/id="rl-apply-split"[^>]*value="0.01"/', $split), "Oldest first, exact split ($locale)");
+    $blockedFirst = $fresh;
+    $blockedFirst['choices']['rows'][0]['eligible'] = false;
+    $skip = renderReceiptLink($blockedFirst, $record);
+    assertOk(preg_match('/id="rl-apply-target"[^>]*>.*?value="102"[^>]*selected/s', $skip)
+        && preg_match('/id="rl-apply-amount"[^>]*value="90.00"/', $skip), "Skip restricted older debt ($locale)");
+    $excess = renderReceiptLink(['funds'=>['free'=>50000], 'total'=>50000] + $fresh, $record);
+    assertOk(preg_match('/id="rl-apply-amount"[^>]*value="150.00"/', $excess)
+        && preg_match('/id="rl-apply-split"[^>]*value="300.00"/', $excess), "Leave excess unapplied ($locale)");
+    $retryBlank = renderReceiptLink(['draft'=>['operation'=>'apply','target'=>'','amount'=>'']] + $fresh, $record);
+    assertOk(!preg_match('/id="rl-apply-amount"[^>]*value=/', $retryBlank), "No suggestion over blank retry ($locale)");
     $origin = 'patient/5?tab=finances&history_ref=' . str_repeat('a', 32) . '&ledger_page=2';
     $paged = ['choices'=>$choices, 'return_to'=>$origin] + $fresh;
     foreach ([false, true] as $explicit) {
-        $rendered = renderReceiptLink($paged, $record, ['continueApply'=>$explicit]);
+        $rendered = renderReceiptLink($paged, $record, ['requestedOperation'=>$explicit ? 'apply' : null]);
         preg_match_all('/data-rl-pager-link href="([^"]+)"/', $rendered, $links);
         assertOk(count($links[1]) === 2, "Both page directions available ($locale)");
         foreach ($links[1] as $index => $href) {
@@ -275,9 +292,9 @@ foreach (['en', 'ar'] as $locale) {
                 && ($query['receipt_action'] ?? null) === ($explicit ? 'apply' : null), "Pager preserves intent and return ($locale)");
         }
     }
-    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['continueApply'=>true]);
+    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['requestedOperation'=>'apply']);
     assertOk(!str_contains($blocked, 'data-rl-op="apply"'), "Explicit intent cannot grant Apply ($locale)");
-    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['continueApply'=>true]);
+    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['requestedOperation'=>'apply']);
     assertOk(str_contains($retry, 'data-rl-op="refund" open') && !str_contains($retry, 'id="receipt-correction-heading"'),
         "Restored refund takes precedence ($locale)");
     $notice = renderReceiptLink(['message'=>'locked'] + $fresh, $record);

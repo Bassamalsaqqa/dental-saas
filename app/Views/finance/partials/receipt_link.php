@@ -565,7 +565,6 @@ $jsConfig = [
             $eligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $eligibleChoiceRows);
             $ineligibleChoiceRows = array_values(array_filter($choiceRows, static fn(array $c): bool => !$isChoiceEligible($c)));
             $ineligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $ineligibleChoiceRows);
-            $onlyChoiceId = ($choicePages === 1 && count($choiceRows) === 1 && count($eligibleChoiceRows) === 1) ? (int) $eligibleChoiceRows[0]['id'] : null;
             $choiceReasonText = static function (array $choice) use ($tRaw): string {
                 $reasonKey = is_string($choice['ineligible_reason'] ?? null) && $choice['ineligible_reason'] !== ''
                     ? $choice['ineligible_reason']
@@ -709,7 +708,7 @@ $jsConfig = [
                     }
                 }
 
-                $selectedTarget = $op === 'apply' ? $onlyChoiceId : null;
+                $selectedTarget = null;
                 if ($isDraftOp && in_array($op, ['apply', 'move'], true) && array_key_exists('target', $draft) && $draft['target'] !== '' && $draft['target'] !== null) {
                     $candTarget = is_scalar($draft['target']) && preg_match('/^[1-9][0-9]*$/D', (string) $draft['target']) ? (int) $draft['target'] : 0;
                     if ($candTarget > 0 && in_array($candTarget, $choiceIds, true) && !($op === 'move' && $candTarget === $selectedFrom)) {
@@ -736,6 +735,22 @@ $jsConfig = [
                 $draftSplit = ($isDraftOp && $op === 'apply') ? $normalizeDraftAmount($draft['split'] ?? null) : '';
                 if ($draftAmount !== '' || $draftSplit !== '') {
                     $draftHasValues = true;
+                }
+
+                // Suggestions use only the displayed, verified invoices. Never replace a retry.
+                $suggested = $op === 'apply' && !$draft && empty($panel['message']) && $choicePage === 1
+                    && !empty($eligibleChoiceRows[0]['date']);
+                if ($suggested) {
+                    $first = $eligibleChoiceRows[0];
+                    $selectedTarget = (int) $first['id'];
+                    $amount = min($freeCents, Money::nonNegative($first['due']));
+                    $draftAmount = Money::decimal($amount);
+                    $remaining = $freeCents - $amount;
+                    if ($remaining > 0 && !empty($eligibleChoiceRows[1]['date'])) {
+                        $second = $eligibleChoiceRows[1];
+                        $selectedSecond = (int) $second['id'];
+                        $draftSplit = Money::decimal(min($remaining, Money::nonNegative($second['due'])));
+                    }
                 }
 
                 $draftMethod = '';
@@ -786,6 +801,9 @@ $jsConfig = [
                         <strong><?= $t($op === 'void' ? 'noRefund' : ($op === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
                     </p>
 
+                    <?php if ($suggested): ?>
+                        <p class="rl-meta"><?= $t('suggestOldest') ?></p>
+                    <?php endif ?>
                     <?php foreach ($staleWarnings as $staleKey): ?>
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>
                     <?php endforeach ?>

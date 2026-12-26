@@ -187,7 +187,7 @@ final class FinanceStatementReadService
      * Use the dated projection so receipts, corrections and links count exactly once.
      * The payment writer rechecks the chosen invoice and currency under lock.
      */
-    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1): array
+    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1, bool $oldestFirst = false): array
     {
         if ($clinic <= 0 || $patient <= 0) {
             throw new \InvalidArgumentException('Missing receipt scope.');
@@ -217,9 +217,11 @@ final class FinanceStatementReadService
                 IF(NOT uncertain AND due>0 AND BINARY booked_currency={$base},1,0) eligible,
                 IF(NOT uncertain AND due>0 AND BINARY booked_currency<>{$base},1,0) incompatible
             FROM ({$positions}) positions";
+        // Receipt allocation starts with the oldest dated debt. Keep statement navigation unchanged.
+        $order = $oldestFirst ? 'document_date IS NULL, document_date ASC, id ASC' : 'document_date DESC, id DESC';
         // Retain one summary row for a patient with only uncertain or incompatible invoices.
         $sql = "SELECT * FROM (
-                SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
+                SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, {$order}) seq,
                     SUM(eligible) OVER () eligible_count,
                     SUM(IF(eligible,due,0)) OVER () eligible_total,
                     MAX(uncertain) OVER () has_uncertain, MAX(incompatible) OVER () has_incompatible
