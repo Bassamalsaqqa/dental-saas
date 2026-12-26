@@ -60,7 +60,7 @@ if ($historical) {
 } else {
     // Immutable Git snapshots. Never derive the expected source or inventory from HEAD.
     $base = $clinicDay ? 'd10afd1b2cef8c43ae1443edf703b31a16328044' : 'c2cd99065a58f6697001b4aace9f9a666c82e986';
-    $candidate = $clinicDay ? 'a6fce016d2f89ef3acb83f2e4570307ee6044ab0' : '39827dc8954645a9a486c2dfa7ac2e90c5e88300';
+    $candidate = $clinicDay ? 'a6fce016d2f89ef3acb83f2e4570307ee6044ab0' : 'e65746897140835ec160a8a75431aba0c32d29d8';
     $fixed = [
         'system', 'composer.json', 'composer.lock', 'package.json', 'package-lock.json',
         'LICENSE', 'THIRD_PARTY_NOTICES.md', 'public/assets/css/tailwind.css',
