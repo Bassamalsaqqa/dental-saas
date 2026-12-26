@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { test } = require('node:test');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../../public/assets/js/studio-finance-controls.js'), 'utf8');
@@ -53,32 +54,54 @@ for (const options of [{confirmed:true}, {reviewing:true}]) {
 }
 
 // The browser focuses a fragment before the first responsive grid pass.
-function landOnReceipt(search, moveFocus = false, persisted = false) {
+function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus = false, persisted = false, followHistory = false } = {}) {
   const callbacks = new Map(), frames = [], events = [];
+  const location = { hash: '#receipt-31', search };
   const target = name => ({
+    id: name,
     focus() { events.push(['focus', name]); },
     scrollIntoView(options) { events.push(['scroll', name, options.block]); },
   });
-  const row = target('row'), panel = target('actions');
+  const row = target('row'), panel = target('actions'), result = target('settlement-result'), body = {};
   const document = {
-    body: {}, activeElement: row,
+    body, activeElement: {row, result, body}[initial],
     addEventListener() {}, querySelectorAll: () => [],
+    querySelector: selector => confirmed && selector.includes('#settlement-result[autofocus]') ? result : null,
     getElementById: id => ({'receipt-31': row, 'selected-receipt-actions': panel})[id],
   };
   vm.runInNewContext(source, {
-    document, URLSearchParams, location: {hash: '#receipt-31', search},
+    document, URLSearchParams, location,
     requestAnimationFrame: callback => frames.push(callback),
     window: { addEventListener: (name, callback) => callbacks.set(name, callback) },
   });
   callbacks.get('pageshow')({persisted});
   if (moveFocus) document.activeElement = {};
+  if (followHistory) location.hash = '#receipt-32';
   frames.forEach(callback => callback());
+  assert.equal(location.search, search);
+  assert.equal(location.hash, followHistory ? '#receipt-32' : '#receipt-31');
   return events;
 }
 assert.deepEqual(landOnReceipt('?correct_receipt=31'), [['focus','actions'], ['scroll','actions','start']]);
 for (const query of ['', '?correct_receipt=32']) {
   assert.deepEqual(landOnReceipt(query), [['focus','row'], ['scroll','row','start']]);
 }
-assert.deepEqual(landOnReceipt('?correct_receipt=31', true), [], 'Keep focus if the user moved on');
-assert.deepEqual(landOnReceipt('?correct_receipt=31', false, true), [], 'Preserve a restored tab');
+const selected = '?correct_receipt=31&return_to=patient%2F3%3Ftab%3Dfinances';
+for (const initial of ['row', 'result', 'body']) {
+  test('Show the posted result when native focus starts on ' + initial, () => {
+    assert.deepEqual(landOnReceipt(selected, { confirmed: true, initial }), [
+      ['focus', 'settlement-result'], ['scroll', 'settlement-result', 'start'],
+    ]);
+  });
+}
+test('A confirmation does not override an explicit history row', () => {
+  assert.deepEqual(landOnReceipt('?correct_receipt=32', { confirmed: true }), [['focus','row'], ['scroll','row','start']]);
+});
+test('Respect a history link followed before the queued frame', () => {
+  assert.deepEqual(landOnReceipt(selected, { confirmed: true, followHistory: true }), []);
+});
+for (const confirmed of [false, true]) {
+  assert.deepEqual(landOnReceipt(selected, { confirmed, moveFocus: true }), [], 'Keep focus if the user moved on');
+  assert.deepEqual(landOnReceipt(selected, { confirmed, persisted: true }), [], 'Preserve a restored tab');
+}
 console.log('FinancePaymentEntryTest: permitted entry opens once; missing/disabled controls and unrelated fragments do not open.');

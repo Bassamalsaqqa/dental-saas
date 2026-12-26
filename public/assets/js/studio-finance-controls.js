@@ -43,17 +43,21 @@
         .forEach(resetReceiptSubmitState);
       return;
     }
-    const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(location.hash);
-    const target = historyTarget ? document.getElementById(location.hash.slice(1)) : null;
+    const { hash } = location;
+    const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
+    const target = historyTarget ? document.getElementById(hash.slice(1)) : null;
     const selected = new URLSearchParams(location.search).get('correct_receipt');
-    const selectedPanel = selected && location.hash === '#receipt-' + selected
+    const selectedPanel = selected && hash === '#receipt-' + selected
       ? document.getElementById('selected-receipt-actions')
       : null;
-    const destination = selectedPanel || target || (!location.hash && (acknowledgement() || reviewEntry));
+    // A success reload retains the original receipt fragment. Show what posted before offering another correction.
+    const notice = acknowledgement();
+    const result = selectedPanel && notice?.id === 'settlement-result' ? notice : null;
+    const destination = result || selectedPanel || target || (!hash && (notice || reviewEntry));
     if (!destination) return;
     // Native fragment focus can land on the row before the grid stacks. Respect any user focus change.
     requestAnimationFrame(() => {
-      if (![document.body, target, destination].includes(document.activeElement)) return;
+      if (location.hash !== hash || ![document.body, target, destination].includes(document.activeElement)) return;
       destination.focus({ preventScroll: true });
       destination.scrollIntoView({ block: 'start', behavior: 'instant' });
     });
