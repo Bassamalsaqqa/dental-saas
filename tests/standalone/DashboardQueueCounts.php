@@ -49,6 +49,7 @@ function session(): object
         public function get(string $key) { return $key === 'active_clinic_id' ? 1 : null; }
     };
 }
+function lang(string $key): string { return $key; }
 function log_message($level, $message): void { $GLOBALS['logs'][] = $message; }
 function clean_path($path): string { return ''; }
 function render_backtrace($trace): string { return ''; }

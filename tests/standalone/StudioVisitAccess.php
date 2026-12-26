@@ -96,6 +96,26 @@ foreach (['en', 'ar'] as $locale) {
         'allowSwitch'=>false, 'platformEntry'=>false, 'hasSearch'=>false, 'moreLinks'=>[],
         'languageHref'=>'/language', 'otherLocale'=>$locale === 'ar' ? 'en' : 'ar',
     ];
+    $providerDirectoryLabel = 'Studio.partnerDirectory';
+    foreach ([
+        [[], 'dashboard', '', null, [], [], null],
+        [['patients:view','appointments:view'], 'patient', '', null, ['appointments','patients'], [], 'patients'],
+        [['users:view','settings:view'], 'settings', '', null, ['users','settings'], [], 'settings'],
+        [['users:view','users:roles','activity_log:view'], 'roles', '', null, ['users','roles','activity-log'], [], 'roles'],
+        [['dashboard:view','appointments:view','patients:view','examinations:view','treatments:view'], 'examination', '', null,
+            ['dashboard','appointments','patients','examinations'], ['treatments'], 'examinations'],
+        [['dashboard:view','appointments:view','patients:view','finance:view','inventory:view'], 'finance', 'reports', 'finance/reports',
+            ['dashboard','appointments','patients','finance'], ['inventory','providers','finance/reports'], 'finance/reports'],
+        [['finance:view'], 'finance', 'payouts', null, ['finance','providers'], [], 'providers'],
+    ] as [$grants, $segment1, $segment2, $studioAnalysisUrl, $primary, $more, $current]) {
+        $v4Can = static fn(string $module, string $action): bool => in_array("$module:$action", $grants, true);
+        include APPPATH.'Views/layouts/partials/studio_navigation.php';
+        verify(array_column($primaryLinks, 0) === $primary, 'permitted daily shortcuts');
+        verify(array_column(array_merge(...array_values($moreLinks)), 0) === $more, 'other permitted destinations');
+        $header = renderPartial('layouts/partials/studio_toolbar', array_replace($toolbar, compact('primaryLinks','moreLinks'), ['platformShell'=>false]));
+        $pages = $header->query('//a[@aria-current="page"]');
+        verify($pages->length === (int)($current !== null) && (!$current || $pages->item(0)->getAttribute('href') === '/'.$current), 'current destination');
+    }
     foreach ([
         [null, [['dashboard', 'Studio.today', 'home', false]], ''],
         [false, [], ''],

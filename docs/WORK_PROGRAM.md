@@ -19,7 +19,8 @@ The December 26 owner decisions govern this work. The previous milestone remains
 | 35A | Partial. The ledger dialog records a fully paid ordinary expense in the clinic currency. FinanceTaskEntry, FinanceCreationRetry and FinanceSalaryProviderAccounting cover four required fields, optional details, retained request key, date and exact payment. Use the full page for payroll, lab bills, inventory, foreign currency, partial and unpaid bills. Verify actual settlement, attachment, drawer, replay and edit after reload in MariaDB. |
 | 32A, 33B, 34A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
 | 44A, 47A, 48A | Partial. Synthetic account and booking views checked in EN/AR at 390, 768 and 1366 px with no page overflow. Browser capture preceded the final review fixes. Full keyboard, device and return journeys remain open. |
-| 45A, 46B, 49A | Open. Navigation, the shared dashboard and platform administration still need cross-role acceptance. |
+| 45A, 46B | Partial. StudioVisitAccess checks seven permission mixes in EN/AR, primary and More order and active destinations. DashboardQueueCounts exercises five role combinations in SQLite. The stats and chart endpoints now skip ungranted reads. Withheld values are null or empty series. The dashboard template and mocked controller checks cover 34 cases. Verify installed roles and actual plan entitlements before acceptance. |
+| 49A | Open. Platform administration still needs cross-role acceptance. |
 
 **Results.** Supplied invoice positions and receipts give 6,910.00 ILS due before and after application and release. An exact 500.00 void gives 7,410.00 due and 1,190.00 retained. A one-cent mismatch withholds the net. These are read-model checks. The earlier full-name refund search concern already has a shared finance predicate in `dd687a3e`. Its isolated SQLite regression passed English, Arabic, literal percent and clinic separation checks.
 
@@ -42,6 +43,10 @@ node --test tests/js/{FinanceReceiptTest,ReceiptLinkControlsTest,FinancePaymentE
 for f in PhaseBEditSlotPreservationTest PhaseBSlotTransportTest StudioDoctorPickerTest AppointmentRebooking; do node tests/js/$f.cjs || exit 1; done
 php tests/standalone/ReceiptHandoff.php
 php tests/standalone/ReceiptLinkView.php
+php tests/standalone/StudioVisitAccess.php
+php tests/standalone/DashboardQueueCounts.php
+"${unit[@]}" tests/unit/DashboardTodayTableTemplateTest.php
+"${unit[@]}" --filter 'testDashboardGetStats|testDashboardChartFailure|testDashboardIndexSkips' tests/unit/{Batch1UnusedHydrationAndMiniSvg,DiagnosticContainment}Test.php
 php tests/standalone/FinanceTaskEntry.php
 php tests/standalone/FinanceCreationRetry.php
 "${unit[@]}" tests/unit/FinanceSettlementRequestSchemaTest.php

@@ -103,6 +103,10 @@ final class TestableBatch1AppointmentController extends Appointment
 
 final class TestableBatch1DashboardController extends Dashboard
 {
+    public bool $financePlan = true;
+    public array $allowed = ['patients:view','appointments:view','examinations:view','treatments:view','finance:reports'];
+    protected function hasFinanceReportPlan(int $clinicId): bool { return $clinicId === 7 && $this->financePlan; }
+    protected function getCurrentUser() { return (object)['id'=>42]; }
     public array $capturedView = [];
 
     public function __construct(
@@ -118,6 +122,13 @@ final class TestableBatch1DashboardController extends Dashboard
         $this->examinationModel = $examinationModel;
         $this->appointmentModel = $appointmentModel;
         $this->financeModel = $financeModel;
+        $this->permissionService = new class($this) {
+            public function __construct(private TestableBatch1DashboardController $controller) {}
+            public function hasPermission($actor, $module, $action): bool
+            {
+                return $actor === 42 && in_array("$module:$action", $this->controller->allowed, true);
+            }
+        };
         $this->treatmentModel = $treatmentModel;
         $this->todayRoutingService = $todayRoutingService;
         $this->request = $request;
@@ -486,6 +497,19 @@ PHP;
             new TodayRoutingService(),
             $this->makeGetRequest('dashboard')
         );
+
+        $all = $controller->allowed;
+        foreach ([[['dashboard:view'], true], [['finance:reports'], false], [['finance:view'], true]] as [$allowed, $plan]) {
+            $controller->allowed = $allowed;
+            $controller->financePlan = $plan;
+            $hidden = json_decode((string)$controller->getStats()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertCount(11, $hidden);
+            self::assertSame([], array_filter($hidden, static fn($v) => $v !== null));
+            $charts = json_decode((string)$controller->getChartData()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(['monthly_revenue'=>[], 'treatment_types'=>[], 'success'=>true], $charts);
+        }
+        $controller->allowed = $all;
+        $controller->financePlan = true;
 
         $statsJson = json_decode((string) $controller->getStats()->getBody(), true);
         $this->assertSame(14, $statsJson['total_patients']);

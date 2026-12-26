@@ -22,62 +22,7 @@ if ($studioAnalysisUrl === null && $activeClinicId > 0 && $v4Can('finance', 'rep
     && ($can_access_finance_reports ?? (new \App\Services\PlanGuard())->canAccessFinanceReports($activeClinicId)) === true) {
     $studioAnalysisUrl = 'finance/reports';
 }
-$studioIsActive=static function(string $url)use($segment1,$segment2):bool{
- if($url==='providers'&&$segment1==='finance'&&$segment2==='payouts')return true;
- if($url==='finance'&&in_array($segment2,['payouts','reports'],true))return false;
- if($url==='finance/reports')return $segment1==='finance'&&$segment2==='reports';
- if($url==='reports'&&$segment1==='finance'&&$segment2==='reports')return true;
- $aliases=['patients'=>['patient','patients'],'appointments'=>['appointment','appointments'],'examinations'=>['examination','examinations'],'treatments'=>['treatment','treatments'],'prescriptions'=>['prescription','prescriptions']];
- return in_array($segment1,$aliases[$url]??[$url],true);
-};
-// Build the permitted destinations once. Full roles see the four daily tasks first.
-$studioNav = [
-    'Studio.deskWork' => [
-        ['dashboard', 'Studio.today', 'home', 'dashboard'],
-        ['appointments', 'Studio.deskVisits', 'calendar', 'appointments'],
-        ['patients', 'UI.menuPatients', 'people', 'patients'],
-        ['finance', 'Studio.deskMoney', 'wallet', 'finance'],
-        ['inventory', 'UI.menuInventory', 'box', 'inventory'],
-        ['providers', $providerDirectoryLabel, 'people', '@providers'],
-        [$studioAnalysisUrl, 'Studio.insightsWorkspace', 'report', '@analysis'],
-    ],
-    'Studio.deskCare' => [
-        ['examinations', 'UI.menuExaminations', 'chart', 'examinations'],
-        ['treatments', 'UI.menuTreatments', 'tooth', 'treatments'],
-        ['prescriptions', 'UI.menuPrescriptions', 'pill', 'prescriptions'],
-    ],
-    'Studio.deskAdmin' => [
-        ['users', 'UI.menuUserManagement', 'people', 'users'],
-        ['roles', 'UI.menuRoleManagement', 'shield', '@roles'],
-        ['activity-log', 'UI.menuActivityLog', 'clock', 'activity_log'],
-        ['settings', 'UI.menuSettings', 'settings', 'settings'],
-    ],
-];
-$primaryLinks = $moreLinks = [];
-foreach ($studioNav as $group => $items) {
-    foreach ($items as $item) {
-        [$url, $label, $icon, $permission] = $item;
-        $allowed = match ($permission) {
-            '@roles' => $v4Can('users', 'view') && $v4Can('users', 'roles'),
-            '@providers' => $v4Can('inventory', 'view') || $v4Can('finance', 'view'),
-            '@analysis' => $url !== null,
-            default => $v4Can($permission, $item[4] ?? 'view'),
-        };
-        if (!$allowed) continue;
-        $link = [$url, $label, $icon, $studioIsActive($url)];
-        if (in_array($url, ['dashboard', 'appointments', 'patients', 'finance'], true)) {
-            $primaryLinks[] = $link;
-        } else {
-            $moreLinks[$group][] = $link;
-        }
-    }
-}
-// Keep permitted destinations in reach even for staff with only administrative access.
-foreach (['Studio.deskCare', 'Studio.deskWork', 'Studio.deskAdmin'] as $group) {
-    while (count($primaryLinks) < 4 && !empty($moreLinks[$group])) {
-        $primaryLinks[] = array_shift($moreLinks[$group]);
-    }
-}
+include APPPATH.'Views/layouts/partials/studio_navigation.php';
 $clinicName = trim((string) ($clinic['name'] ?? ''));
 $allowSwitch = !$studioImpersonating && count($user_memberships ?? []) > 1;
 $showClinicReference = $studioImpersonating;

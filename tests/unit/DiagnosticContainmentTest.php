@@ -101,8 +101,13 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
                 };
                 $response->marker = $marker;
                 $dashboard = new class($models, $response) extends \App\Controllers\Dashboard {
+                    protected function getCurrentUser() { return (object)['id'=>42]; }
+                    protected function hasFinanceReportPlan(int $clinicId): bool { return true; }
                     public function __construct($models, $response)
                     {
+                        $this->permissionService = new class {
+                            public function hasPermission($actor, $module, $action) { return true; }
+                        };
                         $this->financeModel = $this->treatmentModel = $models;
                         $this->response = $response;
                     }
