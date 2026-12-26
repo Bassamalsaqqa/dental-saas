@@ -59,22 +59,36 @@
     const paymentDrawer = document.getElementById('patientPaymentDrawer');
     const reminder = paymentDrawer?.querySelector('[data-receipt-handoff]');
     if (reminder) {
-        let handoff, loading = false;
+        let handoff, loading = false, failures = 0;
+        const labels = JSON.parse(reminder.dataset.receiptHandoff);
+        const status = reminder.querySelector('[data-invoice-status]');
+        const retry = reminder.querySelector('[data-invoice-retry]');
         const open = () => paymentDrawer.getAttribute('aria-hidden') === 'false';
         const sync = async () => {
             if (!open()) return handoff?.close();
             if (handoff) return handoff.open();
             if (loading) return;
             loading = true;
+            status.textContent = labels.loading;
+            if (document.activeElement === retry) status.focus();
+            retry.hidden = true;
             try {
-                await import(reminder.dataset.module);
-                if (open()) handoff = window.initReceiptHandoff(reminder.closest('form'), reminder);
+                // A failed module fetch can be cached for the lifetime of the page.
+                const url = new URL(reminder.dataset.module, document.baseURI);
+                if (failures) url.searchParams.set('retry', failures);
+                await import(url.href);
+                if (!open()) return;
+                handoff = window.initReceiptHandoff(reminder.closest('form'), reminder);
+                retry.removeEventListener('click', sync);
             } catch {
-                reminder.querySelector('[data-invoice-status]').textContent = JSON.parse(reminder.dataset.receiptHandoff).failed;
+                failures++;
+                status.textContent = labels.loadFailed;
+                retry.hidden = false;
             } finally {
                 loading = false;
             }
         };
+        retry.addEventListener('click', sync);
         new MutationObserver(sync).observe(paymentDrawer, { attributes:true, attributeFilter:['aria-hidden'] });
         sync();
     }

@@ -260,6 +260,22 @@ foreach (['en', 'ar'] as $locale) {
         "Landing identifies the original receipt and net amount ($locale)");
     $apply = renderReceiptLink($fresh, $record, ['continueApply'=>true]);
     assertOk(str_contains($apply, 'data-rl-op="apply" open'), "Explicit Apply remains open ($locale)");
+    $origin = 'patient/5?tab=finances&history_ref=' . str_repeat('a', 32) . '&ledger_page=2';
+    $paged = ['choices'=>$choices, 'return_to'=>$origin] + $fresh;
+    foreach ([false, true] as $explicit) {
+        $rendered = renderReceiptLink($paged, $record, ['continueApply'=>$explicit]);
+        preg_match_all('/data-rl-pager-link href="([^"]+)"/', $rendered, $links);
+        assertOk(count($links[1]) === 2, "Both page directions available ($locale)");
+        foreach ($links[1] as $index => $href) {
+            $parts = parse_url(html_entity_decode($href));
+            parse_str($parts['query'], $query);
+            assertOk($query['correct'] === '1' && $query['page'] === ['1','3'][$index]
+                && $query['return_to'] === $origin && $parts['fragment'] === 'receipt-links'
+                && ($query['receipt_action'] ?? null) === ($explicit ? 'apply' : null), "Pager preserves intent and return ($locale)");
+        }
+    }
+    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['continueApply'=>true]);
+    assertOk(!str_contains($blocked, 'data-rl-op="apply"'), "Explicit intent cannot grant Apply ($locale)");
     $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['continueApply'=>true]);
     assertOk(str_contains($retry, 'data-rl-op="refund" open') && !str_contains($retry, 'id="receipt-correction-heading"'),
         "Restored refund takes precedence ($locale)");

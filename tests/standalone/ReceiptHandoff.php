@@ -36,12 +36,13 @@ namespace {
     use CodeIgniter\Exceptions\PageNotFoundException;
 
     if (PHP_SAPI !== 'cli') exit(2);
-    foreach (['Libraries/FormRetry', 'Libraries/StudioContext', 'Services/SettingsService', 'Services/FinanceSettlementRequestService', 'Services/ReceiptDraft', 'Services/FinanceBookedCurrency',
+    foreach (['Libraries/FormRetry', 'Libraries/StudioContext', 'Libraries/PatientHistoryReturn', 'Services/SettingsService', 'Services/FinanceSettlementRequestService', 'Services/ReceiptDraft', 'Services/FinanceBookedCurrency',
         'Services/FinanceStatementReadService', 'Services/FinanceHistoryAudit', 'Services/ReceiptAllocation',
         'Services/InvoiceCorrectionReadService'] as $file) {
         require dirname(__DIR__, 2) . "/app/{$file}.php";
     }
     function site_url($path) { return '/' . $path; }
+    function base_url($path = '') { return '/' . $path; }
     function csrf_hash() { return 'synthetic'; }
     function check($result, string $reason) {
         if (!$result) throw new RuntimeException($reason);
@@ -133,6 +134,19 @@ namespace {
         check(ReceiptDraft::take($session, [$field=>$value] + $invoice, $token) === $expired, 'changed ' . $field);
         check(ReceiptDraft::take($session, $invoice, $token) === $expired, 'stale fields cannot reappear');
         denied(fn() => FormRetry::take($session, 'finance/create', $token));
+    }
+    $ledger = 'patient/5?tab=finances&ledger_sort=2&ledger_dir=desc&history_ref=' . str_repeat('a', 32) . '&ledger_page=2';
+    $request->post['return_to'] = $ledger;
+    $issued = $service->issue(4, $request, $session);
+    check(($issued['return_to'] ?? null) === $ledger, 'invoice returns to filtered page two for this patient');
+    require dirname(__DIR__, 2) . '/app/Services/NavigationService.php';
+    check((new App\Services\NavigationService())->previousSafe('finance', $issued['return_to']) === '/' . $ledger,
+        'invoice Back keeps the opaque filtered patient destination');
+    foreach (['patient/6?tab=finances', 'https://other.invalid/', '//other.invalid', 'finance', $ledger . '&q=private',
+        'patient/5?tab=finances&history_ref=invalid'] as $invalid) {
+        $request->post['return_to'] = $invalid;
+        $issued = $service->issue(4, $request, $session);
+        check(isset($issued['token']) && !array_key_exists('return_to', $issued), 'unapproved destination omitted');
     }
     echo "Receipt handoff projection and session checks passed (offline).\n";
 }

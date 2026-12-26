@@ -8,7 +8,7 @@
         ]));
         $handoff = ['fields' => \App\Services\ReceiptDraft::FIELDS, 'summary' => lang('ReceiptHandoff.summary', ['count' => '%COUNT%', 'total' => '%TOTAL%']),
             'loading' => lang('Studio.loadingList'), 'remaining' => lang('Finance.remainingNow')];
-        foreach (['none', 'uncertain', 'incompatible', 'failed', 'draftFailed', 'attachment', 'separate'] as $label) {
+        foreach (['none', 'uncertain', 'incompatible', 'failed', 'loadFailed', 'draftFailed', 'attachment', 'separate'] as $label) {
             $handoff[$label] = lang('ReceiptHandoff.' . $label);
         }
         ?>
@@ -19,7 +19,7 @@
              data-returned="<?= (int) !empty($receiptReturned) ?>">
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
             <div class="money-export-actions">
-                <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"><?= esc(lang('ReceiptHandoff.choose')) ?></a>
+                <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"<?= !empty($receiptInDrawer) ? ' hidden' : '' ?>><?= esc(lang('ReceiptHandoff.choose')) ?></a>
                 <button class="button secondary" type="button" data-invoice-continue hidden><?= esc(lang('ReceiptHandoff.continue')) ?></button>
                 <button class="button secondary" type="button" data-invoice-retry hidden><?= esc(lang('ReceiptHandoff.retry')) ?></button>
                 <a data-invoice-review target="_blank" rel="noopener" hidden><?= esc(lang('ReceiptHandoff.review')) ?></a>

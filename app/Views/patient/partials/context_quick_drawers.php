@@ -216,6 +216,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
 
         $reminder = $type === 'payment' ? view('finance/partials/receipt_handoff', [
             'isPayment' => true,
+            'receiptInDrawer' => true,
             'receiptPatientId' => (string) $patientId,
             'canReceiveInvoicePayment' => $v4Can('finance', 'view') && $v4Can('finance', 'edit'),
             'receiptReturned' => false,

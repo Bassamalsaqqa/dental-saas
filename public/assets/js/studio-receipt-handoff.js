@@ -158,6 +158,9 @@ window.initReceiptHandoff = (form, panel) => {
             if (!/^[a-f0-9]{32}$/.test(data.token)) throw Error('Missing draft');
             const target = new URL(panel.dataset.financeUrl + '/' + invoice);
             target.searchParams.set('receipt_draft', data.token);
+            if (data.return_to && data.return_to === body.get('return_to')) {
+                target.searchParams.set('return_to', data.return_to);
+            }
             target.hash = 'record-payment';
             // The server has retained the draft. The invoice still requires an explicit save.
             if (dialog) dialog.close();

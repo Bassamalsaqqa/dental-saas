@@ -104,6 +104,9 @@ foreach (['en', 'ar'] as $locale) {
         check(str_contains($payment, esc(lang('Finance.otherMoneyReceivedHelp'))), 'drawer explains standalone');
         check(str_contains($payment, esc(lang('ReceiptHandoff.denied'))) === !$canReceive, 'drawer colleague guidance');
         check(substr_count($drawers, 'data-receipt-handoff=') === (int) $canReceive, 'only payment offers handoff');
+        check(preg_match('/<a data-patient-statement [^>]*\bhidden\b/', $payment) === (int) $canReceive,
+            'drawer cannot navigate away while the invoice module is loading');
+        check(str_contains($payment, 'type="button" data-invoice-retry hidden') === $canReceive, 'non-submitting retry');
         foreach (['data-invoice-continue','data-patient-statement','account=73','finance/receipt-draft','data-invoice-options'] as $field) {
             check(str_contains($payment, $field) === $canReceive, 'drawer grant for ' . $field);
         }
@@ -116,6 +119,7 @@ foreach (['en', 'ar'] as $locale) {
             check(str_contains($html, 'data-show-patient-code'), 'duplicate patient identifier');
             check(str_contains($html, esc(lang('ReceiptHandoff.denied'))) === (count($permissions) < 2), 'permission handoff');
             check(substr_count($html, 'data-patient-statement') === (int) (count($permissions) === 2), 'settlement grants');
+            check(!preg_match('/<a data-patient-statement [^>]*\bhidden\b/', $html), 'retain full form fallback');
         }
     }
     check(str_contains($dialog, 'data-open-on-load="true"') && str_contains($dialog, 'value="payment" selected')

@@ -9,7 +9,7 @@ const root = join(__dirname, '../..');
 const source = readFileSync(join(root, 'public/assets/js/studio-receipt-handoff.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(returning = '') {
+function setup(returning = '', {drawer = false, approvedReturn} = {}) {
     const requests = [], drafts = [], nodes = {};
     let focused, destination;
     const element = (value = '') => Object.assign(new EventTarget(), {
@@ -26,7 +26,7 @@ function setup(returning = '') {
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        failed:'failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -47,18 +47,101 @@ function setup(returning = '') {
             respond(data) { resolve({ok:true, json:async () => data}); }})),
         window:{StudioDigits: value => value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15)), StudioCommand:{send:async (path, method, body, headers) => {
             drafts.push({path, method, body, headers});
-            return {response:{ok:true}, result:{token:'a'.repeat(32)}};
+            return {response:{ok:true}, result:{token:'a'.repeat(32), return_to:approvedReturn}};
         }}}
     };
     vm.runInNewContext(source, sandbox);
-    const handoff = sandbox.window.initReceiptHandoff(form, panel);
-    return {requests, drafts, form, fields, choose, handoff, focus:()=>focused, destination:()=>destination,
+    const app = {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
         node:key=>nodes['[data-invoice-' + key + ']'], first:()=>nodes.ul.querySelector('button'),
         pick(id) { fields.patient_id.value = id; fields.patient_id.dispatchEvent(new Event('change')); }};
+    if (!drawer) return {...app, handoff:sandbox.window.initReceiptHandoff(form, panel)};
+
+    let sync, hidden = true;
+    const loads = [];
+    const container = {querySelector:()=>panel, getAttribute:()=>String(hidden)};
+    panel.closest = () => form;
+    panel.dataset.module = 'https://clinic.invalid/handoff.js?v=1';
+    panel.querySelector('[data-invoice-status]').textContent = '';
+    choose.hidden = panel.querySelector('[data-invoice-retry]').hidden = true;
+    fields.patient_id.value = '7';
+    Object.assign(sandbox.document, {querySelectorAll:()=>[], addEventListener(){},
+        getElementById:id=>id === 'patientPaymentDrawer' ? container : null});
+    sandbox.MutationObserver = class { constructor(fn) { sync = fn; } observe() {} };
+    sandbox.loadModule = url => new Promise((resolve, reject) => loads.push({url, resolve, reject}));
+    const workspace = readFileSync(join(root, 'public/assets/js/studio-patient-workspace.js'), 'utf8');
+    vm.runInNewContext(workspace.replace('import(', 'loadModule('), sandbox);
+    return {...app, loads, toggle(show) { hidden = !show; sync(); }};
 }
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
     uncertain:false, incompatible:false, rows:[{id:81, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+
+test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {
+    const app = setup('', {drawer:true});
+    app.toggle(true);
+    app.fields.amount_original.value = '23.50';
+    assert.equal(app.choose.hidden, true);
+    assert.equal(app.node('status').textContent, 'loading');
+    app.loads[0].reject(new Error('offline'));
+    await settle();
+    assert.equal(app.node('status').textContent, 'load failed');
+    assert.equal(app.node('retry').hidden, false);
+    assert.equal(app.choose.hidden, true);
+    assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), true);
+    app.node('retry').click();
+    assert.equal(app.node('retry').hidden, true);
+    assert.notEqual(String(app.loads[0].url), String(app.loads[1].url));
+    app.loads[1].resolve();
+    await settle();
+    assert.equal(app.choose.hidden, true);
+    app.requests[0].respond(page(7));
+    await settle();
+    assert.equal(app.choose.hidden, false);
+    assert.equal(app.fields.amount_original.value, '23.50');
+    assert.equal(app.destination(), undefined);
+});
+
+test('late import ignores closed drawer, reopening delegates retry to the invoice lookup', async () => {
+    const app = setup('', {drawer:true});
+    app.toggle(true);
+    app.toggle(false);
+    app.loads[0].resolve();
+    await settle();
+    assert.equal(app.requests.length, 0);
+    app.toggle(true);
+    app.loads[1].resolve();
+    await settle();
+    app.requests[0].respond(page(8));
+    await settle();
+    assert.equal(app.choose.hidden, true);
+    app.node('retry').click();
+    assert.equal(app.loads.length, 2);
+    assert.equal(app.requests.length, 2);
+    app.requests[1].respond(page(7));
+    await settle();
+    assert.equal(app.focus(), app.first());
+});
+
+test('invoice URL carries only the approved patient return with opaque history and page', async () => {
+    const ledger = 'patient/7?tab=finances&ledger_sort=2&ledger_dir=desc&history_ref=' + 'b'.repeat(32) + '&ledger_page=2';
+    for (const [submitted, approvedReturn] of [[ledger, ledger], [ledger + '&q=private', undefined]]) {
+        const app = setup('', {approvedReturn});
+        app.fields.return_to = {value:submitted};
+        app.pick('7');
+        app.requests[0].respond(page(7));
+        await settle();
+        app.choose.click();
+        app.first().click();
+        await settle();
+        assert.equal(app.drafts[0].body.get('return_to'), submitted);
+        const url = new URL(app.destination());
+        assert.equal(url.pathname, '/finance/81');
+        assert.equal(url.hash, '#record-payment');
+        assert.ok(url.searchParams.has('receipt_draft'));
+        assert.equal(url.searchParams.get('return_to'), approvedReturn ?? null);
+        assert.ok(!url.href.includes('private'));
+    }
+});
 
 test('patient drawer refreshes on reopen without stale results, duplicate handlers or losing typed money', async () => {
     const app = setup();

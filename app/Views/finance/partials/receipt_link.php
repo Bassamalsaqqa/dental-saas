@@ -670,7 +670,9 @@ $jsConfig = [
                         <?php foreach (['previous' => -1, 'next' => 1] as $label => $step):
                             $page = $choicePage + $step;
                             if ($page < 1 || $page > $choicePages) continue; ?>
-                            <a class="button secondary" data-rl-pager-link href="<?= esc($linkUrl(['correct' => 1, 'page' => $page]), 'attr') ?>"><?= $t($label) ?></a>
+                            <a class="button secondary" data-rl-pager-link href="<?= esc($linkUrl([
+                                'correct' => 1, 'page' => $page, 'receipt_action' => !empty($continueApply) ? 'apply' : null,
+                            ]), 'attr') ?>"><?= $t($label) ?></a>
                         <?php endforeach ?>
                     </div>
                     <p class="rl-meta"><?= $t('olderInvoiceHint') ?></p>
