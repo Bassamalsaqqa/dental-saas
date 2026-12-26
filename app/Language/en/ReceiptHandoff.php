@@ -2,8 +2,11 @@
 
 return [
     'summary' => 'Open invoices: {count} · Amount due: {total}',
+    'limited' => 'Choose the invoice first. This payment cannot be split with these details.',
+    'withoutInvoice' => 'Record separately',
     'choose' => 'Choose an invoice',
-    'continue' => 'Continue without linking',
+    'continue' => 'Keep as patient credit',
+    'allocate' => 'Save payment, then review how to split it across invoices',
     'back' => 'Back to standalone receipt',
     'expired' => 'This receipt draft is no longer available. Check the payment history before starting again.',
     'restored' => 'Your original receipt draft is ready. No payment was recorded by switching.',

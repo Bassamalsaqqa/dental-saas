@@ -7,6 +7,7 @@ window.initReceiptHandoff = (form, panel) => {
     const status = control('status'), options = control('options'), list = options.querySelector('ul');
     const choose = panel.querySelector('[data-patient-statement]'), review = control('review');
     const keep = control('continue'), retry = control('retry'), prev = control('prev'), next = control('next');
+    const distribution = form.elements.after_payment && control('distribution');
     const dialog = form.closest('dialog');
     let current = '', dismissed = panel.dataset.returned === '1' ? patient.value : '';
     let result, request, staging = false, choosing = false;
@@ -29,7 +30,31 @@ window.initReceiptHandoff = (form, panel) => {
         choosing = false;
         status.textContent = '';
         choose.hidden = keep.hidden = retry.hidden = review.hidden = options.hidden = true;
+        if (distribution) control('limited').hidden = distribution.hidden = distribution.disabled = true;
         list.replaceChildren();
+    }
+
+    const adjusted = () => form.elements.provider_split_enabled?.checked ||
+        ['discount_amount', 'tax_percentage'].some(name => Number(decimal(form.elements[name]?.value || '0')) !== 0);
+
+    function paymentOptions() {
+        if (!distribution || !result?.count) return;
+        const {payment_method, currency, examination_id, check_scan} = form.elements;
+        const limited = !!(adjusted() || examination_id?.value || check_scan?.files?.length ||
+            (currency?.value && currency.value !== result.currency) ||
+            (payment_method?.value && !['cash','bank_transfer','card'].includes(payment_method.value)));
+        control('limited').hidden = !limited;
+        distribution.hidden = distribution.disabled = limited;
+        choose.hidden = !limited || choosing;
+        keep.hidden = !limited || dismissed === current;
+        if (!limited) {
+            choosing = false;
+            options.hidden = true;
+        }
+    }
+    if (distribution) {
+        form.addEventListener('change', paymentOptions);
+        form.addEventListener('input', paymentOptions);
     }
 
     function warnings(data) {
@@ -89,8 +114,12 @@ window.initReceiptHandoff = (form, panel) => {
             if (data.count) {
                 if (dismissed !== current) messages.push(labels.summary.replace('%COUNT%', data.count)
                     .replace('%TOTAL%', isolate(data.total + ' ' + data.currency)));
-                choose.hidden = false;
-                keep.hidden = dismissed === current;
+                if (distribution) {
+                    paymentOptions();
+                } else {
+                    choose.hidden = false;
+                    keep.hidden = dismissed === current;
+                }
             }
             messages.push(...warnings(data));
             review.hidden = !!data.count && !data.uncertain && !data.incompatible;
@@ -117,12 +146,7 @@ window.initReceiptHandoff = (form, panel) => {
             status.focus();
             return;
         }
-        const adjusted = field => {
-            const value = field?.value || '0';
-            return Number(decimal(value)) !== 0;
-        };
-        if (form.elements.provider_split_enabled?.checked || adjusted(form.elements.discount_amount) ||
-            adjusted(form.elements.tax_percentage)) {
+        if (adjusted()) {
             status.textContent = labels.separate;
             status.focus();
             return;

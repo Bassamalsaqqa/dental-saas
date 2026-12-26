@@ -20,6 +20,7 @@ require_once APPPATH . 'Libraries/PatientProfileReview.php';
 require_once APPPATH . 'Services/PatientWhatsAppContact.php';
 require_once APPPATH . 'Services/InvoiceCorrectionMoney.php';
 require_once APPPATH . 'Services/StandaloneReceiptProjection.php';
+require_once APPPATH . 'Services/PatientLedgerActions.php';
 
 foreach (['PatientRecovery', 'PatientHistory'] as $group) {
     $translations[$group] = require APPPATH . "Language/$locale/$group.php";

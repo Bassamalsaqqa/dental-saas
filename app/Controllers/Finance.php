@@ -1787,6 +1787,7 @@ class Finance extends BaseController
         $committedPatientId = null;
         $committedBalanceDue = 0.0;
         $committedTransactionType = '';
+        $allocationTarget = null;
         try {
             $payload = $this->request->getPost();
             if ($checkoutRequested || array_key_exists('request_key', $payload) || array_key_exists('creation_identity', $payload)) {
@@ -1999,9 +2000,20 @@ class Finance extends BaseController
             $patientName = $patient ? $patient['first_name'] . ' ' . $patient['last_name'] : 'Unknown Patient';
 
             if ($transactionType === 'payment') {
-                (new \App\Services\ReceiptAllocation($this->db))->recordAdvance(
+                $advance = (new \App\Services\ReceiptAllocation($this->db))->recordAdvance(
                     $this->lockOwnedFinanceRow((int) $clinicId, (int) $financeId), $this->resolveActorUserId(), $baseCurrency, $today
                 );
+                if ($this->request->getPost('after_payment') === 'allocate') {
+                    if (!$advance || filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN)
+                        || !\App\Services\ReceiptAllocation::writesEnabled() || !$this->clinicWorkAllowed()
+                        || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')) {
+                        throw new \DomainException(lang('ReceiptHandoff.limited'));
+                    }
+                    $allocationTarget = 'finance/' . $financeId . '?' . http_build_query([
+                        'correct' => 1, 'receipt_action' => 'apply',
+                        'return_to' => $this->resolveTransactionReturnTo($this->request->getPost('return_to'), (int) $clinicId, (int) $financeData['patient_id']),
+                    ]) . '#receipt-links';
+                }
             }
             $audit = ['booked_currency' => $baseCurrency];
             if ($transactionType === 'invoice' && $discountAmount > 0) {
@@ -2074,6 +2086,11 @@ class Finance extends BaseController
                     'exception' => get_class($e),
                 ]);
             }
+        }
+
+        // A payment is already saved. Only the separate, reviewed allocation can change invoices.
+        if ($allocationTarget !== null) {
+            return redirect()->to(site_url($allocationTarget))->with('success', lang('Studio.noticeTransactionCreated'));
         }
 
         return $this->redirectAfterFinanceStoreCommit(

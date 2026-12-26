@@ -1011,15 +1011,16 @@ final class ReceiptAllocation
     }
 
     /** Only called for a newly inserted patient payment in its creation transaction. */
-    public function recordAdvance(array $receipt, int $actor, string $unit, string $today): void
+    public function recordAdvance(array $receipt, int $actor, string $unit, string $today): bool
     {
         if (($receipt['currency'] ?? '') !== $unit || self::receiptBaseIneligibility($receipt, $today) !== null) {
-            return;
+            return false;
         }
         if ($this->db->transDepth !== 1 || $actor <= 0 || (int) $receipt['created_by'] !== $actor) {
             throw new \RuntimeException('Missing payment creation context.');
         }
         $this->writeClassification($receipt, $actor, $unit, $today, date(DATE_ATOM), ['origin' => 'creation']);
+        return true;
     }
 
     private function writeClassification(array $receipt, int $actor, string $unit, string $day, string $at, array $details): void

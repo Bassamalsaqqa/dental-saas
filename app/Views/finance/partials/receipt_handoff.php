@@ -1,5 +1,5 @@
 <section class="money-context-note receive-invoices" data-payment-only <?= $isPayment ? '' : 'hidden' ?>>
-    <p><?= esc(lang('Finance.otherMoneyReceivedHelp')) ?></p>
+    <?php if (empty($offerAllocation)): ?><p><?= esc(lang('Finance.otherMoneyReceivedHelp')) ?></p><?php endif ?>
     <?php if (!empty($canReceiveInvoicePayment)): ?>
         <?php
         $statementUrl = base_url('finance/statements?' . http_build_query([
@@ -18,9 +18,16 @@
              data-finance-url="<?= esc(base_url('finance'), 'attr') ?>"
              data-returned="<?= (int) !empty($receiptReturned) ?>">
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
+            <?php if (!empty($offerAllocation)): ?>
+                <p data-invoice-limited hidden><?= esc(lang('ReceiptHandoff.limited')) ?></p>
+                <fieldset data-invoice-distribution disabled hidden aria-label="<?= esc(lang('Finance.receiveInvoicePayment'), 'attr') ?>">
+                    <label><input type="radio" name="after_payment" value="allocate" <?= empty($keepCredit) ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.allocate')) ?></label>
+                    <label><input type="radio" name="after_payment" value="credit" <?= !empty($keepCredit) ? 'checked' : '' ?>> <?= esc(lang('ReceiptHandoff.continue')) ?></label>
+                </fieldset>
+            <?php endif ?>
             <div class="money-export-actions">
                 <a data-patient-statement href="<?= esc($statementUrl, 'attr') ?>"<?= !empty($receiptInDrawer) ? ' hidden' : '' ?>><?= esc(lang('ReceiptHandoff.choose')) ?></a>
-                <button class="button secondary" type="button" data-invoice-continue hidden><?= esc(lang('ReceiptHandoff.continue')) ?></button>
+                <button class="button secondary" type="button" data-invoice-continue hidden><?= esc(lang('ReceiptHandoff.withoutInvoice')) ?></button>
                 <button class="button secondary" type="button" data-invoice-retry hidden><?= esc(lang('ReceiptHandoff.retry')) ?></button>
                 <a data-invoice-review target="_blank" rel="noopener" hidden><?= esc(lang('ReceiptHandoff.review')) ?></a>
             </div>

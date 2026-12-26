@@ -283,7 +283,7 @@ $jsConfig = [
             <?php if ($knownOp || $isClassifyOp): ?>
                 <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
                     <strong><?= $t($operation === 'void' ? 'noRefund' : ($operation === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
-                    <span><?= $t('effect_' . $operation) ?></span>
+                    <?php if ($operation !== 'void'): ?><span><?= $t('effect_' . $operation) ?></span><?php endif ?>
                 </p>
             <?php endif ?>
             <dl class="rl-summary-grid">
@@ -301,6 +301,7 @@ $jsConfig = [
                     <dd><bdi dir="ltr"><?= esc($previewDate) ?></bdi></dd>
                 </div>
                 <?php endif ?>
+                <?php if ($operation !== 'void'): ?>
                 <div>
                     <dt><?= $t('moneyDirection') ?></dt>
                     <dd>
@@ -308,13 +309,12 @@ $jsConfig = [
                             <bdi dir="ltr">-<?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
                             <?php if ($previewMethod !== ''): ?> · <?= esc(lang('Finance.' . ($previewMethod === 'bank_transfer' ? 'bankTransferShort' : $previewMethod))) ?><?php endif ?>
                             <?php if ($previewAccount !== '' && isset($liquidityOptions[$previewAccount])): ?> · <?= esc($liquidityOptions[$previewAccount]) ?><?php endif ?>
-                        <?php elseif ($operation === 'void'): ?>
-                            <?= $t('noRefund') ?>
                         <?php else: ?>
                             <?= $t('noCashChanges') ?>
                         <?php endif ?>
                     </dd>
                 </div>
+                <?php endif ?>
                 <div>
                     <dt><?= $t('reason') ?></dt>
                     <dd><bdi><?= esc($preview['reason']) ?></bdi></dd>
@@ -797,9 +797,6 @@ $jsConfig = [
                     <input type="hidden" name="operation" value="<?= $op ?>">
                     <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
 
-                    <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
-                        <strong><?= $t($op === 'void' ? 'noRefund' : ($op === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
-                    </p>
 
                     <?php foreach ($staleWarnings as $staleKey): ?>
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>

@@ -49,16 +49,15 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         </details>
     <?php endif ?>
     <div class="management-actions">
-        <?php if (!empty($patientPaymentUrl)): ?>
+        <?php if ($v4Can('finance', 'create')): ?>
+            <button class="button primary" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc(lang('Finance.receiveInvoicePayment')) ?></button>
+        <?php elseif (!empty($patientPaymentUrl)): ?>
             <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
         <?php endif ?>
         <?php if (!empty($patient['id']) && $v4Can('finance', 'view')): ?>
             <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=patient&account=' . (int) $patient['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
         <?php endif ?>
         <?php if ($v4Can('finance', 'create')): ?>
-            <button class="button secondary" type="button" data-app-drawer-open="patientPaymentDrawer" >
-                <?= esc(lang('Finance.otherMoneyReceived')) ?>
-            </button>
             <button class="button secondary" type="button" data-app-drawer-open="patientChargeDrawer" >
                 <?= esc(lang('UI.patientCreateInvoice')) ?>
             </button>
@@ -228,14 +227,7 @@ if ($largeLedger) {
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                                             $correctUrl = $correction . '#receipt-links';
-                                            $free = $patient_account['receipt_credits'][$ledgerRow['finance_id']] ?? null;
-                                            $actions = [
-                                                'apply' => $free > 0 && !empty($eligibleInvoices),
-                                                'release' => !empty($ledgerRow['can_release']),
-                                                'refund' => $free > 0 || !empty($ledgerRow['can_release']),
-                                                'void' => !empty($ledgerRow['can_void']),
-                                            ];
-                                            foreach (array_keys(array_filter($actions)) as $operation): ?>
+                                            foreach (($ledgerRow['operations'] ?? []) as $operation): ?>
                                                 <a href="<?= esc($correction . '&receipt_action=' . $operation . '#receipt-links', 'attr') ?>" data-ledger-action="<?= esc($operation) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.' . $operation)) ?></a>
                                             <?php endforeach ?>
                                             <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>

@@ -295,12 +295,12 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
-    private function recordWebPayment(int $clinic, string $paid): void
+    private function recordWebPayment(int $clinic, string $paid, array $terms = []): string
     {
         $hash = service('security')->getHash();
         $sec = config('Security');
         $this->withSession()->withHeaders(['Cookie'=>$sec->cookieName.'='.$hash, 'X-CSRF-TOKEN'=>$hash]);
-        $normalPost = $this->postRenderedFields('/finance/store', [
+        $normalPost = $this->postRenderedFields('/finance/store', $terms + [
             'patient_id'=>(string)$this->patient, 'transaction_type'=>'payment',
             'amount_original'=>'75.00', 'currency'=>'ILS', 'payment_method'=>'cash',
             'liquidity_account'=>'safe_cash', 'exchange_rate'=>'1', 'description'=>'Synthetic receipt',
@@ -313,6 +313,21 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $retry = \App\Libraries\FormRetry::take(session(), 'finance/create', explode('retry=', $normalPost->getRedirectUrl())[1]);
             self::fail(json_encode([$retry['error'] ?? null, $retry['errors'] ?? []], JSON_UNESCAPED_UNICODE));
         }
+        return $normalPost->getRedirectUrl();
+    }
+
+    public function testReviewingANewPaymentLeavesInvoicesUntouchedUntilConfirmation(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(8600);
+        $origin = "patient/{$this->patient}?tab=finances";
+        $destination = $this->recordWebPayment($this->clinic, $this->day(), ['after_payment'=>'allocate', 'return_to'=>$origin]);
+        parse_str(parse_url($destination, PHP_URL_QUERY), $query);
+        self::assertSame('apply', $query['receipt_action']);
+        self::assertSame($origin, $query['return_to']);
+        self::assertSame('receipt-links', parse_url($destination, PHP_URL_FRAGMENT));
+        self::assertSame('8600.00', $this->db->table('finances')->where(['id'=>$invoice,'clinic_id'=>$this->clinic])->get()->getRow('balance_due'));
+        $this->withSession()->get('/' . $origin)->assertSee('8,525.00 ILS');
     }
 
     public function testUnappliedWebPaymentRetainsItsCreditAcrossBusinessDays(): void
@@ -373,7 +388,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $html = $overview->response()->getBody();
         self::assertStringContainsString('data-deferred-ledger', $html);
         self::assertStringNotContainsString('class="patient-finance-workspace"', $html);
-        self::assertStringContainsString('finance/' . $invoice . '?', html_entity_decode($html));
+        self::assertStringContainsString('data-app-drawer-open="patientPaymentDrawer"', $html);
+        self::assertStringContainsString('data-invoice-distribution', $html);
         $assertStatement(6910, 8600, 1690, 1690);
         $due = 8600;
         foreach ($receipts as $amount => $receipt) {

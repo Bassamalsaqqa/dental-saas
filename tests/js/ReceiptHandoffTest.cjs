@@ -11,7 +11,7 @@ const calculator = readFileSync(join(root, 'public/assets/js/finance-calc.js'), 
 const sections = readFileSync(join(root, 'public/assets/js/studio-patient-sections.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(returning = '', {drawer = false, approvedReturn} = {}) {
+function setup(returning = '', {drawer = false, allocation = false, approvedReturn} = {}) {
     const requests = [], drafts = [], nodes = {};
     let focused, destination;
     const element = (value = '') => Object.assign(new EventTarget(), {
@@ -36,6 +36,7 @@ function setup(returning = '', {drawer = false, approvedReturn} = {}) {
         patient_id:element(returning), amount_original:element('74.00'), exchange_rate:element(''), payment_method:element('card'),
         notes:element('private reference'), paid_date:element('2026-09-11')
     };
+    if (allocation) fields.after_payment = element('allocate');
     fields.amount_original.type = fields.exchange_rate.type = 'number';
     form.dataset.baseCurrency = 'ILS';
     form.isConnected = true;
@@ -86,6 +87,27 @@ function setup(returning = '', {drawer = false, approvedReturn} = {}) {
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
     uncertain:false, incompatible:false, rows:[{id:81, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+
+test('distribution follows verified invoices and cannot carry over to a different patient', async () => {
+    const app = setup('', {allocation:true});
+    app.pick('7');
+    app.requests[0].respond(page(7));
+    await settle();
+    assert.equal(app.node('distribution').disabled, false);
+    assert.equal(app.choose.hidden, true);
+    app.fields.payment_method.value = 'check';
+    app.form.dispatchEvent(new Event('change'));
+    assert.equal(app.node('distribution').disabled, true);
+    assert.equal(app.choose.hidden, false);
+    app.fields.payment_method.value = 'cash';
+    app.form.dispatchEvent(new Event('change'));
+    assert.equal(app.node('distribution').disabled, false);
+    app.pick('8');
+    assert.equal(app.node('distribution').disabled, true);
+    app.requests[1].respond(page(8, {count:0, rows:[]}));
+    await settle();
+    assert.equal(app.node('distribution').hidden, true);
+});
 
 test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {
     const app = setup('', {drawer:true});

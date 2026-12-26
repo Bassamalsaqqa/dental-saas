@@ -367,7 +367,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             ];
             $data['financialLedgerRows'][] = [
                 'row_id'=>'finance-93', 'finance_id'=>93, 'can_correct'=>true, 'restriction_reason'=>null,
-                'can_release'=>true, 'can_void'=>true, 'collection_date'=>'2026-09-19', 'posting_date'=>'2026-09-20',
+                'operations'=>['apply','release','refund','void'], 'collection_date'=>'2026-09-19', 'posting_date'=>'2026-09-20',
                 'status_key'=>'paid', 'status_label'=>lang('Finance.paid'),
             ] + $data['financialLedgerRows'][3];
             ob_start();
@@ -861,7 +861,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString("\$isDocumentRefund && \$refundBinding['status'] === 'non_document'", $refundMethod);
 
         // Patient ledger and settlement-context picker both pass SUPPORTED_CURRENCIES and booked currency.
-        $patientView = (string) file_get_contents(APPPATH . 'Views/patient/show.php');
+        $patientView = (string) file_get_contents(APPPATH . 'Services/PatientLedgerActions.php');
         self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $patientView);
         self::assertStringContainsString('$parentBookedUnit', $patientView);
         $reqSvc = (string) file_get_contents(APPPATH . 'Services/FinanceSettlementRequestService.php');

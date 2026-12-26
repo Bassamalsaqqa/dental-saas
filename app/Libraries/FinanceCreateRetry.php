@@ -66,6 +66,9 @@ final class FinanceCreateRetry
             $path = 'finance';
         } elseif ($patient && (($type === 'payment' && $source === 'patientPaymentDrawer')
             || ($type === 'invoice' && in_array($source, ['patientChargeDrawer', 'patientChargeDrawer_reselect'], true)))) {
+            if ($type === 'payment' && ($post['after_payment'] ?? '') === 'credit') {
+                $draft['after_payment'] = 'credit';
+            }
             $form = $type === 'payment' ? 'patientPaymentDrawer' : 'patientChargeDrawer';
             $path = 'patient/' . $patient . '/finance';
         }
