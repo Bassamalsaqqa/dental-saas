@@ -2,6 +2,53 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) defines acceptance. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
+## Everyday clinic work · December 26 · local only
+
+The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection, production change, schema change or repair was performed.
+
+| Owner decisions | Branch evidence and remaining acceptance |
+| --- | --- |
+| 1A, 7A, 9A, 17A | Partial. EverydayAccount and Issue36PaymentCorrection cover clinic context, free credit, reversals and direct actions. A verified clinic visit can reach standalone corrections. Recheck actual manager, platform and staff writes and audit attribution. The existing receipt workflow still handles each payment separately. |
+| 6A, 10A | Partial. BookingCurrencyReview covers synthetic date ranges, conflicts, replay and separate totals. Receipt details distinguish dates. No repair or new backdating authority. See [evidence limits](FINANCE_CURRENT_STATE.md#everyday-branch--evidence-and-limits). |
+| 2A, 3A, 4A, 5A, 8A, 11A, 12C, 13B, 14A, 15A, 16A, 18A | Open. Credit creation, split proposals, transfers, own-entry policy, period controls, compensation, invoice editing, document continuity and reasons require further implementation or verification. |
+| 22A, 23B, 24C | Partial. PhaseBEditSlotPreservation and PhaseBSlotTransport cover both selection orders, no silent single choice, presets, custom duration, recovery and invalidation. Existing server limit remains 1–480 minutes. Verify locked saves, conflicts and preserved legacy visits in MariaDB. |
+| 19A, 20A, 21A, 25A, 26A, 27B, 28A, 29A, 30C, 31A | Open. Registration through follow-up care, clinical versions, quotes, invoicing and preferences have no new end-to-end acceptance. |
+| 32A, 33B, 34A, 35A, 36A, 37A, 38A+C, 39A, 40A, 41A, 42A, 43A | Open. Inventory, expenses, drawers, reporting, access, doctor identity, renewals and audit remain unverified against the new decisions. |
+| 44A, 47A, 48A | Partial. Synthetic account and booking views checked in EN/AR at 390, 768 and 1366 px with no page overflow. Browser capture preceded the final review fixes. Full keyboard, device and return journeys remain open. |
+| 45A, 46B, 49A | Open. Navigation, the shared dashboard and platform administration still need cross-role acceptance. |
+
+**Results.** Supplied invoice positions and receipts give 6,910.00 ILS due before and after application and release. An exact 500.00 void gives 7,410.00 due and 1,190.00 retained. A one-cent mismatch withholds the net. These are read-model checks. The earlier full-name refund search concern already has a shared finance predicate in `dd687a3e`. Its isolated SQLite regression passed English, Arabic, literal percent and clinic separation checks.
+
+**Review.** Two independent read-only reviews through `c1ebf598`. Fixed mixed refund units, restricted zero balances, stale form context, Arabic room guidance, malformed amounts and duration feedback. Large ledgers reload on tab activation. Keep the requested delete wording with explicit audit retention and no cash return. The subsequent patches, currency preview and exact void check have local tests only.
+
+**Measurement.** Against the base, the patient show template lost 48 lines. Application and public sources added 456 and removed 190 lines overall. A contextual room change issued one request instead of two in the JS harness. A classification batch of up to 500 uses one query. Same-machine PHP 8.4.29 CLI with OPcache, four synthetic rows in FinanceReceiptPresenter account mode, six alternating runs per version and language, ten warmups then 100 renders per run. Median of run medians rose from 69 to 99 µs EN and 73 to 100 µs AR. HTML grew from 12,099 to 13,880 bytes EN and 12,623 to 14,366 AR. This excludes SQL, HTTP and the surrounding patient page. No overall speedup established.
+
+**Reproduce offline** from the branch root with existing dependencies.
+
+```bash
+unit=(php vendor/phpunit/phpunit/phpunit --no-coverage --no-logging --do-not-cache-result)
+"${unit[@]}" tests/unit/{BookingCurrencyReview,EverydayAccount,MoneyTrailCurrency,ReceiptStatusConsistency,ReceiptAllocationContract,Issue36PaymentCorrection}Test.php
+"${unit[@]}" --filter testFinanceModelSearchPredicatesGenerateSafeFullNameSql tests/unit/Issue36PersonNameSearchTest.php
+"${unit[@]}" --filter 'testOnlyMissing|testRetiredSettings|testBookingSettings|testDynamicScheduling|testClinicHours' tests/unit/BookingResourcePresenterTest.php
+node --test tests/js/{FinanceReceiptTest,ReceiptLinkControlsTest,FinancePaymentEntryTest}.cjs
+for f in PhaseBEditSlotPreservationTest PhaseBSlotTransportTest StudioDoctorPickerTest AppointmentRebooking; do node tests/js/$f.cjs || exit 1; done
+php tests/standalone/AppointmentDoctorSetup.php
+php tests/standalone/AppointmentRebooking.php
+for locale in en ar; do php tests/standalone/PatientShowTabsAndTreatments.php "$locale" || exit 1; done
+bash scripts/ci/saas_guardrails.sh
+git diff --check beb41075
+```
+
+**Next.** Obtain a fingerprint-matching synthetic MariaDB fixture for the repository preflight. The pinned donor is absent and the receipt suite includes migration execution. Isolate the no-migration cases before running. Exercise apply, release, delete, refund, classification and stale visit submissions across all three roles, verify stored balances, API replay, drawer, statement, print and audit after reload. Then complete the allocation preview and correction journey. No operator trial, physical printer, clinical sign-off or document sign-off is recorded.
+
+### Proposed release sequence · blocked pending acceptance and separate approval
+
+1. Pin the reviewed candidate. Reconcile installed SHA, tree, PHP, MariaDB, schema and flags with [recorded state](PROJECT_STATE.md). Expect 75 tables, 88 applied and 11 deferred migrations as of the recorded release. Stop on unexplained drift. Keep receipt links as installed and checkout, replacement and WhatsApp disabled.
+2. Complete synthetic, concurrency, API, bilingual browser, accessibility, device, printer and first-time operator trials. Check preservation of URLs, history and reports. Obtain independent review of the final candidate.
+3. With separate authorization, verify protected configuration and encrypted backup custody. Restore into isolation, compare checksums, row counts and financial control totals. Rehearse reverting code against the unchanged schema.
+4. Only after explicit release authorization follow the [runbook](OPERATIONS_RUNBOOK.md). Gate writes and verify the selected source and assets. No implicit migration, feature activation or historical repair.
+5. Before reopening verify clinic separation, login, API JSON, role-specific views, localized pages, asset versions and non-mutating reconciliation. Stop on discrepancies, lost history, access failures or duplicate cash. Revert to the verified prior code under the runbook and reconcile any intervening writes before considering a separately authorized restore. After reopening monitor errors, latency and financial consistency.
+
 ## Issue 36 · Payment corrections · 26 December 2026
 
 **Milestone open.** [PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) merged and [deployed](PROJECT_STATE.md#december-26-release-beb41075) at `beb41075` with the same tree as reviewed head `114773fd`. [Issue 36](https://github.com/Bassamalsaqqa/dental-saas/issues/36) · [Correction rules](FINANCE_CURRENT_STATE.md#payment-corrections). The [guard](../scripts/ci/frontend_rebuild_guard.php) pins independently reviewed application commit `d60364758aa26c4036edd5774a42dedfa654bf03`. The fixed baseline remains `c2cd9906`. Of 322 views, 289 still await acceptance.

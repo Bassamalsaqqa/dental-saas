@@ -1,6 +1,6 @@
 # Clinical records
 
-[Installed PR 32](PROJECT_STATE.md) · [Visit contract](refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md) · [Acceptance scenarios](refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md#deferred-qa)
+[Installed release and activation](PROJECT_STATE.md) · [Visit contract](refactor/PATIENT_CLINICAL_WORKFLOW_PLAN.md) · [Acceptance scenarios](refactor/PRODUCT_WORKFLOW_OPTIMIZATION_ROADMAP.md#deferred-qa)
 
 ## Working model
 
