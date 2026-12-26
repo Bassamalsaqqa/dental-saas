@@ -10,7 +10,7 @@
                         <h4 id="refundModalTitle" ><?= esc(lang('Finance.refundAction')) ?></h4>
                         <p id="refundModalDescription"><?= esc(lang('Finance.refundImpact')) ?></p>
                     </div>
-                    <button type="button"  data-finance-close="refundModal">
+                    <button type="button" autofocus data-finance-close="refundModal">
                         <?= esc(lang('Studio.close')) ?>
                     </button>
                 </div>
@@ -22,9 +22,10 @@
                     <p class="rl-notice rl-notice--restricted" role="status" data-targeted-receipt-stale hidden><?= esc(lang('ReceiptLink.selectedReceiptStale')) ?></p>
                     <div class="fr-field">
                         <label for="refundReceipt"><?= esc(lang('Finance.refundReceiptLimit')) ?></label>
-                        <select id="refundReceipt" class="finance-show-select finance-modal-select" name="related_payment_id" required>
+                        <select id="refundReceipt" class="finance-show-select finance-modal-select" name="related_payment_id" required aria-describedby="refundReceiptDetails">
                             <option value=""><?= esc(lang('Finance.selectRefundReceipt')) ?></option>
                         </select>
+                        <bdi id="refundReceiptDetails" dir="ltr" hidden></bdi>
                     </div>
                     <div class="finance-inline-modal-grid">
                         <div class="fr-field">
@@ -75,7 +76,7 @@
                         <div class="fr-field">
                             <label for="refundModalField4"><?= esc(lang('Finance.refundMethod')) ?></label>
                             <select id="refundModalField4" name="payment_method" class="finance-show-select finance-modal-select" required>
-                                <option value=""><?= esc(lang('Finance.paymentMethod')) ?></option>
+                                <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
                                 <?php
                                 $refundTreasury = new \App\Services\FinanceTreasuryService();
                                 foreach (['cash', 'card', 'bank_transfer', 'check', 'other'] as $method):
@@ -90,12 +91,13 @@
                         </div>
                         <div class="fr-field">
                             <label for="refundAccount"><?= esc(lang('Finance.paidFromAccount')) ?></label>
-                            <select id="refundAccount" name="liquidity_account" class="finance-show-select finance-modal-select" required>
-                                <option value=""><?= esc(lang('Finance.selectRefundAccount')) ?></option>
+                            <select id="refundAccount" name="liquidity_account" class="finance-show-select finance-modal-select" required aria-describedby="refundAccountHelp">
+                                <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
                                 <?php foreach (($liquidity_account_options ?? []) as $key => $label): ?>
                                     <option value="<?= esc($key, 'attr') ?>"><?= esc($label) ?></option>
                                 <?php endforeach ?>
                             </select>
+                            <p id="refundAccountHelp"><?= esc(lang('Finance.selectRefundAccount')) ?></p>
                         </div>
                     </div>
                     <div class="fr-field">

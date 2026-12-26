@@ -275,18 +275,28 @@
     // editable area after the browser has already scrolled to a focused field.
     const body = modal.querySelector('[data-invoice-record] .finance-task-body');
     if (body && window.ResizeObserver) {
-      const keepFieldVisible = new ResizeObserver(() => {
+      const refund = modal.id === 'refundModal';
+      const keepFieldVisible = () => {
         const field = document.activeElement;
-        if (!modal.open || !body.contains(field) || !field.matches('input,select,textarea')) return;
+        if (!modal.open || !modal.contains(field)) return;
+        if (!(refund && field.matches('button')) && !(body.contains(field) && field.matches('input,select,textarea'))) return;
         const panel = body.closest('.finance-inline-modal-panel').getBoundingClientRect();
-        const area = body.getBoundingClientRect();
+        const area = body.contains(field) ? body.getBoundingClientRect() : panel;
         const control = field.getBoundingClientRect();
         if (control.top < Math.max(panel.top, area.top) || control.bottom > Math.min(panel.bottom, area.bottom)) {
           field.scrollIntoView({block:'nearest'});
         }
+      };
+      const observer = new ResizeObserver(keepFieldVisible);
+      observer.observe(body);
+      observer.observe(body.closest('.finance-inline-modal-panel'));
+      // Native Tab can reveal only the caret of the refund reason. Recheck
+      // the same control after native scrolling without moving focus.
+      if (refund) modal.addEventListener('focusin', event => {
+        requestAnimationFrame(() => {
+          if (event.target === document.activeElement) keepFieldVisible();
+        });
       });
-      keepFieldVisible.observe(body);
-      keepFieldVisible.observe(body.closest('.finance-inline-modal-panel'));
     }
     for (const eventName of ['cancel','studio:request-close']) modal.addEventListener(eventName, event => {
       event.preventDefault();

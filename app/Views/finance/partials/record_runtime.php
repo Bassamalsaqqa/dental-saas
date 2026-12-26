@@ -36,6 +36,9 @@ function refreshRefundReceipts(form, receipt, context) {
     if (expectedInput) expectedInput.value = preselect;
     const staleNotice = form.querySelector('[data-targeted-receipt-stale]');
     if (staleNotice) staleNotice.hidden = true;
+    const details = form.querySelector('#refundReceiptDetails');
+    details.hidden = true;
+    details.textContent = '';
     receipt.replaceChildren();
     if (preselect) {
         const match = entries.find(([id]) => String(id) === preselect);
@@ -47,9 +50,11 @@ function refreshRefundReceipts(form, receipt, context) {
         }
         const [id, entry] = match;
         const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
-        const text = ['#' + id, date, entry.amount + ' ' + context.currency].filter(Boolean)
-            .map(value => '\u2066' + value + '\u2069').join(' · ');
-        const option = new Option(text, id, true, true);
+        // A native select clips long options at larger text sizes. The locked
+        // receipt keeps its number in the control and its full limit beside it.
+        const option = new Option('\u2066#' + id + '\u2069', id, true, true);
+        details.textContent = [date, entry.amount + ' ' + context.currency].filter(Boolean).join(' · ');
+        details.hidden = false;
         option.dataset.limit = entry.amount;
         receipt.add(option);
         receipt.value = id;

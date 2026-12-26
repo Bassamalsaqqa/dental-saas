@@ -56,7 +56,8 @@ if ($largeLedger) {
         foreach ($row['provider_payouts'] as $share) {
             $sources[] = lang('UI.patientProviderCompensation') . ' ' . $share['provider_name'] . ' ' . $share['share_text'];
         }
-        $cells = [$date, $row['record_label'] . ' ' . $row['record_note'], $row['reference'],
+        $number = ($row['row_kind'] ?? '') === 'settlement' && ($row['payment_id'] ?? 0) > 0 ? ' #' . (int) $row['payment_id'] : '';
+        $cells = [$date, $row['record_label'] . $number . ' ' . $row['record_note'], $row['reference'],
             implode(' ', $sources), $row['amount'], $row['method_label'], $row['status_label']];
         if ($term !== '' && mb_stripos(implode(' ', $cells) . ' ' . \App\Services\ProviderCurrencySummary::native(abs($row['amount']), $row['booked_unit'] ?? null)
             . ' ' . ($date ? formatDate($row['document_date']) : ''), $term) === false) {
@@ -118,7 +119,7 @@ if ($largeLedger) {
                                 </td>
                                 <td>
                                     <div class="patient-record-main">
-                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?></div>
+                                        <div class="patient-record-title"><?= esc($ledgerRow['record_label']) ?><?php if ($settlementPaymentId > 0): ?> <bdi dir="ltr">#<?= $settlementPaymentId ?></bdi><?php endif ?></div>
                                         <div class="patient-record-subtitle"><?= esc($ledgerRow['record_note'] !== '' ? $ledgerRow['record_note'] : lang('UI.patientNa')) ?></div>
                                     </div>
                                 </td>
@@ -182,13 +183,14 @@ if ($largeLedger) {
                                 </td>
                                 <td >
                                     <div class="patient-table-actions">
-                                        <a href="<?= esc($recordUrl, 'attr') ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"><?= esc(lang('UI.patientView')) ?></a>
+                                        <a href="<?= esc($recordUrl, 'attr') ?>" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
+                                            <?php if ($settlementPaymentId > 0): ?>aria-label="<?= esc(lang('UI.patientView'), 'attr') ?> #<?= $settlementPaymentId ?>"<?php endif ?>><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
                                             <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
                                             <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
-                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
                                             <?php $correctUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
                                             <a href="<?= esc($correctUrl, 'attr') ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>

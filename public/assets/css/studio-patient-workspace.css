@@ -144,6 +144,7 @@
 .patient-workspace .patient-record-table{min-width:1100px}
 .patient-record-table .patient-table-action{display:inline-flex;align-items:center;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-weight:750;text-decoration:none}
 .patient-record-title{font-weight:750}
+.patient-record-table[data-record-type="finances"] .patient-record-title bdi{white-space:nowrap}
 .patient-record-subtitle{font-size:var(--studio-font-14,14px);color:var(--color-ink-muted)}
 .patient-record-table td a{font-weight:700}
 .patient-table-actions{display:flex;flex-wrap:wrap;gap:8px;max-inline-size:100%}

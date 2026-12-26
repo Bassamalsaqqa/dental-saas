@@ -36,3 +36,29 @@
     .finance-inline-modal-form[data-invoice-record] { display: block; }
     .finance-inline-modal-form[data-invoice-record] .finance-task-body { overflow: visible; }
 }
+
+/* Size queries here follow the document's actual text scale. The header,
+   preview and actions must never squeeze the refund fields out of view. */
+#refundModal { container: refund / size; }
+#refundModal button { min-height: 44px; }
+#refundModal :is(input, textarea, select, button) { scroll-margin-block: 8px; }
+#refundModal .fr-field > div:has(+ textarea[data-reason-choices]):not([hidden]) {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
+}
+#refundReceiptDetails:not([hidden]) { display: block; margin-top: 6px; font-weight: 700; }
+@container refund (max-width: 40rem) or (max-height: 34rem) {
+    .finance-inline-modal-panel {
+        display: block; overflow: auto; overscroll-behavior: contain; scroll-padding: 12px;
+        overflow-wrap: anywhere;
+    }
+    .finance-inline-modal-form { display: block; }
+    .finance-task-body { overflow: visible; grid-template-columns: minmax(0, 1fr); }
+    .finance-inline-modal-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .finance-inline-modal-header > div { display: contents; }
+    .finance-inline-modal-header button { grid-column: 2; grid-row: 1; }
+    .finance-inline-modal-header p:not([hidden]) { display: block; grid-column: 1 / -1; }
+    .finance-inline-modal-grid, .finance-task-context dl {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    }
+    .finance-inline-modal-actions button { max-width: 100%; white-space: normal; }
+}

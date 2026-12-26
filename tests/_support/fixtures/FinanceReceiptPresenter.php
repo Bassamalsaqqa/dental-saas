@@ -5,7 +5,7 @@ define('APPPATH', dirname(__DIR__, 3) . '/app/');
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
 $expense = ($argv[2] ?? '') === 'expense';
 $canEdit = ($argv[2] ?? '') !== 'viewer';
-foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff'] as $group) {
+foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
 foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
@@ -50,6 +50,23 @@ class ReceiptView
     public function render(bool $expense): void
     {
         $mode = $GLOBALS['argv'][2] ?? '';
+        if (in_array($mode, ['ledger', 'ledger-search'], true)) {
+            $patientContextReturnTo = 'patient/42';
+            $isRtl = $GLOBALS['locale'] === 'ar';
+            $workspace_history['query']['q'] = $mode === 'ledger-search' ? '#31' : '';
+            foreach (range(31, $mode === 'ledger-search' ? 131 : 32) as $id) {
+                $financialLedgerRows[] = [
+                    'row_kind'=>'settlement', 'payment_id'=>$id, 'finance_id'=>17, 'timestamp'=>0,
+                    'document_date'=>'2026-02-15', 'document_date_iso'=>'2026-02-15',
+                    'record_label'=>lang('Finance.payment'), 'record_note'=>'', 'reference'=>'SYN-17',
+                    'clinical_sources'=>[], 'provider_payouts'=>[], 'amount'=>10, 'booked_unit'=>'ILS',
+                    'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
+                    'can_correct_settlement'=>true,
+                ];
+            }
+            require APPPATH . 'Views/patient/partials/workspace_finances.php';
+            return;
+        }
         if (in_array($mode, ['receive', 'patient', 'provider', 'print'], true)) {
             $kind = $mode === 'provider' ? 'provider' : 'patient';
             $account = ['name'=>'Synthetic', 'code'=>'F-42'];
@@ -85,9 +102,11 @@ class ReceiptView
         $refundable_cash = $net_cash = 15;
         $paid_total = 20;
         $reversible = [31 => true];
-        if ($mode === 'selected') {
+        if (in_array($mode, ['selected', 'selected-review', 'selected-blocked'], true)) {
             $selected_receipt_id = 31;
-            $reversible = [31 => ['amount' => '8.00']];
+            $reversible = [31 => ['amount' => '8.00'], 32 => ['amount' => '5.00']];
+            if ($mode === 'selected-review') $settlementReview['refund'] = ['receipt'=>34, 'token'=>'synthetic'];
+            if ($mode === 'selected-blocked') $settlementReview['refund'] = ['message'=>'reviewBeforeNext'];
         }
         if (($GLOBALS['argv'][2] ?? '') === 'unverified') {
             $currentInvoice = ['due'=>null, 'eligible'=>false];
@@ -114,6 +133,9 @@ class ReceiptView
             ['id' => 32, 'type' => 'payment', 'payment_method' => 'check', 'liquidity_account' => null, 'amount' => 5],
             ['id' => 33, 'type' => 'adjustment', 'payment_method' => 'cash', 'liquidity_account' => null, 'amount' => 5],
         ];
+        if ($mode === 'selected-review') {
+            $payments[] = ['id'=>34, 'type'=>'refund', 'payment_method'=>'cash', 'liquidity_account'=>'safe_cash', 'amount'=>2];
+        }
         foreach ($payments as $index => $payment) {
             $payments[$index] += ['booked_unit' => 'ILS', 'payment_date' => '2026-02-15'];
         }
@@ -133,6 +155,10 @@ class ReceiptView
             }
         }
         include APPPATH . 'Views/finance/show.php';
+        if ($mode === 'selected') {
+            $studioIcon = static fn(string $name): string => '';
+            include APPPATH . 'Views/components/studio_action_dialog.php';
+        }
     }
 }
 (new ReceiptView())->render($expense);

@@ -31,10 +31,11 @@
     const amounts = [...(panel?.querySelectorAll('bdi') || [])].filter(el => /\d+\.\d{2}/.test(el.textContent));
     check(amounts.length && amounts.every(visible), 'visible booked and reversible amounts');
     for (const attr of ['data-finance-void-payment', 'data-preselect-receipt']) {
-        const matches = document.querySelectorAll('[' + attr + '="' + receipt + '"]');
+        const matches = document.querySelectorAll('button[' + attr + '="' + receipt + '"]');
         check(matches.length === 1 && panel?.contains(matches[0]) && visible(matches[0])
             && matches[0].getBoundingClientRect().height >= 44 && !matches[0].disabled, 'one visible action ' + attr);
     }
+    check(document.querySelectorAll('[data-finance-open="refundModal"]').length === 1, 'no second refund entry');
     const label = panel?.querySelector('[data-preselect-receipt] bdi');
     check(label?.textContent === '#' + receipt && label.dir === 'ltr' && label.getClientRects().length === 1
         && getComputedStyle(label).whiteSpace === 'nowrap', 'unbroken refund identifier');

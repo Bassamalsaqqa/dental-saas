@@ -365,7 +365,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     ];
     $settlementReview ??= [];
     $renderEntryAction = static function (string $operation) use (
-        $entryActions, $settlementReview, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui
+        $entryActions, $settlementReview, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui, $selectedReceiptId
     ): void {
         [$enabled, $modalId, $usualLabel, $nextLabel] = $entryActions[$operation];
         if (!$enabled) return;
@@ -391,7 +391,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     <p><?= esc(lang('Finance.' . $review['message'])) ?></p>
                 <?php endif ?>
         <?php endif ?>
-        <?php if (!$review || isset($review['token'])): ?>
+        <?php if (($operation !== 'refund' || !$selectedReceiptId) && (!$review || isset($review['token']))): ?>
             <button type="button" <?= $operation === 'payment' ? 'id="record-payment"' : '' ?>
                     class="button <?= $operation === 'payment' ? 'primary' : 'secondary' ?>" data-finance-open="<?= $modalId ?>"
                     <?php if ($review): ?>data-settlement-review="<?= esc($review['token'], 'attr') ?>"<?php endif ?>>

@@ -66,6 +66,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     }) : null;
     const fields = {
         '[name="related_payment_id"]': receipt, '#refundAccount': refundAccount,
+        '#refundReceiptDetails': {}, '[data-targeted-receipt-stale]': {}, '[data-expected-receipt-id]': {},
         'button[type="submit"]': {},
         '[data-receipt-preview]': preview,
         '[data-settlement-rate]': rate, '[data-settlement-currency]': currency, '[data-settlement-base]': base,
@@ -102,6 +103,56 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 
 for (const locale of ['en', 'ar']) {
     const html = render(locale);
+    test(locale + ' distinguishes equal ledger payments without notes and filters by the visible number', () => {
+        const ledger = render(locale, 'ledger');
+        for (const id of [31, 32]) {
+            const row = ledger.split('#receipt-' + id + '" data-date=')[1].split('</tr>')[0];
+            assert.match(row, new RegExp('<bdi dir="ltr">#' + id + '</bdi>'));
+            assert.equal(row.match(new RegExp('aria-label="[^"]*#' + id + '[^"]*"', 'g'))?.length, 2);
+        }
+        const filtered = render(locale, 'ledger-search');
+        assert.match(filtered, /correct_receipt=31#receipt-31/);
+        assert.doesNotMatch(filtered, /correct_receipt=32#receipt-32/);
+        assert.match(filtered, /1–1 \/ 1</);
+    });
+    test(locale + ' limits selected refunds to one entry, keeping prior review and sibling access', () => {
+        const refundButtons = /<button\b[^>]*data-finance-open="refundModal"/g;
+        assert.equal(html.match(refundButtons)?.length, 1);
+        for (const mode of ['selected', 'selected-review']) {
+            const selected = render(locale, mode);
+            assert.equal(selected.match(refundButtons)?.length, 1);
+            assert.match(selected, /correct_receipt=32#receipt-32/);
+            if (mode === 'selected-review') {
+                assert.match(selected, /data-review-entry[^]*href="#receipt-34"/);
+                assert.match(selected, /data-preselect-receipt="31"\s+data-settlement-review="synthetic"/);
+            }
+        }
+        const blocked = render(locale, 'selected-blocked');
+        assert.match(blocked, /data-review-entry/);
+        assert.doesNotMatch(blocked, refundButtons);
+    });
+    test(locale + ' shows the current targeted limit outside the select and clears stale details', () => {
+        const {form, receipt, sync} = fixture(render(locale, 'selected'), locale, 'invoiceRefundForm');
+        form.dataset.verifiedLimit = '13.00';
+        form.dataset.preselectReceipt = '31';
+        const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
+            reversible:{31:{amount:'8.00', date:'2026-03-01'}, 32:{amount:'5.00', date:'2026-03-01'}}};
+        const details = form.querySelector('#refundReceiptDetails');
+        sync(context);
+        assert.equal(receipt.value, '31');
+        assert.equal(receipt.options.length, 1);
+        assert.match(receipt.options[0].text, /#31/);
+        assert.equal(details.textContent, '01/03/2026 · 8.00 ILS');
+        assert.equal(details.hidden, false);
+        delete context.reversible[31];
+        sync(context);
+        assert.equal(receipt.value, '');
+        assert.equal(details.textContent, '');
+        assert.equal(details.hidden, true);
+        assert.equal(form.querySelector('button[type="submit"]').disabled, true);
+        assert.equal(form.querySelector('[data-targeted-receipt-stale]').hidden, false);
+        assert.equal(form.querySelector('[data-expected-receipt-id]').value, '31');
+    });
     const [receive, remaining, received, equivalent, after, unavailable, unknown, unknownUnit] = locale === 'ar'
         ? ['استلام دفعة', 'المتبقي الآن', 'المبلغ المستلم', 'ما يعادله بالعملة الأساسية', 'المتبقي بعد هذه الدفعة',
             'الرصيد التاريخي غير متاح', 'غير معروف', 'عملة غير معروفة']
