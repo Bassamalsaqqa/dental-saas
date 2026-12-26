@@ -1172,6 +1172,13 @@ PHP;
     {
         $room = $this->prepareReception($locale);
         \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:07:15', 'Asia/Hebron');
+        $queue = (new \App\Services\AppointmentEffectiveSchedule($this->db))->supportsQueue();
+        if ($queue) {
+            $busy = $this->createAppointment();
+            $this->db->table('appointments')->where(['clinic_id'=>$this->clinic, 'id'=>$busy])
+                ->update(['room_id'=>$room, 'appointment_date'=>self::VISIT_DAY]);
+            $before = $this->availableTimes($room);
+        }
         $page = $this->receptionPage("appointment/create?patient_id=$this->patient");
         self::assertCount(1, $page->query('//input[@name="walk_in"]'));
         $post = function (array $extra = []) use ($room) {
@@ -1182,7 +1189,7 @@ PHP;
                 'appointment_type'=>'consultation', 'provider_user_id'=>$this->providers[0], 'room_id'=>$room,
             ]);
         };
-        $saved = $post();
+        $saved = $post($queue ? ['provider_user_id'=>null, 'room_id'=>null] : []);
         $saved->assertOK();
         $saved->assertJSONFragment(['success'=>true]);
         self::assertSame('arrived', json_decode($saved->getJSON(),true)['appointment']['status']);
@@ -1190,6 +1197,13 @@ PHP;
         $repeat->assertStatus(422);
         $repeat->assertJSONFragment(['code'=>'ALREADY_WAITING']);
         $visits = $this->receptionVisits();
+        if ($queue) {
+            self::assertSame($before, $this->availableTimes($room));
+            self::assertSame($busy, (int)array_shift($visits)['id']);
+            self::assertNull($visits[0]['provider_user_id']);
+            self::assertNull($visits[0]['room_id']);
+            self::assertSame(self::VISIT_DAY . ' 10:07:00', $visits[0]['walk_in_arrived_at']);
+        }
         self::assertCount(1, $visits);
         self::assertSame([self::VISIT_DAY,'10:07:00','arrived'], array_map(fn($key) => $visits[0][$key],
             ['appointment_date','appointment_time','status']));
@@ -1204,8 +1218,37 @@ PHP;
             self::assertSame(0, $this->db->table($table)->where('clinic_id',$this->clinic)->countAllResults());
         }
         $id = (int) $visits[0]['id'];
-        $this->postTransition($id, ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'arrived',
-            'status'=>'in_chair', 'return_to'=>"appointment/$id"])->assertJSONFragment(['current_status'=>'in_chair']);
+        $start = ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'arrived',
+            'status'=>'in_chair', 'return_to'=>"appointment/$id"];
+        if ($queue) {
+            $review = $this->receptionPage("appointment/$id");
+            foreach (['provider_user_id','room_id'] as $field) {
+                self::assertCount(1, $review->query("//fieldset[@id='assign-chair']//select[@name='$field' and @required]/option[1][@value='']"));
+            }
+            $this->postTransition($id, $start)->assertStatus(422);
+            $start['assign_walk_in'] = '1';
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'PROVIDER_REQUIRED']);
+            $start['provider_user_id'] = $this->providers[0];
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'ROOM_REQUIRED']);
+            $start['room_id'] = $room;
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'WALK_IN_BUSY']);
+            self::assertSame('arrived', $this->db->table('appointments')->where($visit)->get()->getRow('status'));
+            try {
+                (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve($this->clinic, $this->patient, $id);
+                self::fail('An unassigned arrival cannot start clinical work');
+            } catch (\DomainException) {
+            }
+            \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:31:00', 'Asia/Hebron');
+        }
+        $this->postTransition($id, $start)->assertJSONFragment(['current_status'=>'in_chair']);
+        if ($queue) {
+            $assigned = $this->db->table('appointments')->where($visit)->get()->getRowArray();
+            self::assertSame('10:31:00', $assigned['appointment_time']);
+            self::assertSame(self::VISIT_DAY . ' 10:07:00', $assigned['walk_in_arrived_at']);
+            self::assertSame($room, (int)$assigned['room_id']);
+            self::assertSame($this->providers[0], (int)$assigned['provider_user_id']);
+            $this->postTransition($id, $start)->assertStatus(409);
+        }
         $this->saveExam($id);
         self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
     }

@@ -265,6 +265,7 @@ class ProviderDirectoryService
             'unavailable'   => false,
             'rooms'         => $rooms,
             'schema_ready'  => $schemaReady,
+            'queue_ready'   => $schemaReady && (new AppointmentEffectiveSchedule($this->db))->supportsQueue(),
             'providers'     => $providers,
             'chair_options' => [],
         ];

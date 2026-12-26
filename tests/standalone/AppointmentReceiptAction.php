@@ -3,6 +3,7 @@
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require APPPATH . 'Libraries/AppointmentLabels.php';
 require APPPATH . 'Libraries/AppointmentRoomLabel.php';
+require APPPATH . 'Services/AppointmentEffectiveSchedule.php';
 require APPPATH . 'Services/ProviderCurrencySummary.php';
 require APPPATH . 'Services/NavigationService.php';
 require APPPATH . 'Helpers/navigation_helper.php';

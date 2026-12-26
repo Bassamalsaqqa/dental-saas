@@ -112,6 +112,7 @@ final class ClinicalEncounterActionResolver
          }
 
          if ($count === 0) {
+             if (AppointmentEffectiveSchedule::needsChair($appointment)) return $fallback(0);
              if (!$canCreateExaminations) {
                  return $fallback(0, 'unauthorized');
              }

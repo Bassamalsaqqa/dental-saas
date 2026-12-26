@@ -74,6 +74,7 @@ $allowedVisitStages = is_array($appointment_allowed_visit_stages ?? null) ? $app
 $visitIsClosed = !empty($appointment_visit_is_closed);
 $canReviewReplacement = !empty($replacement_visit) && $v4Can('appointments', 'view');
 $visitPatientName = trim(($appointment['first_name'] ?? '') . ' ' . ($appointment['last_name'] ?? ''));
+$waiting = \App\Services\AppointmentEffectiveSchedule::needsChair($appointment);
 $visitTime = formatDate($appointment['appointment_date']) . ' · ' . formatTime($appointment['appointment_time']);
 $visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 ?>
@@ -85,7 +86,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
         <?php if (!empty($appointment['patient_number'])): ?>
             <bdi dir="ltr"><?= esc($appointment['patient_number']) ?></bdi>
         <?php endif ?>
-        <p><?= esc($appointment['appointment_id']) ?> · <?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p>
+        <p><?php if (!$waiting): ?><?= esc($appointment['appointment_id']) ?> · <?php endif ?><?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p>
         <?php if ($canReviewReplacement): ?>
             <p id="replacement-visit">
                 <?= esc(lang('AppointmentRebooking.replacement')) ?>
@@ -131,13 +132,15 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 $providerId = (int) ($appointment['provider_user_id'] ?? 0);
 $chair = $appointment['chair_name'] ?? '';
 $visitFacts = [
-    ['Studio.visit_time', $visitTime],
+    [$waiting ? 'Studio.arrivedAt' : 'Studio.visit_time', $visitTime],
+    ...($waiting ? [] : [
     [$providerId ? 'DoctorScheduling.doctorRequired' : 'Studio.resource',
         $providerId ? \App\Libraries\ProviderDisplayLabel::forOption($providerId, $chair) : ($chair ?: lang('Studio.notAssigned'))],
     ['ClinicRooms.required', \App\Libraries\AppointmentRoomLabel::forAppointment($appointment) ?: lang('Studio.notAssigned')],
+    ]),
     ['Studio.visit_type', \App\Libraries\AppointmentLabels::type((string) $appointment['appointment_type'])],
     ['Studio.duration', (int) $appointment['duration'] . ' ' . lang('Studio.minutes')],
-    ['Studio.phone', ($appointment['phone'] ?? '') ?: '—'],
+    ...(!empty($appointment['phone']) ? [['Studio.phone', $appointment['phone']]] : []),
 ];
 ?>
 <section class="record-panel visit-facts">
@@ -198,6 +201,28 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                         <input name="expected_status" type="hidden" value="<?= esc($currentVisitStage,'attr') ?>">
                         <input name="record_revision" type="hidden" value="<?= esc($stage_revision ?? '', 'attr') ?>">
                         <input name="return_to" type="hidden" value="<?= esc($visitDestination,'attr') ?>">
+                        <?php if ($targetStage === 'in_chair' && !empty($walk_in_resources)): ?>
+                            <input type="hidden" name="assign_walk_in" value="1">
+                            <fieldset id="assign-chair" class="form-section">
+                                <legend><?= esc(lang('Studio.chooseChair')) ?></legend>
+                                <label><?= esc(lang('DoctorScheduling.doctorRequired')) ?>
+                                    <select name="provider_user_id" required>
+                                        <option value=""><?= esc(lang('DoctorScheduling.selectDoctor')) ?></option>
+                                        <?php foreach ($walk_in_resources['providers'] as $provider): ?>
+                                            <option value="<?= (int) $provider['user_id'] ?>"><?= esc($provider['name']) ?></option>
+                                        <?php endforeach ?>
+                                    </select>
+                                </label>
+                                <label><?= esc(lang('ClinicRooms.required')) ?>
+                                    <select name="room_id" required>
+                                        <option value=""><?= esc(lang('ClinicRooms.select')) ?></option>
+                                        <?php foreach ($walk_in_resources['rooms'] as $room): ?>
+                                            <option value="<?= (int) $room['id'] ?>"><?= esc($room['name']) ?></option>
+                                        <?php endforeach ?>
+                                    </select>
+                                </label>
+                            </fieldset>
+                        <?php endif ?>
                         <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_override'])): ?>
                             <p><?= esc(lang($canViewFinance ? 'UI.checkoutCompletionNeedsReview' : 'UI.checkoutReviewRequired')) ?></p>
                             <?php if ($checkoutCompletionIssueCodes): ?>

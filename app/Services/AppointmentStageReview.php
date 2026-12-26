@@ -24,6 +24,7 @@ final class AppointmentStageReview
         // fields so a same-second edit is detected and a stage-only replay is identifiable.
         $fields = ['id', 'clinic_id', 'appointment_id', 'patient_id', 'appointment_type', 'notes',
             'created_by', 'created_at', 'deleted_at', ...AppointmentEffectiveSchedule::FIELDS];
+        if (isset($visit['walk_in_arrived_at'])) $fields[] = 'walk_in_arrived_at';
         $review = [
             'status' => $stage ?? $visit['status'],
             'schedule_revision' => (string) ($visit['schedule_revision'] ?? 0),

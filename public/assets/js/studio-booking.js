@@ -53,8 +53,9 @@ function describeBooking() {
     if (!review) return;
     const label = field => field?.value && field.selectedOptions?.[0]?.textContent.trim();
     const identity = patient?.dataset?.bookingPatientLabel || label(patient);
-    const visit = [label(appointmentType), label(resource), label(room)];
     const now = walkIn?.checked && !walkIn.disabled;
+    const visit = [label(appointmentType)];
+    if (!now || walkIn.dataset.queueReady !== '1') visit.push(label(resource), label(room));
     const span = duration.value && duration.value + ' ' + duration.dataset.unit;
     const slot = now ? [span] : [config.manualTime ? time.value : label(time), span];
     review.hidden = duration.validity?.valid === false || (!now && (time.disabled || !date.value)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
@@ -91,7 +92,10 @@ async function load(event) {
     walkIn.parentElement.hidden = !available;
     const now = available && walkIn.checked;
     submit.textContent = now ? walkIn.dataset.save : bookLabel;
-    for (const field of [date, time]) {
+    const heading = booking.querySelector('[data-booking-schedule]');
+    if (heading) heading.hidden = now && walkIn.dataset.queueReady === '1';
+    const fields = walkIn.dataset.queueReady === '1' ? [date, time, resource, room] : [date, time];
+    for (const field of fields) {
         field.disabled = now;
         field.closest('.form-field').hidden = now;
     }

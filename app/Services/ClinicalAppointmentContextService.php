@@ -31,7 +31,7 @@ class ClinicalAppointmentContextService
             ->get()
             ->getRowArray();
 
-        if (!$appointment) {
+        if (!$appointment || AppointmentEffectiveSchedule::needsChair($appointment)) {
             throw new DomainException('Appointment context does not match the active clinic and patient.');
         }
 
@@ -43,10 +43,10 @@ class ClinicalAppointmentContextService
     {
         $revision = null;
         if ($visit) {
-            $locked = $this->db->query('SELECT id, provider_user_id FROM appointments
+            $locked = $this->db->query('SELECT * FROM appointments
                 WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
                 [$clinicId, $patientId, $visit['id']])->getRowArray();
-            if (!$locked) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            if (!$locked || AppointmentEffectiveSchedule::needsChair($locked)) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
             $head = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
                 WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
                 [$clinicId, $visit['id']])->getRowArray();

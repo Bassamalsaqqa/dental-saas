@@ -107,23 +107,42 @@ final class AppointmentEffectiveSchedule
         return '(' . $projection->getCompiledSelect() . ') appointments';
     }
 
+    public function supportsQueue(): bool
+    {
+        return $this->db->fieldExists('walk_in_arrived_at', 'appointments');
+    }
+
+    public static function needsChair(array $visit): bool
+    {
+        return isset($visit['walk_in_arrived_at']) && !isset($visit['provider_user_id']) && !isset($visit['room_id']);
+    }
+
     public function restrictParticipation($builder, string $alias = ''): void
     {
         $prefix = $alias === '' ? '' : $alias . '.';
         $builder->whereNotIn($prefix . 'status', ['cancelled', 'no_show']);
-        if ($this->ready()) {
-            $builder->where("({$prefix}status<>'completed' OR {$prefix}schedule_revision=0)", null, false);
+        foreach ($this->reservationConditions($prefix) as $condition) {
+            $builder->where($condition, null, false);
         }
     }
 
     public function participates(string $alias = ''): string
     {
         $prefix = $alias === '' ? '' : $alias . '.';
-        $active = "{$prefix}status NOT IN ('cancelled', 'no_show')";
+        return implode(' AND ', ["{$prefix}status NOT IN ('cancelled', 'no_show')", ...$this->reservationConditions($prefix)]);
+    }
+
+    private function reservationConditions(string $prefix): array
+    {
+        $conditions = [];
         if ($this->ready()) {
-            $active .= " AND ({$prefix}status<>'completed' OR {$prefix}schedule_revision=0)";
+            $conditions[] = "({$prefix}status<>'completed' OR {$prefix}schedule_revision=0)";
         }
-        return $active;
+        if ($this->supportsQueue()) {
+            // Legacy unassigned appointments still reserve capacity.
+            $conditions[] = "({$prefix}walk_in_arrived_at IS NULL OR {$prefix}provider_user_id IS NOT NULL OR {$prefix}room_id IS NOT NULL)";
+        }
+        return $conditions;
     }
 
     public function head(int $clinic, int $appointment): ?array

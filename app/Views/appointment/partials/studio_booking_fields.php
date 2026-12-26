@@ -174,7 +174,7 @@ if ($patientId !== '') {
 <?php endif; ?>
 <div class="form-field"><label for="appointmentType"><?= esc(lang('UI.appointmentTypeRequired')) ?></label><select id="appointmentType" name="appointment_type" <?= ($notesOnlyLocked || !empty($amending_schedule))?'disabled':'' ?> required<?= $hasError('appointment_type')?' aria-invalid="true"':'' ?>><option value=""><?= esc(lang('UI.appointmentSelectType')) ?></option><?php foreach(['consultation','treatment','follow_up','emergency','cleaning','checkup'] as $value): ?><option value="<?= $value ?>" <?= $type===$value?'selected':'' ?>><?= esc(lang('UI.appointmentType'.str_replace(' ','',ucwords(str_replace('_',' ',$value))))) ?></option><?php endforeach; ?></select></div></div></section>
 <section class="form-section booking-plan">
-<header>
+<header data-booking-schedule>
     <h2><?= esc(lang('Studio.bookingWhen')) ?></h2>
     <?php if ($v4Can('settings','view')): ?>
         <a class="field-help" href="<?= esc(base_url('settings?tab=hours'),'attr') ?>"><?= esc(lang('UI.appointmentBookingSettings')) ?></a>
@@ -182,7 +182,7 @@ if ($patientId !== '') {
 </header>
 <?php if (!$editing && !$requiresUpcoming && $v4Can('appointments', 'edit')): ?>
 <label class="button secondary" hidden data-walk-in>
-    <input type="checkbox" id="bookingWalkIn" name="walk_in" value="1" disabled
+    <input type="checkbox" id="bookingWalkIn" data-queue-ready="<?= !empty($bookingContext['queue_ready']) ? '1' : '0' ?>" name="walk_in" value="1" disabled
         data-save="<?= esc(lang('Studio.queueNow'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
     <?= esc(lang('Studio.walkIn')) ?>
 </label>

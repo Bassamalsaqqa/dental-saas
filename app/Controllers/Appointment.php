@@ -453,13 +453,13 @@ class Appointment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }
 
+        $enqueue = $walkIn && (new \App\Services\AppointmentEffectiveSchedule($this->db))->supportsQueue();
         $rules = [
             'patient_id' => $pending ? 'required' : 'required|integer',
             ...($walkIn ? [] : ['appointment_date'=>'required|valid_date', 'appointment_time'=>'required']),
             'duration' => 'required|integer|greater_than[0]',
             'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
-            'room_id' => 'required|integer',
-            'provider_user_id' => 'required|integer',
+            ...($enqueue ? [] : ['room_id'=>'required|integer', 'provider_user_id'=>'required|integer']),
             'clinical_procedure_id' => 'permit_empty|integer',
         ];
 
@@ -795,6 +795,9 @@ class Appointment extends BaseController
                 return $retry;
             });
         $data = [
+            'walk_in_resources' => \App\Services\AppointmentEffectiveSchedule::needsChair($appointment)
+                && has_permission('appointments', 'edit')
+                ? $this->providerDirectoryService->getBookingContextForPresentation((int) $clinicId) : null,
             'transition_retry' => $transitionRetry,
             'languageRetry' => $transitionRetry['languageRetry'] ?? null,
             'title' => 'Appointment Details - ' . $appointment['appointment_id'],
@@ -1179,6 +1182,21 @@ class Appointment extends BaseController
             $expectedStatus = trim($rawExpectedStatus);
         }
 
+        if ($targetStage === 'in_chair' && $this->request->getPost('assign_walk_in') === '1') {
+            $result = $this->schedulingService->startWalkIn((int) $clinicId, (int) $id,
+                (int) session('user_id'), $expectedStatus ?? '', $this->request->getPost('record_revision'),
+                $this->request->getPost());
+            if (empty($result['success'])) {
+                if (!$this->request->isAJAX()) {
+                    return $this->transitionFailure((int) $id, $result['message_key'] ?? 'Appointment.stageFailed');
+                }
+                return $this->response->setStatusCode($result['code'] === 'RECORD_CHANGED' ? 409 : 422)->setJSON([
+                    'success'=>false, 'code'=>$result['code'], 'message'=>$result['message'], 'csrf_token'=>csrf_hash(),
+                ]);
+            }
+            return $this->transitionSuccess((int) $clinicId, (int) $id, $targetStage, $result['appointment']);
+        }
+
         $db = $this->db ?? $this->appointmentModel->db ?? \Config\Database::connect();
         if (!$db->transBegin()) {
             if (!$this->request->isAJAX()) {
@@ -1203,6 +1221,14 @@ class Appointment extends BaseController
                     'success' => false,
                     'message' => 'Appointment not found',
                     'csrf_token' => csrf_hash(),
+                ]);
+            }
+
+            if ($targetStage === 'in_chair' && \App\Services\AppointmentEffectiveSchedule::needsChair($appointment)) {
+                $db->transRollback();
+                if (!$this->request->isAJAX()) return $this->transitionFailure((int) $id, 'Studio.chooseChair');
+                return $this->response->setStatusCode(422)->setJSON([
+                    'success'=>false, 'message'=>lang('Studio.chooseChair'), 'csrf_token'=>csrf_hash(),
                 ]);
             }
 
@@ -1417,6 +1443,11 @@ class Appointment extends BaseController
             }
         }
 
+        return $this->transitionSuccess((int) $clinicId, (int) $id, $targetStage, $appointment);
+    }
+
+    private function transitionSuccess(int $clinicId, int $id, string $targetStage, array $appointment)
+    {
         $returnTo = $this->sanitizeInternalReturnTo(
             (string) $this->request->getPost('return_to'),
             ['patient', 'patients', 'examination', 'appointment', 'appointments', 'dashboard']

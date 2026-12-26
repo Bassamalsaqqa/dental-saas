@@ -48,7 +48,7 @@
       const reviewed = selected.dataset.reviewRequired !== 'true';
       link('file', reviewed && person.hasAttribute('data-file') ? person.href : null);
       link('edit', reviewed ? selected.dataset.editHref : null);
-      const view = tools.querySelector('.visit-action-group a:not(.encounter-btn)');
+      const view = tools.querySelector('.visit-action-group a:not(.encounter-btn):not([data-assign-chair])');
       if (view) view.textContent = config.dataset.visitDetails;
       link('details', view ? null : details.href);
       // The clinician can reopen a linked note after the desk handoff. Never offer a

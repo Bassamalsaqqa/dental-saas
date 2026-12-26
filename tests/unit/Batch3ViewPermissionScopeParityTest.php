@@ -605,6 +605,9 @@ $session->set(["global_mode" => false, "is_impersonating" => true, "impersonated
 $steps["user2_no_visit"] = [$v4Can("patients","view"), $v4Can("unknown","bogus")];
 $session->set(["impersonation_visit" => \App\Libraries\ImpersonationVisit::create(2, 20)]);
 $steps["user2_impersonate_20"] = [$v4Can("patients","view"), $v4Can("unknown","bogus")];
+$priorScope = \App\Libraries\ImpersonationVisit::permissionScope();
+$session->set(["impersonation_visit" => \App\Libraries\ImpersonationVisit::create(2, 20)]);
+$steps["next_visit"] = [$priorScope !== \App\Libraries\ImpersonationVisit::permissionScope(), $v4Can("patients","view")];
 $session->set("impersonated_clinic_id", 10); // mismatch -> falls back to tenant (none in clinic 20)
 $steps["user2_impersonate_mismatch"] = [$v4Can("patients","view"), $v4Can("finance","edit")];
 \App\Libraries\ApiRuntimeContext::setUserId(1);
@@ -684,6 +687,7 @@ PHP;
         $this->assertSame([true, true, true], $m['user2_global']);
         $this->assertSame([false, false], $m['user2_no_visit']);
         $this->assertSame([true, true], $m['user2_impersonate_20']);
+        $this->assertSame([true, true], $m['next_visit']);
         $this->assertSame([false, false], $m['user2_impersonate_mismatch']);
         $this->assertSame([true, true], $m['api_clinic10']);
         $this->assertSame([true, false], $m['db2_switch']);

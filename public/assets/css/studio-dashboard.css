@@ -172,7 +172,7 @@
     .has-inspector .appointment-desk { --visit-tracks:minmax(6rem,.72fr) minmax(0,1.6fr) minmax(0,1.2fr) minmax(0,1.1fr) }
     .has-inspector .visit-entry :is(.patient-code:not([data-shared-name]),.patient-phone),
     .has-inspector :is(.visit-action-head,.visit-action-slot) { display:none }
-    .has-inspector .visit-action-slot:has(.visit-stale-notice) { display:block; grid-column:1/-1 }
+    .has-inspector .visit-action-slot:has(.visit-stale-notice, [data-assign-chair]) { display:block; grid-column:1/-1 }
 }
 @media (max-width:62rem) {
     .dashboard-grid,.dashboard-rail-panel { grid-template-columns:minmax(0,1fr) }

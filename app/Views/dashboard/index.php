@@ -328,7 +328,9 @@ $renderUnavailable = static function (): void { ?>
                         <?php if ($showEncounter): ?>
                           <a class="button secondary encounter-btn" aria-describedby="<?= $identityRef ?>" href="<?= esc($encounterUrl, 'attr') ?>" aria-label="<?= esc($encounterAccessibleLabel, 'attr') ?>"><?= esc($encounterLabel) ?></a>
                         <?php endif ?>
-                        <?php if ($nextAction): ?>
+                        <?php if ($target === 'in_chair' && \App\Services\AppointmentEffectiveSchedule::needsChair($visit)): ?>
+                          <a class="button primary" data-assign-chair href="<?= esc($visitHref . '#assign-chair', 'attr') ?>" aria-describedby="<?= $identityRef ?>"><?= esc(lang('Studio.chooseChair')) ?></a>
+                        <?php elseif ($nextAction): ?>
                           <form method="post" action="<?= base_url('appointment/'.$visitId.'/transition') ?>" class="inline-transition-form" data-appointment-transition>
                             <?= csrf_field() ?>
                             <input type="hidden" name="status" value="<?= esc($target, 'attr') ?>">
