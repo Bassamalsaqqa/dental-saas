@@ -636,7 +636,7 @@ Limits (no durable DB receipt table is approved yet):
 
 [Draft PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) covers these Bearer requests under `/api/v1/finances`.
 
-- Non-refund POST accepts a case-sensitive body `request_key` matching `[A-Za-z0-9_-]{24,128}`. An exact retry by the same actor in the same clinic returns the same record (201). Keep the target, field types, precision and list order unchanged. A malformed key returns 400. Conflicting reuse returns 409. A new key or an unkeyed legacy submission can create another record. Refunds have separate requirements below.
+- Non-refund POST accepts a case-sensitive body `request_key` matching `[A-Za-z0-9_-]{24,128}`. An authorized exact retry by the same creator in the same clinic returns 201 with the original audited response. If that response cannot be verified, including for older keyed requests, only `id` is returned. Replays never expose later edits. Preserve the target, field types, precision and list order. A malformed key returns 400. Conflicting reuse returns 409. A new key or an unkeyed legacy submission can create another record. Refunds have separate requirements below.
 - PUT on `/api/v1/finances/{id}` follows the [posted document rules](FINANCE_CURRENT_STATE.md#payment-corrections) even before classification. Changing protected terms on an unlinked direct payment, refund or adjustment returns 409. `internal_note` writes only to audit. [If-Match](API_CONTRACT.md#optional-conditional-writes) remains optional.
 
 ## Receipt-Backed Refunds on `POST /api/v1/finances`
