@@ -8,9 +8,10 @@
 
 - **Synthetic checks** covered posted edits, exact receipt selection, concurrent retries, permissions and clinic boundaries. Summaries withheld totals when receipt evidence conflicted. API retries with create-only access returned the original response or just its ID, without later edits. The routed MariaDB suite passed 41 tests with 881 assertions. After the locale test fix at `448faedb`, the expanded offline suite passed in both orders (202 tests, 3,385 assertions, including 134 focused tests). All 15 standalone checks and 63 focused JavaScript tests passed.
 - **EN/AR browsers** at 320 and 1366 px showed original and booked amounts separately. Back restored focus to the selected refund when two shared a parent. A 106-row ledger kept pending filters separate from the applied page and sort. At 320 px with 200% CSS text in English, amounts stayed visible and scrolling or Tab revealed the full refund button.
-- **Local timing** against `368598ff` covered 702 interleaved GETs, all HTTP 200. Finance home rose from 37 to 47 queries (+11.39 ms paired median). The list fell from 31 to 28 (−1.03 ms).
+- **Local timing** against `368598ff` covered 702 interleaved GETs, all HTTP 200. Finance home rose from 37 to 47 queries (+11.39 ms paired median). The list fell from 31 to 28 (−1.03 ms). Both builds showed the dashboard fallback at login on the benchmark fixture.
+- **Dashboard and contracts** passed on a separate corrected synthetic fixture at `b6ecbda6` (application `39827dc8`). Two EN/AR cashier tests (366 assertions) verified the visit, recent patient, queue counts and return to the same ledger through both receipts and their contract. All 30 contract tests passed (1,536 assertions). These in-process GETs used prepared sessions with standalone receipt linking disabled. They did not exercise login, browser JavaScript or correction writes.
 
-Next, recheck the dashboard on a fresh synthetic fixture. Both builds showed the dashboard unavailable at login. Customer data, unaided staff use, physical devices, other money workflows and live acceptance remain outside this evidence.
+Next, verify browser login through to the dashboard on the corrected fixture. Customer data, unaided staff use, physical devices, other money workflows and live acceptance remain outside this evidence.
 
 ## Standalone refund continuity • 25 December 2026
 
