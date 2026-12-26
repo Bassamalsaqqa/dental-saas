@@ -24,25 +24,34 @@ function rememberContext(tab){
 }
 const ledgerKey='patient-ledger:'+document.querySelector('meta[name="studio-context"]')?.content;
 root.addEventListener('click',event=>{
+ if(event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)return;
+ const timeline=event.target.closest('#timeline-content a.patient-timeline-link');
+ if(timeline && /^#(?:receipt-links|(?:receipt|provider-allocation)-\d+)$/.test(timeline.hash)){
+  try{sessionStorage.setItem(ledgerKey,JSON.stringify({timeline:timeline.href,top:window.scrollY}));}catch{}
+  return;
+ }
  const row=event.target.closest('#finances-content tr[data-href]');
- if(!row || event.ctrlKey || event.metaKey || event.shiftKey)return;
+ if(!row)return;
  const links=[...row.querySelectorAll('.patient-table-action')];
  const sort=document.getElementById('ledger-pages')?'':row.closest('table')?.querySelector('.patient-record-sort select')?.value;
  try{sessionStorage.setItem(ledgerKey,JSON.stringify({href:row.dataset.href,sort,index:links.indexOf(event.target.closest('a')),top:window.scrollY}));}catch{}
 },true);
 window.addEventListener('pageshow',()=>{
- if(new URL(location.href).searchParams.get('tab')!=='finances')return;
+ const tab=new URL(location.href).searchParams.get('tab');
+ if(!['finances','timeline'].includes(tab))return;
  try{
   const saved=JSON.parse(sessionStorage.getItem(ledgerKey));
   if(!saved)return;
   sessionStorage.removeItem(ledgerKey);
-  const row=contextRows.find(node=>node.dataset.href===saved.href);
+  const row=tab==='finances' ? contextRows.find(node=>node.dataset.href===saved.href) : null;
   const chooser=row?.closest('table')?.querySelector('.patient-record-sort select');
   if(chooser && saved.sort && !document.getElementById('ledger-pages') && [...chooser.options].some(o=>o.value===saved.sort)){
    chooser.value=saved.sort;
    chooser.dispatchEvent(new Event('change'));
   }
-  const link=row?.querySelectorAll('.patient-table-action')[saved.index]||row?.querySelector('.patient-table-action');
+  const link=tab==='timeline'
+   ? contextLinks.find(node=>node.matches('#timeline-content a.patient-timeline-link') && node.href===saved.timeline)
+   : row?.querySelectorAll('.patient-table-action')[saved.index]||row?.querySelector('.patient-table-action');
   if(link)requestAnimationFrame(()=>{
    link.focus({preventScroll:true});
    window.scrollTo(0,saved.top);

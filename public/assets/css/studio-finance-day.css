@@ -21,7 +21,8 @@
 .finance-day li:nth-child(even) { background: var(--color-surface-tonal); }
 .finance-day li > * { min-width: 0; }
 .finance-day li a { display: flex; align-items: center; min-height: 44px; text-decoration: underline; }
-.finance-day li .finance-day-ref { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.finance-day li .finance-day-ref { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; overflow-wrap: anywhere; }
+.finance-day-ref a { max-inline-size: 100%; scroll-margin-block: 6px; }
 .finance-day li .finance-day-correct { font-size: var(--studio-font-14, 14px); font-weight: 700; color: var(--color-link, inherit); }
 .finance-day li small { display: block; font-size: var(--studio-font-14, 14px); }
 .finance-day-count:not([hidden]) {

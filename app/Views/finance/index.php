@@ -33,7 +33,8 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 </div>
 <?php if (!empty($receipt_day)): ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
-        'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts]) ?>
+        'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts,
+        'canCorrectInvoice' => $canRefund]) ?>
 <?php endif ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>

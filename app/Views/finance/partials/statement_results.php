@@ -110,13 +110,15 @@ $fieldLabel = static function (string $key) use ($interactive): string {
                         <th scope="row" role="rowheader"<?= $fieldLabel('transactionId') ?>>
                             <?php if ($interactive && $event['finance_id']): ?>
                                 <?php
-                                $eventAnchor = $event['provider_payout_id']
-                                    ? 'provider-allocation-' . $event['provider_payout_id']
-                                    : (($event['event_source'] ?? '') === 'invoice_settlement' && !empty($event['id'])
-                                        ? 'receipt-' . (int) $event['id']
-                                        : (($event['event_source'] ?? '') === 'direct_transaction' && in_array($event['event_type'] ?? '', ['payment', 'refund', 'void'], true)
-                                            ? 'receipt-links'
-                                            : 'finance-settlement'));
+                                $source = $event['event_source'] ?? '';
+                                $eventAnchor = match (true) {
+                                    !empty($event['provider_payout_id']) => 'provider-allocation-' . (int) $event['provider_payout_id'],
+                                    ($source === 'invoice_settlement' || $source === 'expense_settlement') && !empty($event['id'])
+                                        => 'receipt-' . (int) $event['id'],
+                                    $source === 'direct_transaction' && ($event['event_type'] === 'payment' || !empty($event['original_id']))
+                                        => 'receipt-links',
+                                    default => 'finance-settlement',
+                                };
                                 ?>
                                 <a href="<?= esc(workflow_context_url('finance/' . $event['finance_id'], $statement_return) . '#' . $eventAnchor, 'attr') ?>"><?= esc($event['reference']) ?></a>
                             <?php else: ?>

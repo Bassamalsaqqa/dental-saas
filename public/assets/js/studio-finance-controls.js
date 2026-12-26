@@ -44,17 +44,18 @@
       return;
     }
     const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(location.hash);
-    const selectedPanel = historyTarget && /^#receipt-[1-9][0-9]*$/.test(location.hash)
+    const target = historyTarget ? document.getElementById(location.hash.slice(1)) : null;
+    const selected = new URLSearchParams(location.search).get('correct_receipt');
+    const selectedPanel = selected && location.hash === '#receipt-' + selected
       ? document.getElementById('selected-receipt-actions')
       : null;
-    const destination = selectedPanel
-      || (historyTarget ? document.getElementById(location.hash.slice(1))
-        : !location.hash && (acknowledgement() || reviewEntry));
-    if (!destination || (document.activeElement !== document.body && document.activeElement !== destination)) return;
-    destination.focus({ preventScroll: true });
-    // The responsive table switches to labeled rows on its first animation frame.
+    const destination = selectedPanel || target || (!location.hash && (acknowledgement() || reviewEntry));
+    if (!destination) return;
+    // Native fragment focus can land on the row before the grid stacks. Respect any user focus change.
     requestAnimationFrame(() => {
-      if (document.activeElement === destination) destination.scrollIntoView({ block: 'start' });
+      if (![document.body, target, destination].includes(document.activeElement)) return;
+      destination.focus({ preventScroll: true });
+      destination.scrollIntoView({ block: 'start', behavior: 'instant' });
     });
   });
 

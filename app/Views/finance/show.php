@@ -320,6 +320,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $providerPayoutPaymentHistory = $provider_payout_payment_history ?? [];
     $receiptUrl = static fn(int $id): string => esc(base_url('finance/' . (int) $finance['id'] . '/invoice?receipt=' . $id), 'attr');
     $entryRows = array_column($payments ?? [], null, 'id');
+    $selectedReceiptId = $isInvoice ? (int) ($selected_receipt_id ?? 0) : 0;
+    $selectedReceipt = $entryRows[$selectedReceiptId] ?? null;
+    $canReverseSelected = $selectedReceipt && $showFinanceForms && isset($reversible[$selectedReceiptId]);
+    $reversalReason = static fn(string $reason): string => lang($reason === 'bookingConflict'
+        ? 'Finance.bookingConflict' : 'ReceiptLink.' . $reason);
     $receiptDetails = $isInvoice && !empty($patient) ? $entryRows : [];
     $receipt_balances ??= [];
     $receiptSummary = static function (array $entry) use ($receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
@@ -943,12 +948,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
+<?php $canEditDocument = $v4Can('finance', 'edit') && ($edit_mode ?? null) !== 'locked'
+    && ($isInvoice || empty($receipt_panel['history'])); ?>
 <?php if (in_array($finance['transaction_type'], ['refund', 'adjustment'], true)): ?>
-    <p class="form-notice"><?= esc(lang('ReceiptLink.directHistoryLocked')) ?></p>
+    <p class="form-notice"><?= esc(lang($canEditDocument ? 'ReceiptLink.directHistoryLocked' : 'ReceiptLink.directHistoryHandoff')) ?></p>
 <?php endif ?>
 <?php $renderEntryAction($isInvoice ? 'refund' : 'payment'); ?>
-<?php if ($v4Can('finance','edit') && ($edit_mode ?? null) !== 'locked' && empty($receipt_panel['history'])): ?>
-<?php $editActionLabel = ($edit_mode ?? null) === 'details' ? lang('ReceiptLink.editDetailsOnly') : $ui['edit']; ?>
+<?php if ($canEditDocument): ?>
+<?php $editActionLabel = $isInvoice ? lang('Finance.internalNote')
+    : (($edit_mode ?? null) === 'details' ? lang('ReceiptLink.editDetailsOnly') : $ui['edit']); ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($editActionLabel) ?></a>
 <?php endif ?>
 <?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
@@ -1088,26 +1096,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             </div>
                         </div>
                         <?php endif ?>
-                        <?php
-                        $selectedReceiptId = $isInvoice ? (int) ($selected_receipt_id ?? 0) : 0;
-                        $selectedReceiptRow = null;
-                        $selectedReceiptInList = false;
-                        if ($selectedReceiptId > 0) {
-                            foreach (($payments ?? []) as $candidatePayment) {
-                                if ((int) ($candidatePayment['id'] ?? 0) === $selectedReceiptId) {
-                                    $selectedReceiptRow = $candidatePayment;
-                                    $selectedReceiptInList = true;
-                                    break;
-                                }
-                            }
-                        }
-                        ?>
-                        <?php if ($selectedReceiptId > 0 && !$selectedReceiptInList): ?>
-                            <div class="rl-notice rl-notice--restricted" id="selected-receipt-actions" role="status" tabindex="-1">
-                                <strong><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></strong>
-                                <p><?= esc(lang('ReceiptLink.reasonSelectedReceiptUnavailable')) ?></p>
-                            </div>
-                        <?php endif ?>
                     </div>
                 </div>
                 <div >
@@ -1117,12 +1105,57 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?>
                 </div>
             </div>
+            <?php if ($selectedReceiptId > 0): ?>
+                <div class="receipt-links">
+                    <section class="rl-notice <?= $canReverseSelected ? 'rl-notice--status' : 'rl-notice--restricted' ?>"
+                        id="selected-receipt-actions" aria-labelledby="selected-receipt-title" tabindex="-1">
+                        <strong id="selected-receipt-title"><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></strong>
+                        <?php if ($selectedReceipt): ?>
+                            <?php $unit = $selectedReceipt['booked_unit'] ?? null; ?>
+                            <div class="fr-selected-facts">
+                                <bdi dir="ltr"><?= esc(!empty($selectedReceipt['payment_date']) ? formatDate($selectedReceipt['payment_date']) : lang('Finance.unknown')) ?></bdi>
+                                <span><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($selectedReceipt['amount'] ?? null, $unit)) ?></bdi></span>
+                                <?php $remaining = $reversible[$selectedReceiptId]['amount'] ?? null; ?>
+                                <?php if ($remaining !== null && (float) $remaining !== (float) $selectedReceipt['amount']): ?>
+                                    <span><?= esc(lang('ReceiptLink.reversibleAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($remaining, $unit)) ?></bdi></span>
+                                <?php endif ?>
+                            </div>
+                        <?php endif ?>
+                        <?php if ($canReverseSelected): ?>
+                            <?php
+                            $priorRefund = $settlementReview['refund'] ?? null;
+                            $canRefundSelected = ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
+                            ?>
+                            <div class="rl-actions">
+                                <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
+                                    <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
+                                </button>
+                                <?php if ($canRefundSelected): ?>
+                                    <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $selectedReceiptId ?>"
+                                        <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
+                                        <span><?= esc(lang($priorRefund ? 'Finance.anotherRefund' : 'ReceiptLink.returnMoneyToPatient')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></span>
+                                    </button>
+                                <?php endif ?>
+                            </div>
+                            <p class="rl-meta">
+                                <?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?>
+                                <?php if ($canRefundSelected): ?>
+                                    <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
+                                <?php endif ?>
+                            </p>
+                            <p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p>
+                        <?php else: ?>
+                            <p><?= esc($reversalReason($reversal_issues[$selectedReceiptId] ?? 'reasonSelectedReceiptUnavailable')) ?></p>
+                        <?php endif ?>
+                    </section>
+                </div>
+            <?php endif ?>
             <div >
                 <div >
                 <?php
                             $historyWidths = [13, 8, 8, 10, 10, 11, 11];
                             if ($isInvoice) $historyWidths[] = 11;
-                            $showVoidActions = $showFinanceForms && !empty($reversible);
+                            $showVoidActions = ($showFinanceForms && !empty($reversible)) || !empty($reversal_issues);
                             $historyWidths[] = 20 - ($isInvoice ? 11 : 0) + ($showVoidActions ? 0 : 9);
                             if ($showVoidActions) $historyWidths[] = 9;
                         ?>
@@ -1248,55 +1281,21 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 </td>
                                 <?php if ($showVoidActions): ?>
                                 <td >
-                                    <?php if (isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
-                                        <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"  title="<?= esc(lang('Finance.voidPayment')) ?>">
-<?= esc(lang('Finance.voidPayment')) ?></button>
+                                    <?php if ($showFinanceForms && isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
+                                        <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
+                                            <?php $receiptId = (int) $payment['id']; ?>
+                                            <a class="button secondary receipt-copy" href="<?= esc(workflow_context_url('finance/' . (int) $finance['id'] . '?correct_receipt=' . $receiptId, $return_to ?? null) . '#receipt-' . $receiptId, 'attr') ?>">
+                                                <?= esc(lang('ReceiptLink.correct')) ?> <bdi dir="ltr">#<?= $receiptId ?></bdi>
+                                            </a>
+                                        <?php else: ?>
+                                            <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"><?= esc(lang('Finance.voidPayment')) ?></button>
+                                        <?php endif ?>
                                     <?php elseif (!empty($reversal_issues[$payment['id']])): ?>
-                                        <small class="rl-meta"><?= esc(lang('ReceiptLink.' . $reversal_issues[$payment['id']])) ?></small>
+                                        <small class="rl-meta"><?= esc($reversalReason($reversal_issues[$payment['id']])) ?></small>
                                     <?php endif; ?>
                                 </td>
                                 <?php endif; ?>
                             </tr>
-                            <?php if (($selectedReceiptId ?? 0) === (int) $payment['id']): ?>
-                            <tr class="selected-receipt-actions-row">
-                                <td colspan="<?= count($historyWidths) ?>">
-                                    <div class="rl-notice <?= (isset($reversible[$selectedReceiptId]) && $showFinanceForms) ? 'rl-notice--status' : 'rl-notice--restricted' ?>" id="selected-receipt-actions" role="status" tabindex="-1">
-                                        <strong><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></strong>
-                                        <span>
-                                            · <bdi dir="ltr"><?= esc(!empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown')) ?></bdi>
-                                            · <?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($payment['amount'] ?? null, $payment['booked_unit'] ?? null)) ?></bdi>
-                                            <?php $remaining = $reversible[$selectedReceiptId]['amount'] ?? null; ?>
-                                            <?php if ($remaining !== null && (float) $remaining !== (float) $payment['amount']): ?>
-                                                · <?= esc(lang('ReceiptLink.reversibleAmount')) ?> <bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($remaining, $payment['booked_unit'] ?? null)) ?></bdi>
-                                            <?php endif ?>
-                                        </span>
-                                        <?php if ($showFinanceForms && isset($reversible[$selectedReceiptId])): ?>
-                                            <div class="fr-actions">
-                                                <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
-                                                    <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
-                                                </button>
-                                                <?php $priorRefund = $settlementReview['refund'] ?? null; ?>
-                                                <?php if (($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']))): ?>
-                                                    <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $selectedReceiptId ?>"
-                                                        <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
-                                                        <?= esc(lang($priorRefund ? 'Finance.anotherRefund' : 'ReceiptLink.returnMoneyToPatient')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi>
-                                                    </button>
-                                                <?php endif ?>
-                                            </div>
-                                            <p class="rl-meta">
-                                                <?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?>
-                                                <?= esc(lang('ReceiptLink.replacementHelp')) ?>
-                                                <?php if (($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']))): ?>
-                                                    · <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
-                                                <?php endif ?>
-                                            </p>
-                                        <?php else: ?>
-                                            <p><?= esc(lang('ReceiptLink.' . ($reversal_issues[$selectedReceiptId] ?? 'reasonSelectedReceiptUnavailable'))) ?></p>
-                                        <?php endif ?>
-                                    </div>
-                                </td>
-                            </tr>
-                            <?php endif; ?>
                             <?php endforeach; ?>
                         <?php else: ?>
                             <tr>

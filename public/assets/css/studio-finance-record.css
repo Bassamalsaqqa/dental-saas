@@ -46,6 +46,17 @@
     .fr-invoice-balance > .button { flex: 1 1 auto; }
 }
 /* Receipt identifiers and the amount next to them must remain legible in wide histories. */
+#selected-receipt-actions:focus { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+#selected-receipt-actions bdi, .fr-table .receipt-copy bdi { white-space: nowrap; }
+#selected-receipt-actions .button { min-inline-size: 0; line-height: 1.35; }
+.fr-selected-facts {
+    display: flex; flex-wrap: wrap; gap: 4px 16px;
+    font-size: var(--studio-font-17, 17px); font-variant-numeric: tabular-nums;
+}
+@media (max-width: 480px) {
+    #selected-receipt-actions { padding-inline: 10px; }
+    #selected-receipt-actions .button { padding-inline: 8px; }
+}
 .studio .fr-table .grid-cell:has(> .receipt-copy) {
     height: auto;
     max-height: none;

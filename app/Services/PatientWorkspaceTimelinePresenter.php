@@ -365,6 +365,12 @@ final class PatientWorkspaceTimelinePresenter
             [$prefix, $paymentLabel] = FinanceDocumentSummary::receipt($paymentType, ($paymentRow['transaction_type'] ?? '') === 'expense');
             $paymentAmount = max(0, (float) ($paymentRow['amount'] ?? 0));
             $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? ('#' . $paymentFinanceId)));
+            $paymentId = (int) ($paymentRow['id'] ?? 0);
+            $paymentAnchor = match ($paymentRow['transaction_type'] ?? '') {
+                'payment' => '#receipt-links',
+                'invoice', 'expense' => $paymentId > 0 ? '#receipt-' . $paymentId : '#payment-history',
+                default => '',
+            };
             $paymentMeta = [
                 [
                     'icon' => 'fas fa-dollar-sign',
@@ -372,7 +378,7 @@ final class PatientWorkspaceTimelinePresenter
                 ],
                 [
                     'icon' => 'fas fa-file-invoice-dollar',
-                    'text' => $paymentReference,
+                    'text' => $paymentReference . ($paymentId > 0 ? ' · #' . $paymentId : ''),
                 ],
             ];
             if ($paymentType !== 'adjustment' && !empty($paymentRow['payment_method'])) {
@@ -398,7 +404,7 @@ final class PatientWorkspaceTimelinePresenter
                 'id' => $paymentRow['id'] ?? null,
                 'icon' => 'fas fa-hand-holding-dollar',
                 'color' => in_array($paymentType, ['refund', 'void'], true) ? 'orange' : 'green',
-                'url' => workflow_context_url('finance/' . $paymentFinanceId, $patientContextReturnTo),
+                'url' => workflow_context_url('finance/' . $paymentFinanceId, $patientContextReturnTo) . $paymentAnchor,
                 'meta' => $paymentMeta,
             ];
         }
@@ -443,7 +449,8 @@ final class PatientWorkspaceTimelinePresenter
                 'id' => $providerRow['id'] ?? null,
                 'icon' => 'fas fa-user-doctor',
                 'color' => $providerBalance > 0.009 ? 'purple' : 'green',
-                'url' => workflow_context_url('finance/' . $providerFinanceId, $patientContextReturnTo),
+                'url' => workflow_context_url('finance/' . $providerFinanceId, $patientContextReturnTo)
+                    . (!empty($providerRow['id']) ? '#provider-allocation-' . (int) $providerRow['id'] : ''),
                 'meta' => $providerMeta,
             ];
         }

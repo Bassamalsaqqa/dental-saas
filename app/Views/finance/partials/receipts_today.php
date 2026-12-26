@@ -70,16 +70,31 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
-                        $recordTargetUrl = $transfer
-                            ? workflow_context_url($url, $dayReturnTo)
-                            : ($row['finance_id']
-                                ? workflow_context_url($url, $dayReturnTo) . (($row['event_source'] !== 'direct_transaction' && !empty($row['id'])) ? '#receipt-' . (int) $row['id'] : '')
-                                : site_url($url));
-                        $correctTargetUrl = !empty($row['finance_id'])
-                            ? workflow_context_url('finance/' . (int) $row['finance_id'], $dayReturnTo)
-                            : '';
-                        if ($correctTargetUrl !== '') {
-                            $correctTargetUrl .= (str_contains($correctTargetUrl, '?') ? '&' : '?') . 'correct=1#receipt-links';
+                        $recordTargetUrl = $transfer || $row['finance_id'] ? workflow_context_url($url, $dayReturnTo) : site_url($url);
+                        if ($row['finance_id']) {
+                            $recordTargetUrl .= match ($row['event_source']) {
+                                'provider_payout_payment' => !empty($row['provider_payout_id']) ? '#provider-allocation-' . (int) $row['provider_payout_id'] : '',
+                                'invoice_settlement', 'expense_settlement' => !empty($row['id']) ? '#receipt-' . (int) $row['id'] : '',
+                                'direct_transaction' => !empty($row['original_id']) ? '#receipt-links' : '',
+                                default => '',
+                            };
+                        }
+                        $correctTargetUrl = '';
+                        $reason = null;
+                        if ($row['group'] === 'gross' && !empty($row['finance_id'])) {
+                            if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])) {
+                                $paymentId = (int) $row['id'];
+                                $eligibility = $summary['invoice_receipts'][$paymentId] ?? [];
+                                if (($canCorrectInvoice ?? false) === true && ($eligibility['can_correct'] ?? false) === true) {
+                                    $correctTargetUrl = workflow_context_url($url . '?correct_receipt=' . $paymentId, $dayReturnTo)
+                                        . '#receipt-' . $paymentId;
+                                } else {
+                                    $reason = ($canCorrectInvoice ?? false) ? ($eligibility['reason'] ?? null) : 'ReceiptLink.reasonViewOnly';
+                                }
+                            } elseif (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction'
+                                && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])) {
+                                $correctTargetUrl = $recordTargetUrl . (str_contains($recordTargetUrl, '?') ? '&' : '?') . 'correct=1#receipt-links';
+                            }
                         }
                         $method = $row['payment_method'];
                         $account = $row['liquidity_account'];
@@ -99,8 +114,10 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             </span>
                             <div class="finance-day-ref">
                                 <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
-                                <?php if (($canCorrect ?? false) === true && $row['event_source'] === 'direct_transaction' && $row['group'] === 'gross' && !empty($row['finance_id']) && empty($row['voided']) && empty($voidedFinanceIds[(int) $row['finance_id']])): ?>
+                                <?php if ($correctTargetUrl !== ''): ?>
                                     <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                <?php elseif ($reason): ?>
+                                    <small><?= esc(lang($reason)) ?></small>
                                 <?php endif ?>
                             </div>
                             <span>

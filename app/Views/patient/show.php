@@ -496,6 +496,8 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
         } elseif (\App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null) === 'UNKNOWN'
             || ($parentBookedUnit !== '' && \App\Services\ProviderCurrencySummary::currency($parentBookedUnit) !== \App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null))) {
             $settlementRestriction = lang('ReceiptLink.reasonCurrencyUnverified');
+        } elseif (empty($patient_account['invoices'][$financeId]['booking_compatible'])) {
+            $settlementRestriction = lang('Finance.bookingConflict');
         } elseif (($evidenceIssue = \App\Models\FinancePaymentModel::reversalEvidenceIssue(
             $settlement,
             array_key_exists('currency', $settlement) && array_key_exists('amount_original', $settlement) && array_key_exists('exchange_rate', $settlement),
