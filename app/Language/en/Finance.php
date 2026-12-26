@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'periods' => 'Financial periods',
+    'periodClosed' => 'This period is closed. Check the date or ask a manager to reopen it.',
+    'periodThrough' => 'Closed through {0}',
+    'closeThrough' => 'Close through',
+    'confirmPeriod' => 'Block new entries and changes up to and including this date.',
+    'closePeriod' => 'Close period',
+    'reopenPeriod' => 'Reopen the last period',
+    'keepClosed' => 'Dates through {0} will stay closed.',
+    'openAll' => 'All dates will be open again.',
+    'reopenWhy' => 'Reason for reopening',
+    'confirmReopen' => 'Allow entries and changes again for this period.',
+    'periodSaved' => 'Period updated.',
+    'periodUnavailable' => 'Check the latest period, dates and your permissions before trying again.',
     'discountType' => 'Discount type',
     'invalidDiscount' => 'Choose an amount or a percentage up to 100%.',
     'alreadyDiscounted' => 'A selected item already has a discount. Remove the invoice discount to continue.',

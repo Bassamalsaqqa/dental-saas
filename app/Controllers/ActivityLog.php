@@ -234,6 +234,8 @@ class ActivityLog extends BaseController
         if (in_array('finance_transfer', $types, true) && $can('finance', 'view')) {
             $lookupLinks['finance_transfer'] = base_url('finance/transfers');
         }
+        $inspectPeriods = in_array('finance_period', $types, true) && $can('finance', 'view') && $can('finance', 'edit')
+            && (new \App\Services\PlanGuard())->financePageGrants($clinicId)['finance'];
         $inspectCounts = in_array('cash_drawer', $types, true) && $can('finance', 'view') && $can('finance', 'reports')
             && (new \App\Services\PlanGuard())->financePageGrants($clinicId)['finance'];
         $unresolvedRows = [];
@@ -276,7 +278,8 @@ class ActivityLog extends BaseController
                 $row['metadata'] = null;
             }
             // A count is the clinic-scoped audit event itself. Its day is not a finance document ID.
-            $activity = $this->formatActivity($row, $inspect || ($type === 'cash_drawer' && $inspectCounts));
+            $activity = $this->formatActivity($row, $inspect || ($type === 'cash_drawer' && $inspectCounts)
+                || ($type === 'finance_period' && $inspectPeriods));
             if ($includeDetails) {
                 if ($type === 'finance_transfer' && $inspect) {
                     $activity['entity_url'] = base_url('finance/transfers');

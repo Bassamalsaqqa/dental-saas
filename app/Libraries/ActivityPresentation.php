@@ -282,6 +282,19 @@ final class ActivityPresentation
         if ($event === 'clinic_member_role_update' || $event === 'membership_role_update') {
             self::references($details, $meta, ['previous_role_id'=>'before', 'new_role_id'=>'after']);
         }
+        if ($event === 'subscription_grace') {
+            foreach (['before','after'] as $key) {
+                if (is_int($meta[$key] ?? null)) $details[lang('ActivityLog.'.$key)] = (string)$meta[$key];
+            }
+        }
+        if ($event === 'subscription_extend') {
+            foreach (['previous_end_at'=>'before','new_end_at'=>'after'] as $key=>$label) {
+                $stamp = $meta[$key] ?? null;
+                if (is_string($stamp) && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $stamp)) {
+                    $details[lang('ActivityLog.'.$label)] = $stamp;
+                }
+            }
+        }
         if ($event === 'clinic_admin_replaced') {
             self::references($details, $meta, ['previous_user_id'=>'before', 'new_user_id'=>'after']);
         }
@@ -332,6 +345,17 @@ final class ActivityPresentation
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
         $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'finance_period' && in_array($action, ['close','reopen'], true)) {
+            foreach (['before','after'] as $key) {
+                if (!array_key_exists($key, $meta)) continue;
+                if ($meta[$key] === null) $details[lang('ActivityLog.'.$key)] = lang('ActivityLog.allOpen');
+                else self::date($details, $meta[$key], $key);
+            }
+            if ($action === 'reopen' && is_string($meta['reason'] ?? null)) {
+                $details[lang('ActivityLog.reason')] = $meta['reason'];
+            }
+            return;
+        }
         if ($type === 'cash_drawer' && $action === 'count') {
             foreach (['opening','expected','counted','difference'] as $key) {
                 if (is_numeric($meta[$key] ?? null) && preg_match('/^[A-Z]{3}$/D', $meta['currency'] ?? '')) {

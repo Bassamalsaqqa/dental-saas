@@ -128,6 +128,7 @@ class FinanceMutationService
             }
             foreach ($rows as $row) {
                 InvoiceLifecyclePolicy::assertCanPhysicallyDelete($row);
+                FinancePeriod::requireOpen($this->db, $clinicId, $row['transaction_date'] ?? null);
 
                 $id = (int) $row['id'];
                 $type = (string) ($row['transaction_type'] ?? '');
@@ -290,6 +291,7 @@ class FinanceMutationService
                 throw new \DomainException('Payment exceeds provider balance due.');
             }
 
+            FinancePeriod::requireOpen($this->db, $clinicId, $paidDate);
             if (!$this->db->table('provider_payout_payments')->insert([
                 'clinic_id' => $clinicId,
                 'provider_payout_id' => $payoutId,

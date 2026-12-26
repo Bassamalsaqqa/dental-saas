@@ -396,6 +396,7 @@ class InvoiceCorrectionService
                     $this->assertCurrentRolePermission($clinic, $approvedBy, 'approve_corrections');
                 }
             }
+            FinancePeriod::requireOpen($this->db, $clinic, $preview['invoice']['transaction_date'] ?? null);
             $now = $this->businessNow($clinic)->format('Y-m-d H:i:s'); $number = $this->nextNumber($clinic); $row = $preview['invoice'];
             // Prior documents already retain their own snapshots. Nesting those here doubles history on each edit.
             $before = $preview['position'];

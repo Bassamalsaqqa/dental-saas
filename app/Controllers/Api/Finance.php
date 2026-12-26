@@ -246,11 +246,14 @@ class Finance extends ResourceController
             $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
             $payload['created_by'] = $actorId;
             // Derive business-day defaults only after the original request identity has been checked.
+            foreach (['paid_date','transaction_date'] as $field) {
+                if (($payload[$field] ?? null) === '') $payload[$field] = null;
+            }
+            $today = (new \App\Services\InvoiceCorrectionReadService($db))->currentDate($clinicId);
+            $payload['transaction_date'] ??= $payload['paid_date'] ?? $today;
             if ($payload['transaction_type'] === 'payment') {
-                $today = (new \App\Services\InvoiceCorrectionReadService($db))->currentDate($clinicId);
                 if ($payload['payment_status'] === 'paid') {
-                    $payload['paid_date'] ??= $payload['transaction_date'] ?? $today;
-                    $payload['transaction_date'] ??= $payload['paid_date'];
+                    $payload['paid_date'] ??= $payload['transaction_date'];
                     $payload['liquidity_account'] ??= (new \App\Services\FinanceTreasuryService())
                         ->defaultLiquidityAccount((string) $payload['payment_method'], 'in', 'payment');
                     if ($defaultPaid) {

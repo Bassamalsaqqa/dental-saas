@@ -35,7 +35,9 @@ final class ReceiptReplacement
 
     public static function manager(PermissionService $access, int $actor): bool
     {
-        return $access->hasAnyRole($actor, ['super_admin','clinic_admin','practice_manager']);
+        return $access->hasAnyRole($actor, ['clinic_admin','practice_manager'])
+            || (session('is_impersonating') === true && $access->allowsClinicWork($actor, (int)session('active_clinic_id'))
+                && $access->isSuperAdmin($actor));
     }
 
     public static function permitted(array $row, int $actor, string $today, bool $manager): bool

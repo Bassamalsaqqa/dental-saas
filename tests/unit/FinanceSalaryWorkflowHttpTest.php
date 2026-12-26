@@ -5943,6 +5943,120 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ])->countAllResults());
     }
 
+    public function testFinancialPeriodClosesBackdatedWritesAndReopensOnlyWithAuthority(): void
+    {
+        $db = $this->db;
+        if (!$db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        $day = \App\Services\ClinicWorkflowFormatter::forClinic($db, $this->clinic)->currentDate();
+        $past = static fn($days) => (new \DateTimeImmutable($day))->modify("-$days days")->format('Y-m-d');
+        $period = new \App\Services\FinancePeriod($db);
+        $change = function (array $data) {
+            $token = csrf_hash();
+            return $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$token])
+                ->postRenderedFields('/finance/period', $data + [csrf_token()=>$token,
+                    'rendered_context'=>\App\Libraries\StudioContext::marker(), 'confirmed'=>'1']);
+        };
+        $close = ['change'=>'close','through'=>$past(2),'period_id'=>'0','last_close'=>'0'];
+        $change($close)->assertStatus(403);
+        self::assertNull($period->controls($this->clinic, $this->actor));
+        $manager = $db->table('roles')->where(['slug'=>'practice_manager','is_system'=>1])->get()->getRow('id');
+        self::assertNotEmpty($manager);
+        $grants = [];
+        $grant = function ($action) use ($db, $manager, &$grants) {
+            $permission = $db->table('permissions')->where(['module'=>'finance','action'=>$action])->get()->getRow('id');
+            self::assertNotEmpty($permission);
+            $scope = ['role_id'=>$manager,'permission_id'=>$permission];
+            if (!$db->table('role_permissions')->where($scope)->countAllResults()) {
+                $db->table('role_permissions')->insert($scope + ['granted'=>1]);
+                $grants[] = $db->insertID();
+            }
+        };
+        try {
+            foreach (['view','edit','create'] as $action) $grant($action);
+            $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->update(['role_id'=>$manager]);
+            $this->login();
+            $state = fn() => $period->controls($this->clinic, $this->actor);
+            $this->postFinance('/finance/expenses/store', [
+                'expense_category'=>'salaries', 'counterparty_name'=>'Prior expense', 'currency'=>'ILS',
+                'exchange_rate'=>'1','amount_original'=>'1000.00','payment_method'=>'cash','payment_status'=>'partial',
+                'amount_paid'=>'400.00','transaction_date'=>$past(4),'paid_date'=>$past(3),
+            ])->assertRedirect();
+            $id = (int)$db->table('finances')->where('clinic_id',$this->clinic)->get()->getRow('id');
+            self::assertGreaterThan(0, $id);
+            // A posting transaction already owns the clinic, even before its first period exists.
+            $poster = \Config\Database::connect('tests', false);
+            $timeout = (int)$db->query('SELECT @@session.innodb_lock_wait_timeout AS seconds')->getRow('seconds');
+            self::assertTrue($poster->transBegin());
+            try {
+                (new \App\Services\FinanceCreationGuard($poster))->lockParents($this->clinic);
+                \App\Services\FinancePeriod::requireOpen($poster, $this->clinic, $past(4));
+                $db->query('SET SESSION innodb_lock_wait_timeout = 1');
+                $change($close)->assertRedirect();
+                self::assertSame(0, $db->transDepth);
+                self::assertSame(0, $poster->table('finance_periods')->where('clinic_id',$this->clinic)->countAllResults());
+            } finally {
+                $poster->transRollback();
+                $poster->close();
+                $db->resetTransStatus();
+                $db->query('SET SESSION innodb_lock_wait_timeout = '.$timeout);
+            }
+            $change($close)->assertRedirect();
+            $first = $state();
+            self::assertSame($past(2), $first['through']);
+            self::assertFalse($first['reopen']);
+            $this->withSession(session()->get())->get('/finance')->assertSee('close-day');
+            $snapshot = fn() => ['period_id'=>(string)$state()['id'], 'last_close'=>(string)$state()['lastClose']];
+            $current = $snapshot();
+            $change($current + ['change'=>'close','through'=>$day])->assertRedirect();
+            self::assertSame($first, $state());
+            $change($current + ['change'=>'close','through'=>$past(1)])->assertRedirect();
+            self::assertSame($past(1), $state()['through']);
+            $expense = function ($date) {
+                $this->login();
+                return $this->postFinance('/finance/expenses/store', ['expense_category'=>'salaries','counterparty_name'=>'Period test',
+                    'currency'=>'ILS','exchange_rate'=>'1','amount_original'=>'110.00','payment_method'=>'cash',
+                    'payment_status'=>'paid','amount_paid'=>'110.00','transaction_date'=>$date,'paid_date'=>$date]);
+            };
+            $count = fn($table) => $db->table($table)->where('clinic_id',$this->clinic)->countAllResults();
+            $expense($past(1));
+            self::assertSame(1, $count('finances'));
+            self::assertSame(1, $count('finance_payments'));
+            $context = $this->withSession(session()->get())->get('/finance/settlement-context?operation=payment&targets='.$id);
+            $context->assertOK();
+            $wire = json_decode($context->getJSON(),true,512,JSON_THROW_ON_ERROR)['context'];
+            $terms = ['amount'=>'600.00','currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash',
+                'liquidity_account'=>'safe_cash'] + array_intersect_key($wire,array_flip(['request_key','settlement_revision']));
+            $pay = fn($date) => $this->postFinance('/finance/'.$id.'/payments', ['payment_date'=>$date]+$terms);
+            $pay($past(1));
+            self::assertSame(1, $count('finance_payments'));
+            self::assertTrue(json_decode($pay($day)->getJSON(),true)['success'] ?? false);
+            self::assertTrue(json_decode($pay($day)->getJSON(),true)['request_replayed'] ?? false);
+            self::assertSame(2, $count('finance_payments'));
+            self::assertSame('paid',$db->table('finances')->where('id',$id)->get()->getRow('payment_status'));
+            $expense($day);
+            self::assertSame(2, $count('finances'));
+            $reopen = $snapshot() + ['change'=>'reopen','reason'=>'Correct recorded date'];
+            $change($reopen)->assertStatus(403);
+            $grant('reopen_period');
+            $this->login();
+            $change(['reason'=>''] + $reopen)->assertRedirect();
+            self::assertSame($past(1), $state()['through']);
+            $change($reopen)->assertRedirect();
+            self::assertSame($past(2), $state()['through']);
+            $change($current + ['change'=>'close','through'=>$past(1)])->assertRedirect();
+            self::assertSame($past(2), $state()['through']);
+            $expense($past(1));
+            self::assertSame(3, $count('finances'));
+            $logs = $db->table('activity_logs')->where(['entity_type'=>'finance_period','clinic_id'=>$this->clinic])
+                ->orderBy('id')->get()->getResultArray();
+            self::assertSame(['close','close','reopen'], array_column($logs,'action'));
+            self::assertSame('Correct recorded date', json_decode($logs[2]['metadata'],true)['reason']);
+        } finally {
+            if ($grants) $db->table('role_permissions')->whereIn('id',$grants)->delete();
+            $db->table('finance_periods')->where('clinic_id',$this->clinic)->delete();
+        }
+    }
+
     public function testCompletionMaterialDefaultsAreOptionalAndAtomic(): void
     {
         $this->allowTreatmentActions(['view','edit']);

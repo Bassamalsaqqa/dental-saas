@@ -17,6 +17,8 @@ return [
     'roleGrantsInvalid' => 'Review the selected permissions.',
     'permissionModule.activity_log' => 'Activity log',
     'permissionModule.contracts' => 'Treatment agreements',
+    'permissionAction.reopen_period' => 'Reopen financial periods',
+    'permissionActionDescription.reopen_period' => 'Reopen the last closed period with a reason.',
     'permissionAction.approve_corrections' => 'Approve invoice corrections',
     'permissionActionDescription.approve_corrections' => 'Approve changes submitted for an invoice',
     'roleViewGrants' => 'View permissions',

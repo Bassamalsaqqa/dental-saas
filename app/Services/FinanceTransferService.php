@@ -336,6 +336,7 @@ final class FinanceTransferService
             }
             $claimId = (int) $this->db->insertID();
 
+            FinancePeriod::requireOpen($this->db, $clinic, $normalized['transfer_date']);
             if (!$this->db->table('finance_liquidity_transfers')->insert([
                 'clinic_id' => $clinic,
                 'from_account' => $normalized['from_account'],
@@ -570,6 +571,7 @@ final class FinanceTransferService
             $claimId = (int) $this->db->insertID();
 
             $notes = mb_substr("Reversal of TRF-{$originalId}: {$reason}", 0, 1000);
+            FinancePeriod::requireOpen($this->db, $clinic, $today);
             if (!$this->db->table('finance_liquidity_transfers')->insert([
                 'clinic_id' => $clinic,
                 'from_account' => $leg['from_account'],

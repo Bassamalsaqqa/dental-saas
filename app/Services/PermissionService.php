@@ -161,6 +161,12 @@ class PermissionService
         return false;
     }
 
+    /** Sensitive operations requiring an actual grant, even during platform support. */
+    public function hasExplicitGrant(int $actor, string $module, string $action): bool
+    {
+        return !$this->blockedDuringArchive($action) && $this->hasPermissionForAction($actor, $module, $action);
+    }
+
     protected function hasPermissionForAction($userId, $module, $action)
     {
         foreach ($this->getEffectiveRoleIds($userId) as $roleId) {

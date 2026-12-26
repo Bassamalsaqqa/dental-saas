@@ -303,7 +303,7 @@ class FinanceSettlementService
             }
         }
 
-        $paymentDate = date('Y-m-d');
+        $paymentDate = null;
         if (array_key_exists('payment_date', $overrides) && $overrides['payment_date'] !== null && $overrides['payment_date'] !== '') {
             if (!is_string($overrides['payment_date'])) {
                 throw new \DomainException('Invalid payment date.');
@@ -332,6 +332,7 @@ class FinanceSettlementService
             $requests=$this->requests;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,$sanitizedIds,$requestIdentity,$overrides);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }
+            $paymentDate ??= ClinicWorkflowFormatter::forClinic($this->db, $clinicId)->currentDate();
             if ($fxOverride !== null && !FinanceWebMoney::valid($overrides['exchange_rate'])) {
                 throw new \DomainException(lang('Finance.invalidDocumentRate'));
             }
@@ -465,6 +466,7 @@ class FinanceSettlementService
                     $paymentPayload['exchange_rate'] = $rate;
                 }
 
+                FinancePeriod::requireOpen($this->db, $clinicId, $paymentDate);
                 if (!$this->db->table('finance_payments')->insert($paymentPayload) || $this->db->affectedRows() !== 1) {
                     throw new \RuntimeException('Failed to record settlement payment for transaction #' . $id . '.');
                 }

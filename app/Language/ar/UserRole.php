@@ -17,6 +17,8 @@ return [
     'roleGrantsInvalid' => 'راجع الصلاحيات المحددة.',
     'permissionModule.activity_log' => 'سجل النشاط',
     'permissionModule.contracts' => 'اتفاقيات العلاج',
+    'permissionAction.reopen_period' => 'إعادة فتح فترة مالية',
+    'permissionActionDescription.reopen_period' => 'السماح بالتسجيل مجددًا في آخر فترة مغلقة بعد توضيح السبب.',
     'permissionAction.approve_corrections' => 'اعتماد تصحيحات الفواتير',
     'permissionActionDescription.approve_corrections' => 'الموافقة على تعديلات قُدّمت لمراجعة فاتورة',
     'roleViewGrants' => 'عرض الصلاحيات',

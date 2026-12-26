@@ -148,7 +148,7 @@ class FinanceModel extends TenantAwareModel
     protected $cleanValidationRules = true;
 
     protected $beforeInsert = ['generateTransactionId', 'calculateTotals', 'setClinicId', 'lockFinanceCreationIdentity'];
-    protected $beforeUpdate = ['enforceTenantScope', 'protectInvoiceDocument', 'protectExpenseHistory', 'calculateTotals'];
+    protected $beforeUpdate = ['enforceTenantScope', 'protectDocumentHistory', 'calculateTotals'];
     protected $beforeDelete = ['enforceTenantScope', 'preventUnmanagedFinanceDeletion'];
     protected $beforeInsertBatch = ['preventUnmanagedFinanceBatchMutation'];
     protected $beforeUpdateBatch = ['preventUnmanagedFinanceBatchMutation'];
@@ -167,30 +167,15 @@ class FinanceModel extends TenantAwareModel
     protected function lockFinanceCreationIdentity(array $data): array
     {
         $row = $data['data'] ?? [];
-        if (($row['transaction_type'] ?? '') === 'invoice') {
-            return $this->lockInvoiceCreationIdentity($data);
-        }
-        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock(
-            $row,
-            $this->resolveActiveClinicId(),
-            false
-        );
+        $clinic = $this->resolveActiveClinicId();
+        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock($row, $clinic);
+        $row = $data['data'];
+        \App\Services\FinancePeriod::requireOpen($this->db, $clinic, $row['transaction_date'] ?? $row['paid_date'] ?? null,
+            $row['paid_date'] ?? $row['transaction_date'] ?? null);
         return $data;
     }
 
-    protected function lockInvoiceCreationIdentity(array $data): array
-    {
-        $row = $data['data'] ?? [];
-        if (($row['transaction_type'] ?? '') !== 'invoice') { return $data; }
-        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock(
-            $row,
-            $this->resolveActiveClinicId(),
-            true
-        );
-        return $data;
-    }
-
-    protected function protectExpenseHistory(array $data): array
+    protected function protectDocumentHistory(array $data): array
     {
         // Posted documents have an allowlist. An expense basis list cannot protect
         // their identity, settlement columns or future model fields.
@@ -223,6 +208,34 @@ class FinanceModel extends TenantAwareModel
         if (!$row) {
             throw new \DomainException('Finance history target does not belong to the active clinic.');
         }
+        // Invoice and expense guards share a single tenant-scoped locked snapshot.
+        if (($row['transaction_type'] ?? '') === 'invoice') {
+            $protected = array_merge(\App\Services\InvoiceLifecyclePolicy::STRICT_IMMUTABLE_FIELDS,
+                \App\Services\InvoiceLifecyclePolicy::INVOICE_PROTECTED_BASIS_FIELDS, ['tax_amount', 'total_amount']);
+            foreach (array_intersect($touched, $protected) as $field) {
+                if (!\App\Services\InvoiceLifecyclePolicy::sameValue($field, $data['data'][$field], $row[$field] ?? null)) {
+                    throw new \DomainException('Persisted invoice document values are protected; issuance is not proven unissued.');
+                }
+                // An unchanged form must never recalculate historical totals.
+                unset($data['data'][$field]);
+            }
+            $touched = array_diff($touched, $protected);
+        } elseif (($data['data']['transaction_type'] ?? '') === 'invoice') {
+            throw new \DomainException('New invoices must use the audited creation workflow.');
+        }
+        $changes = $data['data'];
+        // Settling an earlier invoice today is distinct from changing its original terms.
+        $dates = [];
+        if (array_diff($touched, ['amount_paid','balance_due','payment_status','paid_date'])) {
+            $dates[] = $row['transaction_date'] ?? $row['paid_date'] ?? null;
+            if (isset($changes['transaction_date'])) $dates[] = $changes['transaction_date'];
+            if (isset($row['paid_date'])) $dates[] = $row['paid_date'];
+        }
+        if (array_key_exists('paid_date', $changes) && $changes['paid_date'] !== ($row['paid_date'] ?? null)) {
+            if (isset($row['paid_date'])) $dates[] = $row['paid_date'];
+            if (isset($changes['paid_date'])) $dates[] = $changes['paid_date'];
+        }
+        if ($dates) \App\Services\FinancePeriod::requireOpen($this->db, $clinicId, ...$dates);
         if (in_array($row['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)
             && (array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)
                 || \App\Services\ReceiptAllocation::history($this->db, $clinicId, $id, true))) {
@@ -248,51 +261,6 @@ class FinanceModel extends TenantAwareModel
             foreach (array_merge($basisFields, ['tax_amount', 'total_amount']) as $field) {
                 unset($data['data'][$field]);
             }
-        }
-        return $data;
-    }
-
-    protected function protectInvoiceDocument(array $data): array
-    {
-        $protected = array_merge(\App\Services\InvoiceLifecyclePolicy::STRICT_IMMUTABLE_FIELDS,
-            \App\Services\InvoiceLifecyclePolicy::INVOICE_PROTECTED_BASIS_FIELDS, ['tax_amount', 'total_amount']);
-        $touched = array_intersect(array_keys($data['data'] ?? []), $protected);
-        if ($touched === []) { return $data; }
-        $ids = $data['id'] ?? null;
-        $ids = is_array($ids) ? $ids : [$ids];
-        if ($ids === [] || count($ids) > 500) { throw new \DomainException('Explicit invoice targets are required.'); }
-        foreach ($ids as $id) {
-            if ((!is_int($id) && !is_string($id)) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) { throw new \DomainException('Invalid invoice target.'); }
-        }
-        $ids = array_values(array_unique(array_map('intval', $ids)));
-        sort($ids, SORT_NUMERIC);
-        $clinicId = $this->resolveActiveClinicId();
-        $invoiceSeen = false;
-        foreach ($ids as $id) {
-            $row = $this->db->query('SELECT * FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('finances'))
-                . ' WHERE id = ? FOR UPDATE', [$id])->getRowArray();
-            if (!$row) { continue; }
-            if (($row['transaction_type'] ?? '') !== 'invoice') {
-                if (($data['data']['transaction_type'] ?? '') === 'invoice') {
-                    throw new \DomainException('New invoices must use the audited creation workflow.');
-                }
-                continue;
-            }
-            if ((int) $row['clinic_id'] !== $clinicId) {
-                throw new \DomainException('Invoice document mutation does not match the active clinic.');
-            }
-            if ((int) $this->db->transDepth < 1 || !$this->db->transStatus()) { throw new \DomainException('Invoice document edits require an active transaction.'); }
-            $invoiceSeen = true;
-            foreach ($touched as $field) {
-                if (!\App\Services\InvoiceLifecyclePolicy::sameValue($field, $data['data'][$field], $row[$field] ?? null)) {
-                    throw new \DomainException('Persisted invoice document values are protected; issuance is not proven unissued.');
-                }
-            }
-        }
-        if ($invoiceSeen) {
-            if (count($ids) !== 1) { throw new \DomainException('Invoice document mass updates are not supported.'); }
-            // Identical roundtrips must not recompute historical monetary values.
-            foreach ($touched as $field) { unset($data['data'][$field]); }
         }
         return $data;
     }

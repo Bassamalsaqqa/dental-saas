@@ -1408,6 +1408,37 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(1, $this->db->table('finances')->where('clinic_id', $this->clinic)->countAllResults());
     }
 
+    public function testApiPeriodHonorsReceiptAndDocumentDatesAfterReplay(): void
+    {
+        $db = $this->db;
+        if (!$db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        ApiRuntimeContext::clear();
+        session()->destroy();
+        $today = (new \App\Services\InvoiceCorrectionReadService($db))->currentDate($this->clinic);
+        $past = (new \DateTimeImmutable($today))->modify('-1 day')->format('Y-m-d');
+        $headers = ['Authorization'=>'Bearer '.$this->apiToken, 'X-Clinic-Id'=>(string)$this->clinic, 'Accept'=>'application/json'];
+        $post = fn($data) => $this->withHeaders($headers)->withBodyFormat('json')->post('api/v1/finances', $data);
+        $terms = ['patient_id'=>$this->patient,'amount'=>'17.05'];
+        $original = $terms + ['paid_date'=>$past, 'request_key'=>bin2hex(random_bytes(24))];
+        $post($original)->assertStatus(201);
+        $db->table('finance_periods')->insert(['clinic_id'=>$this->clinic,'through_day'=>$past]);
+        $period = $db->insertID();
+        try {
+            $post($original)->assertStatus(201);
+            foreach (['transaction_date','paid_date'] as $field) {
+                $post($terms + [$field=>$past,'request_key'=>bin2hex(random_bytes(24))])->assertStatus(400);
+            }
+            foreach (['payment','invoice'] as $type) {
+                $created = $post($terms + ['transaction_type'=>$type,'transaction_date'=>'','paid_date'=>'']);
+                $created->assertStatus(201);
+                self::assertSame($today,json_decode($created->getJSON(),true)['transaction_date']);
+            }
+            self::assertSame(3,$db->table('finances')->where('clinic_id',$this->clinic)->countAllResults());
+        } finally {
+            $db->table('finance_periods')->where(['clinic_id'=>$this->clinic,'id'=>$period])->delete();
+        }
+    }
+
     public function testMinimalApiPaymentPostsCreditOnceAndRetainsItTomorrow(): void
     {
         ApiRuntimeContext::clear();

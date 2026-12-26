@@ -1581,6 +1581,7 @@ final class ReceiptAllocation
             $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
             $entry = $snapshot['state'][0];
             $receipt = $entry['parent'];
+            FinancePeriod::requireOpen($this->db, $clinic, $receipt['paid_date'] ?? null);
             if (self::receiptBaseIneligibility($receipt, $today) !== null || $entry['payouts']) {
                 throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
             }
@@ -2003,6 +2004,8 @@ final class ReceiptAllocation
 
             // Reverse the mistaken collection on its original day. Audit time stays independent.
             $effectiveDate = $new ? $receipt['paid_date'] : $date;
+            FinancePeriod::requireOpen($this->db, $clinic, $effectiveDate, $new['date'] ?? $date,
+                $operation === 'void' ? ($receipt['paid_date'] ?? null) : $date);
             $preview = [
                 'replacement' => $new,
                 'identity' => $identity,

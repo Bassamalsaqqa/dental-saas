@@ -232,7 +232,7 @@ class Finance extends BaseController
 
     private function resolveFinanceTransactionDate(?string $preferredDate, ?string $paidDate = null): string
     {
-        return $preferredDate ?: ($paidDate ?: date('Y-m-d'));
+        return $preferredDate ?: ($paidDate ?: $this->clinicToday()->format('Y-m-d'));
     }
 
     private function generateFinanceArchiveName(array $finance, int $clinicId, string $purpose, $file): string
@@ -419,7 +419,7 @@ class Finance extends BaseController
 
     private function editFailureKey(\Throwable $error): ?string
     {
-        $safe = ['bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
+        $safe = ['periodClosed', 'bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
             'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate', 'twoDecimalAmount'];
         foreach ($safe as $key) {
             if ($error instanceof \DomainException && $error->getMessage() === lang('Finance.' . $key)) {
@@ -833,7 +833,7 @@ class Finance extends BaseController
                         $providerPaymentMethod = 'cash';
                     }
                     $postedDate = $this->requestArrayValue('provider_paid_date', $index, null);
-                    $providerPaidDate = $postedDate === null ? date('Y-m-d') : $this->providerPaymentDate((string) $postedDate);
+                    $providerPaidDate = $postedDate === null ? $this->dbClinicToday($clinicId) : $this->providerPaymentDate((string) $postedDate);
                 }
             }
 
@@ -920,6 +920,7 @@ class Finance extends BaseController
 
             if ($paidNow > 0) {
                 $method = $payload['provider_payment_method'];
+                \App\Services\FinancePeriod::requireOpen($this->db, (int)$clinicId, $payload['provider_paid_date']);
                 if (!$this->providerPayoutPaymentModel->insert([
                     'clinic_id'=>$clinicId, 'provider_payout_id'=>$id, 'amount'=>$paidNow, 'payment_method'=>$method,
                     'liquidity_account'=>$this->normalizeLiquidityAccountInput($method, 'out', 'provider_payout'),
@@ -942,6 +943,21 @@ class Finance extends BaseController
             if (!$this->providerPayoutModel->delete($id)) {
                 throw new \RuntimeException('Failed to delete provider allocation.');
             }
+        }
+    }
+
+    public function changePeriod()
+    {
+        $back = redirect()->to(base_url('finance').'#period');
+        try {
+            (new \App\Services\FinancePeriod($this->db))->change((int)session('active_clinic_id'),
+                $this->resolveActorUserId(), $this->request->getPost());
+            return $back->with('period_result', 'periodSaved');
+        } catch (\App\Services\FinanceSettlementConflict $error) {
+            return $this->response->setStatusCode($error->httpStatus)->setBody(esc(lang('Finance.periodUnavailable')));
+        } catch (\Throwable $error) {
+            log_message('warning', 'Period change failed: {type}', ['type'=>get_class($error)]);
+            return $back->with('period_result', 'periodUnavailable');
         }
     }
 
@@ -1004,6 +1020,7 @@ class Finance extends BaseController
             'finances' => [], // Data will be loaded via AJAX
             // Summary stats are loaded asynchronously via GET finance/stats.
             'can_access_finance_reports' => $reports,
+            'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'daily_receipts' => $receipts,
@@ -2558,6 +2575,7 @@ class Finance extends BaseController
                 return $this->retryDirectEdit($finance, 'Finance.editRejected');
             }
 
+            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
             $before = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
             $editLockReason = \App\Services\ReceiptAllocation::directEditLockReason($this->db, (int) $clinicId, $before ?: $finance, true);
             if ($editLockReason === 'linked') {
@@ -4294,6 +4312,10 @@ class Finance extends BaseController
                 return $this->settlementRejected($prepared);
             }
             [$entry, $before, $bookedCurrency] = $prepared;
+            if ($operation === 'void') {
+                $source = array_column($payments, null, 'id')[$paymentId] ?? [];
+                \App\Services\FinancePeriod::requireOpen($this->db, (int)$clinicId, $source['payment_date'] ?? null);
+            }
             $display = number_format($entry['amount'], 2);
             if (!$this->financePaymentModel->insert($entry)) {
                 $this->db->transRollback();
@@ -4686,7 +4708,7 @@ class Finance extends BaseController
         $status = 'pending';
         if ($balanceDue <= 0.0) {
             $status = 'paid';
-        } elseif (!empty($finance['due_date']) && strtotime($finance['due_date']) < strtotime(date('Y-m-d'))) {
+        } elseif (!empty($finance['due_date']) && strtotime($finance['due_date']) < strtotime($this->dbClinicToday($clinicId))) {
             $status = 'overdue';
         } elseif (($settledTotal > 0.0 || ($position['incoming_base'] ?? 0) > 0) && $balanceDue > 0.0) {
             $status = 'partial';
@@ -4703,7 +4725,7 @@ class Finance extends BaseController
         ];
 
         if ($status === 'paid' && $settledTotal > 0.0 && empty($finance['paid_date'])) {
-            $updateData['paid_date'] = date('Y-m-d');
+            $updateData['paid_date'] = $this->dbClinicToday($clinicId);
         }
 
         return (bool) $this->db->table('finances')

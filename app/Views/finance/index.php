@@ -41,6 +41,9 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
             && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating),
         'drawerMessage' => session('drawer_message')]) ?>
 <?php endif ?>
+<?php if (!empty($periodControl)): ?>
+    <?= view('finance/partials/period', $periodControl) ?>
+<?php endif ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
     <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
     <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>">

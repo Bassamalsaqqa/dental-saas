@@ -33,7 +33,14 @@ class FinancePaymentModel extends TenantAwareModel
     protected $createdField = 'created_at';
     protected $updatedField = 'updated_at';
 
-    protected $beforeInsert = ['setClinicId'];
+    protected $beforeInsert = ['setClinicId', 'checkPeriod'];
+
+    protected function checkPeriod(array $event): array
+    {
+        $row = $event['data'];
+        \App\Services\FinancePeriod::requireOpen($this->db, (int)$row['clinic_id'], $row['payment_date'] ?? null);
+        return $event;
+    }
 
     public function getSettlementEntries(int $clinicId, int $financeId): array
     {

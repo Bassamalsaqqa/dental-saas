@@ -5,8 +5,8 @@
 # Evidence: docs/M2C_IMPLEMENTATION_EVIDENCE_20261021.md / Final bounded security guardrail classification.
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
-app/Controllers/Api/Finance.php:272:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:283:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:275:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
+app/Controllers/Api/Finance.php:286:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -16,10 +16,10 @@ app/Controllers/FileController.php:361:            $setting = $db->table('settin
 app/Controllers/FileController.php:430:        return $db->table('patients')
 
 # Scoped report/history projections and clinic-id-bound settlement locks/updates under routed finance view/edit authority and checked transactions.
-app/Controllers/Finance.php:2121:                $this->db->table('inventory_usage iu')
-app/Controllers/Finance.php:2275:        $rows = $this->db->table('provider_payout_payments ppp')
-app/Controllers/Finance.php:4000:        return $this->db->query(
-app/Controllers/Finance.php:4709:        return (bool) $this->db->table('finances')
+app/Controllers/Finance.php:2138:                $this->db->table('inventory_usage iu')
+app/Controllers/Finance.php:2292:        $rows = $this->db->table('provider_payout_payments ppp')
+app/Controllers/Finance.php:4018:        return $this->db->query(
+app/Controllers/Finance.php:4731:        return (bool) $this->db->table('finances')
 
 # Clinic/item parent locking and scoped history/receipt probes under inventory delete/view authority.
 app/Controllers/Inventory.php:675:                    if ($this->db->tableExists($table) && $this->db->table($table)->where('clinic_id',$clinicId)->where('inventory_id',$id)->countAllResults() > 0) {
