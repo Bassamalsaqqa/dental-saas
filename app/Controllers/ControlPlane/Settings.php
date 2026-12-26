@@ -643,59 +643,6 @@ class Settings extends BaseController
     }
 
     /**
-     * GET /controlplane/email-templates
-     */
-    public function emailTemplates()
-    {
-        $this->auditService->logEvent('surface_get', [
-            'route' => '/controlplane/email-templates'
-        ]);
-
-        $request = service('request');
-        $statusFilter = strtolower(trim((string) ($request ? $request->getGet('status') : '')));
-        $search = trim((string) ($request ? $request->getGet('q') : ''));
-        $activeTemplateId = (int) ($request ? $request->getGet('template_id') : 0);
-
-        $templateModel = new EmailTemplateModel();
-        $templateQuery = $templateModel->orderBy('id', 'DESC');
-        if (in_array($statusFilter, ['active', 'draft'], true)) {
-            $templateQuery = $templateQuery->where('status', $statusFilter);
-        }
-        if ($search !== '') {
-            $templateQuery = $templateQuery->groupStart()
-                ->like('name', $search)
-                ->orLike('slug', $search)
-                ->orLike('subject', $search)
-                ->groupEnd();
-        }
-
-        $templates = $templateQuery->findAll();
-        $totalTemplates = $templateModel->countAllResults();
-        $activeTemplates = (new EmailTemplateModel())->where('status', 'active')->countAllResults();
-        $draftTemplates = (new EmailTemplateModel())->where('status', 'draft')->countAllResults();
-        $activeTemplate = null;
-        if ($activeTemplateId) {
-            $activeTemplate = $templateModel->find($activeTemplateId);
-        }
-
-        return view('control_plane/email_templates', [
-            'title' => lang('UI.cpTemplates'),
-            'templates' => $templates,
-            'activeTemplate' => $activeTemplate,
-            'templateStats' => [
-                'total' => $totalTemplates,
-                'active' => $activeTemplates,
-                'draft' => $draftTemplates,
-                'filtered' => count($templates),
-            ],
-            'templateFilters' => [
-                'status' => $statusFilter,
-                'q' => $search,
-            ],
-        ]);
-    }
-
-    /**
      * POST /controlplane/settings/email-templates
      */
     public function storeEmailTemplate()

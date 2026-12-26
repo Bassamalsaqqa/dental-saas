@@ -1153,6 +1153,21 @@ PHP;
 
     #[TestWith(['en'])]
     #[TestWith(['ar'])]
+    public function testBookingDialogBelongsOnlyToTheActiveSurface(string $locale): void
+    {
+        $this->prepareReception($locale);
+        $calendar = $this->db->table('permissions')->where(['module'=>'appointments','action'=>'calendar'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$calendar,'granted'=>1]);
+        foreach (['appointments'=>1, 'appointment/calendar'=>1, 'appointments/calendar'=>1, 'appointment/create'=>0] as $path=>$count) {
+            $dom = $this->receptionPage($path);
+            self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+            self::assertCount($count, $dom->query('//dialog[@id="booking-create-dialog"]'), $path);
+            self::assertCount(0, $dom->query('//*[@id="newAppointmentModal"]'), $path);
+        }
+    }
+
+    #[TestWith(['en'])]
+    #[TestWith(['ar'])]
     public function testWalkInJoinsTheQueueOnceAtClinicTime(string $locale): void
     {
         $room = $this->prepareReception($locale);

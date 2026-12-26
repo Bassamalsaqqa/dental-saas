@@ -13,25 +13,6 @@ class Notifications extends BaseController
     {
         $this->activityLogModel = new ActivityLogModel();
     }
-    public function index()
-    {
-        $userId = (int) session()->get('user_id');
-        $clinicId = (int) session()->get('active_clinic_id');
-
-        if ($userId <= 0) {
-            return redirect()->to('/auth/login');
-        }
-
-        $notifications = $this->getNotifications() ?? [];
-        $data = [
-            'title' => lang('UI.notifications'),
-            'notifications' => $notifications,
-            'unread_count' => count(array_filter($notifications, static fn (array $notification): bool => empty($notification['is_read']))),
-            'active_clinic_id' => $clinicId,
-        ];
-
-        return $this->view('notifications/index', $data);
-    }
 
     public function api()
     {

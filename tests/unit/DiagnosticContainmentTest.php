@@ -135,14 +135,14 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
     public function testRoutineFailureLogsUseFixedEvents(): void
     {
         foreach ([
-            'ActivityLog' => ['ACTIVITY_FETCH_FAILED', 'ACTIVITY_COUNT_FAILED', 'ACTIVITY_FILTERS_FAILED'],
-            'ControlPlane/ActivityLog' => ['CP_ACTIVITY_FETCH_FAILED'],
+            'ActivityLog' => ['ACTIVITY_FETCH_FAILED', 'ACTIVITY_FILTERS_FAILED'],
+            'ControlPlane/ActivityLog' => ['PLATFORM_ACTIVITY_FETCH_FAILED', 'PLATFORM_ACTIVITY_FILTERS_FAILED'],
             'BaseController' => ['NAVIGATION_TRACK_FAILED', 'NAVIGATION_COMPLETION_FAILED', 'TIMEZONE_INIT_FAILED'],
         ] as $controller => $events) {
             $source = file_get_contents(APPPATH . 'Controllers/' . $controller . '.php');
             self::assertDoesNotMatchRegularExpression('/log_message\([^;]*getMessage\(/', $source);
             foreach ($events as $event) {
-                self::assertStringContainsString("event={$event}');", $source);
+                self::assertMatchesRegularExpression("~log_message\('error', '(?:[^']*event=)?{$event}'\);~", $source);
             }
         }
     }

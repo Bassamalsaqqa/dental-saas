@@ -129,8 +129,6 @@ run_forbidden_font_guard() {
       --glob '!app/Views/inventory/usage_history.php' \
       --glob '!app/Views/inventory/usage_print.php' \
       --glob '!app/Views/layouts/print.php' \
-      --glob '!app/Views/layouts/main_auth.php' \
-      --glob '!app/Views/layouts/main_control_plane.php' \
       --glob '!app/Views/layouts/kiosk.php' \
       --glob '!app/Views/odontogram/export.php' \
       --glob '!app/Views/odontogram/pdf.php' \

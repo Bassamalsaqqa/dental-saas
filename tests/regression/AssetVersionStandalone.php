@@ -70,15 +70,11 @@ try {
         check(asset_version($bad) === 'missing', 'Invalid path denied');
     }
     $styles = ['css/tailwind.css', 'vendor/fontawesome/css/all.min.css'];
-    $legacy = [...$styles, 'js/search-recovery.js', 'js/select2-init.js'];
     foreach ([
         'layouts/print' => $styles,
-        'layouts/main_control_plane' => $legacy,
-        'layouts/main_auth' => [...$legacy, 'css/app-drawer.css', 'css/studio-security.css', 'js/app-modal.js',
-            'js/navigation-context.js', 'js/app-drawer.js', 'js/contextual-workspace.js'],
         'kiosk/check_in' => ['js/studio-kiosk-access.js'],
-        'layouts/studio' => ['js/studio-grid.js'],
-        'layouts/studio_control_plane' => ['js/studio-grid.js'],
+        'layouts/studio' => ['css/studio.css', 'js/studio.js', 'js/studio-grid.js'],
+        'layouts/studio_control_plane' => ['css/studio.css', 'js/studio.js', 'js/studio-grid.js'],
         'errors/html/studio_status' => ['css/studio-theme.css', 'css/studio-status.css'],
         'errors/html/error_exception' => ['css/tailwind.css'],
     ] as $view => $assets) {

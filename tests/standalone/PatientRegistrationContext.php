@@ -183,7 +183,7 @@ namespace {
         verify(!str_contains($patient->create(), 'name="short_intake"'), 'Partial schema accepted');
         $GLOBALS['nullable'][] = 'gender';
         $short = $patient->create();
-        $quick = view('patient/partials/quick_create_modal');
+        $quick = view('patient/partials/studio_intake_dialog', ['studioIcon'=>static fn($icon)=>'', 'fromBooking'=>false]);
         checkForm($quick);
         verify(substr_count($quick, 'name="no_phone"') === 1 && substr_count($quick, 'name="registration_key"') === 1,
             'Quick-create did not reuse the issued optional intake form');
@@ -193,7 +193,6 @@ namespace {
         $GLOBALS['nullable'] = [];
         verify(!str_contains($html, 'data-recovered'), 'New registration marked as recovered');
         checkActions($html, ['save_and_book', 'save_only']);
-        checkForm(view('patient/partials/quick_create_modal'));
         foreach ([false, true] as $fromBooking) {
             $dialog = view('patient/partials/studio_intake_dialog', ['studioIcon'=>static fn($icon)=>'', 'fromBooking'=>$fromBooking]);
             checkForm($dialog);
@@ -261,7 +260,7 @@ namespace {
             verify(isset(array_values($state->temp)[0]['errors'][$error]), 'Review was skipped');
             verify(!str_contains(serialize($state->temp), 'DiscardMe') && $state->data === $base, 'Unscoped retry');
             $request->retry = null;
-            foreach ([$patient->create(), view('patient/partials/quick_create_modal')] as $html) {
+            foreach ([$patient->create(), view('patient/partials/studio_intake_dialog', ['studioIcon'=>static fn($icon)=>'', 'fromBooking'=>false])] as $html) {
                 checkForm($html);
                 verify(!str_contains($html, 'Private'), 'Unrelated form consumed intake');
             }
