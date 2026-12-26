@@ -1773,7 +1773,7 @@ return [
     'allClinicUsage'=>'جميع استخدامات مخزون العيادة',
     'useForBooking'=>'استخدام للحجز',
     'bookingPatientPending'=>'بيانات المريض جاهزة. سيُنشأ الملف عند حجز الموعد.',
-    'bookingReviewPatient'=>'راجع ملف المريض مجددًا قبل الحجز.',
+    'bookingReviewPatient'=>'ابحث عن المريض مرة أخرى. إذا لم تجد ملفًا له، أدخل بياناته من جديد.',
     'bookingPatientIntake'=>'اختر ملفًا موجودًا أو أدخل بيانات مريض جديد.',
     'bookingPatientSelected'=>'تم حفظ المريض واختياره. راجع التفاصيل واحجز الموعد.',
     'patientIntakeContext'=>'أدخل رقم الهاتف للبحث عن ملف موجود.',

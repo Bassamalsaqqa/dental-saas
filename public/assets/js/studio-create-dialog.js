@@ -176,6 +176,7 @@
   const name=document.querySelector('meta[name=csrf-name]')?.content,token=document.querySelector('meta[name=csrf-token]')?.content;if(name&&token)data.set(name,token);
   busy=true;clearFeedback();if(!patient)syncReconcileDate(String(data.get('appointment_date')??'').trim());dialog.querySelectorAll('[data-intake-close]').forEach(button=>button.setAttribute('aria-disabled','true'));dialog.setAttribute('aria-busy','true');lockFields();
   if (patient) form.dispatchEvent(new Event('studio:patient-saving'));
+  let rejectedPatient = null;
   const savedName=patient?[data.get('first_name'),data.get('last_name')].filter(Boolean).join(' '):[data.get('appointment_date'),data.get('appointment_time')].filter(Boolean).join(' ');
   try{
    const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',headers:{...window.StudioHeaders,'X-Requested-With':'XMLHttpRequest',Accept:'application/json'},signal:AbortSignal.timeout(20000)});
@@ -185,6 +186,10 @@
    if([401,403].includes(response.status)){denied=true;unresolved();return;}
    if(payload.uncertain===true)throw new Error('unconfirmed');
    if(payload.success!==true){
+    if (!patient && response.status === 422 && payload.code === 'PATIENT_REVIEW'
+        && /^new-[a-f0-9]{32}$/.test(data.get('patient_id'))) {
+        rejectedPatient = data.get('patient_id');
+    }
     // Patient store returns db_errors only after confirming rollback.
     let errors=payload.errors;
     if(patient&&response.ok&&payload.success===false&&payload.db_errors){
@@ -278,6 +283,15 @@
     dialog.removeAttribute('aria-busy');
     if (!uncertain && !denied) {
         unlockFields();
+        if (rejectedPatient) {
+            const selection = form.elements.patient_id;
+            if (selection?.value === rejectedPatient) {
+                const expired = selection.selectedOptions[0];
+                selection.value = '';
+                expired?.remove();
+                selection.dispatchEvent(new Event('change', {bubbles:true}));
+            }
+        }
         if (patient && !form.hidden && dialog.open) form.dispatchEvent(new Event('studio:patient-rejected'));
     }
   }

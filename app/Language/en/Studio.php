@@ -1773,7 +1773,7 @@ return [
     'allClinicUsage'=>'All clinic usage',
     'useForBooking'=>'Use for booking',
     'bookingPatientPending'=>'Patient details ready. Booking the appointment will also create the file.',
-    'bookingReviewPatient'=>'Check the patient file again before booking.',
+    'bookingReviewPatient'=>'Search for the patient again. If there is no file, enter their details again.',
     'bookingPatientIntake'=>'Select an existing patient or enter details for a new file.',
     'bookingPatientSelected'=>'Patient saved and selected. Review the details and book the appointment.',
     'patientIntakeContext'=>'Enter the phone number to check for an existing file.',

@@ -110,3 +110,5 @@ form:has(.booking-resource-grid) .form-actions .button{white-space:normal;overfl
     .visit-registry .directory-record-link .visit-rebook-context { display:block; color:var(--color-ink); }
     .visit-registry table:has(.visit-rebook) { --grid-row-height:10rem; }
 }
+
+#booking-preferred-room{flex-wrap:wrap;white-space:normal;max-width:100%;overflow-wrap:anywhere;min-height:44px}

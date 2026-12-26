@@ -738,7 +738,11 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
     const firstName = new MockNode('input', { id: 'firstName', type: 'text', name: 'first_name', value: 'Test' });
     if (kind === 'patient') form.append(feedback, firstName, footer);
     else form.append(feedback, dateInput, timeSelect, footer);
-    Object.defineProperty(form, 'elements', { get() { return form.querySelectorAll('input,select,textarea,button'); } });
+    Object.defineProperty(form, 'elements', { get() {
+      const controls = form.querySelectorAll('input,select,textarea,button');
+      controls.patient_id = controls.find(field => field.name === 'patient_id');
+      return controls;
+    } });
 
     dialog.append(form, discard, success, anotherBtn);
     doc.append(trigger, dialog);
@@ -749,6 +753,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
       window: { addEventListener: (t, fn) => { if (t === 'beforeunload') beforeUnloadListeners.push(fn); } },
       document: {
         ...doc,
+        createElement: tag => new MockNode(tag),
         querySelector: (sel) => doc.querySelector(sel),
         querySelectorAll: (sel) => doc.querySelectorAll(sel),
         addEventListener: (type, fn) => doc.addEventListener(type, fn),
@@ -806,6 +811,24 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', 'Ø
   lostHarness.doc.fire('click', { button: 0, target: lostHarness.trigger });
   assert.equal(lostHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-07');
   assert.equal(lostHarness.reconcile.hidden, false);
+
+  for (const error of [{message:'Review'}, {errors:{patient_id:'Review'}}]) {
+    const booking = buildBookingModalHarness({fetchImpl: async () => ({
+      ok:false, status:422, headers:{get:()=>'application/json'},
+      json: async () => ({success:false, code:'PATIENT_REVIEW', ...error}),
+    })});
+    booking.doc.fire('click', {button:0, target:booking.trigger});
+    const selected = new MockNode('select', {name:'patient_id'});
+    selected.value = 'new-' + 'a'.repeat(32);
+    let removed = false, ready = true;
+    selected.selectedOptions = [{remove:()=>{removed=true;}}];
+    selected.addEventListener('change', ()=>{ready=false;});
+    booking.form.append(selected);
+    booking.form.fire('submit');
+    await new Promise(setImmediate);
+    assert.deepEqual([selected.value, removed, ready, booking.dateInput.value, booking.reconcile.hidden],
+      ['', true, false, '2026-12-08', true]);
+  }
 
   // (b) Invalid submitted date (e.g. 2026-02-31) does NOT overwrite valid default reconciliation date, and EXECUTION_ERROR triggers uncertain lock
   const invalidHarness = buildBookingModalHarness({

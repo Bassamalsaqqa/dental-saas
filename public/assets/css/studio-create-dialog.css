@@ -8,7 +8,7 @@
 /* Global dialog headers must never add25px of padding to every nested field section. */
 .studio-create-dialog .form-section header{padding:0;margin:0 0 12px;gap:12px;background:none}.studio-create-dialog .form-section header h2,.studio-create-dialog .form-section h2{font-size:var(--studio-font-18,18px);line-height:1.5}.studio-create-dialog .form-section p,.studio-create-dialog .form-field small{font-size:var(--studio-font-14,14px);line-height:1.5}
 .studio-create-dialog .form-field{gap:6px}.studio-create-dialog .form-field>label,.studio-create-dialog .form-field>label>span{font-size:var(--studio-font-15,15px);font-weight:600}.studio-create-dialog .form-grid,.studio-create-dialog .registration-fields,.studio-create-dialog .item-identity-grid,.studio-create-dialog .item-stock-grid,.studio-create-dialog .staff-identity-grid{gap:14px 16px}
-.studio-create-dialog input:not([type=checkbox]):not([type=radio]):not([type=hidden]),.studio-create-dialog select,.studio-create-dialog textarea{font-size:var(--studio-font-16,16px);padding:9px 11px;min-height:38px}.studio-create-dialog textarea{min-height:76px}
+.studio-create-dialog input:where(:not([type=checkbox],[type=radio],[type=hidden])),.studio-create-dialog select,.studio-create-dialog textarea{font-size:var(--studio-font-16,16px);padding:9px 11px;min-height:38px}.studio-create-dialog textarea{min-height:76px}
 .studio-create-dialog .button{min-height:36px;padding:8px 12px;font-size:var(--studio-font-15,15px)}.studio-create-dialog .icon-button{min-width:36px;min-height:36px;padding:8px}.studio-create-dialog>header .icon-button{margin:-3px -4px 0}
 .studio-create-dialog footer{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;flex:none;padding:12px 20px;background:var(--color-surface-heading)}.studio-create-dialog footer>div{display:flex;gap:8px;flex-wrap:wrap}.studio-create-dialog footer>a{font-size:var(--studio-font-14,14px)}
 .studio-create-dialog .registration-fields{grid-template-columns:1.2fr 1.2fr 1.1fr 1fr .9fr}.studio-create-dialog .form-notice{margin:0 0 16px;padding:12px;font-size:var(--studio-font-15,15px)}
@@ -41,7 +41,7 @@
     #booking-create-dialog .booking-resource-grid>.form-field:nth-child(-n+2) { grid-column:span 3 }
 }
 @media(max-width:600px){#booking-create-dialog{width:100%;max-width:100vw}#booking-create-dialog .booking-person-grid{grid-template-columns:1fr}#booking-create-dialog .booking-resource-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:359px){#booking-create-dialog .booking-resource-grid{grid-template-columns:1fr}}
+@media(max-width:480px){#booking-create-dialog .booking-resource-grid{grid-template-columns:1fr}}
 
 /* Let the whole intake scroll when enlarged headings and actions crowd out the fields. */
 :is(#booking-create-dialog,#patient-intake-dialog){overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px;overflow-wrap:anywhere}
