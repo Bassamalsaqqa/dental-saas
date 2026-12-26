@@ -28,7 +28,15 @@ module.exports = async (page, {invoice, payment, locale, readReversals}) => {
     });
     await page.goto(base + path, {waitUntil:'domcontentloaded'});
     assert.equal(await page.locator('html').getAttribute('dir'), locale === 'ar' ? 'rtl' : 'ltr');
+    const correct = page.locator('#receipt-' + payment + ' a[href*="correct_receipt=' + payment + '"][href$="#receipt-' + payment + '"]');
+    await correct.press('Enter');
+    await page.locator('#selected-receipt-actions:focus').waitFor();
+    const selected = new URL(page.url());
+    assert.equal(selected.pathname, path);
+    assert.equal(selected.searchParams.get('correct_receipt'), String(payment));
+    assert.equal(selected.hash, '#receipt-' + payment);
     const trigger = page.locator('[data-finance-void-payment="' + payment + '"]');
+    assert.equal(await trigger.count(), 1);
     const dialog = page.locator('#studio-action-dialog[open]');
     const focused = element => element === document.activeElement;
     for (const choice of ['escape', 'cancel', 'confirm']) {
@@ -50,14 +58,20 @@ module.exports = async (page, {invoice, payment, locale, readReversals}) => {
     const link = page.locator('#void-task a');
     await link.waitFor();
     assert(await link.evaluate(focused));
+    const review = new URL(base + path + '?review=payments');
+    if (selected.searchParams.has('return_to')) {
+        review.searchParams.set('return_to', selected.searchParams.get('return_to'));
+    }
+    assert.equal(await link.evaluate(a => a.href), review.href + '#payment-history');
     const refreshed = page.waitForResponse(response => response.request().isNavigationRequest()
-        && response.url().split('#')[0] === base + path + '?review=payments');
+        && response.url().split('#')[0] === review.href);
     await page.keyboard.press('Enter');
     assert((await refreshed).ok());
     await page.locator('#receipt-' + reversal).waitFor({state:'attached'});
     await page.waitForLoadState('domcontentloaded');
     assert(await page.locator('#payment-history').evaluate(focused));
     assert.equal(await trigger.count(), 0);
+    assert.equal(await correct.count(), 0);
     assert.equal(await page.locator('#receipt-' + reversal).count(), 1);
     assert.equal(contexts, 3);
     assert.equal(posts, 1);

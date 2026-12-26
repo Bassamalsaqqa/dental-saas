@@ -351,11 +351,20 @@ for (const locale of ['en', 'ar']) {
             assert.equal(account.parentElement.hidden, !label);
         }
         const unverified = render(locale, 'unverified');
-        assert.doesNotMatch(unverified, /data-finance-void-payment="|id="void-task"|id="record-payment"|id="refundModal"/);
+        assert.doesNotMatch(unverified, /correct_receipt=|data-finance-void-payment="|id="void-task"|id="record-payment"|id="refundModal"/);
         assert.match(unverified, /Check the currency and payments|راجع عملة الفاتورة/);
-        assert.match(html, /data-finance-void-payment="31"/);
+        assert.match(html, /href="\/finance\/17\?correct_receipt=31#receipt-31"/);
+        assert.doesNotMatch(html, /correct_receipt=(32|33)|data-finance-void-payment="/);
+        const selected = render(locale, 'selected');
+        assert.equal(selected.match(/data-finance-void-payment="31"/g)?.length, 1);
+        assert.equal(selected.match(/data-preselect-receipt="31"/g)?.length, 1);
+        assert.doesNotMatch(selected, /correct_receipt=31/);
+        const panel = selected.split('id="selected-receipt-actions"')[1].split('</section>')[0];
+        assert.match(text(panel), /#31.*10\.00 ILS.*8\.00 ILS/);
+        assert.match(panel, /data-finance-void-payment="31"/);
+        assert.match(panel, /data-preselect-receipt="31"/);
         const viewer = render(locale, 'viewer');
-        assert.doesNotMatch(viewer, /<form id="invoicePaymentForm"/);
+        assert.doesNotMatch(viewer, /<form id="invoicePaymentForm"|correct_receipt=|data-finance-void-payment="/);
         for (const record of [html, viewer]) {
             assert.ok(text(record.split('<dl class="fr-context">')[1].split('</dl>')[0]).includes(invoice));
             const cells = id => record.split('<tr id="receipt-' + id + '"')[1].split('</tr>')[0]

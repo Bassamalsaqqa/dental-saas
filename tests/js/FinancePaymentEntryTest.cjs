@@ -19,7 +19,7 @@ function openFromHash({ hash = '#record-payment', trigger = true, modal = true, 
     closest: () => ({ focus() { focused.push('earlier-receipt'); }, scrollIntoView() {} })
   } : null;
   vm.runInNewContext(source, {
-    location, requestAnimationFrame: callback => callback(),
+    location, URLSearchParams, requestAnimationFrame: callback => callback(),
     history: { state: { retained: true }, replaceState: (...args) => { replacements.push(args); location.hash = ""; } },
     document: {
       body, activeElement: body,
@@ -51,4 +51,34 @@ for (const options of [{confirmed:true}, {reviewing:true}]) {
   assert.equal(recovered.replacements.length, 1);
   assert.deepEqual(recovered.focused, [options.confirmed ? 'settlement-result' : 'payment-history']);
 }
+
+// The browser focuses a fragment before the first responsive grid pass.
+function landOnReceipt(search, moveFocus = false, persisted = false) {
+  const callbacks = new Map(), frames = [], events = [];
+  const target = name => ({
+    focus() { events.push(['focus', name]); },
+    scrollIntoView(options) { events.push(['scroll', name, options.block]); },
+  });
+  const row = target('row'), panel = target('actions');
+  const document = {
+    body: {}, activeElement: row,
+    addEventListener() {}, querySelectorAll: () => [],
+    getElementById: id => ({'receipt-31': row, 'selected-receipt-actions': panel})[id],
+  };
+  vm.runInNewContext(source, {
+    document, URLSearchParams, location: {hash: '#receipt-31', search},
+    requestAnimationFrame: callback => frames.push(callback),
+    window: { addEventListener: (name, callback) => callbacks.set(name, callback) },
+  });
+  callbacks.get('pageshow')({persisted});
+  if (moveFocus) document.activeElement = {};
+  frames.forEach(callback => callback());
+  return events;
+}
+assert.deepEqual(landOnReceipt('?correct_receipt=31'), [['focus','actions'], ['scroll','actions','start']]);
+for (const query of ['', '?correct_receipt=32']) {
+  assert.deepEqual(landOnReceipt(query), [['focus','row'], ['scroll','row','start']]);
+}
+assert.deepEqual(landOnReceipt('?correct_receipt=31', true), [], 'Keep focus if the user moved on');
+assert.deepEqual(landOnReceipt('?correct_receipt=31', false, true), [], 'Preserve a restored tab');
 console.log('FinancePaymentEntryTest: permitted entry opens once; missing/disabled controls and unrelated fragments do not open.');

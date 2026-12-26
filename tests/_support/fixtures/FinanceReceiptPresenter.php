@@ -85,6 +85,10 @@ class ReceiptView
         $refundable_cash = $net_cash = 15;
         $paid_total = 20;
         $reversible = [31 => true];
+        if ($mode === 'selected') {
+            $selected_receipt_id = 31;
+            $reversible = [31 => ['amount' => '8.00']];
+        }
         if (($GLOBALS['argv'][2] ?? '') === 'unverified') {
             $currentInvoice = ['due'=>null, 'eligible'=>false];
             $booked_unit = 'UNKNOWN';

@@ -156,7 +156,8 @@ function runLocale(locale) {
     };
 
     const sandbox = {
-        console, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
+        console, URL, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
+        location: { href: 'https://clinic.test/finance?start_date=2026-12-01&end_date=2026-12-25&day_page=2' },
         getSelection: () => '',
         AbortController: class { constructor() { this.signal = { aborted: false, reason: null, addEventListener() {} }; } abort(r) { this.signal.aborted = true; this.signal.reason = r; } },
         setTimeout: () => 0,
@@ -248,6 +249,11 @@ function runLocale(locale) {
                     },
                 });
                 clickHandlers[0]({ target: makeTarget(554, 0), button: 0, preventDefault() {} });
+                const links = drawerActions.children.filter(node => node.href);
+                assert.equal(links.length, 1, 'A viewer may only open the record');
+                const documentUrl = new URL(links[0].href);
+                assert.equal(documentUrl.pathname, '/finance/554');
+                assert.equal(documentUrl.searchParams.get('return_to'), 'finance?start_date=2026-12-01&end_date=2026-12-25&day_page=2');
                 const partialDrawerText = textOf(drawerIdentity) + ' | ' + textOf(drawerFacts);
                 assert.ok(partialDrawerText.includes(statuses.partially_refunded), `${locale}: drawer partial status missing`);
                 assert.ok(partialDrawerText.includes(labels.originalAmount), `${locale}: drawer original label missing`);
