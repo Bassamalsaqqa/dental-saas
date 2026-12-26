@@ -309,10 +309,8 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
 $deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
-$receiptCheckoutConfig = config('FinanceCheckout');
-$receiptWritesEnabled = property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
-    && $receiptCheckoutConfig->receiptLinksEnabled === true;
-$sessionRestricted = (bool) (session('is_impersonating') || session('global_mode'));
+$receiptWritesEnabled = \App\Services\ReceiptAllocation::writesEnabled();
+$sessionRestricted = !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true);
 $canCorrectStandalonePayments = $canEditFinance && !$sessionRestricted && $receiptWritesEnabled;
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
 $invoiceSessionRestricted = session('global_mode') || (session('is_impersonating') && !$studioImpersonating);

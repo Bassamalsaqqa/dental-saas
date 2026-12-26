@@ -17,7 +17,7 @@ $canReceive = $moneyConfig['permissions']['edit'];
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
 $canCorrectInvoice = $canReceive && $moneyConfig['permissions']['view'] && !session('global_mode')
     && (!session('is_impersonating') || $studioImpersonating);
-$canRefund = $canCorrectInvoice && !session('is_impersonating');
+$canRefund = $canCorrectInvoice && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating);
 $canCorrectReceipts = $canRefund && ($receipt_corrections_enabled ?? false) === true;
 $canRecord = $v4Can('finance', 'create');
 $overviewEnd = $overview_end ?? date('Y-m-d');

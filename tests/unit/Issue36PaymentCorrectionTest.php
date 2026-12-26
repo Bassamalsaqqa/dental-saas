@@ -359,6 +359,16 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
                 ],
                 'money_trail' => ['has_records' => false],
             ];
+            $data['finances'] = [['id'=>93]];
+            $data['eligibleInvoices'] = [94=>'8,600.00 ILS'];
+            $data['patient_account'] = [
+                'amounts'=>['Finance.balanceDue'=>'8,600.00 ILS', 'Finance.moneyReceived'=>'1,690.00 ILS'],
+                'net_cents'=>691000, 'available_cents'=>169000, 'unit'=>'ILS', 'receipt_credits'=>[93=>80000],
+            ];
+            $data['financialLedgerRows'][] = [
+                'row_id'=>'finance-93', 'finance_id'=>93, 'can_correct'=>true, 'restriction_reason'=>null,
+                'status_key'=>'paid', 'status_label'=>lang('Finance.paid'),
+            ] + $data['financialLedgerRows'][3];
             ob_start();
             (static function (array $__data): void {
                 extract($__data, EXTR_SKIP);
@@ -373,6 +383,11 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             self::assertStringContainsString('correct_receipt=301#receipt-301', $decoded);
             self::assertStringContainsString('correct_receipt=302#receipt-302', $decoded);
             self::assertStringContainsString(lang('ReceiptLink.correct'), $html);
+            self::assertStringContainsString('finance/93?return_to=patient%2F12%3Ftab%3Dfinances&correct=1&receipt_action=apply#receipt-links', $decoded);
+            self::assertStringContainsString(lang('Finance.patientOwes'), $html);
+            foreach (['6,910.00','8,600.00','1,690.00'] as $amount) {
+                self::assertStringContainsString('<bdi dir="ltr">' . $amount . ' ILS</bdi>', $html);
+            }
             // Localized omission reasons visible directly on the rows.
             self::assertStringContainsString(lang('ReceiptLink.invoiceBalanceUnavailableReason'), $html);
             self::assertStringContainsString(lang('ReceiptLink.reasonUnlinkedPayments'), $html);

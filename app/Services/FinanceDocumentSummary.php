@@ -73,7 +73,7 @@ final class FinanceDocumentSummary
     }
 
     /** Use statement positions even when older documents have a cached balance. */
-    public static function patientAccount(array $documents, array $settlements, array $positions, string $baseCurrency, string $today): array
+    public static function patientAccount(array $documents, array $settlements, array $positions, string $baseCurrency, string $today, array $receiptCredits = []): array
     {
         $invoices = $received = $returned = $current = $details = [];
         $direct = $voids = $directRefunds = [];
@@ -179,7 +179,12 @@ final class FinanceDocumentSummary
             return self::totals($entries, $column, 'unit');
         };
         $unknown = lang('Finance.historicalBalanceUnavailable');
+        $balance = $incomplete || $cashUnknown ? [] : self::patientBalance($current, $direct, $receiptCredits);
         return [
+            'net_cents' => $balance['net'] ?? null,
+            'available_cents' => $balance['available'] ?? null,
+            'unit' => $balance['unit'] ?? null,
+            'receipt_credits' => $receiptCredits,
             'invoices' => $details,
             'open' => $incomplete ? null : $open,
             // Each verified invoice remains actionable even if a different one prevents a reliable account total.
@@ -187,11 +192,37 @@ final class FinanceDocumentSummary
             'amounts' => [
                 'Finance.balanceDue' => $incomplete ? $unknown : $total($invoices, 'due'),
                 'UI.patientTotalBilled' => $total($invoices),
-                'Finance.moneyReceived' => $incomplete ? $unknown : $total($received),
-                'Finance.refundsAndVoids' => $incomplete || $cashUnknown ? $unknown : $total($returned),
-                'Finance.netCashReceived' => $incomplete || $cashUnknown ? $unknown : $total($net),
+                'Finance.moneyReceived' => $total($received),
+                'Finance.refundsAndVoids' => $cashUnknown ? $unknown : $total($returned),
+                'Finance.netCashReceived' => $cashUnknown ? $unknown : $total($net),
             ],
         ];
+    }
+
+    /** Invoice positions already include applied money. Only free funds offset the remainder. */
+    private static function patientBalance(array $positions, array $direct, array $credits): array
+    {
+        $units = [];
+        $outstanding = $available = 0;
+        try {
+            foreach ($positions as $position) {
+                $units[$position['currency']] = true;
+                $outstanding = InvoiceCorrectionMoney::sum($outstanding, InvoiceCorrectionMoney::nonNegative($position['remaining']));
+                $available = InvoiceCorrectionMoney::sum($available, InvoiceCorrectionMoney::nonNegative($position['patient_credit'] ?? 0));
+            }
+            foreach ($direct as $id => $row) {
+                $units[ProviderCurrencySummary::currency($row['booked_currency'] ?? null)] = true;
+                $free = $credits[$id] ?? null;
+                if (!is_int($free) || $free < 0 || $free > InvoiceCorrectionMoney::nonNegative($row['total_amount'] ?? null)) {
+                    return [];
+                }
+                $available = InvoiceCorrectionMoney::sum($available, $free);
+            }
+        } catch (\DomainException) {
+            return [];
+        }
+        if (count($units) !== 1 || isset($units['UNKNOWN'])) return [];
+        return ['unit'=>array_key_first($units), 'net'=>$outstanding - $available, 'available'=>$available];
     }
 
     public static function method(?string $method): string

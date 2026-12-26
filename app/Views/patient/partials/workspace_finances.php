@@ -16,6 +16,36 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
      class="tab-content hidden" role="tabpanel" aria-labelledby="finances-tab" hidden>
 <section class="patient-finance-workspace"><div class="patient-form-stack">
     <p id="ledger-pending" class="form-notice" role="status" hidden><?= esc(lang('PatientHistory.filtersPending')) ?></p>
+    <?php if (!empty($finances) && !empty($patient_account['amounts'])):
+        $net = $patient_account['net_cents'] ?? null;
+        $unit = $patient_account['unit'] ?? null;
+        $amounts = $patient_account['amounts'];
+        $money = static fn(int $cents): string => \App\Services\ProviderCurrencySummary::native(
+            \App\Services\InvoiceCorrectionMoney::decimal($cents), $unit
+        );
+    ?>
+        <?php if ($net !== null): ?>
+            <h2><?= esc(lang($net < 0 ? 'Finance.patientHasCredit' : 'Finance.patientOwes')) ?>
+                <bdi dir="ltr"><?= esc($money(abs($net))) ?></bdi></h2>
+            <dl class="patient-statement">
+                <div><dt><?= esc(lang('Finance.invoiceOutstanding')) ?></dt>
+                    <dd><bdi dir="ltr"><?= esc($money($net + $patient_account['available_cents'])) ?></bdi></dd></div>
+                <div><dt><?= esc(lang('Finance.unappliedMoney')) ?></dt>
+                    <dd><bdi dir="ltr"><?= esc($money($patient_account['available_cents'])) ?></bdi></dd></div>
+            </dl>
+            <?php unset($amounts['Finance.balanceDue']); ?>
+        <?php else: ?>
+            <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
+        <?php endif ?>
+        <details<?= $net === null ? ' open' : '' ?>>
+            <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
+            <dl class="patient-statement">
+                <?php foreach ($amounts as $label => $value): ?>
+                    <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+                <?php endforeach ?>
+            </dl>
+        </details>
+    <?php endif ?>
     <div class="management-actions">
         <?php if (!empty($patientPaymentUrl)): ?>
             <a class="button primary" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
@@ -33,13 +63,6 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
         <?php endif; ?>
     </div>
 
-    <?php if (!empty($finances) && !empty($patient_account['amounts'])): ?>
-        <dl class="patient-statement <?= $openInvoicesCount > 0 ? 'patient-statement--due' : '' ?>">
-            <?php foreach ($patient_account['amounts'] as $label => $value): ?>
-                <div><dt><?= esc(lang($label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
-            <?php endforeach ?>
-        </dl>
-    <?php endif ?>
 <?php
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 $historyRef = $workspace_history['filter_ref'] ?? null;
@@ -201,7 +224,12 @@ if ($largeLedger) {
                                             <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
                                             <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc(lang('ReceiptLink.correct'), 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
-                                            <?php $correctUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1#receipt-links'; ?>
+                                            <?php
+                                            $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
+                                            $correctUrl = $correction . '#receipt-links';
+                                            if (($patient_account['receipt_credits'][$ledgerRow['finance_id']] ?? 0) > 0 && !empty($eligibleInvoices)): ?>
+                                                <a href="<?= esc($correction . '&receipt_action=apply#receipt-links', 'attr') ?>" data-ledger-action="apply" class="patient-table-action"><?= esc(lang('ReceiptLink.apply')) ?></a>
+                                            <?php endif ?>
                                             <a href="<?= esc($correctUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action"><?= esc(lang('ReceiptLink.correct')) ?></a>
                                         <?php endif; ?>
                                     </div>
@@ -222,14 +250,15 @@ if ($largeLedger) {
     </div>
     <?php endif; ?>
     <?php if (!empty($money_trail['has_records'])): ?>
-        <section class="patient-finance-trace">
+        <details class="patient-finance-trace">
+            <summary><?= esc(lang('UI.moneyTrailTitle')) ?></summary>
             <?= view('components/money_trail_panel', [
                 'money_trail' => $money_trail,
                 'invoice_positions' => $patient_account['invoices'] ?? [],
                 'is_rtl' => $isRtl,
                 'return_to' => $patientContextReturnTo,
             ]) ?>
-        </section>
+        </details>
     <?php endif ?>
 </div></section>
                         </div>

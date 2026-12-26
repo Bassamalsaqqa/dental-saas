@@ -404,6 +404,46 @@ final class ReceiptAllocation
         return $reasons;
     }
 
+    /** Missing keys mean the receipt needs review. Zero means verified but no free funds. */
+    public function patientCredits(int $clinic, array $rows, string $today, array $restrictions): array
+    {
+        $credits = $unlinked = [];
+        foreach ($rows as $row) {
+            $id = (int) ($row['id'] ?? 0);
+            if (($row['transaction_type'] ?? '') !== 'payment' || $id <= 0
+                || (int) ($row['clinic_id'] ?? 0) !== $clinic || !empty($row['standalone_receipt_ambiguous'])) {
+                continue;
+            }
+            if (isset($row['standalone_receipt'])) {
+                $free = $row['standalone_receipt']['available_base'] ?? null;
+                if ($free !== null && (!isset($restrictions[$id]) || $free === '0.00')) {
+                    $credits[$id] = Money::nonNegative($free);
+                }
+            } elseif (!isset($restrictions[$id])) {
+                $unlinked[$id] = $row;
+            }
+        }
+        foreach (array_chunk($unlinked, 500, true) as $batch) {
+            $latest = $this->db->table('activity_logs')->select('entity_id, MAX(id) AS id')
+                ->where(['clinic_id'=>$clinic, 'entity_type'=>'finance', 'action'=>'receipt_classify'])
+                ->whereIn('entity_id', array_keys($batch))->groupBy('entity_id')->getCompiledSelect();
+            $events = $this->db->table("($latest) latest")->select('latest.entity_id, a.metadata')
+                ->join('activity_logs a', 'a.id=latest.id')->get()->getResultArray();
+            $byId = array_column($events, null, 'entity_id');
+            foreach ($batch as $id => $row) {
+                $event = $byId[$id] ?? null;
+                $meta = json_decode((string) ($event['metadata'] ?? ''), true);
+                $kind = self::receiptClassification($row, $today, false, $event ? (array) $meta : null);
+                if ($kind === 'classified_income') {
+                    $credits[$id] = 0;
+                } elseif (in_array($kind, ['classified_advance', 'same_day_direct'], true)) {
+                    $credits[$id] = Money::nonNegative($row['total_amount']);
+                }
+            }
+        }
+        return $credits;
+    }
+
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */
     public static function compatibleDefinition(string $ddl): bool
     {
@@ -988,6 +1028,18 @@ final class ReceiptAllocation
         ];
     }
 
+    private static function receiptClassification(array $receipt, string $today, bool $linked, ?array $stored): string
+    {
+        return match (true) {
+            $linked => 'linked_funds',
+            $stored !== null && !self::classificationMatchesReceipt($stored, $receipt) => 'unclassified_historical',
+            ($stored['classification'] ?? null) === 'separate_income' => 'classified_income',
+            ($stored['classification'] ?? null) === 'patient_advance' => 'classified_advance',
+            $stored === null && self::isSameDayReceipt($receipt, $today) => 'same_day_direct',
+            default => 'unclassified_historical',
+        };
+    }
+
     /** Single diagnostic source of truth for eligibility, classification, remainder vs usable funds, and valid actions. */
     public function inspect(int $clinic, array $receipt, string $today, ?array $history = null, ?array $payments = null): array
     {
@@ -1065,14 +1117,7 @@ final class ReceiptAllocation
             ] + $base;
         }
         $stored = $history === [] ? $this->storedClassification($clinic, $source, false) : null;
-        $classification = match (true) {
-            $history !== [] => 'linked_funds',
-            $stored !== null && !self::classificationMatchesReceipt($stored, $receipt) => 'unclassified_historical',
-            ($stored['classification'] ?? null) === 'separate_income' => 'classified_income',
-            ($stored['classification'] ?? null) === 'patient_advance' => 'classified_advance',
-            self::isSameDayReceipt($receipt, $today) => 'same_day_direct',
-            default => 'unclassified_historical',
-        };
+        $classification = self::receiptClassification($receipt, $today, $history !== [], $stored);
         if (!self::writesEnabled()) {
             return [
                 'classification' => $classification,
@@ -2098,16 +2143,15 @@ final class ReceiptAllocation
 
     private function assertAuthorized(int $clinic, int $actor, bool $requireCreate = false): void
     {
+        $access = new PermissionService($this->db);
         $apiActor = \App\Libraries\ApiRuntimeContext::getUserId();
         if ($apiActor !== null) {
             if (\App\Libraries\ApiRuntimeContext::getClinicId() !== $clinic || $apiActor !== $actor) {
                 throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
             }
-        } elseif ((int)session('active_clinic_id') !== $clinic || (int)session('user_id') !== $actor
-            || session('is_impersonating') || session('global_mode')) {
+        } elseif (!$access->allowsClinicWork($actor, $clinic)) {
             throw new FinanceSettlementConflict('RECEIPT_UNAUTHORIZED', 403);
         }
-        $access = new PermissionService($this->db);
         if (!$access->hasPermission($actor, 'finance', 'view')
             || !$access->hasPermission($actor, 'finance', 'edit')
             || ($requireCreate && !$access->hasPermission($actor, 'finance', 'create'))

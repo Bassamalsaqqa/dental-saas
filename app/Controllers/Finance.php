@@ -5149,7 +5149,7 @@ class Finance extends BaseController
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
             $canCorrectList = $this->hasActorPermission('finance', 'edit')
-                && !session('is_impersonating') && !session('global_mode')
+                && $this->receiptContextAllowed()
                 && \App\Services\ReceiptAllocation::writesEnabled();
             $projection = new \App\Services\StandaloneReceiptProjection($this->db);
             $children = $canCorrectList ? $projection->ledgerPayments($finances, (int) $clinicId) : null;
@@ -5686,7 +5686,7 @@ class Finance extends BaseController
     private function refundSource()
     {
         if (!$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
-            || session('global_mode') || session('is_impersonating')) {
+            || !$this->receiptContextAllowed()) {
             return $this->response->setStatusCode(403)->setBody(esc(lang('ReceiptLink.unauthorized')));
         }
         return redirect()->to(site_url('finance') . '#refund-source', 303);
@@ -6016,6 +6016,18 @@ class Finance extends BaseController
         return $baseUrl . ($query !== '' ? '?' . $query : '') . '#receipt-links';
     }
 
+    private function receiptContextAllowed(): bool
+    {
+        $this->initPermissionService();
+        return $this->permissionService->allowsClinicWork($this->resolveActorUserId(), (int) session('active_clinic_id'));
+    }
+
+    private function receiptReviewScope(int $clinic, int $actor, int $id): string
+    {
+        $scope = "receipt_review_{$clinic}_{$actor}_{$id}_";
+        return session('is_impersonating') ? $scope . StudioContext::marker() . '_' : $scope;
+    }
+
     private function handleReceiptLink($id)
     {
         $clinic = (int)session('active_clinic_id');
@@ -6023,13 +6035,15 @@ class Finance extends BaseController
         $id = (int)$id;
         $input = $this->request->getPost();
         if (!$clinic || !$actor || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
-            || ($input['rendered_clinic_id'] ?? null) !== (string)$clinic || session('is_impersonating') || session('global_mode')) {
+            || ($input['rendered_clinic_id'] ?? null) !== (string)$clinic || !$this->receiptContextAllowed()
+            || ((session('is_impersonating') || array_key_exists('rendered_context', $input) || $this->request->hasHeader('X-Studio-Context'))
+                && !StudioContext::matchesSubmission($this->request))) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
 
         $service = new \App\Services\ReceiptAllocation($this->db);
         $url = site_url('finance/' . $id);
-        $scope = "receipt_review_{$clinic}_{$actor}_{$id}_";
+        $scope = $this->receiptReviewScope($clinic, $actor, $id);
         $returnTo = $this->sanitizeInternalReturnTo(
             is_string($input['return_to'] ?? null) ? $input['return_to'] : null,
             ['patient', 'patients', 'finance', 'inventory/suppliers']
@@ -6121,9 +6135,9 @@ class Finance extends BaseController
         }
         $id = (int)$record['id'];
         $actor = $this->resolveActorUserId();
-        $scope = "receipt_review_{$clinic}_{$actor}_{$id}_";
+        $scope = $this->receiptReviewScope($clinic, $actor, $id);
         $writesEnabled = \App\Services\ReceiptAllocation::writesEnabled();
-        $canEdit = $this->hasActorPermission('finance', 'edit') && !session('is_impersonating') && !session('global_mode');
+        $canEdit = $this->hasActorPermission('finance', 'edit') && $this->receiptContextAllowed();
         $today = $this->dbClinicToday($clinic);
         $history = \App\Services\ReceiptAllocation::displayHistory($this->db, $clinic, $id);
         $panel = [

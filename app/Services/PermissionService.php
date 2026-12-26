@@ -89,6 +89,14 @@ class PermissionService
         return $clinicId > 0 && $this->db->table('clinics')->where('id', $clinicId)->where('status', 'active')->countAllResults() === 1;
     }
 
+    public function allowsClinicWork(int $actor, int $clinic): bool
+    {
+        return $actor === (int) session('user_id') && $clinic === (int) session('active_clinic_id')
+            && \App\Libraries\ImpersonationVisit::allowsClinicWork(
+                session('is_impersonating') === true && $this->isActiveClinic($clinic) && $this->isSuperAdmin($actor)
+            );
+    }
+
     public function getSuperAdminRoleId(): ?int
     {
         $role = $this->roleModel

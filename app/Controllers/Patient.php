@@ -1021,7 +1021,13 @@ class Patient extends BaseController
         $ledgerPage = max(1, (int) $this->request->getGet('ledger_page'));
         $ledgerSort = (int) ($this->request->getGet('ledger_sort') ?? 0);
         $ledgerDirection = $this->request->getGet('ledger_dir') === 'asc' ? 'asc' : 'desc';
-        $moneyTrail = $canViewFinance ? (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id) : [];
+        // A complete timeline without clinical or money events needs no linked rows.
+        $timeline = $historyPages['timeline'];
+        $needsTrail = $historyQuery['tab'] === 'finances' || $timeline['next'] !== null
+            || $historyQuery['before'] !== null
+            || array_intersect(['finance', 'finance_payment', 'provider_payout', 'inventory_usage', 'examination', 'treatment'],
+                array_column($timeline['items'], 'event_type'));
+        $moneyTrail = $canViewFinance && $needsTrail ? (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id) : [];
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
         $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
@@ -1041,19 +1047,21 @@ class Patient extends BaseController
         if ($canViewFinance) {
             $positions = (new \App\Services\FinanceObligationReadService($historyDb))
                 ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
-            $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
-                $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday
-            );
+            $receiptCredits = [];
             $ledgerLoaded = count($finances) + count($financeSettlements) <= 100 || ($historyQuery['tab'] ?? '') === 'finances';
             if ($ledgerLoaded) {
                 // Only the full trail includes unexpected children on unlinked receipts.
                 $paymentsByFinance = [];
-                foreach ($moneyTrail['payment_rows'] as $payment) {
+                foreach (($moneyTrail['payment_rows'] ?? []) as $payment) {
                     $paymentsByFinance[$payment['finance_id']][] = $payment;
                 }
-                $receiptRestrictions = (new \App\Services\ReceiptAllocation($historyDb))
-                    ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday, $paymentsByFinance);
+                $receipts = new \App\Services\ReceiptAllocation($historyDb);
+                $receiptRestrictions = $receipts->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday, $paymentsByFinance);
+                $receiptCredits = $receipts->patientCredits((int) $clinicId, $finances, $clinicToday, $receiptRestrictions);
             }
+            $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
+                $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $receiptCredits
+            );
             if ($ledgerLoaded && $financeSettlements
                 && !session('global_mode') && has_permission('finance', 'edit')) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>
