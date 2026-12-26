@@ -169,6 +169,7 @@
     const currencySelect = field('#currencySelect, [name="currency"]');
     const convertedOutput = field('[data-finance-converted], #amountConverted');
     const discountInput = field('#discountAmount, [name="discount_amount"]');
+    const discountMode = field('[name="discount_mode"]');
     const taxInput = field('#taxPercentage, [name="tax_percentage"]');
     const totalOutput = field('[data-finance-total], #totalAmountLive');
     const methodSelect = field('#paymentMethod, [name="payment_method"]');
@@ -217,7 +218,16 @@
         return;
       }
       const amount = scaled(convertedOutput?.value, 2);
-      const discount = scaled(discountInput?.value || '0', 2);
+      let discount = scaled(discountInput?.value || '0', 2);
+      if (discountMode && discountInput) {
+        const duplicate = discount > 0n && selectedChargeLines().some(line => line.dataset.discounted === '1');
+        discountInput.setCustomValidity(duplicate ? discountMode.dataset.lineDiscount : '');
+        if (duplicate) discount = null;
+        if (discountMode.value === 'percent') {
+          discount = discount !== null && discount <= 10000n && amount !== null
+            ? (amount * discount + 5000n) / 10000n : null;
+        }
+      }
       const percent = scaled(taxInput?.value || '0', 2);
       let preview = '';
       if (amount !== null && discount !== null && discount <= amount && percent !== null
@@ -329,7 +339,25 @@
 
     let pickerLockedAmount = false;
     let pickerDetails = null;
+    const discountDrafts = {};
+    let previousMode = discountMode?.value;
+    const syncDiscount = () => {
+      if (!discountMode || !discountInput) return;
+      const invoice = transactionTypeSelect?.value === 'invoice';
+      discountMode.disabled = discountMode.hidden = !invoice;
+      if (!invoice) discountMode.value = 'amount';
+      if (previousMode !== discountMode.value) {
+        discountDrafts[previousMode] = discountInput.value;
+        previousMode = discountMode.value;
+        discountInput.value = discountDrafts[previousMode] || '';
+      }
+      if (previousMode === 'percent') discountInput.max = '100';
+      else discountInput.removeAttribute('max');
+      discountInput.setCustomValidity('');
+    };
+    discountMode?.addEventListener('change', () => { syncDiscount(); updateConverted(); });
     const syncClinicalChargePicker = () => {
+      syncDiscount();
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
       const invoiceHelp = field('[data-invoice-only]');

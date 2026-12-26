@@ -100,6 +100,10 @@ foreach (['en', 'ar'] as $locale) {
         ]);
         check(preg_match('~<form id="patientPaymentDrawerForm".*?</form>~s', $drawers, $forms), 'payment drawer');
         $payment = $forms[0];
+        check(preg_match('~<form id="patientChargeDrawerForm".*?</form>~s', $drawers, $charge)
+            && substr_count($charge[0], 'name="request_key"') === 1
+            && str_contains($charge[0], 'name="discount_mode"')
+            && str_contains($charge[0], esc(lang('Finance.percentage'))), 'invoice drawer identity and discount choice');
         $canReceive = count($permissions) === 2;
         check(substr_count($payment, $context) === 1 && substr_count($payment, 'name="csrf"') === 1
             && substr_count($payment, 'name="request_key"') === 1 && str_contains($payment, 'name="creation_identity"')

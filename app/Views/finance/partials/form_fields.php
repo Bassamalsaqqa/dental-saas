@@ -43,7 +43,7 @@ $showOptionalDetails = $previous('examination_id') !== null
     || trim((string) $previous('notes', '')) !== '';
 ?>
 <div class="contextual-fields context-money-fields" data-finance-calc data-provider-split data-base-currency="<?= esc($baseCurrency) ?>">
-    <?php if ($transactionTypePreset === 'payment'): ?>
+    <?php if (in_array($transactionTypePreset, ['payment', 'invoice'], true)): ?>
         <input type="hidden" name="creation_identity" value="1">
         <input type="hidden" name="request_key" value="<?= esc($previous('request_key', bin2hex(random_bytes(24))), 'attr') ?>">
     <?php endif; ?>
@@ -199,7 +199,8 @@ $showOptionalDetails = $previous('examination_id') !== null
             </div>
             <div class="context-field-grid">
                 <div>
-                    <label ><?= lang('Finance.discountAmount') ?></label>
+                    <label for="<?= esc($fieldId('discountAmount')) ?>"><?= esc(lang('Finance.discount')) ?></label>
+                    <?= view('finance/partials/discount_mode', ['invoice'=>$picker['type'] === 'invoice', 'unit'=>$baseCurrency, 'mode'=>$previous('discount_mode')]) ?>
                     <input type="number" name="discount_amount" id="<?= esc($fieldId('discountAmount')) ?>" value="<?= esc($previous('discount_amount', 0)) ?>" step="0.01" min="0" class="<?= esc($inputClass) ?>" placeholder="0.00">
                 </div>
                 <div>

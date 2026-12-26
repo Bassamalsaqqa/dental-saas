@@ -390,7 +390,7 @@ class Finance extends BaseController
     }
 
     /** Use the stored document basis for payments, allocations and the model callbacks. */
-    private function documentTotals(float $original, bool $baseCurrency): array
+    private function documentTotals(float $original, bool $baseCurrency, ?array $invoiceLines = null): array
     {
         $rawRate = $this->request->getPost('exchange_rate');
         if ($baseCurrency && ($rawRate === null || $rawRate === '')) {
@@ -412,6 +412,12 @@ class Finance extends BaseController
             throw new \DomainException(lang('Finance.invalidDocumentAmount'));
         }
         $discount = $this->request->getPost('discount_amount') ?? 0;
+        $mode = $this->request->getPost('discount_mode');
+        if ($invoiceLines !== null) {
+            $discount = FinanceWebMoney::invoiceDiscount($converted, $discount, $mode, $invoiceLines);
+        } elseif ($mode !== null && $mode !== 'amount') {
+            throw new \DomainException(lang('Finance.invalidDiscount'));
+        }
         $tax = $this->request->getPost('tax_percentage') ?? 0;
         $totals = $this->financeModel->computeGuardedTotals(
             $converted, $discount === '' ? 0 : $discount, $tax === '' ? 0 : $tax
@@ -1808,6 +1814,7 @@ class Finance extends BaseController
             }
         }
 
+        $transactionType = $this->request->getPost('transaction_type');
         // Calculate total amount
         $amountOriginal = $usingClinicalChargeLines
             ? (float) $clinicalChargeSelection['total']
@@ -1818,11 +1825,11 @@ class Finance extends BaseController
         $baseCurrency = settings()->get('currency', 'ILS');
         try {
             [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
-                = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
+                = $this->documentTotals($amountOriginal, $currency === $baseCurrency,
+                    $transactionType === 'invoice' ? $clinicalChargeSelection['rows'] : null);
         } catch (\DomainException | \InvalidArgumentException $e) {
             return $this->retryCreate($e->getMessage());
         }
-        $transactionType = $this->request->getPost('transaction_type');
         $dueDate = $this->normalizePostedDateOnly('due_date');
         $paidDate = $this->normalizePostedDateOnly('paid_date');
         $today = $this->dbClinicToday((int) $clinicId);
@@ -1958,7 +1965,8 @@ class Finance extends BaseController
                 'create',
                 $financeId,
                 "New {$financeData['transaction_type']} of " . settings()->getCurrencySymbol() . number_format($totalAmount, 2) . " created for {$patientName}",
-                ['booked_currency' => $baseCurrency]
+                ['booked_currency' => $baseCurrency] + ($this->request->getPost('discount_mode') === 'percent'
+                    ? ['invoice_discount_percent'=>$this->request->getPost('discount_amount'), 'discount_amount'=>$discountAmount] : [])
             );
 
             if (!$createdAudit) { throw new \RuntimeException('Unable to audit finance creation.'); }

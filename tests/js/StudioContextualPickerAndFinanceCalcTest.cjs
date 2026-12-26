@@ -172,6 +172,7 @@ class MockNode {
       if (s === 'input:not([type=hidden]):not([disabled])') return this.tagName === 'INPUT' && this.type !== 'hidden' && !this.disabled;
       if (s === 'select:not([disabled])') return this.tagName === 'SELECT' && !this.disabled;
       if (s === 'textarea:not([disabled])') return this.tagName === 'TEXTAREA' && !this.disabled;
+      if (s === '[name="discount_mode"]') return this.name === 'discount_mode';
       if (s === '[name="transaction_type"]') return this.name === 'transaction_type';
       if (s === '[name="source_modal"]') return this.name === 'source_modal';
       if (s === '[name="service_type"]') return this.name === 'service_type';
@@ -230,6 +231,12 @@ class MockNode {
     currency.options = [{ value: 'ILS' }, { value: 'USD' }];
     const rate = new MockNode('input', { id: 'exchangeRate', name: 'exchange_rate' });
     rate.value = '1';
+    const discount = new MockNode('input', {id:'discountAmount', name:'discount_amount'});
+    discount.setCustomValidity = message => { discount.validationMessage = message; };
+    const mode = new MockNode('select', {name:'discount_mode'});
+    mode.value = 'amount';
+    mode.dataset.lineDiscount = 'Existing discount';
+    if (initialType === 'invoice') form.append(discount, mode);
     const tax = new MockNode('input', { id: 'taxPercentage', name: 'tax_percentage' });
     const converted = new MockNode('input', { id: 'amountConverted', 'data-finance-converted': '' });
     const total = new MockNode('input', { id: 'totalAmountLive', 'data-finance-total': '' });
@@ -272,8 +279,32 @@ class MockNode {
     });
     while (timers.length) timers.shift()();
 
-    return { receipt: window.financeReceiptPreview, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { receipt: window.financeReceiptPreview, discount, mode, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
+
+  const quote = runFinanceCalc('invoice');
+  quote.discount.value = '5';
+  quote.mode.value = 'percent';
+  quote.mode.fire('change');
+  assert.equal(quote.discount.value, '');
+  quote.discount.value = '12.50';
+  quote.tax.value = '10';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '115.50');
+  quote.discount.value = '100.01';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '');
+  quote.mode.value = 'amount';
+  quote.mode.fire('change');
+  assert.equal(quote.discount.value, '5');
+  assert.equal(quote.total.value, '126.50');
+  quote.checkbox.dataset.discounted = '1';
+  quote.checkbox.fire('change');
+  assert.equal(quote.total.value, '');
+  assert.equal(quote.discount.validationMessage, 'Existing discount');
+  quote.discount.value = '';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '132.00');
 
   const bill = runFinanceCalc('expense');
   assert.equal(bill.receipt('1', '1.005'), '');

@@ -54,6 +54,9 @@ final class FinanceCreateRetry
             $draft['examination_id'] = (string) $exam;
         }
         $type = $draft['transaction_type'] ?? '';
+        if ($type === 'invoice' && ($post['discount_mode'] ?? null) === 'percent') {
+            $draft['discount_mode'] = 'percent';
+        }
         $source = $post['source_modal'] ?? '';
         $reselect = in_array($source, ['finance_create_reselect', 'studio_finance_transaction_reselect', 'patientChargeDrawer_reselect'], true);
         $path = $request->getGet('origin') === 'income' ? 'finance/income/create' : 'finance/create';

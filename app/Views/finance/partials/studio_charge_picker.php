@@ -1,11 +1,12 @@
 <?php
+$drawer = !empty($drawerChargePicker);
 $chargeLines = $clinical_charge_lines ?? [];
 $selectedIds = $picker['ids'];
 $quote = $picker['quote'];
 ?>
 <input type="hidden" name="source_modal" value="<?= esc($picker['source'], 'attr') ?>">
 <?php if ($picker['requiresSelection'] || $chargeLines): ?>
-    <section class="finance-charge-picker" data-clinical-charge-picker data-reselect="<?= (int) $picker['requiresSelection'] ?>" data-currency-error="<?= esc(lang('Finance.chargeSelectionUnavailable'), 'attr') ?>">
+    <section class="<?= $drawer ? 'context-charge-picker' : 'finance-charge-picker' ?>" data-clinical-charge-picker data-reselect="<?= (int) $picker['requiresSelection'] ?>" data-currency-error="<?= esc(lang('Finance.chargeSelectionUnavailable'), 'attr') ?>">
         <p role="alert" class="booking-warning" data-charge-warning <?= $picker['blocked'] ? '' : 'hidden' ?>>
             <?= esc(lang('Finance.chargeSelectionUnavailable')) ?>
             <a href="<?= esc(base_url('finance/create?' . http_build_query([
@@ -18,7 +19,7 @@ $quote = $picker['quote'];
             </div>
             <span  data-clinical-charge-total><?= $quote ? esc($quote['currency'] . ' ' . number_format($quote['total'], 2, '.', '')) : '' ?></span>
         </div>
-        <div >
+        <div class="<?= $drawer ? 'context-field-stack' : '' ?>">
             <?php foreach ($chargeLines as $line): ?>
                 <?php
                 $lineId = (int) ($line['id'] ?? 0);
@@ -31,12 +32,13 @@ $quote = $picker['quote'];
                     !empty($line['service_date']) ? formatDate($line['service_date']) : null,
                 ]);
                 ?>
-                <label class="finance-charge-choice">
+                <label class="<?= $drawer ? '' : 'finance-charge-choice' ?>">
                     <input type="checkbox"
                            name="clinical_charge_line_ids[]"
                            value="<?= $lineId ?>"
 
                            data-clinical-charge-line
+                           <?php if ((float)($line['discount_amount'] ?? 0) > 0): ?>data-discounted="1"<?php endif ?>
                            <?= in_array($currency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) ? '' : 'disabled data-unsupported-unit' ?>
                            data-amount="<?= esc(number_format(max(0, $amount), 2, '.', '')) ?>"
                            data-currency="<?= esc($currency) ?>"

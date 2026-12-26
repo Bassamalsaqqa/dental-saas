@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'discountType' => 'Discount type',
+    'invalidDiscount' => 'Choose an amount or a percentage up to 100%.',
+    'alreadyDiscounted' => 'A selected item already has a discount. Remove the invoice discount to continue.',
     'quickPaid' => 'Paid in full',
     'quickBillHelp' => 'For an unpaid or partly paid bill, another currency or taxes, open the full page.',
     'quickCurrencyChanged' => 'Clinic currency changed. Review the currency and amount before saving.',

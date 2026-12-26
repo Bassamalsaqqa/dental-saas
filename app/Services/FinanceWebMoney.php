@@ -31,6 +31,28 @@ final class FinanceWebMoney
             && preg_match('/^(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})$/D', (string) $value) === 1;
     }
 
+    /** Round a single discount once, in base currency, before tax. */
+    public static function invoiceDiscount(float $gross, mixed $input, mixed $mode, array $lines): string
+    {
+        $input = $input === null || $input === '' ? '0' : $input;
+        if (!self::valid($input) || !in_array($mode, [null, 'amount', 'percent'], true)
+            || ($mode === 'percent' && (float)$input > 100)) {
+            throw new \DomainException(lang('Finance.invalidDiscount'));
+        }
+        if ((float)$input > 0) {
+            foreach ($lines as $line) {
+                if ((float)($line['discount_amount'] ?? 0) > 0) {
+                    throw new \DomainException(lang('Finance.alreadyDiscounted'));
+                }
+            }
+        }
+        if ($mode !== 'percent') return (string)$input;
+        [$whole, $fraction] = array_pad(explode('.', (string)$input), 2, '');
+        $points = (int)$whole * 100 + (int)str_pad($fraction, 2, '0');
+        $cents = InvoiceCorrectionMoney::nonNegative($gross);
+        return InvoiceCorrectionMoney::decimal(intdiv($cents * $points + 5000, 10000));
+    }
+
     public static function amount(mixed $value): string
     {
         return is_numeric($value) ? number_format((float) $value, 2, '.', '') : '';

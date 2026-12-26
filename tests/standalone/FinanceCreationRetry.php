@@ -51,13 +51,14 @@ namespace {
     $receipt = FinanceCreateRetry::expense($fixture, ['id'=>90]);
     expect($receipt['receipt'] === '90' && !isset($receipt['draft']['employee_request_key']), 'Receipt stays distinct');
     $fixture->post = ['source_modal'=>'patientChargeDrawer', 'transaction_type'=>'invoice', 'patient_id'=>'85',
-        'clinical_charge_line_ids'=>['2','4'], 'currency'=>'USD', 'exchange_rate'=>'3.40',
+        'discount_mode'=>'percent', 'discount_amount'=>'12.50', 'clinical_charge_line_ids'=>['2','4'], 'currency'=>'USD', 'exchange_rate'=>'3.40',
         'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_name_snapshot'=>['Guest'],
         'provider_split_mode'=>['fixed'], 'provider_split_value'=>['5'], 'provider_mark_paid_now'=>['0'],
         'notes'=>'one', 'rendered_context'=>'old', 'check_scan'=>'file', 'is_admin'=>'ignored'];
     $invoice = FinanceCreateRetry::income($fixture, 12, 7);
     expect($invoice['path'] === 'patient/85/finance' && $invoice['draft']['clinical_charge_line_ids'] === ['2','4']
         && !array_intersect(['rendered_context','check_scan','is_admin'], array_keys($invoice['draft'])), 'Drawer fields');
+    expect($invoice['draft']['discount_mode'] === 'percent' && $invoice['draft']['discount_amount'] === '12.50', 'Keep percentage on retry');
     $path = $invoice['path'];
     $one = FormRetry::issue($fixture, $path, $invoice);
     $fixture->post['notes'] = 'two';

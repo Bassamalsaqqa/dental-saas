@@ -6,10 +6,31 @@ namespace Tests\Unit;
 use App\Libraries\ImpersonationVisit;
 use App\Libraries\StudioContext;
 use App\Services\FinanceDocumentSummary;
+use App\Services\FinanceWebMoney;
 use CodeIgniter\Test\CIUnitTestCase;
 
 final class EverydayAccountTest extends CIUnitTestCase
 {
+    public function testInvoiceDiscountRoundsOnceAndCannotCompound(): void
+    {
+        self::assertSame('200.00', FinanceWebMoney::invoiceDiscount(1000, '20', 'percent', []));
+        self::assertSame('0.01', FinanceWebMoney::invoiceDiscount(0.05, '10', 'percent', []));
+        self::assertSame('9999999999.99', FinanceWebMoney::invoiceDiscount(9999999999.99, '100', 'percent', []));
+        self::assertSame('0.50', FinanceWebMoney::invoiceDiscount(100, '.5', 'percent', []));
+        self::assertSame('9.75', FinanceWebMoney::invoiceDiscount(100, '9.75', null, []));
+        $reduced = [['discount_amount'=>'0.01']];
+        self::assertSame('0', FinanceWebMoney::invoiceDiscount(50, '', 'amount', $reduced));
+        foreach ([['100.01','percent',[]], ['-1','amount',[]], ['1.001','percent',[]], ['1','unknown',[]],
+            ['5','amount',$reduced], ['1','percent',$reduced]] as [$value, $mode, $rows]) {
+            try {
+                FinanceWebMoney::invoiceDiscount(100, $value, $mode, $rows);
+                self::fail('Invalid or duplicate discount accepted');
+            } catch (\DomainException $error) {
+                self::assertNotSame('', $error->getMessage());
+            }
+        }
+    }
+
     public function testOperatorAndClinicAreBoundToTheVisit(): void
     {
         $visit = ImpersonationVisit::create(8, 4);
