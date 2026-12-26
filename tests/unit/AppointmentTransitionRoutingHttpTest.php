@@ -1031,9 +1031,9 @@ PHP;
             self::assertArrayNotHasKey('rebook_from', $fields);
             self::assertArrayNotHasKey('rebook_revision', $fields);
         }
-        self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', (string) $room],
+        self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', $sourceId ? (string) $room : ''],
             [$fields['patient_id'], $fields['return_to'], $fields['appointment_date'], $fields['duration'], $fields['room_id']]);
-        foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation'] as $key => $choice) {
+        foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation', 'room_id'=>$room] as $key => $choice) {
             $fields[$key] = $dom->evaluate("string($form//select[@name='$key' and not(@disabled)]/option[@value='$choice']/@value)");
             self::assertSame((string) $choice, $fields[$key]);
         }
@@ -1075,7 +1075,7 @@ PHP;
             [(int) $visit['patient_id'], (int) $visit['created_by'], (int) $visit['provider_user_id'], (int) $visit['room_id'],
                 $visit['room_name_snapshot'], $visit['appointment_date'], $visit['appointment_time'], (int) $visit['duration'], $visit['status']]);
         self::assertSame(1, $this->db->table('patients')->where('clinic_id', $this->clinic)->countAllResults());
-        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+        self::assertSame(0, $this->db->table('examinations')->where('appointment_id', $visit['id'])->countAllResults());
         foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }
@@ -1149,6 +1149,46 @@ PHP;
         self::assertSame(["Appointment visit stage changed from scheduled to $stage"], array_column($audit, 'description'));
         self::assertSame($this->actor, (int) $audit[0]['user_id']);
         $this->assertBookingWithoutEncounter($visits[1], $room, '11:30:00');
+    }
+
+    #[TestWith(['en'])]
+    #[TestWith(['ar'])]
+    public function testWalkInJoinsTheQueueOnceAtClinicTime(string $locale): void
+    {
+        $room = $this->prepareReception($locale);
+        \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:07:15', 'Asia/Hebron');
+        $page = $this->receptionPage("appointment/create?patient_id=$this->patient");
+        self::assertCount(1, $page->query('//input[@name="walk_in"]'));
+        $post = function (array $extra = []) use ($room) {
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders(['Cookie'=>config('Security')->cookieName . '=' . $hash,
+                'X-CSRF-TOKEN'=>$hash, 'X-Requested-With'=>'XMLHttpRequest'])->post('appointment/store', $extra + [
+                csrf_token()=>$hash, 'walk_in'=>'1', 'patient_id'=>$this->patient, 'duration'=>30,
+                'appointment_type'=>'consultation', 'provider_user_id'=>$this->providers[0], 'room_id'=>$room,
+            ]);
+        };
+        $saved = $post();
+        $saved->assertOK();
+        $saved->assertJSONFragment(['success'=>true]);
+        self::assertSame('arrived', json_decode($saved->getJSON(),true)['appointment']['status']);
+        $repeat = $post(['appointment_date'=>'2031-01-01','appointment_time'=>'13:00']);
+        $repeat->assertStatus(422);
+        $repeat->assertJSONFragment(['code'=>'ALREADY_WAITING']);
+        $visits = $this->receptionVisits();
+        self::assertCount(1, $visits);
+        self::assertSame([self::VISIT_DAY,'10:07:00','arrived'], array_map(fn($key) => $visits[0][$key],
+            ['appointment_date','appointment_time','status']));
+        $audit = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'appointment',
+            'entity_id'=>$visits[0]['id'],'action'=>'create'])->get()->getRow('metadata');
+        self::assertSame('walk_in', json_decode($audit,true)['origin']);
+        foreach (['examinations','finances','treatments'] as $table) {
+            self::assertSame(0, $this->db->table($table)->where('clinic_id',$this->clinic)->countAllResults());
+        }
+        $id = (int) $visits[0]['id'];
+        $this->postTransition($id, ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'arrived',
+            'status'=>'in_chair', 'return_to'=>"appointment/$id"])->assertJSONFragment(['current_status'=>'in_chair']);
+        $this->saveExam($id);
+        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
     }
 
     #[TestWith(['en'])]

@@ -282,6 +282,13 @@ class Examination extends BaseController
             return $this->retryNewExamination($copyFrom, [], $e->getMessage());
         }
         if ($examinationId = $inserted) {
+            if ($this->request->getPost('after_save') === 'treatment' && !empty($examinationData['appointment_id'])
+                && has_permission('treatments', 'create')) {
+                return $this->redirectAfterWorkflow('treatment/create?' . http_build_query([
+                    'patient_id'=>$examinationData['patient_id'], 'appointment_id'=>$examinationData['appointment_id'],
+                    'examination_id'=>$examinationId,
+                ]), [], null, false)->with('success', lang('Studio.noticeExamCreated'));
+            }
             if ($this->request->getPost('after_save') === 'odontogram') {
                 return $this->redirectAfterWorkflow(
                     'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $examinationId . '&return_to=examination/' . $examinationId,

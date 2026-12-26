@@ -154,14 +154,14 @@ $missing = [];
                         <?php $status = $row['status'] ?? ''; $label = lang('Treatment.status_values')[$status] ?? $status; ?>
                         <?php if ($v4Can('treatments', 'view')): ?>
                             <a href="<?= $recordLink('treatment/' . (int) $row['id']) ?>">
-                                <strong><bdi><?= esc($row['treatment_name'] ?? '') ?></bdi>
+                                <strong><bdi><?= esc(\App\Libraries\TreatmentCatalog::recordName($row)) ?></bdi>
                                     <?php if (trim((string) ($row['tooth_number'] ?? '')) !== ''): ?>
                                         · <?= esc($tr('tooth')) ?> <bdi dir="ltr"><?= esc($row['tooth_number']) ?></bdi>
                                     <?php endif ?>
                                 </strong><span><?= esc($label) ?></span>
                             </a>
                         <?php else: ?>
-                            <p><bdi><?= esc($row['treatment_name'] ?? '') ?></bdi> · <?= esc($label) ?></p>
+                            <p><bdi><?= esc(\App\Libraries\TreatmentCatalog::recordName($row)) ?></bdi> · <?= esc($label) ?></p>
                         <?php endif ?>
                     <?php endforeach ?>
                     <?php if (empty($treatments)): ?><p class="clinical-empty"><?= esc($tr('no_treatments_recorded')) ?></p><?php endif ?>

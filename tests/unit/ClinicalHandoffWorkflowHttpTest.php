@@ -926,6 +926,23 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ];
     }
 
+    public function testSaveAndTreatCarriesTheNewExamAndVisit(): void
+    {
+        $form = $this->treatmentForm();
+        $visit = $this->createAppointment('in_chair');
+        $query = "patient_id=$this->patient&appointment_id=$visit";
+        $page = $this->withSession()->get("examination/create?$query");
+        self::assertStringContainsString('name="after_save" value="treatment"', $page->getBody());
+        $response = $this->postWithCsrf('examination/store', [
+            'patient_id'=>$this->patient, 'appointment_id'=>$visit, 'source_schedule_revision'=>'0',
+            'source_provider_user_id'=>$form['treating_user_id'], 'examination_date'=>date('Y-m-d'),
+            'examination_type'=>'follow_up', 'chief_complaint'=>'Synthetic follow-up visit', 'after_save'=>'treatment',
+        ]);
+        $rows = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'appointment_id'=>$visit])->get()->getResultArray();
+        self::assertCount(1, $rows);
+        $response->assertRedirectTo(base_url("treatment/create?$query&examination_id=" . $rows[0]['id']));
+    }
+
     public function testTreatmentEntryReusesOnlyOneCurrentVisitExam(): void
     {
         $form = $this->treatmentForm();

@@ -62,6 +62,7 @@ return [
     'na' => 'غير متاح',
     'examination_type_required' => 'نوع الفحص *',
     'select_type' => 'اختر النوع',
+    'saveAndTreat' => 'حفظ وإضافة علاج',
     'type_initial' => 'أولي',
     'type_periodic' => 'دوري',
     'type_emergency' => 'طارئ',

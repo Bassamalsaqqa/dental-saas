@@ -180,6 +180,13 @@ if ($patientId !== '') {
         <a class="field-help" href="<?= esc(base_url('settings?tab=hours'),'attr') ?>"><?= esc(lang('UI.appointmentBookingSettings')) ?></a>
     <?php endif ?>
 </header>
+<?php if (!$editing && !$requiresUpcoming && $v4Can('appointments', 'edit')): ?>
+<label class="button secondary" hidden data-walk-in>
+    <input type="checkbox" name="walk_in" value="1" disabled
+        data-save="<?= esc(lang('Studio.queueNow'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
+    <?= esc(lang('Studio.walkIn')) ?>
+</label>
+<?php endif ?>
 <div class="booking-resource-grid">
 <div class="form-field"><label for="providerSelect"><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
 <?php if($isLegacyOrInactive): ?><p class="booking-warning"><?= esc(lang('DoctorScheduling.legacyProviderNotice')) ?> <?= esc($storedChairName) ?></p><?php endif; ?>

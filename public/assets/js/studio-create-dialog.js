@@ -229,7 +229,7 @@
     }
     if (response.status === 422 && payload.code !== 'EXECUTION_ERROR' && typeof payload.message === 'string') {
         feedback.querySelector('p').textContent = payload.message;
-        if (!patient && payload.code === 'SLOT_UNAVAILABLE' && refreshSlots) refreshSlots.hidden = false;
+        if (!patient && data.get('walk_in') !== '1' && payload.code === 'SLOT_UNAVAILABLE' && refreshSlots) refreshSlots.hidden = false;
         feedback.hidden = false;
         feedback.focus();
         return;
@@ -248,6 +248,11 @@
    if (registrationKey) registrationKey.defaultValue = payload.registration_key || '';
    const confirmation = dialog.querySelector('[data-intake-saved-name]');
    const review = !patient && form.querySelector('[data-booking-review]');
+   const bookingTitle = !patient && dialog.querySelector('#booking-created-title');
+   if (bookingTitle) {
+       bookingTitle.dataset.booked ??= bookingTitle.textContent;
+       bookingTitle.textContent = data.get('walk_in') === '1' ? payload.message : bookingTitle.dataset.booked;
+   }
    if (review && !review.hidden && review.childElementCount) {
        const reference = document.createElement('bdi');
        reference.dir = 'ltr';

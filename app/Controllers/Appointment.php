@@ -432,6 +432,11 @@ class Appointment extends BaseController
             return redirect()->to(base_url('appointment/create'))->with('error', lang('DoctorScheduleSettings.bookingExpired'));
         }
 
+        $walkIn = $this->request->getPost('walk_in');
+        if ($walkIn !== null && ($walkIn !== '1' || !$this->hasPermission('appointments', 'edit'))) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+        $walkIn = $walkIn === '1';
         $reference = $this->request->getPost('patient_id');
         $pending = \App\Libraries\BookingPatient::fromSession($reference);
         if (!$pending && is_string($reference) && str_starts_with($reference, 'new-')) {
@@ -450,8 +455,7 @@ class Appointment extends BaseController
 
         $rules = [
             'patient_id' => $pending ? 'required' : 'required|integer',
-            'appointment_date' => 'required|valid_date',
-            'appointment_time' => 'required',
+            ...($walkIn ? [] : ['appointment_date'=>'required|valid_date', 'appointment_time'=>'required']),
             'duration' => 'required|integer|greater_than[0]',
             'appointment_type' => 'required|in_list[consultation,treatment,follow_up,emergency,cleaning,checkup]',
             'room_id' => 'required|integer',
@@ -494,7 +498,9 @@ class Appointment extends BaseController
         if ($pending) {
             $appointmentData['patient_id'] = $pending;
         }
-        $result = $this->schedulingService->createForClinic((int) $clinicId, $appointmentData, (int) $currentUserId, 'session');
+        $result = $walkIn
+            ? $this->schedulingService->arriveNow((int) $clinicId, $appointmentData, (int) $currentUserId)
+            : $this->schedulingService->createForClinic((int) $clinicId, $appointmentData, (int) $currentUserId, 'session');
 
         if (!$result['success']) {
             if (($result['code'] ?? '') === 'REBOOK_ALREADY_BOOKED') {
@@ -529,12 +535,15 @@ class Appointment extends BaseController
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success'     => true,
-                'message'     => lang('Studio.noticeAppointmentBooked'),
+                'message'     => lang($walkIn ? 'Studio.walkInSaved' : 'Studio.noticeAppointmentBooked'),
                 'id'          => $result['id'] ?? null,
                 'appointment' => $result['appointment'] ?? null,
             ]);
         }
 
+        if ($walkIn) {
+            return redirect()->to(base_url('dashboard'))->with('success', lang('Studio.walkInSaved'));
+        }
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
         if ($rebookFrom !== null && !str_starts_with((string) $returnTo, 'appointments?')) {
             $savedVisit = 'appointment/' . (int) $result['id'] . '?' . http_build_query([
@@ -564,7 +573,7 @@ class Appointment extends BaseController
     private function retryBooking(?string $resume, string $message, array $errors = [])
     {
         $draft = FormRetry::fields($this->request, [
-            'patient_id', 'appointment_type', 'appointment_date', 'appointment_time', 'duration',
+            'patient_id', 'appointment_type', 'appointment_date', 'appointment_time', 'duration', 'walk_in',
             'provider_user_id', 'room_id', 'notes',
         ]);
         // Keep navigation and clinical links separate from editable values. They do not
@@ -606,6 +615,9 @@ class Appointment extends BaseController
 
     private function bookingFailureKey(array $result): string
     {
+        if (($result['code'] ?? '') === 'ALREADY_WAITING') {
+            return 'Studio.alreadyWaiting';
+        }
         if (($result['code'] ?? '') === 'PATIENT_REVIEW') {
             return 'Studio.bookingReviewPatient';
         }

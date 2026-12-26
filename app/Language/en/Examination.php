@@ -62,6 +62,7 @@ return [
     'na' => 'N/A',
     'examination_type_required' => 'Examination Type *',
     'select_type' => 'Select type',
+    'saveAndTreat' => 'Save and add treatment',
     'type_initial' => 'Initial',
     'type_periodic' => 'Periodic',
     'type_emergency' => 'Emergency',

@@ -64,6 +64,11 @@ class AppointmentSchedulingService
         return $this->localizeResult($this->processBooking($clinicId, null, $input, $actorId, $context));
     }
 
+    public function arriveNow(int $clinicId, array $input, int $actorId): array
+    {
+        return $this->localizeResult($this->processBooking($clinicId, null, $input, $actorId, 'session', walkIn: true));
+    }
+
     /**
      * Update an appointment for a clinic with serialized locking.
      */
@@ -213,6 +218,7 @@ class AppointmentSchedulingService
     {
         $code=$result['code']??'';
         $rebookingMessages = [
+            'ALREADY_WAITING' => 'Studio.alreadyWaiting',
             'PATIENT_REVIEW' => 'Studio.bookingReviewPatient',
             'REBOOK_CHANGED' => 'Studio.recordNeedsReview',
             'REBOOK_PAST' => 'AppointmentRebooking.upcoming',
@@ -246,7 +252,7 @@ class AppointmentSchedulingService
     /**
      * Shared booking engine for create and update.
      */
-    protected function processBooking(int $clinicId, ?int $id, array $input, int $actorId, string $context, ?string $reviewed = null, ?callable $precondition = null): array
+    protected function processBooking(int $clinicId, ?int $id, array $input, int $actorId, string $context, ?string $reviewed = null, ?callable $precondition = null, bool $walkIn = false): array
     {
         // 1. Strict context check
         if ($context !== 'session' && $context !== 'bearer') {
@@ -269,6 +275,10 @@ class AppointmentSchedulingService
         // 4. Initial permission check (before lock)
         $action = ($id !== null) ? 'edit' : 'create';
         $rebooking = array_key_exists('rebook_from', $input) || array_key_exists('rebook_revision', $input);
+        if ($walkIn && ($id !== null || $context !== 'session' || $rebooking || !empty($input['clinical_procedure_id'])
+            || !$this->permissionService->hasPermission($validActorId, 'appointments', 'edit'))) {
+            return ['success'=>false, 'code'=>'FORBIDDEN'];
+        }
         if ($rebooking && ($id !== null || $context !== 'session'
             || !$this->permissionService->hasPermission($validActorId, 'appointments', 'view'))) {
             return ['success' => false, 'code' => 'FORBIDDEN'];
@@ -292,7 +302,7 @@ class AppointmentSchedulingService
         }
 
         // 6. Pre-validate scalar inputs before casts
-        $preValidationError = $this->preValidateBookingInput($validClinicId, $id, $input);
+        $preValidationError = $this->preValidateBookingInput($validClinicId, $id, $input, $walkIn);
         if ($preValidationError !== null) {
             return $preValidationError;
         }
@@ -363,7 +373,8 @@ class AppointmentSchedulingService
                 return $actorError;
             }
 
-            if ($pending && $this->revalidateActorUnderLock($validClinicId, $validActorId, 'register_patient') !== null) {
+            if (($walkIn && $this->revalidateActorUnderLock($validClinicId, $validActorId, 'edit') !== null)
+                || ($pending && $this->revalidateActorUnderLock($validClinicId, $validActorId, 'register_patient') !== null)) {
                 $this->db->transRollback();
                 return ['success'=>false, 'code'=>'FORBIDDEN'];
             }
@@ -503,6 +514,16 @@ class AppointmentSchedulingService
             $tz = $this->clinicSettings->timezone($validClinicId);
             $now = ClinicTemporalPolicyService::now($tz);
             $today = $now->format('Y-m-d');
+            if ($walkIn) {
+                $input['appointment_date'] = $today;
+                $input['appointment_time'] = $now->format('H:i');
+                if (!$pending && $effective->builder('appointments', $validClinicId, $today, $today)
+                    ->where(['clinic_id'=>$validClinicId, 'patient_id'=>$patientId, 'appointment_date'=>$today, 'deleted_at'=>null])
+                    ->whereIn('status', ['arrived','ready','in_chair'])->countAllResults()) {
+                    $this->db->transRollback();
+                    return ['success'=>false,'code'=>'ALREADY_WAITING'];
+                }
+            }
             $schemaReady = $this->directoryService->bookingSchemaReady();
 
             if ($id !== null && !$amending) {
@@ -778,7 +799,7 @@ class AppointmentSchedulingService
             if ($id === null) {
                 // Insert new appointment
                 $appointmentData['appointment_id'] = 'APT' . date('Ymd') . bin2hex(random_bytes(4));
-                $appointmentData['status'] = 'scheduled';
+                $appointmentData['status'] = $walkIn ? 'arrived' : 'scheduled';
                 $appointmentData['created_by'] = $validActorId;
                 $appointmentData['created_at'] = $now;
 
@@ -855,6 +876,9 @@ class AppointmentSchedulingService
             }
 
             $metadata = self::scheduleAuditMetadata($verifiedAppointment, $existing, $source, $amending ? $record : null);
+            if ($walkIn) {
+                $metadata['origin'] = 'walk_in';
+            }
             if ($pending) {
                 $metadata['intake_reference'] = hash('sha256', $pending->reference);
             }
@@ -863,7 +887,7 @@ class AppointmentSchedulingService
             if ($this->db->transStatus() === false || !$this->db->transCommit()) { throw new \RuntimeException('Booking commit failed.'); }
             $committed = true;
             $committedId = $appointmentId;
-            $shouldQueueConfirmation = $reservesSlot && ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING);
+            $shouldQueueConfirmation = !$walkIn && $reservesSlot && ($targetState === ClinicTemporalPolicyService::STATE_UPCOMING);
             $successCode = ($id === null) ? 'CREATED' : 'UPDATED';
             $successMessage = ($id === null) ? 'Appointment created successfully.' : 'Appointment updated successfully.';
             }
@@ -1217,7 +1241,7 @@ class AppointmentSchedulingService
     /**
      * Pre-validate booking input before casts.
      */
-    protected function preValidateBookingInput(int $clinicId, ?int $id, array $input): ?array
+    protected function preValidateBookingInput(int $clinicId, ?int $id, array $input, bool $walkIn = false): ?array
     {
         if ($id === null) {
             if (!isset($input['patient_id'])) {
@@ -1230,14 +1254,14 @@ class AppointmentSchedulingService
             return ['success' => false, 'code' => 'INVALID_PATIENT', 'message' => 'Valid patient ID required.'];
         }
 
-        if ($id === null || isset($input['appointment_date'])) {
+        if (!$walkIn && ($id === null || isset($input['appointment_date']))) {
             $rawDate = $input['appointment_date'] ?? null;
             if (!ClinicSchedulingSettings::validDate($rawDate)) {
                 return ['success' => false, 'code' => 'INVALID_DATE', 'message' => 'Valid ISO date (YYYY-MM-DD) required.'];
             }
         }
 
-        if ($id === null || isset($input['appointment_time'])) {
+        if (!$walkIn && ($id === null || isset($input['appointment_time']))) {
             $rawTime = $input['appointment_time'] ?? null;
             if (!is_string($rawTime) || preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::00)?$/D', $rawTime) !== 1) {
                 return ['success' => false, 'code' => 'INVALID_TIME', 'message' => 'Valid appointment time (HH:MM) required.'];

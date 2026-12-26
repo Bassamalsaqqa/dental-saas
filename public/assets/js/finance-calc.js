@@ -372,6 +372,12 @@
       const isInvoice = transactionType === 'invoice';
       const invoiceHelp = field('[data-invoice-only]');
       if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
+      const submit = field('[data-invoice-label]');
+      if (submit) {
+        submit.dataset.defaultLabel ??= submit.textContent;
+        submit.textContent = isInvoice ? submit.dataset.invoiceLabel
+          : transactionType === 'payment' ? submit.dataset.paymentLabel : submit.dataset.defaultLabel;
+      }
       const paymentHelp = field('[data-payment-only]');
       if (paymentHelp) paymentHelp.hidden = transactionType !== 'payment';
       if (chargePicker) {

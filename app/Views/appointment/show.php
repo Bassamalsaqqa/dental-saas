@@ -258,7 +258,8 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
             <?php if ($canReviewExams): foreach ($linkedExaminations as $row): ?>
                 <a href="<?= esc(workflow_context_url('examination/'.(int)$row['id'], $returnToContext),'attr') ?>">
                     <bdi><?= esc($row['examination_id'] ?? ('#'.$row['id'])) ?></bdi>
-                    <small><?= esc($row['examination_type'] ?? '') ?> · <bdi><?= esc($row['examination_date'] ?? '') ?></bdi></small>
+                    <?php $kind = $row['examination_type'] ?? ''; ?>
+                    <small><?= esc(in_array($kind, ['initial','periodic','emergency','follow_up'], true) ? lang('Examination.type_' . $kind) : $kind) ?> · <bdi><?= esc(formatDate($row['examination_date'] ?? '')) ?></bdi></small>
                     <?php if (empty($row['for_visit'])): ?>
                         <small><?= esc(lang('Studio.visitExamContext')) ?></small>
                     <?php endif ?>

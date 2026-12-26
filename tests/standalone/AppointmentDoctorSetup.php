@@ -197,8 +197,8 @@ namespace {
             'booking context');
         $fields = [];
         foreach ($xpath->query("$form//input[@name] | $form//select[@name] | $form//textarea[@name]") as $node) {
-            if ($action === '/users/store' && ($node->hasAttribute('disabled')
-                || ($node->getAttribute('type') === 'checkbox' && !$node->hasAttribute('checked')))) continue;
+            if (($action === '/users/store' && $node->hasAttribute('disabled'))
+                || ($node->getAttribute('type') === 'checkbox' && (!$node->hasAttribute('checked') || $node->hasAttribute('disabled')))) continue;
             $fields[$node->getAttribute('name')] = match ($node->tagName) {
                 'select' => $xpath->evaluate('string(option[@selected]/@value)', $node),
                 'textarea' => $node->textContent,

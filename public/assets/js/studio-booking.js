@@ -4,6 +4,9 @@ const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
 const booking = time.form;
+const walkIn = booking?.querySelector?.('[data-walk-in] input');
+const submit = walkIn && booking.querySelector('button[type="submit"]');
+const bookLabel = submit?.textContent;
 const preferredRoom = document.getElementById('booking-preferred-room');
 if (preferredRoom && resource && room) {
     const offerRoom = () => {
@@ -51,14 +54,16 @@ function describeBooking() {
     const label = field => field?.value && field.selectedOptions?.[0]?.textContent.trim();
     const identity = patient?.dataset?.bookingPatientLabel || label(patient);
     const visit = [label(appointmentType), label(resource), label(room)];
-    const slot = [config.manualTime ? time.value : label(time), duration.value && duration.value + ' ' + duration.dataset.unit];
-    review.hidden = duration.validity?.valid === false || time.disabled || !identity || !date.value || !visit.every(Boolean) || !slot.every(Boolean);
+    const now = walkIn?.checked && !walkIn.disabled;
+    const span = duration.value && duration.value + ' ' + duration.dataset.unit;
+    const slot = now ? [span] : [config.manualTime ? time.value : label(time), span];
+    review.hidden = duration.validity?.valid === false || (!now && (time.disabled || !date.value)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
     if (review.hidden) {
         review.replaceChildren();
         return;
     }
     const day = new Date(date.value + 'T12:00:00');
-    const dayLabel = day.toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB',
+    const dayLabel = now ? walkIn.parentElement.textContent.trim() : day.toLocaleDateString(document.documentElement.lang === 'ar' ? 'ar-PS-u-nu-latn' : 'en-GB',
         {year:'numeric', month:'short', day:'numeric', weekday:'short'});
     review.replaceChildren(
         reviewLine('strong', [identity]),
@@ -80,6 +85,25 @@ function options(rows,selected=''){const normSelected=normalizeValidTime(selecte
 function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
 async function load(event) {
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
+ if (walkIn && submit) {
+    const available = !hasClinicalProcedure();
+    walkIn.disabled = !available;
+    walkIn.parentElement.hidden = !available;
+    const now = available && walkIn.checked;
+    submit.textContent = now ? walkIn.dataset.save : bookLabel;
+    for (const field of [date, time]) {
+        field.disabled = now;
+        field.closest('.form-field').hidden = now;
+    }
+    if (now) {
+        request++;
+        abort?.abort();
+        for (const block of [suggestion, pastHint, feedback, retry]) if (block) block.hidden = true;
+        describeBooking();
+        markReady();
+        return;
+    }
+ }
  syncPastDateHint();
  if(config.editing&&config.reschedulable===false&&time.disabled){markReady();return;}
  const checkingConflict = event?.type === 'studio:refresh-slots';
@@ -160,6 +184,7 @@ time.addEventListener('change',()=>{
  if(config.editing)return;
  if(config.selectedTime)preferredTime=normalizeValidTime(time.value);
 });
+walkIn?.addEventListener('change', load);
 booking?.addEventListener?.('studio:refresh-slots',load);
 node.closest('dialog')?.addEventListener('studio:create-open',load);document.addEventListener('studio:appointment-created',()=>{const notice=document.getElementById('booking-created-refresh');if(notice)notice.hidden=false;});
 duration.addEventListener('input',load);
