@@ -5,6 +5,8 @@ namespace App\Services;
 /** Clinic web input and presentation only. Stored evidence and API scales are independent. */
 final class FinanceWebMoney
 {
+    public const FULL_EXPENSE_ONLY = ['salaries', 'inventory_purchase', 'inventory_cogs'];
+
     /** @return array{?float,string,?float,bool} Original amount, unit, rate and display eligibility. */
     public static function original(array $finance, float $total, string $bookedUnit): array
     {

@@ -28,6 +28,12 @@ final class FinanceCreateRetry
         $path = $dialog ? 'finance' : 'finance/expenses/create';
         if ($dialog) {
             $draft['source_modal'] = 'studio_finance_expense';
+            if ($request->getPost('quick_expense') === '1') {
+                $draft['quick_expense'] = '1';
+                if (\App\Services\FinanceSettlementRequestService::validCreationKey($request->getPost('request_key'))) {
+                    $draft['request_key'] = $request->getPost('request_key');
+                }
+            }
         } elseif (!$receipt && is_string($key) && preg_match('/^[0-9a-f]{32}$/D', $key)) {
             $draft['employee_request_key'] = $key;
             if (($draft['expense_category'] ?? '') === 'salaries' && ClinicSchedulingSettings::positiveInt($employee, PHP_INT_MAX)) {

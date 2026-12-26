@@ -15,7 +15,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
     {
         parent::setUp();
         $settings = $this->createMock(SettingsService::class);
-        $settings->method('get')->willReturn('ILS');
+        $settings->method('get')->willReturnCallback(static fn($key) => $key === 'timezone' ? 'UTC' : 'ILS');
         Services::injectMock('settings', $settings);
         helper('settings');
     }
@@ -102,6 +102,25 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertSame(600.00, $state['balance_due']);
         $this->assertSame('2026-11-05', $state['paid_date']);
         $this->assertSame($dueDate, $state['due_date']);
+    }
+
+    public function testQuickExpensePostsOneFullPaymentOnDisplayedDate(): void
+    {
+        $input = ['payment_status'=>'paid', 'payment_method'=>'cash', 'amount_original'=>'12.34',
+            'transaction_date'=>'2026-12-26', 'expense_category'=>'supplies'];
+        $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
+        $calculate = fn(array $changes) => $method->invoke($this->createFinanceControllerWithPost($changes + $input), 12.34, 1.0, [], null, true);
+        self::assertSame(['payment_status'=>'paid', 'amount_paid'=>12.34, 'balance_due'=>0.0,
+            'due_date'=>null, 'paid_date'=>'2026-12-26'], $calculate([]));
+        foreach (['payment_status'=>'partial','amount_paid'=>'12.34','amount_original'=>'10.00','payment_method'=>'',
+            'transaction_date'=>'','expense_category'=>'salaries','discount_amount'=>'1','tax_percentage'=>'5'] as $key=>$value) {
+            try {
+                $calculate([$key=>$value]);
+                self::fail('Unexpected quick payment with ' . $key);
+            } catch (\DomainException $error) {
+                self::assertNotSame('', $error->getMessage());
+            }
+        }
     }
 
     public function testSalaryExpenseFullPaymentCalculation(): void

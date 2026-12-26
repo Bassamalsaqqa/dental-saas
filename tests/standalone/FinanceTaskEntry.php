@@ -3,6 +3,7 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/ImpersonationVisit.php';
 require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
 foreach (['StandaloneReceiptProjection', 'ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
@@ -40,6 +41,8 @@ function config() { return (object) ['enabled' => false]; }
 function has_permission($module, $action) { return in_array("$module:$action", $GLOBALS['grants'], true); }
 function old($key, $default = '') { return $GLOBALS['post'][$key] ?? $default; }
 function session($key = null) {
+    if ($key === 'active_clinic_id') return 7;
+    if ($key === 'user_id') return 42;
     if ($key === '_ci_old_input') return ['post' => $GLOBALS['post']];
     if ($key !== null && isset($GLOBALS['flash']) && array_key_exists($key, $GLOBALS['flash'])) return $GLOBALS['flash'][$key];
     if ($key !== null) return null;
@@ -74,8 +77,8 @@ function view($name, $data = []) { return (new FinanceTaskView($data))->render($
 
 foreach (['en', 'ar'] as $locale) {
     $post = $query = [];
-    $data = ['base_currency' => 'ILS', 'locale' => $locale, 'is_rtl' => $locale === 'ar',
-        'expense_category_options' => ['salaries' => 'Salary', 'laboratory' => 'Lab']];
+    $data = ['base_currency' => 'ILS', 'clinic_today'=>'2026-12-26', 'locale' => $locale, 'is_rtl' => $locale === 'ar',
+        'expense_category_options' => ['salaries' => 'Salary', 'laboratory' => lang('Finance.expenseCategory.laboratory'), 'inventory_purchase'=>'Purchase']];
     $grants = ['finance:view'];
     $viewer = view('finance/index', $data);
     check(!str_contains($viewer, 'finance-create-dialog') && !str_contains($viewer, 'category=salaries'), 'view only');
@@ -136,6 +139,24 @@ foreach (['en', 'ar'] as $locale) {
     $active = view('finance/index', $data + ['receipt_corrections_enabled' => true]);
     check(str_contains($active, esc(lang('ReceiptLink.linkRefund'))) && !str_contains($active, esc(lang('ReceiptLink.refundPaused'))),
         'active receipt refund handoff');
+    $quick = explode('</template>', explode('data-native-template="expense">', $ledger, 2)[1], 2)[0];
+    check(!str_contains($quick, 'value="inventory_purchase"') && str_contains($ledger, 'data-native-create="full-page" href="/finance/expenses/create?category=laboratory'), 'specialized bills stay separate');
+    if (($argv[1] ?? '') === '--render' && ($argv[2] ?? '') === $locale) {
+        if (($argv[3] ?? '') === 'full') unset($data['clinic_today']);
+        echo view('finance/partials/studio_create_dialog', $data);
+        exit;
+    }
+    check(str_contains($quick, 'data-quick-expense') && str_contains($quick, 'value="2026-12-26"')
+        && str_contains($quick, 'name="payment_status" value="paid"') && !str_contains($quick, 'name="counterparty_name"')
+        && !str_contains($quick, 'name="amount_paid"') && substr_count($quick, ' required') === 4, 'short paid expense');
+    $failed = ['source_modal'=>'studio_finance_expense','quick_expense'=>'1','currency'=>'ILS',
+        'expense_category'=>'laboratory','payment_method'=>'cash','amount_original'=>'12.34','notes'=>'<test>'];
+    $recovered = view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$failed,'error'=>'Fixture expense rejected']]);
+    check(str_contains($recovered, 'value="12.34"') && str_contains($recovered, 'value="laboratory" selected')
+        && str_contains($recovered, 'value="cash" selected') && str_contains($recovered, '&lt;test&gt;')
+        && substr_count($recovered, 'Fixture expense rejected') === 1, 'quick expense recovery');
+    $failed['currency']='USD';
+    check(!str_contains(view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$failed,'error'=>'Changed']]), 'data-quick-expense'), 'no silent currency change');
     $salary = '/finance/expenses/create?category=salaries&amp;return_to=finance';
     check(str_contains($ledger, 'data-native-create="full-page" href="' . $salary . '"'), 'salary full page');
     check(substr_count($ledger, 'href="' . $salary . '"') === 2 && !str_contains($ledger, 'value="salaries"')

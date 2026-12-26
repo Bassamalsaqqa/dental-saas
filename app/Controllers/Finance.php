@@ -577,7 +577,7 @@ class Finance extends BaseController
         return $this->normalizeFinanceSettlementInput($finance, $maxBaseAmount);
     }
 
-    private function buildExpensePaymentState(float $totalAmount, float $rate, array $before = [], ?float $settled = null): array
+    private function buildExpensePaymentState(float $totalAmount, float $rate, array $before = [], ?float $settled = null, bool $quick = false): array
     {
         $today = $this->dbClinicToday((int) session('active_clinic_id'));
         $oldPaid = round((float) ($before['amount_paid'] ?? 0), 2);
@@ -587,6 +587,15 @@ class Finance extends BaseController
         $paidDate = $this->normalizePostedDateOnly('paid_date');
         $dueDate = $this->request->getPost('due_date') === null
             ? ($before['due_date'] ?? null) : $this->normalizePostedDateOnly('due_date');
+        if ($quick) {
+            if ($before || $settled !== null || $status !== 'paid' || $rate !== 1.0 || $raw !== null
+                || $paidDate || $dueDate || in_array($this->request->getPost('expense_category'), FinanceWebMoney::FULL_EXPENSE_ONLY, true)
+                || $this->request->getPost('discount_amount') !== null || $this->request->getPost('tax_percentage') !== null) {
+                throw new \DomainException(lang('Finance.billPaymentDetailsRequired'));
+            }
+            $raw = $this->request->getPost('amount_original');
+            $paidDate = $this->normalizePostedDateOnly('transaction_date');
+        }
         if ($raw !== null && $raw !== '' && !FinanceWebMoney::valid($raw)) {
             throw new \DomainException(lang('Finance.twoDecimalAmount'));
         }
@@ -1125,6 +1134,7 @@ class Finance extends BaseController
         $data = $this->expenseChoices((int) $clinicId) + [
             'title' => 'Finance Management',
             'ledger_return' => \App\Libraries\PatientHistoryReturn::restoreFinance(session(), $this->request->getGet('ledger_ref')),
+            'clinic_today' => $this->clinicToday()->format('Y-m-d'),
             'overview_start' => $startDate,
             'overview_end' => $endDate,
             'finances' => [], // Data will be loaded via AJAX
@@ -1306,8 +1316,12 @@ class Finance extends BaseController
             }
         }
         $receiptFingerprint = null;
-        if ($receipt || $hasEmployee) {
-            $terms = $this->settlementInput();
+        $quick = $this->request->getPost('quick_expense') === '1';
+        if ($quick && ($receipt || $hasEmployee || $this->request->getPost('source_modal') !== 'studio_finance_expense')) {
+            return $this->retryCreateExpense($receipt, lang('Finance.billPaymentDetailsRequired'));
+        }
+        if ($receipt || $hasEmployee || $quick) {
+            $terms = $quick ? $this->request->getPost() : $this->settlementInput();
             if ($attachmentFile && $attachmentFile->isValid()) {
                 $digest = hash_file('sha256', $attachmentFile->getTempName());
                 if ($digest === false) {
@@ -1319,7 +1333,9 @@ class Finance extends BaseController
                     'sha256' => $digest,
                 ];
             }
-            $receiptFingerprint = hash('sha256', json_encode($this->settlementRequests()->terms($terms), JSON_THROW_ON_ERROR));
+            if (!$quick) {
+                $receiptFingerprint = hash('sha256', json_encode($this->settlementRequests()->terms($terms), JSON_THROW_ON_ERROR));
+            }
         }
         $transactionStarted = false;
         $commitAttempted = false;
@@ -1333,6 +1349,17 @@ class Finance extends BaseController
             }
 
             $this->storageService->lockUploadClinic($this->db, (int) $clinicId);
+            if ($quick) {
+                unset($terms[config('Security')->tokenName], $terms['return_to'], $terms['source_modal']);
+                $terms['transaction_type'] = 'expense';
+                $terms['creation_identity'] = '1';
+                unset($terms['patient_id'], $terms['examination_id']);
+                $claim = $this->settlementRequests()->claimCreation((int)$clinicId, $this->resolveActorUserId(), $terms);
+                if ($claim['replayed']) {
+                    $this->db->transRollback();
+                    return $this->redirectAfterWorkflow('finance', ['finance'])->with('success', lang('Finance.settlementReplay'));
+                }
+            }
             $employeeClaim = null;
             if ($hasEmployee) {
                 $employeeClaim = $employees->claim((int) $clinicId, $this->resolveActorUserId(), (int) $employee, $employeeKey, $receiptFingerprint);
@@ -1367,7 +1394,7 @@ class Finance extends BaseController
             }
 
             $rules = [
-                'counterparty_name' => ($hasEmployee ? 'permit_empty' : 'required') . '|max_length[150]',
+                'counterparty_name' => ($hasEmployee || $quick ? 'permit_empty' : 'required') . '|max_length[150]',
                 'supplier_id' => 'permit_empty|integer',
                 'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
                 'amount_original' => 'required|decimal|greater_than[0]',
@@ -1403,6 +1430,9 @@ class Finance extends BaseController
             $currency = $this->request->getPost('currency') ?: settings()->get('currency', 'ILS');
             $baseCurrency = (new \App\Services\FinanceBookedCurrency($this->db))->current((int) $clinicId, settings()->get('currency', 'ILS'));
             try {
+                if ($quick && $currency !== $baseCurrency) {
+                    throw new \DomainException(lang('Finance.quickCurrencyChanged'));
+                }
                 [$amountOriginal, $exchangeRate, $amount, $discountAmount, $taxPercentage, $taxAmount, $totalAmount]
                     = $this->documentTotals($amountOriginal, $currency === $baseCurrency);
             } catch (\DomainException | \InvalidArgumentException $e) {
@@ -1411,7 +1441,7 @@ class Finance extends BaseController
             }
             $paymentMethod = $this->request->getPost('payment_method');
             try {
-                $expensePaymentState = $this->buildExpensePaymentState($totalAmount, $exchangeRate);
+                $expensePaymentState = $this->buildExpensePaymentState($totalAmount, $exchangeRate, quick: $quick);
             } catch (\DomainException $e) {
                 $this->db->transRollback();
                 return $this->retryCreateExpense($receipt, $e->getMessage());
@@ -1524,6 +1554,9 @@ class Finance extends BaseController
                 $this->rollbackFinanceUpload($undoUpload ?? null);
                 $transactionStarted = false;
                 return $this->retryCreateExpense($receipt, lang('Finance.expenseSaveFailed'));
+            }
+            if ($quick) {
+                $this->settlementRequests()->completeCreation($claim, $financeId);
             }
             $undoUpload = null;
             $commitAttempted = true;
@@ -2744,7 +2777,8 @@ class Finance extends BaseController
                 'settlement_revision' => $requestClaim['snapshot']['revision'],
             ];
             $rules = [
-                'counterparty_name' => 'required|max_length[150]',
+                'counterparty_name' => (trim((string)($before['counterparty_name'] ?? '')) === ''
+                    && $this->request->getPost('expense_category') !== 'salaries' ? 'permit_empty' : 'required') . '|max_length[150]',
                 'supplier_id' => 'permit_empty|integer',
                 'expense_category' => 'required|in_list[' . implode(',', array_keys($this->getExpenseCategoryOptions())) . ']',
                 'amount_original' => 'required|decimal|greater_than[0]',

@@ -61,7 +61,8 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 </section>
 <?php if ($canRecord): ?>
         <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
-            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
+            <a class="money-task-choice" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance'), 'attr') ?>"><?= esc(lang('Finance.otherMoneyReceived')) ?></a>
+            <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=laboratory', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordLabBill')) ?></a>
             <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordSalary')) ?></a>
         </div></section>
 <?php endif ?>

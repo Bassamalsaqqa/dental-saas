@@ -12,7 +12,7 @@ namespace {
 
     if (PHP_SAPI !== 'cli') exit(2);
     foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
-        'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
+        'Services/FinanceSettlementRequestService', 'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
         require dirname(__DIR__, 2) . '/app/' . $file . '.php';
     }
     function expect(bool $ok, string $case): void {
@@ -36,6 +36,10 @@ namespace {
         public function removeTempdata(string $key): void { unset($this->temporary[$key]); }
     };
     $key = str_repeat('a', 32);
+    $fixture->post = ['source_modal'=>'studio_finance_expense', 'quick_expense'=>'1', 'request_key'=>$key,
+        'amount_original'=>'12.34', 'currency'=>'ILS', 'transaction_date'=>'2026-12-26', 'notes'=>'test'];
+    $retry = FinanceCreateRetry::expense($fixture, null);
+    expect($retry['path'] === 'finance' && $retry['draft'] == $fixture->post, 'keep the same paid expense identity');
     $fixture->post = ['employee_id'=>'87', 'employee_request_key'=>$key, 'expense_category'=>'salaries',
         'notes'=>'Pay & review', 'amount_original'=>'', 'description'=>['bad'], 'attachment'=>'file',
         'source_modal'=>'studio_finance_expense', 'rendered_context'=>'old', 'password'=>'private'];

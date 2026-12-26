@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'quickPaid' => 'Paid in full',
+    'quickBillHelp' => 'For an unpaid or partly paid bill, another currency or taxes, open the full page.',
+    'quickCurrencyChanged' => 'Clinic currency changed. Review the currency and amount before saving.',
     'creationFields' => [
         'patient_id' => 'Select a patient.',
         'transaction_type' => 'Choose the entry type.',
