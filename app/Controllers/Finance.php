@@ -1108,8 +1108,11 @@ class Finance extends BaseController
                 }
                 if ($ids = \App\Services\FinanceDaySummary::visibleDirectFinanceIds($receipts['day'] ?? [])) {
                     $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,amount,total_amount,amount_original,amount_paid,balance_due,liquidity_account,currency,exchange_rate,discount_amount,tax_amount,payment_method,paid_date,transaction_date,examination_id,source_entity_type,source_entity_id,created_at')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
-                    $projectedRecs = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($recs, (int) $clinicId);
-                    $dayRestrictions = (new \App\Services\ReceiptAllocation($this->db))->batchLedgerRestrictions((int) $clinicId, $projectedRecs, $receiptDay);
+                    $projection = new \App\Services\StandaloneReceiptProjection($this->db);
+                    $children = $projection->ledgerPayments($recs, (int) $clinicId);
+                    $projectedRecs = $projection->withBalances($recs, (int) $clinicId, $children);
+                    $dayRestrictions = (new \App\Services\ReceiptAllocation($this->db))
+                        ->batchLedgerRestrictions((int) $clinicId, $projectedRecs, $receiptDay, $children);
                     $receipts['day'] = \App\Services\FinanceDaySummary::withAuthoritativeVoidStatus($receipts['day'], $projectedRecs, $dayRestrictions);
                 }
             } catch (\Throwable $e) {
@@ -5145,12 +5148,15 @@ class Finance extends BaseController
 
             // Get data
             $finances = $this->financeModel->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
-            $finances = (new \App\Services\StandaloneReceiptProjection($this->db))->withBalances($finances, (int) $clinicId);
             $canCorrectList = $this->hasActorPermission('finance', 'edit')
                 && !session('is_impersonating') && !session('global_mode')
                 && \App\Services\ReceiptAllocation::writesEnabled();
+            $projection = new \App\Services\StandaloneReceiptProjection($this->db);
+            $children = $canCorrectList ? $projection->ledgerPayments($finances, (int) $clinicId) : null;
+            $finances = $projection->withBalances($finances, (int) $clinicId, $children);
+            $today = $canCorrectList ? $this->dbClinicToday((int) $clinicId) : null;
             $advisoryReasons = $canCorrectList
-                ? (new \App\Services\ReceiptAllocation($this->db))->batchLedgerRestrictions((int) $clinicId, $finances, $this->dbClinicToday((int) $clinicId))
+                ? (new \App\Services\ReceiptAllocation($this->db))->batchLedgerRestrictions((int) $clinicId, $finances, $today, $children)
                 : [];
 
             $expenses = array_filter($finances, static fn($row) => $row['transaction_type'] === 'expense');
@@ -5162,7 +5168,7 @@ class Finance extends BaseController
                     (int) $clinicId,
                     $invoices,
                     (string) settings()->get('currency', 'ILS'),
-                    $this->dbClinicToday((int) $clinicId)
+                    $today ?? $this->dbClinicToday((int) $clinicId)
                 )
                 : [];
             $data = [];

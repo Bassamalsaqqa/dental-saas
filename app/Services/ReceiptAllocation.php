@@ -256,9 +256,10 @@ final class ReceiptAllocation
 
     /**
      * Batched advisory eligibility for payment rows on a patient ledger or finance list (O(1) queries, zero N+1).
+     * Optional payments must be the complete clinic-scoped history grouped by parent, before display filters.
      * Returns [financeId => reasonCode] for restricted payment rows; omits rows with no advisory restriction.
      */
-    public function batchLedgerRestrictions(int $clinic, array $finances, string $today): array
+    public function batchLedgerRestrictions(int $clinic, array $finances, string $today, ?array $paymentsByFinance = null): array
     {
         $reasons = [];
         $candidates = [];
@@ -324,7 +325,7 @@ final class ReceiptAllocation
         }
         foreach ($units as $unit => $unitRows) {
             foreach (array_chunk(array_intersect_key($unitRows, $candidates), 500, true) as $batch) {
-                $reasons += $this->batchPaymentEvidenceIssues($clinic, $unit, $batch);
+                $reasons += $this->batchPaymentEvidenceIssues($clinic, $unit, $batch, $paymentsByFinance);
             }
         }
         $candidates = array_diff_key($candidates, $reasons);
@@ -386,14 +387,11 @@ final class ReceiptAllocation
     }
 
     /** Check every child against the same link evidence as inspect(), independently of booked balances. */
-    private function batchPaymentEvidenceIssues(int $clinic, string $unit, array $batch): array
+    private function batchPaymentEvidenceIssues(int $clinic, string $unit, array $batch, ?array $payments): array
     {
-        $payments = $history = $issues = [];
+        $history = $issues = [];
         $ids = array_keys($batch);
-        foreach ($this->db->table('finance_payments')->where('clinic_id', $clinic)
-            ->whereIn('finance_id', $ids)->get()->getResultArray() as $payment) {
-            $payments[$payment['finance_id']][] = $payment;
-        }
+        $payments ??= (new StandaloneReceiptProjection($this->db))->ledgerPayments($batch, $clinic);
         // The balance projection identifies linked receipts but omits the child IDs and dates.
         $linked = array_keys(array_filter($batch, static fn(array $row): bool => isset($row['standalone_receipt'])));
         if ($linked) {

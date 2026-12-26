@@ -1029,9 +1029,6 @@ class Patient extends BaseController
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
         $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
-        if ($canViewFinance) {
-            $finances = (new \App\Services\StandaloneReceiptProjection($historyDb))->withBalances($finances, (int)$clinicId);
-        }
         $directIds = array_fill_keys(array_column(array_filter($finances,
             static fn(array $row): bool => !empty($row['standalone_receipt'])
         ), 'id'), true);
@@ -1053,21 +1050,22 @@ class Patient extends BaseController
             );
             $ledgerLoaded = count($finances) + count($financeSettlements) <= 100 || ($historyQuery['tab'] ?? '') === 'finances';
             if ($ledgerLoaded) {
+                // Only the full trail includes unexpected children on unlinked receipts.
+                $paymentsByFinance = [];
+                foreach ($moneyTrail['payment_rows'] as $payment) {
+                    $paymentsByFinance[$payment['finance_id']][] = $payment;
+                }
                 $receiptRestrictions = (new \App\Services\ReceiptAllocation($historyDb))
-                    ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday);
+                    ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday, $paymentsByFinance);
             }
             if ($ledgerLoaded && $financeSettlements
                 && !session('global_mode') && has_permission('finance', 'edit')) {
-                $paymentsByInvoice = [];
-                foreach ($financeSettlements as $payment) {
-                    $paymentsByInvoice[$payment['finance_id']][] = $payment;
-                }
                 $invoices = array_filter($finances, static fn(array $row): bool =>
-                    isset($invoiceIds[$row['id']], $paymentsByInvoice[$row['id']]));
+                    isset($invoiceIds[$row['id']], $paymentsByFinance[$row['id']]));
                 $financeBooking = new \App\Services\FinanceBookedCurrency($historyDb);
                 foreach (array_chunk($invoices, 500) as $batch) {
                     $compatible = $financeBooking->compatibleActions(
-                        (int) $clinicId, $batch, (string) settings()->get('currency', 'ILS'), $paymentsByInvoice
+                        (int) $clinicId, $batch, (string) settings()->get('currency', 'ILS'), $paymentsByFinance
                     );
                     foreach ($compatible as $invoiceId => $verified) {
                         if (isset($patientAccount['invoices'][$invoiceId])) {

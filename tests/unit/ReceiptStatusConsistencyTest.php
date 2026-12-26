@@ -320,7 +320,8 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
         $posData = strpos($controller, 'public function getFinancesData()');
         $posEndData = strpos($controller, 'private function validExport(', $posData);
         $dataMethod = substr($controller, $posData, $posEndData - $posData);
-        self::assertSame(1, substr_count($dataMethod, 'StandaloneReceiptProjection($this->db))->withBalances('));
+        self::assertSame(1, substr_count($dataMethod, 'new \App\Services\StandaloneReceiptProjection($this->db)'));
+        self::assertSame(1, substr_count($dataMethod, '$projection->withBalances('));
         self::assertStringContainsString('StandaloneReceiptProjection::status($finance, $booked)', $dataMethod);
 
         // Verify studio_money_config exposes effective status labels and breakdown labels.
@@ -459,6 +460,7 @@ final class ReceiptStatusConsistencyTest extends CIUnitTestCase
             $service = new ReceiptAllocation($db);
             $detail = $service->inspect(7, $receipt, $today, $history, $children);
             $reasons = $service->batchLedgerRestrictions(7, [$receipt], $today);
+            self::assertSame($reasons, $service->batchLedgerRestrictions(7, [$receipt], $today, [17 => $children]));
             $day = FinanceDaySummary::withAuthoritativeVoidStatus(['rows' => [
                 ['id' => 17, 'event_source' => 'direct_transaction', 'group' => 'gross', 'finance_id' => 17],
             ]], [$receipt], $reasons);

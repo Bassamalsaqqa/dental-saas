@@ -620,6 +620,67 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertArrayHasKey($ils, $requests->issue($this->clinic, $this->actor, 'refund', [$current])['reversible']);
     }
 
+    public function testMixedLedgerReadsStayBatchedAndIncludeRefundsOutsideTheDay(): void
+    {
+        $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
+        $today = gmdate('Y-m-d');
+        [$invoice, $first, $second] = $this->paidInvoice('HISTORY', siblings: 2);
+        $this->db->table('finance_payments')->insert([
+            'clinic_id' => $this->clinic, 'finance_id' => $invoice, 'related_payment_id' => $first,
+            'type' => 'refund', 'amount' => '50.00', 'currency' => 'ILS', 'amount_original' => '50.00',
+            'exchange_rate' => '1.000000', 'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
+            'payment_date' => gmdate('Y-m-d', strtotime('+1 day')), 'created_by' => $this->actor,
+            'created_at' => $today . ' 11:00:00', 'updated_at' => $today . ' 11:00:00',
+        ]);
+        $this->insertFinance(['transaction_id' => 'MISSING', 'currency' => '', 'paid_date' => $today, 'transaction_date' => $today]);
+        $counts = [];
+        $pairs = 0;
+        foreach ([1, 40] as $size) {
+            while ($pairs < $size) {
+                $pairs++;
+                $this->insertFinance(['transaction_id' => "DIRECT-$pairs", 'paid_date' => $today, 'transaction_date' => $today]);
+                $this->paidInvoice("INVOICE-$pairs");
+            }
+            foreach (['finance?day_page=1', "patient/$this->patient?tab=finances", 'finance/getFinancesData'] as $path) {
+                $reads = ['links' => 0, 'children' => 0, 'clinic_dates' => 0];
+                $total = 0;
+                $listener = static function ($query) use (&$reads, &$total): void {
+                    $total++;
+                    $sql = str_replace('`', '', $query->getQuery());
+                    if (preg_match('/FROM finance_receipt_links\s+WHERE .*receipt_id IN/is', $sql)) $reads['links']++;
+                    if (preg_match('/FROM finance_payments\s+WHERE clinic_id = \d+\s+AND finance_id IN/i', $sql)) $reads['children']++;
+                    if (str_contains($sql, "setting_key IN ('date_format','time_format','timezone')")) $reads['clinic_dates']++;
+                };
+                \CodeIgniter\Events\Events::on('DBQuery', $listener);
+                try {
+                    $list = $path === 'finance/getFinancesData';
+                    $page = $list
+                        ? $this->webPost($path, ['draw' => '1', 'start' => '0', 'length' => '100'],
+                            ['X-Requested-With' => 'XMLHttpRequest', 'Accept' => 'application/json'])
+                        : $this->withSession()->withHeaders([])->get($path);
+                } finally {
+                    \CodeIgniter\Events\Events::removeListener('DBQuery', $listener);
+                }
+                $page->assertStatus(200);
+                $counts[$size][$path] = $total;
+                self::assertSame(1, $reads['links'], $path);
+                self::assertSame(1, $reads['children'], $path);
+                self::assertSame(str_starts_with($path, 'patient/') ? 0 : 1, $reads['clinic_dates'], $path);
+                if ($list) {
+                    $rows = array_column(json_decode($page->getJSON(), true, flags: JSON_THROW_ON_ERROR)['data'], null, 'transaction_id');
+                    self::assertFalse($rows['MISSING']['can_correct_receipt']);
+                    self::assertTrue($rows['DIRECT-1']['can_correct_receipt']);
+                } elseif ($size === 1 || $path === 'finance?day_page=1') {
+                    self::assertSame(0, preg_match("/correct_receipt={$first}[&#]/", $page->getBody()), $path);
+                    self::assertSame(1, preg_match("/correct_receipt={$second}[&#]/", $page->getBody()), $path);
+                }
+            }
+        }
+        foreach ($counts[1] as $path => $initial) {
+            self::assertLessThanOrEqual($initial, $counts[40][$path], $path);
+        }
+    }
+
     public function testDailyReceiptsKeepCollidingPayoutAndPaymentIdsDistinct(): void
     {
         $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);

@@ -190,7 +190,9 @@ final class FinanceObligationReadService
 
         $ids = array_keys($targets);
         $sql = (new InvoiceCorrectionReadService($this->db))->datedReceivableProjection($clinic, '9999-12-31', $ids);
-        $parents = $this->db->query($this->withHistory($sql, '9999-12-31'))->getResultArray();
+        $history = $this->withHistory($sql, '9999-12-31');
+        $parents = $this->db->query("SELECT id, patient_id, payment_status, created_at, booked_currency,
+            cash, outgoing, payment_count, history_unknown FROM ({$history}) p")->getResultArray();
         $payments = [];
         foreach ((new MoneyTrailService($this->db))->paymentRows($clinic, $ids) as $row) {
             $payments[(int) $row['finance_id']][] = $row;
@@ -245,21 +247,12 @@ final class FinanceObligationReadService
             return $actions;
         }
         $projection = new InvoiceCorrectionReadService($this->db);
-        $paymentCounts = [];
         $positions = [];
         foreach (array_chunk(array_keys($byId), 500) as $batch) {
-            $placeholders = implode(',', array_fill(0, count($batch), '?'));
-            $countRows = $this->db->query(
-                'SELECT finance_id, COUNT(*) AS cnt FROM ' . $this->table('finance_payments')
-                . " WHERE clinic_id = ? AND finance_id IN ({$placeholders}) GROUP BY finance_id",
-                array_merge([$clinic], $batch)
-            )->getResultArray();
-            foreach ($countRows as $cr) {
-                $paymentCounts[(int) $cr['finance_id']] = (int) $cr['cnt'];
-            }
+            // The same projection counts all children independently of the dated ones.
             $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
             $posRows = $this->db->query(
-                "SELECT id, history_unknown, booked_currency currency, payment_count, ledger_settled,
+                "SELECT id, history_unknown, booked_currency currency, payment_count, all_payment_count, ledger_settled,
                     CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
                  FROM ({$sql}) p"
             )->getResultArray();
@@ -273,7 +266,7 @@ final class FinanceObligationReadService
             $evaluated = FinanceDocumentSummary::invoicePosition(
                 $row,
                 $position,
-                $paymentCounts[$id] ?? 0,
+                (int) ($position['all_payment_count'] ?? -1),
                 $unit,
                 $baseCurrency,
                 $today

@@ -10,7 +10,7 @@ final class StandaloneReceiptProjection
 {
     public function __construct(private BaseConnection $db) {}
 
-    public function withBalances(array $rows, int $clinic): array
+    private static function receiptIds(array $rows, int $clinic): array
     {
         $ids = [];
         foreach ($rows as $row) {
@@ -19,7 +19,27 @@ final class StandaloneReceiptProjection
                 $ids[] = (int) $row['id'];
             }
         }
-        if ($clinic <= 0 || !$ids) {
+        return $clinic > 0 ? $ids : [];
+    }
+
+    /** Complete child history for both the balance and correction checks on a ledger page. */
+    public function ledgerPayments(array $rows, int $clinic): array
+    {
+        $payments = [];
+        foreach (array_chunk(self::receiptIds($rows, $clinic), 500) as $ids) {
+            foreach ($this->db->table('finance_payments')->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $ids)->get()->getResultArray() as $payment) {
+                $payments[$payment['finance_id']][] = $payment;
+            }
+        }
+        return $payments;
+    }
+
+    /** Only pass complete clinic-scoped child history, never the day's cash events. */
+    public function withBalances(array $rows, int $clinic, ?array $paymentsByFinance = null): array
+    {
+        $ids = self::receiptIds($rows, $clinic);
+        if (!$ids) {
             return $rows;
         }
 
@@ -37,7 +57,13 @@ final class StandaloneReceiptProjection
         }
         $unlinkedIds = array_values(array_diff($ids, array_map('intval', array_keys($history))));
         $ambiguousIds = [];
-        if ($unlinkedIds && $this->db->tableExists('finance_payments')) {
+        if ($paymentsByFinance !== null) {
+            foreach ($unlinkedIds as $id) {
+                if (self::hasUnlinkedReversal([], $paymentsByFinance[$id] ?? [])) {
+                    $ambiguousIds[$id] = true;
+                }
+            }
+        } elseif ($unlinkedIds && $this->db->tableExists('finance_payments')) {
             foreach (array_chunk($unlinkedIds, 500) as $batch) {
                 $reversals = $this->db->table('finance_payments')
                     ->select('finance_id')->distinct()
