@@ -1101,8 +1101,8 @@ class Finance extends BaseController
             try {
                 $receiptDay = $this->dbClinicToday((int) $clinicId);
                 $receipts = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts((int) $clinicId, $receiptDay, (int) $this->request->getGet('day_page'));
-                if (!empty($receipts['day']['rows']) && $this->hasActorPermission('finance', 'edit')
-                    && !session('is_impersonating') && !session('global_mode')) {
+                if (!empty($receipts['day']['rows']) && !session('global_mode')
+                    && $this->hasActorPermission('finance', 'edit')) {
                     $receipts['day']['invoice_receipts'] = (new \App\Services\FinanceObligationReadService($this->db))
                         ->invoiceReceiptActions((int) $clinicId, $receipts['day']['rows'], (string) $receipts['currency']);
                 }

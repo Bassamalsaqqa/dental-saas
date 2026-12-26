@@ -314,6 +314,8 @@ $receiptWritesEnabled = property_exists($receiptCheckoutConfig, 'receiptLinksEna
     && $receiptCheckoutConfig->receiptLinksEnabled === true;
 $sessionRestricted = (bool) (session('is_impersonating') || session('global_mode'));
 $canCorrectStandalonePayments = $canEditFinance && !$sessionRestricted && $receiptWritesEnabled;
+include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
+$invoiceSessionRestricted = session('global_mode') || (session('is_impersonating') && !$studioImpersonating);
 $openInvoiceId = array_key_first($eligibleInvoices);
 $ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
 
@@ -487,7 +489,7 @@ foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
         $parentBookedUnit = (string) ($financeLookup[$financeId]['booked_currency'] ?? '');
         if (!$canEditFinance) {
             $settlementRestriction = lang('ReceiptLink.reasonViewOnly');
-        } elseif ($sessionRestricted) {
+        } elseif ($invoiceSessionRestricted) {
             $settlementRestriction = lang('ReceiptLink.reasonSessionRestricted');
         } elseif ($parentStatus === 'unknown') {
             $settlementRestriction = lang('ReceiptLink.invoiceBalanceUnavailableReason');

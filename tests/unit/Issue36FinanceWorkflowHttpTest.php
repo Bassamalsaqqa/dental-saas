@@ -655,6 +655,83 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('id="provider-allocation-' . $payout . '"', $target);
     }
 
+    public function testInvoiceShortcutsMatchDetailDuringValidatedVisitsButStandaloneCorrectionsStayHidden(): void
+    {
+        [$invoice, $first, $second] = $this->paidInvoice('VISIT-INVOICE', siblings: 2);
+        [, $blocked] = $this->paidInvoice('VISIT-BAD-RATE', 'ILS', '1.500000');
+        $today = gmdate('Y-m-d');
+        $standalone = $this->insertFinance(['transaction_id' => 'VISIT-DIRECT', 'paid_date' => $today,
+            'transaction_date' => $today, 'created_at' => $today . ' 10:00:00']);
+
+        // Only this test's synthetic operator gets an assignment. Keep the ordinary editor
+        // membership to exercise the fallback when a visit is stale or no longer authorized.
+        $platformRole = (new \App\Services\PermissionService($this->db))->getSuperAdminRoleId();
+        self::assertNotNull($platformRole);
+        $assignment = ['user_id' => $this->actor, 'role_id' => $platformRole];
+        $this->db->table('user_roles')->insert($assignment + ['assigned_by' => $this->actor, 'is_active' => 1]);
+        $member = session()->get();
+        $visit = ['is_impersonating' => true, 'impersonated_clinic_id' => $this->clinic] + $member;
+        $get = function (string $path, array $context): string {
+            $page = $this->withSession($context)->withHeaders([])->get($path);
+            $page->assertStatus(200);
+            return $page->getBody();
+        };
+        $day = 'finance?day_page=1';
+        self::assertStringNotContainsString('id="finance-day-rows"', $get($day, $visit));
+        $this->db->table('plans')->where('id', $this->plan)->update(['features_json' => '{"finance_reports":{"enabled":true}}']);
+        $paths = ["patient/$this->patient?tab=finances", $day];
+        $detail = $get("finance/$invoice?correct_receipt=$first", $visit);
+        self::assertStringContainsString('data-preselect-receipt="' . $first . '"', $detail);
+        self::assertStringContainsString('data-finance-void-payment="' . $first . '"', $detail);
+        self::assertStringNotContainsString('data-rl-form=', $get("finance/$standalone?correct=1", $visit));
+        $expected = $visible = [];
+        foreach ($paths as $path) {
+            $html = $get($path, $visit);
+            self::assertStringContainsString('VISIT-DIRECT', $html);
+            self::assertStringNotContainsString('correct=1#receipt-links', $html);
+            self::assertStringNotContainsString('correct_receipt=' . $blocked, $html);
+            $doc = new \DOMDocument();
+            $doc->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR);
+            $xpath = new \DOMXPath($doc);
+            $expected[$path]['evidence warning'] = true;
+            $visible[$path]['evidence warning'] = str_contains($doc->textContent, lang('ReceiptLink.reasonReversalEvidenceMissing'));
+            foreach ([$first, $second] as $receipt) {
+                $link = "//a[contains(@href,'/finance/$invoice?') and contains(@href,'correct_receipt=$receipt')"
+                    . " and contains(@href,'#receipt-$receipt')]";
+                $expected[$path][$receipt] = 1;
+                $visible[$path][$receipt] = $xpath->query($link)->length;
+            }
+        }
+        self::assertSame($expected, $visible);
+        $assertRestricted = static function (array $context) use ($paths, $get, $first): void {
+            foreach ($paths as $path) {
+                $html = $get($path, $context);
+                self::assertStringContainsString("#receipt-$first", $html);
+                self::assertStringNotContainsString('correct_receipt=', $html);
+                self::assertStringNotContainsString('correct=1#receipt-links', $html);
+            }
+        };
+        $assertRestricted(['impersonated_clinic_id' => null] + $visit);
+        $assertRestricted(['impersonated_clinic_id' => $this->otherClinic] + $visit);
+        foreach ($paths as $path) {
+            foreach ([[['global_mode' => true], 403], [['active_clinic_id' => null], 422]] as [$invalid, $status]) {
+                $this->withSession($invalid + $visit)->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])->get($path)->assertStatus($status);
+            }
+        }
+
+        $this->db->table('user_roles')->where($assignment)->update(['is_active' => 0]);
+        $assertRestricted($visit);
+        $revoke = function (string $action): void {
+            $id = $this->db->table('permissions')->where(['module' => 'finance', 'action' => $action])->get()->getRow('id');
+            $this->db->table('role_permissions')->where(['role_id' => $this->role, 'permission_id' => $id])->delete();
+        };
+        $revoke('reports');
+        self::assertStringNotContainsString('id="finance-day-rows"', $get($day, $member));
+        $revoke('view');
+        $this->withSession($member)->withHeaders(['X-Requested-With' => 'XMLHttpRequest'])->get($day)->assertStatus(403);
+        self::assertStringNotContainsString('VISIT-DIRECT', $get($paths[0], $member));
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith([['edit']], 'create and delete without edit')]
     #[\PHPUnit\Framework\Attributes\TestWith([['create', 'edit', 'delete']], 'finance view and reports only')]
     public function testTimelineTargetsEachReceiptAndViewOnlyDailyLedgerCannotCorrect(array $revoke): void

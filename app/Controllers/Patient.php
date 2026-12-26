@@ -1057,7 +1057,7 @@ class Patient extends BaseController
                     ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday);
             }
             if ($ledgerLoaded && $financeSettlements
-                && has_permission('finance', 'edit') && !session('is_impersonating') && !session('global_mode')) {
+                && !session('global_mode') && has_permission('finance', 'edit')) {
                 $paymentsByInvoice = [];
                 foreach ($financeSettlements as $payment) {
                     $paymentsByInvoice[$payment['finance_id']][] = $payment;
