@@ -4,22 +4,13 @@
 
 ## Issue 36 · Payment corrections · 26 December 2026
 
-Local [PR 37 follow-up](https://github.com/Bassamalsaqqa/dental-saas/pull/37#pullrequestreview-6509524395) · [Correction rules](FINANCE_CURRENT_STATE.md#payment-corrections). Synthetic results reproduce [reported symptoms](https://github.com/Bassamalsaqqa/dental-saas/issues/36) without establishing any live clinic’s history.
+[Draft PR 37](https://github.com/Bassamalsaqqa/dental-saas/pull/37) · [Issue 36](https://github.com/Bassamalsaqqa/dental-saas/issues/36) · [Correction rules](FINANCE_CURRENT_STATE.md#payment-corrections). After independent review of the 53 paths changed since `24c50ec7`, the [guard](../scripts/ci/frontend_rebuild_guard.php) pins application commit `39827dc8954645a9a486c2dfa7ac2e90c5e88300`. The fixed baseline remains `c2cd9906`. Of 321 views, 288 still await acceptance.
 
-| Surface | Role | Observed result |
-| --- | --- | --- |
-| Patient → Finances, writes enabled | Cashier and viewer | Three Paid records lacked verified balances. The Unknown invoice blocked collection. Only the cashier could correct or classify eligible receipts. |
-| Edit and Bearer PUT | Editor | Reproduced the draft’s refund rewrite. Payments, direct refunds and adjustments now reject changed terms. Audited notes preserved balances. Receipt links blocked edits. |
-| Invoice detail | Cashier | One Void action showed the reversible remainder. Replay and a second refund left the other equal-value receipt unchanged. Each lost-response test recorded one void (EN/AR). |
-| Standalone receipt | Editor | Verified classification, apply, move, release and refund. Voided a separate duplicate. Tested replacement replay and conflict. |
-| Patient ledger, Finance list and Daily | Cashier and viewer | Correct and Edit restored Finance filters, page and focus. Patient returns worked beyond 100 rows. Daily hid ineligible actions. |
-| Source links and clinic visits | Authorized and restricted roles | Verified permitted and restricted contract and examination links, unchanged provider shares, validated administrator visits and cross-clinic denial. |
+- **Synthetic checks** covered posted edits, exact receipt selection, concurrent retries, permissions and clinic boundaries. Summaries withheld totals when receipt evidence conflicted. API retries with create-only access returned the original response or just its ID, without later edits. The routed MariaDB suite passed 41 tests with 881 assertions. After the locale test fix at `448faedb`, the expanded offline suite passed in both orders (202 tests, 3,385 assertions, including 134 focused tests). All 15 standalone checks and 63 focused JavaScript tests passed.
+- **EN/AR browsers** at 320 and 1366 px showed original and booked amounts separately. Back restored focus to the selected refund when two shared a parent. A 106-row ledger kept pending filters separate from the applied page and sort. At 320 px with 200% CSS text in English, amounts stayed visible and scrolling or Tab revealed the full refund button.
+- **Local timing** against `368598ff` covered 702 interleaved GETs, all HTTP 200. Finance home rose from 37 to 47 queries (+11.39 ms paired median). The list fell from 31 to 28 (−1.03 ms).
 
-- At `29b5c984`, independent EN/AR contract navigation checks passed (30 tests, 1,536 assertions), as did 324 browser refund checks through 320 px at 200% text. At `5adfd97d`, 30 editor focus and hit checks passed.
-- At `2535a44b`, 25 routed tests, a separate race and 16 read-only Chromium cases passed. Daily, list and patient queries fell by 1, 3 and 3 versus `5adfd97d`. Against draft `368598ff`, `/finance` still used 10 more queries and took 7.93 ms longer at the paired median (36 local pairs).
-- At `6a831edc`, 30 routed EN/AR tests including concurrent retries and 124 offline tests passed. Summaries withheld unverified refund and net totals. Verified linked corrections retained their amounts.
-
-Next, recheck the final summaries in EN/AR browsers. Unaided staff use, physical devices and end-to-end coverage of other money workflows remain open.
+Next, recheck the dashboard on a fresh synthetic fixture. Both builds showed the dashboard unavailable at login. Customer data, unaided staff use, physical devices, other money workflows and live acceptance remain outside this evidence.
 
 ## Standalone refund continuity • 25 December 2026
 
