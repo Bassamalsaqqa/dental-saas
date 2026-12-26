@@ -251,6 +251,74 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             'finance_id'=>$receipt, 'type'=>'refund'])->countAllResults());
     }
 
+    public function testPatientStatementTracksExistingCashThroughAllocationReleaseAndVoid(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $invoice = $this->record(8600);
+        $receipts = [800 => $this->record(800, true), 500 => $this->record(500, true), 390 => $this->record(390, true)];
+        $assertStatement = function (int $owed, int $outstanding, int $credit, int $retained): void {
+            $response = $this->withSession()->get("/patient/{$this->patient}?tab=finances");
+            $response->assertOK();
+            $doc = new \DOMDocument();
+            $doc->loadHTML($response->response()->getBody(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+            $xpath = new \DOMXPath($doc);
+            $root = '//*[@id="finances-content"]//section[@class="patient-finance-workspace"]';
+            $money = static fn(int $amount) => number_format($amount, 2) . ' ILS';
+            self::assertSame(lang('Finance.patientOwes'), $xpath->evaluate("normalize-space($root//h2[bdi]/text())"));
+            self::assertSame($money($owed), $xpath->evaluate("string($root//h2/bdi)"));
+            $details = $xpath->query("($root//dl[@class='patient-statement'])[1]//dd/bdi");
+            self::assertSame([$money($outstanding), $money($credit)],
+                array_map(static fn($node) => $node->textContent, iterator_to_array($details)));
+            $cash = (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic, $this->day())['day']['totals'];
+            self::assertSame(169000, $cash['gross']);
+            $monthly = (new \App\Models\FinanceModel($this->db))->getMonthlyRevenueByClinic($this->clinic, substr($this->day(), 0, 4));
+            self::assertSame([['month' => (int) substr($this->day(), 5, 2), 'total_amount' => (float) $retained]], $monthly);
+            self::assertSame($retained * 100, $cash['net']);
+            self::assertSame(0, $cash['refunds']);
+        };
+
+        $assertStatement(6910, 8600, 1690, 1690);
+        foreach ($receipts as $amount => $receipt) {
+            $this->previewAndConfirm($service, $receipt, $this->linkRequest('apply', [
+                'target' => (string) $invoice, 'amount' => (string) $amount,
+            ]));
+        }
+        $assertStatement(6910, 6910, 0, 1690);
+        $this->previewAndConfirm($service, $receipts[500], $this->linkRequest('release', [
+            'from' => (string) $invoice, 'amount' => '500',
+        ]));
+        $assertStatement(6910, 7410, 500, 1690);
+        $this->previewAndConfirm($service, $receipts[500], $this->linkRequest('void'));
+        $assertStatement(7410, 7410, 0, 1190);
+    }
+
+    public function testMonthlyRevenuePreservesSparseYearsAndContinuousRanges(): void
+    {
+        $this->ensureLinkSchema();
+        $this->record(125, true, '2025-12-31');
+        $this->record(100, true, '2026-01-01');
+        $this->record(25, true, '2026-01-02', ['transaction_type' => 'refund']);
+        $this->record(40, true, '2026-03-31');
+        $this->record(90, true, '2026-04-01');
+        $this->record(500, false, '2026-01-15');
+        $model = new \App\Models\FinanceModel($this->db);
+        $expected = [
+            ['month' => 1, 'total_amount' => 75.0],
+            ['month' => 3, 'total_amount' => 40.0],
+            ['month' => 4, 'total_amount' => 90.0],
+        ];
+        self::assertSame($expected, $model->getMonthlyRevenueByClinic($this->clinic, '2026'));
+        self::assertSame($expected, $model->getMonthlyRevenue(2026));
+        self::assertSame([], $model->getMonthlyRevenue(2026, 0));
+        self::assertSame([], $model->getMonthlyRevenueByClinic($this->clinic, '2026-02'));
+        self::assertSame([], $model->getMonthlyRevenueByClinic($this->otherClinic, 2026));
+        self::assertSame([], $model->getMonthlyRevenueByClinicRange($this->otherClinic, '2026-01-01', '2026-03-31'));
+        $range = $model->getMonthlyRevenueByClinicRange($this->clinic, '2025-12-31', '2026-03-31');
+        self::assertSame(['2025-12','2026-01','2026-02','2026-03'], array_column($range, 'month_key'));
+        self::assertSame([125.0, 75.0, 0.0, 40.0], array_column($range, 'total_amount'));
+    }
+
     public function testCashAndDebtAreConserved(): void
     {
         $clinic = $this->clinic;
@@ -384,7 +452,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $notEligible = $this->record(33, true);
         $this->db->table('finances')->where(['clinic_id'=>$clinic,'id'=>$notEligible])->update(['discount_amount'=>1]);
         $closed = $this->get("/finance/$notEligible?correct=1")->response()->getBody();
-        self::assertStringContainsString(lang('ReceiptLink.restricted'), $closed);
+        self::assertStringContainsString(lang('ReceiptLink.reasonDiscountOrTax'), $closed);
         self::assertStringNotContainsString('name="target"', $closed);
         $this->reject(fn() => $service->execute($clinic, $actor, $notEligible, $request('void')));
         $terms = $request('apply')+['target'=>$a,'amount'=>'10','second'=>(string)$invoice,'split'=>'5'];
@@ -418,7 +486,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $notEligible = $this->record(33, true);
         $this->db->table('finances')->where(['clinic_id'=>$clinic,'id'=>$notEligible])->update(['discount_amount'=>1]);
         $closed = $this->get("/finance/$notEligible?correct=1")->response()->getBody();
-        self::assertStringContainsString(lang('ReceiptLink.restricted'), $closed);
+        self::assertStringContainsString(lang('ReceiptLink.reasonDiscountOrTax'), $closed);
         self::assertStringNotContainsString('name="target"', $closed);
         $this->reject(fn() => $service->execute($clinic, $actor, $notEligible, $request('void')));
 
@@ -822,27 +890,16 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
 
         // 1. Web edit guard: material changes rejected with ReceiptLink.classificationEditLocked; notes-only allowed.
         $getRow = fn(): array => $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $receipt])->get()->getRowArray();
-        $webEdit = function (array $overrides) use ($receipt, $getRow, $clinic) {
+        $webEdit = function (array $overrides) use ($receipt, $getRow) {
             $row = $getRow();
             $hash = service('security')->getHash();
             $sec = config('Security');
             $this->withSession()->withHeaders(['Cookie' => $sec->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash]);
             return $this->postRenderedFields("/finance/$receipt/update", $overrides + [
-                'patient_id' => (string) $row['patient_id'],
-                'examination_id' => (string) ($row['examination_id'] ?? ''),
-                'transaction_type' => (string) $row['transaction_type'],
-                'amount_original' => (string) $row['amount_original'],
-                'currency' => (string) $row['currency'],
-                'payment_method' => (string) $row['payment_method'],
-                'service_type' => (string) ($row['service_type'] ?? 'other'),
-                'discount_amount' => (string) ($row['discount_amount'] ?? '0'),
-                'tax_percentage' => (string) ($row['tax_percentage'] ?? '0'),
-                'paid_date' => (string) $row['paid_date'],
-                'transaction_date' => (string) $row['transaction_date'],
+                'service_type' => (string) ($row['service_type'] ?? ''),
                 'description' => (string) ($row['description'] ?? ''),
                 'notes' => (string) ($row['notes'] ?? ''),
                 'parent_version' => \App\Services\FinanceSettlementRequestService::parentVersion($row),
-                'rendered_clinic_id' => (string) $clinic,
                 'rendered_context' => \App\Libraries\StudioContext::marker(),
                 $sec->tokenName => $hash,
             ]);
@@ -985,9 +1042,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $combined = $html1 . "\n" . $html2;
 
         // Voided receipt MUST NEVER offer the daily "Correct payment" link on either page.
-        self::assertStringNotContainsString("finance/{$voidedId}?correct=1#receipt-links", $combined);
+        self::assertDoesNotMatchRegularExpression('~href="[^"]*finance/' . $voidedId . '\?[^"]*correct=1#receipt-links"~', $combined);
         // Active unvoided direct receipt MUST offer "Correct payment" on the page where it appears.
-        self::assertStringContainsString("finance/{$activeId}?correct=1#receipt-links", $combined);
+        self::assertMatchesRegularExpression('~href="[^"]*finance/' . $activeId . '\?return_to=finance%3F[^"]+&correct=1#receipt-links"~', $combined);
         // Exactly 104 of the 105 direct receipts offer "Correct payment" across the two pages.
         self::assertSame(104, substr_count($combined, 'class="finance-day-correct"'));
         // Verify daily pagination actually spanned 2 pages (>100 rows).
@@ -1216,7 +1273,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         // Contextual entry links from patient history (preserves return_to), invoice history, and daily receipts (day_page=1).
         self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?[^"]*correct=1#receipt-links"~', html_entity_decode($this->get("/patient/{$this->patient}?tab=finances")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
         self::assertStringContainsString("finance/$real200?correct=1#receipt-links", html_entity_decode($this->get("/finance/$inv500")->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
-        self::assertStringContainsString("finance/$real200?correct=1#receipt-links", html_entity_decode($this->get('/finance?day_page=1')->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
+        self::assertMatchesRegularExpression('~href="[^"]*finance/' . $real200 . '\?return_to=finance%3F[^"]+&correct=1#receipt-links"~', html_entity_decode($this->get('/finance?day_page=1')->response()->getBody(), ENT_QUOTES | ENT_HTML5, "UTF-8"));
         // Receipt print copy includes released history without executing injected text.
         $printHtml = $this->get("/finance/$real200/invoice")->response()->getBody();
         self::assertStringContainsString(lang('ReceiptLink.released'), $printHtml);
@@ -1667,7 +1724,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             ];
             $staleRevision = $service->execute($clinic, $actor, $receiptRev, $baseInput, null, false, 'api')['current'];
 
-            // Authorized web edit reassigns both unclassified same-day receipts from Patient A to Patient B.
+            // Posted payments reject reassignment. Simulate legacy ownership changes only in the fixture.
             foreach ([$receipt, $receiptRev] as $targetReceipt) {
                 $row = $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $targetReceipt])->get()->getRowArray();
                 $hash = service('security')->getHash();
@@ -1688,11 +1745,13 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                     'description' => (string) ($row['description'] ?? ''),
                     'notes' => (string) ($row['notes'] ?? ''),
                     'parent_version' => \App\Services\FinanceSettlementRequestService::parentVersion($row),
-                    'rendered_clinic_id' => (string) $clinic,
                     'rendered_context' => \App\Libraries\StudioContext::marker(),
                     $sec->tokenName => $hash,
                 ]);
                 self::assertTrue($webPut->isRedirect());
+                $identity = ['clinic_id' => $clinic, 'id' => $targetReceipt];
+                self::assertSame($row, $this->db->table('finances')->where($identity)->get()->getRowArray());
+                self::assertTrue($this->db->table('finances')->where($identity)->update(['patient_id' => $patientB]));
                 self::assertSame($patientB, (int) $this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $targetReceipt])->get()->getRow('patient_id'));
             }
             \App\Libraries\ApiRuntimeContext::setUserId($actor);

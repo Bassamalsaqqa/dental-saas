@@ -2,9 +2,9 @@
 
 [Revision C](DENTA_FINAL_MILESTONE.md) defines acceptance. [PROJECT_STATE](PROJECT_STATE.md) and [OPERATIONS_RUNBOOK](OPERATIONS_RUNBOOK.md) govern release. Full historical test logs, R1–R13 tables, and matched perf series live in Git: `git show cb6d572d:docs/WORK_PROGRAM.md` and `git show c11a95fe:docs/WORK_PROGRAM.md`.
 
-## Everyday clinic work · December 26 · local only
+## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
-The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection, production change, schema change or repair was performed.
+The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
 | Owner decisions | Branch evidence and remaining acceptance |
 | --- | --- |
@@ -40,7 +40,7 @@ Two subsequent AGY reviews through `fea83a8b` and `d04d72d0` informed allocation
 
 **Expense measurement.** Use `php tests/standalone/FinanceTaskEntry.php --render en quick` and repeat with `full` and `ar`. The expense template went from 21 non-hidden controls to 8, four initially visible. EN HTML 9,759 to 3,893 bytes and AR 11,270 to 4,130 bytes. Fresh EN and AR dialogs focused amount, rejected empty input, and accepted a synthetic 12.34 cash payment with no horizontal overflow at 390, 768 and 1366 px. No POST was sent.
 
-**Repository and evidence.** The implementation checkout is about 91 MB. Retain the two earlier working copies (202 MB and 163 MB) with uncommitted edits, and about 1.6 MB of synthetic browser evidence. Both local candidate branches (clinicday-20261221 at c2cd9906 and pr32-20261219 at d10afd1b) have zero unique commits against origin/main. They remain recovery references. Recheck worktree ownership, local diffs and branch ancestry before separately authorized retirement. A branch can be recreated from its recorded commit. That does not recover uncommitted work. No push, cleanup of existing work, or issue closure.
+**Repository and evidence.** The implementation checkout is about 91 MB. Retain the two earlier working copies (202 MB and 163 MB) with uncommitted edits, and about 1.6 MB of synthetic browser evidence. Both local candidate branches (clinicday-20261221 at c2cd9906 and pr32-20261219 at d10afd1b) have zero unique commits against origin/main. They remain recovery references. Recheck worktree ownership, local diffs and branch ancestry before separately authorized retirement. A branch can be recreated from its recorded commit. That does not recover uncommitted work. Feature branch pushed for review. Existing work retained and issue open.
 
 **Reproduce offline** from the branch root with existing dependencies.
 
@@ -85,7 +85,17 @@ bash scripts/ci/saas_guardrails.sh
 git diff --check beb41075
 ```
 
-**Next.** Obtain a fingerprint-matching synthetic MariaDB fixture for the repository preflight. The pinned donor is absent and the receipt suite includes migration execution. Isolate the no-migration cases before running. Exercise apply, release, delete, refund, classification and stale visit submissions across all three roles, verify stored balances, API replay, drawer, statement, print and audit after reload. Then complete the allocation preview and correction journey. No operator trial, physical printer, clinical sign-off or document sign-off is recorded.
+**Isolated SQL evidence (December 26).** The owner authorized disposable local databases. MariaDB 12.3.4 ran with fresh private data and write directories, process and listener checks, safe runner preflight, and ownership marker. A pinned synthetic schema projection plus selected migrations supplied the fixtures. These runs do not certify a full installation or the unavailable performance donor. No existing database was used. Each suite below ran separately from other rows.
+
+| Decisions | Evidence and limits |
+| --- | --- |
+| 1A, 3A, 9A, 17A, 18A | ReceiptAllocationTest passed 22 tests / 1,288 assertions. The patient route rendered 6,910 ILS due on 8,600 less 800, 500 and 390. Preview, confirmation and replay through the service preserved cash after allocation and release. Voiding 500 left 7,410 due, 1,190 retained and zero refunded. Monthly totals agreed after every step. Includes competing refund and allocation, disabled-switch recovery and protected ownership. A synthetic historical reassignment tests refund proof, not a transfer feature. |
+| 7A, 15A, 17A | Issue36FinanceWorkflowHttpTest passed 47 tests / 987 assertions at 5f5f646f. Includes invalid visit contexts and web/API edit behavior. A valid platform visit from clinic selection through posted corrections still needs proof. |
+| 25A, 27B, 28A, 29A | ClinicalHandoffWorkflowHttpTest, PhaseBClinicalAtomicityTest and ClinicalFinanceBridgeTest passed 34 tests / 1,085 assertions. Existing handoff, treatment, stock, charge, completion and stale replay exercised. Booking rollback tests now prove the required history and audit writes were reached. This does not establish the new default visit or quote workflow. |
+
+**Consolidation.** Annual and date-range revenue use two grouped reads instead of three, excluding schema checks. The same sparse-year and continuous-range SQL fixture passed before and after. The provider drawer and full form now build their rows once in shared PHP. EN/AR synthetic drawer output hashes matched before and after. All 10 ProviderAllocationPreview tests and the offline block above passed. Compared with 5f5f646f the changed application files have 196 fewer lines net. The branch still has net growth against the base.
+
+**Next.** Verify active administrator entry and corrections alongside manager and staff permissions. Exercise the browser journey and reconcile statements, print, audit, API and drawer after reload. No operator trial, physical printer, clinical sign-off or document sign-off is recorded.
 
 ### Proposed release sequence · blocked pending acceptance and separate approval
 

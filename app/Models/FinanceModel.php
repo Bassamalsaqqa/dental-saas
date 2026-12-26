@@ -827,63 +827,16 @@ class FinanceModel extends TenantAwareModel
     public function getMonthlyRevenueByClinic($clinicId, $year = null)
     {
         try {
-            $clinicId = (int) $clinicId;
-            if ($clinicId <= 0) {
+            $year ??= date('Y');
+            if ((int) $clinicId <= 0 || (int) $clinicId !== $this->resolveReportingClinicId(null)
+                || (!is_int($year) && !is_string($year))
+                || !preg_match('/^[1-9][0-9]{3}$/D', (string) $year)) {
                 return [];
             }
-            $year = $year ?? date('Y');
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-
-            $dateExpr = $this->documentDateExpr('finances');
-            $standalone = $this->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'payment')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->findAll();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId)
-                ->select("MONTH(fp.payment_date) as month, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) as total_amount", false)
-                ->where('YEAR(fp.payment_date)', $year)
-                ->groupBy('MONTH(fp.payment_date)')
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'refund')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
-            ksort($merged);
             $result = [];
-            foreach ($merged as $month => $total) {
-                $result[] = [
-                    'month' => $month,
-                    'total_amount' => $total,
-                ];
+            foreach ($this->monthlyReceipts((int) $clinicId, "$year-01-01", "$year-12-31") as $key => $total) {
+                $result[] = ['month' => (int) substr($key, 5), 'total_amount' => $total];
             }
-
             return $result;
         } catch (\Exception $e) {
             log_message('error', 'CLINIC_MONTHLY_REVENUE_FAILED');
@@ -891,65 +844,42 @@ class FinanceModel extends TenantAwareModel
         }
     }
 
+    /** Group direct payments and refunds together. Linked cash uses its own settlement date. */
+    private function monthlyReceipts(int $clinicId, string $start, string $end): array
+    {
+        $amount = $this->db->fieldExists('total_amount', 'finances')
+            ? 'total_amount' : '(amount - discount_amount + tax_amount)';
+        $date = $this->documentDateExpr();
+        $month = "DATE_FORMAT($date, '%Y-%m')";
+        $direct = $this->select("$month AS month_key,
+                SUM(CASE WHEN transaction_type = 'refund' THEN -$amount ELSE $amount END) AS total_amount", false)
+            ->where('finances.clinic_id', $clinicId)
+            ->whereIn('transaction_type', ['payment', 'refund'])
+            ->where("$date >= " . $this->db->escape($start), null, false)
+            ->where("$date <= " . $this->db->escape($end), null, false)
+            ->groupBy($month, false)->findAll();
+
+        $linked = $this->invoicePaymentReceiptsBuilder($clinicId, $start, $end)
+            ->select("DATE_FORMAT(fp.payment_date, '%Y-%m') AS month_key,
+                SUM(CASE WHEN fp.type = 'payment' THEN fp.amount ELSE -fp.amount END) AS total_amount", false)
+            ->groupBy("DATE_FORMAT(fp.payment_date, '%Y-%m')", false)->get()->getResultArray();
+
+        $totals = [];
+        foreach (array_merge($direct, $linked) as $row) {
+            $key = $row['month_key'];
+            $totals[$key] = ($totals[$key] ?? 0) + (float) $row['total_amount'];
+        }
+        ksort($totals);
+        return $totals;
+    }
+
     public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): array
     {
         try {
-            $clinicId = (int) $clinicId;
-            if ($clinicId <= 0) {
+            if ($clinicId <= 0 || $clinicId !== $this->resolveReportingClinicId(null)) {
                 return [];
             }
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-            $dateExpr = $this->documentDateExpr('finances');
-
-            $standalone = $this->db->table('finances')
-                ->select("DATE_FORMAT({$dateExpr}, '%Y-%m') AS month_key, SUM({$sumField}) AS total_amount", false)
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'payment')
-                ->where($dateExpr . ' >= ' . $this->db->escape($startDate), null, false)
-                ->where($dateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-                ->groupBy("DATE_FORMAT({$dateExpr}, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $startDate, $endDate)
-                ->select("DATE_FORMAT(fp.payment_date, '%Y-%m') AS month_key, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->groupBy("DATE_FORMAT(fp.payment_date, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("DATE_FORMAT({$dateExpr}, '%Y-%m') AS month_key, SUM({$sumField}) AS total_amount", false)
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'refund')
-                ->where($dateExpr . ' >= ' . $this->db->escape($startDate), null, false)
-                ->where($dateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-                ->groupBy("DATE_FORMAT({$dateExpr}, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
+            $merged = $this->monthlyReceipts($clinicId, $startDate, $endDate);
             $start = new \DateTime(date('Y-m-01', strtotime($startDate)));
             $end = new \DateTime(date('Y-m-01', strtotime($endDate)));
             $end->modify('first day of next month');
@@ -1155,70 +1085,7 @@ class FinanceModel extends TenantAwareModel
 
     public function getMonthlyRevenue($year = null, $clinicId = null)
     {
-        try {
-            $clinicId = $this->resolveReportingClinicId($clinicId);
-            if ($clinicId <= 0) {
-                return [];
-            }
-            $year = $year ?? date('Y');
-
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-
-            $dateExpr = $this->documentDateExpr('finances');
-            $standalone = $this->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'payment')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->findAll();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId)
-                ->select("MONTH(fp.payment_date) as month, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) as total_amount", false)
-                ->where('YEAR(fp.payment_date)', $year)
-                ->groupBy('MONTH(fp.payment_date)')
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'refund')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
-            ksort($merged);
-            $result = [];
-            foreach ($merged as $month => $total) {
-                $result[] = [
-                    'month' => $month,
-                    'total_amount' => $total,
-                ];
-            }
-
-            return $result;
-        } catch (\Exception $e) {
-            log_message('error', 'MONTHLY_REVENUE_FAILED');
-            return [];
-        }
+        return $this->getMonthlyRevenueByClinic($this->resolveReportingClinicId($clinicId), $year);
     }
 
     public function getOverduePayments($clinicId = null)
