@@ -687,10 +687,10 @@ final class ReceiptAllocation
         $notesByLink = $replacements = [];
         $receiptIds = array_values(array_unique(array_filter(array_map('intval', array_column($rows, 'receipt_id')))));
         if ($receiptIds) {
-            $logs = $db->table('activity_logs')->select('entity_id, action, metadata')
+            $logs = $db->table('activity_logs')->select('entity_id, action, description, metadata')
                 ->where(['clinic_id' => $clinic, 'entity_type' => 'finance'])
                 ->whereIn('entity_id', $receiptIds)
-                ->whereIn('action', ['receipt_apply', 'receipt_move', 'receipt_release', 'void', 'refund'])
+                ->whereIn('action', ['receipt_apply', 'receipt_move', 'receipt_release', 'void', 'refund', 'create'])
                 ->orderBy('id', 'ASC')
                 ->get()->getResultArray();
             foreach ($logs as $log) {
@@ -704,7 +704,12 @@ final class ReceiptAllocation
                 if ($logReceiptId <= 0 || !is_array($meta) || !is_string($meta['note'] ?? null)) {
                     continue;
                 }
-                if (array_key_exists('source_finance_id', $meta) && (int)$meta['source_finance_id'] !== $logReceiptId) {
+                if ($action === 'create') {
+                    if (($log['description'] ?? '') !== 'receipt_replacement'
+                        || ($meta['replacement_id'] ?? null) !== $logReceiptId
+                        || ($meta['source_finance_id'] ?? 0) <= 0) continue;
+                    $action = 'receipt_apply';
+                } elseif (array_key_exists('source_finance_id', $meta) && (int)$meta['source_finance_id'] !== $logReceiptId) {
                     continue;
                 }
                 $trimmedNote = trim($meta['note']);
@@ -1944,9 +1949,6 @@ final class ReceiptAllocation
                 }
             }
 
-            if ($new) {
-                $new += ReceiptReplacement::allocation($new, $activeLinked);
-            }
             $invoiceDeltas = $legs;
             foreach ($releaseLegs as $invId => $delta) {
                 $invoiceDeltas[$invId] = Money::sum($invoiceDeltas[$invId] ?? 0, $delta);
@@ -1966,6 +1968,10 @@ final class ReceiptAllocation
                 throw new FinanceSettlementConflict($classConflict, 409);
             }
 
+            // The revision binds both the replacement terms and every active allocation (releaseLegs).
+            if ($new) {
+                $new += ReceiptReplacement::allocation($new, $activeLinked);
+            }
             $changes = [];
             foreach ($snapshot['state'] as $entry) {
                 $row = $entry['parent'];
@@ -2214,8 +2220,8 @@ final class ReceiptAllocation
             ];
             if ($new) {
                 $meta['replacement'] = array_diff_key($new, ['identity'=>true]);
-                $meta['replacement_id'] = ReceiptReplacement::post($this->db, $receipt, $new, $actor, $date,
-                    $audit + ['metadata'=>json_encode($meta, JSON_THROW_ON_ERROR)]);
+                $meta['replacement_id'] = ReceiptReplacement::post($this->db, $receipt, $new, $actor, $date);
+                $meta['replacement_link_ids'] = [];
                 if ($new['retained_cents']) {
                     // The original request already owns up to 255 legs. Its void audit anchors replay.
                     $apply = [];
@@ -2223,6 +2229,21 @@ final class ReceiptAllocation
                         $apply[] = [$invoice, $cents, 'apply', null];
                     }
                     [, $meta['replacement_link_ids']] = $insertLegs($meta['replacement_id'], bin2hex(random_bytes(16)), $apply);
+                }
+                $created = [
+                    'audit_context'=>$meta['audit_context'], 'source_finance_id'=>$source,
+                    'replacement_id'=>$meta['replacement_id'], 'link_ids'=>$meta['replacement_link_ids'],
+                    'amount'=>$new['amount'], 'amount_base'=>$new['amount'], 'booked_currency'=>$unit,
+                    'payment_method'=>$new['method'], 'liquidity_account'=>$new['account'],
+                    'business_date'=>$new['date'], 'recorded_at'=>$recordedAt,
+                    'available_after'=>$new['available'], 'retained_cents'=>$new['retained_cents'],
+                    'reason'=>$reason, 'note'=>$meta['note'],
+                ];
+                if (!$this->db->table('activity_logs')->insert($audit + [
+                    'action'=>'create', 'entity_id'=>$meta['replacement_id'], 'description'=>'receipt_replacement',
+                    'metadata'=>json_encode($created, JSON_THROW_ON_ERROR),
+                ])) {
+                    throw new \RuntimeException('Replacement audit failed.');
                 }
             }
 

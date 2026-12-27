@@ -378,7 +378,10 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $before = $read();
         $edit = $this->linkRequest('replace',['new_method'=>'card','new_date'=>$this->day(),'new_amount'=>'800.00']);
         $call = fn($terms,$revision=null) => $service->execute($this->clinic,$this->actor,$source,$terms,$revision);
-        $this->reject(fn() => $call(['new_amount'=>'699.99']+$edit));
+        $edit['note'] = 'Retain invoice split';
+        $short = ['new_amount'=>'699.99']+$edit;
+        $this->rejectCode(fn() => $call($short), 'RECEIPT_REVIEW_SPLIT');
+        $this->rejectCode(fn() => $call($short, str_repeat('0',64)), 'SETTLEMENT_STALE');
         $proof = $call($edit);
         self::assertSame('100.00',$proof['replacement']['available']);
         self::assertSame('0.00',$proof['changes'][$paid]['after']);
@@ -400,6 +403,15 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
         $links = $service::history($this->db,$this->clinic,$posted['replacement_id']);
         self::assertCount(2,$links);
+        $logs = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance',
+            'entity_id'=>$posted['replacement_id'],'description'=>'receipt_replacement'])->get()->getResultArray();
+        self::assertCount(1,$logs);
+        $meta = json_decode($logs[0]['metadata'],true,512,JSON_THROW_ON_ERROR);
+        self::assertSame($source,$meta['source_finance_id']);
+        self::assertSame(array_map('intval',array_column($links,'id')),$meta['link_ids']);
+        self::assertSame('100.00',$meta['available_after']);
+        self::assertSame(['Retain invoice split','Retain invoice split'],
+            array_column($service::displayHistory($this->db,$this->clinic,$posted['replacement_id']),'note'));
         $state = $service::funds(80000,$links);
         self::assertSame([$paid=>50000,$partial=>20000],$state['linked']);
         self::assertSame(10000,$state['free']);

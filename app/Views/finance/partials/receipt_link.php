@@ -101,11 +101,14 @@ $canRefundNow = $writesEnabled && $canEdit && $supportsOp('refund') && !$isVoid 
 $numbers = array_column($history, 'invoice_number', 'invoice_id');
 
 $liquidityOptions = $panel['liquidity_account_options'] ?? ($liquidity_account_options ?? []);
+$accountLabel = static function (string $key) use ($liquidityOptions): string {
+    if (trim((string)($liquidityOptions[$key] ?? '')) !== '') return $liquidityOptions[$key];
+    if (!in_array($key, FinanceTreasuryService::ACCOUNTS, true)) return $key;
+    $label = lang('Finance.liquidityAccount.' . $key);
+    return $label !== 'Finance.liquidityAccount.' . $key ? $label : $key;
+};
 if (!$liquidityOptions) {
-    foreach (FinanceTreasuryService::ACCOUNTS as $accountKey) {
-        $label = lang('Finance.liquidityAccount.' . $accountKey);
-        $liquidityOptions[$accountKey] = $label !== 'Finance.liquidityAccount.' . $accountKey ? $label : $accountKey;
-    }
+    foreach (FinanceTreasuryService::ACCOUNTS as $key) $liquidityOptions[$key] = $accountLabel($key);
 }
 
 if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($panel['restricted_reason']) && empty($panel['message'])) {
@@ -288,9 +291,9 @@ $jsConfig = [
                     <bdi dir="ltr"><?= esc($replacement['identity'][0]) ?></bdi></strong>
                     · <bdi dir="ltr"><?= esc($replacement['amount'].' '.$preview['unit']) ?></bdi>
                     · <?= esc(lang('Finance.'.($replacement['method'] === 'bank_transfer' ? 'bankTransferShort' : $replacement['method']))) ?>
-                    · <?= esc($liquidityOptions[$replacement['account']] ?? '') ?>
+                    · <?= esc($accountLabel((string)($replacement['account'] ?? ''))) ?>
                     · <bdi dir="ltr"><?= esc($replacement['date']) ?></bdi></p>
-                <p><?= $t('originalAccount') ?> <bdi><?= esc($liquidityOptions[$previewAccount] ?? $previewAccount) ?></bdi></p>
+                <p><?= $t('originalAccount') ?> <bdi><?= esc($accountLabel($previewAccount)) ?></bdi></p>
                 <p><?= $t('replacementCredit') ?>
                     <strong><bdi dir="ltr"><?= esc(($replacement['available'] ?? $replacement['amount']).' '.$preview['unit']) ?></bdi></strong>
                 </p>
@@ -322,7 +325,7 @@ $jsConfig = [
                         <?php if ($operation === 'refund'): ?>
                             <bdi dir="ltr">-<?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
                             <?php if ($previewMethod !== ''): ?> · <?= esc(lang('Finance.' . ($previewMethod === 'bank_transfer' ? 'bankTransferShort' : $previewMethod))) ?><?php endif ?>
-                            <?php if ($previewAccount !== '' && isset($liquidityOptions[$previewAccount])): ?> · <?= esc($liquidityOptions[$previewAccount]) ?><?php endif ?>
+                            <?php if ($previewAccount !== ''): ?> · <?= esc($accountLabel($previewAccount)) ?><?php endif ?>
                         <?php else: ?>
                             <?= $t('noCashChanges') ?>
                         <?php endif ?>
@@ -719,7 +722,6 @@ $jsConfig = [
 
             <?php foreach ($tasks as $op):
                 $isDangerOp = in_array($op, ['void', 'refund'], true);
-                $replacing = in_array($op, ['replace', 'transfer'], true);
                 $isDraftOp = $op === $draftOp;
                 $draftHasValues = false;
                 $staleWarnings = [];
@@ -830,9 +832,11 @@ $jsConfig = [
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>
                     <?php endforeach ?>
 
-                    <?php if (($op === 'void' || $replacing) && $linkedMap): ?>
+                    <?php if ($op === 'replace' && $linkedMap): ?>
+                        <p class="rl-meta"><?= $t(count($linkedMap) === 1 ? 'retainSingle' : 'retainSplit') ?></p>
+                    <?php elseif (in_array($op, ['void','transfer'], true) && $linkedMap): ?>
                         <div class="rl-notice rl-notice--warning">
-                            <p><?= $t('voidWillRestore') ?></p>
+                            <p><?= $t($op === 'transfer' ? 'transferWillRestore' : 'voidWillRestore') ?></p>
                             <ul>
                                 <?php foreach ($linkedMap as $invId => $invCents): ?>
                                     <li>

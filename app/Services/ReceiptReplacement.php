@@ -107,7 +107,7 @@ final class ReceiptReplacement
         throw new FinanceSettlementConflict('SETTLEMENT_IDENTITY_CONFLICT', 409);
     }
 
-    public static function post(BaseConnection $db, array $row, array $new, int $actor, string $today, array $audit): int
+    public static function post(BaseConnection $db, array $row, array $new, int $actor, string $today): int
     {
         $fields = [
             'clinic_id'=>$row['clinic_id'], 'patient_id'=>$new['patient_id'], 'created_by'=>$actor,
@@ -123,8 +123,7 @@ final class ReceiptReplacement
         if ($db->transDepth !== 1 || !$model->insert($fields)) throw new \RuntimeException('Replacement failed.');
         $id = (int) $model->getInsertID();
         $saved = $db->table('finances')->where(['clinic_id'=>$row['clinic_id'], 'id'=>$id])->get()->getRowArray();
-        if (!$saved || !(new ReceiptAllocation($db))->recordAdvance($saved, $actor, $row['currency'], $today)
-            || !$db->table('activity_logs')->insert($audit + ['action'=>'create','entity_id'=>$id,'description'=>'receipt_replacement'])) {
+        if (!$saved || !(new ReceiptAllocation($db))->recordAdvance($saved, $actor, $row['currency'], $today)) {
             throw new \RuntimeException('Replacement evidence failed.');
         }
         return $id;

@@ -786,7 +786,12 @@ SQL;
             ['id' => 302, 'clinic_id' => 1, 'receipt_id' => 51, 'invoice_id' => 12, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '10.00', 'currency' => 'ILS', 'reason' => 'Legacy move', 'business_date' => '2026-12-22'],
             ['id' => 401, 'clinic_id' => 1, 'receipt_id' => 52, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'release', 'amount_base' => '-15.00', 'currency' => 'ILS', 'reason' => 'Voided receipt', 'business_date' => '2026-12-22'],
         ];
+        $linkRows[] = ['id'=>501,'receipt_id'=>53] + $linkRows[0];
         $logRows = [
+            ['entity_id'=>53, 'action'=>'create', 'description'=>'receipt_replacement',
+                'metadata'=>json_encode(['source_finance_id'=>52,'replacement_id'=>53,'link_ids'=>[501],'note'=>'Retained'])],
+            ['entity_id'=>53, 'action'=>'create', 'description'=>'receipt_replacement',
+                'metadata'=>json_encode(['source_finance_id'=>52,'replacement_id'=>54,'link_ids'=>[501],'note'=>'Wrong receipt'])],
             ['entity_id' => 50, 'action' => 'receipt_apply', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 102, 'link_ids' => [101, 102], 'note' => 'Split note'])],
             ['entity_id' => 50, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 202, 'link_ids' => [201, 202], 'note' => 'Move note'])],
             // Legacy entry with link_id only: applies to 302 only, never guessed onto 301.
@@ -809,6 +814,7 @@ SQL;
         self::assertNull($inv11[301]);
         self::assertSame('Legacy leg 2 note', $inv12[302]);
         self::assertSame('Void release note', $inv11[401]);
+        self::assertSame('Retained', $inv11[501]);
 
         foreach (ReceiptAllocation::printHistory($db, 1, 11) as $printed) {
             self::assertArrayNotHasKey('note', $printed);

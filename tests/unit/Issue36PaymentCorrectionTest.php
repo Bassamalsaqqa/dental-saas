@@ -419,13 +419,34 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
                 'record'=>['id'=>93,'clinic_id'=>7,'transaction_type'=>'payment','currency'=>'ILS'],
                 'panel'=>['review'=>['preview'=>$preview,'input'=>['key'=>str_repeat('a',32)]],
                     'can_edit'=>true,'writes_enabled'=>true],
-                'clinic_today'=>'2026-12-25','liquidity_account_options'=>['safe_cash'=>'Drawer A','bank'=>'Bank B'],
+                'clinic_today'=>'2026-12-25','liquidity_account_options'=>['safe_cash'=>'Drawer A','bank'=>''],
             ]);
-            foreach (['Drawer A','Bank B','INV12','75.00 ILS','70.00 ILS','0.00 ILS','5.00 ILS',
+            foreach (['Drawer A',lang('Finance.liquidityAccount.bank'),'INV12','75.00 ILS','70.00 ILS','0.00 ILS','5.00 ILS',
                 lang('ReceiptLink.appliedAfter'),lang('ReceiptLink.replacementCredit')] as $visible) {
                 self::assertStringContainsString($visible,$html);
             }
             self::assertStringNotContainsString(lang('ReceiptLink.releasedLinksHeading'),$html);
+        });
+    }
+
+    public function testEditDistinguishesRetainedLinksFromTransferAndVoid(): void
+    {
+        $this->bilingual(function (): void {
+            foreach ([[11=>5000], [11=>5000,12=>2000]] as $linked) {
+                $html = view('finance/partials/receipt_link', [
+                    'record'=>['id'=>93,'clinic_id'=>7,'transaction_type'=>'payment','currency'=>'ILS',
+                        'total_amount'=>'80.00','payment_method'=>'cash','paid_date'=>'2026-12-25'],
+                    'panel'=>['funds'=>['free'=>8000-array_sum($linked),'linked'=>$linked,'refunded'=>0,'void'=>false],
+                        'total'=>8000,'unit'=>'ILS','clinic_today'=>'2026-12-25','choices'=>['rows'=>[]],
+                        'can_edit'=>true,'writes_enabled'=>true,'can_replace'=>true,'operations'=>['void']],
+                ]);
+                foreach (['replace'=>count($linked) === 1 ? 'retainSingle' : 'retainSplit',
+                    'transfer'=>'transferWillRestore','void'=>'voidWillRestore'] as $op=>$label) {
+                    self::assertSame(1,preg_match('~data-rl-form="'.$op.'".*?</form>~s',$html,$form));
+                    self::assertStringContainsString(lang('ReceiptLink.'.$label),$form[0]);
+                    if ($op !== 'void') self::assertStringNotContainsString(lang('ReceiptLink.voidWillRestore'),$form[0]);
+                }
+            }
         });
     }
 
