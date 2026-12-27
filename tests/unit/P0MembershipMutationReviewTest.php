@@ -3448,6 +3448,10 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $peer->transBegin();
             self::assertTrue($model->hasSupplementalAssignments($role, true));
             $peer->transRollback();
+            // Use the same index as scheduling. A role_id-only probe can use a
+            // different covering index and miss an incompatible record lock.
+            self::assertNotEmpty($peer->query('SELECT role_id FROM clinic_membership_roles
+                WHERE membership_id=? AND role_id=? LOCK IN SHARE MODE NOWAIT', [$member,$role])->getRowArray());
             try {
                 $peer->query('SELECT id FROM clinic_membership_roles WHERE membership_id=? AND role_id=? FOR UPDATE NOWAIT', [$member,$role]);
                 self::fail('Revocation must wait for scheduling');
@@ -3763,6 +3767,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $doctor = \App\Libraries\FormRetry::render(session(), ['draft'=>$retry],
                 fn() => view('users/partials/doctor_profile', [
                     'person'=>(object) ['id'=>$this->actor, 'email'=>null], 'manageLogin'=>true,
+                    'loginRole'=>'Doctor', 'duties'=>'', 'grantRetry'=>true,
                 ]));
             @$retryDoc->loadHTML('<?xml encoding="UTF-8">' . $doctor);
             $inputs = new \DOMXPath($retryDoc);
