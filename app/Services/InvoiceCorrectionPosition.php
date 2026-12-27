@@ -17,6 +17,20 @@ final class InvoiceCorrectionPosition
             + ($next > $current ? ['increase'=>'1'] : []);
     }
 
+    /** Validate both decimal and minor-unit evidence before replaying a completed issue. */
+    public static function fromSnapshot(array $after): array
+    {
+        $inputs = [];
+        foreach (['gross','credits','cash_net','noncash_adjustments','outgoing_allocations','incoming_allocations'] as $field) {
+            $inputs[] = InvoiceCorrectionMoney::nonNegative($after[$field] ?? null);
+        }
+        $issued = self::calculate(...$inputs);
+        foreach ($issued as $field=>$value) {
+            if (($after[$field] ?? null) !== $value) throw new \DomainException('Inconsistent correction evidence.');
+        }
+        return $issued;
+    }
+
     /** Inputs are integer minor units, already normalized in a single accounting currency. */
     public static function calculate(int $gross, int $credits, int $cash, int $adjustments, int $outgoing = 0, int $incoming = 0): array
     {

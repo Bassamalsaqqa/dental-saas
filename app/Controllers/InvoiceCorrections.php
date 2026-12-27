@@ -207,6 +207,9 @@ class InvoiceCorrections extends BaseController
                 return redirect()->to(site_url('finance/' . (int)$result['replacement_finance_id']))
                     ->with('success', lang('InvoiceCorrections.moved'));
             }
+            if (!empty($result['review_required'])) {
+                return redirect()->to(site_url('finance/'.$invoiceId))->with('success', lang('InvoiceCorrections.issued'));
+            }
             return redirect()->to(site_url('finance/corrections/' . (int) $result['id']))
                 ->with('correction_success', lang('InvoiceCorrections.issued'));
         } catch (\Throwable $error) {

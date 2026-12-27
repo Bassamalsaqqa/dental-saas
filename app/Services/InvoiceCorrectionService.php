@@ -238,18 +238,24 @@ class InvoiceCorrectionService
             $allocated = InvoiceCorrectionMoney::sum($allocated, InvoiceCorrectionMoney::cents($link['amount_base']));
         }
         $position = InvoiceCorrectionPosition::calculate($gross, $credits, $cash, $adjustments, $this->sumRows($outgoing, 'amount_base'), InvoiceCorrectionMoney::sum($allocated, $this->sumRows($incoming, 'amount_base')));
+        $position = self::settlementFields($position);
+        return $position + ['increases'=>InvoiceCorrectionMoney::decimal($increases), 'has_ledger' => count($payments) > 0, 'legacy_unproven_cash' => $legacy, 'original' => $row, 'payments' => $payments, 'corrections' => $corrections, 'outgoing' => $outgoing, 'incoming' => $incoming];
+    }
+    private static function settlementFields(array $position): array
+    {
         foreach (['total_amount' => 'gross', 'ledger_settled' => 'effective_settlement', 'remaining_base' => 'outstanding', 'base_settled_before' => 'effective_settlement', 'credited_base' => 'credits', 'incoming_base' => 'incoming_allocations', 'outgoing_base' => 'outgoing_allocations', 'patient_credit_base' => 'patient_credit', 'net_cash_base' => 'cash_net'] as $alias => $source) {
             $position[$alias] = $position[$source]; $position[$alias . '_cents'] = $position[$source . '_cents'];
         }
         // Historical amount_paid remains cash plus noncash settlement; applications are separate.
-        $position['ledger_settled_cents'] = InvoiceCorrectionMoney::sum($cash, $adjustments);
+        $position['ledger_settled_cents'] = InvoiceCorrectionMoney::sum($position['cash_net_cents'], $position['noncash_adjustments_cents']);
         $position['ledger_settled'] = InvoiceCorrectionMoney::decimal($position['ledger_settled_cents']);
         $position['base_settled_before_cents'] = $position['ledger_settled_cents'];
         $position['base_settled_before'] = $position['ledger_settled'];
-        $position['refundable_base_cents'] = max(0, $cash - $position['outgoing_allocations_cents']);
+        $position['refundable_base_cents'] = max(0, $position['cash_net_cents'] - $position['outgoing_allocations_cents']);
         $position['refundable_base'] = InvoiceCorrectionMoney::decimal($position['refundable_base_cents']);
-        return $position + ['increases'=>InvoiceCorrectionMoney::decimal($increases), 'has_ledger' => count($payments) > 0, 'legacy_unproven_cash' => $legacy, 'original' => $row, 'payments' => $payments, 'corrections' => $corrections, 'outgoing' => $outgoing, 'incoming' => $incoming];
+        return $position;
     }
+
     private function refreshPosition(int $clinic, int $invoice): array
     {
         $position = $this->position($clinic, $invoice, true);
@@ -557,12 +563,24 @@ class InvoiceCorrectionService
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create'); $payload = $this->payload($input);
         return $this->transaction(function () use ($clinic, $invoice, $actor, $input, $payload) {
-            $this->lockInvoices($clinic, [$invoice]); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
+            $locked = $this->lockInvoices($clinic, [$invoice]); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
             $existing = $this->rows('invoice_corrections', ['clinic_id' => $clinic, 'idempotency_key' => $payload['idempotency_key']], true)[0] ?? null;
             if ($existing) {
                 if ((int) $existing['finance_id'] !== $invoice || (int)$existing['created_by'] !== $actor || !hash_equals($existing['request_hash'], $this->hash($payload))) { throw new \DomainException('This request identity was already used for a different correction.'); }
                 $snapshot = json_decode($existing['snapshot_json'], true, 512, JSON_THROW_ON_ERROR);
-                return ['replacement_finance_id'=>$snapshot['replacement_finance_id'] ?? null, 'id' => (int) $existing['id'], 'document_number' => $existing['document_number'], 'position' => $this->position($clinic, $invoice, true), 'idempotent' => true];
+                // Replay the issued result, never a position derived from later receipts or edits.
+                $after = $snapshot['position_after'] ?? null;
+                $replacement = $snapshot['replacement_finance_id'] ?? null;
+                if ((int)($snapshot['invoice']['id'] ?? 0) !== $invoice
+                    || (int)($snapshot['invoice']['clinic_id'] ?? 0) !== $clinic
+                    || !is_array($after) || isset($payload['destination_patient']) !== ($replacement !== null)
+                    || ($replacement !== null && (!is_int($replacement) || $replacement < 1))) {
+                    throw new \DomainException('Incomplete correction evidence.');
+                }
+                $issued = InvoiceCorrectionPosition::fromSnapshot($after);
+                return ['replacement_finance_id'=>$replacement, 'id'=>(int)$existing['id'],
+                    'document_number'=>$existing['document_number'], 'position'=>self::settlementFields($issued),
+                    'review_required'=>FinanceWebMoney::conflictingInvoiceTotal($locked[$invoice]), 'idempotent'=>true];
             }
             $this->assertReminderIdle($clinic, [$invoice]);
             $preview = $this->previewState($clinic, $invoice, $actor, $payload); $this->assertSource($input, $preview['source_hash']); $approvedBy = null; $approvalId = null;

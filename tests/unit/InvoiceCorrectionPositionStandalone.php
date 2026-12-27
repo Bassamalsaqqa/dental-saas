@@ -11,6 +11,10 @@ foreach(['0'=>0,'0.01'=>1,'1.20'=>120,'1.2000'=>120,'-1.20'=>-120,'9999999999.99
 foreach(['1e2','1.001',' 1.00','1,000.00','NaN','--1','1.0001','10000000000.00']as$v)reject(fn()=>Money::cents($v),'Malformed/precision rejected');
 reject(fn()=>Money::cents(INF),'Infinity');reject(fn()=>Money::cents(true),'Boolean');reject(fn()=>Money::sum(Money::MAX_CENTS,1),'Overflow');
 $paid = Position::calculate(100000, 0, 100000, 0);
+check(Position::fromSnapshot($paid) === $paid, 'Exact issue replay');
+reject(fn()=>Position::fromSnapshot([]), 'Missing evidence');
+reject(fn()=>Position::fromSnapshot(['outstanding_cents'=>1]+$paid), 'Conflicting minor units');
+reject(fn()=>Position::fromSnapshot(['corrected_charge'=>'0.00']+$paid), 'Conflicting charge');
 $delta = Position::priceChange($paid, '1000.00', '800')['amount_original'];
 check($delta === '200.00', 'Price edit posts only the difference');
 $reduced = Position::calculate(100000, Money::cents($delta), 100000, 0);

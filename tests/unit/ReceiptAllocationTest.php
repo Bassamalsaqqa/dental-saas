@@ -3981,6 +3981,18 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertNull($unknown['billed']);
             self::assertNull($unknown['total_balance_due']);
             self::assertSame(1, $unknown['unknown_count']);
+
+            $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$id])
+                ->update(['total_amount'=>0,'amount_original'=>0]);
+            $replay = $service->issue($this->clinic, $id, $this->actor, $wire);
+            self::assertTrue($replay['idempotent'] && $replay['review_required']);
+            self::assertSame($snapshot['position_after']['outstanding'], $replay['position']['remaining_base']);
+            self::assertSame($replacement, $replay['replacement_finance_id']);
+            self::assertSame($docs, $documents());
+            self::assertCount(1, $targets());
+            $this->db->table('invoice_corrections')->where(['clinic_id'=>$this->clinic,'finance_id'=>$id])
+                ->update(['snapshot_json'=>'{}']);
+            $this->reject(fn() => $service->issue($this->clinic, $id, $this->actor, $wire));
         } finally {
             \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $original);
         }
