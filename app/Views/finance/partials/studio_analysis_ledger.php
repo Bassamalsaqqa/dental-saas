@@ -38,7 +38,7 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
     <?php else: ?>
     <header class="analysis-section-heading">
         <div><h2><?= esc(lang('Finance.externalCashEvents')) ?></h2><p><?= esc(lang('Studio.analysisLedgerHelp')) ?></p></div>
-        <span><?= (int) $eventCount ?> <?= esc(lang('Finance.externalCashEvents')) ?></span>
+        <span><?= (int) $eventCount ?> <?= esc(lang((int) $eventCount === 1 ? 'Finance.externalCashEvent' : 'Finance.externalCashEvents')) ?></span>
     </header>
     <form class="analysis-event-tools" method="get" action="<?= esc(base_url('finance/reports') . '#analysis-events', 'attr') ?>">
         <input type="hidden" name="detail" value="<?= esc($detail ?? '', 'attr') ?>">

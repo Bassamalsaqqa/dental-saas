@@ -85,6 +85,13 @@ namespace {
     }
     foreach (['en','ar'] as $locale) {
         foreach (['Finance','Studio'] as $group) $labels[$group] = require APPPATH . "Language/$locale/$group.php";
+        foreach ([0, 1, 2] as $count) {
+            $ledger = view('finance/partials/studio_analysis_ledger', ['event_count'=>$count,
+                'start_date'=>'2024-02-15', 'end_date'=>'2024-03-10']);
+            $label = $count === 1 ? ($locale === 'en' ? 'external cash movement' : 'حركة نقدية خارجية')
+                : lang('Finance.externalCashEvents');
+            check(str_contains($ledger, "<span>$count $label</span>"), 'Localized cash event count');
+        }
         $csv = (new ReflectionMethod($report, 'billingExport'))->invoke($report, 1, '2024-02-15', '2024-03-10');
         $lines = iterator_to_array($csv);
         check(str_getcsv($lines[3])[3] === 'ILS', 'Normalized billed currency');

@@ -435,6 +435,7 @@ return [
     'reference' => 'المرجع',
     'refund' => 'استرداد',
     'vendorRefund' => 'استرداد من المورد',
+    'externalCashEvent' => 'حركة نقدية خارجية',
     'externalCashEvents' => 'حركات نقدية خارجية',
     'externalInflow' => 'التدفق النقدي الخارجي الداخل',
     'externalOutflow' => 'التدفق النقدي الخارجي الخارج',

@@ -435,6 +435,7 @@ return [
     'reference' => 'Reference',
     'refund' => 'Refund',
     'vendorRefund' => 'Vendor Refund',
+    'externalCashEvent' => 'external cash movement',
     'externalCashEvents' => 'external cash movements',
     'externalInflow' => 'External inflow',
     'externalOutflow' => 'External outflow',
