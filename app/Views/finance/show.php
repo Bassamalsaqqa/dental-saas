@@ -582,7 +582,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 ?>
                 <section id="clinical-work" class="fr-panel">
                     <div class="fr-panel-heading">
-                        <h2><?= esc(lang('Finance.clinicalWorkBilled')) ?></h2>
+                        <h2><?= esc(lang(isset($settlementRows['correctedCharge']) ? 'Finance.originalTreatmentPrices' : 'Finance.clinicalWorkBilled')) ?></h2>
                         <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'invoice_price', 'currency')) ?></bdi>
                     </div>
                     <div class="fr-panel-body">

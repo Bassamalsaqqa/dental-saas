@@ -2622,6 +2622,72 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([0])]
+    #[\PHPUnit\Framework\Attributes\TestWith([20])]
+    public function testIssuedLinePriceFollowsSignedHistoryAndPreservesCare(int $discount): void
+    {
+        $this->prepareCorrections();
+        $invoice = $this->record(1000, false, null, [
+            'amount'=>1000+$discount, 'amount_original'=>1000+$discount, 'discount_amount'=>$discount,
+        ]);
+        $path = "/finance/$invoice/corrections";
+        $lines = $this->db->table('clinical_charge_lines');
+        foreach (['Exam'=>400+$discount,'Filling'=>600] as $name=>$price) {
+            $lines->insert([
+                'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'procedure_name'=>$name,
+                'unit_price'=>$price, 'gross_amount'=>$price, 'net_production_amount'=>$price,
+                'currency'=>'ILS', 'charge_date'=>$this->day(), 'status'=>'invoiced', 'finance_id'=>$invoice,
+            ]);
+        }
+        $id = (int)$this->db->insertID();
+        $care = fn()=>$lines->where('finance_id',$invoice)->orderBy('id')->get()->getResultArray();
+        $before = $care();
+        $original = config('InvoiceCorrections');
+        $fixture = clone $original;
+        $fixture->enabled = true;
+        \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $fixture);
+        try {
+            $service = new \App\Services\InvoiceCorrectionService($this->db);
+            foreach ([['1000.00','600.00','550.25','49.75','950.25',''],['950.25','550.25','700.00','149.75','1100.00','1']] as [$total,$from,$to,$delta,$expected,$increase]) {
+                $this->withSession()->get($path)->assertSee("Filling · $from ILS");
+                $input = ['reason'=>'Revised price','idempotency_key'=>bin2hex(random_bytes(16)), 'price_line'=>"$id:$from"];
+                $request = $input + ['new_total'=>$to,'reviewed_total'=>$total];
+                $this->postFinance("$path/preview", ['price_line'=>"$id:0.01"] + $request)->assertRedirect();
+                $preview = $this->postFinance("$path/preview", $request);
+                $preview->assertOK();
+                $preview->assertSee("$from → $to ILS");
+                $preview->assertSee("$expected ILS");
+                self::assertSame(1, preg_match('/name="source_hash" value="([a-f0-9]{64})"/', $preview->response()->getBody(), $match));
+                $issue = $input + ['increase'=>$increase,'confirm'=>'1','source_hash'=>$match[1],'amount_original'=>$delta];
+                $this->postFinance("$path/issue", ['price_line'=>''] + $issue)->assertRedirect();
+                self::assertSame($total, $service->position($this->clinic, $invoice)['corrected_charge']);
+                $this->postFinance("$path/issue",$issue)->assertRedirect();
+                $this->postFinance("$path/issue",$issue)->assertRedirect();
+                self::assertSame($expected,$service->position($this->clinic,$invoice)['corrected_charge']);
+                $this->postFinance("$path/preview",$request)->assertRedirect();
+            }
+            self::assertSame($before,$care());
+            foreach (["/finance/$invoice","/finance/$invoice/invoice"] as $url) {
+                $document = $this->withSession()->get($url);
+                $document->assertOK();
+                $document->assertSee(lang('Finance.originalTreatmentPrices'));
+                $document->assertSee('1,100.00 ILS');
+            }
+            $position = $service->position($this->clinic,$invoice);
+            $repeated = $before;
+            $repeated[0]['procedure_name'] = 'Filling';
+            $options = \App\Services\InvoiceLinePrices::current($position,$repeated,'ILS');
+            self::assertCount(2,array_unique(array_column($options,'name')));
+            self::assertSame('700.00',$options["$id:700.00"]['price']);
+            $position['corrections'][0]['snapshot_json'] = '{"line_price":{"id":[]}}';
+            self::assertSame([],\App\Services\InvoiceLinePrices::current($position,$before,'ILS'));
+            $posted = $this->db->table('invoice_correction_lines')->where(['clinic_id'=>$this->clinic,'clinical_charge_line_id'=>$id])->orderBy('id')->get()->getResultArray();
+            self::assertSame(['49.75','-149.75'],array_column($posted,'amount_base'));
+        } finally {
+            \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $original);
+        }
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith([true])]
     #[\PHPUnit\Framework\Attributes\TestWith([false])]
     public function testIssuedIncreaseCanBeCollectedAndReversedWithoutChangingOriginal(bool $linked): void

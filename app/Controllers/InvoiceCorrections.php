@@ -76,7 +76,8 @@ class InvoiceCorrections extends BaseController
         // Never expose SQL, financial snapshots or arbitrary exception HTML to users.
         log_message('error', 'Invoice correction rejected: {class}', ['class' => get_class($error)]);
         return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
-            ->withInput()->with('correction_error', lang('InvoiceCorrections.rejected'));
+            ->withInput()->with('correction_error', lang($error instanceof \UnderflowException
+                ? 'InvoiceCorrections.discountTooLarge' : 'InvoiceCorrections.rejected'));
     }
 
     public function index(int $invoiceId)
@@ -88,6 +89,7 @@ class InvoiceCorrections extends BaseController
         $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
         $write = $this->canWrite($actor);
         return view('finance/corrections/index', [
+            'priceLines' => $write ? $service->priceLines($position, $bookedUnit) : [],
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
                 $position['original'], $this->permissions()->hasPermission($actor, 'treatments', 'view'),
@@ -107,7 +109,8 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         try {
-            $payload = $this->payload(['destination_patient', 'amount_original', 'reason', 'idempotency_key']);
+            $payload = $this->payload(['destination_patient', 'price_line', 'amount_original', 'reason', 'idempotency_key']);
+            if ($payload['price_line'] === 'invoice') $payload['price_line'] = '';
             if ($this->request->getPost('new_total') !== null) {
                 $payload += $this->payload(['new_total','reviewed_total']);
                 $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));
@@ -136,7 +139,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true, true);
         try {
-            $payload = $this->payload(['destination_patient', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash']);
+            $payload = $this->payload(['destination_patient', 'price_line', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit approval confirmation required.');
             }
@@ -161,7 +164,7 @@ class InvoiceCorrections extends BaseController
     {
         [$clinicId, $actor] = $this->context(true);
         try {
-            $payload = $this->payload(['destination_patient', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
+            $payload = $this->payload(['destination_patient', 'price_line', 'increase', 'amount_original', 'reason', 'idempotency_key', 'source_hash', 'approval_id']);
             if ($this->request->getPost('confirm') !== '1') {
                 throw new \InvalidArgumentException('Explicit issuance confirmation required.');
             }

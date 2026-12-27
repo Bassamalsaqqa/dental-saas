@@ -760,6 +760,7 @@ return [
     'invoiceIncreases' => 'زيادة السعر',
     'invoicePrice' => 'سعر الفاتورة',
     'clinicalChargeLine' => 'مطالبة سريرية',
+    'originalTreatmentPrices' => 'أسعار العلاجات الأصلية',
     'clinicalWorkBilled' => 'العمل السريري المفوتر',
     'clinicalWorkBilledHelp' => 'مطالبات العلاج المرتبطة بهذه الفاتورة.',
     'clinicalTraceSnapshot' => 'تتبع المصدر السريري',

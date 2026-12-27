@@ -44,10 +44,27 @@
 <?php if (!empty($canPrice)): ?>
     <h2><?= esc($tr('editPrice')) ?></h2>
     <input type="hidden" name="reviewed_total" value="<?= esc($position['corrected_charge'],'attr') ?>">
-    <label for="ic-amount"><?= esc($tr('newTotal')) ?> <bdi><?= esc($invoice['currency']) ?></bdi></label>
+    <?php
+    $previousLine = old('price_line', '');
+    if (!is_string($previousLine) || $previousLine === 'invoice') $previousLine = '';
+    $staleLine = $previousLine !== '' && !isset($priceLines[$previousLine]);
+    if (!empty($priceLines) || $staleLine): ?>
+    <label for="ic-line"><?= esc($tr('priceTarget')) ?></label>
+    <select id="ic-line" name="price_line" required>
+        <?php if ($staleLine): ?><option value="" selected disabled><?= esc($tr('reviewTarget')) ?></option><?php endif ?>
+        <option value="invoice"><?= esc($tr('invoice').' · '.$position['corrected_charge'].' '.$bookedUnit) ?></option>
+        <?php foreach ($priceLines ?? [] as $key=>$line): ?>
+            <option value="<?= esc($key) ?>" <?= $previousLine === $key ? 'selected' : '' ?>><?= esc($line['name'].' · '.$line['price'].' '.$bookedUnit) ?></option>
+        <?php endforeach ?>
+    </select>
+    <?php if ((float)($invoice['discount_amount'] ?? 0) > 0): ?>
+        <p class="ic-help"><?= esc($tr('keptDiscount')) ?> <bdi dir="ltr"><?= esc($invoice['discount_amount'].' '.$bookedUnit) ?></bdi></p>
+    <?php endif ?>
+    <?php endif ?>
+    <label for="ic-amount"><?= esc($tr(empty($priceLines) ? 'newTotal' : 'newPrice')) ?> <bdi><?= esc($invoice['currency']) ?></bdi></label>
     <input id="ic-amount" name="new_total" inputmode="decimal" maxlength="14" dir="ltr" required
-        value="<?= esc(old('new_total', ''), 'attr') ?>" aria-describedby="ic-price-help">
-    <p class="ic-help" id="ic-price-help"><?= esc($tr('lowerTotal')) ?></p>
+        value="<?= esc($staleLine ? '' : old('new_total', ''), 'attr') ?>" aria-describedby="ic-price-help">
+    <p class="ic-help" id="ic-price-help"><?= esc($tr(empty($priceLines) ? 'lowerTotal' : 'priceHelp')) ?></p>
 <?php else: ?>
 <h2><?= esc($tr('preview')) ?></h2>
 <label for="ic-amount"><?= esc($tr('amount')) ?></label>

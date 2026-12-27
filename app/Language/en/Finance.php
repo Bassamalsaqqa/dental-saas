@@ -760,6 +760,7 @@ return [
     'invoiceIncreases' => 'Price increase',
     'invoicePrice' => 'Invoice price',
     'clinicalChargeLine' => 'Clinical charge line',
+    'originalTreatmentPrices' => 'Original treatment prices',
     'clinicalWorkBilled' => 'Clinical Work Billed',
     'clinicalWorkBilledHelp' => 'Treatment charge lines linked to this invoice.',
     'clinicalTraceSnapshot' => 'Clinical source trace',

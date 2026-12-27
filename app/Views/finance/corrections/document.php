@@ -29,6 +29,9 @@ $success = session()->getFlashdata('correction_success');
 
     <section class="ic-card">
         <dl class="ic-grid">
+        <?php if (isset($document['snapshot']['booked_unit']) && ($line = $document['snapshot']['line_price'] ?? null)): ?>
+            <div><dt><?= esc($line['name']) ?></dt><dd><bdi dir="ltr"><?= esc($line['before'].' → '.$line['after'].' '.$document['snapshot']['booked_unit']) ?></bdi></dd></div>
+        <?php endif ?>
             <?php if (isset($document['snapshot']['position_after'], $document['snapshot']['booked_unit'])): ?>
                 <?php foreach (['newTotal'=>'corrected_charge', 'remaining'=>'outstanding', 'patientCredit'=>'patient_credit'] as $label=>$key): ?>
                     <div><dt><?= esc($tr($label)) ?></dt><dd><bdi dir="ltr"><?= esc($document['snapshot']['position_after'][$key].' '.$document['snapshot']['booked_unit']) ?></bdi></dd></div>

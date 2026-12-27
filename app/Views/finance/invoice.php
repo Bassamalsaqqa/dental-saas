@@ -94,7 +94,7 @@ if ($patient) {
     ], static fn($value) => trim((string)$value) !== '')];
 }
 if ($items !== '') {
-    $sections[] = [lang('Finance.clinicalWorkBilled'), [
+    $sections[] = [lang(isset($settlementRows['correctedCharge']) ? 'Finance.originalTreatmentPrices' : 'Finance.clinicalWorkBilled'), [
         'Finance.description' => $items,
         'Finance.totalAmount' => \App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'invoice_price', 'currency'),
     ]];
