@@ -13,213 +13,82 @@ class ActivityLogger
         $this->activityLogModel = $activityLogModel ?? new ActivityLogModel();
     }
 
-    /**
-     * Log patient activities
-     */
+    private const DEFAULT_MESSAGES = [
+        'patient' => [
+            'create'=>'PatientCreate', 'update'=>'PatientUpdate', 'delete'=>'PatientDelete',
+        ],
+        'appointment' => [
+            'create'=>'AppointmentCreate', 'update'=>'AppointmentUpdate',
+            'cancel'=>'AppointmentCancel', 'reschedule'=>'AppointmentUpdate',
+        ],
+        'examination' => [
+            'create'=>'ExaminationCreate', 'update'=>'ExaminationUpdate', 'complete'=>'ExaminationUpdate',
+        ],
+        'treatment' => [
+            'create'=>'TreatmentCreate', 'update'=>'TreatmentUpdate',
+            'complete'=>'TreatmentComplete', 'cancel'=>'TreatmentUpdate',
+        ],
+        'inventory' => [
+            'create'=>'InventoryCreate', 'update'=>'InventoryUpdate', 'delete'=>'InventoryUpdate',
+            'low_stock'=>'InventoryLowStock', 'usage'=>'InventoryUpdate',
+        ],
+        'finance' => [
+            'create'=>'FinanceCreate', 'update'=>'FinanceUpdate', 'refund'=>'FinanceUpdate',
+        ],
+    ];
+
+    private function logEntity($action, string $type, $id, $description, ...$metadata)
+    {
+        $userId = session()->get('user_id');
+        if (!$userId) return false;
+
+        if (!$description) {
+            $message = self::DEFAULT_MESSAGES[$type][$action] ?? 'SystemActivity';
+            $args = $message === 'InventoryLowStock' ? [] : ['name'=>lang('UI.notificationUnknownUser')];
+            $description = lang('UI.notificationMessage'.$message, $args);
+        }
+
+        return $this->activityLogModel->logActivity($userId, $action, $type, $id, $description, ...$metadata);
+    }
+
     public function logPatientActivity($action, $patientId, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessagePatientCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessagePatientUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'delete' => lang('UI.notificationMessagePatientDelete', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'patient',
-            $patientId,
-            $description
-        );
+        return $this->logEntity($action, 'patient', $patientId, $description);
     }
 
-    /**
-     * Log appointment activities
-     */
     public function logAppointmentActivity($action, $appointmentId, $description = '', $metadata = null)
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageAppointmentCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageAppointmentUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'cancel' => lang('UI.notificationMessageAppointmentCancel', ['name' => lang('UI.notificationUnknownUser')]),
-            'reschedule' => lang('UI.notificationMessageAppointmentUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'appointment',
-            $appointmentId,
-            $description,
-            $metadata
-        );
+        return $this->logEntity($action, 'appointment', $appointmentId, $description, $metadata);
     }
 
-    /**
-     * Log examination activities
-     */
     public function logExaminationActivity($action, $examinationId, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageExaminationCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageExaminationUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'complete' => lang('UI.notificationMessageExaminationUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'examination',
-            $examinationId,
-            $description
-        );
+        return $this->logEntity($action, 'examination', $examinationId, $description);
     }
 
-    /**
-     * Log treatment activities
-     */
     public function logTreatmentActivity($action, $treatmentId, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageTreatmentCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageTreatmentUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'complete' => lang('UI.notificationMessageTreatmentComplete', ['name' => lang('UI.notificationUnknownUser')]),
-            'cancel' => lang('UI.notificationMessageTreatmentUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'treatment',
-            $treatmentId,
-            $description
-        );
+        return $this->logEntity($action, 'treatment', $treatmentId, $description);
     }
 
-    /**
-     * Log inventory activities
-     */
     public function logInventoryActivity($action, $inventoryId = null, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageInventoryCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageInventoryUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'delete' => lang('UI.notificationMessageInventoryUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'low_stock' => lang('UI.notificationMessageInventoryLowStock'),
-            'usage' => lang('UI.notificationMessageInventoryUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'inventory',
-            $inventoryId,
-            $description
-        );
+        return $this->logEntity($action, 'inventory', $inventoryId, $description);
     }
 
-    /**
-     * Log finance activities
-     */
     public function logFinanceActivity($action, $financeId, $description = '', ?array $metadata = null)
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageFinanceCreate', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageFinanceUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-            'refund' => lang('UI.notificationMessageFinanceUpdate', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'finance',
-            $financeId,
-            $description,
-            $metadata
-        );
+        return $this->logEntity($action, 'finance', $financeId, $description, $metadata);
     }
 
-    /**
-     * Log prescription activities
-     */
     public function logPrescriptionActivity($action, $prescriptionId, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'delete' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'expire' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'prescription',
-            $prescriptionId,
-            $description
-        );
+        return $this->logEntity($action, 'prescription', $prescriptionId, $description);
     }
 
-    /**
-     * Log user activities
-     */
     public function logUserActivity($action, $targetUserId, $description = '')
     {
-        $userId = session()->get('user_id');
-        if (!$userId) return false;
-
-        $defaultDescriptions = [
-            'create' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'update' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'delete' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'login' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-            'logout' => lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]),
-        ];
-
-        $description = $description ?: ($defaultDescriptions[$action] ?? lang('UI.notificationMessageSystemActivity', ['name' => lang('UI.notificationUnknownUser')]));
-
-        return $this->activityLogModel->logActivity(
-            $userId,
-            $action,
-            'user',
-            $targetUserId,
-            $description
-        );
+        return $this->logEntity($action, 'user', $targetUserId, $description);
     }
 
     /**
