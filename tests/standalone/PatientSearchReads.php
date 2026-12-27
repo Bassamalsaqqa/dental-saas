@@ -86,6 +86,8 @@ namespace {
         (5,2,'active','E','Test','Same','555','foreign@local','City',NULL,NULL,'2026-01-05','private')");
     $db->query('CREATE TABLE examinations (clinic_id INTEGER, patient_id INTEGER)');
     $db->query('INSERT INTO examinations VALUES (1,1),(1,1),(2,1),(1,2)');
+    $db->query('ALTER TABLE examinations ADD COLUMN deleted_at TEXT');
+    $db->query("INSERT INTO examinations VALUES (1,1,'2026-01-01'),(1,5,NULL),(1,4,NULL)");
     $db->connID->createFunction('CONCAT', static fn(...$args) => implode('', $args));
 
     $db->connID->createFunction('REGEXP_REPLACE', static fn($value,$pattern,$replace) =>
@@ -193,6 +195,8 @@ namespace {
     check(array_column($model->searchPatientsByClinic(1, '0591234567'), 'id') === [1], 'Scoped formatted phone search');
     check($model->countSearchPatientsByClinic(1, '0591234567') === 1, 'Formatted phone count');
     $db->query("UPDATE patients SET deleted_at = '2026-12-26' WHERE id=1");
+    check((new ExaminationModel($db))->countByPatientIdsForClinic(1, [1, 2, 4, 5]) === [1=>0, 2=>1, 4=>1, 5=>0],
+        'Only undeleted examinations and local undeleted files count, including inactive patients');
     check($model->searchPatientsByClinic(1, '0591234567') === [], 'Deleted file appeared in the picker');
     check(!$model->activePhoneInClinic(1, '0591234567'), 'Deleted, inactive or other clinic match disclosed');
     Events::$queries = [];

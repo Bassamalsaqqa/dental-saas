@@ -67,6 +67,10 @@ if ($path === '/examination/4' || $path === '/contracts/5') {
             $this->noteGovernanceService = new App\Services\ExaminationNoteGovernanceService();
             $this->contractModel = new DocumentRows([]);
         }
+        function visibleForClinic(int $clinic) {
+            if ($clinic !== 1) throw new RuntimeException('Wrong examination clinic');
+            return $this;
+        }
         function select(...$args) { return $this; }
         function join(...$args) { return $this; }
         function first() { return ['id'=>4, 'chief_complaint'=>'rare موعد', 'examination_date'=>'2023-11-14'] + $GLOBALS['examination']; }

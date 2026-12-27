@@ -97,11 +97,14 @@ $db->query('CREATE TABLE patients (id INTEGER PRIMARY KEY, clinic_id, patient_id
 $db->query("INSERT INTO patients (id, clinic_id, first_name, deleted_at) VALUES
     (1,1,'Local',NULL), (2,2,'Foreign',NULL), (3,1,'Deleted','2026-05-01')");
 $db->query('CREATE TABLE examinations (id INTEGER PRIMARY KEY, clinic_id, patient_id, status, examination_date,
-    examination_id, examination_type)');
+    examination_id, examination_type, deleted_at)');
 $db->query('CREATE TABLE examination_note_signatures (id INTEGER PRIMARY KEY, clinic_id, examination_id)');
 $db->query("INSERT INTO examinations (id, clinic_id, patient_id, status, examination_date) VALUES
     (1,1,1,'completed','2020-01-01'), (2,1,1,'completed','2020-01-02'), (3,1,1,'completed','2020-01-03'),
     (4,1,1,'in_progress','2020-01-04'), (5,2,2,'completed','2020-01-05'), (6,1,2,'completed','2020-01-06')");
+$db->query("INSERT INTO examinations (id, clinic_id, patient_id, status, examination_date, deleted_at) VALUES
+    (7,1,3,'completed','2019-01-01',NULL), (8,1,1,'completed','2019-01-01','2026-01-02'),
+    (9,1,3,'pending','2019-01-01',NULL), (10,1,1,'pending','2019-01-01','2026-01-02')");
 $db->query('INSERT INTO examination_note_signatures VALUES (1,1,3), (2,2,1)');
 
 $notes = new ClinicalDocumentationQueueService($db);
