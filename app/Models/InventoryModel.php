@@ -190,53 +190,6 @@ class InventoryModel extends TenantAwareModel
             ->findAll();
     }
 
-    public function getInventoryWithStats()
-    {
-        return $this->select('inventory.*, 
-                            CASE 
-                                WHEN quantity <= 0 THEN "out_of_stock"
-                                WHEN quantity <= min_quantity THEN "low_stock"
-                                WHEN expiry_date < CURDATE() THEN "expired"
-                                ELSE "in_stock"
-                            END as stock_status')
-                    ->orderBy('item_name', 'ASC')
-                    ->findAll();
-    }
-
-    public function getLowStockItems()
-    {
-        return $this->where('quantity <= min_quantity', null, false)
-                    ->where('status', 'active')
-                    ->orderBy('quantity', 'ASC')
-                    ->findAll();
-    }
-
-    public function getOutOfStockItems()
-    {
-        return $this->where('quantity <=', 0)
-                    ->where('status', 'active')
-                    ->orderBy('item_name', 'ASC')
-                    ->findAll();
-    }
-
-    public function getExpiredItems()
-    {
-        return $this->where('expiry_date <', date('Y-m-d'))
-                    ->where('status', 'active')
-                    ->orderBy('expiry_date', 'ASC')
-                    ->findAll();
-    }
-
-    public function getExpiringItems($days = 30)
-    {
-        $expiryDate = date('Y-m-d', strtotime("+{$days} days"));
-        return $this->where('expiry_date <=', $expiryDate)
-                    ->where('expiry_date >=', date('Y-m-d'))
-                    ->where('status', 'active')
-                    ->orderBy('expiry_date', 'ASC')
-                    ->findAll();
-    }
-
     /** Same registry counters in one clinic-scoped aggregate, without loading stock rows. */
     public function getListStatsByClinic(int $clinicId): array
     {
@@ -261,54 +214,6 @@ class InventoryModel extends TenantAwareModel
         ];
     }
 
-    public function getCategoryStats()
-    {
-        return $this->select('category, COUNT(*) as count, SUM(quantity * unit_price) as total_value')
-                    ->where('status', 'active')
-                    ->groupBy('category')
-                    ->orderBy('count', 'DESC')
-                    ->findAll();
-    }
-
-    public function getSupplierStats()
-    {
-        return $this->select('supplier, COUNT(*) as count, SUM(quantity * unit_price) as total_value')
-                    ->where('status', 'active')
-                    ->where('supplier IS NOT NULL')
-                    ->groupBy('supplier')
-                    ->orderBy('count', 'DESC')
-                    ->findAll();
-    }
-
-    public function searchInventory($searchTerm)
-    {
-        return $this->groupStart()
-                    ->like('item_name', $searchTerm)
-                    ->orLike('description', $searchTerm)
-                    ->orLike('category', $searchTerm)
-                    ->orLike('supplier', $searchTerm)
-                    ->orLike('location', $searchTerm)
-                    ->groupEnd()
-                    ->orderBy('item_name', 'ASC')
-                    ->findAll();
-    }
-
-    public function getInventoryByCategory($category)
-    {
-        return $this->where('category', $category)
-                    ->where('status', 'active')
-                    ->orderBy('item_name', 'ASC')
-                    ->findAll();
-    }
-
-    public function getInventoryByLocation($location)
-    {
-        return $this->where('location', $location)
-                    ->where('status', 'active')
-                    ->orderBy('item_name', 'ASC')
-                    ->findAll();
-    }
-
     public function adjustQuantity($id, $adjustment, $type = 'add')
     {
         $clinicId = (int) (\App\Libraries\ApiRuntimeContext::getClinicId() ?: session()->get('active_clinic_id'));
@@ -319,80 +224,5 @@ class InventoryModel extends TenantAwareModel
             log_message('error', 'INVENTORY_ADJUSTMENT_FAILED');
             return false;
         }
-    }
-
-    public function getMonthlyInventoryValue($year = null)
-    {
-        if (!$year) {
-            $year = date('Y');
-        }
-
-        // This would need to be implemented based on your inventory tracking system
-        // For now, return current month's data
-        return [
-            'month' => date('M Y'),
-            'value' => $this->selectSum('quantity * unit_price')->where('status', 'active')->first()['quantity * unit_price'] ?? 0
-        ];
-    }
-
-    public function getTopSellingItems($limit = 10)
-    {
-        // This would need to be implemented based on your sales/usage tracking
-        // For now, return items with lowest quantity (assuming they're being used)
-        return $this->where('status', 'active')
-                    ->orderBy('quantity', 'ASC')
-                    ->limit($limit)
-                    ->findAll();
-    }
-
-    public function getInventoryAlerts()
-    {
-        $alerts = [];
-
-        // Low stock alerts
-        $lowStock = $this->where('quantity <= min_quantity', null, false)
-                         ->where('status', 'active')
-                         ->findAll();
-        
-        foreach ($lowStock as $item) {
-            $alerts[] = [
-                'type' => 'low_stock',
-                'item' => $item['item_name'],
-                'current_quantity' => $item['quantity'],
-                'min_quantity' => $item['min_quantity'],
-                'message' => "Low stock alert: {$item['item_name']} has {$item['quantity']} units remaining (minimum: {$item['min_quantity']})"
-            ];
-        }
-
-        // Expired items alerts
-        $expired = $this->where('expiry_date <', date('Y-m-d'))
-                        ->where('status', 'active')
-                        ->findAll();
-        
-        foreach ($expired as $item) {
-            $alerts[] = [
-                'type' => 'expired',
-                'item' => $item['item_name'],
-                'expiry_date' => $item['expiry_date'],
-                'message' => "Expired item: {$item['item_name']} expired on {$item['expiry_date']}"
-            ];
-        }
-
-        // Expiring soon alerts
-        $expiringSoon = $this->where('expiry_date <=', date('Y-m-d', strtotime('+30 days')))
-                             ->where('expiry_date >=', date('Y-m-d'))
-                             ->where('status', 'active')
-                             ->findAll();
-        
-        foreach ($expiringSoon as $item) {
-            $alerts[] = [
-                'type' => 'expiring_soon',
-                'item' => $item['item_name'],
-                'expiry_date' => $item['expiry_date'],
-                'message' => "Expiring soon: {$item['item_name']} expires on {$item['expiry_date']}"
-            ];
-        }
-
-        return $alerts;
     }
 }
