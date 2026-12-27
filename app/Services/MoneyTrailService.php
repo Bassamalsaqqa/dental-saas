@@ -191,8 +191,15 @@ class MoneyTrailService
 
     private function financeRows(int $clinicId, array $where): array
     {
-        $builder = $this->db->table('finances f')
-            ->select(ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') . ' AS entered_in_error', false)
+        $builder = $this->db->table('finances f');
+        $exams = 'f.examination_id';
+        // Older invoices can retain a copied description without any charge lines.
+        if ($this->db->fieldExists('source_entity_type', 'finances') && $this->db->fieldExists('source_entity_id', 'finances')) {
+            $builder->join('treatments ft', "ft.id = f.source_entity_id AND f.source_entity_type = 'treatment'"
+                . ' AND ft.clinic_id = f.clinic_id AND ft.patient_id = f.patient_id', 'left');
+            $exams .= ", CASE WHEN f.source_entity_type = 'examination' THEN f.source_entity_id END, ft.examination_id";
+        }
+        $builder->select(ExaminationError::predicate($this->db, 'f.clinic_id', $exams) . ' AS entered_in_error', false)
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
             ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')

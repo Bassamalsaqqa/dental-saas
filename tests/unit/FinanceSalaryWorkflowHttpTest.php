@@ -2452,6 +2452,31 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertCount(2,$flags);
         self::assertSame(0,(int)$flags[$valid]);
         self::assertSame(1,(int)$flags[$affected]);
+
+        $trail = new \App\Services\MoneyTrailService($db, false);
+        $ledger = new \App\Services\PatientLedgerActions(false, false, false, false);
+        $copy = $db->table('finances')->where('id',$invoice)->get()->getRowArray();
+        unset($copy['id']);
+        foreach ([
+            ['examination_id'=>$exam],
+            ['source_entity_type'=>'examination','source_entity_id'=>$exam],
+            ['source_entity_type'=>'treatment','source_entity_id'=>$treatment],
+            ['source_entity_type'=>'manual','source_entity_id'=>$exam],
+        ] as $index=>$source) {
+            $id = $insert('finances', $source + ['transaction_id'=>'LEG'.bin2hex(random_bytes(6)),
+                'description'=>'Copied finding 73'] + $copy);
+            $documents = $trail->forPatient($this->clinic,$this->patient,true)['finance_rows'];
+            $document = array_column($documents,null,'id')[$id];
+            [$rows] = $ledger->rows([$document],[],[],[],[],[],[]);
+            if ($index === 3) {
+                self::assertStringContainsString('Copied finding 73',$rows[0]['record_note']);
+            } else {
+                self::assertSame($warning,$rows[0]['record_note']);
+                self::assertStringNotContainsString('Copied finding 73',json_encode($rows,JSON_THROW_ON_ERROR));
+                self::assertSame([], $trail->correctionSources($document,true,true));
+            }
+            self::assertSame('Copied finding 73',$db->table('finances')->where('id',$id)->get()->getRow('description'));
+        }
     }
 
     private function markVisitAndCheckOriginals(int $id, int $signer): void
