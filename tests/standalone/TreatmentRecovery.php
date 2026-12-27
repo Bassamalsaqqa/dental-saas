@@ -179,6 +179,14 @@ namespace {
     foreach (['DoctorScheduleSettings', 'DoctorScheduling'] as $group) {
         $translations[$group] = require APPPATH."Language/$locale/$group.php";
     }
+    foreach (['usagePriceInvalid', 'usageCostLimit', 'stockItemMissing', 'usageQuantityHint'] as $key) {
+        $message = lang("Inventory.$key");
+        $clinical = in_array($key, ['usagePriceInvalid', 'usageCostLimit'], true) ? lang('Treatment.checkMaterials') : $message;
+        if (\App\Services\TreatmentStock::usageError($message, false) !== $clinical
+            || \App\Services\TreatmentStock::usageError($message, true) !== $message) {
+            throw new Exception("Material disclosure: $key");
+        }
+    }
     $doctors = [['user_id'=>7,'name'=>'Doctor A'],['user_id'=>8,'name'=>'Doctor B']];
     $patients = [
         101=>['id'=>101,'first_name'=>'Demo','last_name'=>'One','phone'=>'000','patient_id'=>'PAT101'],

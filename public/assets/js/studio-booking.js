@@ -1,5 +1,6 @@
 /* Availability is advisory. Existing locked server mutations remain authoritative. */
 (() => {
+const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 // One day of advice serves both selection orders. Never choose a resource for the operator.
 window.bookingChoices = (doctor, room, time, feedback, labels, updated = () => {}) => {
     let rows = [];
@@ -52,7 +53,11 @@ window.bookingChoices = (doctor, room, time, feedback, labels, updated = () => {
         updated(slot, message);
     }
     function filter(slots, desired, key) {
-        rows = slots;
+        rows = slots.map(row => {
+            const value = row.value || row.time || row;
+            return {...row, value: normalizeValidTime(value) || value};
+        });
+        desired = normalizeValidTime(desired);
         dayKey = key;
         return rows.filter(row => row.value === desired || !row.available_provider_ids ||
             (permits(row.available_provider_ids, doctor) && permits(row.available_room_ids, room)));
@@ -102,7 +107,8 @@ const choices = !config.editing && !config.manualTime && resource && room
     ? window.bookingChoices(resource, room, time, feedback, config.labels, (slot, message) => {
         offerRoom();
         if (!slot || !conflictSummary) return;
-        if (message) conflictSummary.querySelector('p').textContent = message;
+        conflictSummary.querySelector('p').textContent = message ||
+            (!resource.value ? config.labels.chooseDoctor : !room.value ? config.labels.chooseRoom : '');
         conflictSummary.hidden = !message && Boolean(resource.value && room.value);
         if (conflictSummary.hidden) time.removeAttribute('aria-invalid');
     }) : null;
@@ -153,7 +159,6 @@ function describeBooking() {
 booking?.addEventListener?.('change', describeBooking);
 patient?.addEventListener('patientselection', describeBooking);
 
-const normalizeValidTime=value=>{const raw=String(value??'').trim();const match=raw.match(/^((?:[01]\d|2[0-3]):[0-5]\d)(?::00)?$/);return match?match[1]:'';};
 const originalTime=normalizeValidTime(config.originalTime);
 let preferredTime=normalizeValidTime(config.selectedTime)||String(config.selectedTime||'');
 const markReady=()=>{if(!initialized){initialized=true;time.form?.dispatchEvent(new Event('studio:initial-values-ready'));}};
@@ -253,8 +258,9 @@ async function load(event) {
   if(data===null||typeof data!=='object')throw new Error('Invalid availability response');
   refreshCsrf(data);
   if(!response.ok||(data&&typeof data.error==='string'&&data.error!=='')){const msg=(data&&typeof data.error==='string'&&data.error)?data.error:config.labels.failed;showAvailabilityError(msg,data.code==='RESOURCE_UNAVAILABLE');return;}
-  let slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
+  let slots=extractSlots(data);
   if (choices) slots = choices.filter(slots, desiredTime, key);
+  else slots=slots.map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
   if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
   options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;choices?.sync();markReady();
   if((checkingConflict || desiredTime) && !time.value){

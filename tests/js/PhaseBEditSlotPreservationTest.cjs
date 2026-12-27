@@ -593,15 +593,22 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.ok(time.error && !feedback.hidden && !room.options[0].disabled);
       assert.match(parsed.roomHint.textContent, /Rooms.*A/);
       assert.equal(warning.textContent, time.error); assert.equal(parsed.summary.hidden, false);
+      room.value=''; room.dispatchEvent({type:'change',target:room});
+      assert.equal(warning.textContent, parsed.config.labels.chooseRoom);
+      assert.ok(!time.error && feedback.hidden && !parsed.summary.hidden);
       room.value='31'; room.dispatchEvent({type:'change',target:room});
       assert.ok(!time.error && feedback.hidden && parsed.summary.hidden);
       assert.equal(time.value,'09:00');
       parsed.durEl.dispatchEvent({type:'input'});
       requests[2].resolve(reply([31], [13])); await flush();
       assert.equal(feedback.textContent, 'Plain · ' + parsed.config.labels.doctorBusy);
+      doctor.value=''; doctor.dispatchEvent({type:'change',target:doctor});
+      assert.equal(warning.textContent, parsed.config.labels.chooseDoctor);
+      doctor.value='13'; doctor.dispatchEvent({type:'change',target:doctor});
+      assert.ok(parsed.summary.hidden && feedback.hidden && !time.error);
       time.value='11:00'; time.dispatchEvent({type:'change'});
       assert.ok(!time.error && feedback.hidden && !doctor.options[0].disabled && !room.options[1].disabled);
-      checks += 21;
+      checks += 25;
     }
 
     // Failed availability leaves the saved slot usable for notes on the original schedule only.

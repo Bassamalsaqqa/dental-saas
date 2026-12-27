@@ -36,6 +36,20 @@ namespace {
         public function getTempdata(string $key): ?array { return $this->temporary[$key] ?? null; }
         public function removeTempdata(string $key): void { unset($this->temporary[$key]); }
     };
+    $path = 'finance/23/corrections';
+    $transfer = ['reason'=>'wrong file', 'destination_patient'=>9];
+    $first = FormRetry::issue($fixture, $path, $transfer);
+    $draft = FormRetry::take($fixture, $path, $first);
+    foreach ([[$path, $first], ['finance/24/corrections', $draft['languageRetry']]] as [$route, $token]) {
+        try {
+            FormRetry::take($fixture, $route, $token);
+            throw new RuntimeException('Replayed or cross-invoice transfer draft');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException) {}
+    }
+    $again = FormRetry::take($fixture, $path, $draft['languageRetry']);
+    expect($again['until'] === $draft['until'] && array_intersect_key($again, $transfer) === $transfer,
+        'Reload and language switch retain destination, reason and original expiry');
+    FormRetry::discard($fixture, $path);
     $key = str_repeat('a', 32);
     $fixture->post = ['source_modal'=>'studio_finance_expense', 'quick_expense'=>'1', 'request_key'=>$key,
         'amount_original'=>'12.34', 'currency'=>'ILS', 'transaction_date'=>'2026-12-26', 'notes'=>'test'];

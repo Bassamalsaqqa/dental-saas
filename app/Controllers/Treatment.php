@@ -1280,9 +1280,8 @@ class Treatment extends BaseController
                 (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $locked, $currentUserId, $saved);
                 $usage = $this->recordInventoryUsage((int)$clinicId, (int)$id, $updateData['end_date']);
                 if ($usage && !$usage['success']) {
-                    $materialError = in_array($usage['message'] ?? '', [lang('Inventory.stockItemMissing'),
-                        lang('Inventory.usageQuantityHint'), lang('Inventory.usagePriceInvalid'), lang('Inventory.usageCostLimit')], true)
-                        ? $usage['message'] : lang('Treatment.checkMaterials');
+                    $materialError = TreatmentStock::usageError($usage['message'] ?? '',
+                        has_permission('inventory', 'view') || has_permission('finance', 'view'));
                     throw new RuntimeException('Materials were not recorded.');
                 }
                 if ($usage && $this->request->getPost('remember_materials') === '1') {

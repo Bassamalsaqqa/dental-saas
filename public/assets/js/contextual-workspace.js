@@ -123,7 +123,7 @@
                 select: labels.selectTime, empty: labels.none,
             });
             if (choices) timeSelect.addEventListener('change', () => {
-                wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                delete wrap.dataset.prefillAppointmentTime;
                 choices.sync();
             });
 
@@ -168,10 +168,16 @@
                 pastHintEl.hidden = !show;
             }
 
+            let previousDate = dateInput.value;
             function loadSlots(event) {
                 const key = dateInput.value + '/' + durationSelect.value;
                 if ((event?.target === providerSelect || event?.target === roomSelect) && choices?.reuse(key)) return;
-                if (choices && timeSelect.value) wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                if (dateInput.value !== previousDate) {
+                    delete wrap.dataset.prefillAppointmentTime;
+                    previousDate = dateInput.value;
+                } else if (choices && timeSelect.value) {
+                    wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                }
                 choices?.clear();
                 const requestId = ++currentSlotRequestId;
                 currentSlotAbort?.abort();
@@ -273,7 +279,7 @@
                         if (choices) rawSlots = choices.filter(rawSlots, wrap.dataset.prefillAppointmentTime, key);
                         if (!rawSlots.length) {
                             setOptions(timeSelect, [{ value: '', label: labels.none }], false);
-                            applyPendingAppointmentTime(wrap, timeSelect);
+                            delete wrap.dataset.prefillAppointmentTime;
                             return;
                         }
                         setOptions(timeSelect, [{ value: '', label: labels.selectTime }].concat(rawSlots.map((slot) => {
@@ -285,6 +291,7 @@
                             };
                         })), false);
                         applyPendingAppointmentTime(wrap, timeSelect);
+                        delete wrap.dataset.prefillAppointmentTime;
                         choices?.sync();
                     })
                     .catch((error) => {

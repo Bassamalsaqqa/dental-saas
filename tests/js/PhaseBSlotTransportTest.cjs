@@ -184,7 +184,7 @@ async function verify(dir) {
   window.initContextualAppointmentForms({querySelectorAll:()=>[wrap]});
   const day = requests.at(-1), count = requests.length;
   assert.equal(new URL(day.url).searchParams.get('partial'),'1');
-  day.resolve({ok:true,json:async()=>[{value:'09:00',display:'09:00',available_provider_ids:[42],available_room_ids:[32]}]});
+  day.resolve({ok:true,json:async()=>[{value:'09:00:00',display:'09:00',available_provider_ids:[42],available_room_ids:[32]}]});
   await new Promise(setImmediate);
   time.value='09:00'; time.listeners.change();
   assert.ok(room.options[0].disabled && resource.options[0].disabled);
@@ -196,6 +196,10 @@ async function verify(dir) {
   assert.equal(time.value,'09:00');
   assert.equal(requests.length,count);
   assert.ok(feedback.hidden);
-
+  date.value='2026-12-09'; date.listeners.change({target:date});
+  requests.at(-1).resolve({ok:true,json:async()=>[{value:'09:00:00',available_provider_ids:[42],available_room_ids:[32]}]});
+  await new Promise(setImmediate);
+  assert.equal(time.value,'');
+  assert.equal(wrap.dataset.prefillAppointmentTime,undefined);
 }
 (async()=>{for(const dir of ['ltr','rtl']) await verify(dir); console.log('EN/AR doctor and room slot transport, stale responses, CSRF and recovery passed.');})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -10,6 +10,16 @@ use App\Libraries\TreatmentCatalog;
 
 final class TreatmentStock
 {
+    public static function usageError(string $message, bool $canViewCost): string
+    {
+        $allowed = [lang('Inventory.stockItemMissing'), lang('Inventory.usageQuantityHint')];
+        if ($canViewCost) {
+            $allowed[] = lang('Inventory.usagePriceInvalid');
+            $allowed[] = lang('Inventory.usageCostLimit');
+        }
+        return in_array($message, $allowed, true) ? $message : lang('Treatment.checkMaterials');
+    }
+
     public static function historyAvailable($db): bool
     {
         return $db->tableExists('inventory_usage');

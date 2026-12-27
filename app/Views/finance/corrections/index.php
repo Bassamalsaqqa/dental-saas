@@ -4,7 +4,7 @@
 <?= $this->section('content') ?>
 <?php $tr = static fn(string $key) => lang('InvoiceCorrections.' . $key); $invoiceId = (int) $invoice['id']; ?>
 
-<div class="ic-wrap" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
+<div class="ic-wrap"<?php if (isset($languageRetry)): ?> data-transfer-retry="<?= esc($languageRetry, 'attr') ?>"<?php endif ?> dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
 <header class="ic-heading"><div><h1><?= esc($tr('title')) ?></h1></div><a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId),'attr') ?>"><?= esc($tr('back')) ?></a></header>
 <div class="ic-note ic-warning"><?= esc($tr('operationalNotice')) ?></div>
 <?php if (isset($transferDraft)): ?><div class="ic-note ic-error" role="alert"><?= esc($tr('rejected')) ?></div><?php endif ?>

@@ -85,7 +85,7 @@ class InvoiceCorrections extends BaseController
                 'reason'=>is_string($reason) ? mb_substr($reason, 0, 2000) : '',
                 'destination_patient'=>\App\Services\ClinicSchedulingSettings::positiveInt($this->request->getPost('destination_patient'), PHP_INT_MAX),
             ]);
-            return redirect()->to(site_url("$path?transfer_retry=$token"));
+            return redirect()->to(site_url("$path?retry=$token"));
         }
         return redirect()->to(site_url('finance/' . $invoiceId . '/corrections'))
             ->withInput()->with('correction_error', lang($error instanceof \UnderflowException
@@ -108,12 +108,13 @@ class InvoiceCorrections extends BaseController
         $bookedUnit = (new \App\Services\FinanceBookedCurrency(db_connect()))->documentUnit($clinicId, $invoiceId);
         $write = $this->canWrite($actor);
         $options = $write ? $service->replacementOptions($clinicId, $position) : [];
-        $transferDraft = $write ? FormRetry::take(session(), "finance/$invoiceId/corrections", $this->request->getGet('transfer_retry'), false) : null;
+        $transferDraft = $write ? FormRetry::take(session(), "finance/$invoiceId/corrections", $this->request->getGet('retry')) : null;
         $transfer = $write ? $service->transferForm($position, $actor, $transferDraft['destination_patient'] ?? null) : [];
         return $this->view('finance/corrections/index', $options + [
             'sourceReview' => (new \App\Services\MoneyTrailService())->correctionReview($position['original']),
             'requestedCharge' => $this->request->getGet('charge'),
             'priceLines' => $write ? $this->displayPrices($clinicId, $invoiceId, $service->priceLines($position, $bookedUnit)) : [],
+            'languageRetry' => $transferDraft['languageRetry'] ?? null,
             'transferDraft' => $transferDraft,
             'transferAmount' => $transfer['amount'] ?? null,
             'transferDestination' => $transfer['destination'] ?? null,
