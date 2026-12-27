@@ -91,3 +91,29 @@ T3 Preview used injected synthetic identities on loopback. English desktop was 1
 Manager Daily failed “no concealed workflows” in both languages. The English diagnostic isolated Enter cash count. Restricted Daily passed in both languages and Reports rejected restricted XHR with 403. No Daily screenshot was captured.
 
 The follow-up replaces the closed control with a heading for both entry and recount. Offline PHP partial renders with stubbed framework helpers passed first count, recount, changed drawer, unavailable cash and comparison without save in both languages. The Node cash-count checks passed. These checks exclude routed browser interaction, physical touch, screen readers and database writes after the change.
+
+### Daily cash count at 8c42c058
+
+The same browser audit passed with the form visible for managers and absent for restricted staff in both languages. The [English keyboard entry](8c42-en-entry.png) shows 25 ILS expected and 24 counted with Save focused. The [Arabic RTL recount](8c42-ar-recount.png) shows the previous 1 ILS surplus and a new difference of zero. The shared and personal drawers persisted four differences in order (−1, +1, 0, 0 ILS). Revoking access before a fifth submission left all four records unchanged. Restricted users retained Daily and expense creation access and received 403 for Reports XHR.
+
+These synthetic sessions used keyboard and pointer input at 1440 × 900 and 390 × 844. Login, physical touch, screen readers, nonzero daily cash movements and concurrent submissions were outside this check.
+
+### Finance benchmark at 4f62a012
+
+December 27, 2026. Each size compares the original release, the prior draft and the revised aging reads. Small had 26 transactions and large had 6,026. Times are warm median / nearest-rank p95 in milliseconds. HTTP used 30 requests per cell after two warmups. The browser used five navigations after dropping the first, so its p95 is the maximum. FCP means first contentful paint.
+
+| Measure | Small beb41075 | Small f5e05e6b | Small 4f62a012 | Large beb41075 | Large f5e05e6b | Large 4f62a012 |
+|---|---:|---:|---:|---:|---:|---:|
+| Reports HTTP | 60.8 / 77.6 | 72.2 / 80.2 | 67.09 / 70.88 | 1808.4 / 2004.7 | 5889.9 / 6242.8 | 2014.83 / 2122.18 |
+| Daily HTTP | 53.2 / 58.8 | 63.1 / 64.9 | 62.87 / 65.28 | 76.5 / 84.1 | 102.8 / 121.5 | 102.30 / 108.51 |
+| Transactions HTTP | 32.2 / 36.2 | 39.1 / 43.7 | 39.32 / 41.71 | 48.7 / 56.1 | 83.2 / 93.1 | 83.40 / 88.34 |
+| Reports FCP | 152.0 / 160.0 | 160.0 / 168.0 | 148 / 160 | 1912.0 / 2044.0 | 6016.0 / 6020.0 | 2116 / 2328 |
+| Reports figures | 182.6 / 192.7 | 194.8 / 195.8 | 191.4 / 193.7 | 1927.8 / 2054.1 | 6025.5 / 6030.6 | 2125.8 / 2359.5 |
+| Daily FCP | 136.0 / 164.0 | 168.0 / 180.0 | 148 / 196 | 188.0 / 208.0 | 212.0 / 232.0 | 204 / 212 |
+| Daily figures | 228.0 / 257.5 | 237.3 / 243.7 | 225.8 / 298.3 | 211.4 / 328.5 | 272.2 / 278.0 | 261.8 / 277.1 |
+| Transactions rows | 260.7 / 290.8 | 261.5 / 271.7 | 252.4 / 331.5 | 361.8 / 368.5 | 428.0 / 462.9 | 410.7 / 422 |
+| Search | 382.7 / 382.9 | 382.6 / 399.2 | 382.7 / 382.9 | 1682.8 / 1733.1 | 4949.5 / 5732.8 | 1566.4 / 1583.1 |
+
+Large Reports recovered much of the prior slowdown. All six HTTP medians still exceeded the original release. Large Reports spent a median 1,936 ms in SQL, including about 825 ms in the receivables aggregate. Search includes debounce and waiting behind automatic statistics on one local PHP worker. These separate synthetic runs cannot establish production capacity, cold starts or concurrent performance.
+
+Daily receipts, five report figures and ordered first-page transaction IDs, types, amounts, balances and statuses matched across revisions at both sizes. Each search returned the expected single row. The large fixture showed 2,465 ILS in net patient receipts today and 1,117,985 ILS in recorded funds.
