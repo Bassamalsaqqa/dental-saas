@@ -252,7 +252,14 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
                 $response = $this->withSession(session()->get())->get('/examination/'.$feed);
                 $response->assertOK();
                 $payload = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                unset($payload['csrf_token']); // CsrfJson adds this sibling to both web feeds.
                 $rows = $feed === 'getExaminationsData' ? $payload['data'] : $payload;
+                if ($feed !== 'getExaminationsData') {
+                    foreach ($rows as $event) {
+                        self::assertArrayNotHasKey('chief_complaint', $event);
+                        self::assertArrayNotHasKey('note_signature_id', $event);
+                    }
+                }
                 self::assertIsList($rows);
                 self::assertSame('entered_in_error', array_column($rows, 'status', 'id')[$this->id] ?? null, $feed);
             }
