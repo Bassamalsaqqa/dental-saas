@@ -167,6 +167,7 @@ class Users extends BaseController
 
         $assignments = $this->clinicUserModel()->where('user_id', $id)->findAll();
         $events = MembershipReview::latest(array_column($assignments, 'id'));
+        $links = MembershipReview::links(array_column($assignments, 'id'));
         $byClinic = array_column($assignments, null, 'clinic_id');
         // The directory counts active links, including those at unavailable clinics.
         $active = array_filter($assignments, static fn($row) => $row['status'] === 'active');
@@ -187,7 +188,7 @@ class Users extends BaseController
             $clinicId = (int) $clinic['id'];
             $membership = $byClinic[$clinicId] ?? null;
             $revision = $membership
-                ? MembershipReview::of($membership, $events[$membership['id']] ?? 0)
+                ? MembershipReview::of($membership, $events[$membership['id']] ?? 0, $links[$membership['id']] ?? [])
                 : MembershipReview::absent($clinicId, $id);
             if (($membership['status'] ?? '') !== 'active') {
                 $assignableClinics[] = $clinic + ['revision' => $revision, 'returning' => (bool) $membership];

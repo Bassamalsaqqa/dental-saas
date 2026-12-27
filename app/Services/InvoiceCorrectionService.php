@@ -125,10 +125,11 @@ class InvoiceCorrectionService
     }
     private function assertCurrentRolePermission(int $clinic, int $actor, string $action): void
     {
-        $actions = $action === 'edit' ? ['edit', 'update'] : [$action];
-        $sql = 'SELECT cu.id,cu.role_id FROM '.$this->table('clinic_users').' cu JOIN '.$this->table('users').' u ON u.id=cu.user_id JOIN '.$this->table('clinics').' c ON c.id=cu.clinic_id JOIN '.$this->table('roles').' r ON r.id=cu.role_id JOIN '.$this->table('role_permissions').' rp ON rp.role_id=r.id JOIN '.$this->table('permissions').' p ON p.id=rp.permission_id WHERE cu.clinic_id=? AND cu.user_id=? AND cu.status=? AND u.active=1 AND c.status=? AND r.is_active=1 AND r.slug<>? AND (r.clinic_id IS NULL OR r.clinic_id=cu.clinic_id) AND rp.granted=1 AND p.module=? AND p.action IN ('.implode(',',array_fill(0,count($actions),'?')).') ORDER BY cu.id,p.id'.((int)$this->db->transDepth>0?' FOR UPDATE NOWAIT':'');
-        $q=$this->db->query($sql,array_merge([$clinic,$actor,'active','active','super_admin','finance'],$actions));
-        if($q===false || !$q->getRowArray())throw new \DomainException('Current clinic permission is unavailable or financial authority changed.');
+        $access = new PermissionService($this->db);
+        $grants = $access->tenantGrants($actor, $clinic, $this->db->transDepth > 0, true);
+        if (!$access->granted($grants, 'finance', $action)) {
+            throw new \DomainException('Current clinic permission is unavailable or financial authority changed.');
+        }
     }
 
     private function begin(): void

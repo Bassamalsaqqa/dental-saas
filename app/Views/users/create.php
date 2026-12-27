@@ -65,7 +65,7 @@ if ($managementError || $managementErrors): ?>
 <?php elseif(!empty($return_to)): ?>
 <input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>">
 <?php endif; ?>
-<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'doctorRetry'=>$doctorRetry??[],'userEditing'=>false,'editedUser'=>null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'doctorDuties'=>$doctorDuties??[],'departments'=>$departments??[]]) ?>
+<?= view('users/partials/studio_form',['doctorOnly'=>$doctorOnly,'doctorRetry'=>$doctorRetry??[],'userEditing'=>false,'editedUser'=>null,'defaultRole'=>$defaultRole,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'doctorDuties'=>$doctorDuties??[],'roleChoices'=>$roleChoices??[],'multipleRoles'=>$multipleRoles??false,'departments'=>$departments??[]]) ?>
 <footer class="form-actions">
 <a href="<?= esc($back,'attr') ?>" class="button secondary">
 <?= esc(lang('UserRole.cancel')) ?>

@@ -119,7 +119,9 @@ final class PlatformAccountActions
                 r.slug, r.is_active AS role_active
             FROM clinic_users m LEFT JOIN roles r ON r.id = m.role_id
             WHERE m.user_id IN ? ORDER BY m.id$suffix", [$ids])->getResultArray();
+        $linked = MembershipReview::links(array_column($members, 'id'), $db, $lockActor !== null);
         foreach ($members as $member) {
+            $member['additional_roles'] = $linked[$member['id']] ?? [];
             $accounts[$member['user_id']]['memberships'][] = $member;
         }
         // Establish the consistent read only after locking users, assignments and memberships.

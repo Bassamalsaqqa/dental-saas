@@ -91,6 +91,88 @@ class PermissionService
         )];
     }
 
+    /** Only ordinary clinical, desk, stock and cashier duties can be added to a primary role. */
+    public static function supplementary(array $role, array $grants): bool
+    {
+        $slug = strtolower(trim($role['slug'] ?? ''));
+        if (empty($role['is_active']) || in_array($slug, ['', 'super_admin','practice_manager','clinic_admin'], true)
+            || ProviderDirectoryService::isDoctorRole($slug, (int)($role['is_doctor'] ?? 0))) return false;
+        foreach ($grants as $module=>$actions) {
+            $allowed = match ($module) {
+                'dashboard'=>['view','read'],
+                'appointments'=>['view','read','create','edit','update','delete','calendar'],
+                'finance'=>['view','read','patient_balance','create','edit','update'],
+                'patients','examinations','treatments','prescriptions','inventory'=>['view','read','create','edit','update','print'],
+                default=>[],
+            };
+            if (array_diff(array_keys($actions), $allowed)) return false;
+        }
+        return true;
+    }
+
+    /** A second job cannot turn the original doctor's balance grant into ledger or payroll access. */
+    public static function combineGrants(bool $doctor, array $primary, array $extras): array
+    {
+        if ($doctor && isset($primary['finance'])) $primary['finance'] = self::doctorFinance($primary['finance']);
+        foreach ($extras as $grants) {
+            foreach ($grants as $module=>$actions) {
+                if ($doctor && $module === 'finance') {
+                    $actions = array_intersect_key($actions, ['patient_balance'=>true]);
+                }
+                if ($actions) $primary[$module] = ($primary[$module] ?? []) + $actions;
+            }
+        }
+        return $primary;
+    }
+
+    /** Explicit tenant context for workers and current reads inside write transactions. */
+    public function tenantGrants(int $actor, int $clinic, bool $lock = false, bool $nowait = false): array
+    {
+        return $this->tenantAccess($actor, $clinic, $lock, $nowait)['grants'] ?? [];
+    }
+
+    public function tenantAccess(int $actor, int $clinic, bool $lock = false, bool $nowait = false): ?array
+    {
+        if ($actor <= 0 || $clinic <= 0) return null;
+        $query = $this->db->table('clinic_users cu')
+            ->select('cu.role_id AS primary_id, r.id AS assigned_id, r.slug AS role_slug, r.is_active AS role_active, r.is_doctor AS doctor_flag, p.*, rp.granted')
+            ->join('users u', 'u.id = cu.user_id AND u.active = 1')
+            ->join('clinics c', 'c.id = cu.clinic_id')
+            ->where(['cu.user_id'=>$actor,'cu.clinic_id'=>$clinic,'cu.status'=>'active','c.status'=>'active']);
+        $match = 'r.id = cu.role_id';
+        if ($this->db->tableExists('clinic_membership_roles')) {
+            $query->join('clinic_membership_roles x', 'x.membership_id = cu.id', 'left');
+            $match = '(r.id = cu.role_id OR r.id = x.role_id)';
+        }
+        $query->join($this->db->prefixTable('roles').' r', $match.' AND (r.clinic_id IS NULL OR r.clinic_id = cu.clinic_id)', 'inner', false)
+            ->join('role_permissions rp', 'rp.role_id = r.id AND rp.granted = 1', 'left')
+            ->join('permissions p', 'p.id = rp.permission_id', 'left')
+            ->where('r.is_active', 1)->where('r.slug !=', 'super_admin')->orderBy('r.id')->orderBy('rp.permission_id');
+        $suffix = $lock ? ($nowait ? ' FOR UPDATE NOWAIT' : ' FOR UPDATE') : '';
+        $rows = $this->db->query($query->getCompiledSelect().$suffix)->getResultArray();
+        $primary = (int)($rows[0]['primary_id'] ?? 0);
+        $roles = $grants = [];
+        foreach ($rows as $row) {
+            $id = (int)$row['assigned_id'];
+            $roles[$id] = ['slug'=>$row['role_slug'], 'is_doctor'=>$row['doctor_flag'], 'is_active'=>$row['role_active']];
+            if (!isset($row['module'])) continue;
+            unset($row['primary_id'], $row['assigned_id'], $row['role_slug'], $row['doctor_flag'], $row['role_active']);
+            $grants[$id][$row['module']][$row['action']] = $row;
+        }
+        if (!isset($roles[$primary])) return null;
+        $slug = $roles[$primary]['slug'];
+        $doctor = ProviderDirectoryService::isDoctorRole($slug, (int)$roles[$primary]['is_doctor']);
+        $slugs = [$primary=>$slug];
+        $extras = [];
+        foreach ($roles as $id=>$role) {
+            if ($id === $primary || !self::supplementary($role, $grants[$id] ?? [])) continue;
+            $extras[$id] = $grants[$id] ?? [];
+            $slugs[$id] = $role['slug'];
+        }
+        return ['id'=>$primary,'slug'=>$slug,'doctor'=>$doctor,'slugs'=>$slugs,
+            'grants'=>self::combineGrants($doctor, $grants[$primary] ?? [], $extras)];
+    }
+
     private function isActiveClinic(int $clinicId): bool
     {
         return $clinicId > 0 && $this->db->table('clinics')->where('id', $clinicId)->where('status', 'active')->countAllResults() === 1;
@@ -159,6 +241,9 @@ class PermissionService
             }
         }
 
+        if ($this->db->tableExists('clinic_membership_roles')) {
+            return $this->granted($this->getUserPermissions($userId), $module, $action);
+        }
         foreach ($this->getActionCandidates($action) as $candidate) {
             if ($this->hasPermissionForAction($userId, $module, $candidate)) {
                 return true;
@@ -177,7 +262,7 @@ class PermissionService
     public function maySeeTeamEarnings(int $actor): bool
     {
         $role = $this->effectiveRole($actor);
-        return $role && (!$role['doctor'] || $this->roleModel->hasPermission($role['id'], 'finance', 'reports'));
+        return $role && (!$role['doctor'] || isset($this->grants($role)['finance']['reports']));
     }
 
     /** Sensitive operations requiring an actual grant, even during platform support. */
@@ -190,10 +275,10 @@ class PermissionService
     {
         $role = $this->effectiveRole((int)$userId);
         if (!$role) return false;
-        if ($role['doctor'] && $module === 'finance') {
-            return isset($this->grants($role)['finance'][$action]);
+        if (!isset($role['grants']) && !($role['doctor'] && $module === 'finance')) {
+            return $this->roleModel->hasPermission($role['id'], $module, $action);
         }
-        return $this->roleModel->hasPermission($role['id'], $module, $action);
+        return isset($this->grants($role)[$module][$action]);
     }
 
     public function getActionCandidates($action)
@@ -209,7 +294,13 @@ class PermissionService
     public function getEffectiveRoleIds($userId)
     {
         $role = $this->effectiveRole((int)$userId);
-        return $role ? [$role['id']] : [];
+        return $role ? array_keys($role['slugs'] ?? [$role['id']=>$role['slug']]) : [];
+    }
+
+    private function tenantRole(int $actor, int $clinic): ?array
+    {
+        return $this->db->tableExists('clinic_membership_roles')
+            ? $this->tenantAccess($actor, $clinic) : $this->tenantAuthority($actor, $clinic);
     }
 
     private function effectiveRole(int $actor): ?array
@@ -217,14 +308,14 @@ class PermissionService
         if ($actor <= 0) return null;
         $api = \App\Libraries\ApiRuntimeContext::getUserId() !== null
             || \App\Libraries\ApiRuntimeContext::getClinicId() !== null;
-        if ($api) return $this->tenantAuthority($actor, (int)\App\Libraries\ApiRuntimeContext::getClinicId());
+        if ($api) return $this->tenantRole($actor, (int)\App\Libraries\ApiRuntimeContext::getClinicId());
 
         $session = service('session');
         $clinic = (int)($session?->get('active_clinic_id') ?? 0);
         if ($session?->get('global_mode') === true) {
             if (!$this->isSuperAdmin($actor)) return null;
         } elseif (!$clinic || $session?->get('is_impersonating') !== true || !$this->allowsClinicWork($actor, $clinic)) {
-            return $this->tenantAuthority($actor, $clinic);
+            return $this->tenantRole($actor, $clinic);
         }
         $role = $this->getSuperAdminRoleId();
         return $role ? ['id'=>$role, 'slug'=>'super_admin', 'doctor'=>false] : null;
@@ -241,16 +332,12 @@ class PermissionService
 
     private function grants(array $role): array
     {
+        if (isset($role['grants'])) return $role['grants'];
         $permissions = [];
         foreach ($this->roleModel->getPermissionsGrouped($role['id']) as $module => $rows) {
             $permissions[$module] = array_column($rows, null, 'action');
         }
-        // The original dentist template includes finance.view. It covers a patient's
-        // balance, not unrestricted access to the clinic cashbook and payroll.
-        if ($role['doctor'] && isset($permissions['finance'])) {
-            $permissions['finance'] = self::doctorFinance($permissions['finance']);
-        }
-        return $permissions;
+        return self::combineGrants($role['doctor'], $permissions, []);
     }
 
     /** Used both for authorization and to explain a reviewed doctor's role. */
@@ -277,7 +364,7 @@ class PermissionService
         return array_map(fn($check) => $this->granted($grants, ...$check), $checks);
     }
 
-    private function granted(array $grants, string $module, string $action): bool
+    public function granted(array $grants, string $module, string $action): bool
     {
         if ($this->blockedDuringArchive($action)) return false;
         foreach ($this->getActionCandidates($action) as $candidate) {
@@ -311,11 +398,11 @@ class PermissionService
 
                 if ($isGlobal) {
                     $allowed = $this->isSuperAdmin($userId);
-                    return static fn (string $module, string $action): bool => $allowed;
+                    return fn (string $module, string $action): bool => $allowed && !$this->blockedDuringArchive($action);
                 }
 
                 if ($isImpersonating && $this->allowsClinicWork($userId, $clinicId)) {
-                    return static fn (string $module, string $action): bool => true;
+                    return fn (string $module, string $action): bool => !$this->blockedDuringArchive($action);
                 }
             }
 
@@ -335,11 +422,18 @@ class PermissionService
      */
     public function getUserRolesWithPermissions($userId)
     {
+        $access = $this->effectiveRole((int)$userId);
+        if (!$access) return [];
         $roles = [];
-        foreach ($this->getEffectiveRoleIds($userId) as $roleId) {
+        foreach (array_keys($access['slugs'] ?? [$access['id']=>$access['slug']]) as $roleId) {
             $role = $this->roleModel->find($roleId);
             if ($role) {
-                $role['permissions'] = $this->roleModel->getPermissionsGrouped($roleId);
+                $grouped = $this->roleModel->getPermissionsGrouped($roleId);
+                $raw = array_map(static fn($rows)=>array_column($rows, null, 'action'), $grouped);
+                if ($roleId !== $access['id'] && !self::supplementary($role, $raw)) continue;
+                $scope = $roleId === $access['id'] ? self::combineGrants($access['doctor'], $raw, [])
+                    : self::combineGrants($access['doctor'], [], [$raw]);
+                $role['permissions'] = array_map('array_values', $scope);
                 $roles[] = $role;
             }
         }
@@ -349,7 +443,7 @@ class PermissionService
 
     /**
      * Check if user has role.
-     * In tenant context: clinic_users.role_id is sole authority.
+     * Tenant roles are scoped to one validated membership.
      * For super_admin: requires genuine global NULL-clinic assignment.
      */
     public function hasRole($userId, $roleSlug)
@@ -358,14 +452,8 @@ class PermissionService
             return $this->isSuperAdmin($userId);
         }
 
-        foreach ($this->getEffectiveRoleIds($userId) as $roleId) {
-            $role = $this->roleModel->find($roleId);
-            if ($role && ($role['slug'] ?? '') === $roleSlug) {
-                return true;
-            }
-        }
-
-        return false;
+        $role = $this->effectiveRole((int)$userId);
+        return $role && in_array($roleSlug, $role['slugs'] ?? [$role['slug']], true);
     }
 
     /**
@@ -382,7 +470,7 @@ class PermissionService
         }
 
         $role = $this->effectiveRole((int)$userId);
-        return $role && in_array($role['slug'], $roleSlugs, true);
+        return $role && array_intersect($role['slugs'] ?? [$role['slug']], $roleSlugs) !== [];
     }
 
     /**

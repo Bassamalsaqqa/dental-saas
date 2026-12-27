@@ -83,7 +83,7 @@ $selectedRole = $userValue('role', $currentRoleId);
 <p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($editedUser->roles[0]['role_name']) ?></bdi></p>
 <?php endif ?>
 <label for="role">
-<?= esc(lang('UserRole.roleRequired')) ?>
+<?= esc(lang('UserRole.primaryRole')) ?>
 </label>
 <select id="role" name="role" required <?= !$doctorOnly || count($roles) > 6 ? 'data-studio-local-picker' : '' ?> data-placeholder="<?= esc(lang('UserRole.selectRole'), 'attr') ?>" <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
 <option value="">
@@ -119,6 +119,14 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?php endif; ?>
 
 </div>
+<?php if (!$doctorOnly && !empty($roleChoices)): ?>
+<?= view('users/partials/role_access', [
+    'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
+    'choices'=>$roleChoices, 'names'=>array_is_list($roles) ? array_column($roles,'name','id') : $roles,
+    'selected'=>$selectedRole, 'checked'=>old('additional_roles', $editedUser->additional_roles ?? [], false),
+    'multipleRoles'=>$multipleRoles && (!$userEditing || !empty($editedUser->email)),
+]) ?>
+<?php endif ?>
 </section>
 <?php endif; ?>
 <?php if (!$userEditing && $doctorOnly): ?>

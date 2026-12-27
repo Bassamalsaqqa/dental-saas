@@ -149,7 +149,9 @@ class UserModel extends Model
         // Keep memberships visible even when their role is missing or out of scope.
         $members->join('roles r', "r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id) AND r.slug != 'super_admin'", 'left');
         if ($filters['role']) {
-            $members->where('r.id', $filters['role']);
+            $role = (int)$filters['role'];
+            $valid = (new RoleModel($this->db))->findReadableRole($role, $clinicId);
+            $members->where($valid ? (new RoleModel($this->db))->assignmentCondition('m', $role) : '1=0', null, false);
         }
         if ($filters['status'] !== '') {
             $members->where('m.status', $filters['status']);
@@ -164,6 +166,11 @@ class UserModel extends Model
                 $members->orWhere("LOCATE($needle, u.email) > 0", null, false)
                     ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
                     ->orWhere("LOCATE($needle, r.name) > 0", null, false);
+                if ($this->db->tableExists('clinic_membership_roles')) {
+                    $members->orWhere("EXISTS (SELECT 1 FROM clinic_membership_roles x JOIN roles xr ON xr.id=x.role_id
+                        WHERE x.membership_id=m.id AND xr.slug <> 'super_admin' AND (xr.clinic_id IS NULL OR xr.clinic_id=m.clinic_id)
+                        AND LOCATE($needle, xr.name)>0)", null, false);
+                }
                 if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
                     $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
                 }

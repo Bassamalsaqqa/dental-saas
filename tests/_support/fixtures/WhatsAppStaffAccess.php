@@ -8,6 +8,17 @@ final class PermissionService
 {
     public array $members = [7 => [42, 43]];
     public bool $active = true;
+    public array $grants = ['appointments.view'=>true, 'appointments.create'=>true, 'finance.reports'=>true];
+    public function tenantGrants(int $actor, int $clinic): array
+    {
+        if (!$this->getTenantRoleId($actor, $clinic)) return [];
+        $rows = [];
+        foreach (array_filter($this->grants) as $key=>$grant) {
+            [$module,$action] = explode('.', $key);
+            $rows[$module][$action] = $grant;
+        }
+        return $rows;
+    }
     public function getActionCandidates($action): array
     {
         return $action === 'view' ? ['view', 'read'] : [$action];

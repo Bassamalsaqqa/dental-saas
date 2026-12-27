@@ -325,6 +325,9 @@ class RoleController extends BaseController
                 $saved = false;
                 $errors = $this->roleModel->identityErrors($draft, $clinicId, $id);
             }
+            if (!$saved && !$errors && $revision && $id && $this->roleModel->hasSupplementalAssignments((int)$id)) {
+                $errors['role-categories'] = 'additionalRestricted';
+            }
             if ($saved) {
                 // Re-evaluate access after a role change, including edits to the current operator's own role.
                 return $this->redirectAfterWorkflow($this->directoryTarget(true), readPostedReturnTo: false)

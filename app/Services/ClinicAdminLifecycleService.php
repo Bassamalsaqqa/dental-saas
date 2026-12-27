@@ -865,6 +865,7 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/assign",
                 'method' => 'POST',
                 'metadata' => [
+                    'revoked_additional_role_ids' => $targetMembership ? MembershipReview::clearLinks($db, (int)$targetMembership['id']) : [],
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'target_user_id' => $userId,
@@ -1068,6 +1069,8 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/replace",
                 'method' => 'POST',
                 'metadata' => [
+                    'revoked_additional_role_ids' => $targetMembership ? MembershipReview::clearLinks($db, (int)$targetMembership['id']) : [],
+                    'revoked_previous_admin_roles' => $changes ? MembershipReview::clearLinks($db, (int)$prevMembership['id']) : [],
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'new_user_id' => $newUserId,
@@ -1250,6 +1253,7 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/restore",
                 'method' => 'POST',
                 'metadata' => [
+                    'revoked_additional_role_ids' => $membership ? MembershipReview::clearLinks($db, (int)$membership['id']) : [],
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'target_user_id' => $userId,

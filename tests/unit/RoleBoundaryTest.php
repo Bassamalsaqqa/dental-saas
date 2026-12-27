@@ -177,6 +177,26 @@ final class RoleBoundaryTest extends CIUnitTestCase
         };
     }
 
+    public function testAdditionalAssignmentCountsOnceAndBlocksDeletionEvenWhenInactive(): void
+    {
+        $this->sqlite->query('CREATE TABLE clinic_membership_roles (id INTEGER PRIMARY KEY, membership_id INTEGER, role_id INTEGER)');
+        $this->sqlite->query("INSERT INTO users VALUES (7,'Member')");
+        $this->sqlite->query("INSERT INTO clinic_users VALUES (10,10,7,1,'active',NULL)");
+        $this->sqlite->query('INSERT INTO clinic_membership_roles VALUES (1,10,2)');
+        $roles = $this->deletionModel();
+        $directory = fn()=>array_column($roles->directory(10,false)['rows'],null,'id')[2];
+        self::assertSame(1,$directory()['user_count']);
+        self::assertTrue($roles->hasSupplementalAssignments(2));
+        self::assertSame(1,$roles->getUserCount(2,10));
+        self::assertCount(1,$roles->getUsers(2,10));
+        self::assertSame(0,$roles->getUserCount(2,20));
+        $this->sqlite->query("UPDATE clinic_users SET status='inactive'");
+        self::assertSame(0,$roles->getUserCount(2,10));
+        self::assertFalse($directory()['can_delete']);
+        self::assertFalse($roles->deleteRole(2,RoleModel::revision($roles->find(2), [])));
+        self::assertNotNull($roles->find(2));
+    }
+
     public function testInactiveMembershipAnywherePreventsCascadeDeletion(): void
     {
         $this->sqlite->table('clinic_users')->insert(['id' => 1, 'clinic_id' => 20, 'user_id' => 7, 'role_id' => 2, 'status' => 'inactive']);

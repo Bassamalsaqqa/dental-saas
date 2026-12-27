@@ -2988,6 +2988,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 || ($control->hasAttribute('disabled') && in_array($name, ['email','password','password_confirm'], true)))) {
                 continue;
             }
+            if ($name === 'additional_roles[]') {
+                self::assertSame('checkbox', $control->getAttribute('type'));
+                $value = $control->getAttribute('value');
+                if (in_array($value, $values['additional_roles'] ?? [], true)) {
+                    self::assertFalse($control->hasAttribute('disabled'));
+                    $data['additional_roles'][] = $value;
+                }
+                continue;
+            }
             if ($control->getAttribute('type') === 'radio') {
                 self::assertArrayHasKey($name, $values);
                 if ($control->getAttribute('value') !== $values[$name]) {
@@ -3042,6 +3051,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $selected = (int) ($values['role'] ?? $values['role_id'] ?? $hidden['role']);
             self::assertSame($this->roleReview($selected), MembershipReview::selected($data['role_reviews'], $selected));
             $hidden['role_reviews'] = $data['role_reviews'];
+            if (isset($data['roles_complete'])) $hidden['roles_complete'] = '1';
         }
         $hidden = \Tests\Support\StudioFormInputs::fill($path, $hidden);
         self::assertEqualsCanonicalizing([$token, ...array_keys($values), ...array_keys($hidden)], array_keys($data));
@@ -3297,6 +3307,56 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             self::assertSame('Legacy edit', $model->find($id)['description']);
         }
         self::assertSame($taken, $model->identityErrors($systemIdentity, $this->clinicA, null));
+    }
+
+    public function testIndependentRoleReviewAndMembershipLifecycle(): void
+    {
+        if (!$this->db->tableExists('clinic_membership_roles')) {
+            $this->markTestSkipped('Requires the optional additional roles schema.');
+        }
+        $this->grantUserView();
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        $stock = $this->customRole('stock', $clinic);
+        $foreign = $this->customRole('foreign', $this->clinicB);
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        self::assertNotEmpty($permission);
+        $this->db->table('role_permissions')->insert(['role_id'=>$stock,'permission_id'=>$permission,'granted'=>1]);
+        $service = $this->service();
+        $access = new PermissionService($this->db);
+        $roles = new \App\Models\RoleModel($this->db);
+        $current = fn()=> $this->membershipRevision($clinic,$user);
+        $assign = fn(array $extras, string $revision)=> $service->replaceRole($clinic,$user,$this->staffRole,
+            $this->actor,$revision,$this->roleReview($this->staffRole),$extras);
+        $before = $current();
+        foreach ([$foreign,$this->actorRole,$this->staffRole,$this->systemRole('doctor'),$this->systemRole('practice_manager')] as $bad) {
+            self::assertFalse($assign([$bad=>$this->roleReview($bad)],$before)['success']);
+        }
+        $page = $this->page('/users/'.$user.'/edit');
+        [$path,$fields] = $this->submission($page,'//form[.//select[@name="role"]]','/users/'.$user.'/update',
+            ['role'=>(string)$this->staffRole,'additional_roles'=>[(string)$stock]]);
+        $this->submit($path,$fields)->assertRedirect();
+        self::assertSame([$this->staffRole,$stock],$access->getEffectiveRoleIds($user));
+        self::assertTrue($access->hasPermission($user,'inventory','view'));
+        self::assertFalse($assign([], $before)['success']);
+        self::assertFalse($service->replaceRole($clinic,$user,$this->staffRole,$this->actor,$current(),
+            $this->roleReview($this->staffRole))['success']);
+        $audit = $this->db->table('control_plane_audits')->where(['actor_user_id'=>$this->actor,
+            'event_type'=>'clinic_member_role_update'])->orderBy('id','DESC')->get()->getRowArray();
+        self::assertNotEmpty($audit['ip']);
+        self::assertSame([$stock],json_decode($audit['metadata_json'],true)['additional_role_ids']);
+        $danger = $this->db->table('permissions')->where(['module'=>'users','action'=>'edit'])->get()->getRow('id');
+        self::assertFalse($roles->updateWithPermissions($stock,['description'=>'changed'],[$danger],
+            $roles->find($stock),$this->roleReview($stock)));
+        self::assertFalse($roles->deleteRole($stock,$this->roleReview($stock)));
+        $stale = $current();
+        $this->db->table('role_permissions')->where('role_id',$stock)->update(['granted'=>0]);
+        self::assertFalse($access->hasPermission($user,'inventory','view'));
+        self::assertFalse($assign([], $stale)['success']);
+        self::assertTrue($service->removeMembership($clinic,$user,$this->actor,$current())['success']);
+        self::assertTrue($service->updateStatus($clinic,$user,'active',$this->actor,$current())['success']);
+        self::assertSame([$this->staffRole],$access->getEffectiveRoleIds($user));
+        self::assertTrue($roles->deleteRole($stock,$this->roleReview($stock)));
     }
 
     public function testRoleOffersRejectChangedGrantsAcrossTenantFormsAndAliases(): void

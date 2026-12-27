@@ -42,9 +42,12 @@ if ($failure): ?>
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
         <input type="hidden" name="doctor_action" value="<?= $intent ?>">
-        <?php if ($intent !== 'disable'): ?>
+        <?php if ($intent !== 'disable' || !empty($person->additional_roles)): ?>
             <input type="hidden" name="record_revision" value="<?= esc($person->activation_revision ?? '', 'attr') ?>">
             <p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($loginRole) ?></bdi><?= $duties ? ' · '.esc($duties) : '' ?></p>
+        <?php endif ?>
+        <?php if ($intent === 'disable' && !empty($person->additional_roles)): ?>
+            <p><?= esc(lang('UserRole.disableExtras')) ?></p>
         <?php endif ?>
         <?php if ($intent === 'grant'): ?>
             <?= view('users/partials/doctor_credentials', ['optional'=>false, 'doctorRetry'=>['errors'=>$errors]]) ?>

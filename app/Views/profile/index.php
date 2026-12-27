@@ -35,6 +35,12 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </header>
+<?php if (!empty($effectiveAccess)): ?>
+<details class="form-section">
+    <summary><?= esc(lang('UserRole.effectiveAccess')) ?></summary>
+    <p><?= esc(implode(' • ', $effectiveAccess)) ?></p>
+</details>
+<?php endif ?>
 <?php if (isset($earnings)): ?>
 <section class="form-section" aria-labelledby="my-earnings">
     <h2 id="my-earnings"><?= esc(lang('Finance.myEarnings')) ?></h2>

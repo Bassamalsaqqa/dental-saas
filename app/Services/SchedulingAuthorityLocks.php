@@ -15,7 +15,7 @@ final class SchedulingAuthorityLocks
             throw new RuntimeException('Owned clinic-first scheduling transaction required.');
         }
         $bindings = [$clinicId];
-        $sql = 'SELECT user_id, role_id FROM clinic_users WHERE clinic_id = ?';
+        $sql = 'SELECT id, user_id, role_id FROM clinic_users WHERE clinic_id = ?';
         if ($userIds !== null) {
             $userIds = self::ids($userIds);
             if ($userIds === []) return;
@@ -30,6 +30,11 @@ final class SchedulingAuthorityLocks
             $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [$id])->getRowArray();
         }
         $roles = array_column($members, 'role_id');
+        if ($members && $db->tableExists('clinic_membership_roles')) {
+            $extra = $db->query('SELECT role_id FROM clinic_membership_roles WHERE membership_id IN ?
+                ORDER BY membership_id, role_id FOR UPDATE', [array_column($members, 'id')])->getResultArray();
+            $roles = array_merge($roles, array_column($extra, 'role_id'));
+        }
         if ($platform) {
             foreach ($users as $id) {
                 $assignments = $db->query('SELECT id, role_id FROM user_roles WHERE user_id = ? ORDER BY id FOR UPDATE', [$id])->getResultArray();

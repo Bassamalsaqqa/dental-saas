@@ -1256,32 +1256,11 @@ class AppointmentSchedulingService
             $platform = $this->db->query("SELECT ur.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND ur.is_active=1 AND r.slug='super_admin' AND r.clinic_id IS NULL AND r.is_active=1 AND (ur.expires_at IS NULL OR ur.expires_at>NOW()) FOR UPDATE",[$actorId])->getRowArray();
             return $platform ? null : ['success'=>false,'code'=>'FORBIDDEN','message'=>'Platform authority no longer active.'];
         }
-        $membership = $this->db->query(
-            'SELECT cu.id, cu.status, cu.role_id, r.slug AS role_slug, r.is_active AS role_active, r.clinic_id AS role_clinic_id
-             FROM clinic_users cu
-             JOIN roles r ON r.id = cu.role_id
-             WHERE cu.clinic_id = ? AND cu.user_id = ?
-             FOR UPDATE',
-            [$clinicId, $actorId]
-        )->getRowArray();
-
-        if (!$membership || $membership['status'] !== 'active' || (int) $membership['role_active'] !== 1 || $membership['role_slug'] === 'super_admin') {
-            return ['success' => false, 'code' => 'FORBIDDEN', 'message' => 'Actor has no active membership in this clinic.'];
-        }
-
-        if ($membership['role_clinic_id'] !== null && (int) $membership['role_clinic_id'] !== $clinicId) {
-            return ['success' => false, 'code' => 'FORBIDDEN', 'message' => 'Actor role does not belong to this clinic.'];
-        }
-
-        if ($action === 'register_patient') {
-            $grants = $this->db->query("SELECT p.action FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id
-                WHERE rp.role_id=? AND rp.granted=1 AND p.module='patients' AND p.action IN ('view','create') FOR UPDATE",
-                [(int)$membership['role_id']])->getResultArray();
-            return array_diff(['view','create'], array_column($grants, 'action')) ? ['success'=>false,'code'=>'FORBIDDEN'] : null;
-        }
-        $actions=$action==='edit'?['edit','update']:[$action];
-        $placeholders=implode(',',array_fill(0,count($actions),'?'));
-        $grant=$this->db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='appointments' AND p.action IN ($placeholders) FOR UPDATE",array_merge([(int)$membership['role_id']],$actions))->getRowArray();
+        $access = new PermissionService($this->db);
+        $grants = $access->tenantGrants($actorId, $clinicId, true);
+        $grant = $action === 'register_patient'
+            ? $access->granted($grants, 'patients', 'view') && $access->granted($grants, 'patients', 'create')
+            : $access->granted($grants, 'appointments', $action);
         if (!$grant) return ['success'=>false,'code'=>'FORBIDDEN','message'=>'Appointment permission is no longer active.'];
 
         return null;

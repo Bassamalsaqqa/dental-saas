@@ -91,6 +91,7 @@ if ($facts = array_filter($facts)): ?>
 <?= esc(lang('UserRole.roleAndPermissions')) ?>
 </h2>
 </header>
+<p><strong><?= esc(lang('UserRole.effectiveAccess')) ?></strong> · <?= esc($effectiveAccess ? implode(' • ', $effectiveAccess) : lang('UserRole.noAccess')) ?></p>
 <div class="staff-profile-tools">
 <?php if($canEditUsers): ?>
 <?php if(!$isSelf): ?>
@@ -410,7 +411,7 @@ if ($facts = array_filter($facts)): ?>
 <?= csrf_field() ?>
 <div class="form-field">
 <label for="inlineRoleSelect">
-<?= esc(lang('UserRole.roleRequired')) ?>
+<?= esc(lang('UserRole.primaryRole')) ?>
 </label>
 <input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
 <select id="inlineRoleSelect" name="role_id" required>
@@ -425,6 +426,12 @@ if ($facts = array_filter($facts)): ?>
 </select>
 <?= view('users/partials/role_duties', ['duties'=>$doctorDuties ?? [], 'selected'=>$current_role_id ?? 0]) ?>
 </div>
+<?= view('users/partials/role_access', [
+    'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
+    'choices'=>$roleChoices ?? [], 'names'=>array_column($assignable_roles ?? [],'name','id'),
+    'selected'=>$current_role_id ?? 0, 'checked'=>$viewedUser->additional_roles ?? [],
+    'multipleRoles'=>!empty($multipleRoles) && !empty($viewedUser->email),
+]) ?>
 <p class="field-error" role="alert" data-staff-error tabindex="-1" hidden></p>
 <button class="button secondary" type="button" data-staff-review hidden><?= esc(lang('Studio.recordReviewNow')) ?></button>
 <button class="button primary" type="submit">

@@ -17,15 +17,17 @@ final class MembershipReview
     ];
 
     /** Use the original role rows behind the displayed choices, including explicit denials. */
-    public static function roles(array $roles, ?BaseConnection $db = null, ?array &$duties = null): array
+    public static function roles(array $roles, ?BaseConnection $db = null, ?array &$duties = null, ?array &$choices = null, bool $lock = false): array
     {
         if (!$roles) return [];
         $query = ($db ?? db_connect())->table('role_permissions rp')
             ->select('rp.role_id, rp.permission_id, rp.granted')->whereIn('rp.role_id', array_column($roles, 'id'));
-        if ($duties !== null) {
+        if ($duties !== null || $choices !== null) {
             $query->select('p.module, p.action')->join('permissions p', 'p.id = rp.permission_id', 'left');
         }
-        $rows = $query->orderBy('rp.role_id')->orderBy('rp.permission_id')->get()->getResultArray();
+        $query->orderBy('rp.role_id')->orderBy('rp.permission_id');
+        $rows = $lock ? $db->query($query->getCompiledSelect().' FOR UPDATE')->getResultArray()
+            : $query->get()->getResultArray();
         $decisions = $reviews = $grants = [];
         foreach ($rows as $row) {
             $decisions[$row['role_id']][$row['permission_id']] = (int) $row['granted'];
@@ -35,11 +37,66 @@ final class MembershipReview
         }
         foreach ($roles as $role) {
             $reviews[$role['id']] = RoleModel::revision($role, $decisions[$role['id']] ?? []);
+            if ($choices !== null) {
+                $id = (int)$role['id'];
+                $doctor = ProviderDirectoryService::isDoctorRole($role['slug'], (int)($role['is_doctor'] ?? 0));
+                $raw = $grants[$id] ?? [];
+                $extra = PermissionService::supplementary($role, $raw);
+                $choices[$id] = [
+                    'extra'=>$extra,
+                    'doctor'=>$doctor,
+                    'access'=>self::labels(PermissionService::combineGrants($doctor, $raw, [])),
+                    'forDoctor'=>$extra ? self::labels(PermissionService::combineGrants(true, [], [$raw])) : [],
+                ];
+            }
             if ($duties !== null && ProviderDirectoryService::isDoctorRole($role['slug'], (int)($role['is_doctor'] ?? 0))) {
                 $duties[$role['id']] = self::doctorDuties($grants[$role['id']] ?? []);
             }
         }
         return $reviews;
+    }
+
+    public static function labels(array $grants): array
+    {
+        $modules = \App\Config\Permissions::getCategories();
+        $actions = \App\Config\Permissions::getActionLabels();
+        $labels = [];
+        foreach ($grants as $module=>$rows) {
+            foreach ($rows as $action=>$row) {
+                $labels[$module.'.'.$action] = ($modules[$module] ?? $module).' · '.($actions[$action] ?? $action);
+            }
+        }
+        return $labels;
+    }
+
+    /** Include every link and its grant revision, even for a role that became inactive. */
+    public static function links(array $ids, ?BaseConnection $db = null, bool $lock = false): array
+    {
+        $db ??= db_connect();
+        if (!$ids || !$db->tableExists('clinic_membership_roles')) return [];
+        $suffix = $lock ? ' FOR UPDATE' : '';
+        $rows = $db->query('SELECT membership_id, role_id FROM clinic_membership_roles
+            WHERE membership_id IN ? ORDER BY membership_id, role_id'.$suffix, [array_values($ids)])->getResultArray();
+        if (!$rows) return [];
+        $roles = $db->query('SELECT * FROM roles WHERE id IN ? ORDER BY id'.$suffix,
+            [array_values(array_unique(array_column($rows,'role_id')))])->getResultArray();
+        $reviews = self::roles($roles, $db, lock: $lock);
+        $result = [];
+        foreach ($rows as $row) $result[$row['membership_id']][$row['role_id']] = $reviews[$row['role_id']] ?? '';
+        return $result;
+    }
+
+    /** Call only after locking the membership. Lifecycle transitions return to primary access. */
+    public static function clearLinks(BaseConnection $db, int $membership): array
+    {
+        if (!$db->tableExists('clinic_membership_roles')) return [];
+        $before = array_map('intval', array_column($db->query(
+            'SELECT role_id FROM clinic_membership_roles WHERE membership_id=? ORDER BY role_id FOR UPDATE',
+            [$membership])->getResultArray(), 'role_id'));
+        if ($before && !$db->table('clinic_membership_roles')->where('membership_id',$membership)->delete()) {
+            throw new \RuntimeException('Could not revoke additional roles.');
+        }
+        return $before;
     }
 
     private static function doctorDuties(array $grants): string
@@ -95,22 +152,24 @@ final class MembershipReview
         return RecordRevision::of('membership_absent', [$clinic, $user]);
     }
 
-    public static function of(array $member, ?int $last = null): string
+    public static function of(array $member, ?int $last = null, ?array $links = null): string
     {
         $id = (int) $member['id'];
         $last ??= self::latest([$id])[$id] ?? 0;
+        $links ??= self::links([$id])[$id] ?? [];
         return RecordRevision::of('clinic_membership', [
             (int) $member['clinic_id'], (int) $member['user_id'], $id, (int) $member['role_id'],
-            (string) $member['status'], (string) ($member['updated_at'] ?? ''), $last,
+            (string) $member['status'], (string) ($member['updated_at'] ?? ''), $last, $links,
         ]);
     }
 
     /** The clinic row is locked before the transaction's first read of the audit history. */
-    public static function matches(BaseConnection $db, array $member, string $revision, ?int $repeatActor = null, ?string $activationRole = null): bool
+    public static function matches(BaseConnection $db, array $member, string $revision, ?int $repeatActor = null, ?string $activationRole = null, ?array &$links = null): bool
     {
         $id = (int) $member['id'];
         $last = self::latest([$id], $db)[$id] ?? 0;
-        $current = self::of($member, $last);
+        $links = self::links([$id], $db, true)[$id] ?? [];
+        $current = self::of($member, $last, $links);
         if ($activationRole !== null) $current = self::activation($current, $activationRole);
         if (RecordRevision::matches($revision, $current)) return true;
         if (!$last || !$repeatActor) return false;

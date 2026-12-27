@@ -233,6 +233,29 @@ document.addEventListener('click', event => {
     else location.assign(link.href);
 });
 
+document.querySelectorAll('[data-role-access]').forEach(panel => {
+    const form = panel.closest('form');
+    const primary = form.querySelector('select[name="role"],select[name="role_id"]');
+    const roles = JSON.parse(panel.dataset.roleAccess);
+    const summary = panel.querySelector('[data-access-summary]');
+    const extras = panel.querySelectorAll('input[type="checkbox"]');
+    function sync() {
+        const role = roles[primary.value];
+        const access = {...role?.access};
+        panel.querySelector('[data-doctor-limit]').hidden = !role?.doctor;
+        extras.forEach(box => {
+            box.disabled = box.value === primary.value;
+            box.closest('label').hidden = box.disabled;
+            if (box.disabled) box.checked = false;
+            if (box.checked) Object.assign(access, roles[box.value][role?.doctor ? 'forDoctor' : 'access']);
+        });
+        summary.textContent = Object.values(access).join(' • ') || summary.dataset.empty;
+    }
+    form.addEventListener('change', sync);
+    form.addEventListener('reset', () => requestAnimationFrame(sync));
+    sync();
+});
+
 document.querySelectorAll('[data-role-duties]').forEach(note => {
     const select = note.parentElement.querySelector('select');
     const duties = JSON.parse(note.dataset.roleDuties);

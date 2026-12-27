@@ -229,25 +229,8 @@ class ClinicMembershipService
         }
 
         // Tenant mode
-        $actorMembership = $db->query(
-            'SELECT cu.id, cu.role_id, cu.status, r.is_active, r.slug, r.clinic_id AS role_clinic_id
-             FROM clinic_users cu
-             JOIN roles r ON r.id = cu.role_id
-             WHERE cu.clinic_id = ? AND cu.user_id = ?
-             FOR UPDATE',
-            [$clinicId, $actorUserId]
-        )->getRowArray();
-
-        if (!$actorMembership || ($actorMembership['status'] ?? '') !== 'active' || (int) ($actorMembership['is_active'] ?? 0) !== 1) {
-            return false;
-        }
-
-        if (($actorMembership['slug'] ?? '') === 'super_admin'
-            || ($actorMembership['role_clinic_id'] !== null && (int) $actorMembership['role_clinic_id'] !== $clinicId)) {
-            return false;
-        }
-
-        return $this->permissionService->hasPermission($actorUserId, 'users', $action);
+        $grants = $this->permissionService->tenantGrants($actorUserId, $clinicId, true);
+        return $this->permissionService->granted($grants, 'users', $action);
     }
 
     private function localizeResult(array $result): array
@@ -357,7 +340,8 @@ class ClinicMembershipService
                 FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
             $membership = $this->soleDoctorMembership($clinic, $user, 'active', true);
             if (!$target || !$membership || !(new ProviderDirectoryService($db))->findBookable($clinic, $user, true)) return $denied;
-            if ($action === 'grant' || $action === 'resume') {
+            if ($action === 'grant' || $action === 'resume'
+                || ($action === 'disable' && MembershipReview::links([(int)$membership['id']], $db, true))) {
                 $role = $db->query('SELECT * FROM roles WHERE id=? AND is_active=1 AND (clinic_id IS NULL OR clinic_id=?) FOR UPDATE',
                     [$membership['role_id'], $clinic])->getRowArray();
                 $revision = $input['record_revision'] ?? null;
@@ -400,10 +384,11 @@ class ClinicMembershipService
                 $values = ['active'=>(int) ($action === 'resume'), 'remember_selector'=>null, 'remember_code'=>null,
                     'forgotten_password_selector'=>null, 'forgotten_password_code'=>null, 'forgotten_password_time'=>null];
             }
+            $removed = $action === 'details' ? [] : MembershipReview::clearLinks($db, (int)$membership['id']);
             if (!$db->table('users')->where('id', $user)->update($values + ['updated_at'=>time()])
                 || !$this->auditService->logEvent('doctor_'.$action, [
                     'actor_user_id'=>$actor, 'route'=>"/users/$user/doctor", 'method'=>'POST',
-                    'metadata'=>['clinic_id'=>$clinic, 'target_user_id'=>$user, 'status_audit_version'=>1],
+                    'metadata'=>['clinic_id'=>$clinic, 'target_user_id'=>$user, 'status_audit_version'=>1, 'revoked_additional_role_ids'=>$removed],
                 ], true)) return $denied;
             return ['success'=>true, 'message'=>lang('DoctorScheduleSettings.doctorSaved')];
         });
@@ -620,6 +605,9 @@ class ClinicMembershipService
                 return self::changed();
             }
 
+            $extras = $userData['additional_roles'] ?? [];
+            if (($withoutLogin && $extras) || !$this->reviewedExtras($clinicId, $roleId, $extras)) return self::changed();
+
             // Revalidate quota under clinic serialization
             try {
                 $this->assertUserSeatAvailable($clinicId, 'user_create');
@@ -698,7 +686,7 @@ class ClinicMembershipService
                 ];
             }
 
-            // Checked audit log
+            $this->addExtras((int)$db->insertID(), $extras);
             $auditSuccess = $this->auditService->logEvent('clinic_member_create', [
                 'actor_user_id' => $actorUserId,
                 'route' => '/users/store',
@@ -707,6 +695,7 @@ class ClinicMembershipService
                     'target_user_id' => $newUserId,
                     'clinic_id' => $clinicId,
                     'role_id' => $roleId,
+                    'additional_role_ids' => array_keys($extras),
                     'role_slug' => $lockedRole['slug'] ?? null,
                 ],
             ], true);
@@ -729,6 +718,34 @@ class ClinicMembershipService
 
     /** The same person can have unrelated assignments at several clinics. */
     /** Caller has locked and scoped the full role row on this transaction connection. */
+    /** Lock definitions in ID order and compare exactly the grants offered with each checkbox. */
+    private function reviewedExtras(int $clinic, int $primary, array $extras): bool
+    {
+        if (!$extras) return true;
+        if (isset($extras[$primary]) || !$this->db->tableExists('clinic_membership_roles')) return false;
+        foreach ($extras as $id=>$revision) {
+            if (!is_int($id) || $id <= 0 || !is_string($revision)) return false;
+        }
+        $roles = $this->db->query('SELECT * FROM roles WHERE id IN ? AND (clinic_id IS NULL OR clinic_id = ?)
+            ORDER BY id FOR UPDATE', [array_keys($extras), $clinic])->getResultArray();
+        if (count($roles) !== count($extras)) return false;
+        $choices = [];
+        $current = MembershipReview::roles($roles, $this->db, choices: $choices, lock: true);
+        foreach ($extras as $id=>$revision) {
+            if (!$choices[$id]['extra'] || !RecordRevision::matches($revision, $current[$id])) return false;
+        }
+        return true;
+    }
+
+    private function addExtras(int $membership, array $extras): void
+    {
+        if (!$extras) return;
+        $rows = array_map(static fn($id)=>['membership_id'=>$membership,'role_id'=>$id], array_keys($extras));
+        if ($this->db->table('clinic_membership_roles')->insertBatch($rows) !== count($rows)) {
+            throw new \RuntimeException('Could not assign additional roles.');
+        }
+    }
+
     private function lockedRoleRevision(array $role): string
     {
         return RoleModel::revision($role, $this->roleModel->decisions((int) $role['id'], true));
@@ -744,15 +761,15 @@ class ClinicMembershipService
      * Protects last active clinic manager and designated administrator (SEC03).
      * Never mutates global user_roles.
      */
-    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision): array
+    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId, $revision, $roleRevision));
+        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId, $revision, $roleRevision, $extras));
     }
 
-    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision): array
+    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null): array
     {
         // 1. Authorize actor
         $auth = $this->authorizeActor($clinicId, $actorUserId, 'edit');
@@ -783,7 +800,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision, $extras) {
             $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], 'edit');
             if (!$access['success']) {
                 return $access;
@@ -827,16 +844,20 @@ class ClinicMembershipService
             $currentRoleId = (int) ($membership['role_id'] ?? 0);
             if ($targetUserId === $actorUserId) {
                 // Compare the locked value so a stale form cannot restore revoked access.
-                return $currentRoleId === $newRoleId
+                return $currentRoleId === $newRoleId && !$extras
                     ? ['success' => true, 'code' => 'role_unchanged']
                     : ['success' => false, 'code' => 'cannot_change_own_role'];
             }
 
-            if (!MembershipReview::matches($db, $membership, $revision)
+            if (!MembershipReview::matches($db, $membership, $revision, links: $before)
                 || !RecordRevision::matches($roleRevision, $this->lockedRoleRevision($lockedRole))) {
                 return self::changed();
             }
 
+            $mid = (int)$membership['id'];
+            if (($before && $extras === null) || ($extras && empty($target['email']))
+                || !$this->reviewedExtras($clinicId, $newRoleId, $extras ?? [])) return self::changed();
+            $extras ??= [];
             $isCurrentManager = $this->isManagerRole($currentRoleId);
             $isNewManager = $this->isManagerRole($newRoleId);
 
@@ -881,6 +902,11 @@ class ClinicMembershipService
                 ];
             }
 
+            $removed = array_keys(array_diff_key($before, $extras));
+            if ($removed && !$db->table('clinic_membership_roles')->where('membership_id',$mid)->whereIn('role_id',$removed)->delete()) {
+                throw new \RuntimeException('Could not revoke additional roles.');
+            }
+            $this->addExtras($mid, array_diff_key($extras, $before));
             $auditSuccess = $this->auditService->logEvent('clinic_member_role_update', [
                 'actor_user_id' => $actorUserId,
                 'route' => '/users/' . $targetUserId . '/role',
@@ -888,6 +914,8 @@ class ClinicMembershipService
                 'metadata' => [
                     'target_user_id' => $targetUserId,
                     'clinic_id' => $clinicId,
+                    'previous_additional_role_ids' => array_keys($before),
+                    'additional_role_ids' => array_keys($extras),
                     'previous_role_id' => $currentRoleId,
                     'new_role_id' => $newRoleId,
                     'new_role_slug' => $lockedRole['slug'] ?? null,
@@ -1070,6 +1098,7 @@ class ClinicMembershipService
                 ];
             }
 
+            $removed = MembershipReview::clearLinks($db, (int)$membership['id']);
             $auditSuccess = $this->auditService->logEvent('clinic_member_status_update', [
                 'actor_user_id' => $actorUserId,
                 'route' => '/users/' . $targetUserId . '/status',
@@ -1079,6 +1108,7 @@ class ClinicMembershipService
                     'clinic_id' => $clinicId,
                     'membership_id' => (int) $membership['id'],
                     'role_id' => (int) $membership['role_id'],
+                    'previous_additional_role_ids' => $removed, 'additional_role_ids' => [],
                     'previous_revision' => $revision,
                     'new_status' => $newStatus,
                 ],
@@ -1241,6 +1271,7 @@ class ClinicMembershipService
                 ];
             }
 
+            $removed = $existing ? MembershipReview::clearLinks($db, (int)$existing['id']) : [];
             $auditSuccess = $this->auditService->logEvent($action, [
                 'actor_user_id' => $actorUserId,
                 'route' => '/controlplane/users/' . $targetUserId . '/memberships/add',
@@ -1250,6 +1281,7 @@ class ClinicMembershipService
                     'clinic_id' => $clinicId,
                     'role_id' => $roleId,
                     'role_slug' => $lockedRole['slug'] ?? null,
+                    'previous_additional_role_ids' => $removed, 'additional_role_ids' => [],
                 ],
             ], true);
 

@@ -18,11 +18,17 @@ class Profile extends BaseController
 
         $clinic = (int) session('active_clinic_id');
         $role = null;
+        $names = $access = [];
         if (!session('is_impersonating')) {
             $this->initPermissionService();
-            $id = $this->permissionService->getTenantRoleId((int) session('user_id'), $clinic);
-            if ($id) {
-                $role = (new RoleModel())->findReadableRole($id, $clinic);
+            $access = $this->permissionService->tenantAccess((int)session('user_id'), $clinic);
+            if ($access) {
+                $model = new RoleModel();
+                $role = $model->findReadableRole($access['id'], $clinic);
+                $labels = $model->staffRoleDirectory($clinic)['names'];
+                foreach ($access['slugs'] as $id=>$slug) {
+                    if (isset($labels[$id])) $names[] = $labels[$id];
+                }
             }
         }
 
@@ -58,7 +64,8 @@ class Profile extends BaseController
             'title' => lang('Studio.profile'),
             'contactRevision' => $revision,
             'earnings' => $earnings,
-            'clinicRole' => !empty($role['is_active']) ? $role['name'] : null,
+            'clinicRole' => implode(' · ', $names),
+            'effectiveAccess'=>\App\Services\MembershipReview::labels($access['grants'] ?? []),
             'languageRetry' => $retry['languageRetry'] ?? null,
         ];
         return FormRetry::render(session(), $retry, fn() => $this->view('profile/index', $data));
