@@ -2,6 +2,7 @@
 // php -n tests/standalone/FinanceCreationRetry.php — memory only, no application bootstrap.
 declare(strict_types=1);
 
+namespace App\Controllers { class BaseController {} trait ClinicalPrint {} }
 namespace App\Models { class TenantAwareModel {} }
 
 namespace CodeIgniter\Exceptions {
@@ -13,7 +14,7 @@ namespace {
     use App\Services\ProviderAllocationInput;
 
     if (PHP_SAPI !== 'cli') exit(2);
-    foreach (['Models/FinanceModel', 'Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
+    foreach (['Controllers/Finance', 'Models/FinanceModel', 'Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
         'Services/ReceiptAllocation', 'Services/FinanceSettlementRequestService', 'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
         require dirname(__DIR__, 2) . '/app/' . $file . '.php';
     }
@@ -55,6 +56,9 @@ namespace {
     function lang($key) { return $GLOBALS['financeLabels'][substr($key, 8)]; }
     $fixture->post = ['expense_category'=>'rent', 'amount_original'=>'25', 'discount_amount'=>'30',
         'tax_percentage'=>'5', 'service_details'=>'Studio rental'];
+    $controller = new ReflectionClass(App\Controllers\Finance::class);
+    $edit = $controller->newInstanceWithoutConstructor();
+    $failure = $controller->getMethod('editFailureMessage');
     foreach (['en'=>'Discount amount cannot exceed amount.', 'ar'=>'لا يمكن أن يتجاوز الخصم المبلغ.'] as $locale=>$message) {
         $financeLabels = require dirname(__DIR__, 2) . "/app/Language/$locale/Finance.php";
         try {
@@ -62,6 +66,10 @@ namespace {
             throw new RuntimeException('Excess discount accepted');
         } catch (InvalidArgumentException $error) {
             expect($error->getMessage() === $message, 'localized discount error');
+            expect($failure->invoke($edit, $error) === $message, 'localized expense edit rejection');
+            foreach ([new InvalidArgumentException($message . ' private'), new RuntimeException($message)] as $unknown) {
+                expect($failure->invoke($edit, $unknown) === lang('Finance.saveUnconfirmed'), 'hide unknown edit failures');
+            }
             expect(FinanceCreateRetry::expense($fixture, null)['draft'] == $fixture->post, 'retain bill adjustments and service');
         }
     }

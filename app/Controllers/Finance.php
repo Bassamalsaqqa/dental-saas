@@ -427,6 +427,9 @@ class Finance extends BaseController
 
     private function editFailureKey(\Throwable $error): ?string
     {
+        if ($error instanceof \InvalidArgumentException && $error->getMessage() === lang('Finance.discountExceedsAmount')) {
+            return 'Finance.discountExceedsAmount';
+        }
         $safe = ['periodClosed', 'bookingConflict', 'settlementConflictHelp', 'billPaymentDetailsRequired',
             'invalidDocumentAmount', 'invalidDocumentRate', 'checkoutBaseRate', 'twoDecimalAmount'];
         foreach ($safe as $key) {

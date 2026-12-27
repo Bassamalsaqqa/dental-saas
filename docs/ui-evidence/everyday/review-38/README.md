@@ -75,3 +75,11 @@ Local T3 Preview captures of synthetic records at `9f7a0a90ff359856243b5903853be
 ![English unpaid bill form with payee and amount fields and the discount and tax section collapsed](expense-en.png)
 
 ![Arabic mobile bill form with the discount and tax section collapsed between amount and total](expense-ar.png)
+
+### Local follow-up at `16644499`
+
+Private QA report `final-NTvjD86Q/QA.md` on synthetic data. All 11 invoice action maps matched `4c22802b`. All-ineligible first calls used zero queries, down from three. Visible receivable and payable sections matched `beb41075` across seven allowed report cases. Disabled access returned 404 without aging detail. Full reports and concurrent writes were outside the comparison.
+
+Sequential HTTP medians in ms over 30 measured requests per route after two warmups on a shared worker worsened against `beb41075`. Reports went from 60.14 to 72.00 (+19.7%), Daily from 52.80 to 62.40 (+18.2%) and Transactions from 31.82 to 39.18 (+23.1%). Run order and worker load limit attribution.
+
+[Arabic expense creation at 390×844](discount-ar.png) shows the error for discount 30 on amount 25. The run recorded retained inputs and open adjustment panels. The subsequent offline English and Arabic regression checks the model exception through the edit message handler and generic fallback. It does not exercise HTTP, API responses or persistence.

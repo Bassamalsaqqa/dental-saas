@@ -372,7 +372,7 @@ class FinanceApiMutationService
                     }
                     $disc = round((float) $payload['discount_amount'], 2);
                     if ($disc > $effAmount) {
-                        throw new FinanceValidationException(['discount_amount' => 'Discount amount cannot exceed amount.']);
+                        throw new FinanceValidationException(['discount_amount' => lang('Finance.discountExceedsAmount')]);
                     }
                     $payload['discount_amount'] = $disc;
                 } else {
