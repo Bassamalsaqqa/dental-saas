@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Fresh CLI process. No framework boot, database, or file delivery.
-namespace CodeIgniter { class Controller {} }
+namespace CodeIgniter { class Controller { protected $response; } }
 namespace CodeIgniter\Filters { interface FilterInterface {} }
 namespace CodeIgniter\Exceptions {
     class PageNotFoundException extends \RuntimeException {

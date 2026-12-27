@@ -1,7 +1,8 @@
 <?php
 // Exercise receipt inspection and the locked period rule using only in-memory evidence.
 namespace CodeIgniter\Database {
-    final class BaseConnection {
+    class BaseBuilder {}
+    final class BaseConnection extends BaseBuilder {
         public int $transDepth = 1;
         public ?string $through = null;
         public array $queries = [];
@@ -13,6 +14,13 @@ namespace CodeIgniter\Database {
             if ($key === 'clinic_id' && $value !== 7) throw new \RuntimeException('Wrong clinic');
             return $this;
         }
+        public function whereIn($key, $values) {
+            if ($this->table !== 'finances' || $key !== 'patient_id' || $values !== [1]) throw new \RuntimeException('Wrong refund scope');
+            return $this;
+        }
+        public function groupStart() { return $this; }
+        public function orWhere($key, $value) { return $this; }
+        public function groupEnd() { return $this; }
         public function orderBy(...$args) { return $this; }
         public function limit($n) { return $this; }
         public function getCompiledSelect() { return $this->table; }
