@@ -320,13 +320,16 @@
             }
         }
     }
-    if (lockedPath) {
-        const expenses = all('main .finance-entry-workspace form.finance-entry-form[data-expense-edit][data-settlement-edit]');
+    const expenseCreate = location.pathname === '/finance/expenses/create';
+    if (lockedPath || expenseCreate) {
+        const attributes = expenseCreate ? '[data-finance-calc][data-studio-finance-entry]' : '[data-expense-edit][data-settlement-edit]';
+        const expenses = all('main .finance-entry-workspace form.finance-entry-form' + attributes);
+        if (expenseCreate) check(expenses.length === 1, 'expense creation form');
         if (expenses.length) {
             const expense = expenses[0];
-            const notesOnly = expense.querySelector(':scope > input[type=hidden][name=expense_notes_only][value="1"]');
+            const notesOnly = !expenseCreate && expense.querySelector(':scope > input[type=hidden][name=expense_notes_only][value="1"]');
             const valid = expenses.length === 1 && expense.method === 'post' && !expense.matches(unsafeAction)
-                && expense.action === location.origin + location.pathname.replace(/edit$/, 'update')
+                && expense.action === location.origin + (expenseCreate ? '/finance/expenses/store' : location.pathname.replace(/edit$/, 'update'))
                 && directControls(expense, ['textarea#entry-notes[name=notes]:not([readonly])', ':scope > footer > button[data-entry-submit][type=submit]']);
             check(valid, 'direct expense notes and save');
             if (notesOnly) {
@@ -337,15 +340,22 @@
                 const panel = panels[0];
                 const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel) : [];
                 const [, label, selectors] = invoicePanels(true)[1];
-                const matches = valid && panels.length === 1 && panel.open && namedPanel(panel, label)
+                const matches = valid && panels.length === 1 && namedPanel(panel, label)
+                    && (panel.open || (expenseCreate && !expense.hasAttribute('data-recovered')))
                     && directControls(expense, ['textarea#entry-description[name=description]', 'input#amountOriginal[name=amount_original]'])
-                    && fields.length === selectors.length && fields.every((node, i) => node.form === expense && usable(node)
+                    && fields.length === selectors.length && fields.every((node, i) => node.form === expense
+                        && node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                        && (panel.open ? usable(node) : Number(node.value) === 0)
+                        && node.labels.length === 1 && node.labels[0].textContent.trim() === (i === 0
+                            ? arLabel('Discount Amount','قيمة الخصم') : arLabel('Tax Percentage','نسبة الضريبة'))
                         && node.matches(selectors[i] + '[min="0"][step="0.01"]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
                         && (i === 0 || node.max === '100'));
                 check(matches, 'optional expense discount and tax');
                 if (matches) secondary.add(panel);
             }
         }
+    }
+    if (lockedPath) {
         const locks = all('main form.finance-entry-form > fieldset.finance-entry-locked[disabled]');
         const lock = locks[0];
         const form = lock?.form;
