@@ -5,11 +5,15 @@ define('APPPATH', dirname(__DIR__, 2) . '/app/');
 require APPPATH . 'Libraries/StudioContext.php';
 require APPPATH . 'Libraries/ProviderDisplayLabel.php';
 require APPPATH . 'Libraries/AppointmentRoomLabel.php';
+require APPPATH . 'Libraries/AppointmentLabels.php';
+require APPPATH . 'Services/PatientWorkspaceTimelinePresenter.php';
 require APPPATH . 'Views/layouts/partials/studio_icons.php';
 
 function esc($value, $context = 'html') { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
 function base_url($path) { return '/' . $path; }
 function workflow_context_url($path, $context) { return base_url($path) . '?from=' . $context; }
+function formatDate($value) { return $value; }
+function view($path, $data) { return ''; }
 function formatTime($value) { return $value; }
 function csrf_field() { return ''; }
 function session($key) { return null; }
@@ -34,9 +38,13 @@ function verify(bool $passed, string $message): void {
 }
 
 foreach (['en', 'ar'] as $locale) {
-    foreach (['Studio', 'UI', 'DoctorScheduling', 'DoctorScheduleSettings', 'ClinicRooms'] as $group) {
+    foreach (['Studio', 'UI', 'UserRole', 'DoctorScheduling', 'DoctorScheduleSettings', 'ClinicRooms'] as $group) {
         $translations[$group] = require APPPATH . "Language/$locale/$group.php";
     }
+
+    verify(App\Libraries\ProviderDisplayLabel::forUnassignedOption('') === lang('DoctorScheduling.unassignedDoctor'), 'no chair snapshot');
+    verify(App\Libraries\ProviderDisplayLabel::forInactiveOption(99, null) ===
+        ($locale === 'ar' ? 'طبيب' : 'Doctor') . ' - #99 (' . lang('DoctorScheduling.inactiveProviderLabel') . ')', 'unnamed inactive doctor');
 
     $visit = [
         'id'=>9, 'first_name'=>'Demo', 'appointment_time'=>'9:30 AM', 'appointment_type'=>'consultation',
@@ -47,13 +55,26 @@ foreach (['en', 'ar'] as $locale) {
         $card = renderPartial('components/workflows/appointment_record', [
             'visit'=>$visit, 'returnContext'=>'appointments', 'stageLabels'=>['scheduled'=>'Scheduled'],
         ]);
-        $expected = $providerId ? '#11 - سامي <old>'
+        $expected = $providerId ? 'سامي <old> - #11'
             : lang('DoctorScheduling.unassignedDoctor') . ' - سامي <old> (' . lang('DoctorScheduling.legacyStoredChairOption') . ')';
         verify($card->evaluate('string(//strong[@dir="ltr"])') === '9:30 AM', 'time direction');
         verify($card->evaluate('string(//small[1]/bdi)') === $expected, 'isolated doctor evidence');
         verify($card->evaluate('string(//small[2]/bdi)') === '#4 - غرفة 2', 'isolated numbered room');
         verify($card->evaluate('string(//small[2])') === lang('ClinicRooms.required') . ': #4 - غرفة 2', 'room snapshot');
         verify($card->evaluate('string(//a/@href)') === '/appointment/9?from=appointments', 'return link');
+    }
+    $unassigned = lang('DoctorScheduling.unassignedDoctor');
+    foreach ([
+        [42, null, '#42'],
+        [null, ' ', $unassigned],
+        [0, 'سامي <old>', $unassigned . ' - سامي <old> (' . lang('DoctorScheduling.legacyStoredChairOption') . ')'],
+        [42, 'سامي <old>', 'سامي <old> - #42'],
+    ] as [$id, $name, $label]) {
+        $history = renderPartial('patient/partials/workspace_appointments', [
+            'appointments'=>[array_replace($visit, ['appointment_date'=>'2026-12-27', 'provider_user_id'=>$id, 'chair_name'=>$name])],
+            'patientContextReturnTo'=>'patient', 'isRtl'=>$locale === 'ar', 'v4Can'=>static fn() => false,
+        ]);
+        verify($history->evaluate('string(//tbody/tr/td[2]/div/bdi)') === $label, 'patient history doctor ' . $label);
     }
     $visit['room_name_snapshot'] = str_repeat('Room <A> ', 12);
     $card = renderPartial('components/workflows/appointment_record', [
@@ -96,6 +117,26 @@ foreach (['en', 'ar'] as $locale) {
         'allowSwitch'=>false, 'platformEntry'=>false, 'hasSearch'=>false, 'moreLinks'=>[],
         'languageHref'=>'/language', 'otherLocale'=>$locale === 'ar' ? 'en' : 'ar',
     ];
+    $providerDirectoryLabel = 'Studio.partnerDirectory';
+    foreach ([
+        [[], 'dashboard', '', null, [], [], null],
+        [['patients:view','appointments:view'], 'patient', '', null, ['appointments','patients'], [], 'patients'],
+        [['users:view','settings:view'], 'settings', '', null, ['users','settings'], [], 'settings'],
+        [['users:view','users:roles','activity_log:view'], 'roles', '', null, ['users','roles','activity-log'], [], 'roles'],
+        [['dashboard:view','appointments:view','patients:view','examinations:view','treatments:view'], 'examination', '', null,
+            ['dashboard','appointments','patients','examinations'], ['treatments'], 'examinations'],
+        [['dashboard:view','appointments:view','patients:view','finance:view','inventory:view'], 'finance', 'reports', 'finance/reports',
+            ['dashboard','appointments','patients','finance'], ['inventory','providers','finance/reports'], 'finance/reports'],
+        [['finance:view'], 'finance', 'payouts', null, ['finance','providers'], [], 'providers'],
+    ] as [$grants, $segment1, $segment2, $studioAnalysisUrl, $primary, $more, $current]) {
+        $v4Can = static fn(string $module, string $action): bool => in_array("$module:$action", $grants, true);
+        include APPPATH.'Views/layouts/partials/studio_navigation.php';
+        verify(array_column($primaryLinks, 0) === $primary, 'permitted daily shortcuts');
+        verify(array_column(array_merge(...array_values($moreLinks)), 0) === $more, 'other permitted destinations');
+        $header = renderPartial('layouts/partials/studio_toolbar', array_replace($toolbar, compact('primaryLinks','moreLinks'), ['platformShell'=>false]));
+        $pages = $header->query('//a[@aria-current="page"]');
+        verify($pages->length === (int)($current !== null) && (!$current || $pages->item(0)->getAttribute('href') === '/'.$current), 'current destination');
+    }
     foreach ([
         [null, [['dashboard', 'Studio.today', 'home', false]], ''],
         [false, [], ''],

@@ -37,45 +37,11 @@ $hasDisplayTotal = static function (string $key) use ($summary): bool {
     }
     return is_numeric($summary[$key] ?? null) && (float) $summary[$key] > 0.009;
 };
-$financeType = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientNa');
-    }
-    $label = lang('Finance.' . $type);
-    return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
-};
-$financeRowAmount = static function (array $row): ?float {
-    if (array_key_exists('total_amount', $row) && $row['total_amount'] !== null && $row['total_amount'] !== '') {
-        return is_numeric($row['total_amount']) && is_finite((float) $row['total_amount']) ? (float) $row['total_amount'] : null;
-    }
-    return isset($row['amount']) && is_numeric($row['amount']) && is_finite((float) $row['amount']) ? (float) $row['amount'] : null;
-};
-$paymentVerb = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientNa');
-    }
-    $label = lang('Finance.' . $type);
-    return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
-};
-$providerName = static function (array $row): string {
-    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-    if ($name !== '') {
-        return $name;
-    }
-    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
-    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
-};
-$providerStatusLabel = static function (?string $status): string {
-    $status = trim((string) $status);
-    if ($status === '') {
-        return lang('UI.patientNa');
-    }
-
-    $label = lang('Finance.' . $status);
-    return $label === 'Finance.' . $status ? ucfirst(str_replace('_', ' ', $status)) : $label;
-};
+$financeType = money_trail_label(...);
+$financeRowAmount = \App\Services\MoneyTrailService::financeTotal(...);
+$paymentVerb = money_trail_label(...);
+$providerName = money_trail_provider(...);
+$providerStatusLabel = money_trail_label(...);
 // Inspect payment evidence without computing competing cash totals.
 $invoiceEvidence = [];
 $trailHasVerifiedPayment = false;
@@ -169,7 +135,7 @@ $showCurrencyNotice = $payoutRows !== [] || !empty($summary['currency_mismatch']
 <section class="clinical-trail-group"><header class="clinical-panel-heading"><h3><?= esc($moneyLabel($title)) ?></h3><span><?= esc(lang('Studio.loadedWindow',['shown'=>min($window,count($entries)),'count'=>count($entries)])) ?></span></header>
 <?php if($kind==='providers'): ?><div class="clinical-provider-rows"><?php foreach(array_slice($entries,0,$window) as $row): ?><article><header><strong><?= esc($providerName($row)) ?></strong><span class="clinical-record-status"><?= esc($providerStatusLabel($row['status']??'')) ?></span></header><dl class="settings-summary"><?php foreach(['provider_share_amount'=>'moneyTrailProviderShare','provider_paid_amount'=>'moneyTrailPaid','provider_balance_due'=>'moneyTrailProviderRemaining'] as $key=>$label):$amount=$key==='provider_balance_due'?\App\Services\ProviderCurrencySummary::outstanding($row):($row[$key]??0); ?><div><dt><?= esc($moneyLabel($label)) ?></dt><dd><bdi dir="ltr"><?= esc($formatNative($amount,$row['currency']??null)) ?></bdi></dd></div><?php endforeach; ?></dl><?php if((int)($row['finance_id']??0)>0): ?><a class="button secondary" href="<?= esc(workflow_context_url('finance/'.(int)$row['finance_id'],$returnTo),'attr') ?>"><?= esc(lang('Finance.invoice').' '.($row['transaction_id']??('#'.$row['finance_id']))) ?></a><?php endif; ?></article><?php endforeach; ?></div>
 <?php else: ?><table data-stack-records class="studio-grid clinical-trail-table" data-grid-widths="32,28,22,18"><thead><tr><?php foreach(['Studio.recordId','Studio.details','Studio.status','Finance.amount'] as $label): ?><th scope="col"><?= esc(lang($label)) ?></th><?php endforeach; ?></tr></thead><tbody><?php foreach(array_slice($entries,0,$window) as $row): ?><tr>
-<?php if($kind==='charges'):$financeId=(int)($row['finance_id']??0); ?><td><strong><?= esc($row['procedure_name']??lang('UI.patientNa')) ?></strong></td><td><?php if($financeId>0): ?><a href="<?= esc(workflow_context_url('finance/'.$financeId,$returnTo),'attr') ?>"><?= esc(lang('Finance.invoice').' '.(($row['transaction_id']??'')?:'#'.$financeId)) ?></a><?php endif; ?></td><td><?= esc($row['status']??'') ?></td><td><bdi dir="ltr"><?= esc($formatNative($row['net_production_amount']??null,$row['currency']??null)) ?></bdi></td>
+<?php if($kind==='charges'):$financeId=(int)($row['matched_invoice']??0); ?><td><strong><?= esc($row['procedure_name']??lang('UI.patientNa')) ?></strong></td><td><?php if($financeId>0): ?><a href="<?= esc(workflow_context_url('finance/'.$financeId,$returnTo),'attr') ?>"><?= esc(lang('Finance.invoice').' '.(($row['transaction_id']??'')?:'#'.$financeId)) ?></a><?php endif; ?></td><td><?= esc($row['status']??'') ?></td><td><bdi dir="ltr"><?= esc($formatNative($row['invoice_price']??$row['net_production_amount']??null,$row['currency']??null)) ?></bdi></td>
 <?php elseif($kind==='finance'):
     $financeId = (int) ($row['id'] ?? 0);
     $unit = $row['booked_currency'] ?? null;

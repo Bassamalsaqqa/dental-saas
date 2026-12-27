@@ -103,6 +103,7 @@ class Settings extends BaseController
             'clinic' => ['currentLogo' => $this->currentLogo((int) $clinicId, $settings['clinic_logo_path'] ?? '')],
             'hours' => [
                 'roomResume' => $resume,
+                'scheduleEditAllowed' => $this->scheduleImpactSessionAllowed(),
                 'provider_settings' => $resume === null ? $this->providerSettingsContext((int) $clinicId) : [],
                 'room_settings' => (new \App\Services\ClinicRoomLifecycleService())->context((int) $clinicId),
             ],
@@ -361,6 +362,16 @@ class Settings extends BaseController
             $this->request->getPost('duration') ?? 'monthly',
             $this->request->getPost('reason')
         );
+        if (!$result['success'] && in_array($result['code'], ['invalid_plan', 'invalid_duration', 'system_error'], true)) {
+            return $this->settingsResult('subscription', [
+                'message' => 'UI.subscriptionCode_' . $result['code'],
+                'planRequest' => FormRetry::fields($this->request, ['plan_id', 'duration', 'reason']),
+            ]);
+        }
+        if ($result['success'] || $result['code'] === 'commit_uncertain') {
+            // Retire earlier drafts, including the language switch, when a request may have landed.
+            FormRetry::discard(session(), self::settingsPath('subscription', null));
+        }
         if (!$result['success']) {
             $message = $result['code'] === 'commit_uncertain'
                 ? lang('UI.settingsPlanRequestUncertain')
@@ -587,7 +598,7 @@ class Settings extends BaseController
             $db=\Config\Database::connect();
             if ($db->transDepth!==0 || !$db->transBegin()) throw new \RuntimeException('Preview transaction failed.');
             $ownsPreview = true;
-            $impact->lockState($clinicId);
+            $impact->lockState($clinicId, null, $actorId);
             if ($targetType === 'clinic_hours') {
                 RecordRevision::check($revision, ClinicSettingsReview::revision('hours', $clinicId, $this->currentScheduleHours($clinicId)));
             }
@@ -701,9 +712,8 @@ class Settings extends BaseController
 
     private function scheduleImpactSessionAllowed(): bool
     {
-        return (int) session('active_clinic_id') > 0 && session('global_mode') !== true
-            && session('is_impersonating') !== true && (int) session('impersonated_clinic_id') <= 0
-            && \App\Libraries\ApiRuntimeContext::getUserId() === null && \App\Libraries\ApiRuntimeContext::getClinicId() === null;
+        $this->initPermissionService();
+        return $this->permissionService->schedulingActor((int) session('active_clinic_id'), true) !== null;
     }
 
     private function scheduleImpactError(\Throwable|string $error): string
@@ -740,6 +750,13 @@ class Settings extends BaseController
 
         $actor = (int) (new \App\Libraries\IonAuth())->getUserId();
         try {
+            if ($action === 'preference') {
+                (new \App\Services\ClinicRoomLifecycleService())->prefer(
+                    (int) session('active_clinic_id'), $actor, $this->request->getPost('doctor_id'),
+                    $this->request->getPost('room_id'), $this->submittedRevision()
+                );
+                return $this->settingsResult('hours', ['success'=>'ClinicRooms.preferenceSaved'], fragment: '#clinic-doctors');
+            }
             (new \App\Services\ClinicRoomLifecycleService())->save(
                 (int) session('active_clinic_id'), $actor, $action,
                 $this->request->getPost('room_id'), $this->request->getPost('room_name'),

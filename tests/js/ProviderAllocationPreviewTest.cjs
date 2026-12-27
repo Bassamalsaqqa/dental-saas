@@ -24,18 +24,20 @@ function render(partial, locale) {
         foreach ([41, 82] as $id) {
             $clinic_providers[] = ['id' => $id, 'first_name' => 'نور & Test', 'last_name' => 'Same'];
         }
+        $commission_review = true;
+        $clinic_providers[1]['earning_basis'] = 'completed';
         require 'app/Views/finance/partials/' . $argv[2] . '.php';
     `, locale, partial], {cwd: root, encoding: 'utf8'});
 }
 
-// Exercise both real initializers and their event handlers with only the DOM they use.
-function mount(drawer, initial = [{}]) {
+// Exercise both mount paths and their event handlers with only the DOM they use.
+function mount(drawer, initial = [{}], agreement = null) {
     let focused;
     const control = () => ({
         value: '', checked: false, style: {}, classList: {toggle() {}, add() {}, remove() {}},
         listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
         emit(type) { this.listeners[type]?.forEach(fn => fn()); },
-        focus() { focused = this; }, setCustomValidity() {},
+        focus() { focused = this; }, setCustomValidity(value) { this.validationMessage = value; },
     });
     const rows = [];
     function cloneNode() {
@@ -61,6 +63,11 @@ function mount(drawer, initial = [{}]) {
             fields['[name="' + field.name + '"]'] = field;
             if (cls) fields['.provider-' + cls] = field;
         }
+        if (agreement) {
+            fields['.provider-user-select'].selectedOptions = [{dataset:agreement}];
+            fields['[name^="provider_earning_basis"]'] = {form, name:'provider_earning_basis[]'};
+            fields['[data-collected]'] = {dataset:{completed:'completed', collected:'collected', review:'review'}};
+        }
         fields['.provider-paid-method'].selectedOptions = [{value: 'cash'}];
         for (const cls of ['paid-toggle', 'row-share-value', 'remove-row']) fields['.provider-' + cls] = control();
         return row;
@@ -68,6 +75,9 @@ function mount(drawer, initial = [{}]) {
     const gross = control(), form = control(), add = control(), toggle = control();
     gross.value = '10.10';
     toggle.checked = true;
+    form.elements = {transaction_type:{value:'invoice'}, provider_split_enabled:toggle,
+        initial_receipt:{checked:true}, initial_payment_amount:{value:'400.00'}};
+    form.querySelectorAll = () => agreement?.lines || [];
     form.querySelector = key => key.includes('data-finance-total') ? gross : null;
     const parts = {
         '[name="provider_split_enabled"]': toggle, '[id$="providerSplitFields"]': control(),
@@ -83,12 +93,12 @@ function mount(drawer, initial = [{}]) {
     };
     const document = control();
     document.readyState = 'interactive';
-    document.querySelectorAll = key => key === (drawer ? '[data-context-split-rows]' : '[data-provider-rows]') ? [section] : [];
+    document.querySelectorAll = key => key === '[data-provider-rows], [data-context-split-rows]' ? [section] : [];
     const sandbox = vm.createContext({window: {}, document, console: {error(message, error) { throw error; }}});
     const run = name => vm.runInContext(asset(name), sandbox, {filename: name + '.js'});
     if (!drawer) run('studio-provider-allocations');
     run('finance-calc');
-    if (drawer) run('context-provider-split');
+    if (drawer) run('studio-provider-allocations');
     document.emit('DOMContentLoaded');
     assert.equal(rows.length, initial.length);
     return {rows, gross, form, add, totals: () => totals.map(field => field.textContent), focused: () => focused};
@@ -106,10 +116,33 @@ for (const [name, drawer] of [['studio_provider_allocations', false], ['provider
     test(name + ' distinguishes duplicate payees in both locales', () => {
         for (const locale of ['en', 'ar']) {
             const html = render(name, locale);
+            assert.match(html, /name="commission_review" value="1"/);
+            assert.match(html, /name="provider_earning_basis\[\]"/);
             for (const id of [41, 82]) {
-                assert.ok(html.includes(`<option value="${id}">نور &amp; Test Same · #${id}</option>`));
+                assert.ok(html.includes(`<option data-basis="${id === 41 ? '' : 'completed'}" value="${id}">نور &amp; Test Same · #${id}</option>`));
             }
         }
+    });
+
+    test(name + ' previews the completion agreement and refuses missing or mixed evidence', () => {
+        const agreement = {basis:'completed',lines:[]};
+        const ui = mount(drawer, [{provider_user_id:'41', split_value:'30'}], agreement);
+        const row = ui.rows[0];
+        ui.gross.value = '1000.00';
+        const preview = () => {
+            ui.form.emit('finance:totalsUpdated');
+            return [field(row,'row-share-value').textContent, field(row,'split-value').validationMessage];
+        };
+        assert.deepEqual(preview(), ['0.00','review']);
+        agreement.lines = [{dataset:{completedProvider:'41',completionBasis:'collected'}}];
+        assert.deepEqual(preview(), ['120.00','']);
+        agreement.basis = 'collected';
+        agreement.lines[0].dataset.completionBasis = 'completed';
+        assert.deepEqual(preview(), ['300.00','']);
+        agreement.lines.push({dataset:{completedProvider:'41',completionBasis:'collected'}});
+        assert.deepEqual(preview(), ['0.00','review']);
+        change(row,'split-mode','fixed');
+        assert.deepEqual(preview(), ['30.00','']);
     });
 
     test(name + ' rounds each share before summing and prefills only once', () => {

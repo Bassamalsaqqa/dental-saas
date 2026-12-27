@@ -515,8 +515,8 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             '0599777888',
             'patient_secret@example.test',
             'SQL_SENTINEL_PATIENT_LIST',
-            'SQL_SENTINEL_SIMPLE_LIST',
             'SQL_SENTINEL_STATS_ERR',
+            'total_patients',
         ];
 
         $controller = new Patient();
@@ -525,6 +525,13 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
 
         $mockBuilder = new class {
             public array $projections = [];
+            private array $predicates = [];
+            public array $countScope = [];
+            public function where(string $field, $value): self
+            {
+                $this->predicates[] = [$field, $value];
+                return $this;
+            }
             public function select(string $fields): self
             {
                 $this->projections[] = $fields;
@@ -532,6 +539,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             }
             public function countAllResults(bool $reset = true): int
             {
+                $this->countScope = [$this->predicates, $reset];
                 return 1;
             }
             public function orderBy($orderBy, string $direction = ''): self
@@ -563,32 +571,23 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
             }
         };
 
-        $mockPatientModel->expects($this->exactly(3))
+        $mockPatientModel->expects($this->exactly(2))
             ->method('forClinic')
             ->with(7)
             ->willReturnOnConsecutiveCalls(
                 $mockBuilder,
-                $mockBuilder,
                 $this->throwException(new \RuntimeException('SQL_SENTINEL_PATIENT_LIST'))
             );
-        $mockExamModel->method('countByPatientIdsForClinic')->with(7, [9])->willReturn([9 => 1]);
+        $mockExamModel->expects($this->once())->method('countByPatientIdsForClinic')->with(7, [9])->willReturn([9 => 1]);
 
+        $stats = ['total_patients' => 4, 'active_patients' => 3, 'new_patients' => 1, 'monthly_patients' => 1];
         $mockPatientModel->expects($this->exactly(2))
-            ->method('findAll')
-            ->willReturnOnConsecutiveCalls(
-                [[
-                    'id' => 9,
-                    'first_name' => 'SENTINEL_LIST_PATIENT_NAME',
-                    'phone' => '0599777888',
-                    'email' => 'patient_secret@example.test',
-                ]],
-                $this->throwException(new \RuntimeException('SQL_SENTINEL_SIMPLE_LIST'))
-            );
-
-        $mockPatientModel->expects($this->once())
             ->method('getPatientStatsByClinic')
             ->with(7)
-            ->willThrowException(new \RuntimeException('SQL_SENTINEL_STATS_ERR'));
+            ->willReturnOnConsecutiveCalls(
+                $stats,
+                $this->throwException(new \RuntimeException('SQL_SENTINEL_STATS_ERR'))
+            );
 
         $this->setProtected($controller, Patient::class, 'patientModel', $mockPatientModel);
         $this->setProtected($controller, Patient::class, 'examinationModel', $mockExamModel);
@@ -596,6 +595,7 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         // 1. getData normal path returns rows in JSON but logs NO PHI
         $this->attachRequest($controller, 'patient/get-data', ['draw' => 2, 'start' => 0, 'length' => 10], [], true);
         $listOk = json_decode((string) $controller->getData()->getBody(), true);
+        self::assertSame([[['deleted_at', null]], false], $mockBuilder->countScope);
         self::assertSame(['id, patient_id, first_name, last_name, gender, email, phone, status, date_of_birth, created_at'], $mockBuilder->projections);
         $this->assertSame(2, $listOk['draw']);
         $this->assertCount(1, $listOk['data']);
@@ -615,21 +615,14 @@ final class B09DiagnosticPrivacyTest extends CIUnitTestCase
         $this->assertCapturedLogMatches('error', 'event=PATIENT_LIST_LOAD_FAILED exception=RuntimeException');
         $this->assertNoSentinelInCapturedLogs($sentinels);
 
-        // 3. testSimple normal & exception paths
+        // 3. getStatistics normal and exception paths
         $this->clearCapturedLogs();
-        $this->attachRequest($controller, 'patient/test-simple', [], [], true);
-        $simpleOk = json_decode((string) $controller->testSimple()->getBody(), true);
-        $this->assertTrue($simpleOk['success']);
+        $this->attachRequest($controller, 'patient/get-statistics', [], [], true);
+        $statsOk = json_decode((string) $controller->getStatistics()->getBody(), true);
+        $this->assertSame($stats, $statsOk);
         $this->assertNoSentinelInCapturedLogs($sentinels);
 
-        $simpleErrRes = $controller->testSimple();
-        $simpleErr = json_decode((string) $simpleErrRes->getBody(), true);
-        $this->assertFalse($simpleErr['success']);
-        $this->assertSame(lang('UI.patientListLoadFailed'), $simpleErr['message']);
-        $this->assertStringNotContainsString('SQL_SENTINEL_SIMPLE_LIST', (string) $simpleErrRes->getBody());
-        $this->assertCapturedLogMatches('error', 'event=PATIENT_TEST_SIMPLE_FAILED exception=RuntimeException');
-
-        // 4. getStatistics exception path
+        $this->clearCapturedLogs();
         $statsRes = $controller->getStatistics();
         $statsErr = json_decode((string) $statsRes->getBody(), true);
         $this->assertSame(lang('UI.patientStatsLoadFailed'), $statsErr['error']);

@@ -21,7 +21,7 @@ final class WhatsAppStaffAssistant
     public function __construct(
         private readonly WhatsAppStaffStore $store,
         private readonly PermissionService $permissions,
-        private readonly RoleModel $roles,
+        RoleModel $roles, // Retain positional and named callers. PermissionService owns all grant reads.
         private readonly PlanGuard $plan,
         private readonly string $key,
         private readonly Closure $session,
@@ -71,25 +71,17 @@ final class WhatsAppStaffAssistant
             return null;
         }
         // Never consult ambient global mode or the worker's web session.
-        $role = $this->permissions->getTenantRoleId($actor, $clinic);
-        if (!$role || !$this->plan->allowsWhatsAppSetup($clinic)) {
-            return null;
-        }
-        $canView = false;
-        foreach ($this->permissions->getActionCandidates('view') as $action) {
-            if ($this->roles->hasPermission($role, 'appointments', $action)) {
-                $canView = true;
-                break;
-            }
-        }
-        $canReport = $this->roles->hasPermission($role, 'finance', 'reports');
+        $grants = $this->permissions->tenantGrants($actor, $clinic);
+        if (!$grants || !$this->plan->allowsWhatsAppSetup($clinic)) return null;
+        $canView = isset($grants['appointments']['view']) || isset($grants['appointments']['read']);
+        $canReport = isset($grants['finance']['reports']);
         $reportsEntitled = $this->plan->canAccessFinanceReports($clinic, true);
         if (!$canView && !($canReport && $reportsEntitled)) {
             return null;
         }
         return [
             'appointments.view' => $canView,
-            'appointments.create' => $this->roles->hasPermission($role, 'appointments', 'create'),
+            'appointments.create' => isset($grants['appointments']['create']),
             'finance.reports' => $canReport,
             'reportsEntitled' => $reportsEntitled,
         ] + $row;

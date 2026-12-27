@@ -4,9 +4,12 @@
 <?= $this->section('content') ?>
 <?php
 $returnToContext = (string) ($return_to_context ?? ('appointment/' . (int) ($appointment['id'] ?? 0)));
-// Clinical actions accept the exact visit path. Only the visit's own
-// edit and stage submissions carry the additional return to Today.
+// Only examinations belonging to this visit can carry its return to Today.
 $visitDestination = $returnToContext . (($return_to ?? '') === 'dashboard' ? '?return_to=dashboard' : '');
+$visitBack = workflow_back('appointments', $return_to ?? null);
+if (str_starts_with($return_to ?? '', 'appointments?')) {
+    $visitBack .= '#visit-' . (int) $appointment['id'];
+}
 $linkedExaminations = is_array($appointment_linked_examinations ?? null) ? $appointment_linked_examinations : [];
 $linkedTreatments = is_array($appointment_linked_treatments ?? null) ? $appointment_linked_treatments : [];
 $checkout = is_array($appointment_checkout ?? null) ? $appointment_checkout : [];
@@ -20,30 +23,24 @@ $hasMixedInvoiceableCurrencies = !empty($checkout['has_mixed_invoiceable_currenc
 $checkoutClinicalState = (string) ($checkout['clinical_state'] ?? 'not_recorded');
 $checkoutBillingState = (string) ($checkout['billing_state'] ?? 'not_captured');
 $checkoutSettlementState = (string) ($checkout['settlement_state'] ?? 'no_invoice');
-$checkoutStatePresentation = [
-    'clinical' => [
-        'not_recorded' => ['label' => lang('UI.checkoutClinicalNotRecorded')],
-        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
-        'reviewed' => ['label' => lang('UI.checkoutClinicalReviewed')],
-    ],
-    'billing' => [
-        'not_captured' => ['label' => lang('UI.checkoutBillingNotCaptured')],
-        'ready_to_invoice' => ['label' => lang('UI.checkoutBillingReady')],
-        'invoiced' => ['label' => lang('UI.checkoutBillingInvoiced')],
-    ],
-    'settlement' => [
-        'no_invoice' => ['label' => lang('UI.checkoutSettlementNoInvoice')],
-        'balance_due' => ['label' => lang('UI.checkoutSettlementBalanceDue')],
-        'settled' => ['label' => lang('UI.checkoutSettlementSettled')],
-        'needs_review' => ['label' => lang('UI.checkoutClinicalNeedsReview')],
-    ],
-];
-$clinicalPresentation = $checkoutStatePresentation['clinical'][$checkoutClinicalState]
-    ?? $checkoutStatePresentation['clinical']['not_recorded'];
-$billingPresentation = $checkoutStatePresentation['billing'][$checkoutBillingState]
-    ?? $checkoutStatePresentation['billing']['not_captured'];
-$settlementPresentation = $checkoutStatePresentation['settlement'][$checkoutSettlementState]
-    ?? $checkoutStatePresentation['settlement']['no_invoice'];
+$clinicalLabel = match ($checkoutClinicalState) {
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    'reviewed' => 'UI.checkoutClinicalReviewed',
+    default => null,
+};
+$billingLabel = match ($checkoutBillingState) {
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    'captured' => 'UI.checkoutBillingCaptured',
+    'ready_to_invoice' => 'UI.checkoutBillingReady',
+    'invoiced' => 'UI.checkoutBillingInvoiced',
+    default => null,
+};
+$settlementLabel = match ($checkoutSettlementState) {
+    'balance_due' => 'UI.checkoutSettlementBalanceDue',
+    'settled' => 'UI.checkoutSettlementSettled',
+    'needs_review' => 'UI.checkoutClinicalNeedsReview',
+    default => null,
+};
 $checkoutCompletionIssueLabels = [
     'clinical_work_unresolved' => lang('UI.checkoutIssueClinicalWork'),
     'charges_uninvoiced' => lang('UI.checkoutIssueUninvoicedCharges'),
@@ -60,9 +57,7 @@ $singleExamId = count($visitExams) === 1 ? (int) ($visitExams[0]['id'] ?? 0) : 0
 $canDeleteVisit = empty($deletion_protected) && $v4Can('appointments','delete');
 $currentVisitStage = (string) ($appointment['status'] ?? 'scheduled');
 $visitActionLabels = [
-    'confirmed' => lang('Studio.confirmVisit'),
     'arrived' => lang('UI.appointmentActionArrival'),
-    'ready' => lang('UI.appointmentActionReady'),
     'in_chair' => lang('UI.appointmentActionStartVisit'),
     'checkout' => lang('UI.appointmentActionReadyForReception'),
     'completed' => lang('Studio.completeVisit'),
@@ -73,8 +68,9 @@ $allowedVisitStages = is_array($appointment_allowed_visit_stages ?? null) ? $app
 $visitIsClosed = !empty($appointment_visit_is_closed);
 $canReviewReplacement = !empty($replacement_visit) && $v4Can('appointments', 'view');
 $visitPatientName = trim(($appointment['first_name'] ?? '') . ' ' . ($appointment['last_name'] ?? ''));
+$waiting = \App\Services\AppointmentEffectiveSchedule::needsChair($appointment);
 $visitTime = formatDate($appointment['appointment_date']) . ' · ' . formatTime($appointment['appointment_time']);
-$visitStageLabels = \App\Libraries\AppointmentLabels::stages();
+$visitStageLabels = \App\Libraries\AppointmentLabels::deskStages();
 ?>
 
 <div class="record-workspace visit-workspace">
@@ -84,7 +80,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
         <?php if (!empty($appointment['patient_number'])): ?>
             <bdi dir="ltr"><?= esc($appointment['patient_number']) ?></bdi>
         <?php endif ?>
-        <p><?= esc($appointment['appointment_id']) ?> · <?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p>
+        <p><?php if (!$waiting): ?><?= esc($appointment['appointment_id']) ?> · <?php endif ?><?= esc($visitStageLabels[$currentVisitStage]??$currentVisitStage) ?></p>
         <?php if ($canReviewReplacement): ?>
             <p id="replacement-visit">
                 <?= esc(lang('AppointmentRebooking.replacement')) ?>
@@ -94,7 +90,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
         <?php endif ?>
     </div>
     <nav class="care-actions">
-        <a class="button secondary" href="<?= esc(workflow_back('appointments',$return_to??null),'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
+        <a class="button secondary" href="<?= esc($visitBack,'attr') ?>"><?= esc(lang('Studio.back')) ?></a>
         <?= view('components/clinical_print', ['printPath' => 'appointment/'.(int)$appointment['id']]) ?>
 <?php if ($canReviewReplacement): ?>
     <a class="button primary" aria-describedby="replacement-visit" href="<?= esc(workflow_context_url('appointment/' . (int) $replacement_visit['id'], $returnToContext), 'attr') ?>">
@@ -108,7 +104,7 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
 <?php endif ?>
     </nav>
 </header>
-<?php if (isset($transition_retry['message'])): ?>
+<?php if (isset($transition_retry['message']) && !($waiting && $transition_retry['message'] === 'Studio.walkInBusy' && !empty($walk_in_resources) && in_array('in_chair', $allowedVisitStages, true))): ?>
     <p class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang($transition_retry['message'])) ?></p>
 <?php elseif(session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php if (!empty($schedule_amendment)): ?>
@@ -130,13 +126,15 @@ $visitStageLabels = \App\Libraries\AppointmentLabels::stages();
 $providerId = (int) ($appointment['provider_user_id'] ?? 0);
 $chair = $appointment['chair_name'] ?? '';
 $visitFacts = [
-    ['Studio.visit_time', $visitTime],
+    [$waiting ? 'Studio.arrivedAt' : 'Studio.visit_time', $visitTime],
+    ...($waiting ? [] : [
     [$providerId ? 'DoctorScheduling.doctorRequired' : 'Studio.resource',
         $providerId ? \App\Libraries\ProviderDisplayLabel::forOption($providerId, $chair) : ($chair ?: lang('Studio.notAssigned'))],
     ['ClinicRooms.required', \App\Libraries\AppointmentRoomLabel::forAppointment($appointment) ?: lang('Studio.notAssigned')],
+    ]),
     ['Studio.visit_type', \App\Libraries\AppointmentLabels::type((string) $appointment['appointment_type'])],
     ['Studio.duration', (int) $appointment['duration'] . ' ' . lang('Studio.minutes')],
-    ['Studio.phone', ($appointment['phone'] ?? '') ?: '—'],
+    ...(!empty($appointment['phone']) ? [['Studio.phone', $appointment['phone']]] : []),
 ];
 ?>
 <section class="record-panel visit-facts">
@@ -155,9 +153,13 @@ $visitFacts = [
 <?php endif ?>
 <?php
 $primary = $primary_visit_stage ?? null;
-$stageChoices = $v4Can('appointments','edit') ? $allowedVisitStages : [];
+$stageChoices = $v4Can('appointments','edit') ? array_diff($allowedVisitStages, ['confirmed','ready']) : [];
+if ($currentVisitStage === 'in_chair' && !empty($checkoutCompletion['can_skip_reception'])) {
+    $stageChoices = array_diff($stageChoices, ['checkout']);
+    $primary = 'completed';
+}
 // Keep every permitted care step and any required completion review visible.
-$otherStages = array_intersect($stageChoices, ['confirmed', 'cancelled', 'no_show']);
+$otherStages = array_intersect($stageChoices, ['cancelled', 'no_show']);
 $directStages = array_diff($stageChoices, $otherStages);
 $showVisitActions = $stageChoices || $canDeleteVisit || $visitIsClosed;
 $canAddTreatment = $v4Can('treatments', 'create');
@@ -187,12 +189,18 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                         <summary class="button secondary"><?= esc(lang('Studio.otherVisitActions')) ?></summary>
                 <?php endif ?>
                 <?php foreach ($stages as $targetStage): ?>
+                    <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_examination'])): ?>
+                        <p class="booking-warning"><?= esc(lang('DoctorScheduleSettings.examRequired')) ?></p>
+                        <?php continue ?>
+                    <?php endif ?>
                     <form method="post" action="<?= base_url('appointment/'.(int)$appointment['id'].'/transition') ?>">
                         <?= csrf_field() ?>
                         <input name="status" type="hidden" value="<?= esc($targetStage,'attr') ?>">
                         <input name="expected_status" type="hidden" value="<?= esc($currentVisitStage,'attr') ?>">
                         <input name="record_revision" type="hidden" value="<?= esc($stage_revision ?? '', 'attr') ?>">
                         <input name="return_to" type="hidden" value="<?= esc($visitDestination,'attr') ?>">
+                        <?php $assigning = $targetStage === 'in_chair' && $waiting;
+                        if ($assigning) include __DIR__.'/partials/walk_in_chair.php'; ?>
                         <?php if ($targetStage === 'completed' && !empty($checkoutCompletion['requires_override'])): ?>
                             <p><?= esc(lang($canViewFinance ? 'UI.checkoutCompletionNeedsReview' : 'UI.checkoutReviewRequired')) ?></p>
                             <?php if ($checkoutCompletionIssueCodes): ?>
@@ -212,7 +220,7 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
                             </div>
                         <?php endif ?>
                         <?php $kind = $targetStage === $primary ? 'primary' : (in_array($targetStage, ['cancelled', 'no_show'], true) ? 'destructive' : 'secondary'); ?>
-                        <button class="button <?= $kind ?>" type="submit"><?= esc($visitActionLabels[$targetStage] ?? lang('UI.appointmentMoveToStage', ['stage'=>$visitStageLabels[$targetStage] ?? $targetStage])) ?></button>
+                        <button class="button <?= $kind ?>" type="submit"<?= $assigning && ($walk_in_resources['state'] ?? '') !== 'available' ? ' disabled' : '' ?>><?= esc($visitActionLabels[$targetStage] ?? lang('UI.appointmentMoveToStage', ['stage'=>$visitStageLabels[$targetStage] ?? $targetStage])) ?></button>
                     </form>
                 <?php endforeach ?>
                 <?php if ($secondary): ?>
@@ -252,9 +260,10 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
         <?php endif ?>
         <div class="care-item-list">
             <?php if ($canReviewExams): foreach ($linkedExaminations as $row): ?>
-                <a href="<?= esc(workflow_context_url('examination/'.(int)$row['id'], $returnToContext),'attr') ?>">
+                <a href="<?= esc(workflow_context_url('examination/'.(int)$row['id'], !empty($row['for_visit']) ? $visitDestination : $returnToContext),'attr') ?>">
                     <bdi><?= esc($row['examination_id'] ?? ('#'.$row['id'])) ?></bdi>
-                    <small><?= esc($row['examination_type'] ?? '') ?> · <bdi><?= esc($row['examination_date'] ?? '') ?></bdi></small>
+                    <?php $kind = $row['examination_type'] ?? ''; ?>
+                    <small><?= esc(in_array($kind, ['initial','periodic','emergency','follow_up'], true) ? lang('Examination.type_' . $kind) : $kind) ?> · <bdi><?= esc(formatDate($row['examination_date'] ?? '')) ?></bdi></small>
                     <?php if (empty($row['for_visit'])): ?>
                         <small><?= esc(lang('Studio.visitExamContext')) ?></small>
                     <?php endif ?>
@@ -272,8 +281,10 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
         </div>
     </section>
 <?php endif ?>
+<?php $showAmounts = $canViewFinance && ($billingLabel || $settlementLabel || ($checkout['has_records'] ?? !empty($moneySummary))); ?>
+<?php if ($clinicalLabel || $showAmounts || $quote || $hasMixedInvoiceableCurrencies): ?>
 <section class="record-panel">
-<?php if ($canViewFinance): ?>
+<?php if ($showAmounts): ?>
 <?php
 $displayVisitMoney = static function (string $key) use ($moneySummary): string {
     if (isset($moneySummary[$key . '_display']) && is_string($moneySummary[$key . '_display']) && $moneySummary[$key . '_display'] !== '') {
@@ -305,11 +316,27 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
     $visitSettlement['credit_applied_in'] = 'Finance.creditAppliedHere';
 }
 ?>
-<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2><div class="record-checks"><?php foreach([['UI.checkoutClinicalReview',$clinicalPresentation['label'],$checkoutClinicalState==='needs_review'],['UI.checkoutBillingReview',$billingPresentation['label'],$checkoutBillingState==='ready_to_invoice'],['UI.checkoutPaymentReview',$settlementPresentation['label'],in_array($checkoutSettlementState,['balance_due','needs_review'],true)]] as [$label,$value,$attention]): ?><div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc($value) ?></strong></div><?php endforeach; ?></div><dl class="record-money-summary"><?php foreach(['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?><div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div><?php endforeach; ?></dl>
+<h2><?= esc(lang('UI.appointmentFinancialTrace')) ?></h2>
+<div class="record-checks">
+    <?php foreach ([
+        ['UI.checkoutClinicalReview',$clinicalLabel,$checkoutClinicalState==='needs_review'],
+        ['UI.checkoutBillingReview',$billingLabel,in_array($checkoutBillingState,['ready_to_invoice','needs_review','captured'],true)],
+        ['UI.checkoutPaymentReview',$settlementLabel,in_array($checkoutSettlementState,['balance_due','needs_review'],true)],
+    ] as [$label,$value,$attention]): if (!$value) continue; ?>
+        <div class="<?= $attention?'needs-attention':'' ?>"><span><?= esc(lang($label)) ?></span><strong><?= esc(lang($value)) ?></strong></div>
+    <?php endforeach ?>
+</div>
+<dl class="record-money-summary">
+    <?php foreach (['captured_charges'=>'UI.moneyTrailCapturedWork','charged'=>'UI.moneyTrailCharged',...$visitSettlement,'balance_due'=>'UI.moneyTrailBalanceDue'] as $key=>$label): ?>
+        <div><dt><?= esc(lang($label)) ?></dt><dd><bdi dir="ltr"><?= esc($displayVisitMoney($key)) ?></bdi></dd></div>
+    <?php endforeach ?>
+</dl>
 <?php if (!empty($moneySummary['currency_mismatch'])): ?><p class="booking-warning"><?= esc(lang('Finance.providerCurrencyWarning')) ?></p><?php endif; ?>
-<?php else: ?>
+<?php elseif ($clinicalLabel): ?>
 <h2><?= esc(lang('UI.checkoutClinicalReview')) ?></h2>
-<p><?= esc($clinicalPresentation['label']) ?></p>
+<p><?= esc(lang($clinicalLabel)) ?></p>
+<?php elseif ($quote): ?>
+<h2><?= esc(lang('UI.checkoutBillingReady')) ?></h2>
 <?php endif; ?>
 <div class="care-actions">
 <?php if($v4Can('finance','create')&&$invoiceableChargeLineIds&&$quote): ?><a class="button primary" href="<?= esc(base_url('finance/create?'.http_build_query(['patient_id'=>(int)$appointment['patient_id'],'transaction_type'=>'invoice','clinical_charge_line_ids'=>$invoiceableChargeLineIds,'return_to'=>$returnToContext])),'attr') ?>"><?= esc(lang('UI.appointmentCreateInvoiceFromWork')) ?> <?= esc($invoiceableChargeTotal) ?></a><?php endif; ?>
@@ -319,12 +346,16 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
     $canReceive = $v4Can('finance', 'edit') && is_numeric($moneySummary['balance_due'] ?? null) && (float) $moneySummary['balance_due'] > 0.009;
     $statementPath = 'finance/statements?kind=patient&account=' . $accountId . ($canReceive ? '&task=receive' : '');
     ?>
+    <?php if ($canReceive && !empty($creditOffer)): ?>
+        <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer]) ?>
+    <?php endif ?>
     <a class="button secondary" href="<?= esc(workflow_context_url($statementPath, $returnToContext), 'attr') ?>">
-        <?= esc(lang($canReceive ? 'UI.checkoutRecordPayment' : 'Finance.receiveFullHistory')) ?>
+        <?= esc(lang($canReceive ? (!empty($creditOffer) ? 'ReceiptLink.receiveNewPayment' : 'UI.checkoutRecordPayment') : 'Finance.receiveFullHistory')) ?>
     </a>
 <?php endif ?>
 </div>
 <?php if($canViewFinance && $hasMixedInvoiceableCurrencies): ?><p class="booking-warning"><?= esc(lang('UI.checkoutIssueMixedCurrencies')) ?></p><?php endif; ?></section>
+<?php endif ?>
 </div></div>
 <?php if (!empty($appointment['created_at'])): ?>
     <small><?= esc(lang('Inventory.created')) ?> · <bdi><?= esc(formatDateTime($appointment['created_at'])) ?></bdi></small>

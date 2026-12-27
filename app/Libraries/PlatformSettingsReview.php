@@ -5,6 +5,19 @@ namespace App\Libraries;
 /** Each form reads, reviews and writes only its own fields. */
 final class PlatformSettingsReview
 {
+    public const CLINIC_RULES = [
+        'default_timezone' => 'required|timezone',
+        'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
+        'default_time_format' => 'required|in_list[24,12]',
+        'default_currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
+        'default_currency_position' => 'required|in_list[before,after]',
+        'default_appointment_duration' => 'required|integer|greater_than[0]|less_than[480]',
+        'default_working_hours_start' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
+        'default_working_hours_end' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
+    ];
+
+    public const WEEK = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
     public const DEFAULTS = [
         'Profile' => [
             'platform_name' => 'DentaCare Cloud',
@@ -32,6 +45,15 @@ final class PlatformSettingsReview
     ];
 
     public const EMAIL = ['name', 'slug', 'subject', 'body_html', 'body_text', 'status'];
+
+    /** Compare normalized local clock values, including legacy single-digit hours. */
+    public static function orderedHours(array &$values): bool
+    {
+        foreach (['default_working_hours_start', 'default_working_hours_end'] as $key) {
+            $values[$key] = str_pad($values[$key], 5, '0', STR_PAD_LEFT);
+        }
+        return $values['default_working_hours_start'] < $values['default_working_hours_end'];
+    }
 
     public static function revision(string $section, array $stored): string
     {

@@ -68,15 +68,23 @@ class Finance extends ResourceController
     {
         $rows = $this->model->withInvoiceCorrectionBalances($rows, $clinicId);
         foreach ($rows as &$row) {
+            // These inputs distinguish a corroborated legacy zero. Keep the public field set stable.
+            unset($row['amount_original'], $row['discount_amount'], $row['tax_amount']);
             if (isset($row['correction_position'])) {
                 $position=$row['correction_position'];
-                $row['invoice_correction'] = array_intersect_key($position,array_flip(['credited_base','remaining_base','patient_credit_base','incoming_base','outgoing_base','net_cash_base']));
+                $row['invoice_correction'] = array_intersect_key($position,array_flip(['credited_base','increases','corrected_charge','remaining_base','patient_credit_base','incoming_base','outgoing_base','net_cash_base']));
                 // Never expose full internal invoice, payments, approval snapshots or ledger rows.
                 unset($row['correction_position'],$row['original_balance_due']);
             }
         }
         unset($row);
         return (new StandaloneReceiptProjection($this->model->db))->withBalances($rows, $clinicId);
+    }
+
+    private function teamEarningsAllowed(): bool
+    {
+        return (new \App\Services\PermissionService($this->model->db))
+            ->maySeeTeamEarnings((int) \App\Libraries\ApiRuntimeContext::getUserId());
     }
 
     public function index()
@@ -87,7 +95,7 @@ class Finance extends ResourceController
         }
 
         // Minimal financial data list (scoped)
-        $data = $this->model->select('id, patient_id, examination_id, transaction_id, transaction_type, amount, total_amount, currency, payment_method, payment_status, amount_paid, balance_due, due_date, paid_date, expense_category, counterparty_name, created_at')
+        $data = $this->model->visibleDocuments($this->teamEarningsAllowed())->select('id, patient_id, examination_id, transaction_id, transaction_type, amount, amount_original, discount_amount, tax_amount, total_amount, currency, payment_method, payment_status, amount_paid, balance_due, due_date, paid_date, expense_category, counterparty_name, created_at')
                             ->where('clinic_id', $clinicId)
                             ->orderBy('created_at', 'DESC')
                             ->findAll(100);
@@ -101,14 +109,14 @@ class Finance extends ResourceController
             return $this->failForbidden('TENANT_CONTEXT_REQUIRED');
         }
 
-        $row = $this->model->where('clinic_id', $clinicId)->find($id);
+        $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
         if (!$row) {
             return $this->failNotFound('Invoice not found');
         }
 
         $detail = $this->detail($row);
         $this->response->setHeader('ETag', $this->financeTag($row, $detail));
-        return $this->respond($detail);
+        return $this->respond($this->displayFinance((int)$clinicId, $detail));
     }
 
     private function detail(array $row): array
@@ -120,6 +128,7 @@ class Finance extends ResourceController
         foreach ($fields as $field) {
             $public[$field] = $row[$field];
         }
+        $public += array_intersect_key($row, array_flip(['amount_original', 'discount_amount', 'tax_amount']));
         return $this->correctionBalances([$public], (int) $row['clinic_id'])[0];
     }
 
@@ -172,6 +181,9 @@ class Finance extends ResourceController
         if ($row['transaction_type'] === 'expense') {
             $history['payee'] = (new \App\Services\FinanceEmployeePayees($db))->bill($clinic, $id)['employee_id'] ?? null;
         }
+        if ((new \App\Services\MoneyTrailService($db))->documentNeedsReview($row, $lock)) {
+            $history['source_review'] = true;
+        }
         return ApiEntityTag::of('finance', $row, $detail, $history);
     }
 
@@ -201,7 +213,8 @@ class Finance extends ResourceController
         $payload['service_type'] = $payload['service_type'] ?? 'other';
         $payload['payment_method'] = $payload['payment_method'] ?? 'cash';
         $payload['payment_status'] = $payload['payment_status'] ?? (($payload['transaction_type'] === 'invoice') ? 'pending' : 'paid');
-        if (!isset($payload['amount_paid'])) {
+        $defaultPaid = !isset($payload['amount_paid']);
+        if ($defaultPaid) {
             $payload['amount_paid'] = 0;
         }
         if (!isset($payload['balance_due'])) {
@@ -209,6 +222,12 @@ class Finance extends ResourceController
         }
 
         // An invoice cannot acquire fabricated settlement history through document creation.
+        if (!(new \App\Services\PermissionService($this->model->db))->permitsExpense(
+            (int) \App\Libraries\ApiRuntimeContext::getUserId(), $payload['expense_category'] ?? null, 'create'
+        )) {
+            return $this->failForbidden('FORBIDDEN');
+        }
+
         // Paid expenses and direct-payment creation retain their existing workflow.
         if ($payload['transaction_type'] === 'invoice'
             && (!in_array($payload['payment_status'], ['pending', 'overdue'], true)
@@ -239,30 +258,59 @@ class Finance extends ResourceController
                     throw new \RuntimeException('Unable to confirm prior transaction.');
                 }
                 $ownedTransaction = false;
-                return $this->respondCreated($creation['finance']);
+                return $this->respondCreated($this->displayFinance((int)$clinicId, $creation['finance']));
             }
             $base = (new \App\Services\FinanceBookedCurrency($db))->current($clinicId);
             $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
             $payload['created_by'] = $actorId;
+            // Derive business-day defaults only after the original request identity has been checked.
+            foreach (['paid_date','transaction_date'] as $field) {
+                if (($payload[$field] ?? null) === '') $payload[$field] = null;
+            }
+            $today = (new \App\Services\InvoiceCorrectionReadService($db))->currentDate($clinicId);
+            $payload['transaction_date'] ??= $payload['paid_date'] ?? $today;
+            if ($payload['transaction_type'] === 'payment') {
+                if ($payload['payment_status'] === 'paid') {
+                    $payload['paid_date'] ??= $payload['transaction_date'];
+                    $payload['liquidity_account'] ??= (new \App\Services\FinanceTreasuryService())
+                        ->defaultLiquidityAccount((string) $payload['payment_method'], 'in', 'payment');
+                    if ($defaultPaid) {
+                        $payload['amount_paid'] = $this->model->computeGuardedTotals(
+                            $payload['amount'], $payload['discount_amount'] ?? 0, $payload['tax_percentage'] ?? 0
+                        )[4];
+                    }
+                }
+            }
 
             if (!$this->model->insert($payload)) {
                 if ($ownedTransaction && (int) $db->transDepth > 0) { $db->transRollback(); $ownedTransaction = false; }
                 return $this->failValidationErrors($this->model->errors());
             }
             $id = (int) $this->model->getInsertID();
-            $row = $this->model->where('clinic_id', $clinicId)->find($id);
+            $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
             if ($invoice) {
                 // No historical reclassification: this is the just-inserted, unpaid invoice.
                 if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
                     ->update(['balance_due' => $row['total_amount']])) {
                     throw new \RuntimeException('Unable to persist new invoice balance.');
                 }
-                $row = $this->model->where('clinic_id', $clinicId)->find($id);
+                $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($id);
             }
+            if ($payload['transaction_type'] === 'payment') {
+                (new \App\Services\ReceiptAllocation($db))->recordAdvance(
+                    $row, $actorId, $base, $today
+                );
+            }
+            $recordedAt = new \DateTimeImmutable();
             if (!$db->table('activity_logs')->insert([
                 'clinic_id'=>$clinicId,'user_id'=>$actorId,'action'=>'create','entity_type'=>'finance','entity_id'=>$id,
+                'ip_address'=>\App\Services\TreasuryWriteGuard::requestIp(),
                 'description'=>$invoice ? 'Invoice created through API; issuance is not proven unissued.' : 'Finance entry created through API.',
-                'metadata'=>json_encode(['booked_currency'=>$base, 'finance_after'=>$row], JSON_THROW_ON_ERROR),'created_at'=>date('Y-m-d H:i:s'),
+                'metadata'=>json_encode([
+                    'booked_currency'=>$base, 'finance_after'=>$row,
+                    'audit_context'=>['channel'=>'api', 'at'=>$recordedAt->format(DATE_ATOM)],
+                ], JSON_THROW_ON_ERROR),
+                'created_at'=>$recordedAt->format('Y-m-d H:i:s'),
             ])) {
                 throw new \RuntimeException('Unable to audit finance creation.');
             }
@@ -317,7 +365,7 @@ class Finance extends ResourceController
         try {
             $service = new \App\Services\FinanceApiMutationService($this->model->db, $this->model);
             $row = $service->updateFinance($clinicId, $id, $payload, $actorId, precondition: $this->precondition());
-            return $this->respond($row);
+            return $this->respond($this->displayFinance((int)$clinicId, $row));
         } catch (RecordChanged) {
             return $this->fail('Reload the finance entry before continuing.', 412, 'PRECONDITION_FAILED');
         } catch (\App\Services\FinanceNotFoundException $e) {
@@ -476,7 +524,7 @@ class Finance extends ResourceController
             ] + array_intersect_key($payload, array_flip(['patient_id', 'currency', 'rate', 'exchange_rate', 'amount_original']));
             $service = new ReceiptAllocation($this->model->db);
             $result = $service->execute($clinicId, $actorId, $sourceId, $input, $expectedRevision, $expectedRevision === null, 'api');
-            $row = $this->model->where('clinic_id', $clinicId)->find($sourceId);
+            $row = $this->model->visibleDocuments($this->teamEarningsAllowed())->where('clinic_id', $clinicId)->find($sourceId);
             if (!$row) {
                 return $this->failNotFound(lang('ReceiptLink.refundNotFoundVerify', [], $locale));
             }
@@ -515,5 +563,11 @@ class Finance extends ResourceController
             log_message('error', 'API_RECEIPT_REFUND_FAILED');
             return $this->failServerError(lang('ReceiptLink.refundServerError', [], $locale));
         }
+    }
+    /** Preserve the exact response fields and compute write preconditions from the original. */
+    private function displayFinance(int $clinic, array $row): array
+    {
+        $visible = (new \App\Services\MoneyTrailService($this->model->db))->displayDocuments($clinic, [$row])[0];
+        return array_intersect_key($visible, $row);
     }
 }

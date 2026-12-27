@@ -14,7 +14,7 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2) . '/app/');
     foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceEditRetry',
-        'Services/ReceiptAllocation', 'Services/ProviderCurrencySummary', 'Services/FinanceMutationService', 'Services/FinanceSettlementRequestService', 'Services/FinanceWebMoney'] as $file) {
+        'Services/ReceiptAllocation', 'Services/ProviderCurrencySummary', 'Services/FinanceWriteTransaction', 'Services/FinanceMutationService', 'Services/FinanceSettlementRequestService', 'Services/FinanceWebMoney'] as $file) {
         require APPPATH . $file . '.php';
     }
     set_error_handler(static fn($level, $message) => throw new ErrorException($message));

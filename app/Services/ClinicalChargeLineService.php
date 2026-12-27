@@ -25,7 +25,6 @@ class ClinicalChargeLineService
         $rows = $this->chargeLineModel
             ->where('clinic_id', $clinicId)
             ->where('treatment_id', $treatmentId)
-            ->where('source_entity_type', 'treatment')
             ->orderBy('id', 'DESC')
             ->findAll();
 
@@ -38,7 +37,8 @@ class ClinicalChargeLineService
         $active = null;
         $protected = false;
         foreach ($rows as $row) {
-            if ($row['status'] !== 'voided') {
+            if ($row['status'] !== 'voided' && ($row['source_entity_type'] ?? 'treatment') === 'treatment') {
+                $protected = $protected || $active !== null;
                 $active ??= $row;
             }
             if ($row['finance_id'] !== null || $row['status'] === 'invoiced') {
@@ -48,34 +48,74 @@ class ClinicalChargeLineService
         return ['charge_line' => $active, 'charge_protected' => $protected];
     }
 
+    /** Multiple live source charges or previous billing need reconciliation before quoting or billing. */
+    private function unclaimedCharges(int $clinic, int $patient, bool $lock = false)
+    {
+        return $this->chargeLineModel->db->table('clinical_charge_lines c')
+            ->join($this->chargeLineModel->db->prefixTable('clinical_charge_lines') . ' prior', ClinicalChargeLineModel::conflictCondition('c'), 'left', false)
+            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient, 'c.finance_id'=>null, 'prior.id'=>null])
+            ->where('NOT ' . ExaminationError::chargePredicate($this->chargeLineModel->db, 'c', $lock), null, false)
+            ->where('c.net_production_amount >', 0);
+    }
+
+    /** A quotation includes only priced, unfinished work, never receipts or account balances. */
+    public function plannedCharges(int $clinic, int $patient): array
+    {
+        return $this->unclaimedCharges($clinic, $patient)
+            ->select('t.treatment_name, t.treatment_type, t.tooth_number, c.quantity, c.net_production_amount, c.currency')
+            ->join('treatments t', 't.id=c.treatment_id AND t.id=c.source_entity_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id')
+            ->where(['c.source_entity_type'=>'treatment', 't.deleted_at'=>null])
+            ->whereIn('t.status', ['active','on_hold'])->whereIn('c.status', ['planned','accepted'])
+            ->orderBy('c.id')->get()->getResultArray();
+    }
+
     public function getInvoiceableForPatient(int $clinicId, int $patientId): array
     {
-        return $this->chargeLineModel
-            ->where('clinic_id', $clinicId)
-            ->where('patient_id', $patientId)
-            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)
-            ->where('finance_id', null)
-            ->orderBy('service_date', 'ASC')
-            ->orderBy('id', 'ASC')
-            ->findAll();
+        return $this->invoiceable($clinicId, $patientId);
+    }
+
+    private function invoiceable(int $clinic, int $patient, array $ids = [], bool $lock = false): array
+    {
+        $db = $this->chargeLineModel->db;
+        $query = $this->unclaimedCharges($clinic, $patient, $lock)->select('c.*, t.status AS treatment_status')
+            ->join('treatments t', 't.id=c.treatment_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id', 'left')
+            ->where('t.deleted_at', null)
+            ->where('c.status', 'completed');
+        // Late charges and charges present at completion use the same evidence.
+        // The locked claim compares these terms with the quote before creating any payout.
+        if ($db->tableExists('treatment_earning_terms') && $db->fieldExists('treating_user_id', 'treatments')) {
+            $query->select('terms.provider_user_id AS completed_by_provider, terms.earning_basis AS completion_basis')
+                ->join($db->prefixTable('treatment_earning_terms') . ' terms',
+                    "terms.clinic_id=t.clinic_id AND terms.treatment_id=t.id AND terms.patient_id=t.patient_id
+                    AND terms.provider_user_id=t.treating_user_id AND terms.completed_at=t.completion_date
+                    AND DATE(terms.completed_at)=t.end_date AND c.source_entity_type='treatment'
+                    AND (c.provider_type='none' OR (c.provider_type='user' AND c.provider_user_id=terms.provider_user_id))",
+                    'left', false);
+        }
+        if ($ids) {
+            $query->whereIn('c.id', $ids);
+        } else {
+            $query->orderBy('c.service_date');
+        }
+        $sql = $query->orderBy('c.id')->getCompiledSelect();
+        try {
+            $result = $db->query($sql . ($lock ? ' FOR UPDATE NOWAIT' : ''));
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException $failure) {
+            $result = false;
+        }
+        if (!$result) {
+            $code = (int) ($db->error()['code'] ?: ($failure ?? null)?->getCode());
+            if ($lock && in_array($code, [1020, 1205, 1213, 3572], true)) {
+                return [];
+            }
+            throw new \RuntimeException('Cannot verify invoiceable charges.', $code, $failure ?? null);
+        }
+        return array_values(array_filter($result->getResultArray(), ClinicalChargeLineModel::isInvoiceable(...)));
     }
 
     public function getRowsForFinance(int $clinicId, int $financeId): array
     {
-        return $this->chargeLineModel
-            ->select('clinical_charge_lines.*, patients.patient_id AS patient_number, patients.first_name, patients.last_name, examinations.examination_id AS examination_number, treatments.treatment_id AS treatment_number, treatments.treatment_name, users.first_name AS provider_first_name, users.last_name AS provider_last_name')
-            ->join('patients', 'patients.id = clinical_charge_lines.patient_id AND patients.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('examinations', 'examinations.id = clinical_charge_lines.examination_id AND examinations.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('treatments', 'treatments.id = clinical_charge_lines.treatment_id AND treatments.clinic_id = clinical_charge_lines.clinic_id', 'left')
-            ->join('users', 'users.id = clinical_charge_lines.provider_user_id AND EXISTS (
-                SELECT 1 FROM clinic_users cu
-                WHERE cu.clinic_id = clinical_charge_lines.clinic_id AND cu.user_id = users.id
-            )', 'left', false)
-            ->where('clinical_charge_lines.clinic_id', $clinicId)
-            ->where('clinical_charge_lines.finance_id', $financeId)
-            ->orderBy('clinical_charge_lines.service_date', 'ASC')
-            ->orderBy('clinical_charge_lines.id', 'ASC')
-            ->findAll();
+        return (new MoneyTrailService($this->chargeLineModel->db))->invoiceLines($clinicId, $financeId);
     }
 
     public static function selectionIds(mixed $raw): ?array
@@ -99,7 +139,7 @@ class ClinicalChargeLineService
         $currency = null;
         foreach ($rows as $row) {
             $unit = $row['currency'] ?? null;
-            if (!in_array($unit, self::CURRENCIES, true) || ($currency !== null && $unit !== $currency)) {
+            if (!empty($row['entered_in_error']) || !in_array($unit, self::CURRENCIES, true) || ($currency !== null && $unit !== $currency)) {
                 return null;
             }
             $currency = $unit;
@@ -108,21 +148,51 @@ class ClinicalChargeLineService
     }
 
     /** Invoice amounts exclude negative contributions. History retains signed values. */
-    public static function invoiceQuote(array $rows): ?array
+    public static function invoiceQuote(array $rows, mixed $prices = []): ?array
     {
         $currency = self::invoiceCurrency($rows);
         if ($currency === null) {
             return null;
         }
-        $total = 0.0;
-        foreach ($rows as $row) {
-            $total += max(0, (float) ($row['net_production_amount'] ?? 0));
+        if (!is_array($prices) || ($prices && count($prices) !== count($rows))) return null;
+        $cents = 0;
+        $changes = [];
+        try {
+            foreach ($rows as $row) {
+                $amount = max(0, InvoiceCorrectionMoney::cents($row['net_production_amount'] ?? 0));
+                if ($prices) {
+                    $id = (int)$row['id'];
+                    $price = $prices[$id] ?? null;
+                    if (!array_key_exists('invoice_price', $row) || $row['invoice_price'] !== null
+                        || !is_array($price) || !FinanceWebMoney::valid($price['amount'] ?? null)
+                        || ($price['original'] ?? null) !== InvoiceCorrectionMoney::decimal($amount)) return null;
+                    $amount = InvoiceCorrectionMoney::nonNegative(str_starts_with((string)$price['amount'], '.') ? '0'.$price['amount'] : $price['amount']);
+                    $value = InvoiceCorrectionMoney::decimal($amount);
+                    if ($value !== $price['original']) $changes[$id] = ['before'=>$price['original'], 'after'=>$value];
+                }
+                $cents = InvoiceCorrectionMoney::sum($cents, $amount);
+            }
+        } catch (\DomainException) {
+            return null;
         }
-        $total = round($total, 2);
-        return $total > 0 ? compact('currency', 'total') : null;
+        $total = $cents / 100.0;
+        return $cents > 0 ? compact('currency', 'total') + ($changes ? ['changes'=>$changes] : []) : null;
     }
 
-    public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids): array
+    /** A typo can be repaired in place only if all of the source prices are still current. */
+    public static function recoverPrices(array $rows, mixed $prices): array
+    {
+        if (!is_array($prices) || !$prices || count($prices) !== count($rows)) return [];
+        $originals = $draft = [];
+        foreach ($prices as $id => $price) {
+            if (!is_string($price['amount'] ?? null) || !is_string($price['original'] ?? null)) return [];
+            $originals[$id] = ['original'=>$price['original'], 'amount'=>$price['original']];
+            $draft[$id] = $price['amount'];
+        }
+        return self::invoiceQuote($rows, $originals) ? $draft : [];
+    }
+
+    public function prepareInvoiceSelection(int $clinicId, int $patientId, array $ids, mixed $prices = []): array
     {
         $ids = self::selectionIds($ids);
         if ($ids === null) {
@@ -132,33 +202,27 @@ class ClinicalChargeLineService
             return ['success' => true, 'rows' => [], 'total' => 0.0, 'currency' => null, 'service_details' => '', 'examination_id' => null];
         }
 
-        $rows = $this->chargeLineModel
-            ->where('clinic_id', $clinicId)
-            ->where('patient_id', $patientId)
-            ->whereIn('id', $ids)
-            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)
-            ->where('finance_id', null)
-            ->findAll();
+        $rows = $this->invoiceable($clinicId, $patientId, $ids, (int)$this->chargeLineModel->db->transDepth > 0);
 
         if (count($rows) !== count($ids)) {
             return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
         }
 
-        $quote = self::invoiceQuote($rows);
+        $quote = self::invoiceQuote($rows, $prices);
         if (!$quote) {
-            return ['success' => false, 'message' => lang('Finance.chargeSelectionUnavailable')];
+            return ['success' => false, 'message' => lang(self::recoverPrices($rows, $prices)
+                ? 'Finance.invalidInvoicePrice' : 'Finance.chargeSelectionUnavailable')];
         }
         $currency = $quote['currency'];
+        $changes = $quote['changes'] ?? [];
         $details = [];
         $examinationIds = [];
         foreach ($rows as $row) {
-            $amount = max(0, (float) ($row['net_production_amount'] ?? 0));
+            $amount = (float) ($changes[$row['id']]['after'] ?? $row['net_production_amount']);
 
             $label = (string) ($row['procedure_name'] ?? 'Clinical charge');
             $details[] = $label . ' - ' . number_format($amount, 2) . ' ' . $currency;
-            if (!empty($row['examination_id'])) {
-                $examinationIds[] = (int) $row['examination_id'];
-            }
+            $examinationIds[] = (int) ($row['examination_id'] ?? 0);
         }
 
         $examinationIds = array_values(array_unique($examinationIds));
@@ -167,14 +231,15 @@ class ClinicalChargeLineService
             'success' => true,
             'rows' => $rows,
             'total' => $quote['total'],
+            'changes' => $changes,
             'currency' => $currency,
             'service_details' => implode("\n", $details),
-            'examination_id' => count($examinationIds) === 1 ? $examinationIds[0] : null,
+            'examination_id' => count($examinationIds) === 1 && $examinationIds[0] ? $examinationIds[0] : null,
         ];
     }
 
     /** The invoice creator owns the transaction; a stale selection must roll it back. */
-    public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null): bool
+    public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null, array $changes = []): bool
     {
         $db = $this->chargeLineModel->db;
         if ((int) $db->transDepth !== 1 || $db->transStatus() === false || $clinicId <= 0 || $financeId <= 0) {
@@ -184,6 +249,7 @@ class ClinicalChargeLineService
         if ($ids === null) { return false; }
         sort($ids, SORT_NUMERIC);
         if ($ids === []) { return true; }
+        (new FinanceCreationGuard($db))->lockParents($clinicId);
         $table = static fn (string $name): string => $db->escapeIdentifiers($db->prefixTable($name));
         $invoice = $db->query('SELECT id, clinic_id, patient_id, transaction_type FROM ' . $table('finances')
             . ' WHERE clinic_id = ? AND id = ? FOR UPDATE NOWAIT', [$clinicId, $financeId]);
@@ -191,11 +257,7 @@ class ClinicalChargeLineService
             || $invoice['transaction_type'] !== 'invoice' || (int) $invoice['patient_id'] <= 0) {
             return false;
         }
-        $rows = $db->query('SELECT * FROM ' . $table('clinical_charge_lines')
-            . ' WHERE clinic_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY id FOR UPDATE NOWAIT',
-            array_merge([$clinicId], $ids));
-        if ($rows === false) { return false; }
-        $rows = $rows->getResultArray();
+        $rows = $this->invoiceable($clinicId, (int) $invoice['patient_id'], $ids, true);
         if (count($rows) !== count($ids)) { return false; }
         $expectedById = [];
         if ($expectedRows !== null) {
@@ -206,18 +268,32 @@ class ClinicalChargeLineService
             if (count($expectedById) !== count($ids)) { return false; }
         }
         foreach ($rows as $row) {
-            if ((int) $row['patient_id'] !== (int) $invoice['patient_id']
-                || !ClinicalChargeLineModel::isOpen($row)) { return false; }
             if ($expectedRows !== null) {
                 $expected = $expectedById[(int) $row['id']] ?? null;
                 if ($expected === null) { return false; }
+                unset($row['treatment_status'], $expected['treatment_status']);
                 ksort($row); ksort($expected);
                 if ($row !== $expected) { return false; }
             }
         }
+        if ($changes) {
+            // The rows above are locked. Claim and price them in one clinic-scoped statement.
+            if (array_diff_key($changes, $expectedById)) return false;
+            $updates = [];
+            $now = date('Y-m-d H:i:s');
+            foreach ($rows as $row) {
+                $change = $changes[$row['id']] ?? null;
+                if ($row['status'] !== 'completed' || $row['finance_id'] !== null
+                    || (array_key_exists($row['id'], $changes) && !FinanceWebMoney::valid($change['after'] ?? null))) return false;
+                $updates[] = ['id'=>$row['id'], 'clinic_id'=>$clinicId, 'patient_id'=>$invoice['patient_id'],
+                    'finance_id'=>$financeId, 'status'=>'invoiced', 'updated_at'=>$now,
+                    'invoice_price'=>$change['after'] ?? null];
+            }
+            return $db->table('clinical_charge_lines')->updateBatch($updates, ['clinic_id','patient_id','id']) === count($ids);
+        }
         return (bool) $db->table('clinical_charge_lines')->where('clinic_id', $clinicId)
             ->where('patient_id', (int) $invoice['patient_id'])->whereIn('id', $ids)
-            ->whereIn('status', ClinicalChargeLineModel::OPEN_STATUSES)->where('finance_id', null)
+            ->where('status', 'completed')->where('finance_id', null)
             ->update(['finance_id' => $financeId, 'status' => 'invoiced', 'updated_at' => date('Y-m-d H:i:s')])
             && $db->affectedRows() === count($ids);
     }
@@ -237,13 +313,17 @@ class ClinicalChargeLineService
             // Standalone captures also need the parent locks held by routed edits.
             ClinicalWriteTransaction::lockParents($db, $clinicId, $treatment['patient_id'], $treatment['examination_id'] ?? null, $previousPatient);
             $table = $db->escapeIdentifiers($db->prefixTable('treatments'));
-            $parent = $db->query("SELECT patient_id, examination_id FROM $table WHERE clinic_id = ? AND id = ?
+            $parent = $db->query("SELECT patient_id, examination_id, status FROM $table WHERE clinic_id = ? AND id = ?
                 AND deleted_at IS NULL FOR UPDATE NOWAIT", [$clinicId, $treatmentId]);
-            $row = $parent ? $parent->getRowArray() : null;
+            if (!$parent) {
+                throw new \RuntimeException('Could not lock treatment charge.', (int) $db->error()['code']);
+            }
+            $row = $parent->getRowArray();
             if (!$row || (int) $row['patient_id'] !== (int) $treatment['patient_id']
                 || (int) $row['examination_id'] !== (int) ($treatment['examination_id'] ?? 0)) {
                 throw new \DomainException('Invalid treatment context for charge capture.');
             }
+            $treatment['status'] = $row['status'];
             return $this->syncLocked($clinicId, $treatmentId, $treatment, $payload, $userId, $previousPatient);
         });
     }
@@ -257,12 +337,42 @@ class ClinicalChargeLineService
         }
         $table = $db->escapeIdentifiers($db->prefixTable('clinical_charge_lines'));
         $query = $db->query("SELECT * FROM $table WHERE clinic_id = ? AND treatment_id = ?
-            AND source_entity_type = 'treatment' ORDER BY id DESC FOR UPDATE NOWAIT",
+            ORDER BY id DESC FOR UPDATE NOWAIT",
             [$clinicId, $treatmentId]);
         if (!$query) {
             throw new \RuntimeException('Could not lock treatment charge.');
         }
         return self::historyState($query->getResultArray());
+    }
+
+    public function completeTreatmentCharge(array $treatment, ?array $procedure): void
+    {
+        $clinic = (int) $treatment['clinic_id'];
+        $id = (int) $treatment['id'];
+        if (ExaminationError::blocked($this->chargeLineModel->db, $clinic, (int)($treatment['examination_id'] ?? 0))) {
+            throw new ClinicalRecordChanged();
+        }
+        // Only the initial transition may capture terms, even if a charge is added later.
+        (new ProviderEarnings($this->chargeLineModel->db))->captureCompletion($treatment, $procedure);
+        $state = $this->lockedTreatmentChargeState($clinic, $id);
+        $line = $state['charge_line'];
+        if (!$line || $state['charge_protected']) {
+            return;
+        }
+        if (ExaminationError::blocked($this->chargeLineModel->db, $clinic, (int)($line['examination_id'] ?? 0))
+            || (int) $line['patient_id'] !== (int) $treatment['patient_id'] || (int) $line['source_entity_id'] !== $id
+            || (!empty($procedure['clinical_charge_line_id']) && (int) $procedure['clinical_charge_line_id'] !== (int) $line['id'])) {
+            throw new ClinicalRecordChanged();
+        }
+        if ($line['status'] === 'completed') {
+            return;
+        }
+        $db = $this->chargeLineModel->db;
+        if (!$db->table('clinical_charge_lines')->where(['clinic_id'=>$clinic, 'id'=>$line['id'], 'finance_id'=>null])
+            ->whereIn('status', ['planned','accepted'])->update(['status'=>'completed', 'updated_at'=>date('Y-m-d H:i:s')])
+            || $db->affectedRows() !== 1) {
+            throw new ClinicalRecordChanged();
+        }
     }
 
     private function syncLocked(int $clinicId, int $treatmentId, array $treatment, array $payload, ?int $userId, int $previousPatient): array
@@ -271,10 +381,15 @@ class ClinicalChargeLineService
         $state = $this->lockedTreatmentChargeState($clinicId, $treatmentId);
         $existing = $state['charge_line'];
         $enabled = $this->truthy($payload['charge_enabled'] ?? null);
+        if (($enabled || $existing) && (ExaminationError::blocked($db, $clinicId, (int)($treatment['examination_id'] ?? 0))
+            || ExaminationError::blocked($db, $clinicId, (int)($existing['examination_id'] ?? 0)))) {
+            return $enabled ? ['success' => false, 'message' => lang('ClinicalReview.enteredError')]
+                : ['success' => true, 'line' => null];
+        }
 
         if ($state['charge_protected'] || ($existing && !ClinicalChargeLineModel::isOpen($existing))) {
             return $enabled
-                ? ['success' => false, 'message' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.']
+                ? ['success' => false, 'message' => lang('Treatment.chargeInvoiced')]
                 : ['success' => true, 'line' => null];
         }
         $scope = [
@@ -348,15 +463,13 @@ class ClinicalChargeLineService
             }
             $providerSnapshot = null;
         } elseif ($providerType === 'guest' && $providerSnapshot === '') {
-            return ['success' => false, 'message' => 'Outside provider name is required when outside provider is selected.'];
+            return ['success' => false, 'message' => lang('Finance.guestProviderPlaceholder')];
         } elseif ($providerType === 'none') {
             $providerSnapshot = null;
         }
 
-        $status = (string) ($payload['charge_status'] ?? 'planned');
-        if (!in_array($status, ['planned', 'accepted', 'completed'], true)) {
-            $status = ((string) ($treatment['status'] ?? '') === 'completed') ? 'completed' : 'planned';
-        }
+        $status = ($treatment['status'] ?? '') === 'completed' ? 'completed'
+            : (($payload['charge_status'] ?? '') === 'accepted' ? 'accepted' : 'planned');
 
         $appointmentId = array_key_exists('appointment_id', $payload)
             ? (!empty($payload['appointment_id']) ? (int) $payload['appointment_id'] : null)
@@ -371,6 +484,8 @@ class ClinicalChargeLineService
             return ['success' => false, 'message' => $e->getMessage()];
         }
 
+        // Do not mix amended clinical data into a captured charge on a later materials edit.
+        $captured = ($treatment['status'] ?? null) === 'completed' ? $existing : null;
         $data = [
             'clinic_id' => $clinicId,
             'patient_id' => (int) ($treatment['patient_id'] ?? 0),
@@ -382,8 +497,8 @@ class ClinicalChargeLineService
             'provider_type' => $providerType,
             'provider_user_id' => $providerUserId,
             'provider_name_snapshot' => $providerSnapshot,
-            'procedure_name' => trim((string) ($payload['charge_procedure_name'] ?? '')) ?: (string) ($treatment['treatment_name'] ?? 'Treatment charge'),
-            'tooth_numbers' => !empty($treatment['tooth_number']) ? (string) $treatment['tooth_number'] : null,
+            'procedure_name' => trim((string) ($payload['charge_procedure_name'] ?? '')) ?: (string) ($captured['procedure_name'] ?? $treatment['treatment_name'] ?? 'Treatment charge'),
+            'tooth_numbers' => $captured ? $captured['tooth_numbers'] : ($treatment['tooth_number'] ?? null),
             'quantity' => $this->decimal($payload['charge_quantity'] ?? $existing['quantity'] ?? 1, 1),
             'unit_price' => $this->decimal($payload['charge_unit_price'] ?? $existing['unit_price'] ?? 0, 0),
             'discount_amount' => $this->decimal($payload['charge_discount_amount'] ?? $existing['discount_amount'] ?? 0, 0),

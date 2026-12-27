@@ -38,16 +38,15 @@ namespace App\Services {
     }
 }
 namespace App\Models {
+    require __DIR__ . '/../_support/fixtures/ActivitySearch.php';
     class UserModel
     {
         public function find($id): array { return ['active'=>(int) service('session')->active]; }
     }
 
-    class ControlPlaneAuditModel
+    class ControlPlaneAuditModel extends \CodeIgniter\Database\BaseBuilder
     {
         private array $where = [];
-        private array $likes = [];
-        private bool $group = false;
         private array $order = [];
 
         public function select($fields): self
@@ -67,15 +66,6 @@ namespace App\Models {
             return $this;
         }
         public function where($field, $value): self { $this->where[$field] = $value; return $this; }
-        public function groupStart(): self { $this->group = true; return $this; }
-        public function groupEnd(): self { $this->group = false; return $this; }
-        public function like($field, $value): self
-        {
-            check($this->group, 'grouped search');
-            $this->likes[$field] = $value;
-            return $this;
-        }
-        public function orLike($field, $value): self { return $this->like($field, $value); }
         public function countAllResults(bool $reset): int { return count($this->getResultArray()); }
         public function findAll(int $limit, int $offset): array
         {
@@ -113,15 +103,7 @@ namespace App\Models {
                         continue 2;
                     }
                 }
-                foreach ($this->likes as $key => $term) {
-                    if (str_contains((string) $row[explode('.', $key)[1]], $term)) {
-                        $result[] = $row;
-                        continue 2;
-                    }
-                }
-                if (!$this->likes) {
-                    $result[] = $row;
-                }
+                if ($this->matchesActor($row)) $result[] = $row;
             }
             return $result;
         }
@@ -303,6 +285,20 @@ namespace {
         check(!str_contains(json_encode($data), $secret), 'platform details privacy');
     }
 
+    $dates = App\Libraries\ActivityPresentation::present([
+        'id'=>17, 'actor_user_id'=>7, 'first_name'=>'Admin', 'event_type'=>'subscription_dates_update',
+        'method'=>'POST', 'ip'=>'192.0.2.1', 'metadata_json'=>json_encode([
+            'subscription_id'=>9, 'previous_start_at'=>null, 'previous_end_at'=>'2029-02-01 01:02:03',
+            'start_at'=>'2029-01-01 11:22:33', 'end_at'=>'2030-01-01 00:00:00', 'private'=>'excluded',
+        ]),
+    ], true);
+    check($dates['user_name']==='Admin' && $dates['ip_address']==='192.0.2.1' && $dates['metadata']===null
+        && !str_contains(json_encode($dates), 'excluded'), 'Date audit privacy and actor');
+    foreach (['startBefore'=>lang('ActivityLog.dateUnset'), 'endBefore'=>'2029-02-01 01:02:03 UTC',
+        'startAfter'=>'2029-01-01 11:22:33 UTC', 'endAfter'=>'2030-01-01 00:00:00 UTC'] as $label=>$value) {
+        check(($dates['details'][lang('ActivityLog.'.$label)] ?? null) === $value, 'Subscription audit '.$label);
+    }
+
     function csvRows(Exchange $response): array
     {
         check($response->headers['Content-Type'] === 'text/csv; charset=UTF-8', 'type');
@@ -327,7 +323,7 @@ namespace {
     check($all[2] === ['1','2026-01-02 03:04:05','Test تجربة','','update',
         'POST','','192.0.2.1',''], 'column values');
     $filters = ['event_type'=>'update', 'limit'=>'1', 'offset'=>'4'];
-    foreach ([['user'=>'تجربة'], ['user'=>'9'], ['user_id'=>'9'], ['user'=>'Test','user_id'=>'8'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
+    foreach ([['user'=>'Test  تجربة'], ['user'=>'تجربة'], ['user'=>'9'], ['user_id'=>'9'], ['user'=>'Test','user_id'=>'8'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
         check(csvRows(runExport($filters + $actor)) === [$all[2]], 'filtered rows');
     }
     check(csvRows(runExport(['user'=>'absent'])) === [], 'empty');

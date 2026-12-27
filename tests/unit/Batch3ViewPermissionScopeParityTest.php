@@ -116,6 +116,9 @@ $session = new class {
         foreach ((array) $k as $key) unset($this->store[$key]);
     }
     public function getFlashdata($k = null) { return null; }
+    public function getTempKeys() { return []; }
+    public function setTempdata($key, $value, $ttl) { $this->store[$key] = $value; }
+    public function getTempdata($key) { return $this->get($key); }
 };
 \Config\Services::injectMock('session', $session);
 \Config\Services::injectMock('settings', new class {
@@ -599,7 +602,12 @@ $steps["clinic20"] = [$v4Can("patients","view"), $v4Can("finance","edit")];
 $session->set(["user_id" => 2, "global_mode" => true]);
 $steps["user2_global"] = [$v4Can("patients","view"), $v4Can("finance","edit"), $v4Can("unknown","bogus")];
 $session->set(["global_mode" => false, "is_impersonating" => true, "impersonated_clinic_id" => 20]);
+$steps["user2_no_visit"] = [$v4Can("patients","view"), $v4Can("unknown","bogus")];
+$session->set(["impersonation_visit" => \App\Libraries\ImpersonationVisit::create(2, 20)]);
 $steps["user2_impersonate_20"] = [$v4Can("patients","view"), $v4Can("unknown","bogus")];
+$priorScope = \App\Libraries\ImpersonationVisit::permissionScope();
+$session->set(["impersonation_visit" => \App\Libraries\ImpersonationVisit::create(2, 20)]);
+$steps["next_visit"] = [$priorScope !== \App\Libraries\ImpersonationVisit::permissionScope(), $v4Can("patients","view")];
 $session->set("impersonated_clinic_id", 10); // mismatch -> falls back to tenant (none in clinic 20)
 $steps["user2_impersonate_mismatch"] = [$v4Can("patients","view"), $v4Can("finance","edit")];
 \App\Libraries\ApiRuntimeContext::setUserId(1);
@@ -677,7 +685,9 @@ PHP;
         $this->assertSame([true, true], $m['initial']);
         $this->assertSame([true, false], $m['clinic20']);
         $this->assertSame([true, true, true], $m['user2_global']);
+        $this->assertSame([false, false], $m['user2_no_visit']);
         $this->assertSame([true, true], $m['user2_impersonate_20']);
+        $this->assertSame([true, true], $m['next_visit']);
         $this->assertSame([false, false], $m['user2_impersonate_mismatch']);
         $this->assertSame([true, true], $m['api_clinic10']);
         $this->assertSame([true, false], $m['db2_switch']);
@@ -777,6 +787,7 @@ $patientData = $common + [
     'title' => 'Patient Details',
     'patient' => ['id' => 1, 'patient_id' => 'P-001', 'first_name' => 'Amal', 'last_name' => 'QA', 'gender' => 'female', 'status' => 'active', 'phone' => '0599000001', 'email' => '', 'city' => 'Ramallah', 'date_of_birth' => '1990-01-01', 'created_at' => '2026-01-01 10:00:00', 'medical_history' => '', 'allergies' => '', 'notes' => ''],
     'workspace_history' => [
+        'limit' => 100,
         'query' => ['q' => '', 'start' => null, 'end' => null],
         'pages' => ['timeline' => ['items' => [], 'next' => null], 'examinations' => ['items' => [], 'next' => null], 'appointments' => ['items' => [], 'next' => null], 'treatments' => ['items' => [['event_type' => 'treatment', 'id' => 1, 'event_at' => '2026-12-06 10:00:00', 'source_rank' => 1, 'source_order' => 1]], 'next' => null]],
         'rows' => ['timeline' => ['examinations' => [], 'appointments' => [], 'treatments' => [['id' => 1, 'treatment_id' => 'TR-1', 'treatment_name' => 'F1', 'treatment_type' => 'restorative', 'tooth_number' => '11', 'cost' => 100.0, 'status' => 'active', 'start_date' => '2026-12-06']], 'prescriptions' => [], 'finances' => [['id' => 1, 'transaction_id' => 'INV-1', 'transaction_type' => 'invoice', 'amount' => 100.0, 'total_amount' => 100.0, 'amount_paid' => 20.0, 'balance_due' => 80.0, 'payment_status' => 'partial', 'payment_method' => 'cash', 'transaction_date' => '2026-12-06']], 'finance_settlements' => [], 'attachments' => [], 'contracts' => [], 'odontogram_snapshots' => []], 'examinations' => ['examinations' => []], 'appointments' => ['appointments' => []], 'treatments' => ['treatments' => [['id' => 1, 'treatment_id' => 'TR-1', 'treatment_name' => 'F1', 'treatment_type' => 'restorative', 'tooth_number' => '11', 'cost' => 100.0, 'status' => 'active', 'start_date' => '2026-12-06']]]],
@@ -843,8 +854,8 @@ if (!$_SCOPED) {
 }
 
 $norm = static fn(string $html): string => preg_replace(
-    ['/name="checkout_request_key" value="[a-f0-9]{48}"/', '/finance-calc\.js\?v=\d+/'],
-    ['name="checkout_request_key" value="FIXED_KEY"', 'finance-calc.js?v=FIXED_TS'],
+    ['/name="((?:checkout_)?request_key)" value="[a-f0-9]{48}"/', '/name="(registration_key|print_request)" value="[a-f0-9]{32}"/', '/finance-calc\.js\?v=\d+/'],
+    ['name="$1" value="FIXED_KEY"', 'name="$1" value="FIXED_KEY"', 'finance-calc.js?v=FIXED_TS'],
     $html
 );
 

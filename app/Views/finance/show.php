@@ -11,18 +11,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
-    $totalAmount = $finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']);
-    $taxPercent = $finance['tax_percentage'] ?? 0;
-    $taxableBase = max(0, floatval($finance['amount']) - floatval($finance['discount_amount'] ?? 0));
-    if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
-        $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
-    }
+    [$totalAmount, $taxPercent] = \App\Services\FinanceWebMoney::documentTerms($finance);
     $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
     $documentUnit = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
     [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
         = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $documentUnit);
+    $reviewCurrency = ProviderCurrencySummary::currency($documentUnit) === 'UNKNOWN';
     $settlementRows = $finance['transaction_type'] === 'invoice'
-        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $documentUnit)
+        ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $documentUnit)
         : [];
     $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
     $isExpense = (($finance['transaction_type'] ?? '') === 'expense');
@@ -93,22 +89,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     if ($serviceTypeLabel === 'Finance.' . $serviceTypeKey) {
         $serviceTypeLabel = ucfirst(str_replace('_', ' ', $serviceTypeKey));
     }
-    $expenseCategoryMap = [
-        'rent' => ['en' => 'Rent', 'ar' => 'إيجار'],
-        'utilities' => ['en' => 'Utilities', 'ar' => 'مرافق'],
-        'supplies' => ['en' => 'Supplies', 'ar' => 'مستلزمات'],
-        'marketing' => ['en' => 'Marketing', 'ar' => 'تسويق'],
-        'miscellaneous' => ['en' => 'Miscellaneous', 'ar' => 'متفرقات'],
-    ];
-    $expenseCategoryKey = $finance['expense_category'] ?? 'miscellaneous';
-    $expenseCategoryLabel = $expenseCategoryMap[$expenseCategoryKey][service('request')->getLocale()] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
+    $expenseCategoryKey = strtolower(trim((string) ($finance['expense_category'] ?? 'miscellaneous')));
+    $expenseCategoryLabel = $expense_category_options[$expenseCategoryKey] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
     $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
     if (isset($currentInvoice)) {
         $balanceDue = $currentInvoice['due'];
-        if (!empty($payments) && isset($paid_total)) $paidSoFar = (float) $paid_total;
     }
     $expense = $isExpense ? \App\Services\FinanceDocumentSummary::expense($finance, $payments ?? [], $totalAmount, $documentUnit) : [];
+    $missingLinkedMethod = $isExpense && \App\Services\ExpenseHistoryGuard::missingLinkedMethod($finance);
     $expenseRows = $expense['rows'] ?? [];
     if ($isExpense) {
         $paidSoFar = $expense['paid'] ?? null;
@@ -120,12 +109,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $needsReconciliation = $isExpense && $expenseRows && empty($payments)
         && ($finance['payment_status'] ?? '') !== 'cancelled' && $balanceDue !== 0 && $balanceDue !== 0.0
         && !\App\Services\FinanceSettlementService::openWithoutReceipts($finance);
-    $showFinanceForms = $v4Can('finance', 'edit') && $showSettlementSummary && $balanceDue !== null
+    $canEditEntry = $v4Can('finance', 'edit')
+        && (!$isExpense || strtolower(trim($expenseCategoryKey)) !== 'salaries' || !empty($canEditTeamFinance));
+    $showFinanceForms = $canEditEntry && $showSettlementSummary && $balanceDue !== null
         && (!$isExpense || (!empty($expense_payable) && !$needsReconciliation && $balanceDue > 0 && ($finance['payment_status'] ?? '') !== 'cancelled'));
     $canRecordPayment = $showFinanceForms && ($finance['payment_status'] ?? '') !== 'cancelled'
         && ($currentInvoice['eligible'] ?? ($balanceDue > 0));
-    $showProviderPayoutForms = $v4Can('finance', 'edit') && !empty($provider_payouts);
+    $showProviderPayoutForms = !empty($canEditTeamFinance) && $v4Can('finance', 'edit') && !empty($provider_payouts);
     $billedClinicalChargeLines = $billed_clinical_charge_lines ?? [];
+    [$serviceNotes] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billedClinicalChargeLines);
     $billedInventoryUsageRows = $billed_inventory_usage_rows ?? [];
     $billedInventoryUsageByTreatmentId = [];
     foreach ($billedInventoryUsageRows as $usageRow) {
@@ -134,57 +126,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             $billedInventoryUsageByTreatmentId[$usageTreatmentId][] = $usageRow;
         }
     }
-    $summarizeInventoryUsage = static function (array $row): string {
-        $items = json_decode((string) ($row['items_used'] ?? ''), true);
-        if (!is_array($items) || $items === []) {
-            return lang('UI.moneyTrailInventoryUsage');
-        }
-
-        $labels = [];
-        foreach (array_slice($items, 0, 2) as $item) {
-            if (!is_array($item)) {
-                continue;
-            }
-            $name = trim((string) ($item['item_name'] ?? ''));
-            $qty = trim((string) ($item['quantity_used'] ?? ''));
-            if ($name === '') {
-                continue;
-            }
-            $labels[] = $qty !== '' ? $name . ' x' . $qty : $name;
-        }
-
-        if ($labels === []) {
-            return lang('UI.moneyTrailInventoryUsage');
-        }
-
-        $remaining = count($items) - count($labels);
-        return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
-    };
-    $billedClinicalTreatmentIds = [];
-    $billedClinicalExaminationIds = [];
-    $billedClinicalProviderNames = [];
-    foreach ($billedClinicalChargeLines as $clinicalLine) {
-        $lineTreatmentId = (int) ($clinicalLine['treatment_id'] ?? 0);
-        if ($lineTreatmentId > 0) {
-            $billedClinicalTreatmentIds[$lineTreatmentId] = true;
-        }
-
-        $lineExaminationId = (int) ($clinicalLine['examination_id'] ?? 0);
-        if ($lineExaminationId > 0) {
-            $billedClinicalExaminationIds[$lineExaminationId] = true;
-        }
-
-        $lineProviderName = trim((string) (($clinicalLine['provider_first_name'] ?? '') . ' ' . ($clinicalLine['provider_last_name'] ?? '')));
-        if ($lineProviderName === '') {
-            $lineProviderName = trim((string) ($clinicalLine['provider_name_snapshot'] ?? ''));
-        }
-        if ($lineProviderName !== '') {
-            $billedClinicalProviderNames[$lineProviderName] = true;
-        }
-    }
-    $billedClinicalTreatmentCount = count($billedClinicalTreatmentIds);
-    $billedClinicalExaminationCount = count($billedClinicalExaminationIds);
-    $billedClinicalProviderCount = count($billedClinicalProviderNames);
+    $summarizeInventoryUsage = inventory_usage_summary(...);
     $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang($isInvoice ? 'Finance.invoiceSettlementOverview' : 'Finance.transactionSummary');
     $recordPaymentTitle = $isExpense ? lang('Finance.recordExpensePayment') : lang('Finance.recordInvoicePayment');
     $markFullyPaidLabel = $isExpense ? lang('Finance.markExpenseAsFullyPaid') : lang('Finance.markInvoiceAsFullyPaid');
@@ -274,7 +216,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'sectionTitle' => 'دفعات مقدم الخدمة',
             'sectionStatusOpen' => 'يوجد مبلغ متبق',
             'sectionStatusClear' => 'مكتمل',
-            'collected' => 'المبلغ المحصل',
+            'originalGross' => 'المبلغ الإجمالي الأصلي',
             'doctorShare' => 'حصة مقدم الخدمة',
             'paid' => 'تم دفعه',
             'left' => 'المتبقي',
@@ -297,7 +239,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'sectionTitle' => 'Provider Pay',
             'sectionStatusOpen' => 'Amount left',
             'sectionStatusClear' => 'Done',
-            'collected' => 'Collected',
+            'originalGross' => 'Original gross amount',
             'doctorShare' => 'Provider Share',
             'paid' => 'Paid',
             'left' => 'Left to Pay',
@@ -322,7 +264,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $entryRows = array_column($payments ?? [], null, 'id');
     $selectedReceiptId = $isInvoice ? (int) ($selected_receipt_id ?? 0) : 0;
     $selectedReceipt = $entryRows[$selectedReceiptId] ?? null;
-    $canReverseSelected = $selectedReceipt && $showFinanceForms && isset($reversible[$selectedReceiptId]);
+    $priorRefund = $settlementReview['refund'] ?? null;
+    $refundAvailable = !empty($can_reverse) && ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
+    $canReverseSelected = $selectedReceipt && $showFinanceForms && !empty($can_reverse)
+        && isset($reversible[$selectedReceiptId]) && (isset($voidable[$selectedReceiptId]) || $refundAvailable);
     $selectedVoid = false;
     if ($showFinanceForms && ($selectedReceipt['type'] ?? '') === 'payment' && !empty($fully_voided_receipts[$selectedReceiptId])
         && !isset($reversal_issues[$selectedReceiptId]) && isset($refundable_cash)) {
@@ -348,7 +293,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             : lang('Finance.unknown');
         return [$received, $booked, $received !== $booked || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'];
     };
-    $receiptSummary = static function (array $entry) use ($receiptAmounts, $receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
+    $receiptSummary = static function (array $entry, bool $fresh = false) use ($receiptAmounts, $receipt_balances, $relatedPartyValue, $patient, $finance, $dueText): void {
         [$received, $booked, $showBooked] = $receiptAmounts($entry);
         $unit = $entry['booked_unit'] ?? null;
         $after = isset($receipt_balances[$entry['id']])
@@ -364,7 +309,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             <?php if ($showBooked): ?>
                 <div><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></div>
             <?php endif ?>
-            <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
+            <?php if ($after !== $dueText && (!$fresh || isset($receipt_balances[$entry['id']]))): ?>
+                <div><?= esc(lang('Finance.dueAfterPayment')) ?> <bdi dir="ltr"><?= esc($after) ?></bdi></div>
+            <?php endif ?>
             <div><?= esc(lang('Finance.remainingNow')) ?> <b><bdi dir="ltr"><?= esc($dueText) ?></bdi></b></div>
         </div>
         <?php
@@ -373,17 +320,50 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         if (($receiptDetails[$id]['type'] ?? '') !== 'payment') return;
         ?>
         <a class="button secondary receipt-copy" href="<?= $receiptUrl($id) ?>" target="_blank" rel="noopener">
-            <?= esc(lang('Finance.openReceipt')) ?> <bdi dir="ltr">#<?= $id ?></bdi>
+            <?= esc(lang('Finance.openReceipt')) ?>
         </a>
+        <?php
+    };
+    $voidable ??= [];
+    $correctable = $showFinanceForms && !empty($can_reverse) ? ($correctable ?? []) : [];
+    $return_to ??= '';
+    $paymentActions = static function (int $id) use ($voidable, $correctable, $refundAvailable, $priorRefund, $isInvoice, $selectedReceiptId, $finance, $return_to): void {
+        ?>
+        <div class="rl-actions">
+            <?php if ($row = $correctable[$id] ?? null): ?>
+                <?php foreach (['replace','transfer'] as $action): ?>
+                    <button type="button" class="button <?= $action === 'replace' ? 'primary' : 'secondary' ?>"
+                        data-correct-payment="<?= $id ?>" data-kind="<?= $action ?>" aria-controls="invoice-correction"
+                        data-amount="<?= esc($row['amount'], 'attr') ?>" data-date="<?= esc($row['payment_date'], 'attr') ?>"
+                        data-method="<?= esc($row['payment_method'], 'attr') ?>"><?= esc(lang('ReceiptLink.'.$action)) ?></button>
+                <?php endforeach ?>
+            <?php endif ?>
+            <?php if ($isInvoice && $refundAvailable): ?>
+                <?php if ($selectedReceiptId && $selectedReceiptId !== $id): ?>
+                    <?php $url = workflow_context_url('finance/'.(int)$finance['id'].'?receipt_action=refund&correct_receipt='.$id, $return_to); ?>
+                    <a class="button secondary" href="<?= esc($url.'#receipt-'.$id, 'attr') ?>"><?= esc(lang('ReceiptLink.refund')) ?></a>
+                <?php else: ?>
+                    <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $id ?>"
+                        <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
+                        <?= esc(lang($priorRefund ? 'Finance.anotherRefund' : 'ReceiptLink.refund')) ?>
+                    </button>
+                <?php endif ?>
+            <?php endif ?>
+            <?php if (isset($voidable[$id])): ?>
+                <button type="button" class="button secondary" data-finance-void-payment="<?= $id ?>"><?= esc(lang('ReceiptLink.void')) ?></button>
+            <?php endif ?>
+        </div>
         <?php
     };
     $entryActions = [
         'payment' => [$canRecordPayment, 'paymentModal', 'recordPayment', 'anotherPayment'],
-        'refund' => [$showFinanceForms && $isInvoice && !empty($reversible) && ($refundable_cash ?? 0) > 0, 'refundModal', 'recordRefund', 'anotherRefund'],
+        'refund' => [$showFinanceForms && $isInvoice && !empty($reversible) && !empty($can_reverse) && ($refundable_cash ?? 0) > 0, 'refundModal', 'recordRefund', 'anotherRefund'],
     ];
     $settlementReview ??= [];
+    $creditOffer ??= null;
+    if ($creditOffer) $ui['recordPayment'] = lang('ReceiptLink.receiveNewPayment');
     $renderEntryAction = static function (string $operation) use (
-        $entryActions, $settlementReview, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui, $selectedReceiptId
+        $entryActions, $settlementReview, $creditOffer, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui, $selectedReceiptId
     ): void {
         [$enabled, $modalId, $usualLabel, $nextLabel] = $entryActions[$operation];
         if (!$enabled) return;
@@ -403,15 +383,17 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <span><bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($previous['amount'], $previous['booked_unit'] ?? null)) ?></bdi>
                             · <?= esc(FinanceDocumentSummary::method($previous['payment_method'] ?? null)) ?></span>
                     <?php endif ?>
-                    <span><a href="#receipt-<?= (int) $previous['id'] ?>"><bdi dir="ltr">#<?= (int) $previous['id'] ?></bdi></a>
-                        · <bdi dir="ltr"><?= esc(!empty($previous['payment_date']) ? formatDate($previous['payment_date']) : lang('Finance.unknown')) ?></bdi></span>
+                    <span><a href="#receipt-<?= (int) $previous['id'] ?>"><bdi dir="ltr"><?= esc(!empty($previous['payment_date']) ? formatDate($previous['payment_date']) : lang('Finance.unknown')) ?></bdi></a></span>
                 <?php else: ?>
                     <p><?= esc(lang('Finance.' . $review['message'])) ?></p>
                 <?php endif ?>
         <?php endif ?>
         <?php if (($operation !== 'refund' || !$selectedReceiptId) && (!$review || isset($review['token']))): ?>
+            <?php if ($operation === 'payment' && $creditOffer): ?>
+                <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer]) ?>
+            <?php endif ?>
             <button type="button" <?= $operation === 'payment' ? 'id="record-payment"' : '' ?>
-                    class="button <?= $operation === 'payment' ? 'primary' : 'secondary' ?>" data-finance-open="<?= $modalId ?>"
+                    class="button <?= $operation === 'payment' && !$creditOffer ? 'primary' : 'secondary' ?>" data-finance-open="<?= $modalId ?>"
                     <?php if ($review): ?>data-settlement-review="<?= esc($review['token'], 'attr') ?>"<?php endif ?>>
                 <?= esc($previous ? lang('Finance.' . $nextLabel) : $ui[$usualLabel]) ?>
             </button>
@@ -420,10 +402,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <?php
     };
 ?>
-<div class="finance-record">
+<div class="finance-record"<?= $isExpense ? ' data-bill' : '' ?>>
 <header class="fr-heading">
     <div>
-        <h1><?= esc($transactionTypeLabel) ?> <bdi dir="ltr"><?= esc('#'.$finance['transaction_id']) ?></bdi></h1>
+        <h1><?= esc($isExpense && !empty($finance['counterparty_name']) ? $finance['counterparty_name'] : $transactionTypeLabel) ?></h1>
+        <?php if ($isInvoice): ?><small><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></small><?php endif ?>
+        <?php if (!empty($stock_receipt)): ?>
+            <strong><bdi><?= esc($stock_receipt['item_name']) ?></bdi> · <?= esc(lang('Inventory.receivedQty')) ?> <bdi><?= (int) $stock_receipt['quantity_change'] ?> <?= !empty($stock_receipt['unit']) ? esc(lang('Inventory.unit' . ucfirst($stock_receipt['unit']))) : '' ?></bdi></strong>
+        <?php endif ?>
         <?php if (($isInvoice || !empty($receipt_panel)) && !empty($patient)): ?>
             <strong><bdi><?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?></bdi></strong>
             <?php if (!empty($patient['patient_id'])): ?>
@@ -438,13 +424,61 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if ($isPayment): ?>
+    <?php foreach ($payments ?? [] as $entry):
+        if (ProviderCurrencySummary::currency($entry['booked_unit'] ?? null) !== 'UNKNOWN') continue;
+        [$received, $booked] = $receiptAmounts($entry);
+        [, $kind] = FinanceDocumentSummary::receipt($entry['type'] ?? 'payment', false); ?>
+        <section id="receipt-<?= (int)$entry['id'] ?>" tabindex="-1" class="form-notice">
+            <strong><?= esc(lang('Finance.'.$kind)) ?> <bdi dir="ltr">#<?= (int)$entry['id'] ?></bdi></strong>
+            <p><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($received) ?></bdi>
+                · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($entry['exchange_rate'] ?? null)) ?></bdi>
+                · <?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></p>
+            <?= esc(lang('Finance.currencyEvidenceHelp')) ?>
+        </section>
+    <?php endforeach ?>
+<?php endif ?>
+<?php if ($reviewCurrency): ?>
+    <section id="currency-review" tabindex="-1" class="form-notice">
+        <strong><?= esc(lang('Finance.reviewCurrency')) ?></strong>
+        <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+        <?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($amountOriginal !== null
+            ? ProviderCurrencySummary::native($amountOriginal, $originalCurrency) : lang('Finance.unknown')) ?></bdi>
+        · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($amountOriginal === null ? null : $exchangeRate)) ?></bdi>
+    </section>
+<?php endif ?>
+<?php if ($isExpense && !empty($sourceReviewRequired)): ?>
+    <p class="form-notice form-notice--error" role="status"><?= esc(lang('Finance.expenseSourceReview')) ?></p>
+<?php elseif ($missingLinkedMethod && $canEditEntry): ?>
+    <p class="form-notice" role="status"><?= esc(lang('Finance.expenseMethodReview')) ?></p>
+<?php elseif ($isInvoice && !empty($sourceReviewRequired)): ?>
+    <div class="form-notice form-notice--error" role="status">
+        <?= esc(lang('Finance.sourceReviewRequired')) ?>
+        <p><?= esc(lang('Finance.clinicalDebtReview')) ?></p>
+        <?php foreach ($billedClinicalChargeLines as $charge):
+            if (empty($charge['entered_in_error'])) continue;
+            $chargeId = (int)$charge['id'];
+            $target = $chargeReview['targets'][$chargeId] ?? null; ?>
+            <div><?= esc(lang('Finance.affectedCharge')) ?> <bdi dir="ltr">#<?= $chargeId ?> · <?= esc(ProviderCurrencySummary::native(
+                $charge['invoice_price'] ?? $charge['net_production_amount'] ?? null, $charge['currency'] ?? null)) ?></bdi>
+                <?php if ($target): ?>
+                    <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections').'?charge='.rawurlencode($target).'#ic-line', 'attr') ?>"><?= esc(lang('Finance.reviewChargeCorrection')) ?></a>
+                <?php endif ?>
+            </div>
+        <?php endforeach ?>
+        <?php if (!empty($chargeReview['history'])): ?>
+            <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections').'#issued-history', 'attr') ?>"><?= esc(lang('InvoiceCorrections.history')) ?></a>
+        <?php endif ?>
+        <a class="button secondary" href="#payment-history"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
+    </div>
+<?php endif ?>
 <?php if (!empty($receiptDraft['back']) && !$canRecordPayment): ?>
     <a class="button secondary" href="<?= esc($receiptDraft['back'],'attr') ?>"><?= esc(lang('ReceiptHandoff.back')) ?></a>
 <?php endif ?>
 <?php if (!empty($receipt_panel)): ?>
     <?= view('finance/partials/receipt_link', [
         'panel' => $receipt_panel,
-        'continueApply' => service('request')->getGet('receipt_action') === 'apply',
+        'requestedOperation' => service('request')->getGet('receipt_action'),
         'record' => $finance,
         'can_edit' => $v4Can('finance', 'edit'),
         'clinic_today' => $clinic_today ?? null,
@@ -460,14 +494,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <div>
             <h2><?= esc(lang('Finance.' . $settlementNotice['key'])) ?></h2>
             <?php if ($posted && $posted['type'] === 'payment'): ?>
-                <?php $receiptSummary($posted); ?>
+                <?php $receiptSummary($posted, $settlementNotice['key'] === 'paymentRecordedNotice'); ?>
             <?php else: ?>
                 <p><?= esc(lang($isInvoice ? 'Finance.remainingNow' : 'Finance.balanceDue')) ?> <strong><bdi dir="ltr"><?= esc($dueText) ?></bdi></strong></p>
             <?php endif ?>
         </div>
         <?php $receiptAction($receipt); ?>
         <a class="button secondary" href="<?= $receipt ? '#receipt-'.$receipt : '#payment-history' ?>">
-            <?= esc(lang('Studio.financeCheckHistory')) ?> <?php if ($receipt): ?><bdi dir="ltr">#<?= $receipt ?></bdi><?php endif ?>
+            <?= esc(lang('Studio.financeCheckHistory')) ?>
         </a>
     </section>
 <?php endif ?>
@@ -475,8 +509,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <p class="form-notice form-notice--error" role="status"><?= esc(lang('ReceiptLink.invoiceBalanceUnavailableReason')) ?></p>
 <?php endif ?>
 <?php if ($isInvoice): ?>
-    <section id="finance-settlement" class="fr-panel fr-invoice-summary" tabindex="-1">
-        <h2><?= esc($settlementCardTitle) ?></h2>
+    <section id="finance-settlement" class="fr-panel fr-invoice-summary" aria-labelledby="invoice-settlement-title" tabindex="-1">
+        <h2 id="invoice-settlement-title"><?= esc($settlementCardTitle) ?></h2>
         <div class="fr-invoice-balance">
             <dl>
                 <dt><?= esc(lang('Finance.balanceDue')) ?></dt>
@@ -491,44 +525,46 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             <?php endif ?>
         </div>
         <dl class="fr-invoice-totals">
+            <?php if (isset($currentInvoice['recordedDue'])): ?>
+                <div><dt><?= esc(lang('Finance.recordedInvoice').' · '.lang('Finance.balanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc($currentInvoice['recordedDue']) ?></bdi></dd></div>
+            <?php endif ?>
             <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
             <?php foreach ($settlementRows as $label => $value): ?>
-                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
+                <div<?= $label === 'remainingPatientCredit' ? ' class="fr-remaining-credit"' : '' ?>><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
             <?php endforeach ?>
         </dl>
     </section>
 <?php endif ?>
+<div class="fr-layout">
+    <div class="fr-main">
+        <section class="fr-panel">
+            <h2><?= esc($ui['details']) ?><?php if (!$isInvoice || empty($sourceReviewRequired)): ?> · <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?><?php endif ?></h2>
+            <?php if (!$isInvoice): ?><p><bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></p><?php endif ?>
 <dl class="fr-context">
     <div><dt><?= esc(lang($recordedOnly ? 'ReceiptLink.recordedStatus' : 'Finance.status')) ?></dt><dd><?= esc($paymentStatusLabel) ?></dd></div>
-    <div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : esc(lang('Finance.unknown')) ?></dd></div>
+    <?php if ($isPayment): ?>
+        <?php foreach (['paid_date'=>'collectedOn', 'transaction_date'=>'postedOn', 'created_at'=>'recordedAt'] as $field=>$label): ?>
+            <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc(empty($finance[$field])
+                ? lang('Finance.unknown') : ($field === 'created_at' ? formatDateTime($finance[$field]) : formatDate($finance[$field]))) ?></bdi></dd></div>
+        <?php endforeach ?>
+    <?php else: ?>
+        <div><dt><?= esc($ui['date']) ?></dt><dd><?= !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : esc(lang('Finance.unknown')) ?></dd></div>
+    <?php endif ?>
     <div>
         <dt><?= esc($isInvoice ? lang('Finance.invoicePaymentMethod') : $ui['method']) ?></dt>
-        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd>
+        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : (trim((string) ($finance['payment_method'] ?? '')) === '' ? lang('Finance.unknown') : FinanceDocumentSummary::method($finance['payment_method']))) ?></dd>
     </div>
     <div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div>
 </dl>
-<div class="fr-layout"><div class="fr-main">                <!-- Financial Details & Breakdown -->
-                <div class="fr-panel">
-                    <div class="fr-panel-heading">
-                        <div >
-                            <div >
-
-                            </div>
-                            <h2 ><?= esc($ui['details']) ?></h2>
-                        </div>
-                        <span >
-                            <?= esc($isExpense ? $expenseCategoryLabel : $serviceTypeLabel) ?>
-                        </span>
-                    </div>
                     <div class="fr-panel-body">
                         <div >
                             <div class="fr-field-grid">
+                                <?php if (!empty($finance['description'])): ?>
                                 <div class="fr-fact">
-                                    <label class="fr-label"><?= $isExpense ? lang('Finance.expenseDescription') : lang('Finance.serviceDescription') ?></label>
-                                    <div >
-                                        <?= !empty($finance['description']) ? nl2br(htmlspecialchars($finance['description'])) : '<span class="text-gray-400 italic">' . esc(lang('Finance.noDescriptionProvided')) . '</span>' ?>
-                                    </div>
+                                    <span class="fr-label"><?= esc(lang($isExpense ? 'Finance.expenseDescription' : 'Finance.serviceDescription')) ?></span>
+                                    <div><?= nl2br(esc($finance['description'])) ?></div>
                                 </div>
+                                <?php endif ?>
                                 <div class="fr-fact">
                                     <label class="fr-label"><?= lang('Finance.createdByLabel') ?></label>
                                     <div >
@@ -550,23 +586,24 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     </div>
                                 </div>
                                 <?php endif; ?>
-                                <?php if (!empty($finance['service_details'])): ?>
+                                <?php if ($serviceNotes !== ''): ?>
                                 <div class="fr-fact">
                                     <label class="fr-label"><?= lang('Finance.technicalDetails') ?></label>
                                     <div >
-                                        <?= nl2br(htmlspecialchars($finance['service_details'])) ?>
+                                        <?= nl2br(esc($serviceNotes)) ?>
                                     </div>
                                 </div>
                                 <?php endif; ?>
                             </div>
 
+                            <?php if ($isConverted || (float) ($finance['discount_amount'] ?? 0) > 0 || (float) ($finance['tax_amount'] ?? 0) > 0 || (!$showSettlementSummary && !$isInvoice)): ?>
                             <div class="fr-breakdown">
                                 <div class="fr-lines">
                                     <div >
                                         <span ><?= lang('Finance.subtotal') ?></span>
                                         <span dir="ltr"><?= number_format($finance['amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
-                                    <?php if ($isConverted): ?>
+                                    <?php if ($isConverted && !$reviewCurrency): ?>
                                     <div >
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span dir="ltr">
@@ -587,92 +624,42 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <span dir="ltr">+<?= number_format($finance['tax_amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
                                     <?php endif; ?>
+                                    <?php if (!$isInvoice): ?>
                                     <div >
                                         <span ><?= lang('Finance.total') ?></span>
                                         <span dir="ltr"><?= number_format($totalAmount, 2) ?> <span ><?= esc($documentUnit) ?></span></span>
                                     </div>
+                                    <?php endif ?>
 
                                 </div>
                             </div>
+                        <?php endif ?>
                         </div>
                     </div>
-                </div>
+        </section>
 
-                <?php if (!empty($billedClinicalChargeLines)): ?>
-                <div class="fr-panel">
+                <?php if ($billedClinicalChargeLines):
+                    $showTreatments = $v4Can('treatments', 'view');
+                    $showExams = $v4Can('examinations', 'view');
+                ?>
+                <section id="clinical-work" class="fr-panel">
                     <div class="fr-panel-heading">
-                        <div >
-                            <div >
-
-                            </div>
-                            <div>
-                                <h2 ><?= esc(lang('Finance.clinicalWorkBilled')) ?></h2>
-                                <p ><?= esc(lang('Finance.clinicalWorkBilledHelp')) ?></p>
-                            </div>
-                        </div>
-                        <span  dir="ltr">
-                            <?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'net_production_amount', 'currency')) ?>
-                        </span>
+                        <h2><?= esc(lang(isset($settlementRows['correctedCharge']) ? 'Finance.originalTreatmentPrices' : 'Finance.clinicalWorkBilled')) ?></h2>
+                        <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'invoice_price', 'currency')) ?></bdi>
                     </div>
                     <div class="fr-panel-body">
-                        <div class="fr-clinical-context">
-                            <div >
-                                <div>
-                                    <p ><?= esc(lang('Finance.clinicalTraceSnapshot')) ?></p>
-                                    <p ><?= esc(lang('Finance.clinicalTraceSnapshotHelp')) ?></p>
-                                </div>
-                                <?php if (!empty($patient['id'])): ?>
-                                    <a href="<?= esc(workflow_context_url('patient/' . (int) $patient['id'], $return_to ?? null)) ?>" class="button secondary">
-
-                                        <span><?= esc(lang('Finance.openPatientProfile')) ?></span>
-                                    </a>
-                                <?php endif; ?>
-                            </div>
-                            <div class="fr-field-grid">
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTracePatient')) ?></p>
-                                    <p >
-                                        <?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?>
-                                    </p>
-                                    <p ><?= esc($relatedPartyMeta) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceLines')) ?></p>
-                                    <p ><?= esc((string) count($billedClinicalChargeLines)) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceTreatments')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalTreatmentCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceExaminations')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalExaminationCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceProviders')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalProviderCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('UI.moneyTrailInventoryCost')) ?></p>
-                                    <p  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedInventoryUsageRows, 'total_cost', 'cost_unit')) ?></p>
-                                </div>
-                            </div>
-                        </div>
-                        <div >
-                            <div >
-                                <table data-stack-records class="studio-grid fr-table" data-grid-widths="13,18,13,13,16,15,12">
-                                    <thead >
-                                        <tr>
-                                            <th ><?= esc(lang('Finance.procedure')) ?></th>
-                                            <th ><?= esc(lang('Finance.linkedTreatment')) ?></th>
-                                            <th ><?= esc(lang('Finance.linkedExamination')) ?></th>
-                                            <th ><?= esc(lang('Finance.provider')) ?></th>
-                                            <th ><?= esc(lang('Finance.serviceDate')) ?></th>
-                                            <th ><?= esc(lang('UI.moneyTrailInventoryCost')) ?></th>
-                                            <th ><?= esc(lang('Finance.amount')) ?></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="fr-lines">
+                        <?php if ($billedInventoryUsageRows): ?>
+                            <p><?= esc(lang('UI.moneyTrailInventoryCost')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedInventoryUsageRows, 'total_cost', 'cost_unit')) ?></bdi></p>
+                        <?php endif ?>
+                        <table data-stack-records class="studio-grid fr-table">
+                            <thead><tr>
+                                <th><?= esc(lang('Finance.procedure')) ?></th>
+                                <th><?= esc(lang('Finance.provider')) ?></th>
+                                <th><?= esc(lang('Finance.serviceDate')) ?></th>
+                                <?php if ($billedInventoryUsageRows): ?><th><?= esc(lang('UI.moneyTrailInventoryCost')) ?></th><?php endif ?>
+                                <th><?= esc(lang('Finance.amount')) ?></th>
+                            </tr></thead>
+                            <tbody class="fr-lines">
                                         <?php foreach ($billedClinicalChargeLines as $line): ?>
                                             <?php
                                                 $providerDisplay = trim((string) (($line['provider_first_name'] ?? '') . ' ' . ($line['provider_last_name'] ?? '')));
@@ -682,51 +669,27 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                 if ($providerDisplay === '') {
                                                     $providerDisplay = lang('Finance.unknown');
                                                 }
-                                                $treatmentId = (int) ($line['treatment_id'] ?? 0);
-                                                $examinationId = (int) ($line['examination_id'] ?? 0);
-                                                $treatmentLabel = trim((string) ($line['treatment_name'] ?? '')) ?: ((string) ($line['treatment_number'] ?? ''));
-                                                $examinationLabel = trim((string) ($line['examination_number'] ?? ''));
-                                                $sourceType = trim((string) ($line['source_entity_type'] ?? ''));
-                                                $sourceId = (int) ($line['source_entity_id'] ?? 0);
-                                                $lineInventoryRows = $treatmentId > 0 ? ($billedInventoryUsageByTreatmentId[$treatmentId] ?? []) : [];
+                                                $treatmentId = (int)($line['linked_treatment'] ?? 0);
+                                                $examinationId = (int)($line['linked_examination'] ?? 0);
+                                                $lineInventoryRows = $billedInventoryUsageByTreatmentId[(int)($line['treatment_id'] ?? 0)] ?? [];
                                             ?>
                                             <tr >
-                                                <td >
-                                                    <div ><?= esc($line['procedure_name'] ?? lang('Finance.clinicalChargeLine')) ?></div>
-                                                    <div >
-                                                        <span >
-                                                            <?= esc(lang('Finance.clinicalChargeLine')) ?> #<?= esc((string) ($line['id'] ?? '')) ?>
-                                                        </span>
-                                                        <?php if ($sourceType !== ''): ?>
-                                                            <span >
-                                                                <?= esc(lang('Finance.clinicalSource')) ?>: <?= esc($sourceType) ?><?= $sourceId > 0 ? ' #' . esc((string) $sourceId) : '' ?>
-                                                            </span>
-                                                        <?php endif; ?>
-                                                    </div>
+                                                <td>
+                                                    <?php $procedure = !empty($line['entered_in_error']) ? lang('Finance.affectedCharge').' #'.(int)$line['id']
+                                                        : (($line['procedure_name'] ?? '') ?: lang('Finance.clinicalChargeLine')); ?>
+                                                    <?php if ($treatmentId && $showTreatments): ?>
+                                                        <a href="<?= esc(workflow_context_url('treatment/'.$treatmentId, $return_to ?? null), 'attr') ?>"><?= esc($procedure) ?></a>
+                                                    <?php else: ?><?= esc($procedure) ?><?php endif ?>
                                                     <?php if (!empty($line['tooth_numbers'])): ?>
-                                                        <div ><?= esc(lang('Finance.tooth')) ?>: <span dir="ltr"><?= esc($line['tooth_numbers']) ?></span></div>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td >
-                                                    <?php if ($treatmentId > 0 && $v4Can('treatments', 'view')): ?>
-                                                        <a href="<?= esc(workflow_context_url('treatment/' . $treatmentId, $return_to ?? null)) ?>" >
-                                                            <?= esc($treatmentLabel !== '' ? $treatmentLabel : ('#' . $treatmentId)) ?>
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <span ><?= esc(lang('Finance.notAvailable')) ?></span>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td >
-                                                    <?php if ($examinationId > 0 && $v4Can('examinations', 'view')): ?>
-                                                        <a href="<?= esc(workflow_context_url('examination/' . $examinationId, $return_to ?? null)) ?>" >
-                                                            <?= esc($examinationLabel !== '' ? $examinationLabel : ('#' . $examinationId)) ?>
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <span ><?= esc(lang('Finance.notAvailable')) ?></span>
-                                                    <?php endif; ?>
+                                                        <bdi dir="ltr"><?= esc($line['tooth_numbers']) ?></bdi>
+                                                    <?php endif ?>
+                                                    <?php if ($examinationId && $showExams): ?>
+                                                        <div><a href="<?= esc(workflow_context_url('examination/'.$examinationId, $return_to ?? null), 'attr') ?>"><?= esc(lang('UI.patientClinicalExamination')) ?></a></div>
+                                                    <?php endif ?>
                                                 </td>
                                                 <td ><?= esc($providerDisplay) ?></td>
                                                 <td ><?= !empty($line['service_date']) ? esc(formatDate($line['service_date'])) : esc(lang('Finance.notAvailable')) ?></td>
+                                                <?php if ($billedInventoryUsageRows): ?>
                                                 <td >
                                                     <?php if ($lineInventoryRows): ?>
                                                         <div  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($lineInventoryRows, 'total_cost', 'cost_unit')) ?></div>
@@ -750,16 +713,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                         <span ><?= esc(lang('Finance.notAvailable')) ?></span>
                                                     <?php endif; ?>
                                                 </td>
-                                                <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
+                                                <?php endif ?>
+                                                <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['invoice_price'] ?? $line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
                                             </tr>
                                         <?php endforeach; ?>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                            </tbody>
+                        </table>
                     </div>
-                </div>
-                <?php endif; ?>
+                </section>
+                <?php endif ?>
 
                 <?php if (!empty($provider_payouts)): ?>
                 <div id="provider-payouts" tabindex="-1" class="fr-panel">
@@ -778,7 +740,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <p ><?= esc(lang('Finance.providerVoidBalanceHelp')) ?></p>
                         <div class="fr-field-grid">
                             <div class="fr-provider-stat">
-                                <p ><?= esc($providerPayoutUi['collected']) ?></p>
+                                <p ><?= esc($providerPayoutUi['originalGross']) ?></p>
                                 <p ><?= esc(\App\Services\ProviderCurrencySummary::format($provider_payout_summary, 'gross_amount')) ?></p>
                             </div>
                             <div class="fr-provider-stat">
@@ -849,7 +811,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         </div>
                                         <div class="fr-field-grid">
                                             <div class="fr-provider-stat">
-                                                <p ><?= esc($providerPayoutUi['doctorShare']) ?></p>
+                                                <p ><?= esc($providerPayoutUi['doctorShare']) ?>
+                                                    <?php if (!empty($providerPayout['earning_basis'])): ?>
+                                                        · <?= esc(lang('Finance.'.$providerPayout['earning_basis'])) ?>
+                                                    <?php endif ?>
+                                                </p>
                                                 <p ><?= esc(\App\Services\ProviderCurrencySummary::native($providerPayout['provider_share_amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></p>
                                             </div>
                                             <div class="fr-provider-stat">
@@ -863,6 +829,14 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         </div>
                                     </div>
 
+                                    <?php if (($providerPayout['absorbed_amount'] ?? 0) > 0): ?>
+                                        <p><?= esc(lang('Finance.absorbed', [$providerPayout['absorbed_amount'], $providerPayout['currency']])) ?></p>
+                                    <?php endif ?>
+                                    <?php if (!empty($providerPayout['reviewLink'])): ?>
+                                        <a class="button secondary" href="<?= esc(site_url('finance/payouts').'#difference-'.(int)$providerPayout['id'],'attr') ?>">
+                                            <?= esc($providerPayout['reviewLink']) ?>
+                                        </a>
+                                    <?php endif ?>
                                     <div class="fr-provider-history">
                                         <div >
                                             <div>
@@ -888,7 +862,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                         <?php foreach ($providerPayoutPayments as $paymentRow): ?>
                                                             <tr >
                                                                 <td ><?= !empty($paymentRow['paid_date']) ? esc(formatDate($paymentRow['paid_date'])) : '-' ?></td>
-                                                                <td ><?= esc(lang('Finance.' . ($paymentRow['payment_method'] ?? ''))) ?></td>
+                                                                <td ><?= esc(lang('Finance.' . (!empty($paymentRow['commission_action']) ? 'difference_'.$paymentRow['commission_action'] : ($paymentRow['payment_method'] ?? '')))) ?>
+                                                                    <?php if (($paymentRow['commission_action'] ?? '') === 'repayment'): ?> · <?= esc(lang('Finance.'.$paymentRow['payment_method'])) ?><?php endif ?>
+                                                                </td>
                                                                 <td ><?= esc(\App\Services\ProviderCurrencySummary::native($paymentRow['amount'] ?? 0, $providerPayout['currency'] ?? null)) ?></td>
                                                                 <td ><?= !empty($paymentRow['notes']) ? esc($paymentRow['notes']) : '-' ?></td>
                                                             </tr>
@@ -901,7 +877,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <?php endif; ?>
                                     </div>
 
-                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && $v4Can('finance', 'edit')): ?>
+                                    <?php if (($providerPayout['status'] ?? '') !== 'void' && floatval($providerPayout['provider_balance_due'] ?? 0) > 0 && $showProviderPayoutForms): ?>
                                         <?php $providerPayoutModalId = 'providerPayoutModal' . (int) $providerPayout['id']; ?>
                                         <div class="fr-provider-cta">
                                             <div >
@@ -967,7 +943,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
-<?php $canEditDocument = $v4Can('finance', 'edit') && ($edit_mode ?? null) !== 'locked'
+<?php $canEditDocument = $canEditEntry && !$missingLinkedMethod && (!$isExpense || empty($sourceReviewRequired)) && ($edit_mode ?? null) !== 'locked'
     && ($isInvoice || empty($receipt_panel['history'])); ?>
 <?php if (in_array($finance['transaction_type'], ['refund', 'adjustment'], true)): ?>
     <p class="form-notice"><?= esc(lang($canEditDocument ? 'ReceiptLink.directHistoryLocked' : 'ReceiptLink.directHistoryHandoff')) ?></p>
@@ -978,9 +954,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     : (($edit_mode ?? null) === 'details' ? lang('ReceiptLink.editDetailsOnly') : $ui['edit']); ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($editActionLabel) ?></a>
 <?php endif ?>
-<?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
+<?php if($isInvoice && empty($sourceReviewRequired) && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
-<a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.receiptBillContext', ['id' => $stock_receipt['id'], 'item' => $stock_receipt['item_name'], 'quantity' => $stock_receipt['quantity_change']])) ?></a>
+<a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.viewReceiptMovement')) ?></a>
 <?php endif ?>
 <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?></div></section>
                     <?php if (!$isInvoice && $patient): ?>
@@ -1100,12 +1076,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <strong><?= esc(lang('Finance.' . $operation)) ?></strong>
                                 <?= esc(lang('Finance.' . $review['message'])) ?>
                                 <?php if (!empty($review['receipt'])): ?>
-                                    <a href="#receipt-<?= (int) $review['receipt'] ?>"><bdi dir="ltr">#<?= (int) $review['receipt'] ?></bdi></a>
+                                    <a href="#receipt-<?= (int) $review['receipt'] ?>"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
                                 <?php endif ?>
                             </p>
                             <?php endforeach ?>
-                        <?php else: ?>
-                            <p><?= esc($ui['historyHelp']) ?></p>
                         <?php endif ?>
                         <?php if ($showFinanceForms): ?>
                         <div id="void-task">
@@ -1117,18 +1091,13 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <?php endif ?>
                     </div>
                 </div>
-                <div >
-                    <span >
-                        <?= count($payments ?? []) ?> <?= lang('Finance.settlement') ?>
-                    </span>
-                    <?= view('components/clinical_print', ['printPath' => 'finance/' . (int) $finance['id'] . '/invoice']) ?>
-                </div>
             </div>
+            <?php if ($correctable) include APPPATH.'Views/finance/partials/invoice_correction.php'; ?>
             <?php if ($selectedReceiptId > 0): ?>
                 <div class="receipt-links">
                     <section class="rl-notice <?= $canReverseSelected ? 'rl-notice--status' : 'rl-notice--restricted' ?>"
                         id="selected-receipt-actions" aria-labelledby="selected-receipt-title" tabindex="-1">
-                        <strong id="selected-receipt-title"><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></strong>
+                        <strong id="selected-receipt-title"><?= esc(lang('ReceiptLink.selectedReceipt')) ?> <bdi dir="ltr"><?= esc($finance['transaction_id']) ?></bdi></strong>
                         <?php if ($selectedReceipt): ?>
                             <?php
                             [$received, $booked, $showBooked] = $receiptAmounts($selectedReceipt);
@@ -1136,6 +1105,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             ?>
                             <div class="fr-selected-facts">
                                 <bdi dir="ltr"><?= esc(!empty($selectedReceipt['payment_date']) ? formatDate($selectedReceipt['payment_date']) : lang('Finance.unknown')) ?></bdi>
+                                <span><?= esc(FinanceDocumentSummary::method($selectedReceipt['payment_method'] ?? null)) ?></span>
                                 <span><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($received) ?></bdi></span>
                                 <?php if ($showBooked): ?>
                                     <span><?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></span>
@@ -1146,28 +1116,21 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             </div>
                         <?php endif ?>
                         <?php if ($canReverseSelected): ?>
-                            <?php
-                            $priorRefund = $settlementReview['refund'] ?? null;
-                            $canRefundSelected = ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
-                            ?>
-                            <div class="rl-actions">
-                                <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
-                                    <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
-                                </button>
-                                <?php if ($canRefundSelected): ?>
-                                    <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $selectedReceiptId ?>"
-                                        <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
-                                        <span><?= esc(lang($priorRefund ? 'Finance.anotherRefund' : 'ReceiptLink.returnMoneyToPatient')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></span>
-                                    </button>
-                                <?php endif ?>
-                            </div>
+                            <?php $paymentActions($selectedReceiptId); ?>
                             <p class="rl-meta">
-                                <?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?>
-                                <?php if ($canRefundSelected): ?>
+                                <?php if (isset($voidable[$selectedReceiptId])): ?><?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?><?php else: ?><?= esc(lang('ReceiptLink.ownDayOnly')) ?><?php endif ?>
+                                <?php if ($refundAvailable): ?>
                                     <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
                                 <?php endif ?>
                             </p>
-                            <p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p>
+                            <?php if (isset($voidable[$selectedReceiptId]) && !isset($correctable[$selectedReceiptId])): ?><p class="rl-meta"><?= esc(lang('ReceiptLink.replacementHelp')) ?></p><?php endif ?>
+                        <?php elseif ($selectedVoid && !empty($corrected)): ?>
+                            <p><?= esc(lang('Finance.correct_paymentRecordedNotice')) ?></p>
+                            <?php if (isset($corrected['payment'])): ?>
+                                <a class="button secondary" href="#receipt-<?= (int)$corrected['payment'] ?>"><?= esc(lang('Finance.paymentRecordReference')) ?> #<?= (int)$corrected['payment'] ?></a>
+                            <?php elseif ($v4Can('patients', 'view')): ?>
+                                <a class="button secondary" href="<?= esc(workflow_context_url('finance/'.$corrected['advance'], $return_to), 'attr') ?>"><?= esc(lang('Finance.openReceipt')) ?></a>
+                            <?php endif ?>
                         <?php elseif ($selectedVoid): ?>
                             <p><strong><?= esc(lang('ReceiptLink.reasonPriorVoidEvent')) ?></strong> <?= esc(lang('ReceiptLink.voidDuplicate')) ?></p>
                             <p><?= esc(lang('ReceiptLink.voidDetails')) ?></p>
@@ -1185,74 +1148,34 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     </section>
                 </div>
             <?php endif ?>
-            <div >
+            <?php if (!empty($payments)): ?>
+            <div>
                 <div >
                 <?php
                             $historyWidths = [13, 8, 8, 10, 10, 11, 11];
                             if ($isInvoice) $historyWidths[] = 11;
-                            $showVoidActions = ($showFinanceForms && !empty($reversible)) || !empty($reversal_issues);
+                            $showVoidActions = ($showFinanceForms && !empty($can_reverse) && ($refundAvailable || !empty($voidable))) || !empty($reversal_issues);
                             $historyWidths[] = 20 - ($isInvoice ? 11 : 0) + ($showVoidActions ? 0 : 9);
                             if ($showVoidActions) $historyWidths[] = 9;
                         ?>
                         <table class="studio-grid fr-table" data-stack-records data-grid-widths="<?= implode(',', $historyWidths) ?>">
                     <thead >
                         <tr>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.date') ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['type']) ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.method') ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.date') ?></th>
+                            <th scope="col"><?= esc($ui['type']) ?></th>
+                            <th scope="col"><?= lang('Finance.method') ?></th>
                             <th scope="col"><?= esc(lang('Finance.liquidityAccount')) ?></th>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.recordedBy') ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['enteredAmount']) ?></span>
-                                </div>
-                            </th>
-                            <th >
-                                <div >
-
-                                    <span><?= esc($ui['baseAmount']) ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.recordedBy') ?></th>
+                            <th scope="col"><?= esc($ui['enteredAmount']) ?></th>
+                            <th scope="col"><?= esc($ui['baseAmount']) ?></th>
                             <?php if ($isInvoice): ?><th scope="col"><?= esc(lang('Finance.dueAfterEntry')) ?></th><?php endif ?>
-                                    <th >
-                                <div >
-
-                                    <span><?= lang('Finance.notes') ?></span>
-                                </div>
-                            </th>
+                                    <th scope="col"><?= lang('Finance.notes') ?></th>
                             <?php if ($showVoidActions): ?>
-                            <th >
-                                <div >
-
-                                    <span><?= lang('Finance.actions') ?></span>
-                                </div>
-                            </th>
+                            <th scope="col"><?= lang('Finance.actions') ?></th>
                             <?php endif; ?>
                         </tr>
                     </thead>
                     <tbody class="fr-lines">
-                        <?php if (!empty($payments)): ?>
                             <?php foreach ($payments as $payment): ?>
                             <?php
                                 $type = $payment['type'] ?? 'payment';
@@ -1264,11 +1187,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     <?php if (($selectedReceiptId ?? 0) === (int) $payment['id']): ?>
                                         <small class="rl-history-badge"><?= esc(lang('ReceiptLink.selectedReceipt')) ?></small>
                                     <?php endif ?>
-                                    <?php if (($receiptDetails[$payment['id']]['type'] ?? '') === 'payment'): ?>
-                                            <?php $receiptAction((int) $payment['id']); ?>
-                                        <?php else: ?>
-                                            <bdi dir="ltr">#<?= (int) $payment['id'] ?></bdi>
-                                        <?php endif ?>
+                                    <?php $receiptAction((int)$payment['id']); ?>
                                 </td>
                                 <td >
                                     <span >
@@ -1286,7 +1205,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     <?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?>
                                 </td>
                                 <td >
-                                    <?php if (isset($payment['amount_original'])): ?>
+                                    <?php if (ProviderCurrencySummary::currency($payment['booked_unit'] ?? null) === 'UNKNOWN'): ?>
+                                        <bdi dir="ltr"><?= esc($prefix . $receiptAmounts($payment)[0]) ?></bdi>
+                                        <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($payment['exchange_rate'] ?? null)) ?></bdi>
+                                        <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+                                    <?php elseif (isset($payment['amount_original'])): ?>
                                     <bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount_original'], $payment['currency'] ?? null)) ?></bdi>
                                     <?php if (isset($payment['exchange_rate']) && (($payment['currency'] ?? null) !== ($payment['booked_unit'] ?? null) || (float) $payment['exchange_rate'] !== 1.0)): ?>
                                         <?= esc(lang('Finance.rateShort')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::rate($payment['exchange_rate'])) ?></bdi>
@@ -1316,15 +1239,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 </td>
                                 <?php if ($showVoidActions): ?>
                                 <td >
-                                    <?php if ($showFinanceForms && isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
-                                        <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
-                                            <?php $receiptId = (int) $payment['id']; ?>
-                                            <a class="button secondary receipt-copy" href="<?= esc(workflow_context_url('finance/' . (int) $finance['id'] . '?correct_receipt=' . $receiptId, $return_to ?? null) . '#receipt-' . $receiptId, 'attr') ?>">
-                                                <?= esc(lang('ReceiptLink.correct')) ?> <bdi dir="ltr">#<?= $receiptId ?></bdi>
-                                            </a>
-                                        <?php else: ?>
-                                            <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"><?= esc(lang('Finance.voidPayment')) ?></button>
-                                        <?php endif ?>
+                                    <?php if ($showFinanceForms && !empty($can_reverse) && isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
+                                        <?php $paymentActions((int)$payment['id']); ?>
                                     <?php elseif (!empty($reversal_issues[$payment['id']])): ?>
                                         <small class="rl-meta"><?= esc($reversalReason($reversal_issues[$payment['id']])) ?></small>
                                     <?php endif; ?>
@@ -1332,26 +1248,20 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif; ?>
                             </tr>
                             <?php endforeach; ?>
-                        <?php else: ?>
-                            <tr>
-                                <?php $emptyColspan = count($historyWidths); ?>
-                                <td colspan="<?= $emptyColspan ?>" >
-                                    <?= lang('Finance.settlementHistoryEmpty') ?>
-                                </td>
-                            </tr>
-                        <?php endif; ?>
                     </tbody>
                 </table>
                 </div>
             </div>
+            <?php else: ?>
+                <p><?= esc(lang('Finance.settlementHistoryEmpty')) ?></p>
+            <?php endif ?>
         </div>
-
         <?php endif; ?>
 </div>
 <?php if ($showFinanceForms): ?>
     <?php if ($canRecordPayment) include APPPATH.'Views/finance/partials/modal_paymentModal.php'; ?>
 
-    <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
+    <?php if ($isInvoice && $refundAvailable): ?>
     <?php include APPPATH.'Views/finance/partials/modal_refundModal.php'; ?>
     <?php endif; ?>
 <?php endif; ?>
@@ -1376,9 +1286,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php include APPPATH.'Views/finance/partials/field_widgets.php'; ?>
+<?php include APPPATH.'Views/components/clinic_dates.php'; ?>
 <?php if($showFinanceForms||$showProviderPayoutForms): ?><?= view('components/studio_finance_task_assets') ?><?php endif; ?>
 <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php include APPPATH.'Views/finance/partials/record_runtime.php'; ?>
+<?php if ($correctable): ?>
+<script src="<?= base_url('assets/js/studio-invoice-correction.js') ?>?v=<?= asset_version('assets/js/studio-invoice-correction.js') ?>" defer></script>
+<?php endif ?>
+<?php if ($correctable || !empty($receipt_panel['can_replace'])): ?>
+<script src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= asset_version('assets/js/studio-patient-picker.js') ?>" defer></script>
+<?php endif ?>
 <script src="<?= base_url('assets/js/studio-finance-controls.js') ?>?v=<?= esc(asset_version('assets/js/studio-finance-controls.js')) ?>" defer></script>
 <?= $this->endSection() ?>

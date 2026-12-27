@@ -90,7 +90,8 @@ $usableNowCents = array_key_exists('usable_now_cents', $panel) ? $panel['usable_
 $classificationInfo = is_array($panel['classification'] ?? null) ? $panel['classification'] : [];
 $classStatus = (string) ($classificationInfo['status'] ?? '');
 $requiresClassification = !empty($classificationInfo['requires_classification']);
-$canClassify = !empty($classificationInfo['can_classify']);
+$classificationClosed = !empty($classificationInfo['closed']);
+$canClassify = !$classificationClosed && !empty($classificationInfo['can_classify']);
 $evidenceNeeded = (string) ($panel['evidence_needed'] ?? ($classificationInfo['evidence_needed'] ?? ''));
 $reviewerRole = (string) ($panel['reviewer_role'] ?? ($classificationInfo['reviewer_role'] ?? ''));
 $isVoid = !empty($funds['void']) || !empty($panel['void']);
@@ -98,14 +99,19 @@ $netBacked = max(0, $totalCents - ($isVoid ? $totalCents : $refundedCents));
 $canApplyNow = $writesEnabled && $canEdit && $supportsOp('apply') && !$isVoid && $freeCents > 0
     && (!array_key_exists('usable_now_cents', $panel) || ($usableNowCents !== null && (int) $usableNowCents > 0));
 $canRefundNow = $writesEnabled && $canEdit && $supportsOp('refund') && !$isVoid && !$requiresClassification;
+$refundTask = $supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0));
 $numbers = array_column($history, 'invoice_number', 'invoice_id');
 
 $liquidityOptions = $panel['liquidity_account_options'] ?? ($liquidity_account_options ?? []);
+$accountLabel = static function (string $key) use ($liquidityOptions): string {
+    if (trim($key) === '') return lang('Finance.unknown');
+    if (trim((string)($liquidityOptions[$key] ?? '')) !== '') return $liquidityOptions[$key];
+    if (!in_array($key, FinanceTreasuryService::ACCOUNTS, true)) return $key;
+    $label = lang('Finance.liquidityAccount.' . $key);
+    return $label !== 'Finance.liquidityAccount.' . $key ? $label : $key;
+};
 if (!$liquidityOptions) {
-    foreach (FinanceTreasuryService::ACCOUNTS as $accountKey) {
-        $label = lang('Finance.liquidityAccount.' . $accountKey);
-        $liquidityOptions[$accountKey] = $label !== 'Finance.liquidityAccount.' . $accountKey ? $label : $accountKey;
-    }
+    foreach (FinanceTreasuryService::ACCOUNTS as $key) $liquidityOptions[$key] = $accountLabel($key);
 }
 
 if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($panel['restricted_reason']) && empty($panel['message'])) {
@@ -113,6 +119,8 @@ if (!$funds && !$review && !$history && empty($panel['restricted']) && empty($pa
 }
 
 $reasonOptionsByOp = [
+    'replace' => [$tRaw('incorrectDetails'), $tRaw('reasonOther')],
+    'transfer' => [$tRaw('incorrectPatient'), $tRaw('reasonOther')],
     'apply' => [
         $tRaw('reasonSeparate'),
         $tRaw('reasonOther'),
@@ -155,6 +163,7 @@ $renderClassifyForm = static function (array $targetClasses, string $summaryKey,
               <?php if ($hasDraftReason): ?>data-rl-has-draft="1"<?php endif ?>>
             <?= csrf_field() ?>
             <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
+            <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
             <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
             <input type="hidden" name="page" value="<?= $pageNum ?>">
             <input type="hidden" name="operation" value="classify">
@@ -243,7 +252,6 @@ $jsConfig = [
         <div class="rl-notice rl-notice--status" role="status" tabindex="-1" autofocus>
             <strong><?= $msgText((string) $panel['message']) ?></strong>
             <?php if ($panel['message'] === 'saved' && $canApplyNow): ?>
-                <p><?= $t('savedNextApply') ?></p>
                 <a class="button secondary" href="<?= esc($linkUrl(['correct' => 1, 'receipt_action' => 'apply']), 'attr') ?>"><?= $t('continueApply') ?></a>
             <?php endif ?>
         </div>
@@ -255,14 +263,21 @@ $jsConfig = [
         </div>
     <?php endif ?>
 
+    <?php if ($classificationClosed && $canEdit && !$review): ?>
+        <p class="rl-notice rl-notice--warning"><?= $t('classificationClosed') ?></p>
+    <?php endif ?>
+
     <?php if ($review):
         $preview = $review['preview'];
         [$file, $first, $last] = $preview['identity'];
         $operation = (string) ($preview['operation'] ?? '');
+        $replacement = $preview['replacement'] ?? null;
+        $titleKey = $replacement['kind'] ?? $operation;
         $knownOp = isset($opHistoryKeys[$operation]);
         $isClassifyOp = $operation === 'classify';
         $isDangerOp = in_array($operation, ['void', 'refund'], true);
-        $canConfirm = $writesEnabled && $canEdit && ($knownOp || $isClassifyOp);
+        $canConfirm = $writesEnabled && $canEdit && ($knownOp || ($isClassifyOp && !$classificationClosed))
+            && ($operation !== 'void' || ($supportsOp('void') && (!$replacement || !empty($panel['can_replace']))));
         $previewNote = is_string($preview['note'] ?? null) ? trim($preview['note']) : '';
         $previewDate = (string) ($preview['effective_date'] ?? ($preview['business_date'] ?? ($preview['date'] ?? '')));
         $previewReceiptDate = (string) ($preview['receipt_date'] ?? $receiptDate);
@@ -276,13 +291,24 @@ $jsConfig = [
                 <?php if ($isClassifyOp): ?>
                     <?= $t('classify') ?> · <?= $t($previewClass === 'separate_income' ? 'class_classified_income' : 'class_classified_advance') ?>
                 <?php else: ?>
-                    <?= $t($knownOp ? $operation : 'correct') ?> · <bdi dir="ltr"><?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
+                    <?= $t($knownOp ? $titleKey : 'correct') ?> · <bdi dir="ltr"><?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
                 <?php endif ?>
             </h2>
-            <?php if ($knownOp || $isClassifyOp): ?>
+            <?php if ($replacement): ?>
+                <p><strong><?= $t('correctedPayment') ?> · <bdi><?= esc(implode(' ', array_slice($replacement['identity'], 1))) ?></bdi>
+                    <bdi dir="ltr"><?= esc($replacement['identity'][0]) ?></bdi></strong>
+                    · <bdi dir="ltr"><?= esc($replacement['amount'].' '.$preview['unit']) ?></bdi>
+                    · <?= esc(lang('Finance.'.($replacement['method'] === 'bank_transfer' ? 'bankTransferShort' : $replacement['method']))) ?>
+                    · <?= esc($accountLabel((string)($replacement['account'] ?? ''))) ?>
+                    · <bdi dir="ltr"><?= esc($replacement['date']) ?></bdi></p>
+                <p><?= $t('originalAccount') ?> <bdi><?= esc($accountLabel($previewAccount)) ?></bdi></p>
+                <p><?= $t('replacementCredit') ?>
+                    <strong><bdi dir="ltr"><?= esc(($replacement['available'] ?? $replacement['amount']).' '.$preview['unit']) ?></bdi></strong>
+                </p>
+            <?php elseif ($knownOp || $isClassifyOp): ?>
                 <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
                     <strong><?= $t($operation === 'void' ? 'noRefund' : ($operation === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
-                    <span><?= $t('effect_' . $operation) ?></span>
+                    <?php if ($operation !== 'void'): ?><span><?= $t('effect_' . $operation) ?></span><?php endif ?>
                 </p>
             <?php endif ?>
             <dl class="rl-summary-grid">
@@ -300,20 +326,20 @@ $jsConfig = [
                     <dd><bdi dir="ltr"><?= esc($previewDate) ?></bdi></dd>
                 </div>
                 <?php endif ?>
+                <?php if ($operation !== 'void'): ?>
                 <div>
                     <dt><?= $t('moneyDirection') ?></dt>
                     <dd>
                         <?php if ($operation === 'refund'): ?>
                             <bdi dir="ltr">-<?= esc($preview['amount'] . ' ' . $preview['unit']) ?></bdi>
                             <?php if ($previewMethod !== ''): ?> · <?= esc(lang('Finance.' . ($previewMethod === 'bank_transfer' ? 'bankTransferShort' : $previewMethod))) ?><?php endif ?>
-                            <?php if ($previewAccount !== '' && isset($liquidityOptions[$previewAccount])): ?> · <?= esc($liquidityOptions[$previewAccount]) ?><?php endif ?>
-                        <?php elseif ($operation === 'void'): ?>
-                            <?= $t('noRefund') ?>
+                            <?php if ($previewAccount !== ''): ?> · <?= esc($accountLabel($previewAccount)) ?><?php endif ?>
                         <?php else: ?>
                             <?= $t('noCashChanges') ?>
                         <?php endif ?>
                     </dd>
                 </div>
+                <?php endif ?>
                 <div>
                     <dt><?= $t('reason') ?></dt>
                     <dd><bdi><?= esc($preview['reason']) ?></bdi></dd>
@@ -333,12 +359,15 @@ $jsConfig = [
             <?php endif ?>
             <?php if (!empty($preview['released_links']) && is_array($preview['released_links'])): ?>
                 <div class="rl-notice rl-notice--warning">
-                    <strong><?= $t('releasedLinksHeading') ?></strong>
+                    <strong><?= $t($replacement ? 'appliedBeforeAfter' : 'releasedLinksHeading') ?></strong>
                     <ul>
                         <?php foreach ($preview['released_links'] as $rel): ?>
                             <li>
-                                <?= $t('invoice') ?> <bdi dir="ltr"><?= esc($rel['invoice_number'] ?? ('#' . (int) ($rel['invoice_id'] ?? 0))) ?></bdi>
+                                <?= $t('invoice') ?> <bdi dir="ltr"><?= esc($rel['invoice_number'] ?? lang('Finance.unknown')) ?></bdi>
                                 · <bdi dir="ltr"><?= esc((string) ($rel['amount'] ?? '') . ' ' . $preview['unit']) ?></bdi>
+                                <?php if ($replacement): ?>
+                                    · <?= $t('appliedAfter') ?> <bdi dir="ltr"><?= esc(Money::decimal($replacement['retained_cents'][$rel['invoice_id']] ?? 0).' '.$preview['unit']) ?></bdi>
+                                <?php endif ?>
                             </li>
                         <?php endforeach ?>
                     </ul>
@@ -346,11 +375,19 @@ $jsConfig = [
             <?php endif ?>
             <?php if (!empty($preview['changes'])): ?>
                 <div class="rl-changes" role="region" aria-label="<?= $t('before') ?> / <?= $t('after') ?>">
-                    <?php foreach ($preview['changes'] as $change): ?>
+                    <?php foreach ($preview['changes'] as $invoiceId=>$change): ?>
                         <div class="rl-change-row">
+                            <?php if (isset($panel['affected_invoices'][$invoiceId])): ?>
+                                <p class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></p>
+                            <?php endif ?>
                             <span class="rl-change-doc"><?= $t('invoice') ?> <bdi dir="ltr"><?= esc($change['number']) ?></bdi></span>
+                            <?php if (isset($change['credit_before'])): ?>
+                                <span><?= esc(lang('InvoiceCorrections.patientCredit')) ?> <bdi dir="ltr"><?= esc($change['credit_before'].' '.$preview['unit']) ?></bdi></span>
+                                <strong><?= $t('creditAfter') ?> <bdi dir="ltr"><?= esc($change['credit_after'].' '.$preview['unit']) ?></bdi></strong>
+                            <?php else: ?>
                             <span><?= $t('before') ?> <bdi dir="ltr"><?= esc($change['before'] . ' ' . $preview['unit']) ?></bdi></span>
                             <strong><?= $t('after') ?> <bdi dir="ltr"><?= esc($change['after'] . ' ' . $preview['unit']) ?></bdi></strong>
+                            <?php endif ?>
                         </div>
                     <?php endforeach ?>
                 </div>
@@ -363,11 +400,12 @@ $jsConfig = [
                 <form method="post" action="<?= $action ?>" class="rl-confirm-form" data-rl-confirm-form>
                     <?= csrf_field() ?>
                     <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
+                    <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
                     <input type="hidden" name="key" value="<?= esc($review['input']['key'], 'attr') ?>">
                     <input type="hidden" name="confirm" value="1">
                     <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
                     <div class="rl-actions">
-                        <button type="submit" class="button primary<?= $isDangerOp ? ' rl-button-danger' : '' ?>" data-rl-submit><?= $t('confirm_' . $operation) ?></button>
+                        <button type="submit" class="button primary<?= $isDangerOp ? ' rl-button-danger' : '' ?>" data-rl-submit><?= $t('confirm_' . $titleKey) ?></button>
                         <?php $backPage = max(1, (int) ($review['page'] ?? ($panel['return_page'] ?? ($choices['page'] ?? 1)))); ?>
                         <a class="button secondary" data-rl-back-to-actions data-rl-preserves-draft="<?= !empty($panel['draft_preserved']) ? '1' : '0' ?>" href="<?= esc($linkUrl(['correct' => 1, 'page' => $backPage > 1 ? $backPage : null, 'draft' => (!empty($panel['draft_preserved']) && isset($review['draft_ref'])) ? $review['draft_ref'] : null]), 'attr') ?>"><?= $t('backToActions') ?></a>
                         <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
@@ -375,7 +413,12 @@ $jsConfig = [
                 </form>
             <?php else: ?>
                 <div class="rl-notice rl-notice--warning" role="status">
-                    <p><?= $t(!$writesEnabled ? 'writesDisabled' : 'restricted') ?></p>
+                    <p><?= $t(match (true) {
+                        !$writesEnabled => 'writesDisabled',
+                        $isClassifyOp && $classificationClosed => 'classificationClosed',
+                        !empty($panel['own_day_only']) => 'ownDayOnly',
+                        default => 'restricted',
+                    }) ?></p>
                 </div>
                 <div class="rl-actions">
                     <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>
@@ -508,6 +551,12 @@ $jsConfig = [
         <?php if ($canRefundNow && $hasMultipleRefundSources && $hasRefundableWithRelease && $refundableWithReleaseCents > $refundableCents): ?>
             <p class="rl-meta"><?= $t('refundMultiSourceHint') ?></p>
         <?php endif ?>
+        <?php if ($requiresClassification && $classStatus === 'unclassified_historical'): ?>
+            <p class="rl-notice rl-notice--warning"><?= $t('classifyWarning') ?></p>
+            <?php if ($canShowClassify && !$choices): ?>
+                <?php $renderClassifyForm(['patient_advance', 'separate_income'], 'classify'); ?>
+            <?php endif ?>
+        <?php endif ?>
         <?php if ($classStatus === 'classified_advance' || (!$writesEnabled && in_array($classStatus, ['classified_income', 'unclassified_historical'], true))): ?>
             <p class="rl-meta"><strong><?= $t('class_' . $classStatus) ?></strong></p>
         <?php endif ?>
@@ -518,7 +567,10 @@ $jsConfig = [
             <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
         <?php endif ?>
 
-        <?php if ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
+        <?php if (!empty($panel['own_day_only'])): ?><p class="rl-meta"><?= $t('ownDayOnly') ?></p><?php endif ?>
+        <?php if ($isVoid && !empty($panel['replacement_id'])): ?>
+            <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$panel['replacement_id']), 'attr') ?>"><?= $t('correctedPayment') ?></a>
+        <?php elseif ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
             && ($record['transaction_type'] ?? '') === 'payment' && $writesEnabled && $canEdit): ?>
             <?php
             $canFindPatient = ($panel['can_find_patient'] ?? false) === true;
@@ -545,12 +597,19 @@ $jsConfig = [
                 <?php endif ?>
             </div>
         <?php elseif (!$writesEnabled || !$canEdit || !$allowedOps): ?>
-            <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices): ?>
+            <?php if ($writesEnabled && $canEdit && !$allowedOps && !$choices && !$canShowClassify): ?>
                 <p class="rl-meta"><?= $t('noEligibleActions') ?></p>
             <?php endif ?>
         <?php elseif (!$choices): ?>
             <div class="rl-actions">
-                <a class="button primary" href="<?= esc($linkUrl(['correct' => 1]), 'attr') ?>"><?= $t('correct') ?></a>
+                <?php foreach (['apply'=>$canApplyNow, 'refund'=>$refundTask, 'void'=>$supportsOp('void')] as $op=>$enabled): ?>
+                    <?php if ($enabled): ?>
+                        <a class="button secondary" href="<?= esc($linkUrl(['correct'=>1, 'receipt_action'=>$op]), 'attr') ?>"><?= $t($op) ?></a>
+                    <?php endif ?>
+                <?php endforeach ?>
+                <?php if (array_diff($allowedOps, ['apply','refund','void']) || !empty($panel['can_replace']) || $canShowClassify || (!$canApplyNow && !$refundTask && !$supportsOp('void'))): ?>
+                    <a class="button secondary" href="<?= esc($linkUrl(['correct'=>1]), 'attr') ?>"><?= esc(lang('Finance.morePaymentActions')) ?></a>
+                <?php endif ?>
             </div>
         <?php else:
             $onlySource = count($linkedMap) === 1 ? (int) array_key_first($linkedMap) : null;
@@ -563,7 +622,6 @@ $jsConfig = [
             $eligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $eligibleChoiceRows);
             $ineligibleChoiceRows = array_values(array_filter($choiceRows, static fn(array $c): bool => !$isChoiceEligible($c)));
             $ineligibleChoiceIds = array_map(static fn(array $c): int => (int) $c['id'], $ineligibleChoiceRows);
-            $onlyChoiceId = ($choicePages === 1 && count($choiceRows) === 1 && count($eligibleChoiceRows) === 1) ? (int) $eligibleChoiceRows[0]['id'] : null;
             $choiceReasonText = static function (array $choice) use ($tRaw): string {
                 $reasonKey = is_string($choice['ineligible_reason'] ?? null) && $choice['ineligible_reason'] !== ''
                     ? $choice['ineligible_reason']
@@ -586,7 +644,7 @@ $jsConfig = [
                             data-due-cents="<?= Money::cents($choice['due']) ?>"
                             <?php if (!$eligible): ?>disabled data-rl-ineligible="1" data-rl-ineligible-reason="<?= esc($reasonText, 'attr') ?>"<?php endif ?>
                             <?= ($eligible && $selectedId === $choiceId) ? 'selected' : '' ?>>
-                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?><?php if (!$eligible): ?> — <?= esc($reasonText) ?><?php endif ?>
+                        <?= esc($choice['number'] . ' · ' . $choice['date'] . ' · ' . $dueDecimal . ' ' . $unit) ?><?php if (!empty($choice['source_review'])): ?> · <?= esc(lang('Finance.sourceReviewRequired')) ?><?php endif ?><?php if (!$eligible): ?> — <?= esc($reasonText) ?><?php endif ?>
                     </option>
                 <?php endforeach ?>
             <?php };
@@ -594,15 +652,18 @@ $jsConfig = [
             // Strictly driven by server-supplied $allowedOps plus eligible destination choices.
             $tasks = [];
             if ($supportsOp('apply') && $eligibleChoiceRows && $freeCents > 0) $tasks[] = 'apply';
-            if ($supportsOp('move') && $linkedMap && array_diff($eligibleChoiceIds, [$onlySource])) $tasks[] = 'move';
+            if ($supportsOp('move') && \App\Services\StandaloneReceiptProjection::canMove(array_keys($linkedMap), array_flip($eligibleChoiceIds))) $tasks[] = 'move';
             if ($supportsOp('release') && $linkedMap) $tasks[] = 'release';
-            if ($supportsOp('refund') && ($hasRefundableWithRelease ? $refundableWithReleaseCents > 0 : (!$hasRefundable || $refundableCents > 0))) $tasks[] = 'refund';
-            if ($supportsOp('void') && !$isVoid) $tasks[] = 'void';
+            if ($refundTask) $tasks[] = 'refund';
+            if ($supportsOp('void') && !$isVoid) {
+                if (!empty($panel['can_replace'])) array_push($tasks, 'replace', 'transfer');
+                $tasks[] = 'void';
+            }
 
             // General correction is a choice. Only resume a permitted operation.
-            $defaultOpen = count($tasks) === 1 ? $tasks[0] : null;
-            if (!empty($continueApply) && in_array('apply', $tasks, true)) {
-                $defaultOpen = 'apply';
+            $defaultOpen = !isset($requestedOperation) && count($tasks) === 1 ? $tasks[0] : null;
+            if (in_array($requestedOperation ?? null, $tasks, true)) {
+                $defaultOpen = $requestedOperation;
             }
             $draft = is_array($panel['draft'] ?? null) ? $panel['draft'] : [];
             $draftOp = is_string($draft['operation'] ?? null) && in_array($draft['operation'], $tasks, true) ? $draft['operation'] : '';
@@ -636,15 +697,15 @@ $jsConfig = [
             $refundTreasury = new FinanceTreasuryService();
         ?>
             <h2 tabindex="-1" autofocus<?= $showChoices ? ' id="receipt-correction-heading"' : '' ?>>
-                <?= $t('correct') ?>
+                <?= $t($tasks === ['refund'] ? 'returnMoneyToPatient' : 'correct') ?>
                 <?php if ($showChoices): ?>
-                    <bdi dir="ltr">#<?= esc($record['transaction_id'] ?? $recordId) ?></bdi>
+                    <bdi dir="ltr"><?= isset($record['transaction_id']) ? '#'.esc($record['transaction_id']) : esc(lang('Finance.unknown')) ?></bdi>
                     <?php if ($totalCents > 0): ?>
                         <span><?= $t('netBacked') ?> <bdi dir="ltr"><?= esc(Money::decimal($netBacked) . ' ' . $unit) ?></bdi></span>
                     <?php endif ?>
                 <?php endif ?>
             </h2>
-            <p class="rl-meta"><?php if (in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
+            <p class="rl-meta"><?php if (empty($panel['can_replace']) && in_array('void', $tasks, true)): ?><?= $t('replacementHelp') ?><?php endif ?>
                 <?= $t('oneActionHint') ?> <?= $t('staleBalanceHint') ?></p>
 
             <?php if (!empty($choices['uncertain']) || !empty($choices['incompatible'])): ?>
@@ -677,7 +738,7 @@ $jsConfig = [
                             $page = $choicePage + $step;
                             if ($page < 1 || $page > $choicePages) continue; ?>
                             <a class="button secondary" data-rl-pager-link href="<?= esc($linkUrl([
-                                'correct' => 1, 'page' => $page, 'receipt_action' => !empty($continueApply) ? 'apply' : null,
+                                'correct' => 1, 'page' => $page, 'receipt_action' => $defaultOpen,
                             ]), 'attr') ?>"><?= $t($label) ?></a>
                         <?php endforeach ?>
                     </div>
@@ -689,7 +750,15 @@ $jsConfig = [
                 <p class="rl-notice rl-notice--restricted"><?= $t('noEligibleActions') ?></p>
             <?php endif ?>
 
-            <?php foreach ($tasks as $op):
+            <?php
+            $secondary = array_values(array_intersect(['move', 'release', 'transfer'], $tasks));
+            if (count($secondary) === count($tasks)) $secondary = [];
+            $tasks = array_merge(array_diff($tasks, $secondary), $secondary);
+            foreach ($tasks as $op):
+                if ($op === ($secondary[0] ?? null)): ?>
+                    <details <?= in_array($defaultOpen, $secondary, true) ? 'open' : '' ?>>
+                        <summary><?= esc(lang('Finance.morePaymentActions')) ?></summary>
+                <?php endif;
                 $isDangerOp = in_array($op, ['void', 'refund'], true);
                 $isDraftOp = $op === $draftOp;
                 $draftHasValues = false;
@@ -707,7 +776,7 @@ $jsConfig = [
                     }
                 }
 
-                $selectedTarget = $op === 'apply' ? $onlyChoiceId : null;
+                $selectedTarget = null;
                 if ($isDraftOp && in_array($op, ['apply', 'move'], true) && array_key_exists('target', $draft) && $draft['target'] !== '' && $draft['target'] !== null) {
                     $candTarget = is_scalar($draft['target']) && preg_match('/^[1-9][0-9]*$/D', (string) $draft['target']) ? (int) $draft['target'] : 0;
                     if ($candTarget > 0 && in_array($candTarget, $choiceIds, true) && !($op === 'move' && $candTarget === $selectedFrom)) {
@@ -734,6 +803,22 @@ $jsConfig = [
                 $draftSplit = ($isDraftOp && $op === 'apply') ? $normalizeDraftAmount($draft['split'] ?? null) : '';
                 if ($draftAmount !== '' || $draftSplit !== '') {
                     $draftHasValues = true;
+                }
+
+                // Suggestions use only the displayed, verified invoices. Never replace a retry.
+                $suggested = $op === 'apply' && !$draft && empty($panel['message']) && $choicePage === 1
+                    && !empty($eligibleChoiceRows[0]['date']);
+                if ($suggested) {
+                    $first = $eligibleChoiceRows[0];
+                    $selectedTarget = (int) $first['id'];
+                    $amount = min($freeCents, Money::nonNegative($first['due']));
+                    $draftAmount = Money::decimal($amount);
+                    $remaining = $freeCents - $amount;
+                    if ($remaining > 0 && !empty($eligibleChoiceRows[1]['date'])) {
+                        $second = $eligibleChoiceRows[1];
+                        $selectedSecond = (int) $second['id'];
+                        $draftSplit = Money::decimal(min($remaining, Money::nonNegative($second['due'])));
+                    }
                 }
 
                 $draftMethod = '';
@@ -774,26 +859,26 @@ $jsConfig = [
                       <?php if ($op === 'refund' && $hasRefundableWithRelease): ?>data-rl-refundable-with-release-cents="<?= $refundableWithReleaseCents ?>"<?php endif ?>>
                     <?= csrf_field() ?>
                     <input type="hidden" name="rendered_clinic_id" value="<?= $clinic ?>">
+                    <input type="hidden" name="rendered_context" value="<?= \App\Libraries\StudioContext::marker() ?>">
                     <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
                     <input type="hidden" name="page" value="<?= $choicePage ?>">
                     <input type="hidden" name="operation" value="<?= $op ?>">
                     <?php if ($panelReturnTo !== null): ?><input type="hidden" name="return_to" value="<?= esc($panelReturnTo, 'attr') ?>"><?php endif ?>
 
-                    <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
-                        <strong><?= $t($op === 'void' ? 'noRefund' : ($op === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
-                    </p>
 
                     <?php foreach ($staleWarnings as $staleKey): ?>
                         <p class="rl-notice rl-notice--warning" role="status"><?= $t($staleKey) ?></p>
                     <?php endforeach ?>
 
-                    <?php if ($op === 'void' && $linkedMap): ?>
+                    <?php if ($op === 'replace' && $linkedMap): ?>
+                        <p class="rl-meta"><?= $t(count($linkedMap) === 1 ? 'retainSingle' : 'retainSplit') ?></p>
+                    <?php elseif (in_array($op, ['void','transfer'], true) && $linkedMap): ?>
                         <div class="rl-notice rl-notice--warning">
-                            <p><?= $t('voidWillRestore') ?></p>
+                            <p><?= $t($op === 'transfer' ? 'transferWillRestore' : 'voidWillRestore') ?></p>
                             <ul>
                                 <?php foreach ($linkedMap as $invId => $invCents): ?>
                                     <li>
-                                        <?= $t('invoice') ?> <bdi dir="ltr"><?= esc($numbers[$invId] ?? ('#' . (int) $invId)) ?></bdi>
+                                        <?= $t('invoice') ?> <bdi dir="ltr"><?= esc($numbers[$invId] ?? lang('Finance.unknown')) ?></bdi>
                                         · <bdi dir="ltr"><?= esc(Money::decimal((int) $invCents) . ' ' . $unit) ?></bdi>
                                     </li>
                                 <?php endforeach ?>
@@ -801,8 +886,8 @@ $jsConfig = [
                         </div>
                     <?php endif ?>
 
-                    <?php if ($op === 'apply'): ?>
-                        <p class="rl-meta"><?= $t('applyOneHelp') ?></p>
+                    <?php if ($op === 'apply' && ($suggested || count($eligibleChoiceRows) > 1)): ?>
+                        <p class="rl-meta"><?= $t($suggested ? 'suggestOldest' : 'applyOneHelp') ?></p>
                     <?php endif ?>
 
                     <?php if ($op === 'move' || $op === 'release' || ($op === 'refund' && $linkedMap)):
@@ -836,7 +921,13 @@ $jsConfig = [
                         </div>
                     <?php endif ?>
 
-                    <?php if ($op !== 'void'):
+                    <?php if ($op === 'replace'): ?>
+                        <?php $values = ($isDraftOp ? $draft : []) + ['new_amount'=>$record['total_amount'], 'new_method'=>$record['payment_method'], 'new_date'=>$record['paid_date']]; ?>
+                        <?= view('finance/partials/replacement_terms', ['values'=>$values, 'panel'=>$panel]) ?>
+                    <?php elseif ($op === 'transfer'): ?>
+                        <label for="replacementPatient"><?= $t('transfer') ?></label>
+                        <?= view('finance/partials/destination_patient', ['isDraftOp'=>$isDraftOp, 'panel'=>$panel]) ?>
+                    <?php elseif ($op !== 'void'):
                         $refundFromRequired = $op === 'refund' && $linkedMap && $hasRefundable && $refundableCents === 0 && $refundableWithReleaseCents > 0;
                         $refundHelpKey = 'refundAmountHelp';
                         $initialRefundCap = $refundableCents;
@@ -957,6 +1048,7 @@ $jsConfig = [
                 </form>
             </details>
             <?php endforeach ?>
+            <?php if ($secondary): ?></details><?php endif ?>
             <?php if ($canShowClassify && in_array($classStatus, ['unclassified_historical', 'classified_advance'], true)):
                 $classifyTargets = $classStatus === 'classified_advance' ? ['separate_income'] : ['patient_advance', 'separate_income'];
                 $classifyLabel = $classStatus === 'classified_advance' ? 'reclassify' : 'classify';

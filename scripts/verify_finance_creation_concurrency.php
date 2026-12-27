@@ -52,8 +52,8 @@ if (!class_exists(\App\Services\FinanceCreationGuard::class)) {
 if (!method_exists(\App\Models\FinanceModel::class, 'lockFinanceCreationIdentity')) {
     throw new RuntimeException('FinanceModel lockFinanceCreationIdentity callback is absent.');
 }
-if (!method_exists(\App\Models\FinanceModel::class, 'lockInvoiceCreationIdentity')) {
-    throw new RuntimeException('FinanceModel lockInvoiceCreationIdentity callback is absent.');
+if (!method_exists(\App\Models\FinanceModel::class, 'lockFinanceCreationIdentity')) {
+    throw new RuntimeException('FinanceModel lockFinanceCreationIdentity callback is absent.');
 }
 
 $db->query('SET SESSION innodb_lock_wait_timeout=8');

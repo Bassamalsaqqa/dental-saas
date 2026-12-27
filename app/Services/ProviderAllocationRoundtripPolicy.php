@@ -78,7 +78,7 @@ final class ProviderAllocationRoundtripPolicy
     }
 
     /** Canonical exact cents; trailing zeros/exponents are representations, not rounding. */
-    private static function decimal(mixed $value): ?string
+    public static function decimal(mixed $value): ?string
     {
         if (is_float($value)) {
             if (!is_finite($value)) return null;

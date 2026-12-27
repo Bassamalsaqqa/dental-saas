@@ -59,7 +59,7 @@ final class AppointmentRoomReadPresentationTest extends TestCase
         foreach (['en','ar'] as $locale) {
             $xp=$this->render($locale,'room-record');
             $text=$xp->query('//a')->item(0)->textContent;
-            self::assertStringContainsString('#11 - Doctor snapshot',$text);
+            self::assertStringContainsString('Doctor snapshot - #11',$text);
             self::assertStringContainsString('#4 - Recorded <room>',$text);
             self::assertSame(0,$xp->query('//room')->length);
             self::assertSame(1,$xp->query('//a[contains(@href,"appointment/9")]')->length);
@@ -76,7 +76,10 @@ final class AppointmentRoomReadPresentationTest extends TestCase
             $dom=new \DOMDocument(); @$dom->loadHTML(implode("\n",$lines)); $xp=new \DOMXPath($dom);
             $room=$xp->query('//*[@data-visit-id="101"]//small[contains(@class,"resource-room")]');
             self::assertSame(1,$room->length);
-            self::assertStringContainsString('#4 - Recorded <room>',$room->item(0)->textContent);
+            self::assertSame('Recorded <room>', $room->item(0)->textContent);
+            $reference = '//*[@data-visit-id="101"]//small[contains(@class,"resource-reference")]/bdi[2]';
+            self::assertSame('#4 - Recorded <room>', $xp->evaluate('string('.$reference.')'));
+            self::assertSame('#4 - Recorded <room>', $xp->evaluate('string(//*[@data-visit-id="101"]/@data-room)'));
             self::assertSame(0,$xp->query('//room')->length);
         }
     }

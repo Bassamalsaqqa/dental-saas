@@ -13,7 +13,7 @@ $baseCurrency = (string) ($patient_command_base_currency ?? settings()->get('cur
 $currencyOptions = $patient_command_currency_options ?? [$baseCurrency];
 $chairOptions = $patient_command_chair_options ?? [];
 $treatmentTypes = $patient_command_treatment_types ?? [];
-$inventoryItems = $patient_command_inventory_items ?? [];
+$inventoryItems = $patient_command_inventory_items ?? null;
 $clinicProviders = $patient_command_clinic_providers ?? [];
 $clinicalChargeLines = $patient_command_clinical_charge_lines ?? [];
 $liquidityOptions = $patient_command_liquidity_account_options ?? [];
@@ -89,15 +89,19 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
                     <span><?= esc(lang('UI.newAppointment')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if (!empty($patientPaymentUrl) && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
-                <a class="<?= esc($buttonClass) ?>" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+            <?php if (!empty($creditOffer)): ?>
+                <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['quick'=>true]]) ?>
+            <?php endif ?>
+            <?php if (empty($coveredCredit) && !empty($patientPaymentUrl) && (!empty($singleInvoice) || !$v4Can('finance', 'create'))
+                && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
+                <a class="<?= esc($buttonClass) ?>" data-quick-payment href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang(!empty($creditOffer) ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?></a>
+            <?php endif ?>
+            <?php if ($v4Can('finance', 'create')): ?>
+                <button type="button" class="<?= esc($buttonClass) ?>" data-quick-payment data-app-drawer-open="patientPaymentDrawer"><?= esc(lang(!empty($coveredCredit) || !empty($singleInvoice) ? 'ReceiptLink.separatePayment' : (!empty($creditOffer) ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment'))) ?></button>
             <?php endif ?>
             <?php if($v4Can('finance','create')||($attachmentsEnabled&&$v4Can('patients','edit'))): ?>
             <div class="workspace-action-menu patient-more-actions"><button type="button" class="button secondary" popovertarget="patient-more-actions-panel"><?= esc(lang('Studio.patientMoreActions')) ?></button><nav id="patient-more-actions-panel" popover="auto" data-studio-menu-panel aria-label="<?= esc(lang('Studio.patientMoreActions'),'attr') ?>">
             <?php if ($v4Can('finance', 'create')): ?>
-                <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientPaymentDrawer">
-                    <span><?= esc(lang('Finance.otherMoneyReceived')) ?></span>
-                </button>
                 <button type="button" class="<?= esc($buttonClass) ?>" data-app-drawer-open="patientChargeDrawer">
                     <span><?= esc(lang('UI.addPatientCharge')) ?></span>
                 </button>
@@ -142,6 +146,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
     $canBookVisit = !empty($bookingContext['providers']) && !empty($bookingContext['rooms'])
         && empty($bookingContext['unavailable']) && ($bookingContext['schema_ready'] ?? true);
     $body = view('appointment/partials/form_fields', [
+        'manualTime' => !$v4Can('appointments', 'view'),
         'inPatientDrawer' => true,
         'contextual' => true,
         'booking_context' => $bookingContext,
@@ -196,7 +201,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
 
 <?php if ($v4Can('finance', 'create')): ?>
     <?php foreach ([
-        'patientPaymentDrawer' => ['payment', lang('Finance.otherMoneyReceived')],
+        'patientPaymentDrawer' => ['payment', lang('Finance.receiveInvoicePayment')],
         'patientChargeDrawer' => ['invoice', lang('UI.addPatientCharge')],
     ] as $drawerId => $config): ?>
         <?php
@@ -217,11 +222,13 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
         $reminder = $type === 'payment' ? view('finance/partials/receipt_handoff', [
             'isPayment' => true,
             'receiptInDrawer' => true,
+            'offerAllocation' => !empty($offerAllocation),
+            'paymentDraft' => $drawerPicker['restore'] ? ($financeRetry['draft'] ?? []) : [],
             'receiptPatientId' => (string) $patientId,
             'canReceiveInvoicePayment' => $v4Can('finance', 'view') && $v4Can('finance', 'edit'),
             'receiptReturned' => false,
         ]) : '';
-        $body = $formWrap($financeFormId, base_url('finance/store'), $reminder . view('finance/partials/form_fields', [
+        $body = $formWrap($financeFormId, base_url('finance/store'), view('finance/partials/form_fields', [
             'inPatientDrawer' => true,
             'financeRetry' => $drawerPicker['restore'] ? $financeRetry : null,
             'contextual' => true,
@@ -233,21 +240,23 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
             'base_currency' => $baseCurrency,
             'currency_options' => $currencyOptions,
             'liquidity_account_options' => $liquidityOptions,
+            'canAllocateProvider' => !empty($canAllocateProvider),
+            'commission_review' => !empty($commission_review),
             'clinic_providers' => $clinicProviders,
             'clinical_charge_lines' => $lines,
             'drawer_picker' => $drawerPicker,
             'is_rtl' => $isRtl,
-        ]), $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
+        ]) . $reminder, $returnTo, true, 'data-finance-calc data-provider-split data-base-currency="' . esc($baseCurrency) . '"');
         ?>
         <?= view('components/app_drawer', $drawerIdentity + [
             'id' => $drawerId,
             'title' => $title,
             'size' => 'wide',
             'body' => $body,
-            'footer' => $footer($drawerId, lang('Finance.createTransaction'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
+            'footer' => $footer($drawerId, lang($type === 'payment' ? 'Finance.recordPaymentLabel' : 'Finance.createInvoice'), $fullUrl('finance/create?transaction_type=' . $type), $financeFormId),
         ]) ?>
     <?php endforeach; ?>
-    <script defer src="<?= base_url('assets/js/context-provider-split.js') ?>?v=<?= esc(asset_version('assets/js/context-provider-split.js')) ?>"></script>
+    <script defer src="<?= base_url('assets/js/studio-provider-allocations.js') ?>?v=<?= esc(asset_version('assets/js/studio-provider-allocations.js')) ?>"></script>
     <script src="<?= base_url('assets/js/finance-calc.js') ?>?v=<?= esc(asset_version('assets/js/finance-calc.js')) ?>"></script>
 <?php endif; ?>
 

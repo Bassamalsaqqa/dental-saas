@@ -15,7 +15,7 @@ $patientGenderMap = [
     'female' => lang('UI.patientFemale'),
     'other' => lang('UI.patientOther'),
 ];
-$patientGenderLabel = $patientGenderMap[strtolower((string) ($patient['gender'] ?? 'other'))] ?? lang('UI.patientOther');
+$patientGenderLabel = $patientGenderMap[strtolower((string) ($patient['gender'] ?? ''))] ?? null;
 $patientStatusKeyMap = [
     'active' => 'patientStatusActive',
     'inactive' => 'patientStatusInactive',
@@ -28,8 +28,7 @@ $creatorName = trim(($patient['creator_first_name'] ?? '') . ' ' . ($patient['cr
 $memberSince = !empty($patient['created_at']) ? formatDate($patient['created_at']) : lang('UI.patientNotProvided');
 $patientPhone = !empty($patient['phone']) ? $patient['phone'] : lang('UI.patientNoPhone');
 $patientEmail = !empty($patient['email']) ? $patient['email'] : lang('UI.patientNoEmail');
-$patientCity = !empty($patient['city']) ? $patient['city'] : lang('UI.patientNotProvided');
-$patientAgeLabel = lang('UI.patientNotProvided');
+$patientAgeLabel = null;
 $birthDate = (string) ($patient['date_of_birth'] ?? '');
 $clinicDate = (string) ($workspaceSummary['clinic_today'] ?? '');
 $dob = DateTimeImmutable::createFromFormat('!Y-m-d', $birthDate);
@@ -58,52 +57,7 @@ $nextAppointmentLabel = empty($nextAppointment['appointment_date'])
     : trim(formatDate($nextAppointment['appointment_date']) . ' '
         . (!empty($nextAppointment['appointment_time']) ? formatTime($nextAppointment['appointment_time']) : ''));
 
-$financeTypeLabel = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientUnknown');
-    }
-
-    $localized = lang('Finance.' . $type);
-    if ($localized !== 'Finance.' . $type) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $type));
-};
-
-$financeMethodLabel = static function (?string $method): string {
-    $method = trim((string) $method);
-    if ($method === '') {
-        return lang('UI.patientNa');
-    }
-
-    $keyMap = [
-        'bank_transfer' => 'bankTransfer',
-    ];
-    $localized = lang('Finance.' . ($keyMap[$method] ?? $method));
-    if ($localized !== 'Finance.' . ($keyMap[$method] ?? $method)) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $method));
-};
-
-$financeStatusLabel = static function (?string $status): string {
-    $status = trim((string) $status);
-    if ($status === '') {
-        return lang('UI.patientNa');
-    }
-
-    $localized = lang('Finance.' . $status);
-    if ($localized !== 'Finance.' . $status) {
-        return $localized;
-    }
-
-    return ucfirst(str_replace('_', ' ', $status));
-};
-
-$treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatusLabel): array {
+$treatmentBillingMeta = static function (array $treatmentRow): array {
     $chargeId = (int) ($treatmentRow['clinical_charge_line_id'] ?? 0);
     $status = strtolower((string) ($treatmentRow['clinical_charge_status'] ?? ''));
     $amount = isset($treatmentRow['clinical_charge_amount']) ? (float) $treatmentRow['clinical_charge_amount'] : null;
@@ -138,11 +92,8 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         ];
     }
 
-    $isOpen = \App\Services\ClinicalChargeLineService::invoiceQuote([['currency' => $currency, 'net_production_amount' => $amount]]) && array_key_exists('clinical_charge_finance_id', $treatmentRow)
-        && \App\Models\ClinicalChargeLineModel::isOpen([
-            'status' => $treatmentRow['clinical_charge_status'] ?? null,
-            'finance_id' => $treatmentRow['clinical_charge_finance_id'],
-        ]);
+    $isOpen = !empty($treatmentRow['clinical_charge_ready'])
+        && \App\Services\ClinicalChargeLineService::invoiceQuote([['currency'=>$currency, 'net_production_amount'=>$amount]]);
     $isBilled = $status === 'invoiced' && $financeId > 0;
     $isPaid = $isBilled && $invoiceBalance <= 0.009 && in_array($invoiceStatus, ['paid', 'partial', 'pending', 'overdue'], true);
     $hasBalance = $isBilled && $invoiceBalance > 0.009;
@@ -165,7 +116,7 @@ $treatmentBillingMeta = static function (array $treatmentRow) use ($financeStatu
         'finance_id' => $financeId,
         'invoice_number' => $invoiceNumber,
         'invoice_status' => $invoiceStatus,
-        'invoice_status_text' => $invoiceStatus !== '' ? $financeStatusLabel($invoiceStatus) : '',
+        'invoice_status_text' => $invoiceStatus !== '' ? \App\Services\PatientLedgerActions::label($invoiceStatus) : '',
         'invoice_status_class' => $invoiceStatusClass,
         'paid_amount' => $invoicePaid,
         'paid_text' => \App\Services\ProviderCurrencySummary::native($invoicePaid, $invoiceUnit),
@@ -184,8 +135,6 @@ $unpaidBilledTreatmentCount = (int) $workspaceSummary['clinical_billing']['unpai
 
 $openInvoicesCount = $patient_account['open'] ?? null;
 $eligibleInvoices = $patient_account['eligible'] ?? [];
-$financialLedgerRows = [];
-$financeLookup = [];
 $moneyTrailForPatient = $money_trail ?? [];
 $clinicalSourcesByFinanceId = [];
 $providerPayoutsByFinanceId = [];
@@ -193,42 +142,9 @@ $sameDayClinicalByDate = [];
 $inventoryUsageByTreatmentId = [];
 $inventoryUsageByExaminationId = [];
 
-$providerPayoutName = static function (array $row): string {
-    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-    if ($name !== '') {
-        return $name;
-    }
+$providerPayoutName = money_trail_provider(...);
 
-    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
-    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
-};
-
-$inventoryUsageSummary = static function (array $row): string {
-    $items = json_decode((string) ($row['items_used'] ?? ''), true);
-    if (!is_array($items) || $items === []) {
-        return lang('UI.moneyTrailInventoryUsage');
-    }
-
-    $labels = [];
-    foreach (array_slice($items, 0, 2) as $item) {
-        if (!is_array($item)) {
-            continue;
-        }
-        $name = trim((string) ($item['item_name'] ?? ''));
-        $qty = trim((string) ($item['quantity_used'] ?? ''));
-        if ($name === '') {
-            continue;
-        }
-        $labels[] = $qty !== '' ? $name . ' x' . $qty : $name;
-    }
-
-    if ($labels === []) {
-        return lang('UI.moneyTrailInventoryUsage');
-    }
-
-    $remaining = count($items) - count($labels);
-    return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
-};
+$inventoryUsageSummary = inventory_usage_summary(...);
 
 if (isset($workspace_history)) {
     $sameDayClinicalByDate = $workspace_history['same_day'];
@@ -246,39 +162,10 @@ foreach (($moneyTrailForPatient['inventory_usage_rows'] ?? []) as $usageRow) {
     }
 }
 
-foreach (($moneyTrailForPatient['charge_lines'] ?? []) as $chargeLineRow) {
-    $sourceFinanceId = (int) ($chargeLineRow['finance_id'] ?? 0);
-    if ($sourceFinanceId <= 0) {
-        continue;
-    }
-
-    $sourceTreatmentId = (int) ($chargeLineRow['treatment_id'] ?? 0);
-    $sourceExaminationId = (int) ($chargeLineRow['examination_id'] ?? 0);
-    $sourceLabel = trim((string) ($chargeLineRow['treatment_name'] ?? ''));
-    $sourceReference = trim((string) ($chargeLineRow['treatment_number'] ?? ''));
-    $sourceIcon = 'fas fa-stethoscope';
-    $sourceUrl = null;
-
-    if ($sourceTreatmentId > 0) {
-        $sourceIcon = 'fas fa-tooth';
-        $sourceUrl = workflow_context_url('treatment/' . $sourceTreatmentId, $patientContextReturnTo);
-        if ($sourceLabel === '') {
-            $sourceLabel = $sourceReference !== '' ? $sourceReference : lang('UI.patientTreatment');
-        }
-    } elseif ($sourceExaminationId > 0) {
-        $sourceUrl = workflow_context_url('examination/' . $sourceExaminationId, $patientContextReturnTo);
-        $sourceReference = trim((string) ($chargeLineRow['examination_number'] ?? ''));
-        $sourceLabel = $sourceReference !== '' ? $sourceReference : lang('UI.patientClinicalExamination');
-    }
-
-    $clinicalSourcesByFinanceId[$sourceFinanceId][] = [
-        'label' => $sourceLabel !== '' ? $sourceLabel : lang('UI.patientClinicalWork'),
-        'reference' => $sourceReference,
-        'url' => $sourceUrl,
-        'icon' => $sourceIcon,
-        'amount' => isset($chargeLineRow['net_production_amount']) ? (float) $chargeLineRow['net_production_amount'] : null,
-        'currency' => (string) ($chargeLineRow['currency'] ?? ''),
-    ];
+if (!empty($moneyTrailForPatient['charge_lines'])) {
+    $clinicalSourcesByFinanceId = \App\Services\FinanceDocumentSummary::sources(
+        $moneyTrailForPatient['charge_lines'], $v4Can('treatments', 'view'), $v4Can('examinations', 'view'), $patientContextReturnTo
+    );
 }
 
 foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
@@ -307,239 +194,22 @@ foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {
 // Large ledgers can dominate a clinical page. Keep the full balance and payment
 // shortcut here, but render the searchable table only when its tab is opened.
 $ledgerCount = count($finances) + count($finance_settlements ?? []);
-$deferLedger = $ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances';
+$deferLedger = $defer_ledger ?? ($ledgerCount > 100 && ($workspace_history['query']['tab'] ?? '') !== 'finances');
 $canEditFinance = $canViewFinance && $v4Can('finance', 'edit');
-$receiptCheckoutConfig = config('FinanceCheckout');
-$receiptWritesEnabled = property_exists($receiptCheckoutConfig, 'receiptLinksEnabled')
-    && $receiptCheckoutConfig->receiptLinksEnabled === true;
-$sessionRestricted = (bool) (session('is_impersonating') || session('global_mode'));
-$canCorrectStandalonePayments = $canEditFinance && !$sessionRestricted && $receiptWritesEnabled;
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
-$invoiceSessionRestricted = session('global_mode') || (session('is_impersonating') && !$studioImpersonating);
+$ledgerActions = new \App\Services\PatientLedgerActions(
+    $canEditFinance,
+    !empty($receipt_corrections_enabled),
+    !\App\Libraries\ImpersonationVisit::allowsClinicWork(($is_super_admin ?? false) === true),
+    session('global_mode') || (session('is_impersonating') && !$studioImpersonating),
+    $correction_actor ?? 0, $clinicDate, $correction_extended ?? false, $invoice_corrections ?? false, $v4Can('finance', 'create')
+);
 $openInvoiceId = array_key_first($eligibleInvoices);
-$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
-
-// Precompute reversible invoice receipts in memory from already-loaded settlements + projected credit positions (zero per-row queries).
-$invoiceLookupForCap = [];
-foreach ($finances as $fRow) {
-    $fidCap = (int) ($fRow['id'] ?? 0);
-    if ($fidCap > 0) {
-        $invoiceLookupForCap[$fidCap] = $fRow;
-    }
-}
-$invoiceSettlementsById = [];
-foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $sRow) {
-    $sfid = (int) ($sRow['finance_id'] ?? 0);
-    if ($sfid > 0) {
-        $invoiceSettlementsById[$sfid][] = $sRow;
-    }
-}
-$reversibleByInvoice = [];
-foreach ($invoiceSettlementsById as $sfid => $sRows) {
-    $invRow = $invoiceLookupForCap[$sfid] ?? null;
-    if (($invRow['transaction_type'] ?? '') !== 'invoice') {
-        continue;
-    }
-    $invStatus = strtolower((string) ($patient_account['invoices'][$sfid]['status'] ?? ''));
-    if ($invStatus === '' || in_array($invStatus, ['unknown', 'cancelled'], true)) {
-        continue;
-    }
-    $cashCents = 0;
-    $validCash = true;
-    foreach ($sRows as $sRow) {
-        $sType = strtolower((string) ($sRow['type'] ?? ''));
-        if (!in_array($sType, ['payment', 'refund', 'void'], true)) {
-            continue;
-        }
-        if (!is_numeric($sRow['amount'] ?? null)) {
-            $validCash = false;
-            break;
-        }
-        $cents = (int) round((float) $sRow['amount'] * 100);
-        $cashCents += $sType === 'payment' ? $cents : -$cents;
-    }
-    $outgoingBase = $invRow['correction_position']['outgoing_base'] ?? null;
-    if (is_numeric($outgoingBase)) {
-        $cashCents = max(0, $cashCents - (int) round((float) $outgoingBase * 100));
-    }
-    if ($validCash && $cashCents > 0) {
-        $reversibleByInvoice[$sfid] = \App\Models\FinancePaymentModel::reversibleReceipts($sRows, $cashCents / 100);
-    }
-}
-
-foreach ($finances as $financeItem) {
-    $financeId = (int) ($financeItem['id'] ?? 0);
-    if ($financeId > 0) {
-        $financeLookup[$financeId] = $financeItem;
-    }
-
-    $transactionType = strtolower((string) ($financeItem['transaction_type'] ?? 'invoice'));
-    $paymentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $financeItem['payment_status'] ?? ''));
-    $totalAmount = (float) ($financeItem['total_amount'] ?? (($financeItem['amount'] ?? 0) - ($financeItem['discount_amount'] ?? 0) + ($financeItem['tax_amount'] ?? 0)));
-    if ($deferLedger) {
-        continue;
-    }
-    $documentDate = $financeItem['transaction_date'] ?? $financeItem['paid_date'] ?? $financeItem['created_at'] ?? null;
-    $descriptionParts = [];
-
-    if (!empty($financeItem['description'])) {
-        $descriptionParts[] = trim((string) $financeItem['description']);
-    }
-    if (!empty($financeItem['service_type'])) {
-        $descriptionParts[] = $financeTypeLabel((string) $financeItem['service_type']);
-    } elseif (!empty($financeItem['payment_method'])) {
-        $descriptionParts[] = $financeMethodLabel((string) $financeItem['payment_method']);
-    }
-
-    $signedAmount = $totalAmount;
-    if (in_array($transactionType, ['refund', 'expense'], true)) {
-        $signedAmount *= -1;
-    }
-
-    $sr = $financeItem['standalone_receipt'] ?? [];
-    $receiptStatus = $transactionType === 'payment'
-        ? \App\Services\StandaloneReceiptProjection::status($financeItem, $financeItem['booked_currency'] ?? null)
-        : null;
-    $standaloneExhausted = !empty($sr['original_base'])
-        && (($sr['void_base'] ?? null) === $sr['original_base']
-            || ($sr['refund_base'] ?? null) === $sr['original_base']
-            || ($sr['net_base'] ?? null) === '0.00');
-    $effectiveStatusKey = ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus['key'] : ($paymentStatus !== '' ? $paymentStatus : 'recorded');
-    $effectiveStatusLabel = ($receiptStatus && $receiptStatus['effective']) ? lang($receiptStatus['label_key']) : $financeStatusLabel($paymentStatus);
-    $advisoryReasonCode = $receipt_restrictions[$financeId] ?? null;
-    $canCorrectPayment = $canCorrectStandalonePayments
-        && $transactionType === 'payment' && $paymentStatus !== 'cancelled'
-        && empty($financeItem['examination_id']) && empty($financeItem['source_entity_type']) && !$standaloneExhausted
-        && !($receiptStatus && $receiptStatus['unknown'])
-        && $advisoryReasonCode === null;
-    $restrictionReason = null;
-    if ($transactionType === 'payment' && !$canCorrectPayment) {
-        $reasonKey = $advisoryReasonCode !== null
-            ? \App\Services\ReceiptAllocation::restrictionReasonKey($advisoryReasonCode, $financeItem)
-            : \App\Services\ReceiptAllocation::ledgerPaymentRestriction(
-                $financeItem,
-                $receiptStatus,
-                $canCorrectPayment,
-                $canEditFinance,
-                $receiptWritesEnabled,
-                $sessionRestricted
-            );
-        $restrictionReason = $reasonKey !== null ? lang('ReceiptLink.' . $reasonKey) : null;
-    } elseif ($transactionType === 'invoice' && $paymentStatus === 'unknown') {
-        $restrictionReason = lang('ReceiptLink.invoiceBalanceUnavailableReason');
-    } elseif ($transactionType === 'invoice' && $paymentStatus === 'cancelled') {
-        $restrictionReason = lang('ReceiptLink.reasonCancelled');
-    }
-    $timestamp = $documentDate ? strtotime((string) $documentDate) : false;
-    $financialLedgerRows[] = [
-        'row_kind' => 'finance',
-        'row_id' => 'finance-' . $financeId,
-        'payment_id' => 0,
-        'finance_id' => $financeId,
-        'document_date' => $documentDate,
-        'document_date_iso' => !empty($documentDate) ? substr((string) $documentDate, 0, 10) : '',
-        'timestamp' => $timestamp ?: 0,
-        'record_label' => $financeTypeLabel($transactionType),
-        'record_note' => implode(' - ', array_filter($descriptionParts, static fn(string $value): bool => $value !== '')),
-        'reference' => (string) ($financeItem['transaction_id'] ?? ('#' . $financeId)),
-        'amount' => $signedAmount,
-        'booked_unit' => $financeItem['booked_currency'] ?? null,
-        'method_label' => $financeMethodLabel($financeItem['payment_method'] ?? null),
-        'status_label' => $effectiveStatusLabel,
-        'status_key' => $effectiveStatusKey,
-        'receipt_status' => ($receiptStatus && $receiptStatus['effective']) ? $receiptStatus : null,
-        'can_pay' => $canEditFinance && isset($eligibleInvoices[$financeId]),
-        'can_correct' => $canCorrectPayment,
-        'can_correct_settlement' => false,
-        'restriction_reason' => $restrictionReason,
-        'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
-        'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
-    ];
-}
-
-foreach (($deferLedger ? [] : ($finance_settlements ?? [])) as $settlement) {
-    $financeId = (int) ($settlement['finance_id'] ?? 0);
-    $paymentId = (int) ($settlement['id'] ?? 0);
-    $settlementType = strtolower((string) ($settlement['type'] ?? 'payment'));
-    $amount = max(0, (float) ($settlement['amount'] ?? 0));
-    $parentFinance = $financeLookup[$financeId] ?? null;
-    $parentType = strtolower((string) ($parentFinance['transaction_type'] ?? ($settlement['transaction_type'] ?? '')));
-    $parentStatus = strtolower((string) ($patient_account['invoices'][$financeId]['status'] ?? $parentFinance['payment_status'] ?? ''));
-    $reference = (string) ($parentFinance['transaction_id'] ?? ('#' . $financeId));
-    $signedAmount = in_array($settlementType, ['refund', 'void'], true) ? -$amount : $amount;
-
-    [, $settlementLabel] = \App\Services\FinanceDocumentSummary::receipt($settlementType, false);
-    $timestamp = !empty($settlement['payment_date']) ? strtotime((string) $settlement['payment_date']) : false;
-    $recordedBy = trim(((string) ($settlement['creator_first_name'] ?? '')) . ' ' . ((string) ($settlement['creator_last_name'] ?? '')));
-    $settlementNotes = trim((string) ($settlement['notes'] ?? ''));
-    $recordNote = $settlementNotes !== '' ? $settlementNotes : $reference;
-    if ($recordedBy !== '') {
-        $recordNote .= ' - ' . $recordedBy;
-    }
-
-    $canCorrectSettlement = false;
-    $settlementRestriction = null;
-    if ($settlementType === 'adjustment') {
-        $settlementRestriction = lang('ReceiptLink.reasonNoncashAdjustment');
-    } elseif ($settlementType === 'refund') {
-        $settlementRestriction = lang('ReceiptLink.reasonPriorRefundEvent');
-    } elseif ($settlementType === 'void') {
-        $settlementRestriction = lang('ReceiptLink.reasonPriorVoidEvent');
-    } elseif ($parentType === 'invoice' && $settlementType === 'payment' && $paymentId > 0) {
-        $parentBookedUnit = (string) ($financeLookup[$financeId]['booked_currency'] ?? '');
-        if (!$canEditFinance) {
-            $settlementRestriction = lang('ReceiptLink.reasonViewOnly');
-        } elseif ($invoiceSessionRestricted) {
-            $settlementRestriction = lang('ReceiptLink.reasonSessionRestricted');
-        } elseif ($parentStatus === 'unknown') {
-            $settlementRestriction = lang('ReceiptLink.invoiceBalanceUnavailableReason');
-        } elseif ($parentStatus === 'cancelled') {
-            $settlementRestriction = lang('ReceiptLink.reasonCancelled');
-        } elseif (\App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null) === 'UNKNOWN'
-            || ($parentBookedUnit !== '' && \App\Services\ProviderCurrencySummary::currency($parentBookedUnit) !== \App\Services\ProviderCurrencySummary::currency($settlement['booked_unit'] ?? null))) {
-            $settlementRestriction = lang('ReceiptLink.reasonCurrencyUnverified');
-        } elseif (empty($patient_account['invoices'][$financeId]['booking_compatible'])) {
-            $settlementRestriction = lang('Finance.bookingConflict');
-        } elseif (($evidenceIssue = \App\Models\FinancePaymentModel::reversalEvidenceIssue(
-            $settlement,
-            array_key_exists('currency', $settlement) && array_key_exists('amount_original', $settlement) && array_key_exists('exchange_rate', $settlement),
-            \App\Services\FinanceTransferService::SUPPORTED_CURRENCIES,
-            null,
-            $parentBookedUnit
-        )) !== null) {
-            $settlementRestriction = lang('ReceiptLink.' . $evidenceIssue);
-        } elseif (isset($reversibleByInvoice[$financeId][$paymentId])) {
-            $canCorrectSettlement = true;
-        } else {
-            $settlementRestriction = lang('ReceiptLink.reasonAlreadyReversedOrUnavailable');
-        }
-    }
-
-    $financialLedgerRows[] = [
-        'row_kind' => 'settlement',
-        'parent_type' => $parentType,
-        'row_id' => 'settlement-' . $paymentId,
-        'payment_id' => $paymentId,
-        'finance_id' => $financeId,
-        'document_date' => $settlement['payment_date'] ?? null,
-        'document_date_iso' => !empty($settlement['payment_date']) ? substr((string) $settlement['payment_date'], 0, 10) : '',
-        'timestamp' => $timestamp ?: 0,
-        'record_label' => lang('Finance.' . $settlementLabel),
-        'record_note' => $recordNote,
-        'reference' => $reference,
-        'amount' => $signedAmount,
-        'booked_unit' => $settlement['booked_unit'] ?? null,
-        'method_label' => $settlementType === 'adjustment' ? '—' : $financeMethodLabel($settlement['payment_method'] ?? null),
-        'status_label' => lang('Finance.' . $settlementLabel),
-        'status_key' => 'recorded',
-        'can_pay' => false,
-        'can_correct' => false,
-        'can_correct_settlement' => $canCorrectSettlement,
-        'restriction_reason' => $settlementRestriction,
-        'clinical_sources' => $clinicalSourcesByFinanceId[$financeId] ?? [],
-        'provider_payouts' => $providerPayoutsByFinanceId[$financeId] ?? [],
-    ];
-}
+[$financialLedgerRows, $removedReceipts] = $deferLedger ? [[], []] : $ledgerActions->rows(
+    $finances, $finance_settlements ?? [], $patient_account ?? [], $receipt_restrictions ?? [],
+    $eligibleInvoices, $clinicalSourcesByFinanceId, $providerPayoutsByFinanceId
+);
+if (!$deferLedger) $ledgerCount = count($financialLedgerRows);
 
 // Only a single outstanding invoice is an unambiguous payment destination.
 $patientPaymentUrl = null;
@@ -549,14 +219,9 @@ if ($canEditFinance && $openInvoiceId > 0) {
         : site_url('finance/statements?kind=patient&account=' . (int) $patient['id'] . '&task=receive');
 }
 
-usort($financialLedgerRows, static function (array $a, array $b): int {
-    $timeCompare = (int) ($b['timestamp'] ?? 0) <=> (int) ($a['timestamp'] ?? 0);
-    if ($timeCompare !== 0) {
-        return $timeCompare;
-    }
-
-    return strcmp((string) ($b['row_id'] ?? ''), (string) ($a['row_id'] ?? ''));
-});
+$coveredCredit = isset($patient_account['net_cents']) && $patient_account['net_cents'] <= 0
+    && !empty($patient_account['credit_offer']['canApply']) && $ledgerActions->canAllocate();
+$singleInvoice = $openInvoicesCount === 1 && !empty($patientPaymentUrl) && empty($financeRetry);
 
 $patientFileFacts = [
     [lang('UI.patientDateOfBirth'), !empty($patient['date_of_birth']) ? formatDate($patient['date_of_birth']) : lang('UI.patientNotProvided')],
@@ -623,20 +288,20 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                             <input id="profile_edit_last_name" name="last_name" type="text" required value="<?= esc($patient['last_name'] ?? '') ?>" >
                         </div>
                         <div>
-                            <label for="profile_edit_phone" ><?= esc(lang('UI.patientPhoneNumber')) ?> *</label>
-                            <input id="profile_edit_phone" name="phone" type="tel" required minlength="9" maxlength="15" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" value="<?= esc($patient['phone'] ?? '') ?>" dir="ltr">
+                            <label for="profile_edit_phone" ><?= esc(lang('UI.patientPhoneNumber')) ?><?= isset($patient['phone']) ? ' *' : '' ?></label>
+                            <input id="profile_edit_phone" name="phone" type="tel" <?= isset($patient['phone']) ? 'required' : '' ?> minlength="9" maxlength="15" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" value="<?= esc($patient['phone'] ?? '') ?>" dir="ltr">
                         </div>
                         <div>
                             <label for="profile_edit_email" ><?= esc(lang('UI.patientEmail')) ?></label>
                             <input id="profile_edit_email" name="email" type="email" value="<?= esc($patient['email'] ?? '') ?>" >
                         </div>
                         <div>
-                            <label for="profile_edit_date_of_birth" ><?= esc(lang('UI.patientDateOfBirth')) ?> *</label>
-                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" required value="<?= esc($patient['date_of_birth'] ?? '') ?>" >
+                            <label for="profile_edit_date_of_birth" ><?= esc(lang('UI.patientDateOfBirth')) ?><?= isset($patient['date_of_birth']) ? ' *' : '' ?></label>
+                            <input id="profile_edit_date_of_birth" name="date_of_birth" type="text" data-clinic-date="1" <?= isset($patient['date_of_birth']) ? 'required' : '' ?> value="<?= esc($patient['date_of_birth'] ?? '') ?>" >
                         </div>
                         <div data-select2-dropdown-parent>
-                            <label for="profile_edit_gender" ><?= esc(lang('UI.patientGender')) ?> *</label>
-                            <select id="profile_edit_gender" name="gender" data-force-select2 required >
+                            <label for="profile_edit_gender" ><?= esc(lang('UI.patientGender')) ?><?= isset($patient['gender']) ? ' *' : '' ?></label>
+                            <select id="profile_edit_gender" name="gender" data-force-select2 <?= isset($patient['gender']) ? 'required' : '' ?> >
                                 <option value=""><?= esc(lang('UI.patientSelect')) ?></option>
                                 <?php foreach (['male' => lang('UI.patientMale'), 'female' => lang('UI.patientFemale'), 'other' => lang('UI.patientOther')] as $genderValue => $genderLabel): ?>
                                     <option value="<?= esc($genderValue) ?>" <?= ($patient['gender'] ?? '') === $genderValue ? 'selected' : '' ?>><?= esc($genderLabel) ?></option>
@@ -689,6 +354,10 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 
         <?= view('patient/partials/context_quick_drawers', [
             'patientPaymentUrl' => $patientPaymentUrl,
+            'singleInvoice' => $singleInvoice,
+            'coveredCredit' => $coveredCredit,
+            'offerAllocation' => $ledgerActions->canAllocate(),
+            'creditOffer' => $ledgerActions->canAllocate() ? ($patient_account['credit_offer'] ?? null) : null,
             'financeRetry' => $financeRetry ?? null,
             'patient' => $patient,
             'is_rtl' => $isRtl,
@@ -700,8 +369,10 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_treatment_draft' => $patient_treatment_draft ?? [],
-            'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
+            'patient_command_inventory_items' => $patient_command_inventory_items ?? null,
             'treatingDoctors' => $treatingDoctors ?? [],
+            'canAllocateProvider' => !empty($canAllocateProvider),
+            'commission_review' => !empty($commission_review),
             'patient_command_clinic_providers' => $patient_command_clinic_providers ?? [],
             'patient_command_clinical_charge_lines' => $canViewFinance ? ($patient_command_clinical_charge_lines ?? []) : [],
             'patient_command_liquidity_account_options' => $patient_command_liquidity_account_options ?? [],
@@ -725,6 +396,16 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <p class="form-notice form-notice--error" role="alert"><?= esc($patientWorkspaceError) ?></p>
         <?php endif ?>
 
+        <?php if (!empty($balance_only)): ?>
+            <?php if (!isset($balance_summary)): ?>
+                <a class="button secondary" href="<?= esc(site_url($patientContextReturnTo.'?balance=1#patient-balance'), 'attr') ?>"><?= esc(lang('Finance.balanceDue')) ?></a>
+            <?php elseif (isset($balance_summary['net_cents'])): $net = $balance_summary['net_cents']; ?>
+                <p id="patient-balance"><?= esc(\App\Services\PatientLedgerActions::balanceLabel($net)) ?>
+                    <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native(abs($net) / 100, $balance_summary['unit'])) ?></bdi></p>
+            <?php else: ?>
+                <p id="patient-balance"><?= esc(lang('Finance.reviewAccount')) ?></p>
+            <?php endif ?>
+        <?php endif ?>
         <div class="patient-shell">
             <noscript>
                 <nav aria-label="<?= esc(lang('UI.patientHistory')) ?>">
@@ -821,28 +502,29 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                                 aria-controls="finances-content"
                                 tabindex="-1"
                                 class="tab-button">
-                            <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <span class="tab-count"><?= $ledgerCount ?></span>
+                            <span ><?= esc(lang('UI.patientTabFinancials')) ?></span> <?php if (!$deferLedger): ?><span class="tab-count"><?= $ledgerCount ?></span><?php endif ?>
                         </button>
                         <?php endif; ?>
                     </nav>
 
-                    <!-- Search and Filter Controls -->
-                    <div id="historyControls" class="patient-filter-strip hidden">
-                        <div>
-                            <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
-                            <input type="search" dir="auto" id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '', 'attr') ?>">
-                        </div>
-                        <div>
-                            <label><?= esc(lang('Studio.dateFrom')) ?>
-                                <input type="text" data-clinic-date="1"
-                                       id="startDate" value="<?= esc($workspace_history['query']['start'] ?? '', 'attr') ?>">
-                            </label>
-                            <label><?= esc(lang('Studio.dateTo')) ?>
-                                <input type="text" data-clinic-date="1"
-                                       id="endDate" value="<?= esc($workspace_history['query']['end'] ?? '', 'attr') ?>">
-                            </label>
-                            <button id="historySearchAll" class="button secondary" type="button" data-patient-history-apply><?= esc(lang('PatientHistory.search')) ?></button>
-                            <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
+                    <div id="historyControls" class="hidden">
+                        <div class="patient-filter-strip">
+                            <div>
+                                <label for="historySearch"><?= esc(lang('UI.patientSearchHistory')) ?></label>
+                                <input type="search" dir="auto" id="historySearch" maxlength="200" value="<?= esc($workspace_history['query']['q'] ?? '', 'attr') ?>">
+                            </div>
+                            <div>
+                                <label><?= esc(lang('Studio.dateFrom')) ?>
+                                    <input type="text" data-clinic-date="1"
+                                           id="startDate" value="<?= esc($workspace_history['query']['start'] ?? '', 'attr') ?>">
+                                </label>
+                                <label><?= esc(lang('Studio.dateTo')) ?>
+                                    <input type="text" data-clinic-date="1"
+                                           id="endDate" value="<?= esc($workspace_history['query']['end'] ?? '', 'attr') ?>">
+                                </label>
+                                <button id="historySearchAll" class="button secondary" type="button" data-patient-history-apply><?= esc(lang('PatientHistory.search')) ?></button>
+                                <button type="button" class="button secondary" data-patient-history-clear><?= esc(lang('UI.patientClear')) ?></button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -852,9 +534,6 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             <div class="patient-panels">
                 <!-- Patient Details Tab -->
                 <?php include APPPATH.'Views/patient/partials/workspace_details.php'; ?>
-
-                <!-- Timeline Tab -->
-                <?php include APPPATH.'Views/patient/partials/workspace_timeline.php'; ?>
 
                 <?php if (!empty($attachments_enabled)): ?>
                     <!-- Attachments Tab -->
@@ -866,8 +545,8 @@ include APPPATH.'Views/patient/partials/history_pages.php';
                     <?php include APPPATH.'Views/patient/partials/workspace_contracts.php'; ?>
                 <?php endif; ?>
 
-                <?php foreach (['examinations', 'appointments', 'treatments'] as $section): ?>
-                    <?php if (isset($workspaceHistoryPages[$section])): ?>
+                <?php foreach (['timeline', 'examinations', 'appointments', 'treatments'] as $section): ?>
+                    <?php if (isset($workspaceHistoryPages[$section]) || ($section === 'timeline' && !isset($workspace_history))): ?>
                         <?php include APPPATH.'Views/patient/partials/workspace_'.$section.'.php'; ?>
                     <?php else: ?>
                         <div id="<?= esc($section) ?>-content" class="tab-content hidden" data-deferred-history>
@@ -921,12 +600,13 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <?php include APPPATH.'Views/components/studio_csrf_runtime.php'; ?>
-<?php include APPPATH.'Views/patient/partials/field_widgets.php'; ?>
+<?php include APPPATH.'Views/components/clinic_dates.php'; ?>
 <?= view('patient/partials/create_form_script', ['contextOnly'=>!$v4Can('patients', 'edit')]) ?>
 <?php if ($v4Can('treatments', 'create')): ?>
 <script data-manual-init src="<?= base_url('assets/js/studio-patient-picker.js') ?>?v=<?= esc(asset_version('assets/js/studio-patient-picker.js')) ?>"></script>
 <script src="<?= base_url('assets/js/studio-treatment-form.js') ?>?v=<?= esc(asset_version('assets/js/studio-treatment-form.js')) ?>"></script>
 <?php endif ?>
+<script src="<?= base_url('assets/js/studio-booking.js') ?>?v=<?= esc(asset_version('assets/js/studio-booking.js')) ?>"></script>
 <script src="<?= base_url('assets/js/contextual-workspace.js') ?>?v=<?= esc(asset_version('assets/js/contextual-workspace.js')) ?>"></script>
 <script src="<?= base_url('assets/js/app-drawer.js') ?>?v=<?= esc(asset_version('assets/js/app-drawer.js')) ?>"></script>
 <?php include APPPATH.'Views/patient/partials/history_runtime.php'; ?>

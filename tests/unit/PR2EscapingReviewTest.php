@@ -9,10 +9,18 @@ use Tests\Support\PhaseBFixture;
 
 final class PR2EscapingReviewTest extends PhaseBFixture
 {
+    private function createVisit(): array
+    {
+        $this->db->table('clinic_rooms')->insert(['clinic_id'=>$this->clinic,'name'=>'Room A','is_active'=>1]);
+        $input = $this->payload(['room_id'=>(int)$this->db->insertID()]);
+        $created = (new AppointmentSchedulingService($this->db))->createForClinic($this->clinic,$input,$this->actor);
+        self::assertTrue($created['success'], $created['code'] ?? '');
+        return $created;
+    }
+
     public function testPatientNamesAndPhoneRemainLiteralTextInEnglishArabicBookingSurfaces(): void
     {
-        $created=(new AppointmentSchedulingService($this->db))->createForClinic($this->clinic,$this->payload(),$this->actor);
-        $this->assertTrue($created['success']);
+        $created=$this->createVisit();
         $firstName = '<svg data-x="1" onload="bad()">';
         $lastName = '</option><script data-x="1">bad()</script>';
         $phone = '"><img src=x>';
@@ -29,6 +37,13 @@ final class PR2EscapingReviewTest extends PhaseBFixture
                 $this->assertSame(0, $this->countUnsafeInjectionNodes($xpath), "Unescaped injection detected on {$url} in {$locale}");
                 $this->assertStringContainsString('&lt;svg', $html);
                 $this->assertStringContainsString('&lt;/option&gt;&lt;script', $html);
+                if (str_ends_with($url, '/edit')) {
+                    $locked = $xpath->query('//input[@type="hidden" and @name="patient_id" and @value="'.$this->patient.'"]');
+                    self::assertCount(1, $locked);
+                    self::assertStringContainsString($firstName.' '.$lastName, $locked->item(0)->parentNode->textContent);
+                    self::assertCount(0, $xpath->query('//select[@name="patient_id"]'));
+                    continue;
+                }
                 $option=$xpath->query('//select[@name="patient_id"]/option[@value="'.$this->patient.'"]')->item(0);
                 $this->assertNotNull($option);
                 $this->assertStringContainsString($firstName . ' ' . $lastName, $option->textContent);
@@ -74,7 +89,7 @@ final class PR2EscapingReviewTest extends PhaseBFixture
     {
         helper(['form','url','settings','auth','navigation']);
         foreach($this->providers as $provider) $this->db->table('users')->where('id',$provider)->update(['first_name'=>str_repeat('A',50),'last_name'=>str_repeat('B',50)]);
-        $created=(new AppointmentSchedulingService($this->db))->createForClinic($this->clinic,$this->payload(),$this->actor);$this->assertTrue($created['success']);
+        $created=$this->createVisit();
         foreach(['en','ar'] as $locale) {
             foreach($this->providers as $provider) $this->db->table('users')->where('id',$provider)->update(['first_name'=>str_repeat($locale==='ar'?"\u{0623}":'A',50),'last_name'=>str_repeat($locale==='ar'?"\u{0644}":'B',50)]);
             $this->login($locale);service('request')->setLocale($locale);
@@ -84,14 +99,15 @@ final class PR2EscapingReviewTest extends PhaseBFixture
             $this->resetRenderer();
             $shared=view('appointment/partials/form_fields',['booking_context'=>$context]);
             $this->resetRenderer();
-            $quick=view('appointment/partials/quick_create_modal',['booking_context'=>$context]);
+            $quick=$this->withSession(session()->get())->withHeaders([])->get('/appointments')->getBody();
             $surfaces=['full-create'=>$create->getBody(),'edit'=>$edit->getBody(),'shared'=>$shared,'quick'=>$quick];$controls='';
             foreach($surfaces as $name=>$html) {
                 $doc=new \DOMDocument();@$doc->loadHTML('<?xml encoding="UTF-8">'.$html);$xpath=new \DOMXPath($doc);
-                $select=$xpath->query('//select[@name="provider_user_id"]')->item(0);$this->assertNotNull($select,$name);
+                $selector=($name==='quick'?'//dialog[@id="booking-create-dialog"]':'').'//select[@name="provider_user_id"]';
+                $select=$xpath->query($selector)->item(0);$this->assertNotNull($select,$name);
                 $texts=[];
                 foreach($this->providers as $id) {
-                    $option=$xpath->query('//select[@name="provider_user_id"]/option[@value="'.$id.'"]')->item(0);
+                    $option=$xpath->query($selector.'/option[@value="'.$id.'"]')->item(0);
                     $this->assertNotNull($option,$name);$this->assertStringContainsString('#'.$id,$option->textContent);$texts[]=$option->textContent;
                 }
                 $this->assertSame(4,count(array_unique($texts)),$name);

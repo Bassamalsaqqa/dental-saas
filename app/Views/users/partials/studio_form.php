@@ -66,8 +66,11 @@ $selectedRole = $userValue('role', $currentRoleId);
 </section>
 <?php endif; ?>
 <input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
-<?php if ($doctorOnly && count($roles) === 1 && (empty($doctorRetry) || (string) $selectedRole === (string) array_key_first($roles))): ?>
-<input type="hidden" name="role" value="<?= (int) array_key_first($roles) ?>">
+<?php if ($doctorOnly && !empty($defaultRole) && count($roles) === 1 && (string)$selectedRole === (string)array_key_first($roles)): ?>
+<input type="hidden" name="role" value="<?= (int) $selectedRole ?>">
+<p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($roles[$selectedRole]) ?></bdi>
+    <?php if (!empty($doctorDuties[$selectedRole])): ?> · <?= esc($doctorDuties[$selectedRole]) ?><?php endif ?>
+</p>
 <?php else: ?>
 <section class="form-section">
 <?php if (!$doctorOnly): ?>
@@ -80,7 +83,7 @@ $selectedRole = $userValue('role', $currentRoleId);
 <p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($editedUser->roles[0]['role_name']) ?></bdi></p>
 <?php endif ?>
 <label for="role">
-<?= esc(lang('UserRole.roleRequired')) ?>
+<?= esc(lang('UserRole.primaryRole')) ?>
 </label>
 <select id="role" name="role" required <?= !$doctorOnly || count($roles) > 6 ? 'data-studio-local-picker' : '' ?> data-placeholder="<?= esc(lang('UserRole.selectRole'), 'attr') ?>" <?= isset($fieldErrors['role'])?'aria-invalid="true" aria-describedby="role-error"':'' ?>>
 <option value="">
@@ -93,7 +96,7 @@ $selectedRole = $userValue('role', $currentRoleId);
 </option>
 <?php endforeach; ?>
 </select>
-<small class="form-help"><?= esc(lang('DoctorScheduleSettings.roleHelp')) ?></small>
+<?= view('users/partials/role_duties', ['duties'=>$doctorDuties ?? [], 'selected'=>$selectedRole]) ?>
 <?= view('users/partials/field_error',['field'=>'role','fieldErrors'=>$fieldErrors]) ?>
 </div>
 <?php if(!$userEditing && !$doctorOnly): ?>
@@ -116,6 +119,15 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?php endif; ?>
 
 </div>
+<?php if (!$doctorOnly && !empty($roleChoices)): ?>
+<?= view('users/partials/role_access', [
+    'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
+    'choices'=>$roleChoices, 'names'=>array_is_list($roles) ? array_column($roles,'name','id') : $roles,
+    'saved'=>$editedUser->additional_roles ?? [], 'selected'=>$selectedRole, 'checked'=>old('additional_roles', $editedUser->additional_roles ?? [], false),
+    'loginPaused'=>$userEditing && empty($editedUser->active),
+    'multipleRoles'=>$multipleRoles && (!$userEditing || !empty($editedUser->email)),
+]) ?>
+<?php endif ?>
 </section>
 <?php endif; ?>
 <?php if (!$userEditing && $doctorOnly): ?>

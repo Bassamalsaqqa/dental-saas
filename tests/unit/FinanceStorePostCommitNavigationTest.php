@@ -188,6 +188,9 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
             'examinations (id INTEGER PRIMARY KEY, clinic_id INTEGER, patient_id INTEGER)',
             'appointments (id INTEGER PRIMARY KEY, clinic_id INTEGER, patient_id INTEGER)',
             'treatments (id INTEGER PRIMARY KEY, clinic_id INTEGER, patient_id INTEGER)',
+            'activity_logs (id INTEGER PRIMARY KEY, clinic_id INTEGER, user_id INTEGER, action TEXT,
+                entity_type TEXT, entity_id INTEGER, description TEXT, metadata TEXT, ip_address TEXT,
+                created_at TEXT, updated_at TEXT)',
             'finances (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 clinic_id INTEGER,
@@ -487,7 +490,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
                     ['id' => 1, 'clinic_id' => $clinicId, 'patient_id' => $patientId, 'net_production_amount' => '120.00', 'currency' => 'ILS', 'procedure_name' => 'Filling'],
                 ];
             }
-            public function prepareInvoiceSelection(int $clinicId, int $patientId, array $selectedIds): array
+            public function prepareInvoiceSelection(int $clinicId, int $patientId, array $selectedIds, mixed $prices = []): array
             {
                 return [
                     'success' => true,
@@ -498,7 +501,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
                     'examination_id' => 55,
                 ];
             }
-            public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null): bool
+            public function markInvoiced(int $clinicId, array $ids, int $financeId, ?array $expectedRows = null, array $changes = []): bool
             {
                 $this->markInvoicedCalls[] = ['clinic_id' => $clinicId, 'ids' => $ids, 'finance_id' => $financeId];
                 return true;
@@ -705,7 +708,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
 
         $target = (string) $response->getHeaderLine('Location');
         self::assertStringEndsWith('/finance/' . $persistedFinanceId, $target);
-        self::assertSame('Financial transaction has been created successfully!', session()->getFlashdata('success'));
+        self::assertSame(lang('Finance.collectedAtIssue', ['120.00 ILS','50.00 ILS','70.00 ILS']), session()->getFlashdata('success'));
         self::assertNull(session()->getFlashdata('error'));
         self::assertNull(session()->getFlashdata('_ci_old_input'));
         self::assertStringNotContainsString('DB_SENTINEL_CHECKOUT_LOOKUP_ERR', $target . ' ' . (string) session()->getFlashdata('success'));
@@ -747,6 +750,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
         self::assertStringEndsWith('/patient/263', (string) $respA->getHeaderLine('Location'));
         self::assertSame('Financial transaction has been created successfully!', session()->getFlashdata('success'));
         self::assertNull(session()->getFlashdata('_ci_old_input'));
+        self::assertSame(1, $harnessA['db']->table('activity_logs')->where('action','receipt_classify')->countAllResults());
         $harnessA['db']->close();
         $this->memoryDb = null;
 
@@ -1019,7 +1023,7 @@ final class FinanceStorePostCommitNavigationTest extends CIUnitTestCase
         $harnessNoView['controller']->setTestRequest($this->makePostRequest($payloadNoView));
         $initialNoView = $harnessNoView['controller']->store();
         self::assertStringEndsWith('/finance/create', (string) $initialNoView->getHeaderLine('Location'));
-        self::assertSame('Financial transaction has been created successfully!', session()->getFlashdata('success'));
+        self::assertSame(lang('Finance.collectedAtIssue', ['120.00 ILS','50.00 ILS','70.00 ILS']), session()->getFlashdata('success'));
         self::assertNull(session()->getFlashdata('error'));
         self::assertNull(session()->getFlashdata('_ci_old_input'));
 

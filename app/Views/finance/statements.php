@@ -23,7 +23,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             </div>
         <?php endif ?>
     </header>
-    <?php if (!$receive): ?><?= view('components/studio_workflow_navigation', ['workflowArea' => 'money']) ?><?php endif ?>
+    <?php if (!$receive): ?><?= view('components/studio_workflow_navigation', ['teamEarnings'=>!empty($teamEarnings),'workflowArea' => 'money']) ?><?php endif ?>
     <?php if ($notice = session()->getFlashdata('salary_reselect')): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc($notice) ?></p>
     <?php endif ?>
@@ -34,7 +34,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
         <div class="form-field">
             <label for="statement-kind"><?= esc(lang('Finance.statementAccountType')) ?></label>
             <select id="statement-kind" name="kind">
-                <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier', 'provider' => 'Provider', 'salary' => 'Salary'] + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
+                <?php foreach (['patient' => 'Patient', 'supplier' => 'Supplier'] + (!empty($teamEarnings) ? ['provider' => 'Provider', 'salary' => 'Salary'] : []) + ($has_employee_statements ? ['employee' => 'Employee'] : []) as $value => $label): ?>
                     <option value="<?= $value ?>" <?= $value === $kind ? 'selected' : '' ?>><?= esc(lang('Finance.statement' . $label)) ?></option>
                 <?php endforeach ?>
             </select>

@@ -17,6 +17,7 @@ namespace {
     require_once APPPATH.'Libraries/StudioContext.php';
     require_once APPPATH.'Helpers/navigation_helper.php';
     foreach (['Services/ContractPresentation','Services/ChartEvidence','Services/SettingsService','Services/PrescriptionMedicines','Services/FinanceDocumentSummary',
+        'Libraries/ApiRuntimeContext','Libraries/BookingDraft',
         'Services/FinanceWebMoney','Services/ClinicSchedulingSettings','Libraries/TreatmentCatalog','Libraries/TreatmentTimeline',
         'Services/ProviderCurrencySummary','Libraries/AppointmentRoomLabel','Libraries/ProviderDisplayLabel'] as $source) {
         require APPPATH.$source.'.php';

@@ -49,9 +49,32 @@
     });
   }
   selectPanel();
+  // One row per calendar month in the filtered range. Keep only position in this history entry.
+  const series = workspace.querySelector('.analysis-monthly-series');
+  const months = [...workspace.querySelectorAll('.analysis-monthly-series > a.analysis-detail')];
+  months.forEach((link, index) => link.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    history.replaceState({...history.state, analysisPosition: {index, top: series.scrollTop}}, '');
+  }));
+  window.addEventListener('pageshow', async () => {
+    const position = history.state?.analysisPosition;
+    if (!position) return;
+    const {analysisPosition, ...rest} = history.state;
+    history.replaceState(rest, '');
+    const {index, top} = position;
+    if (!Number.isInteger(index) || !months[index] || !Number.isFinite(top) || top < 0) return;
+    const link = months[index];
+    await document.fonts.ready;
+    // Native scroll restoration and the responsive table layout run after pageshow.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    if (!link.getClientRects().length || ![document.body, link, series].includes(document.activeElement)) return;
+    series.scrollTop = top;
+    link.focus({preventScroll:true});
+    link.scrollIntoView({block:'nearest', inline:'nearest'});
+  });
   // The browser can move focus back to the fragment after deferred scripts run.
   const entry = location.hash;
-  if (entry) {
+  if (entry && !history.state?.analysisPosition) {
     const focusEntry = () => requestAnimationFrame(() => {
       if (location.hash === entry && document.activeElement === document.body) selectPanel(true);
     });

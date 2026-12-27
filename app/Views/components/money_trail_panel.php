@@ -12,34 +12,10 @@ $returnTo = $return_to ?? null;
 
 $moneyLabel = static fn(string $key): string => lang('UI.' . $key);
 $formatMoney = static fn($value, $unit): string => \App\Services\ProviderCurrencySummary::native($value, $unit);
-$financeType = static function (?string $type): string {
-    $type = trim((string) $type);
-    if ($type === '') {
-        return lang('UI.patientNa');
-    }
-    $label = lang('Finance.' . $type);
-    return $label === 'Finance.' . $type ? ucfirst(str_replace('_', ' ', $type)) : $label;
-};
-$financeRowAmount = static function (array $row): float {
-    return isset($row['total_amount']) ? (float) $row['total_amount'] : (float) ($row['amount'] ?? 0);
-};
-$providerName = static function (array $row): string {
-    $name = trim((string) (($row['provider_first_name'] ?? '') . ' ' . ($row['provider_last_name'] ?? '')));
-    if ($name !== '') {
-        return $name;
-    }
-    $snapshot = trim((string) ($row['provider_name_snapshot'] ?? ''));
-    return $snapshot !== '' ? $snapshot : lang('UI.moneyTrailProvider');
-};
-$providerStatusLabel = static function (?string $status): string {
-    $status = trim((string) $status);
-    if ($status === '') {
-        return lang('UI.patientNa');
-    }
-
-    $label = lang('Finance.' . $status);
-    return $label === 'Finance.' . $status ? ucfirst(str_replace('_', ' ', $status)) : $label;
-};
+$financeType = money_trail_label(...);
+$financeRowAmount = \App\Services\MoneyTrailService::financeTotal(...);
+$providerName = money_trail_provider(...);
+$providerStatusLabel = money_trail_label(...);
 $stats = [];
 if ($chargeLines) $stats[$moneyLabel('moneyTrailCapturedWork')] = $summary['captured_charges_display'] ?? '—';
 if ($payoutRows) {
@@ -65,7 +41,7 @@ if ($inventoryRows) {
 <?php if($payoutRows!==[]): ?><p class="trace-notice"><?= esc(lang('Finance.providerVoidBalanceHelp').' '.lang('Finance.providerCurrencyWarning')) ?></p><?php endif; ?>
 <?php if(!$hasRecords): ?><div class="trace-empty"><h4><?= esc($moneyLabel('moneyTrailEmpty')) ?></h4><p><?= esc($moneyLabel('moneyTrailEmptyHint')) ?></p></div><?php else: ?>
 <?php if($chargeLines!==[]): ?><section class="trace-group"><h3 class="section-heading"><span><?= esc($moneyLabel('moneyTrailChargeLines')) ?></span><span><?= count($chargeLines) ?></span></h3><div class="trace-group-body"><p class="trace-window"><?= esc($traceWindow(min(6,count($chargeLines)),count($chargeLines))) ?></p><?php if((int)($summary['open_charge_lines']??0)>0): ?><p class="trace-notice"><?= esc(lang('UI.moneyTrailOpenChargeLines',['count'=>(int)$summary['open_charge_lines']])) ?></p><?php endif; ?>
-<table data-stack-records class="studio-grid trace-table" data-grid-widths="38,20,22,20" aria-label="<?= esc($moneyLabel('moneyTrailChargeLines'),'attr') ?>"><thead><tr><th scope="col"><?= esc(lang('Studio.traceProcedure')) ?></th><th scope="col"><?= esc(lang('Finance.status')) ?></th><th scope="col"><?= esc(lang('Finance.invoice')) ?></th><th scope="col"><?= esc(lang('Finance.amount')) ?></th></tr></thead><tbody><?php foreach(array_slice($chargeLines,0,6) as $row):$chargeFinanceId=(int)($row['finance_id']??0);$chargeTransactionId=trim((string)($row['transaction_id']??''));$chargeInvoiceHref=$chargeFinanceId>0?workflow_context_url('finance/'.$chargeFinanceId,$returnTo):''; ?><tr><td><?= esc($row['procedure_name']??lang('UI.patientNa')) ?></td><td><?= esc($row['status']??'') ?></td><td><?php if($chargeInvoiceHref!==''): ?><a href="<?= esc($chargeInvoiceHref) ?>"><?= esc($chargeTransactionId!==''?$chargeTransactionId:('#'.$chargeFinanceId)) ?></a><?php else: ?><?= esc(lang('UI.patientNa')) ?><?php endif; ?></td><td dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['net_production_amount']??null,$row['currency']??null)) ?></td></tr><?php endforeach; ?></tbody></table></div></section><?php endif; ?>
+<table data-stack-records class="studio-grid trace-table" data-grid-widths="38,20,22,20" aria-label="<?= esc($moneyLabel('moneyTrailChargeLines'),'attr') ?>"><thead><tr><th scope="col"><?= esc(lang('Studio.traceProcedure')) ?></th><th scope="col"><?= esc(lang('Finance.status')) ?></th><th scope="col"><?= esc(lang('Finance.invoice')) ?></th><th scope="col"><?= esc(lang('Finance.amount')) ?></th></tr></thead><tbody><?php foreach(array_slice($chargeLines,0,6) as $row):$chargeFinanceId=(int)($row['finance_id']??0);$chargeTransactionId=trim((string)($row['transaction_id']??''));$chargeInvoiceHref=$chargeFinanceId>0?workflow_context_url('finance/'.$chargeFinanceId,$returnTo):''; ?><tr><td><?= esc($row['procedure_name']??lang('UI.patientNa')) ?></td><td><?= esc($row['status']??'') ?></td><td><?php if($chargeInvoiceHref!==''): ?><a href="<?= esc($chargeInvoiceHref) ?>"><?= esc($chargeTransactionId!==''?$chargeTransactionId:('#'.$chargeFinanceId)) ?></a><?php else: ?><?= esc(lang('UI.patientNa')) ?><?php endif; ?></td><td dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($row['invoice_price']??$row['net_production_amount']??null,$row['currency']??null)) ?></td></tr><?php endforeach; ?></tbody></table></div></section><?php endif; ?>
 
 <section class="trace-group"><h3 class="section-heading"><span><?= esc($moneyLabel('moneyTrailFinanceRecords')) ?></span><span><?= count($financeRows) ?></span></h3>
     <div class="trace-group-body">

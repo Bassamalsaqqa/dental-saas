@@ -17,10 +17,6 @@ final class StudioThemeAccess
             if ($clinic === null) {
                 $db->query('SELECT ur.id FROM '.$db->escapeIdentifiers($db->prefixTable('user_roles')).' ur WHERE ur.user_id=? ORDER BY ur.id FOR UPDATE',[$actor]);
                 $db->query('SELECT r.id FROM '.$db->escapeIdentifiers($db->prefixTable('roles')).' r JOIN '.$db->escapeIdentifiers($db->prefixTable('user_roles')).' ur ON ur.role_id=r.id WHERE ur.user_id=? ORDER BY r.id FOR UPDATE',[$actor]);
-            } else {
-                $db->query('SELECT id FROM '.$db->escapeIdentifiers($db->prefixTable('clinic_users')).' WHERE clinic_id=? AND user_id=? ORDER BY id FOR UPDATE',[$clinic,$actor]);
-                $db->query('SELECT r.id FROM '.$db->escapeIdentifiers($db->prefixTable('roles')).' r JOIN '.$db->escapeIdentifiers($db->prefixTable('clinic_users')).' cu ON cu.role_id=r.id WHERE cu.clinic_id=? AND cu.user_id=? ORDER BY r.id FOR UPDATE',[$clinic,$actor]);
-                $db->query('SELECT rp.role_id,rp.permission_id FROM '.$db->escapeIdentifiers($db->prefixTable('role_permissions')).' rp JOIN '.$db->escapeIdentifiers($db->prefixTable('clinic_users')).' cu ON cu.role_id=rp.role_id WHERE cu.clinic_id=? AND cu.user_id=? ORDER BY rp.role_id,rp.permission_id FOR UPDATE',[$clinic,$actor]);
             }
         }
         $permissions = new PermissionService($db);
@@ -30,11 +26,9 @@ final class StudioThemeAccess
             // Inspect target appearance without granting implicit tenant publication authority.
             return !$locked && (int)session('impersonated_clinic_id') === $clinic && $permissions->isSuperAdmin($actor);
         }
-        $role = $permissions->getTenantRoleId($actor,$clinic);
-        if (!$role) return false;
-        $row = $db->table('roles')->select('slug')->where('id',$role)->get()->getRowArray();
-        return in_array($row['slug'] ?? '',['clinic_admin','practice_manager'],true)
-            && $permissions->hasPermission($actor,'settings',$locked?'edit':'view');
+        $access = $permissions->tenantAccess($actor, $clinic, $locked);
+        return in_array($access['slug'] ?? '', ['clinic_admin','practice_manager'], true)
+            && $permissions->granted($access['grants'], 'settings', $locked ? 'edit' : 'view');
     }
 
 }

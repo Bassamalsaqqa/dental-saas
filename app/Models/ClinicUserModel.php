@@ -183,7 +183,10 @@ class ClinicUserModel extends TenantAwareModel
     {
         // Payee options include active staff and qualified doctors without login access.
         // A page can supply its already resolved clinic roster. A known empty roster is distinct from no lookup.
-        $clinicDoctors ??= (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId);
+        if ($clinicDoctors === null) {
+            $directory = new \App\Services\ProviderDirectoryService($this->db);
+            $clinicDoctors = $directory->isSchemaReady() ? $directory->listForClinic($clinicId) : [];
+        }
         $doctors = array_column($clinicDoctors, 'user_id');
         $query = $this->db->table('clinic_users')
             ->distinct()
@@ -195,6 +198,7 @@ class ClinicUserModel extends TenantAwareModel
                 ->where('users.active', 1)
                 ->orWhere('users.active IS NULL', null, false);
         if ($doctors) $query->orWhereIn('users.id', $doctors);
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) $query->select('clinic_users.earning_basis');
         return $query->groupEnd()
             ->orderBy('users.first_name', 'ASC')
             ->orderBy('users.last_name', 'ASC')

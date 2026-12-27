@@ -38,6 +38,25 @@ final class ImpersonationVisit
         return $id !== null && is_string($submitted) && hash_equals($id, $submitted);
     }
 
+    /** A native clinic session has no platform target. Authority is checked separately. */
+    public static function allowsClinicWork(bool $platformAdmin): bool
+    {
+        if (session('global_mode') || (int) session('active_clinic_id') <= 0 || (int) session('user_id') <= 0) {
+            return false;
+        }
+        if (!session('is_impersonating')) {
+            return (int) session('impersonated_clinic_id') === 0;
+        }
+        return $platformAdmin && session('is_impersonating') === true && session('global_mode') === false
+            && (int) session('impersonated_clinic_id') === (int) session('active_clinic_id')
+            && self::currentId() !== null;
+    }
+
+    public static function permissionScope(): string
+    {
+        return hash('sha256', self::currentId() ?? 'none');
+    }
+
     private static function currentId(): ?string
     {
         $visit = session('impersonation_visit');

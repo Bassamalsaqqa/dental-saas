@@ -8,6 +8,14 @@ namespace CodeIgniter\HTTP {
         public function setJSON($body) { $this->body = $body; return $this; }
     }
 }
+namespace App\Services {
+    class PermissionService {
+        public function maySeeTeamEarnings(int $actor, string $action = 'view'): bool {
+            check($actor === 19 && $action === 'view' && has_permission('finance', 'view'));
+            return $GLOBALS['teamAllowed'];
+        }
+    }
+}
 namespace App\Models {
     class SupplierModel {
         private function result($value) {
@@ -16,7 +24,7 @@ namespace App\Models {
         }
         public function getDirectoryDataByClinic($clinic, $search, $finance) {
             check($clinic === 7 && has_permission('inventory', 'view'));
-            check($finance === has_permission('finance', 'view'));
+            check($finance === (has_permission('finance', 'view') && $GLOBALS['teamAllowed']));
             $extra = $finance ? ['bill_count'=>2, 'open_balance'=>null] : [];
             return $this->result($GLOBALS['populated'] ? [['id'=>1,'name'=>'Stock','item_count'=>1] + $extra] : []);
         }
@@ -57,11 +65,16 @@ namespace {
     $app = dirname(__DIR__, 3) . '/app';
     require $app . '/Controllers/Providers.php';
     require $app . '/Services/ProviderCurrencySummary.php';
+    require $app . '/Libraries/PersonNameSearch.php';
     require $app . '/Models/ProviderPayoutModel.php';
     function has_permission($module, $action) {
         return $GLOBALS['allowed'] && $action === 'view' && in_array($module, $GLOBALS['modules'], true);
     }
-    function session() { return new class { public function get($key) { return 7; } }; }
+    function session($key = null) {
+        if ($key === 'user_id') return 19;
+        check($key === null);
+        return new class { public function get($key) { check($key === 'active_clinic_id'); return 7; } };
+    }
     function log_message($level, $message) { check(in_array($message,['PROVIDER_LIST_FAILED','PROVIDER_STATS_FAILED'],true)); }
     function lang($key, $args = []) {
         [$group,$name] = explode('.', $key, 2);
@@ -69,19 +82,20 @@ namespace {
         foreach ($args as $field=>$arg) $value = str_replace('{'.$field.'}', (string)$arg, $value);
         return $value;
     }
+    function view($name, $data) { check($name === 'components/clinical_print'); return ''; }
     function base_url($path) { return '/' . $path; }
     function check($ok) {
         if (!$ok) throw new RuntimeException('Provider contract failed at '.debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0]['line']);
     }
     function testDirectoryVisibility() {
-        global $modules, $populated, $input;
+        global $modules, $populated, $input, $teamAllowed;
         $directory = new class extends App\Controllers\Providers {
             public function __construct() {
                 $this->request = $this;
                 $this->supplierModel = new App\Models\SupplierModel();
                 $this->providerPayoutModel = new class extends App\Models\ProviderPayoutModel {
                     public function getDirectoryAllocationGroups(int $clinicId): array {
-                        check($clinicId === 7 && has_permission('finance','view'));
+                        check($clinicId === 7 && has_permission('finance','view') && $GLOBALS['teamAllowed']);
                         if (!$GLOBALS['populated']) return [];
                         $base = ['provider_type'=>'user','first_name'=>'','last_name'=>'','phone'=>'','email'=>'',
                             'created_at'=>'2026-01-01','currency'=>'ILS','provider_balance_due'=>12];
@@ -110,9 +124,16 @@ namespace {
             }
         };
         $populated = true;
-        foreach ([['inventory'], ['finance'], ['finance','users'], ['inventory','finance','users']] as $modules) {
+        $modules = ['finance'];
+        $teamAllowed = false;
+        $directory->read('getData', [], 403);
+        $directory->read('getStatistics', [], 403);
+        foreach ([
+            [['inventory'], true], [['finance'], true], [['finance','users'], true],
+            [['inventory','finance','users'], false], [['inventory','finance','users'], true],
+        ] as [$modules, $teamAllowed]) {
             $stock = in_array('inventory',$modules,true);
-            $money = in_array('finance',$modules,true);
+            $money = in_array('finance',$modules,true) && $teamAllowed;
             $profiles = in_array('users',$modules,true);
             $count = (int)$stock + (int)$money * 3;
             $stats = $directory->read('getStatistics');
@@ -167,6 +188,8 @@ namespace {
         }
         testDirectoryVisibility();
         foreach (['partners','ledger','payables','payouts'] as $moneyMode) {
+            $teamEarnings = $moneyMode === 'ledger';
+            $modules = $teamEarnings ? ['finance'] : ['inventory'];
             $reviewScope = 'scope';
             ob_start();
             require "$app/Views/components/studio_money_config.php";

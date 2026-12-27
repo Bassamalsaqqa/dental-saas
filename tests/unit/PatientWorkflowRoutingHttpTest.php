@@ -348,6 +348,32 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         }
     }
 
+    public function testClinicDutiesCombineSelectedRightsAndExplicitDoctorEligibility(): void
+    {
+        foreach (['roles','create','view'] as $action) $this->grantPermission('users', $action);
+        foreach (['appointments','inventory','treatments','finance'] as $module) $this->grantPermission($module, 'view');
+        $this->login('ar');
+        $page = $this->withSession()->withHeaders([])->get('/roles/create');
+        $page->assertOK();
+        $html = $page->getBody();
+        $selected = [];
+        foreach (['doctorDuty','inventoryDuty'] as $key) {
+            self::assertSame(1, preg_match('/value="'.$key.'" data-grants="([0-9,]+)"/', $html, $match));
+            $selected = array_merge($selected, explode(',', $match[1]));
+        }
+        $this->postWithCsrf('/roles/store', [
+            'name'=>$this->prefix.' combined', 'is_doctor'=>'1', 'permissions'=>array_unique($selected),
+        ])->assertRedirectTo(base_url('roles'));
+        $row = $this->db->table('roles')->where(['clinic_id'=>$this->clinic, 'name'=>$this->prefix.' combined'])->get()->getRowArray();
+        self::assertNotEmpty($row);
+        $this->noteEditorRole = (int)$row['id'];
+        self::assertTrue(\App\Services\ProviderDirectoryService::isDoctorRole($row['slug'], (int)$row['is_doctor']));
+        $model = new \App\Models\RoleModel();
+        foreach (['inventory','appointments','treatments'] as $module) self::assertTrue($model->hasPermission($row['id'],$module,'view'));
+        self::assertFalse($model->hasPermission($row['id'],'finance','view'));
+        self::assertFalse($model->hasPermission($row['id'],'users','roles'));
+    }
+
     public function testTenantRoleFormsAreTabBoundAndSelfEditsReturnToAnAccessibleScreen(): void
     {
         foreach (['roles','create','edit','view'] as $action) $this->grantPermission('users', $action);
@@ -534,6 +560,10 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
             ]));
         }
         $result = $summary();
+        $page = $history->keys($this->clinic, $this->patient, 100);
+        self::assertNull($page['next']);
+        $all = $history->workspaceRows($this->clinic, $this->patient, ['timeline'=>$page])['timeline'];
+        self::assertSame($result, $history->summary($this->clinic, $this->patient, '2026-12-19', null, false, $all));
         self::assertSame(4, $result['counts']['treatments']);
         self::assertSame(2, $result['active_treatments']);
         self::assertSame([], $result['latest']);
@@ -1351,6 +1381,33 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         return $revision;
     }
 
+    public function testSharedFormattedNumberMatchesBothDirectoryAliasesWithoutCrossingClinics(): void
+    {
+        $digits = '0598123456';
+        $this->db->table('patients')->where('id',$this->patient)->update(['phone'=>$digits]);
+        foreach ([$this->otherClinic,$this->clinic] as $index=>$clinic) {
+            self::assertTrue($this->db->table('patients')->insert([
+                'clinic_id'=>$clinic, 'patient_id'=>$this->prefix.$index, 'first_name'=>'Synthetic',
+                'last_name'=>'Family', 'phone'=>'(059) 812-3456', 'gender'=>'other', 'status'=>'active', 'created_by'=>$this->actor,
+            ]));
+        }
+        $second = (int)$this->db->insertID();
+        self::assertTrue((new \App\Models\PatientModel($this->db))->activePhoneInClinic($this->otherClinic,$digits));
+        foreach ([$digits,'٠٥٩٨١٢٣٤٥٦','(059) 812-3456','3456'] as $term) {
+            $found = [];
+            foreach (['patient','patients'] as $offset=>$alias) {
+                $params = ['search'=>['value'=>$term], 'start'=>$offset, 'length'=>1];
+                $result = $this->withSession(session()->get())->get("/$alias/get-data?".http_build_query($params));
+                $result->assertOK();
+                $page = json_decode($result->getJSON(),true,512,JSON_THROW_ON_ERROR);
+                self::assertSame(2,$page['recordsFiltered']);
+                self::assertCount(1,$page['data']);
+                $found[] = $page['data'][0]['id'];
+            }
+            self::assertEqualsCanonicalizing([$this->patient,$second],$found);
+        }
+    }
+
     public function testPatientDirectoryRemovalUsesOnlyTheReviewedRowAndDeletePermission(): void
     {
         $path = '/patient/' . $this->patient;
@@ -1812,6 +1869,69 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         self::assertSame($completed, $onlyRow('examinations'));
         self::assertSame($signature, $onlyRow('examination_note_signatures'));
         self::assertSame($visit, $onlyRow('appointments'));
+
+        $loginAs($reviewer);
+        $details = $page($this->withSession()->get($path));
+        $revision = $details->evaluate("string(//input[@name='error_revision']/@value)");
+        self::assertSame(64, strlen($revision));
+        $mark = ['error_revision'=>$revision, 'confirm_error'=>'1', 'body'=>'NEVER COPY THIS', 'patient_id'=>9999];
+        $command = "$path/clinical-note/entered-in-error";
+        $this->postWithCsrf($command, ['confirm_error'=>'0'] + $mark)->assertRedirect();
+        $this->postWithCsrf($command, ['error_revision'=>str_repeat('0',64)] + $mark)->assertRedirect();
+        self::assertSame($entry, $onlyRow('examination_note_addenda'));
+        $balances = function (): array {
+            $rows = [];
+            foreach (['finances','finance_payments','clinical_charge_lines','provider_payouts','inventory_usage','inventory'] as $table) {
+                $rows[$table] = $this->db->table($table)->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();
+            }
+            return $rows;
+        };
+        $before = $balances();
+        $this->postWithCsrf("/examinations/$id/clinical-note/entered-in-error", $mark)->assertRedirect();
+        $this->postWithCsrf($command, $mark)->assertRedirect();
+        [, $original, $entries] = $governance->printableNote($this->clinic, $completed);
+        self::assertSame($signature, $original);
+        self::assertCount(2, $entries);
+        self::assertSame($entry, $entries[0]);
+        self::assertSame($entry['content_hash'], $entries[1]['previous_hash']);
+        self::assertSame(\App\Services\ExaminationError::BODY, $entries[1]['body']);
+        self::assertSame($before, $balances());
+        self::assertSame($completed, $onlyRow('examinations'));
+        $loginAs($this->actor);
+        foreach (['en','ar'] as $locale) {
+            $view = $page($this->withSession()->get("$path?lang=$locale"));
+            self::assertSame(0, $view->query("//form[@data-clinical-print or @id='note-addendum']")->length);
+            self::assertSame(1, $view->query("//nav[@class='clinical-actions']/a[@href='".base_url('examination/create')."']")->length);
+            self::assertStringNotContainsString('NEVER COPY THIS', $view->evaluate('string(//body)'));
+        }
+        $blank = $page($this->withSession()->get('/examination/create'));
+        self::assertStringNotContainsString($saved['chief_complaint'], $blank->evaluate('string(//body)'));
+        self::assertSame('', $blank->evaluate("string(//input[@name='patient_id']/@value)"));
+        foreach (['examination','examinations'] as $alias) {
+            $this->withSession()->get("/$alias/$id/print")->assertStatus(409);
+            if ($canArchive) {
+                $this->postWithCsrf("/$alias/$id/print", ['print_request'=>$key])->assertStatus(409);
+            }
+        }
+        $this->grantPermission('patients','edit');
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"contracts":{"enabled":true}}']);
+        $this->login();
+        $contract = '/contracts/create/'.$this->patient;
+        foreach ([
+            fn() => $this->withSession()->get($contract.'?examination_id='.$id),
+            fn() => $this->postWithCsrf($contract, ['examination_id'=>$id,'rendered_context'=>\App\Libraries\StudioContext::marker()]),
+        ] as $request) {
+            try { $request()->assertStatus(404); }
+            catch (\CodeIgniter\Exceptions\PageNotFoundException $e) { self::assertSame(404,$e->getCode()); }
+        }
+        try {
+            (new \App\Services\ContractSigningService($this->db))->createDraftWithLock(
+                $this->clinic, $this->patient, $id, fn() => self::fail('Corrected context reached draft writer')
+            );
+            self::fail('Accepted stale contract');
+        } catch (\DomainException) {
+            self::assertSame(0, $this->db->transDepth);
+        }
     }
 
     public function testBearerPatientAndExaminationMutationBoundaries(): void
@@ -2222,6 +2342,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         service('language')->setLocale($locale);
         $data = ['first_name'=>'Synthetic','last_name'=>'Patient','phone'=>'0598765432',
             'gender'=>'male','date_of_birth'=>'1990-01-01'];
+        $patient = (new \App\Models\PatientModel($this->db))->findByClinic($this->clinic, $this->patient);
+        $data['record_revision'] = \App\Libraries\PatientProfileReview::revision($patient);
+        $data['rendered_context'] = \App\Libraries\StudioContext::marker();
         $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
         $request->method('getPost')->willReturnCallback(fn($field=null) => $field === null ? $data : ($data[$field] ?? null));
         $controller = new \App\Controllers\Patient();
@@ -2259,7 +2382,11 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $second = clone $file;
         $request->method('getFileMultiple')->willReturn([$file], [$file,$second], [$file,$second], [$file], [$file], [$file], [$file]);
         $request->method('isAJAX')->willReturn(true);
-        $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
+        $request->method('getPost')->willReturnCallback(fn($field) => match ($field) {
+            'category' => 'Consent or External Record',
+            'rendered_context' => \App\Libraries\StudioContext::marker(),
+            default => null,
+        });
         $controller = new \App\Controllers\Patient();
         (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
         (new \ReflectionProperty($controller, 'response'))->setValue($controller, \Config\Services::response(null, false));

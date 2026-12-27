@@ -45,7 +45,7 @@ if ($state === 'profile') {
     if (!empty($data['admin_info']['admin_user'])) $data['adminPasswordReview'] = str_repeat('a', 48);
     $data['invoice_data_available'] = false;
     $data['wa_editor'] = ['readable'=>false, 'revision'=>str_repeat('0', 64)];
-    $data['subscription'] = ['id'=>31, 'status'=>'active', 'start_at'=>'2026-10-25 01:30:00', 'end_at'=>null, 'updated_at'=>null];
+    $data['subscription'] = ['id'=>31, 'status'=>'active', 'start_at'=>'2026-10-25 01:30:00', 'end_at'=>'2026-11-25 01:30:00', 'updated_at'=>null];
     $data['plan_name'] = 'Example';
     foreach ([41, 42, 43] as $id) {
         $data['adminReviews'][$id] = hash('sha256', (string) $id);

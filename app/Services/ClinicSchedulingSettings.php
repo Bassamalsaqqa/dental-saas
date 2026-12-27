@@ -49,6 +49,11 @@ final class ClinicSchedulingSettings
         try { return new \DateTimeZone($name); }
         catch (\Throwable $e) { throw new DomainException('Invalid clinic timezone.'); }
     }
+    public function today(int $clinicId): string
+    {
+        return ClinicTemporalPolicyService::now($this->timezone($clinicId))->format('Y-m-d');
+    }
+
     public static function validTime($value): bool
     {
         return is_string($value)&&preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1;

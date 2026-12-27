@@ -61,7 +61,7 @@ final class OfflineStaffLink
         $this->permissions->members = [$clinic => [$row['actor']]];
         $this->plan->clinic = $clinic;
         $this->plan->reports = $row['reportsEntitled'] ?? false;
-        $this->roles->grants = $row;
+        $this->permissions->grants = array_intersect_key($row, array_flip(['appointments.view','appointments.create','finance.reports']));
         return [['sender_digest' => $digest, 'patientMatches' => 0] + $row];
     }
 

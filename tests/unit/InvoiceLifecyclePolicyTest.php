@@ -8,6 +8,34 @@ use CodeIgniter\Test\CIUnitTestCase;
 
 final class InvoiceLifecyclePolicyTest extends CIUnitTestCase
 {
+    public function testTransferRetryRequiresCurrentEligibilityAndBothActivePatientsInClinic(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $builder = $this->createMock(\CodeIgniter\Database\BaseBuilder::class);
+        $result = $this->createMock(\CodeIgniter\Database\BaseResult::class);
+        $db->expects(self::exactly(5))->method('table')->with('patients')->willReturn($builder);
+        $builder->method('where')->with('clinic_id', 7)->willReturnSelf();
+        $builder->method('whereIn')->with('id', [1,2])->willReturnSelf();
+        $builder->method('orderBy')->willReturnSelf();
+        $builder->method('getCompiledSelect')->willReturn('SELECT synthetic');
+        $db->method('query')->with('SELECT synthetic')->willReturn($result);
+        $from = ['id'=>1,'clinic_id'=>7,'status'=>'active'];
+        $to = ['id'=>2,'first_name'=>'Demo','last_name'=>'Patient','patient_id'=>'P2'];
+        $active = $to + $from;
+        $result->method('getResultArray')->willReturnOnConsecutiveCalls(
+            [$from, $active], [$from, ['clinic_id'=>8]+$active], [$from, ['status'=>'inactive']+$active],
+            [$from, ['deleted_at'=>'2026-12-01']+$active], [$active]
+        );
+        $service = $this->getMockBuilder(\App\Services\InvoiceCorrectionService::class)
+            ->setConstructorArgs([$db])->onlyMethods(['transferAmount'])->getMock();
+        $service->method('transferAmount')->willReturnCallback(static fn($position, $actor) => $actor === 10 ? '25.00' : null);
+        $position = ['original'=>['clinic_id'=>7,'patient_id'=>1]];
+        self::assertSame(['amount'=>null], $service->transferForm($position, 11, 2));
+        self::assertNull($service->transferForm($position, 10, 1)['destination']);
+        self::assertSame($to, $service->transferForm($position, 10, 2)['destination']);
+        for ($case=0; $case<4; ++$case) self::assertNull($service->transferForm($position, 10, 2)['destination']);
+    }
+
     public function testPersistedInvoiceCannotBePhysicallyDeleted(): void
     {
         $invoice = [

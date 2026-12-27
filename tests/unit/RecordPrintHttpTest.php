@@ -94,6 +94,26 @@ final class RecordPrintHttpTest extends \Tests\Support\PhaseBFixture
             ->post($url, $fields + ['print_request'=>$key,$config->tokenName=>$hash]);
     }
 
+    public function testExpiredClinicRetainsTreatmentAndUsagePrint(): void
+    {
+        $this->expireClinic();
+        $this->login('ar');
+        $page = $this->withSession()->get("/treatment/$this->id");
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertDontSee("/treatment/$this->id/edit");
+        $usage = $this->withSession()->get("/inventory/usage-details/$this->usage");
+        $usage->assertJSONFragment(['success'=>true]);
+        foreach (["/treatment/$this->id/print", "/inventory/usage-print/$this->usage"] as $url) {
+            $key = bin2hex(random_bytes(16));
+            $this->submit($url, $key)->assertOK();
+            $this->submit($url, $key)->assertOK();
+        }
+        self::assertCount(2, $this->files());
+        foreach ($this->files() as $file) $this->assertArchivedDownload($file);
+        $this->missing(fn() => $this->withSession()->get("/treatment/$this->id/edit"));
+    }
+
     public function testPassiveAndDeliberatePrint(): void
     {
         $treatment = "/treatment/$this->id/print";

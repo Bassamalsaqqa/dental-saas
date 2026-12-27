@@ -265,6 +265,16 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
         $this->assertCount(1, $patientTrail['finance_rows']);
         $this->assertCount(1, $patientTrail['payment_rows']);
         $this->assertCount(1, $patientTrail['provider_payouts']);
+        self::assertSame($treatmentId, (int)$billedRows[0]['linked_treatment']);
+        $this->db->table('patients')->where('id',$patientId)->update(['deleted_at'=>date('Y-m-d H:i:s')]);
+        $historic = $service->getRowsForFinance($clinicId, $financeId)[0];
+        self::assertNull($historic['linked_treatment']);
+        self::assertSame('Bridge Treatment', $historic['treatment_name']);
+        $this->db->table('finances')->where('id',$financeId)->update(['patient_id'=>null]);
+        $unmatched = $service->getRowsForFinance($clinicId, $financeId)[0];
+        self::assertSame(240.0, (float)$unmatched['net_production_amount']);
+        self::assertArrayNotHasKey('procedure_name', $unmatched);
+        self::assertArrayNotHasKey('treatment_id', $unmatched);
     }
 
     public function testMoneyTrailSuppressesTotalsWhenBookedCurrencyIsUnproven(): void
@@ -369,6 +379,9 @@ final class ClinicalFinanceBridgeTest extends CIUnitTestCase
 
     private function captureTreatmentCharge(ClinicalChargeLineService $service, int $clinicId, int $treatmentId, float $amount): array
     {
+        $this->db->table('treatments')->where('id', $treatmentId)->update([
+            'status'=>'completed', 'end_date'=>date('Y-m-d'), 'completion_date'=>date('Y-m-d H:i:s'),
+        ]);
         $result = $service->syncTreatmentChargeLine($clinicId, $this->treatment($treatmentId), [
             'charge_enabled' => '1',
             'charge_provider_type' => 'none',

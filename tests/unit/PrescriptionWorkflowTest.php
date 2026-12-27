@@ -627,6 +627,36 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testExpiredClinicCanPrintButCannotChangePrescription(): void
+    {
+        $data = ['patient_id'=>(string)$this->patient, 'treating_user_id'=>(string)$this->providers[0],
+            'instructions'=>'Synthetic instructions', 'prescribed_date'=>'2026-12-01', 'expiry_date'=>'2026-12-31',
+            'medicines'=>[['name'=>'Test item', 'dosage'=>'Test dose', 'frequency'=>'Test frequency', 'duration'=>'Test duration']]];
+        $this->submit('/prescriptions/store', $data)->assertRedirect();
+        $read = fn() => $this->db->table('prescriptions')->where('clinic_id',$this->clinic)->get()->getRowArray();
+        $row = $read();
+        self::assertNotEmpty($row);
+        $path = '/prescription/'.$row['id'];
+        $this->withSession()->get("$path/edit")->assertOK();
+        $this->expireClinic();
+        $page = $this->withSession()->get($path);
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertDontSee("$path/edit");
+        $key = ['print_request'=>bin2hex(random_bytes(16))];
+        $this->submit("$path/print", $key)->assertSee('Test item');
+        $this->submit("$path/print", $key)->assertOK();
+        $files = $this->db->table('file_attachments')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        self::assertCount(1, $files);
+        $this->assertArchivedDownload($files[0]);
+        try {
+            $this->submit("$path/update", $data)->assertStatus(404);
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            self::assertSame(404, $e->getCode());
+        }
+        self::assertSame($row, $read());
+    }
+
     public function testAttributedCreateEditAndPrint(): void
     {
         $one = ['name'=>'أول <Rx>', 'dosage'=>'Dose & 1', 'frequency'=>'F<1', 'duration'=>'D>1'];
@@ -666,9 +696,37 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('Selected patient does not belong to the active clinic.', $retry);
         self::assertStringContainsString($hidden, html_entity_decode($retry));
         self::assertSame($row, $read());
+        if ($this->db->tableExists('clinical_versions')) {
+            $versions = fn() => $this->db->table('clinical_versions')->where([
+                'clinic_id'=>$this->clinic,'record_kind'=>'prescription','record_id'=>$id,
+            ])->countAllResults();
+            self::assertSame(0,$versions());
+            try {
+                (new \App\Models\PrescriptionModel($this->db))->updateForPatient($this->clinic, (int)$id,
+                    ['patient_id'=>$this->patient,'instructions'=>'Rollback this version'], $data,
+                    static function () use ($versions) {
+                        self::assertSame(1,$versions());
+                        return false;
+                    });
+                self::fail('Failed audit committed');
+            } catch (\DomainException) {
+                self::assertSame(0,$versions());
+                self::assertSame($row,$read());
+            }
+        }
         $this->submit("/prescription/$id/update", $data)->assertRedirectTo(base_url($data['return_to']));
         self::assertSame('Prescription has been updated successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
         self::assertSame($data['instructions'], $read()['instructions']);
+        if ($this->db->tableExists('clinical_versions')) {
+            $page = $this->withSession()->get("/prescription/$id?versions=1");
+            $page->assertOK();
+            $html = $page->response()->getBody();
+            self::assertStringContainsString('Take after meals for seven days', $html);
+            self::assertStringContainsString('أول &lt;Rx&gt;', $html);
+            self::assertStringNotContainsString('أول <Rx>', $html);
+            self::assertStringNotContainsString('Take after meals for seven days',
+                $this->withSession()->get("/prescription/$id")->response()->getBody());
+        }
         self::assertSame($row['treating_name_snapshot'], $read()['treating_name_snapshot']);
         self::assertSame([$two], json_decode($read()['medication_name'],true));
 

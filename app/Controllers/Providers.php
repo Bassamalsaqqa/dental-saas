@@ -16,9 +16,15 @@ class Providers extends BaseController
         $this->providerPayoutModel = new ProviderPayoutModel();
     }
 
+    private function teamFinance(): bool
+    {
+        return has_permission('finance', 'view')
+            && (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'));
+    }
+
     private function checkAccess(): bool
     {
-        return has_permission('inventory', 'view') || has_permission('finance', 'view');
+        return has_permission('inventory', 'view') || $this->teamFinance();
     }
 
     public function index(): string
@@ -29,6 +35,7 @@ class Providers extends BaseController
 
         return $this->view('providers/index', [
             'title' => lang('Provider.moduleTitle'),
+            'teamFinance' => $this->teamFinance(),
             'pageTitle' => lang('Provider.pageTitle'),
         ]);
     }
@@ -36,7 +43,7 @@ class Providers extends BaseController
     public function getData(): \CodeIgniter\HTTP\Response
     {
         $canViewInventory = has_permission('inventory', 'view');
-        $canViewFinance = has_permission('finance', 'view');
+        $canViewFinance = $this->teamFinance();
         if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([
                 'draw' => 1,
@@ -227,7 +234,7 @@ class Providers extends BaseController
     public function getStatistics(): \CodeIgniter\HTTP\Response
     {
         $canViewInventory = has_permission('inventory', 'view');
-        $canViewFinance = has_permission('finance', 'view');
+        $canViewFinance = $this->teamFinance();
         if (!$canViewInventory && !$canViewFinance) {
             return $this->response->setStatusCode(403)->setJSON([]);
         }

@@ -115,6 +115,78 @@ final class ReceiptAllocationContractTest extends TestCase
         }
     }
 
+    public function testInvoiceCorrectionPreservesOtherFundingAndBindsItsReview(): void
+    {
+        $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 5000, 25000, 1000, 0, 2000);
+        $class = \App\Services\InvoicePaymentCorrection::class;
+        $edit = $class::balances($position, 20000, 15001);
+        self::assertSame('170.00', $edit['due_before']);
+        self::assertSame('219.99', $edit['due_after']);
+        self::assertSame('370.00', $class::balances($position, 20000, 0)['due_after']);
+        $credit = \App\Services\InvoiceCorrectionPosition::calculate(50000, 30000, 25000, 0);
+        self::assertSame('150.00', $class::balances($credit, 20000, 0)['due_after']);
+        $proof = $class::proof($edit, 'first', 'revision');
+        self::assertNotSame($proof, $class::proof($edit, 'first', 'changed'));
+        self::assertNotSame($proof, $class::proof($edit + ['patient'=>2], 'first', 'revision'));
+        self::assertNotSame($proof, $class::proof($edit, 'second', 'revision'));
+        $this->expectException(\App\Services\FinanceSettlementConflict::class);
+        $class::balances($position, 20000, 37001);
+    }
+
+    public function testLinkedCorrectionBindsPaidCommissionButMasksItForRestrictedStaff(): void
+    {
+        $class = \App\Services\InvoicePaymentCorrection::class;
+        $position = \App\Services\InvoiceCorrectionPosition::calculate(100000, 0, 100000, 0);
+        $payout = ['earning_basis'=>'collected','status'=>'paid','split_value'=>'30.00','provider_name_snapshot'=>'Test',
+            'provider_paid_amount'=>'300.00','provider_share_amount'=>'300.00','currency'=>'ILS'];
+        $review = $class::balances($position, 100000, 80000, [$payout]);
+        self::assertSame('240.00', $review['earnings'][0]['revised_share']);
+        self::assertSame('60.00', $review['earnings'][0]['overpayment']);
+        $visible = $class::visibleReview($review + ['show_earnings'=>false]);
+        self::assertArrayNotHasKey('earnings',$visible);
+        self::assertSame('200.00',$visible['due_after']);
+        self::assertNotSame($class::proof($review,'key','revision'), $class::proof($visible,'key','revision'));
+        self::assertSame([], $class::balances($position,100000,80000,[['earning_basis'=>'completed']+$payout])['earnings']);
+    }
+
+    public function testLinkedPaymentRequiresFullUnadjustedBaseCurrencyEvidence(): void
+    {
+        $row = ['amount'=>'200.00','amount_original'=>'200.00','type'=>'payment','payment_method'=>'cash',
+            'currency'=>'ILS','exchange_rate'=>'1.000000','payment_date'=>'2026-12-27'];
+        $eligible = fn(array $changes, string $amount = '200.00') =>
+            \App\Services\InvoicePaymentCorrection::eligible($changes + $row, $amount, 'ILS');
+        self::assertTrue($eligible([]));
+        self::assertFalse($eligible([], '199.99'));
+        foreach (['currency'=>'USD','amount_original'=>'199.99','exchange_rate'=>'1.000001',
+            'payment_date'=>'2026-02-30','payment_method'=>'check','type'=>'refund','related_payment_id'=>5] as $key=>$value) {
+            self::assertFalse($eligible([$key=>$value]));
+        }
+    }
+
+    public function testReplacementKeepsCoveredLinksWithoutChoosingAnInvoiceToShort(): void
+    {
+        $plan = static fn(string $amount,array $links,string $kind='replace') =>
+            \App\Services\ReceiptReplacement::allocation(compact('amount','kind'),$links);
+        $links = [12=>50000,7=>20000];
+        foreach (['800.00'=>'100.00','750.00'=>'50.00','700.00'=>'0.00','900.00'=>'200.00'] as $amount=>$free) {
+            self::assertSame(['retained_cents'=>$links,'available'=>$free],$plan($amount,$links));
+        }
+        self::assertSame(['retained_cents'=>[7=>7000],'available'=>'0.00'],$plan('70.00',[7=>7500]));
+        self::assertSame(['retained_cents'=>[],'available'=>'800.00'],$plan('800.00',$links,'transfer'));
+        foreach ([101,254] as $count) {
+            $many = array_fill(1,$count,100);
+            self::assertSame($many,$plan('254.00',$many)['retained_cents']);
+        }
+        foreach ([[$links,'RECEIPT_REVIEW_SPLIT'],[array_fill(1,255,100),'RECEIPT_RESTRICTED']] as [$rows,$reason]) {
+            try {
+                $plan('699.99',$rows);
+                self::fail('Unsafe split accepted');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame($reason,$error->reason);
+            }
+        }
+    }
+
     public function testFundsConservesApplyMoveReleaseRefundAndVoid(): void
     {
         $applied = ReceiptAllocation::funds(50000, [
@@ -672,11 +744,119 @@ SQL;
         self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::latestClassificationId', $apiController);
         self::assertStringNotContainsString("['corrections']['receipt_links'] ?? []", $serviceSource);
-        self::assertSame(
-            2,
-            substr_count($serviceSource, '$history = self::history($this->db, $clinic, $source, true);'),
-            'Both classify() and execute() must retain the authoritative locked history() read rather than treating an omitted snapshot key as empty.'
-        );
+        $lines = file(APPPATH . 'Services/ReceiptAllocation.php');
+        foreach (['classify'=>'self::lockedHistory', 'lockedReceipt'=>'self::lockedHistory',
+            'execute'=>'$this->run', 'run'=>'$this->lockedReceipt', 'applyCredit'=>'$this->runCredit',
+            'checkoutCredit'=>'$this->runCredit', 'runCredit'=>'$this->lockedReceipt'] as $method=>$read) {
+            $reflection = new \ReflectionMethod(ReceiptAllocation::class, $method);
+            $body = implode('', array_slice($lines, $reflection->getStartLine() - 1,
+                $reflection->getEndLine() - $reflection->getStartLine() + 1));
+            self::assertStringContainsString($read.'(', $body, "$method must use the locked receipt history");
+        }
+    }
+
+    public function testCheckoutReviewTracksSourceIdentityTermsDayAndReallocatedFunds(): void
+    {
+        $row = ['id'=>4, 'clinic_id'=>7, 'patient_id'=>9, 'transaction_id'=>'R1', 'total_amount'=>'50.00',
+            'currency'=>'ILS', 'updated_at'=>null, 'payment_method'=>'cash'];
+        $revision = ReceiptAllocation::sourceRevision($row, '2026-12-27', 2500, 12);
+        foreach (['patient_id'=>8, 'clinic_id'=>8, 'id'=>5, 'transaction_id'=>'R2', 'total_amount'=>'51.00',
+            'currency'=>'USD', 'payment_method'=>'card'] as $field=>$value) {
+            self::assertNotSame($revision, ReceiptAllocation::sourceRevision([$field=>$value] + $row, '2026-12-27', 2500, 12));
+        }
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-28', 2500, 12));
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-27', 2499, 12));
+        self::assertNotSame($revision, ReceiptAllocation::sourceRevision($row, '2026-12-27', 2500, 14));
+    }
+
+    public function testReceiptSnapshotRequiresCompleteLockedHistoryWithoutChangingRevision(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('__get')->with('transDepth')->willReturn(1);
+        $db->method('transStatus')->willReturn(true);
+        $db->method('prefixTable')->willReturnArgument(0);
+        $db->method('escapeIdentifiers')->willReturnArgument(0);
+        $mode = 'available';
+        $db->method('tableExists')->willReturnCallback(static function ($table) use (&$mode) {
+            return $table === ReceiptAllocation::TABLE && $mode !== 'missing';
+        });
+        $db->method('table')->with(ReceiptAllocation::TABLE)->willReturnCallback(function () {
+            $builder = $this->createMock(\CodeIgniter\Database\BaseBuilder::class);
+            $id = null;
+            $builder->method('where')->willReturnCallback(static function ($field, $value) use (&$id, $builder) {
+                if ($field === 'clinic_id') self::assertSame(7, $value);
+                else {
+                    self::assertSame('receipt_id', $field);
+                    $id = $value;
+                }
+                return $builder;
+            });
+            $builder->method('orWhere')->willReturnCallback(static function ($field, $value) use (&$id, $builder) {
+                self::assertSame(['invoice_id',$id], [$field,$value]);
+                return $builder;
+            });
+            foreach (['groupStart','groupEnd','orderBy'] as $method) $builder->method($method)->willReturnSelf();
+            $builder->method('getCompiledSelect')->willReturnCallback(static function () use (&$id) { return "history $id"; });
+            return $builder;
+        });
+        $links = [['id'=>31, 'receipt_id'=>12, 'amount_base'=>'25.00']];
+        $locked = [];
+        $db->method('query')->willReturnCallback(function ($sql, $binds = null) use (&$locked, &$mode, $links) {
+            self::assertStringEndsWith(' FOR UPDATE', $sql);
+            $result = $this->createStub(\CodeIgniter\Database\BaseResult::class);
+            if (str_starts_with($sql, 'history ')) {
+                self::assertSame([11,12], $locked);
+                self::assertContains($sql, ['history 11 FOR UPDATE', 'history 12 FOR UPDATE']);
+                if ($mode === 'failed' && $sql === 'history 12 FOR UPDATE') throw new \RuntimeException('History read failed');
+                $result->method('getResultArray')->willReturn($sql === 'history 11 FOR UPDATE' ? [] : $links);
+            } elseif (str_contains($sql, 'FROM finances ')) {
+                self::assertSame(7, $binds[0]);
+                $locked[] = $binds[1];
+                $result->method('getRowArray')->willReturn(['id'=>$binds[1], 'clinic_id'=>7]);
+            } else {
+                self::assertMatchesRegularExpression('/FROM (finance_payments|provider_payouts) /', $sql);
+                $result->method('getResultArray')->willReturn([]);
+            }
+            return $result;
+        });
+        $service = new \App\Services\FinanceSettlementRequestService($db);
+        (new \ReflectionProperty($service, 'schemaChecked'))->setValue($service, true);
+        helper('settings');
+        $settings = $this->createStub(\App\Services\SettingsService::class);
+        $settings->method('get')->willReturn('ILS');
+        \Config\Services::injectMock('settings', $settings);
+        try {
+            $snapshot = $service->receiptSnapshot(7, [12,11]);
+            $read = new \ReflectionMethod(ReceiptAllocation::class, 'lockedHistory');
+            self::assertSame([], $read->invoke(null, $snapshot, 11));
+            self::assertSame($links, $read->invoke(null, $snapshot, 12));
+            self::assertSame([], $snapshot['state'][0]['corrections']);
+            self::assertSame(['receipt_links'=>$links], $snapshot['state'][1]['corrections']);
+            self::assertSame(hash('sha256', json_encode(['state'=>$snapshot['state'],'base_currency'=>'ILS'], JSON_THROW_ON_ERROR)),
+                $snapshot['revision']);
+            unset($snapshot['entries'][11]['corrections']['receipt_links']);
+            try {
+                $read->invoke(null, $snapshot, 11);
+                self::fail('Unread history treated as empty');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame('RECEIPT_RESTRICTED', $error->reason);
+            }
+            foreach (['missing','failed'] as $mode) {
+                $locked = [];
+                try {
+                    $service->receiptSnapshot(7, [12,11]);
+                    self::fail('Incomplete snapshot returned');
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    self::assertSame('missing', $mode);
+                    self::assertSame('RECEIPT_LINKS_SCHEMA_REQUIRED', $error->reason);
+                } catch (\RuntimeException $error) {
+                    self::assertSame('failed', $mode);
+                    self::assertSame('History read failed', $error->getMessage());
+                }
+            }
+        } finally {
+            \Config\Services::resetSingle('settings');
+        }
     }
 
     public function testClassificationTermsHashDetectsMaterialChangesAndAllowsNotesOnly(): void
@@ -751,6 +931,18 @@ SQL;
         }
     }
 
+    public function testOneToOneReceiptRatePreservesVerifiedCurrencyAndCannotProveMissingUnits(): void
+    {
+        $history = [['clinic_id'=>7,'receipt_id'=>8,'void_payment_id'=>9,'operation'=>'void',
+            'currency'=>'USD','amount_base'=>'50.00','business_date'=>'2026-12-25']];
+        $payment = ['clinic_id'=>7,'finance_id'=>8,'id'=>9,'type'=>'void','currency'=>'USD',
+            'amount'=>'50.00','amount_original'=>'50.00','exchange_rate'=>'1.000000','payment_date'=>'2026-12-25'];
+        foreach (['USD'=>true, 'ILS'=>false, ''=>false] as $booked=>$valid) {
+            self::assertSame($valid, ReceiptAllocation::verifyReceiptPayments(7,8,'USD',
+                [['booked_unit'=>$booked] + $payment], $history));
+        }
+    }
+
     public function testDisplayHistoryScopesMultiLegNotesAndPrintHistoryNeverExposesNotes(): void
     {
         $linkRows = [
@@ -762,7 +954,12 @@ SQL;
             ['id' => 302, 'clinic_id' => 1, 'receipt_id' => 51, 'invoice_id' => 12, 'actor_id' => 9, 'operation' => 'move', 'amount_base' => '10.00', 'currency' => 'ILS', 'reason' => 'Legacy move', 'business_date' => '2026-12-22'],
             ['id' => 401, 'clinic_id' => 1, 'receipt_id' => 52, 'invoice_id' => 11, 'actor_id' => 9, 'operation' => 'release', 'amount_base' => '-15.00', 'currency' => 'ILS', 'reason' => 'Voided receipt', 'business_date' => '2026-12-22'],
         ];
+        $linkRows[] = ['id'=>501,'receipt_id'=>53] + $linkRows[0];
         $logRows = [
+            ['entity_id'=>53, 'action'=>'create', 'description'=>'receipt_replacement',
+                'metadata'=>json_encode(['source_finance_id'=>52,'replacement_id'=>53,'link_ids'=>[501],'note'=>'Retained'])],
+            ['entity_id'=>53, 'action'=>'create', 'description'=>'receipt_replacement',
+                'metadata'=>json_encode(['source_finance_id'=>52,'replacement_id'=>54,'link_ids'=>[501],'note'=>'Wrong receipt'])],
             ['entity_id' => 50, 'action' => 'receipt_apply', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 102, 'link_ids' => [101, 102], 'note' => 'Split note'])],
             ['entity_id' => 50, 'action' => 'receipt_move', 'metadata' => json_encode(['source_finance_id' => 50, 'link_id' => 202, 'link_ids' => [201, 202], 'note' => 'Move note'])],
             // Legacy entry with link_id only: applies to 302 only, never guessed onto 301.
@@ -785,6 +982,7 @@ SQL;
         self::assertNull($inv11[301]);
         self::assertSame('Legacy leg 2 note', $inv12[302]);
         self::assertSame('Void release note', $inv11[401]);
+        self::assertSame('Retained', $inv11[501]);
 
         foreach (ReceiptAllocation::printHistory($db, 1, 11) as $printed) {
             self::assertArrayNotHasKey('note', $printed);
@@ -932,7 +1130,9 @@ SQL;
                 $grantPermission && $table === 'role_permissions rp' => $makeQueryBuilder(['granted' => 1], true),
                 default => $emptyBuilder,
             });
-            $db->method('tableExists')->willReturnCallback(static function () use ($throwSecret, $tableExists): bool {
+            $db->method('tableExists')->willReturnCallback(static function (string $table) use ($throwSecret, $tableExists): bool {
+                // This fixture supplies primary-role grants. The switch describes the receipt ledger only.
+                if ($table === 'clinic_membership_roles') return false;
                 if ($throwSecret) {
                     throw new \RuntimeException('SENTINEL_DB_SECRET');
                 }
@@ -1138,7 +1338,7 @@ SQL;
         };
 
         $makeDb = function (array $fixtures) use ($makeResult): array {
-            $queries = [];
+            $queries = new \ArrayObject();
             $tablesPresent = $fixtures['tables'] ?? [
                 'provider_payouts',
                 'invoice_corrections',
@@ -1147,7 +1347,7 @@ SQL;
             ];
             $tableData = $fixtures['data'] ?? [];
 
-            $makeBuilder = function (string $table) use (&$queries, $tableData, $makeResult): object {
+            $makeBuilder = function (string $table) use ($queries, $tableData, $makeResult): object {
                 return new class($table, $queries, $tableData, $makeResult) {
                     private array $where = [];
                     private array $whereIn = [];
@@ -1155,7 +1355,7 @@ SQL;
                     private bool $inGroup = false;
                     public function __construct(
                         private string $table,
-                        private array &$queries,
+                        private \ArrayObject $queries,
                         private array $tableData,
                         private \Closure $makeResult,
                     ) {}
@@ -1221,11 +1421,11 @@ SQL;
             $db->method('fieldExists')->willReturn(true);
             $db->method('escapeIdentifiers')->willReturnCallback(static fn(string $id): string => $id);
             $db->method('table')->willReturnCallback(static fn(string $t): object => $makeBuilder($t));
-            $db->method('query')->willReturnCallback(static function (string $sql) use (&$queries, $tableData, $makeResult): object {
+            $db->method('query')->willReturnCallback(static function (string $sql) use ($queries, $tableData, $makeResult): object {
                 $queries[] = ['sql' => $sql];
                 return ($makeResult)($tableData['__projection'] ?? []);
             });
-            return [$db, &$queries];
+            return [$db, $queries];
         };
 
         $today = '2026-12-22';
@@ -1259,7 +1459,7 @@ SQL;
             'created_at' => '2026-12-10 10:00:00',
         ];
         $makeProj = static fn(int $id, array $over = []): array => $over + [
-            'id' => $id, 'invalid' => 0, 'payment_count' => 0, 'all_payment_count' => 0,
+            'id' => $id, 'patient_id' => 11, 'currency' => 'ILS', 'invalid' => 0, 'payment_count' => 0, 'all_payment_count' => 0,
             'cached_paid' => '0.00', 'cached_balance' => '150.00', 'gross' => '150.00',
             'remaining' => '150.00', 'patient_credit' => '0.00', 'ledger_settled' => '0.00',
             'payment_status' => 'pending',
@@ -1335,12 +1535,38 @@ SQL;
         self::assertFalse($byId[112]['eligible']);
         self::assertSame('destRestricted', $byId[112]['ineligible_reason']);
 
-        // Constant batched query count and clinic scoping on every table query.
-        self::assertLessThanOrEqual(8, count($matrixQueries), 'annotateChoices must stay batched (O(1) queries per page).');
-        foreach ($matrixQueries as $q) {
-            if (isset($q['table'])) {
-                self::assertSame(7, $q['where']['clinic_id'] ?? null, "Table {$q['table']} query must be clinic-scoped.");
+        $assertReads = static function (int $projections) use ($matrixQueries): void {
+            $reads = $matrixQueries->exchangeArray([]);
+            self::assertCount(7 + $projections, $reads);
+            self::assertCount($projections, array_column($reads, 'sql'));
+            foreach ($reads as $q) {
+                if (isset($q['table'])) {
+                    self::assertSame(7, $q['where']['clinic_id'] ?? null, "Table {$q['table']} query must be clinic-scoped.");
+                } else {
+                    self::assertStringContainsString('f.clinic_id=7', $q['sql']);
+                    self::assertStringContainsString('f.patient_id=11', $q['sql']);
+                }
             }
+        };
+        $assertReads(1);
+
+        // Reusing the patient projection skips SQL only. Destination restrictions still apply.
+        $matrixDb->expects(self::never())->method('query');
+        $positions = array_column(array_map($makeProj, $matrixIds), null, 'id');
+        $positions[111]['cached_balance'] = '140.00';
+        $service = new ReceiptAllocation($matrixDb);
+        self::assertSame($annotated, $service->annotateChoices(7, 11, 'ILS', $today, $choices, $positions));
+        $assertReads(0);
+        foreach ([
+            [], [101=>$makeProj(101, ['invalid'=>1, 'history_unknown'=>0])],
+            [101=>$makeProj(101, ['patient_id'=>12])], [101=>$makeProj(101, ['currency'=>'USD'])],
+            [101=>$makeProj(101, ['cached_paid'=>'1.00'])], [101=>$makeProj(101, ['gross'=>null])],
+            [101=>$makeProj(101, ['remaining'=>'120.00', 'cached_balance'=>'120.00'])],
+            [101=>$makeProj(101, ['payment_status'=>'cancelled'])],
+        ] as $stale) {
+            $result = $service->annotateChoices(7, 11, 'ILS', $today, ['rows'=>[['id'=>101]]], $stale);
+            self::assertFalse($result['rows'][0]['eligible']);
+            $assertReads(0);
         }
     }
 

@@ -31,11 +31,22 @@ class ClinicalAppointmentContextService
             ->get()
             ->getRowArray();
 
-        if (!$appointment) {
+        if (!$appointment || AppointmentEffectiveSchedule::needsChair($appointment)) {
             throw new DomainException('Appointment context does not match the active clinic and patient.');
         }
 
+        if (!isset($appointment['schedule_revision'])) {
+            if (config('ClinicOperations')->linkedScheduleAmendments) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
+            $appointment['schedule_revision'] = 0;
+        }
         return $appointment;
+    }
+
+    private function table(string $name): string
+    {
+        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
     }
 
     /** Called within the clinical write transaction. Never infer a doctor from the actor or payee. */
@@ -43,13 +54,21 @@ class ClinicalAppointmentContextService
     {
         $revision = null;
         if ($visit) {
-            $locked = $this->db->query('SELECT id, provider_user_id FROM appointments
+            $result = $this->db->query('SELECT * FROM '.$this->table('appointments').'
                 WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
-                [$clinicId, $patientId, $visit['id']])->getRowArray();
-            if (!$locked) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
-            $head = $this->db->query('SELECT revision, provider_user_id FROM appointment_schedule_amendments
-                WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
-                [$clinicId, $visit['id']])->getRowArray();
+                [$clinicId, $patientId, $visit['id']]);
+            $locked = $result ? $result->getRowArray() : null;
+            if (!$locked || AppointmentEffectiveSchedule::needsChair($locked)) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            $head = null;
+            if ((new AppointmentEffectiveSchedule($this->db))->ready()) {
+                $result = $this->db->query('SELECT revision, provider_user_id FROM '.$this->table('appointment_schedule_amendments').'
+                    WHERE clinic_id = ? AND appointment_id = ? ORDER BY revision DESC LIMIT 1 FOR UPDATE',
+                    [$clinicId, $visit['id']]);
+                if (!$result) throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+                $head = $result->getRowArray();
+            } elseif (config('ClinicOperations')->linkedScheduleAmendments) {
+                throw new DomainException(lang('DoctorScheduleSettings.changedVisit'));
+            }
             $revision = (int) ($head['revision'] ?? 0);
             if (!is_scalar($input['source_schedule_revision'] ?? null) || (string) $input['source_schedule_revision'] !== (string) $revision
                 || !is_scalar($input['source_provider_user_id'] ?? null)
@@ -73,24 +92,27 @@ class ClinicalAppointmentContextService
             'treatment' => 'treatment_id',
         };
         $suffix = $lock ? ' FOR UPDATE' : '';
-        if ($this->db->query("SELECT id FROM clinical_charge_lines WHERE clinic_id=? AND $column=?
+        if ($this->db->query("SELECT id FROM ".$this->table('clinical_charge_lines')." WHERE clinic_id=? AND $column=?
             AND (finance_id IS NOT NULL OR status='invoiced') LIMIT 1$suffix", [$clinic, $id])->getRowArray()) return true;
-        return $kind === 'examination' && $this->db->query("SELECT id FROM finances
+        return $kind === 'examination' && $this->db->query("SELECT id FROM ".$this->table('finances')."
             WHERE clinic_id=? AND examination_id=? LIMIT 1$suffix", [$clinic, $id])->getRowArray() !== null;
     }
 
     /** Called after locking the clinic, both patients and the current treatment. */
     public function assertTreatmentPatientChange(int $clinic, int $id): void
     {
-        if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
-            || $this->db->query('SELECT id FROM inventory_usage WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
+        if (!$this->db->transDepth || !TreatmentStock::historyAvailable($this->db)) {
+            throw new DomainException(lang('Treatment.historyUnknown'));
+        }
+        if ($this->billed($clinic, 'treatment', $id, true)
+            || $this->db->query('SELECT id FROM '.$this->table('inventory_usage').' WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
                 [$clinic, $id])->getRowArray()) {
             throw new DomainException(lang('Treatment.patientLinked'));
         }
     }
 
     /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
-    public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
+    public function correction(int $clinic, string $kind, int $id, array $locked, array $input, bool $completedAmendment = false): array
     {
         // Re-check the identity displayed on the form after acquiring the writer lock.
         // A legacy form without that evidence can still update its existing patient.
@@ -103,7 +125,13 @@ class ClinicalAppointmentContextService
         }
         if (ClinicalFormRetry::keepsDoctor($locked, $input)) return [];
         $old = (int) ($locked['treating_user_id'] ?? 0);
-        if ($this->billed($clinic, $kind, $id, true)) throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        // Only the versioned completed-care writer may correct clinical attribution after billing.
+        // Charge and payout snapshots continue to identify the original financial agreement.
+        if ($this->billed($clinic, $kind, $id, true)
+            && !($completedAmendment && $kind === 'treatment' && $locked['status'] === 'completed'
+                && $this->db->tableExists('clinical_versions'))) {
+            throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        }
         $change = $this->attribution($clinic, (int) $locked['patient_id'], null, $input);
         unset($change['source_schedule_revision']);
         $new = $change['treating_user_id'];
@@ -129,6 +157,14 @@ class ClinicalAppointmentContextService
                 (new ExaminationNoteGovernanceService($this->db))->assertCopySource($clinicId, $copyFrom, (int) $row['patient_id']);
             }
             $row += $this->attribution($clinicId, (int) $row['patient_id'], $visit, $input);
+            if ($visit && $model instanceof \App\Models\ExaminationModel && $this->db->query(
+                $this->db->table('examinations e')->select('id')
+                    ->where(['clinic_id' => $clinicId, 'patient_id' => $row['patient_id'], 'appointment_id' => $visit['id'], 'deleted_at' => null])
+                    ->where('NOT ' . ExaminationError::predicate($this->db, 'e.clinic_id', 'e.id', true), null, false)
+                    ->whereIn('status', $model::VISIT_STATUSES)->limit(1)->getCompiledSelect() . ' FOR UPDATE'
+            )->getRowArray()) {
+                throw new DomainException(lang('DoctorScheduleSettings.existingExam'));
+            }
             $id = $model->insert($row);
             if (!$id || ($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
                 || !$this->db->transStatus() || !$this->db->transCommit()) {

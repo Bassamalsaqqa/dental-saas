@@ -32,7 +32,15 @@ function session($key=null) {
     };
     return $key === null ? $store : $store->get($key);
 }
-function old($key,$default=null) { return ['role'=>'3','first_name'=>'Retained <name>'][$key]??$default; }
+function old($key, $default=null, $escape='html') {
+    $value = [
+    'role'=>'3', 'first_name'=>'Retained <name>', 'last_name'=>'Second "name"', 'department'=>'dental',
+    'phone'=>'0123456789', 'email'=>'staff@synthetic.invalid', 'hire_date'=>'2026-01-02',
+    'password'=>'never-redisplay', 'password_confirm'=>'never-redisplay',
+][$key] ?? null;
+    if ($value === null) return $default;
+    return $escape === false ? $value : esc($value, $escape);
+}
 function view($name,$data=[]) { extract($data); ob_start(); require APPPATH.'Views/'.$name.'.php'; return ob_get_clean(); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function redirect() { return $GLOBALS['redirect']; }
@@ -59,6 +67,7 @@ if($scenario==='invalid-update') {
 }
 $userEditing=in_array($scenario,['edit','edit-page'],true);
 $editedUser=(object)['id'=>25,'first_name'=>'Target <name>','last_name'=>'Member','email'=>'target@synthetic.invalid','phone'=>'1234567890','department'=>'dental','current_role_id'=>2];
+require APPPATH.'Libraries/PersonNameSearch.php';
 require APPPATH.'Libraries/RoleLabels.php';
 $rows = [
     ['id'=>2, 'clinic_id'=>null, 'slug'=>'desk', 'name'=>'Desk <A>'],

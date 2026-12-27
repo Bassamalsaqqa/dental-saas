@@ -3,6 +3,15 @@
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3).'/app/');
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Services/PatientIntake.php';
+function db_connect() {
+    return new class {
+        public function getFieldData($table) {
+            return array_map(static fn($name) => (object)['name'=>$name, 'nullable'=>in_array($GLOBALS['mode'], ['short','booking-intake'], true)],
+                ['phone','date_of_birth','gender']);
+        }
+    };
+}
 require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Helpers/navigation_helper.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
@@ -251,7 +260,7 @@ if ($mode === 'fullshell-edit') {
 <body class="studio"><div class="application" id="application"><aside class="navigation" id="studio-nav"><div class="nav-groups"></div></aside><div class="workspace" id="studio-workspace"><main id="main" class="canvas">
 <?php if($mode==='inventory'): ?>
 <?= view('inventory/show',['item'=>['id'=>901,'item_name'=>'Synthetic stock item','quantity'=>4,'min_quantity'=>2,'unit_price'=>10,'unit'=>'pieces','category'=>'consumables','status'=>'active'],'supplier_links'=>[],'movements'=>[],'batches'=>[],'suppliers'=>[]]) ?>
-<?php elseif($mode==='dialog'): ?>
+<?php elseif(in_array($mode, ['dialog','booking-intake'],true)): ?>
 <a href="/patient/create" data-patient-create-open>Register synthetic patient</a>
 <?= view('patient/partials/studio_intake_dialog',['studioCanCreatePatient'=>$canCreate,'intakeReturn'=>'patients','studioIcon'=>$studioIcon]) ?>
 <?php else: ?>

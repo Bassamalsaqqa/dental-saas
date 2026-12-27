@@ -86,6 +86,95 @@ function sourceChecks(locale) {
     console.log('PASS', locale, 'history source, record Back, locale change, continuation and expiry');
 }
 
+function receiptChecks(locale) {
+    const url = new URL('/patient/101?tab=finances', origin);
+    for (const role of ['receipt-editor', 'receipt-viewer']) {
+        const html = fixture()(url, locale, role);
+        const ledger = html.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)?.[0];
+        assert(ledger?.includes('data-ledger-row="finance-21"'));
+        assert.doesNotMatch(ledger, /VOIDED|data-ledger-row="(?:finance-22|settlement-32)"/);
+        assert.match(html, /class="[^"]*ledger-removed[^"]*"[\s\S]*?\/finance\/22\?[^"]*#receipt-links"/);
+        assert.match(html, /class="money-trail"[\s\S]*?\/finance\/21\?/);
+        if (role === 'receipt-viewer') {
+            assert.doesNotMatch(ledger, /data-ledger-action="(?!view")|receipt_action=|correct=1/);
+        } else {
+            for (const op of ['transfer', 'move', 'release']) {
+                const href = linkForAction(ledger, op);
+                assert.equal(href.pathname, '/finance/21');
+                assert.equal(href.searchParams.get('receipt_action'), op);
+                assert.equal(href.searchParams.get('correct'), '1');
+                assert.equal(href.hash, '#receipt-links');
+            }
+        }
+        for (const field of ['historySearch','startDate','endDate']) assert(html.includes('id="'+field+'"'));
+        const concealed = [...html.matchAll(/<details\b[^>]*>[\s\S]*?<\/details>/gi)]
+            .flatMap(([panel]) => panel.match(/id="(?:historySearch|startDate|endDate)"|data-ledger-action="\w+"|ledger-removed|class="money-trail"/g) || []);
+        assert.deepEqual(concealed, role === 'receipt-editor'
+            ? ['move','release','transfer','refund','void'].map(op => 'data-ledger-action="'+op+'"').concat('ledger-removed')
+            : ['ledger-removed'], locale+' '+role+' concealed workflows');
+        assert.match(html, /<details class="patient-finance-trace ledger-removed">\s*<summary[^>]*>[^<]+<span data-removed-count>1<\/span>/);
+        if (role === 'receipt-editor') {
+            assert.match(ledger, /data-ledger-action="replace"[^>]*>[^<]+<\/a>\s*<details class="ledger-payment-actions">/);
+            assert(ledger.includes(locale === 'ar' ? 'إجراءات أخرى للدفعة' : 'More payment actions'));
+        } else assert(!ledger.includes('ledger-payment-actions'));
+    }
+    console.log('PASS', locale, 'direct patient history, receipt actions and view-only ledger');
+}
+
+function linkForAction(ledger, op) {
+    const links = [...ledger.matchAll(/<a\b[^>]*>/g)].filter(([tag]) => tag.includes('data-ledger-action="'+op+'"'));
+    assert.equal(links.length, 1, op);
+    return new URL(links[0][0].match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'));
+}
+
+async function disclosureChecks(browser, locale) {
+    const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width:1366,height:900}});
+    const audit = require('node:fs').readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8');
+    const html = execFileSync('php', ['tests/_support/fixtures/FinanceReceiptPresenter.php', locale, 'ledger-source'], {encoding:'utf8'});
+    const table = html.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)[0];
+    await page.route('**/*', route => route.fulfill({contentType:'text/html;charset=utf-8',
+        body:'<!doctype html><html lang="'+locale+'"><main><div class="patient-workspace"><div id="finances-content">'+table+'</div></div></main></html>'}));
+    await page.goto(origin+'/patient/42');
+    assert.equal(await page.locator('td.ledger-source').count(), 2);
+    const concealed = async () => (await page.evaluate(audit)).failures.includes('no concealed workflows');
+    assert.equal(await concealed(), false);
+    await page.addScriptTag({path:'public/assets/js/studio-grid.js'});
+    const panel = page.locator('td details').first();
+    await page.locator('td > div.grid-cell > details').first().waitFor({timeout:4000});
+    assert.equal(await concealed(), false);
+    await panel.evaluate(el => el.parentElement.className = 'different');
+    assert.equal(await concealed(), true);
+    await panel.evaluate(el => {
+        el.parentElement.className = 'grid-cell';
+        el.lastElementChild.setAttribute('data-ledger-action', 'move');
+    });
+    assert.equal(await concealed(), true);
+    await panel.evaluate(el => {
+        el.lastElementChild.removeAttribute('data-ledger-action');
+        el.lastElementChild.append(document.createElement('button'));
+    });
+    assert.equal(await concealed(), true);
+    const payment = fixture()(new URL('/patient/101?tab=finances',origin),locale,'receipt-editor');
+    await page.route('**/*', route => route.fulfill({contentType:'text/html;charset=utf-8',
+        body:'<html lang="'+locale+'"><main><div class="patient-workspace">'
+            + '<div id="finances-content"><section class="patient-finance-workspace"><div class="patient-form-stack">'
+            + payment.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)[0]
+            + payment.match(/<details class="patient-finance-trace ledger-removed">[\s\S]*?<\/details>/)[0]
+            + '</div></section></div></div></main></html>'}));
+    await page.goto(origin+'/patient/101');
+    assert.equal(await concealed(), false);
+    for (const selector of ['.ledger-payment-actions','.ledger-removed']) {
+        const details = page.locator(selector);
+        await details.evaluate(node => node.append(document.createElement('button')));
+        assert.equal(await concealed(), true);
+        await details.evaluate(node => node.lastElementChild.remove());
+        assert.equal(await concealed(), false);
+    }
+    await page.locator('[data-ledger-action=move]').evaluate(node => node.dataset.ledgerAction = 'apply');
+    assert.equal(await concealed(), true);
+    await page.close();
+}
+
 async function check(browser, locale, width, javaScriptEnabled) {
     const page = await browser.newPage({offline:true, serviceWorkers:'block', javaScriptEnabled, viewport:{width,height:840}});
     page.setDefaultTimeout(4000);
@@ -189,6 +278,11 @@ async function check(browser, locale, width, javaScriptEnabled) {
         role = 'ledger';
         await page.goto(origin+'/patient/101?tab=finances&ledger_page=2&ledger_sort=2&ledger_dir=asc');
         await selected('finances');
+        for (const selector of ['#historySearch','#startDate','#endDate','[data-patient-history-apply]','[data-patient-history-clear]','#ledger-pages a']) {
+            const control = page.locator(selector);
+            assert(await control.isVisible(), selector);
+            assert(await control.evaluate(el => !el.closest('details') && el.tabIndex >= 0 && !el.disabled), selector);
+        }
         const ledger = page.locator('#ledger-pages');
         const prior = await ledger.getAttribute('data-ledger-return');
         assert.equal(prior,'patient/101?tab=finances&ledger_sort=2&ledger_dir=asc&ledger_page=2');
@@ -199,6 +293,22 @@ async function check(browser, locale, width, javaScriptEnabled) {
         }
         assert.equal(await ledger.getAttribute('data-ledger-return'),prior);
         assert.equal(await page.locator('#finances-content tbody tr').first().innerText(),lastRow);
+
+        role = 'receipt-editor';
+        await page.goto(origin+'/patient/101?tab=finances');
+        await selected('finances');
+        for (const selector of ['.ledger-payment-actions', '.ledger-removed']) {
+            const panel = page.locator('#finances-content '+selector).first();
+            assert.equal(await panel.evaluate(node => node.open), false);
+            await panel.locator('summary').press('Enter');
+            assert.equal(await panel.evaluate(node => node.open), true);
+        }
+        for (const selector of ['[data-ledger-action=transfer]', '[data-ledger-action=move]', '[data-ledger-action=release]', '.ledger-removed a', '.money-trail a']) {
+            const link = page.locator('#finances-content '+selector).first();
+            assert(await link.isVisible(), selector);
+            await link.focus();
+            assert(await link.evaluate(el => el === document.activeElement && !el.closest('details:not([open])')), selector);
+        }
     }
     role = '';
     await page.goto(origin+'/patient/101?tab=timeline');
@@ -229,11 +339,13 @@ async function check(browser, locale, width, javaScriptEnabled) {
 }
 (async()=>{
     for (const locale of ['en','ar']) sourceChecks(locale);
+    for (const locale of ['en','ar']) receiptChecks(locale);
     if (process.argv.includes('--source-only')) return;
     const {chromium} = require('playwright-core');
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for (const locale of ['en','ar']) {
+            await disclosureChecks(browser, locale);
             for (const width of [390,768,1366]) await check(browser,locale,width,true);
             await check(browser,locale,390,false);
         }

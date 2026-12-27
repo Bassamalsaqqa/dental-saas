@@ -83,6 +83,31 @@ final class PR3SameClinicSchedulingRaceTest extends ScheduleImpactFixture
         }
     }
 
+    public function testTwoDesksRegisteringTheSamePhoneRequireReviewBeforeASecondPatient(): void
+    {
+        $this->db->table('plans')->where('id',$this->plan)->update(['limits_json'=>'{"patients_active_max":10}']);
+        $grant = ['module'=>'patients','action'=>'create'];
+        $permission = $this->db->table('permissions')->where($grant)->get()->getRow('id');
+        if (!$permission) {
+            $this->db->table('permissions')->insert($grant + ['name'=>'Create patients']);
+            $permission = $this->db->insertID();
+        }
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $cases = [];
+        foreach (['10:00','10:30'] as $time) {
+            $cases[] = ['operation'=>'booking','actor'=>$this->actor,'email'=>$this->email,'clinic'=>$this->clinic,
+                'payload'=>$this->payload(['appointment_date'=>'2030-01-08','appointment_time'=>$time]),
+                'intake'=>['first_name'=>'Demo','last_name'=>'Intake','phone'=>'0591234567','email'=>null,
+                    'date_of_birth'=>'1980-01-01','gender'=>'other','status'=>'active','created_by'=>$this->actor]];
+        }
+        [$first,$second] = $this->queue($cases);
+        self::assertTrue($first['success'], json_encode($first));
+        self::assertSame('PATIENT_REVIEW',$second['code'] ?? null);
+        $patients = $this->db->table('patients')->where(['clinic_id'=>$this->clinic,'phone'=>'0591234567'])->get()->getResultArray();
+        self::assertCount(1,$patients);
+        self::assertSame([(int)$patients[0]['id']],array_map('intval',array_column($this->visits(),'patient_id')));
+    }
+
     private function visits(): array
     {
         return $this->db->table('appointments')->where('clinic_id', $this->clinic)->orderBy('id')->get()->getResultArray();

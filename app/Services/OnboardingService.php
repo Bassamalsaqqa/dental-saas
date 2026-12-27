@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Libraries\PlatformSettingsReview as Review;
 use App\Models\ClinicModel;
 use App\Models\UserModel;
 use App\Models\ClinicUserModel;
@@ -233,36 +234,7 @@ class OnboardingService
                 throw new \RuntimeException('SUBSCRIPTION_CREATE_FAILED: ' . json_encode($this->subscriptionModel->errors()));
             }
 
-            // F. Persist canonical designated-admin setting (ClinicAdminLifecycleService contract)
-            $now              = date('Y-m-d H:i:s');
-            $settingsBuilder  = $db->table('settings');
-            $existingAdminRow = $settingsBuilder
-                ->where('clinic_id', $clinicId)
-                ->where('setting_key', ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN)
-                ->get()
-                ->getRowArray();
-
-            $adminSettingData = [
-                'clinic_id'     => $clinicId,
-                'setting_key'   => ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN,
-                'setting_value' => (string) $userId,
-                'setting_type'  => 'number',
-                'description'   => 'Designated primary clinic administrator user ID',
-                'updated_at'    => $now,
-            ];
-            if ($existingAdminRow) {
-                if ($settingsBuilder->where('id', $existingAdminRow['id'])->update($adminSettingData) === false) {
-                    throw new \RuntimeException('SETTINGS_UPDATE_FAILED: Could not update designated admin setting.');
-                }
-            } else {
-                $adminSettingData['created_at'] = $now;
-                if ($settingsBuilder->insert($adminSettingData) === false) {
-                    throw new \RuntimeException('SETTINGS_INSERT_FAILED: Could not insert designated admin setting.');
-                }
-            }
-
-            // G. Seed clinic defaults
-            $this->seedClinicDefaults($clinicId, $clinicData['name']);
+            $this->seedClinicDefaults($clinicId, $clinicData['name'], $userId);
 
             // H. Audit
             $auditId = $this->auditModel->insert([
@@ -307,52 +279,59 @@ class OnboardingService
     // Private helpers
     // -------------------------------------------------------------------------
 
-    private function seedClinicDefaults(int $clinicId, string $clinicName): void
+    private function seedClinicDefaults(int $clinicId, string $clinicName, int $admin): void
     {
-        $db      = \Config\Database::connect();
-        $builder = $db->table('settings');
+        $fallback = Review::DEFAULTS['Defaults'] + Review::DEFAULTS['Hours'];
+        $values = $this->settingsModel->globalValues(array_keys($fallback), true) + $fallback;
+        $days = $values['default_working_days'];
+        foreach ($values as $key => $value) {
+            if ($key !== 'default_working_days') {
+                if (!is_string($value) && !is_int($value) && !is_float($value)) {
+                    throw new \RuntimeException('DEFAULTS_INVALID: Invalid clinic setting.');
+                }
+                $values[$key] = (string) $value;
+            }
+        }
+        if (!is_array($days) || !array_is_list($days) || array_filter($days, static fn ($day) => !in_array($day, Review::WEEK, true))
+            || !\Config\Services::validation(null, false)->setRules(Review::CLINIC_RULES)->run($values) || !Review::orderedHours($values)) {
+            throw new \RuntimeException('DEFAULTS_INVALID: Check clinic defaults.');
+        }
 
-        $defaults = [
-            'clinic_name'          => $clinicName,
-            'timezone'             => $this->settingsModel->getGlobalSetting('default_timezone', 'Asia/Jerusalem'),
-            'date_format'          => $this->settingsModel->getGlobalSetting('default_date_format', 'd/m/Y'),
-            'time_format'          => $this->settingsModel->getGlobalSetting('default_time_format', '12'),
-            'currency'             => $this->settingsModel->getGlobalSetting('default_currency', 'ILS'),
-            'currency_position'    => $this->settingsModel->getGlobalSetting('default_currency_position', 'after'),
-            'appointment_duration' => (int) $this->settingsModel->getGlobalSetting('default_appointment_duration', 30),
-            'working_hours_start'  => $this->settingsModel->getGlobalSetting('default_working_hours_start', '09:00'),
-            'working_hours_end'    => $this->settingsModel->getGlobalSetting('default_working_hours_end', '17:00'),
-            'working_days'         => $this->settingsModel->getGlobalSetting('default_working_days', ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']),
-        ];
+        $values['default_working_days'] = array_values(array_unique($days));
+        $defaults = ['clinic_name' => $clinicName];
+        foreach ($values as $key => $value) $defaults[substr($key, 8)] = $value;
 
+        $builder = \Config\Database::connect()->table('settings');
+        $existing = $builder->select('id, setting_key')->where('clinic_id', $clinicId)->get()->getResultArray();
         $now = date('Y-m-d H:i:s');
-
+        $designation = ClinicAdminLifecycleService::SETTING_KEY_DESIGNATED_ADMIN;
+        $adminRow = [
+            'clinic_id' => $clinicId, 'setting_key' => $designation, 'setting_value' => (string) $admin,
+            'setting_type' => 'number', 'description' => 'Designated primary clinic administrator user ID',
+            'updated_at' => $now,
+        ];
+        foreach ($existing as $row) {
+            unset($defaults[$row['setting_key']]);
+            if ($row['setting_key'] === $designation) {
+                if (!$adminRow || !$builder->where('clinic_id', $clinicId)->where('id', $row['id'])->update($adminRow)) {
+                    throw new \RuntimeException('SETTINGS_UPDATE_FAILED: Could not designate administrator.');
+                }
+                $adminRow = [];
+            }
+        }
+        $rows = $adminRow ? [$adminRow + ['created_at' => $now]] : [];
         foreach ($defaults as $key => $value) {
-            $exists = $builder->where('clinic_id', $clinicId)->where('setting_key', $key)->countAllResults();
-            if ($exists) {
-                continue;
-            }
-
-            $type        = 'string';
-            $storedValue = $value;
-            if ($key === 'working_days') {
-                $type        = 'json';
-                $storedValue = json_encode($value);
-            } elseif (is_numeric($value)) {
-                $type = 'number';
-            }
-
-            if (!$builder->insert([
-                'clinic_id'     => $clinicId,
-                'setting_key'   => $key,
-                'setting_value' => (string) $storedValue,
-                'setting_type'  => $type,
-                'description'   => 'Auto-seeded from control plane defaults',
-                'created_at'    => $now,
-                'updated_at'    => $now,
-            ])) {
-                throw new \RuntimeException('SETTINGS_INSERT_FAILED: Could not seed clinic defaults.');
-            }
+            $json = $key === 'working_days';
+            $rows[] = [
+                'clinic_id' => $clinicId, 'setting_key' => $key,
+                'setting_value' => $json ? json_encode($value, JSON_THROW_ON_ERROR) : (string) $value,
+                'setting_type' => $json ? 'json' : (is_numeric($value) ? 'number' : 'string'),
+                'description' => 'Auto-seeded from control plane defaults',
+                'created_at' => $now, 'updated_at' => $now,
+            ];
+        }
+        if ($rows && $builder->insertBatch($rows) !== count($rows)) {
+            throw new \RuntimeException('SETTINGS_INSERT_FAILED: Could not seed clinic defaults.');
         }
     }
 

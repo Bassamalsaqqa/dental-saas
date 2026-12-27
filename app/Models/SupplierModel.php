@@ -36,6 +36,13 @@ class SupplierModel extends TenantAwareModel
         'is_active' => 'permit_empty|in_list[0,1]',
     ];
 
+    public function lockActiveForBill(int $clinicId, int $supplierId): ?array
+    {
+        $query = $this->db->table('suppliers')->select('name')
+            ->where(['clinic_id'=>$clinicId, 'id'=>$supplierId, 'is_active'=>1])->getCompiledSelect();
+        return $this->db->query($query . ' FOR UPDATE NOWAIT')->getRowArray();
+    }
+
     public function getActiveOptionsByClinic(int $clinicId): array
     {
         return $this->where('clinic_id', $clinicId)
@@ -51,13 +58,14 @@ class SupplierModel extends TenantAwareModel
             ->first();
     }
 
-    public function billsForClinic(int $clinicId, int $supplierId): array
+    public function billsForClinic(int $clinicId, int $supplierId, bool $team = true): array
     {
         $bills = (new \App\Services\FinanceObligationReadService($this->db))->currentSupplierBills($clinicId);
         return $this->db->table('finances f')
             ->select('f.*, b.receipt_count, b.gross, b.settled_total, b.open_balance, b.unavailable, b.last_activity')
             ->join("({$bills}) b", 'b.id = f.id AND b.supplier_id = f.supplier_id', 'inner', false)
             ->where('f.clinic_id', $clinicId)
+            ->where($team ? '1=1' : \App\Services\FinanceObligationReadService::NON_SALARY, null, false)
             ->where('f.supplier_id', $supplierId)
             ->orderBy('COALESCE(f.transaction_date, f.paid_date, DATE(f.created_at))', 'DESC', false)
             ->orderBy('f.id', 'DESC')->get()->getResultArray();

@@ -6,7 +6,7 @@ $missingAdminAccount = !empty($admin_info['account_missing']);
 if ($missingAdminAccount) $adminStateLabel = lang('UI.clinicAdminStateUserMissing');
 $restoreLabel = esc(clinic_review_label((int) $clinic['id'], $clinic['name']));
 $clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="'.(str_contains($action, '/admin/') ? 'dialog' : 'post').'" data-clinic-review>
-<h3>'.$title.'</h3>'.csrf_field();};
+'.($title === null ? '' : '<h3>'.$title.'</h3>').csrf_field();};
 $clinicEnd=static function($label,$disabled=false,$admin=false){
 if ($admin && !$disabled) {
     echo '<p class="form-notice" role="status" data-review-unavailable>'.esc(lang('UI.adminReviewUnavailable')).'</p>';
@@ -26,11 +26,12 @@ echo '<footer>
     <div>
         <a class="clinic-back" href="<?= base_url('controlplane/clinics') ?>"><?= $cl('Clinics') ?></a>
         <h1><bdi><?= esc($clinic['name']) ?></bdi></h1>
-        <p>
+        <p><?= $clinicState($clinic['status'] ?? 'inactive') ?></p>
+        <details>
+            <summary><?= $cl('Identity') ?></summary>
             <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
-            · <?= $clinicState($clinic['status'] ?? 'inactive') ?>
             <?php if (!empty($clinic['slug'])): ?> · <bdi dir="ltr"><?= esc($clinic['slug']) ?></bdi><?php endif ?>
-        </p>
+        </details>
     </div>
     <?php if (($can_impersonate ?? false) === true): ?>
         <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
@@ -63,7 +64,7 @@ echo '<footer>
 <?= esc($adminStateLabel) ?>
 </span>
 </header>
-<?php if ($missingAdminAccount || !empty($admin_info['admin_user'])): ?>
+<?php if ($missingAdminAccount || (empty($admin_info['is_healthy']) && !empty($admin_info['admin_user']))): ?>
     <p class="clinic-note"><?= esc(lang($missingAdminAccount ? 'SettingsReview.missing' : 'SettingsReview.administrator')) ?></p>
 <?php endif ?>
 <?php if(!empty($admin_info['issues'])): ?>
@@ -162,25 +163,30 @@ echo '<footer>
 <h2>
 <?= $cl('Billing') ?>
 </h2>
+<div class="clinic-actions">
+<?php if ($invoice_data_available ?? true): ?>
+<a class="button primary" href="<?= base_url('controlplane/invoices/create?clinic_id='.(int)$clinic['id']) ?>">
+<?= esc(lang('Studio.platformInvoiceCreate')) ?>
+</a>
+<?php endif ?>
 <a class="button secondary" href="<?= base_url('controlplane/invoices?clinic_id='.(int)$clinic['id']) ?>">
 <?= $cl('Invoices') ?>
 </a>
+</div>
 </header>
 <?php if(!($invoice_data_available??true)): ?>
 <p class="form-notice">
 <?= esc(lang('UI.billingDataUnavailable')) ?>
 </p>
 <?php else: ?>
-<section class="clinic-advanced">
-<h3 class="section-heading">
-<?= $cl('BillingProjection') ?>
-</h3>
+<details class="clinic-advanced" <?= !empty($invoiceStats['unknown_currency']) || !empty($invoiceStats['review']) || !empty($invoiceStats['overdue']) ? 'open' : '' ?>>
+<summary><?= $cl('BillingProjection') ?></summary>
 <p>
 <?= $cl('BillingProjectionNote') ?>
 </p>
 <?php require __DIR__ . '/invoices/partials/totals.php' ?>
-</section>
-<?php if(!empty($invoices)): ?>
+</details>
+<?php if (!empty($invoices)): ?>
 <table class="studio-grid" data-stack-records data-grid-widths="20,14,16,16,16,18" aria-label="<?= $cl('LatestInvoices') ?>">
 <thead>
 <tr>
@@ -226,7 +232,7 @@ echo '<footer>
 <p>
 <?= $cl('NoInvoices') ?>
 </p>
-<?php endif;endif; ?>
+<?php endif; endif; ?>
 </section>
 <?php require __DIR__ . '/partials/clinic_whatsapp.php' ?>
 <section id="clinic-lifecycle" class="form-section clinic-danger" tabindex="-1">
@@ -327,7 +333,7 @@ if ($fallbackId) {
     $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
 ?>
 <option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" <?= $fallbackId ? 'selected' : '' ?>>
-<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??lang('UserRole.teamRole')) ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>
@@ -365,7 +371,7 @@ if ($fallbackId) {
     $candidateLabel = clinic_review_label((int)$eu['id'], ($eu['name']??'') ?: ($eu['email']??''));
 ?>
 <option data-admin-label="<?= esc($candidateLabel, 'attr') ?>" value="<?= (int)$eu['id'] ?>" >
-<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??'Staff') ?>]</option>
+<?= esc($candidateLabel) ?> (<?= esc($eu['email']??'') ?>) [<?= esc($eu['clinic_role_title']??lang('UserRole.teamRole')) ?>]</option>
 <?php endforeach; ?>
 </select>
 </div>

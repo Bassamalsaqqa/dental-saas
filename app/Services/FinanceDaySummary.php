@@ -8,12 +8,12 @@ final class FinanceDaySummary
     public const SOURCE_LIMIT = 1000;
     private const PAGE_SIZE = 100;
 
-    public static function project(array $ledger, string $day, int $page = 0): array
+    public static function project(array $ledger, string $day, int $page = 0, int $drawer = 0): array
     {
         $unit = ProviderCurrencySummary::currency($ledger['reporting_currency']);
         $totals = array_fill_keys([
             'gross', 'corrections', 'refunds', 'earlier', 'supplier', 'supplierCorrections', 'supplierEarlier',
-            'other', 'otherRefunds', 'outgoings', 'transfersIn', 'transfersOut',
+            'providerReturns', 'other', 'otherRefunds', 'outgoings', 'transfersIn', 'transfersOut',
         ], $unit === 'UNKNOWN' ? null : 0);
         $cash = array_fill_keys(['cashIn', 'cashOut', 'cashTransfers', 'cashCorrections'], 0);
         $treasury = new FinanceTreasuryService();
@@ -59,9 +59,11 @@ final class FinanceDaySummary
             if ($review) {
                 ++$excluded;
             }
-            if ($movement === null) {
+            // Only the count is personal. The report and movement list remain clinic-wide.
+            $operator = (int)($event['operator'] ?? 0);
+            if ($movement === null || ($movement !== 0 && $drawer && $operator < 1)) {
                 $cashGap = true;
-            } elseif ($movement !== 0) {
+            } elseif ($movement !== 0 && (!$drawer || $operator === $drawer)) {
                 $bucket = match ($type) {
                     'void' => 'cashCorrections',
                     'transfer_in', 'transfer_out' => 'cashTransfers',
@@ -84,6 +86,7 @@ final class FinanceDaySummary
         $rows = array_slice($rows, ($page - 1) * self::PAGE_SIZE, self::PAGE_SIZE);
         return compact('totals', 'rows', 'page', 'pages', 'count', 'earlier', 'excluded') + [
             'voided_finance_ids' => $voidedFinanceIds,
+            'drawer' => $drawer,
             'cash' => $cashGap || $unit === 'UNKNOWN' ? null : $cash,
             'undated' => (bool) $undated,
             'showRows' => $showRows,
@@ -178,6 +181,7 @@ final class FinanceDaySummary
         return match ($event['event_type']) {
             'payment' => $patient ? 'gross' : 'other',
             'refund' => $patient ? 'refunds' : 'otherRefunds',
+            'providerRepayment' => 'providerReturns',
             'vendor_refund' => 'supplier',
             'transfer_in' => 'transfersIn',
             'transfer_out' => 'transfersOut',
@@ -195,7 +199,7 @@ final class FinanceDaySummary
         } catch (\DomainException) {
             return null;
         }
-        $incoming = in_array($event['event_type'], ['payment', 'transfer_in', 'vendor_refund'], true)
+        $incoming = in_array($event['event_type'], ['payment', 'transfer_in', 'vendor_refund', 'providerRepayment'], true)
             || ($event['event_type'] === 'void' && $event['event_source'] === 'expense_settlement');
         return ($incoming ? $amount > 0 : $amount < 0) ? $amount : null;
     }

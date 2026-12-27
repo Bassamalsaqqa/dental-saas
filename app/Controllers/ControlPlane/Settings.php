@@ -504,17 +504,7 @@ class Settings extends BaseController
      */
     public function updateTenantDefaults()
     {
-        $rules = [
-            'default_timezone' => 'required',
-            'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
-            'default_time_format' => 'required|in_list[24,12]',
-            'default_currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-            'default_currency_position' => 'required|in_list[before,after]',
-            'default_appointment_duration' => 'required|integer|greater_than[0]|less_than[480]',
-            'default_working_hours_start' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
-            'default_working_hours_end' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
-        ];
-
+        $rules = Review::CLINIC_RULES;
         $tab = $this->request->getPost('redirect_tab');
         if (!in_array($tab, ['system-preferences', 'working-hours'], true)) {
             return $this->result('Defaults', ['problem'=>'changed']);
@@ -578,12 +568,15 @@ class Settings extends BaseController
         $values = PlatformFormResult::fields($this->request, array_keys($rules));
         if ($section === 'Hours') {
             $days = $this->request->getPost('default_working_days') ?? [];
-            $allowed = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+            $allowed = Review::WEEK;
             $values['default_working_days'] = is_array($days)
-                ? array_values(array_intersect(array_filter($days, 'is_string'), $allowed)) : [];
+                ? array_values(array_unique(array_intersect(array_filter($days, 'is_string'), $allowed))) : [];
         }
         if (!$this->validateData($values, $rules)) {
             return $this->invalid($section, $values, array_keys($this->validator->getErrors()));
+        }
+        if ($section === 'Hours' && !Review::orderedHours($values)) {
+            return $this->invalid($section, $values, ['default_working_hours_start', 'default_working_hours_end']);
         }
         foreach ($defaults as $key => $default) {
             if (is_int($default)) {
@@ -640,59 +633,6 @@ class Settings extends BaseController
                 else $db->close();
             }
         }
-    }
-
-    /**
-     * GET /controlplane/email-templates
-     */
-    public function emailTemplates()
-    {
-        $this->auditService->logEvent('surface_get', [
-            'route' => '/controlplane/email-templates'
-        ]);
-
-        $request = service('request');
-        $statusFilter = strtolower(trim((string) ($request ? $request->getGet('status') : '')));
-        $search = trim((string) ($request ? $request->getGet('q') : ''));
-        $activeTemplateId = (int) ($request ? $request->getGet('template_id') : 0);
-
-        $templateModel = new EmailTemplateModel();
-        $templateQuery = $templateModel->orderBy('id', 'DESC');
-        if (in_array($statusFilter, ['active', 'draft'], true)) {
-            $templateQuery = $templateQuery->where('status', $statusFilter);
-        }
-        if ($search !== '') {
-            $templateQuery = $templateQuery->groupStart()
-                ->like('name', $search)
-                ->orLike('slug', $search)
-                ->orLike('subject', $search)
-                ->groupEnd();
-        }
-
-        $templates = $templateQuery->findAll();
-        $totalTemplates = $templateModel->countAllResults();
-        $activeTemplates = (new EmailTemplateModel())->where('status', 'active')->countAllResults();
-        $draftTemplates = (new EmailTemplateModel())->where('status', 'draft')->countAllResults();
-        $activeTemplate = null;
-        if ($activeTemplateId) {
-            $activeTemplate = $templateModel->find($activeTemplateId);
-        }
-
-        return view('control_plane/email_templates', [
-            'title' => lang('UI.cpTemplates'),
-            'templates' => $templates,
-            'activeTemplate' => $activeTemplate,
-            'templateStats' => [
-                'total' => $totalTemplates,
-                'active' => $activeTemplates,
-                'draft' => $draftTemplates,
-                'filtered' => count($templates),
-            ],
-            'templateFilters' => [
-                'status' => $statusFilter,
-                'q' => $search,
-            ],
-        ]);
     }
 
     /**

@@ -102,6 +102,7 @@
 
             const dateInput = wrap.querySelector('[data-appointment-date]');
             const timeSelect = wrap.querySelector('[data-appointment-time]');
+            if (!timeSelect) return; // Create-only staff enter time manually.
             const durationSelect = wrap.querySelector('[data-appointment-duration]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
             const roomSelect = wrap.querySelector('[data-appointment-room]');
@@ -112,18 +113,19 @@
                 loading: document.documentElement.dir === 'rtl' ? 'جارٍ تحميل الأوقات...' : 'Loading times...',
                 selectTime: document.documentElement.dir === 'rtl' ? 'اختر الوقت' : 'Select time',
                 none: document.documentElement.dir === 'rtl' ? 'لا توجد أوقات متاحة' : 'No available times',
-                prerequisites: document.documentElement.dir === 'rtl' ? 'اختر الطبيب والتاريخ والمدة أولًا' : 'Select doctor, date, and duration first',
+                prerequisites: document.documentElement.dir === 'rtl' ? 'اختر الطبيب والغرفة والتاريخ والمدة أولًا' : 'Select doctor, room, date and duration first',
                 failed: document.documentElement.dir === 'rtl' ? 'فشل تحميل الأوقات المتاحة' : 'Failed to load available times',
             };
 
-            if (document.documentElement.dir === 'rtl') {
-                labels.validDateFirst='\u0623\u062f\u062e\u0644 \u062a\u0627\u0631\u064a\u062e\u0627 \u0635\u062d\u064a\u062d\u0627 \u0623\u0648\u0644\u0627';
-                labels.loading='\u062c\u0627\u0631\u064a \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0623\u0648\u0642\u0627\u062a...';
-                labels.selectTime='\u0627\u062e\u062a\u0631 \u0627\u0644\u0648\u0642\u062a';
-                labels.none='\u0644\u0627 \u062a\u0648\u062c\u062f \u0623\u0648\u0642\u0627\u062a \u0645\u062a\u0627\u062d\u0629';
-                labels.prerequisites='\u0627\u062e\u062a\u0631 \u0627\u0644\u0637\u0628\u064a\u0628 \u0648\u0627\u0644\u062a\u0627\u0631\u064a\u062e \u0648\u0627\u0644\u0645\u062f\u0629 \u0623\u0648\u0644\u0627';
-                labels.failed='\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0623\u0648\u0642\u0627\u062a';
-            }
+            const feedback = wrap.querySelector('[data-slot-feedback]');
+            const choices = feedback && window.bookingChoices(providerSelect, roomSelect, timeSelect, feedback, {
+                doctorBusy: wrap.dataset.doctorBusy, roomBusy: wrap.dataset.roomBusy,
+                select: labels.selectTime, empty: labels.none,
+            });
+            if (choices) timeSelect.addEventListener('change', () => {
+                delete wrap.dataset.prefillAppointmentTime;
+                choices.sync();
+            });
 
             function clearSlotError() {
                 const existing = wrap.querySelector('.slot-load-error');
@@ -166,7 +168,17 @@
                 pastHintEl.hidden = !show;
             }
 
-            function loadSlots() {
+            let previousDate = dateInput.value;
+            function loadSlots(event) {
+                const key = dateInput.value + '/' + durationSelect.value;
+                if ((event?.target === providerSelect || event?.target === roomSelect) && choices?.reuse(key)) return;
+                if (dateInput.value !== previousDate) {
+                    delete wrap.dataset.prefillAppointmentTime;
+                    previousDate = dateInput.value;
+                } else if (choices && timeSelect.value) {
+                    wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                }
+                choices?.clear();
                 const requestId = ++currentSlotRequestId;
                 currentSlotAbort?.abort();
                 currentSlotAbort = typeof AbortController === 'function' ? new AbortController() : null;
@@ -176,7 +188,7 @@
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
                 clearSlotError();
 
-                if (!date || !duration || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
+                if (!date || !duration || durationSelect.validity?.valid === false || (!choices && (!providerUserId || !roomSelect?.value)) || roomSelect.disabled) {
                     setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
                     applyPendingAppointmentTime(wrap, timeSelect);
                     return;
@@ -213,8 +225,11 @@
                     targetUrl.searchParams.set('edit_context', editContext);
                 }
 
-                targetUrl.searchParams.set('provider_user_id', providerUserId);
-                targetUrl.searchParams.set('room_id', roomSelect.value);
+                if (choices) targetUrl.searchParams.set('partial', '1');
+                else {
+                    targetUrl.searchParams.set('provider_user_id', providerUserId);
+                    targetUrl.searchParams.set('room_id', roomSelect.value);
+                }
 
                 const fetchOptions = {
                     credentials: 'same-origin',
@@ -260,10 +275,11 @@
                             showSlotError(payload.error);
                             return;
                         }
-                        const rawSlots = normalizeSlotsPayload(payload);
+                        let rawSlots = normalizeSlotsPayload(payload);
+                        if (choices) rawSlots = choices.filter(rawSlots, wrap.dataset.prefillAppointmentTime, key);
                         if (!rawSlots.length) {
                             setOptions(timeSelect, [{ value: '', label: labels.none }], false);
-                            applyPendingAppointmentTime(wrap, timeSelect);
+                            delete wrap.dataset.prefillAppointmentTime;
                             return;
                         }
                         setOptions(timeSelect, [{ value: '', label: labels.selectTime }].concat(rawSlots.map((slot) => {
@@ -275,6 +291,8 @@
                             };
                         })), false);
                         applyPendingAppointmentTime(wrap, timeSelect);
+                        delete wrap.dataset.prefillAppointmentTime;
+                        choices?.sync();
                     })
                     .catch((error) => {
                         if (error?.name === 'AbortError' || requestId !== currentSlotRequestId) {
@@ -288,11 +306,13 @@
 
             wrap.__loadAppointmentSlots = loadSlots;
 
-            [dateInput, durationSelect, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
-                element.addEventListener('change', loadSlots);
-                element.addEventListener('input', loadSlots);
+            durationSelect?.addEventListener('input', loadSlots);
+            // Select2 emits change too. Bind once so a selection does not cancel its own request.
+            [dateInput, providerSelect, roomSelect].filter(Boolean).forEach((element) => {
                 if (window.jQuery) {
-                    window.jQuery(element).on('select2:select select2:clear change', loadSlots);
+                    window.jQuery(element).on('change', loadSlots);
+                } else {
+                    element.addEventListener('change', loadSlots);
                 }
             });
             window.setTimeout(loadSlots, 120);

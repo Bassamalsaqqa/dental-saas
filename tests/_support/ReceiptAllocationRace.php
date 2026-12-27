@@ -92,7 +92,9 @@ final class ReceiptAllocationRace extends PhaseBFixture
             self::assertSame(0, $db->transDepth);
             self::assertTrue($db->transBegin());
             $blocker = (int) $db->query('SELECT CONNECTION_ID() id')->getRow('id');
-            $lock = 'SELECT id FROM clinics WHERE id=? FOR UPDATE';
+            $lock = $requests[0][0]['operation'] === 'account_apply'
+                ? 'SELECT id, status FROM clinics WHERE id = ? FOR UPDATE'
+                : 'SELECT id FROM clinics WHERE id=? FOR UPDATE';
             self::assertSame($clinic, (int) $db->query($lock, [$clinic])->getRow('id'));
             foreach ($requests as $i => $request) {
                 $workers[$i] = proc_open([PHP_BINARY, __FILE__, '--receipt-worker'],
@@ -170,7 +172,17 @@ final class ReceiptAllocationRace extends PhaseBFixture
             if (!is_string($input[$field]) || !preg_match('/^[0-9]{1,3}(?:\.[0-9]{1,2})?$/D', $input[$field])
                 || \App\Services\InvoiceCorrectionMoney::cents($input[$field]) < 1) exit(2);
         }
-        if ($operation !== 'void' && !isset($input['amount'])) exit(2);
+        if ($operation === 'account_apply') {
+            $target = \App\Services\ClinicSchedulingSettings::positiveInt($input['invoice'] ?? null);
+            if (!$target || count($input['splits'] ?? []) !== 2) exit(2);
+            $financeIds[] = $target;
+            foreach ($input['splits'] as $split) {
+                $id = \App\Services\ClinicSchedulingSettings::positiveInt($split['receipt'] ?? null);
+                if (!$id || !preg_match('/^[1-9][0-9]{0,2}$/D', $split['amount'] ?? '')) exit(2);
+                $financeIds[] = $id;
+            }
+            if (!in_array($receipt, array_column($input['splits'], 'receipt'), true)) exit(2);
+        } elseif ($operation !== 'void' && !isset($input['amount'])) exit(2);
         if ($operation === 'void') {
             foreach (ReceiptAllocation::history($db, $this->clinic, $receipt) as $link) {
                 if ($link['invoice_id']) $financeIds[] = (int)$link['invoice_id'];
@@ -179,7 +191,7 @@ final class ReceiptAllocationRace extends PhaseBFixture
         $financeIds = array_values(array_unique($financeIds));
         if (!preg_match('/^(phaseb_[a-f0-9]{12})_0@example\.test$/D', $this->email, $match)
             || $db->table('clinics')->where(['id' => $this->clinic, 'slug' => $match[1] . 'a'])->countAllResults() !== 1
-            || !in_array($operation, ['apply', 'move', 'release', 'refund', 'void'], true)
+            || !in_array($operation, ['apply', 'move', 'release', 'refund', 'void', 'account_apply'], true)
             || $db->table('finances')->where(['clinic_id' => $this->clinic, 'created_by' => $this->actor])
                 ->whereIn('id', $financeIds)->countAllResults() !== count($financeIds)) {
             exit(2);
@@ -195,7 +207,11 @@ final class ReceiptAllocationRace extends PhaseBFixture
         fflush(STDOUT);
         try {
             try {
-                $result = (new ReceiptAllocation($db))->execute($this->clinic, $this->actor, $receipt, $input, $revision);
+                $service = new ReceiptAllocation($db);
+                $result = $operation === 'account_apply'
+                    ? $service->applyCredit($this->clinic, $this->actor, (int)$db->table('finances')
+                        ->where(['clinic_id'=>$this->clinic, 'id'=>$receipt])->get()->getRow('patient_id'), $input, $revision)
+                    : $service->execute($this->clinic, $this->actor, $receipt, $input, $revision);
             } catch (\App\Services\FinanceSettlementConflict $e) {
                 $result = ['rejected' => true, 'reason'=>$e->reason];
             }

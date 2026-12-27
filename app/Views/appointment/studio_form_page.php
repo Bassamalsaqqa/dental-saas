@@ -3,13 +3,14 @@ $amending_schedule = $editing && !empty($amending_schedule);
 $can_amend_schedule = $editing && !empty($can_amend_schedule);
 $heading = $amending_schedule ? 'DoctorSchedulingOutcome.amendSchedule' : ($editing ? 'UI.appointmentEdit' : 'UI.appointmentNew');
 if (!empty($rebook_source)) $heading = 'AppointmentRebooking.title';
-$bookingIntake = !$editing && empty($selected_patient)
+$bookingIntake = !$editing && (empty($selected_patient) || !empty($pending_patient))
     && empty($examination_id) && empty($clinical_procedure_id);
 $recovery = $editing ? ($edit_retry ?? null) : ($booking_retry ?? null);
 $errors = [];
 $labels = [
     'patient_id' => 'UI.appointmentPatientRequired', 'appointment_type' => 'UI.appointmentTypeRequired',
-    'appointment_date' => 'UI.appointmentDateRequired', 'appointment_time' => 'UI.appointmentTimeRequired',
+    'walk_in' => 'Studio.walkIn', 'appointment_date' => 'UI.appointmentDateRequired',
+    'appointment_time' => ($recovery['draft']['walk_in'] ?? '') === '1' ? 'Studio.walkIn' : 'UI.appointmentTimeRequired',
     'duration' => 'UI.appointmentDurationRequired', 'provider_user_id' => 'DoctorScheduling.doctorRequired',
     'room_id' => 'ClinicRooms.required', 'notes' => 'UI.appointmentAdditionalNotes',
     'amendment_reason' => 'DoctorSchedulingOutcome.amendmentReason',
@@ -38,11 +39,14 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
     <a class="button primary"  href="<?= esc(site_url('appointment/' . (int) $appointment['id'] . '/edit') . '?' . http_build_query(['correct_schedule' => 1, 'return_to' => $return_to ?? '']), 'attr') ?>"><?= esc(lang('DoctorSchedulingOutcome.amendSchedule')) ?></a>
 <?php endif ?>
 <?php if ($errors || $error):
+    $slotConflict = !$editing && ($recovery['message'] ?? '') === 'DoctorSchedulingOutcome.clinicOnlyUnavailable'
+        && !array_diff_key($errors, ['appointment_time'=>true]);
+    $editTimeError = $editing && array_keys($errors) === ['appointment_time'];
     $fieldsVisible = $editing || (!empty($booking_context['providers']) && !empty($booking_context['rooms']));
-    $fieldIds = ['patient_id'=>'patientSelect', 'provider_user_id'=>'providerSelect', 'room_id'=>'roomSelect',
-        'appointment_date'=>'appointmentDate', 'appointment_time'=>'appointmentTime', 'duration'=>'duration',
+    $fieldIds = ['walk_in'=>'bookingWalkIn', 'patient_id'=>'patientSelect', 'provider_user_id'=>'providerSelect', 'room_id'=>'roomSelect',
+        'appointment_date'=>'appointmentDate', 'appointment_time'=>($recovery['draft']['walk_in'] ?? '') === '1' ? 'bookingWalkIn' : 'appointmentTime', 'duration'=>'duration',
         'appointment_type'=>'appointmentType', 'notes'=>'booking-notes', 'amendment_reason'=>'amendment-reason']; ?>
-    <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
+    <section <?= $slotConflict ? 'id="booking-conflict"' : ($editTimeError ? 'id="edit-time-error"' : '') ?> class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus<?= !empty($review_intake) && !array_diff_key($errors, ['patient_id'=>true]) ? ' data-intake-review-error' : '' ?>>
         <h2><?= esc(lang($editing ? 'AppointmentEdit.notSaved' : 'Studio.checkFields')) ?></h2>
         <?php if ($error): ?><p><?= esc($error) ?></p><?php endif ?>
         <?php if ($canReconcile): ?>

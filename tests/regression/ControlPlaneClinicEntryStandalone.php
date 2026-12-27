@@ -117,7 +117,13 @@ namespace App\Services {
         public function startSubscription(...$args) { return ['success'=>false, 'code'=>'stale_state']; }
         public function extendSubscription(...$args) { return ['success'=>true, 'code'=>'extended']; }
         public function cancelSubscription(...$args) { return ['success'=>false, 'code'=>'commit_uncertain']; }
-        public function normalizeDateTime(...$args) { return null; }
+        public function normalizeDateTime($date, $zone) {
+            return $zone === 'UTC' && $date !== 'invalid' ? str_replace('T', ' ', $date) : null;
+        }
+        public function updateSubscriptionDates($clinic, $start, $end, $actor, ...$args) {
+            check($clinic === 23 && $actor === 7 && $start > $end, 'Synthetic reversed UTC range');
+            return ['success'=>false, 'code'=>'invalid_dates'];
+        }
         public function replacementReview(int $id): array {
             return ['current' => (new \App\Models\ClinicSubscriptionModel())->getNormalizedSubscription($id),
                 'replacements' => [], 'revision' => str_repeat('a', 64)];
@@ -519,6 +525,34 @@ namespace {
             $request->setLocale($original === 'ar' ? 'en' : 'ar');
             check(str_contains($controller->show(23), esc(lang($label))), "$locale localized $label after switch");
             $request->setLocale($original);
+        }
+        $request->post = ['start_at'=>'2030-08-01T15:20:31', 'end_at'=>'2030-07-01T12:00:00',
+            'time_basis'=>'UTC', 'expected_subscription_id'=>'5', 'expected_updated_at'=>'__NULL__',
+            'expected_start_at'=>'__NULL__', 'expected_end_at'=>'__NULL__'];
+        $reply = $controller->updateSubscriptionDates(23);
+        check(preg_match('/result=([a-f0-9]{32})#/', $reply->url, $match) === 1, 'Date retry token');
+        $request->query = ['section'=>'subscription', 'result'=>$match[1]];
+        $detail = $controller->show(23);
+        foreach (['start_at', 'end_at'] as $field) {
+            check(substr_count($detail, 'value="'.$request->post[$field].'"') === 1
+                && str_contains($detail, 'name="expected_'.$field.'" value="__NULL__"'), 'Only date inputs retain the rejected range');
+        }
+        $request->query['result'] = $switchToken;
+        $sub['updated_at'] = '2026-12-27 12:34:56';
+        $changed = $controller->show(23);
+        check(!str_contains($changed, $request->post['start_at']) && str_contains($changed, esc(lang('UI.subscriptionCode_stale_state'))),
+            'A stale date draft cannot move to a new revision');
+        $sub = $valid;
+        foreach (['start_at'=>'end_at', 'end_at'=>'start_at'] as $bad=>$good) {
+            $saved = $request->post[$bad];
+            $request->post[$bad] = 'invalid';
+            $reply = $controller->updateSubscriptionDates(23);
+            check(preg_match('/result=([a-f0-9]{32})#/', $reply->url, $match) === 1, 'Malformed endpoint token');
+            $request->query = ['section'=>'subscription', 'result'=>$match[1]];
+            $detail = $controller->show(23);
+            check(substr_count($detail, 'value="'.$request->post[$good].'"') === 1 && !str_contains($detail, 'value="invalid"'),
+                'Keep the other edited endpoint when a date cannot be normalized');
+            $request->post[$bad] = $saved;
         }
         $request->query = [];
         $request->post = ['clinic_id' => '23', 'can_impersonate' => true, 'status' => 'active', 'user_id' => 7];

@@ -21,7 +21,7 @@
 </a>
 <?php endif; ?>
 <?php if($v4Can('users','create')): ?>
-<?php if (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
+<?php if (!empty($inClinic)): ?>
 <a class="button secondary" href="<?= base_url('users/create?from=doctors') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
 <?php endif ?>
 <a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create', $staffDirectory ?? 'users')) ?>">
@@ -159,7 +159,7 @@ if (!$reopenStaffForm && (session('error') || !empty($error) || $managementError
 </footer>
 </section>
 <?= view('users/partials/studio_action_dialog') ?>
-<?php if($v4Can('users','create')): ?><?= view('components/studio_native_create_dialog',['studioIcon'=>$studioIcon,'tenantCreate'=>true,'createId'=>'users-create-dialog','createFormId'=>'users-create-form','createUserForm'=>true,'createTitle'=>lang('UserRole.createNewUser'),'createAction'=>base_url('users/store'),'createSource'=>'studio_users_create','createReturn'=>$staffDirectory ?? 'users','createFields'=>'users/partials/studio_form','createData'=>['userEditing'=>false,'editedUser'=>null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'departments'=>$departments??[]],'createFullPage'=>workflow_context_url('users/create', $staffDirectory ?? 'users'),'createSubmit'=>lang('UserRole.createUser')]) ?><?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?><?php endif ?>
+<?php if($v4Can('users','create')): ?><?= view('components/studio_native_create_dialog',['studioIcon'=>$studioIcon,'tenantCreate'=>true,'createId'=>'users-create-dialog','createFormId'=>'users-create-form','createUserForm'=>true,'createTitle'=>lang('UserRole.createNewUser'),'createAction'=>base_url('users/store'),'createSource'=>'studio_users_create','createReturn'=>$staffDirectory ?? 'users','createFields'=>'users/partials/studio_form','createData'=>['doctorOnly'=>false,'userEditing'=>false,'editedUser'=>null,'roles'=>$roles??[],'roleReviews'=>$roleReviews??[],'doctorDuties'=>$doctorDuties??[],'roleChoices'=>$roleChoices??[],'multipleRoles'=>$multipleRoles??false,'departments'=>$departments??[]],'createFullPage'=>workflow_context_url('users/create', $staffDirectory ?? 'users'),'createSubmit'=>lang('UserRole.createUser')]) ?><?= view('components/email_check_script',['emailCheckUrl'=>base_url('users/check-email')]) ?><?php endif ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer>

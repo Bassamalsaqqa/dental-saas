@@ -54,7 +54,7 @@ final class ClinicalWriteTransaction
         }
     }
 
-    public static function lockParents(BaseConnection $db, int $clinic, mixed $patient, mixed $exam, ?int $previous = null): void
+    public static function lockParents(BaseConnection $db, int $clinic, mixed $patient, mixed $exam, ?int $previous = null): ?array
     {
         $patient = ClinicSchedulingSettings::positiveInt($patient);
         if (!$patient || ($exam !== null && !ClinicSchedulingSettings::positiveInt($exam))) {
@@ -67,10 +67,14 @@ final class ClinicalWriteTransaction
         foreach (array_unique($ids) as $id) {
             self::lockLive($db, 'patients', $clinic, $id);
         }
-        if ($exam !== null) {
-            $guard->lockParents($clinic, $patient, $exam);
-            self::lockLive($db, 'examinations', $clinic, $exam);
+        if ($exam === null) {
+            return null;
         }
+        $row = self::reviewedRow($db, 'examinations', $clinic, (int) $exam);
+        if (!$row || (int) $row['patient_id'] !== $patient) {
+            throw new \DomainException(lang('DoctorScheduleSettings.clinicalFailure'));
+        }
+        return $row;
     }
 
     public static function lockPrescriptionForDelete(BaseConnection $db, int $clinic, int $id): ?array

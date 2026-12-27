@@ -280,6 +280,12 @@ class RoleController extends BaseController
         }
         $fields = ['name'=>'roleNameInvalid', 'slug'=>'roleSlugInvalid', 'description'=>'roleDescriptionInvalid',
             'is_medical'=>'roleMedicalInvalid', 'is_active'=>'roleStatusInvalid'];
+        $clinicCreate = !$id && $clinicId && $route === 'roles';
+        $automaticCode = $clinicCreate && ($input['slug'] ?? '') === '';
+        if ($automaticCode) $input['slug'] = 'team_' . bin2hex(random_bytes(6));
+        if ($clinicCreate || ($clinicId && $route === 'roles' && empty($role['is_doctor']) && empty($role['is_system']))) {
+            $fields['is_doctor'] = 'roleMedicalInvalid';
+        }
         $draft = array_filter(array_intersect_key($input, $fields), 'is_scalar');
         $permissions = $input['permissions'] ?? [];
         $draft['permissions'] = is_array($permissions) ? array_values(array_filter($permissions, static fn($permission) =>
@@ -291,18 +297,22 @@ class RoleController extends BaseController
             'name' => 'required|string|max_length[100]', 'slug' => 'required|string|max_length[100]',
             'description' => 'permit_empty|string', 'is_medical' => 'permit_empty|in_list[0,1]',
             'is_active' => 'permit_empty|in_list[0,1]',
+            'is_doctor' => 'permit_empty|in_list[0,1]',
         ])) {
             $errors = array_intersect_key($fields, $this->validator->getErrors());
         }
         if (!is_array($permissions) || count($permissions) !== count($draft['permissions'])) {
             $errors['role-categories'] = 'roleGrantsInvalid';
         }
+        if (!empty($role['is_doctor']) || !empty($draft['is_doctor'])) {
+            $draft['is_medical'] = '1';
+        }
         $errors += $this->roleModel->identityErrors(array_diff_key($draft, $errors), $clinicId, $id);
         if (!$errors) {
             $values = array_intersect_key($draft, $fields) + ['description'=>null, 'is_medical'=>0, 'is_active'=>1];
             try {
                 $saved = $id
-                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision)
+                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision, $restricted)
                     : $this->roleModel->createWithPermissions($values + [
                         'is_system'=>0, 'clinic_id'=>$clinicId, 'created_by'=>$this->getCurrentUser()->id,
                     ], $draft['permissions']);
@@ -315,6 +325,9 @@ class RoleController extends BaseController
                 $saved = false;
                 $errors = $this->roleModel->identityErrors($draft, $clinicId, $id);
             }
+            if (!empty($restricted)) {
+                $errors['role-categories'] = 'additionalRestricted';
+            }
             if ($saved) {
                 // Re-evaluate access after a role change, including edits to the current operator's own role.
                 return $this->redirectAfterWorkflow($this->directoryTarget(true), readPostedReturnTo: false)
@@ -322,6 +335,7 @@ class RoleController extends BaseController
             }
         }
 
+        if ($automaticCode) unset($draft['slug']);
         $return = $this->directoryTarget(true);
         $path = $route . ($id ? '/'.(int) $id.'/edit' : '/create');
         $target = $path;
@@ -481,13 +495,13 @@ class RoleController extends BaseController
         }
         try {
             $success = $this->roleModel->updateWithPermissions(
-                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision()
+                $id, ['is_active' => $newStatus], [], $role, $this->reviewedRecordRevision(), $restricted
             );
         } catch (RecordChanged) {
             return $this->staleRoleAction();
         }
 
-        $message = $success ? lang('Studio.noticeRoleUpdated') : lang('UserRole.errorUpdatingRoleStatus');
+        $message = $success ? lang('Studio.noticeRoleUpdated') : lang($restricted ? 'UserRole.additionalRestricted' : 'UserRole.errorUpdatingRoleStatus');
         if ($this->request->isAJAX()) {
             return $this->response->setJSON(['success' => $success, 'message' => $message]);
         }

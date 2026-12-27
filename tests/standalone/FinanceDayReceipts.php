@@ -4,7 +4,7 @@ use App\Services\FinanceCashReadService;
 
 if (PHP_SAPI !== 'cli') exit(2);
 function lang($key) { return $key; }
-foreach (['FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'StandaloneReceiptProjection', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
+foreach (['FinanceWebMoney', 'FinanceCashReadService', 'ProviderCurrencySummary', 'FinanceTreasuryService', 'FinanceStatementReadService', 'FinanceDocumentSummary', 'StandaloneReceiptProjection', 'FinanceDaySummary', 'InvoiceCorrectionMoney'] as $name) {
     require dirname(__DIR__, 2) . "/app/Services/$name.php";
 }
 $cash = ['booked_currency' => 'ILS', 'method' => 'cash', 'total_amount' => '100.00',
@@ -58,11 +58,34 @@ $payment = ['finance_id'=>1, 'type'=>'payment', 'amount'=>40, 'booked_unit'=>'IL
 $check = static function (bool $pass): void {
     if (!$pass) throw new RuntimeException('Unreconciled patient account');
 };
+$conflict = ['amount'=>100, 'amount_original'=>0, 'discount_amount'=>10, 'tax_amount'=>9,
+    'total_amount'=>0, 'amount_paid'=>0, 'balance_due'=>99, 'payment_status'=>'pending'] + $invoice;
+$check(App\Services\FinanceWebMoney::documentTerms($conflict)[0] === 99.0);
+$check(App\Services\FinanceDocumentSummary::invoicePosition($conflict, ['remaining'=>0] + $position, 1, 'ILS', 'ILS', '2026-12-01')
+    === ['due'=>null, 'eligible'=>false, 'status'=>'unknown']);
+foreach ([['balance_due'=>98], ['total_amount'=>null], ['amount_original'=>100], ['discount_amount'=>109],
+          ['payment_status'=>'paid'], ['amount_paid'=>1], ['transaction_type'=>'expense']] as $other) {
+    App\Services\FinanceWebMoney::requireConsistentInvoiceTotal($other + $conflict);
+}
+try {
+    App\Services\FinanceWebMoney::requireConsistentInvoiceTotal($conflict);
+    throw new RuntimeException('Conflicting total accepted');
+} catch (DomainException $expected) {}
 foreach ([[], [1=>$position], [1=>['history_unknown'=>1,'payment_count'=>0] + $position]] as $positions) {
     $unknown = App\Services\FinanceDocumentSummary::patientAccount([$invoice], [], $positions, 'ILS', '2026-12-01');
     $check($unknown['open'] === null && !$unknown['eligible']
         && $unknown['amounts']['Finance.balanceDue'] === 'Finance.historicalBalanceUnavailable'
-        && $unknown['amounts']['Finance.moneyReceived'] === 'Finance.historicalBalanceUnavailable');
+        && $unknown['amounts']['Finance.moneyReceived'] === '—');
+}
+// Cash history is independent of invoice reconciliation. Empty, zero and unverified differ.
+foreach ([
+    [['amount'=>0] + $payment, '0.00 ILS'],
+    [['amount'=>null] + $payment, 'Finance.historicalBalanceUnavailable'],
+    [['booked_unit'=>null] + $payment, 'Finance.historicalBalanceUnavailable'],
+    [$payment, '40.00 ILS'],
+] as [$entry, $expected]) {
+    $cashOnly = App\Services\FinanceDocumentSummary::patientAccount([$invoice], [$entry], [], 'ILS', '2026-12-01');
+    $check($cashOnly['amounts']['Finance.moneyReceived'] === $expected && $cashOnly['net_cents'] === null);
 }
 $known = App\Services\FinanceDocumentSummary::patientAccount([['balance_due'=>99] + $invoice], [$payment], [1=>$position], 'ILS', '2026-12-01');
 $check($known['open'] === 1 && $known['eligible'] === [1=>'60.00 ILS']
@@ -89,7 +112,7 @@ $mixed = App\Services\FinanceDocumentSummary::patientAccount([$invoice, ['id'=>2
     [1=>$position, 2=>['id'=>2, 'history_unknown'=>1] + $position], 'ILS', '2026-12-01');
 $check($mixed['open'] === null && $mixed['amounts']['Finance.balanceDue'] === 'Finance.historicalBalanceUnavailable');
 $check($mixed['eligible'] === [1=>'60.00 ILS'] && !$mixed['invoices'][2]['eligible']);
-echo "Patient account and destination projections passed 16 checks\n";
+echo "Patient account and destination projections passed\n";
 
 $posted = ['event_type'=>'payment', 'report_date'=>'2026-01-10', 'amount_base'=>40.00];
 $gap = ['amount_base'=>null] + $posted;

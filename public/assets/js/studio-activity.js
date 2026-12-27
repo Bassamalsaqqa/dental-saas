@@ -43,6 +43,7 @@
         root.querySelector('#activity-pending').hidden = !changed || !!request || !error.hidden;
         prev.disabled = !ready || applied.page === 0;
         next.disabled = !ready || applied.page + 1 >= applied.pages;
+        if (!download) return;
         if (ready) {
             const url = new URL(download.dataset.url);
             url.search = applied.filters;
@@ -65,26 +66,30 @@
     function review(activity, button) {
         trigger = button;
         dialog.querySelector('h2').textContent = activity.title || words.unknownEvent;
-        const facts = dialog.querySelector('dl');
+        const [facts, technical] = dialog.querySelectorAll('dl');
+        dialog.querySelector('details').open = false;
         facts.replaceChildren();
-        const code = [activity.entity_type, activity.action].filter(Boolean).join(' · ');
-        const factsToShow = [
-            [words.time, activity.created_at, 'ltr'],
-            [words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'],
-            [words.user, activity.user_name],
-            [words.entity, activity.record],
-            [words.result, activity.result],
-            [words.ipAddress, activity.ip_address, activity.ip_address ? 'ltr' : 'auto'],
-            [words.channel, activity.channel],
-            ...Object.entries(activity.details || {}),
-            [words.activityId, activity.id, 'ltr'],
-        ];
-        if (code) factsToShow.push([words.technical, code, 'ltr']);
-        for (const [label, value, dir] of factsToShow) {
+        technical.replaceChildren();
+        function add(list, label, value, dir) {
             const pair = document.createElement('div');
             pair.append(element('dt', label), element('dd', value, dir));
-            facts.append(pair);
+            list.append(pair);
         }
+        add(facts, words.user, activity.user_name);
+        add(facts, words.time, activity.formatted_time || activity.created_at, 'ltr');
+        add(facts, words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto');
+        add(facts, words.result, activity.result);
+        for (const [label, value] of Object.entries(activity.details || {})) {
+            if (label === words.amount && activity.title?.endsWith(' · ' + value)) continue;
+            const reference = activity.entity_type === 'finance' && words.references.includes(label);
+            add(reference ? technical : facts, label, value);
+        }
+        add(facts, words.ipAddress, activity.ip_address, activity.ip_address ? 'ltr' : 'auto');
+        add(technical, words.entity, activity.record);
+        add(technical, words.channel, activity.channel);
+        add(technical, words.activityId, activity.id, 'ltr');
+        const code = [activity.entity_type, activity.action].filter(Boolean).join(' · ');
+        if (code) add(technical, words.technical, code, 'ltr');
         dialog.showModal();
         dialog.scrollTop = 0;
     }
@@ -97,7 +102,7 @@
     function rowFor(activity) {
         const row = document.createElement('tr');
         const time = row.insertCell();
-        time.append(element('bdi', activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
+        time.append(element('bdi', activity.formatted_time || activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
         row.insertCell().append(element('bdi', activity.user_name));
         const heading = row.insertCell();
         const title = activity.title || words.unknownEvent;

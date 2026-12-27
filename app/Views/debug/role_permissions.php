@@ -1,4 +1,4 @@
-<?= $this->extend('layouts/main_auth') ?>
+<?= $this->extend('layouts/studio') ?>
 
 <?= $this->section('content') ?>
 <div class="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50">

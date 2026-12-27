@@ -225,6 +225,8 @@ namespace {
         $retry = screen($controller->updateTenantDefaults());
         check(str_contains($retry['html'], 'data-recovered') && $retry['settings']['default_working_days'] === []
             && $retry['settings']['default_working_hours_end'] === '20:00', 'Hours validation recovery');
+        $request->post['default_working_hours_start'] = '20:00';
+        check(screen($controller->updateTenantDefaults())['feedback']['problem'] === 'invalid', 'Empty working interval refused');
         $db->settings['default_working_hours_end'] = '18:00';
         $stale = screen('?tab=working-hours&result=' . $retry['platformOutcome']['token']);
         check($stale['settings']['default_working_hours_end'] === '18:00' && !str_contains($stale['html'], 'data-recovered'),

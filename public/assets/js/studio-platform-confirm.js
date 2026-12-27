@@ -8,6 +8,7 @@
     const list = review.querySelector('dl');
     const heading = review.querySelector('h2');
     const actionLabel = heading.textContent.trim();
+    const confirmLabel = proceed.textContent.trim();
     const labels = config.labels || {};
     const excluded = /\/admin\/(assign|replace|designate|restore)$/;
     let pending, approved;
@@ -18,19 +19,25 @@
             rows.push([labels.account, config.account]);
             const source = form.closest('.platform-membership-review');
             if (source) rows.push([labels.clinic_id, source.querySelector('h2').textContent.trim()]);
+        } else if (form.querySelector('[data-term-review]')) {
+            for (const item of form.querySelectorAll('[data-term-label]')) {
+                rows.push([item.dataset.termLabel, item.textContent.trim(), item]);
+            }
         } else {
             rows.push([actionLabel, form.querySelector('h3').textContent.trim()]);
             const person = form.querySelector('[data-review-admin]');
             if (person) rows.push([person.dataset.reviewAdmin, person.textContent.trim()]);
         }
         const effect = form.dataset.accountEffect || form.querySelector('[data-review-note]')?.textContent;
-        if (effect) rows.push([config.effect, effect.trim()]);
+        if (effect) rows.push([config.effect, effect.trim().replace(/\s+/g, ' ')
+            .replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b/g, '\u2066$&\u2069')]);
         for (const field of form.elements) {
             if (!field.name || field.type === 'hidden' || field.disabled || field.type === 'submit') continue;
             if (field.type === 'radio' && !field.checked) continue;
             const title = field.dataset.reviewLabel || field.labels?.[0]?.textContent.trim() || labels[field.name] || field.name;
             let value;
             if (field.type === 'password' || field.autocomplete === 'new-password') value = config.hidden;
+            else if (field.type === 'radio' && field.name === 'extra_intent') value = field.labels[0].textContent.trim();
             else if (field.type === 'checkbox') value = field.checked
                 ? field.dataset.reviewOn || config.yes : field.dataset.reviewOff || config.no;
             else if (field.tagName === 'SELECT') value = field.selectedOptions[0]?.textContent.trim() || field.value;
@@ -46,14 +53,24 @@
         const dialog = form.closest('dialog');
         pending = {form, button, dialog, url:form.action, rows, trigger:button || document.activeElement};
         if (account) heading.textContent = form.dataset.accountConfirm;
+        else {
+            const term = form.querySelector('[data-term-review]')?.dataset.termReview;
+            heading.textContent = term || actionLabel;
+            proceed.textContent = term || confirmLabel;
+        }
         review.classList.toggle('is-destructive', /\/(terminate|suspend|cancel|remove)$/.test(new URL(form.action).pathname));
         list.replaceChildren();
-        for (const [key, value] of rows) {
+        for (const [key, value, source] of rows) {
             const term = document.createElement('dt');
             const detail = document.createElement('dd');
             term.textContent = key;
-            detail.textContent = value;
-            detail.dir = 'auto';
+            if (source) {
+                // Preserve the server-rendered bdi boundaries around plan, reference and UTC dates.
+                for (const node of source.childNodes) detail.append(node.cloneNode(true));
+            } else {
+                detail.textContent = value;
+                detail.dir = 'auto';
+            }
             if (account) {
                 const group = document.createElement('div');
                 group.append(term, detail);
@@ -83,6 +100,8 @@
         if (review.open || !pending) return;
         const {trigger} = pending;
         pending = null;
+        heading.textContent = actionLabel;
+        proceed.textContent = confirmLabel;
         if (trigger?.isConnected) trigger.focus();
     });
     proceed.addEventListener('click', () => {

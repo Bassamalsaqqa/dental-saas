@@ -47,14 +47,18 @@
     const historyTarget = /^#(?:payment-history|(?:receipt|provider-allocation)-[1-9][0-9]*)$/.test(hash);
     const choices = hash === '#receipt-links' && document.getElementById('receipt-correction-heading');
     const target = historyTarget || choices ? document.getElementById(hash.slice(1)) : null;
-    const selected = new URLSearchParams(location.search).get('correct_receipt');
+    const params = new URLSearchParams(location.search);
+    const selected = params.get('correct_receipt');
     const selectedPanel = selected && hash === '#receipt-' + selected
       ? document.getElementById('selected-receipt-actions')
       : null;
     // A success reload retains the original receipt fragment. Show what posted before offering another correction.
     const notice = acknowledgement();
     const result = selectedPanel && notice?.id === 'settlement-result' ? notice : null;
-    const destination = result || selectedPanel || choices || target || (!hash && (notice || reviewEntry));
+    const action = params.get('receipt_action');
+    const requested = action === 'refund' ? selectedPanel?.querySelector('[data-preselect-receipt]')
+      : action === 'void' ? selectedPanel?.querySelector('[data-finance-void-payment]') : null;
+    const destination = result || requested || selectedPanel || choices || target || (!hash && (notice || reviewEntry));
     if (!destination) return;
     // Native fragment focus can land on the row before the grid stacks. Respect any user focus change.
     requestAnimationFrame(() => {
@@ -141,7 +145,7 @@
       const fromSelect = form.querySelector('select[name="from"]');
       const targetSelect = form.querySelector('select[name="target"]');
       const secondSelect = form.querySelector('select[name="second"]');
-      const amountInput = form.querySelector('input[name="amount"]');
+      const amountInput = form.querySelector('input[name="amount"], input[name="new_amount"]');
       const splitInput = form.querySelector('input[name="split"]');
       const feedback = form.querySelector('[data-rl-feedback]');
       const submitBtn = form.querySelector('[data-rl-submit]');
@@ -223,7 +227,10 @@
       const secondary = fromSelect && targetSelect ? targetSelect : (targetSelect && secondSelect ? secondSelect : null);
       if (primary && secondary) {
         const syncChoices = () => {
-          if (primary.value && secondary.value === primary.value) secondary.value = '';
+          if (primary.value && secondary.value === primary.value) {
+            secondary.value = '';
+            if (splitInput && form.dataset.rlHasDraft !== '1' && splitInput.value === splitInput.defaultValue) splitInput.value = '';
+          }
           for (const option of secondary.options) {
             const serverIneligible = option.dataset?.rlIneligible === '1';
             option.disabled = serverIneligible || Boolean(primary.value && primary.value === option.value);
@@ -326,7 +333,6 @@
           customField.hidden = !isOther;
           reasonCustom.required = isOther;
           detailField.hidden = isOther;
-          if (isOther) detailInput.value = '';
 
           const baseReason = isOther ? reasonCustom.value.trim() : picked.trim();
           const detailText = isOther ? '' : detailInput.value.trim();
@@ -529,7 +535,9 @@
         const picked = classificationInputs.find(el => el.checked);
         return picked ? picked.value : '';
       };
+      const replacementFields = Array.from(form.querySelectorAll('[name="new_date"], [name="new_method"], [name="destination_patient"]'));
       const formSnapshot = () => JSON.stringify([
+        ...replacementFields.map(field => field.value),
         fromSelect?.value || '',
         targetSelect?.value || '',
         secondSelect?.value || '',
@@ -624,6 +632,12 @@
       reviewEntry?.focus({preventScroll:true});
       return;
     }
+    const credit = !provider && trigger?.parentElement?.querySelector('a[data-credit-offer][href]');
+    if (credit && !trigger.disabled && trigger.getAttribute('aria-disabled') !== 'true') {
+      consumeFragment();
+      credit.focus();
+      return;
+    }
     if (trigger && !trigger.disabled && trigger.getAttribute('aria-disabled') !== 'true'
         && modal?.matches('[data-finance-modal-root]') && typeof window.openFinanceModal === 'function') {
       consumeFragment();
@@ -632,10 +646,10 @@
   });
 
   document.addEventListener('click', event => {
-    const back = event.target.closest('[data-receipt-back]');
+    const back = event.target.closest('[data-receipt-back], [data-credit-review]');
     if (back && !back.disabled) {
       const modal = back.closest('dialog');
-      const target = new URL(back.dataset.receiptBack, location.href);
+      const target = new URL(back.dataset.creditReview || back.dataset.receiptBack, location.href);
       if (target.origin !== location.origin || !modal?.open || !window.StudioFinanceTask) return;
       // Respect pending writes, reconciliation and confirmation for changed fields.
       window.StudioFinanceTask.requestClose(modal.id).then(() => {

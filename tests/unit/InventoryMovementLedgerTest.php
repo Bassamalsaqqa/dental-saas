@@ -593,7 +593,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString('Test supplies 6', $selected->getBody());
 
         $snapshot = $this->inventorySnapshot();
-        $payload = ['usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
+        $payload = ['request_key'=>'00000000'.bin2hex(random_bytes(20)), 'usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
             ['item_id'=>$ids[0], 'quantity'=>'3'], ['item_id'=>$ids[0], 'quantity'=>'4'],
         ]];
         foreach (['First notes', 'Second notes'] as $notes) {
@@ -660,6 +660,75 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
             $denied->assertStatus(403);
             $denied->assertJSONFragment(['error'=>['code'=>'forbidden']], true);
             self::assertSame($before, $this->inventorySnapshot(), $path);
+        }
+    }
+
+    public function testUsageWarningsFollowClinicMidnightAndKeepReplayEvidence(): void
+    {
+        $this->setting('timezone', 'Asia/Tokyo');
+        $this->login();
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Midnight',
+            'category'=>'supplies', 'quantity'=>4, 'unit_price'=>0, 'status'=>'active', 'expiry_date'=>'2030-01-07']);
+        $id = (int)$this->db->insertID();
+        $service = new InventoryUsageService($this->db);
+        $payload = ['usage_date'=>'2030-01-06', 'items'=>[['item_id'=>$id, 'quantity'=>1]]];
+        $options = ['request_key'=>$service->requestKey($this->clinic)];
+        try {
+            \CodeIgniter\I18n\Time::setTestNow('2030-01-07 14:59:59', 'UTC');
+            $selected = fn()=>\App\Services\TreatmentStock::selected($this->clinic, $payload['items'])[$id]['warning'];
+            self::assertSame('', $selected());
+            $before = $service->record($this->clinic, $payload, $this->actor, $options);
+            self::assertTrue($before['success']);
+            self::assertSame('', $before['warning']);
+            \CodeIgniter\I18n\Time::setTestNow('2030-01-07 15:00:00', 'UTC');
+            self::assertStringContainsString('2030-01-07', $selected());
+            $replay = $service->record($this->clinic, $payload, $this->actor, $options);
+            self::assertTrue($replay['replayed']);
+            self::assertSame($before['usage_id'], $replay['usage_id']);
+            self::assertSame('', $replay['warning']);
+            $fresh = ['request_key'=>$service->requestKey($this->clinic)];
+            $after = $service->record($this->clinic, $payload, $this->actor, $fresh);
+            self::assertTrue($after['success']);
+            self::assertStringContainsString('2030-01-07', $after['warning']);
+            $this->setting('timezone', 'UTC');
+            self::assertSame('', $selected());
+            self::assertSame($after['warning'], $service->record($this->clinic, $payload, $this->actor, $fresh)['warning']);
+            self::assertSame(2, (int)$this->db->table('inventory')->where('id', $id)->get()->getRow('quantity'));
+        } finally {
+            \CodeIgniter\I18n\Time::setTestNow();
+        }
+    }
+
+    public function testLegacyTimezoneUsageDatesAndExpense(): void
+    {
+        $this->grantInventory('view', 'edit');
+        $this->setting('timezone', 'Etc/GMT+5');
+        $this->login();
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Clinic midnight',
+            'category'=>'supplies', 'quantity'=>4, 'unit_price'=>5, 'status'=>'active', 'expiry_date'=>'2030-01-07']);
+        $id = (int)$this->db->insertID();
+        $service = new InventoryUsageService($this->db);
+        try {
+            foreach (['04:59:59'=>['2030-01-07','2030-01-07'], '05:00:00'=>['2030-01-08','2030-01-06']] as $utc=>[$today,$date]) {
+                \CodeIgniter\I18n\Time::setTestNow('2030-01-08 '.$utc, 'UTC');
+                self::assertStringContainsString('id="usage_date" min="1000-01-01" value="'.$today.'"', (string)$this->get('/inventory/usage')->response()->getBody());
+                $options = ['request_key'=>$service->requestKey($this->clinic)];
+                $payload = ['usage_date'=>$date, 'items'=>[['item_id'=>$id, 'quantity'=>1]]];
+                $saved = $service->record($this->clinic, $payload, $this->actor, $options);
+                self::assertTrue($saved['success']);
+                self::assertSame($today === '2030-01-08', str_contains($saved['warning'], '2030-01-07'));
+                $retry = $service->record($this->clinic, $payload, $this->actor, $options);
+                self::assertTrue($retry['replayed']);
+                self::assertSame($saved['warning'], $retry['warning']);
+                self::assertSame($date, $this->db->table('inventory_usage')->where(['clinic_id'=>$this->clinic,
+                    'id'=>$saved['usage_id']])->get()->getRow('usage_date'));
+                $expense = $this->db->table('finances')->select('transaction_date,paid_date,total_amount')
+                    ->where(['clinic_id'=>$this->clinic, 'source_entity_type'=>'inventory_usage',
+                        'source_entity_id'=>$saved['usage_id']])->get()->getResultArray();
+                self::assertSame([['transaction_date'=>$date, 'paid_date'=>$date, 'total_amount'=>'5.00']], $expense);
+            }
+        } finally {
+            \CodeIgniter\I18n\Time::setTestNow();
         }
     }
 

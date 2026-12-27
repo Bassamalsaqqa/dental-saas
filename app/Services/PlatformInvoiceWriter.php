@@ -61,7 +61,7 @@ class PlatformInvoiceWriter
                 $this->record('invoice_create', '', $actor, [
                     'invoice_id'=>$invoiceId, 'clinic_id'=>$values['clinic_id'], 'request'=>$identity,
                 ]);
-                return ['result'=>'Created', 'invoice_id'=>$invoiceId];
+                return ['result'=>'Created', 'invoice_id'=>$invoiceId, 'clinic_id'=>$values['clinic_id']];
             });
         } catch (\Throwable) {
             $db->close();

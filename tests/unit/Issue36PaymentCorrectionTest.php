@@ -359,6 +359,17 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
                 ],
                 'money_trail' => ['has_records' => false],
             ];
+            $data['finances'] = [['id'=>93]];
+            $data['eligibleInvoices'] = [94=>'8,600.00 ILS'];
+            $data['patient_account'] = [
+                'amounts'=>['Finance.balanceDue'=>'8,600.00 ILS', 'Finance.moneyReceived'=>'1,690.00 ILS'],
+                'net_cents'=>691000, 'available_cents'=>169000, 'unit'=>'ILS', 'receipt_credits'=>[93=>80000],
+            ];
+            $data['financialLedgerRows'][] = [
+                'row_id'=>'finance-93', 'finance_id'=>93, 'can_correct'=>true, 'restriction_reason'=>null,
+                'operations'=>['apply','release','refund','void'], 'collection_date'=>'2026-09-19', 'posting_date'=>'2026-09-20',
+                'status_key'=>'paid', 'status_label'=>lang('Finance.paid'),
+            ] + $data['financialLedgerRows'][3];
             ob_start();
             (static function (array $__data): void {
                 extract($__data, EXTR_SKIP);
@@ -372,7 +383,18 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             self::assertStringContainsString('finance/90?return_to=patient%2F12%3Ftab%3Dfinances#receipt-302', $decoded);
             self::assertStringContainsString('correct_receipt=301#receipt-301', $decoded);
             self::assertStringContainsString('correct_receipt=302#receipt-302', $decoded);
-            self::assertStringContainsString(lang('ReceiptLink.correct'), $html);
+            self::assertStringContainsString('receipt_action=refund&correct_receipt=301#receipt-301', $decoded);
+            self::assertStringNotContainsString('receipt_action=void&correct_receipt=301', $decoded);
+            self::assertStringContainsString('finance/93?return_to=patient%2F12%3Ftab%3Dfinances&correct=1&receipt_action=apply#receipt-links', $decoded);
+            self::assertStringContainsString(lang('Finance.patientOwes'), $html);
+            foreach (['release','refund','void'] as $operation) {
+                self::assertStringContainsString("receipt_action=$operation#receipt-links", $decoded);
+            }
+            self::assertStringContainsString(lang('Finance.collectedOn'), $html);
+            self::assertStringContainsString(lang('Finance.postedOn'), $html);
+            foreach (['6,910.00','8,600.00','1,690.00'] as $amount) {
+                self::assertStringContainsString('<bdi dir="ltr">' . $amount . ' ILS</bdi>', $html);
+            }
             // Localized omission reasons visible directly on the rows.
             self::assertStringContainsString(lang('ReceiptLink.invoiceBalanceUnavailableReason'), $html);
             self::assertStringContainsString(lang('ReceiptLink.reasonUnlinkedPayments'), $html);
@@ -380,6 +402,52 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             self::assertStringContainsString('data-href="', $html);
             self::assertStringContainsString('#receipt-301', $decoded);
             self::assertStringContainsString('#receipt-302', $decoded);
+        });
+    }
+
+    public function testReplacementReviewShowsBothAccountsRetainedAmountAndFinalDue(): void
+    {
+        $this->bilingual(function (): void {
+            $preview = [
+                'identity'=>['P7','Synthetic','Family'],'operation'=>'void','number'=>'R3','unit'=>'ILS',
+                'amount'=>'75.00','reason'=>'Correction','liquidity_account'=>'safe_cash','payment_method'=>'cash',
+                'replacement'=>['kind'=>'replace','identity'=>['P7','Synthetic','Family'],'amount'=>'70.00',
+                    'method'=>'card','account'=>'bank','date'=>'2026-12-25','available'=>'0.00','retained_cents'=>[12=>7000]],
+                'released_links'=>[['invoice_id'=>12,'invoice_number'=>'INV12','amount'=>'75.00']],
+                'changes'=>[12=>['number'=>'INV12','before'=>'0.00','after'=>'5.00']],
+            ];
+            $html = view('finance/partials/receipt_link', [
+                'record'=>['id'=>93,'clinic_id'=>7,'transaction_type'=>'payment','currency'=>'ILS'],
+                'panel'=>['review'=>['preview'=>$preview,'input'=>['key'=>str_repeat('a',32)]],
+                    'can_edit'=>true,'writes_enabled'=>true],
+                'clinic_today'=>'2026-12-25','liquidity_account_options'=>['safe_cash'=>'Drawer A','bank'=>''],
+            ]);
+            foreach (['Drawer A',lang('Finance.liquidityAccount.bank'),'INV12','75.00 ILS','70.00 ILS','0.00 ILS','5.00 ILS',
+                lang('ReceiptLink.appliedAfter'),lang('ReceiptLink.replacementCredit')] as $visible) {
+                self::assertStringContainsString($visible,$html);
+            }
+            self::assertStringNotContainsString(lang('ReceiptLink.releasedLinksHeading'),$html);
+        });
+    }
+
+    public function testEditDistinguishesRetainedLinksFromTransferAndVoid(): void
+    {
+        $this->bilingual(function (): void {
+            foreach ([[11=>5000], [11=>5000,12=>2000]] as $linked) {
+                $html = view('finance/partials/receipt_link', [
+                    'record'=>['id'=>93,'clinic_id'=>7,'transaction_type'=>'payment','currency'=>'ILS',
+                        'total_amount'=>'80.00','payment_method'=>'cash','paid_date'=>'2026-12-25'],
+                    'panel'=>['funds'=>['free'=>8000-array_sum($linked),'linked'=>$linked,'refunded'=>0,'void'=>false],
+                        'total'=>8000,'unit'=>'ILS','clinic_today'=>'2026-12-25','choices'=>['rows'=>[]],
+                        'can_edit'=>true,'writes_enabled'=>true,'can_replace'=>true,'operations'=>['void']],
+                ]);
+                foreach (['replace'=>count($linked) === 1 ? 'retainSingle' : 'retainSplit',
+                    'transfer'=>'transferWillRestore','void'=>'voidWillRestore'] as $op=>$label) {
+                    self::assertSame(1,preg_match('~data-rl-form="'.$op.'".*?</form>~s',$html,$form));
+                    self::assertStringContainsString(lang('ReceiptLink.'.$label),$form[0]);
+                    if ($op !== 'void') self::assertStringNotContainsString(lang('ReceiptLink.voidWillRestore'),$form[0]);
+                }
+            }
         });
     }
 
@@ -467,8 +535,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString('ReceiptAllocation::editLockMessageKey(', $apiService);
 
         // Targeted refund binds explicit expected_receipt_id (never a mutable boolean).
-        $refStart = strpos($financeController, 'public function refundInvoicePayment($id)');
-        $refEnd = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)', $refStart);
+        $refStart = strpos($financeController, 'private function reverseInvoicePayment(');
+        $refEnd = strpos($financeController, 'private function prepareVoid(', $refStart);
         $refundMethod = substr($financeController, $refStart, $refEnd - $refStart);
         self::assertStringContainsString('expected_receipt_id', $refundMethod);
         self::assertStringContainsString('$selectedId !== $expectedReceiptId', $refundMethod);
@@ -645,6 +713,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         };
 
         $model = $this->createMock(\App\Models\FinanceModel::class);
+        $model->method('visibleDocuments')->willReturnSelf();
         $model->method('countFinancesByClinic')->willReturnCallback(
             static fn($clinicId, $search = '') => count($filterFn($rows, (string) $search))
         );
@@ -657,7 +726,7 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
 
         $controller = new \App\Controllers\Finance();
         $ref = new \ReflectionClass($controller);
-        foreach (['financeModel' => $model, 'db' => $db] as $prop => $val) {
+        foreach (['financeModel' => $model, 'db' => $db, 'permissionService' => $this->createMock(\App\Services\PermissionService::class)] as $prop => $val) {
             $p = $ref->getProperty($prop);
             $p->setValue($controller, $val);
         }
@@ -816,13 +885,13 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringContainsString('$paymentEditLock = \App\Services\ReceiptAllocation::directEditLockReason(', $editMethod);
 
         $showStart = strpos($financeController, 'public function show($id)');
-        $showEnd = strpos($financeController, 'private function getProviderPayoutPaymentHistoryByFinanceId', $showStart);
+        $showEnd = strpos($financeController, 'public function edit($id)', $showStart);
         $showMethod = substr($financeController, $showStart, $showEnd - $showStart);
         self::assertStringContainsString("FinancePaymentModel::reversalEvidenceIssue(", $showMethod);
         self::assertStringContainsString("'reversal_issues' => \$reversalIssues", $showMethod);
 
         // Void writer must NOT fabricate exchange_rate=1 or settings()->get('currency', 'ILS').
-        $voidStart = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)');
+        $voidStart = strpos($financeController, 'private function prepareVoid(');
         $voidEnd = strpos($financeController, 'public function closeInvoiceBalance', $voidStart);
         $voidMethod = substr($financeController, $voidStart, $voidEnd - $voidStart);
         self::assertStringContainsString('FinancePaymentModel::reversalEvidenceIssue(', $voidMethod);
@@ -833,19 +902,19 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         self::assertStringNotContainsString("ReceiptLink.metadataOnlyEditNotice", $formView);
 
         // Refund target binding guard checks missing binding for document requests without silent fallback.
-        $refStart = strpos($financeController, 'public function refundInvoicePayment($id)');
-        $refEnd = strpos($financeController, 'public function voidInvoicePayment($id, $paymentId)', $refStart);
+        $refStart = strpos($financeController, 'private function reverseInvoicePayment(');
+        $refEnd = strpos($financeController, 'private function prepareVoid(', $refStart);
         $refundMethod = substr($financeController, $refStart, $refEnd - $refStart);
         self::assertStringContainsString("in_array(\$refundBinding['status'], ['missing', 'expired'], true)", $refundMethod);
         self::assertStringContainsString("\$isDocumentRefund && \$refundBinding['status'] === 'non_document'", $refundMethod);
 
         // Patient ledger and settlement-context picker both pass SUPPORTED_CURRENCIES and booked currency.
-        $patientView = (string) file_get_contents(APPPATH . 'Views/patient/show.php');
+        $patientView = (string) file_get_contents(APPPATH . 'Services/PatientLedgerActions.php');
         self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $patientView);
         self::assertStringContainsString('$parentBookedUnit', $patientView);
         $reqSvc = (string) file_get_contents(APPPATH . 'Services/FinanceSettlementRequestService.php');
         self::assertStringContainsString('FinanceTransferService::SUPPORTED_CURRENCIES', $reqSvc);
-        self::assertStringContainsString("claimSettlement('refund',[(int)\$id],[],false)", $refundMethod);
+        self::assertStringContainsString("claimSettlement('refund', [\$id], [], false)", $refundMethod);
         self::assertStringContainsString("FinancePaymentModel::reversalEvidenceIssue(", $refundMethod);
     }
 

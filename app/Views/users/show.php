@@ -1,4 +1,4 @@
-<?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$viewedUser=$viewed_user;$name=trim(($viewedUser->first_name??'').' '.($viewedUser->last_name??''))?:lang('UserRole.user');$membershipActive=($membership_status??$viewedUser->membership_status??'active')==='active';$globallyDisabled=(int)($viewedUser->active??0)!==1;$isSelf=!empty($is_self)||(int)$viewedUser->id===(int)($current_user->id??0);$canEditUsers=$v4Can('users','edit');$canDeleteUsers=$v4Can('users','delete');$canViewFinance=$v4Can('finance','view');$canEditFinance=$v4Can('finance','edit');$providerSummary=$provider_finance_summary??[];$providerRows=$provider_payout_rows??[];$paymentRows=$provider_payment_rows??[];$providerFormat=static fn($key)=>\App\Services\ProviderCurrencySummary::format($providerSummary,$key);$nativeMoney=static fn($amount,$currency)=>\App\Services\ProviderCurrencySummary::native($amount,$currency); ?>
+<?php helper('asset');include APPPATH.'Views/layouts/partials/view_permissions.php';include APPPATH.'Views/layouts/partials/studio_icons.php';$viewedUser=$viewed_user;$name=trim(($viewedUser->first_name??'').' '.($viewedUser->last_name??''))?:lang('UserRole.user');$membershipActive=($membership_status??$viewedUser->membership_status??'active')==='active';$globallyDisabled=(int)($viewedUser->active??0)!==1;$isSelf=!empty($is_self)||(int)$viewedUser->id===(int)($current_user->id??0);$canEditUsers=$v4Can('users','edit');$canDeleteUsers=$v4Can('users','delete');$canViewFinance=!empty($teamFinance) && $v4Can('finance','view');$canEditFinance=$canViewFinance && !empty($canEditTeamFinance) && $v4Can('finance','edit');$providerSummary=$provider_finance_summary??[];$providerRows=$provider_payout_rows??[];$paymentRows=$provider_payment_rows??[];$providerFormat=static fn($key)=>\App\Services\ProviderCurrencySummary::format($providerSummary,$key);$nativeMoney=static fn($amount,$currency)=>\App\Services\ProviderCurrencySummary::native($amount,$currency); ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-forms.css') ?>?v=<?= esc(asset_version('assets/css/studio-forms.css')) ?>">
@@ -34,9 +34,7 @@
 <strong>
 <?= esc($viewedUser->email ?? lang('DoctorScheduleSettings.noLogin')) ?>
 </strong>
-<p dir="ltr">
-<?= esc($viewedUser->phone??'') ?>
-</p>
+<?php if (!empty($viewedUser->phone)): ?><p dir="ltr"><?= esc($viewedUser->phone) ?></p><?php endif ?>
 <div class="account-groups">
 <?php if (empty($viewed_user_roles)): ?><span><?= esc(lang('UserRole.unknownRole')) ?></span><?php endif ?>
 <?php foreach(($viewed_user_roles??[]) as $role): ?>
@@ -56,44 +54,45 @@
 <?= esc(lang('DoctorScheduleSettings.loginOff')) ?>
 </span>
 <?php endif; ?>
-<span>#<?= (int)$viewedUser->id ?>
-</span>
+
 </div>
 </section>
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <?php if (!empty($localDoctor)): ?>
-    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin]) ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'roleNames'=>$roleNames ?? [], 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
 <?php elseif (!empty($workspace)): ?>
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
 <?php endif ?>
 <div class="staff-profile-layout">
-<section class="form-section">
-<header>
-<h2>
-<?= esc(lang('UserRole.userInformation')) ?>
-</h2>
-</header>
+<?php
+$created = $viewedUser->created_on ?? $viewedUser->created_at ?? null;
+$facts = [
+    'department' => $departments[$viewedUser->department ?? ''] ?? $viewedUser->department ?? '',
+    'hireDate' => !empty($viewedUser->hire_date) ? formatDate((string)$viewedUser->hire_date) : '',
+    'createdColon' => $created ? formatDateTime($created) : '',
+    'lastLoginColon' => !empty($viewedUser->last_login) ? formatDateTime($viewedUser->last_login) : '',
+    'lastIpColon' => !empty($viewedUser->last_login) ? ($viewedUser->ip_address ?? '') : '',
+];
+if ($facts = array_filter($facts)): ?>
+<details class="form-section staff-account-info">
+<summary><?= esc(lang('UserRole.userInformation')) ?> <bdi dir="ltr">#<?= (int)$viewedUser->id ?></bdi></summary>
 <dl class="account-facts">
-<?php $created=$viewedUser->created_on??$viewedUser->created_at??null;$lastLogin=$viewedUser->last_login??null;foreach([['department',($departments??[])[$viewedUser->department??'']??($viewedUser->department??lang('UserRole.na'))],['hireDate',!empty($viewedUser->hire_date)?formatDate((string)$viewedUser->hire_date):lang('UserRole.na')],['createdColon',$created?formatDateTime($created):lang('UserRole.na')],['lastLoginColon',$lastLogin?formatDateTime($lastLogin):lang('UserRole.never')],['lastIpColon',$viewedUser->ip_address??lang('UserRole.na')]] as [$label,$value]): ?>
-<div>
-<dt>
-<?= esc(lang('UserRole.'.$label)) ?>
-</dt>
-<dd>
-<?= esc($value) ?>
-</dd>
-</div>
-<?php endforeach; ?>
+<?php foreach ($facts as $label=>$value): ?>
+    <div><dt><?= esc(lang('UserRole.'.$label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+<?php endforeach ?>
 </dl>
-</section>
+</details>
+<?php endif ?>
 <section class="form-section">
 <header>
 <h2>
 <?= esc(lang('UserRole.roleAndPermissions')) ?>
 </h2>
 </header>
+<p><strong><?= esc(lang('UserRole.effectiveAccess')) ?></strong> · <?= esc($effectiveAccess ? implode(' • ', $effectiveAccess) : lang('UserRole.noAccess')) ?></p>
+<p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
 <div class="staff-profile-tools">
 <?php if($canEditUsers): ?>
 <?php if(!$isSelf): ?>
@@ -145,7 +144,7 @@
                 <?php endforeach ?>
             </dl>
         <?php endforeach ?>
-        <?php if ($employee['is_active'] && config('ClinicOperations')->employeeSalaryPayees && $v4Can('finance','create')): ?>
+        <?php if (!empty($canCreateSalary) && $employee['is_active'] && config('ClinicOperations')->employeeSalaryPayees && $v4Can('finance','create')): ?>
             <a class="button primary" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries&employee_id='.(int) $employee['employee_id'], 'users/'.(int) $viewedUser->id.'?tab=finance&page=1'), 'attr') ?>"><?= esc(lang('DoctorScheduleSettings.recordSalary')) ?></a>
         <?php endif ?>
         <?php if ($payroll['statement']): ?>
@@ -154,8 +153,7 @@
     </section>
 <?php else: ?>
 <?php
-    $payrollContextBlocked = (bool) (session('global_mode') || session('is_impersonating') || session('impersonated_clinic_id'));
-    $canLinkPayroll = !empty($schedule_provider) && !$payrollContextBlocked && $canEditUsers && $canEditFinance && isset($payroll['available']);
+    $canLinkPayroll = !empty($schedule_provider) && ($payrollContextBlocked ?? true) === false && $canEditUsers && $canEditFinance && isset($payroll['available']);
 ?>
 <?php if ($canLinkPayroll): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
@@ -181,7 +179,7 @@
     <?php endif ?>
 <?php elseif (!empty($schedule_provider)): ?>
     <?php
-        $payrollRestrictionKey = $payrollContextBlocked
+        $payrollRestrictionKey = ($payrollContextBlocked ?? true)
             ? 'DoctorScheduleSettings.payrollLinkContextBlocked'
             : (!$canEditUsers || !$canEditFinance
                 ? 'DoctorScheduleSettings.payrollLinkPermissionDenied'
@@ -194,6 +192,21 @@
 <?php endif ?>
 <?php endif ?>
 <a class="button secondary" href="<?= site_url('finance/statements?kind=provider&account='.(int) $viewedUser->id) ?>"><?= esc(lang('DoctorScheduleSettings.shareStatement')) ?></a>
+<?php if (!empty($commissionMember)): ?>
+<form method="post" action="<?= esc(site_url('users/'.(int)$viewedUser->id.'/commission'),'attr') ?>" class="form-section">
+    <?= csrf_field() ?><?= view('components/studio_context') ?>
+    <input type="hidden" name="membership" value="<?= (int)$commissionMember['id'] ?>">
+    <input type="hidden" name="previous" value="<?= esc($commissionMember['earning_basis'],'attr') ?>">
+    <label class="form-field"><?= esc(lang('Finance.basisLabel')) ?>
+        <select name="basis">
+            <?php foreach (['collected','completed'] as $basis): ?>
+                <option value="<?= $basis ?>" <?= $basis === $commissionMember['earning_basis'] ? 'selected' : '' ?>><?= esc(lang('Finance.'.$basis)) ?></option>
+            <?php endforeach ?>
+        </select>
+    </label>
+    <button class="button secondary" type="submit"><?= esc(lang('Finance.saveBasis')) ?></button>
+</form>
+<?php endif ?>
 <header class="form-section staff-provider-heading">
 <div>
 <h2>
@@ -365,6 +378,7 @@
 <?= esc($payment['patient_name']??'') ?>
 </small>
 <small>
+<?php if (!empty($payment['commission_action'])): ?><?= esc(lang('Finance.difference_'.$payment['commission_action'])) ?> · <?php endif ?>
 <?= !empty($payment['paid_date'])?esc(formatDate((string)$payment['paid_date'])):esc(lang('Finance.notAvailable')) ?>
 </small>
 </span>
@@ -398,7 +412,7 @@
 <?= csrf_field() ?>
 <div class="form-field">
 <label for="inlineRoleSelect">
-<?= esc(lang('UserRole.roleRequired')) ?>
+<?= esc(lang('UserRole.primaryRole')) ?>
 </label>
 <input type="hidden" name="role_reviews" value="<?= esc(json_encode($roleReviews ?? [], JSON_THROW_ON_ERROR), 'attr') ?>">
 <select id="inlineRoleSelect" name="role_id" required>
@@ -411,7 +425,15 @@
 </option>
 <?php endforeach; ?>
 </select>
+<?= view('users/partials/role_duties', ['duties'=>$doctorDuties ?? [], 'selected'=>$current_role_id ?? 0]) ?>
 </div>
+<?= view('users/partials/role_access', [
+    'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
+    'choices'=>$roleChoices ?? [], 'names'=>array_column($assignable_roles ?? [],'name','id'),
+    'selected'=>$current_role_id ?? 0, 'checked'=>$viewedUser->additional_roles ?? [],
+    'loginPaused'=>$globallyDisabled,
+    'multipleRoles'=>!empty($multipleRoles) && !empty($viewedUser->email),
+]) ?>
 <p class="field-error" role="alert" data-staff-error tabindex="-1" hidden></p>
 <button class="button secondary" type="button" data-staff-review hidden><?= esc(lang('Studio.recordReviewNow')) ?></button>
 <button class="button primary" type="submit">

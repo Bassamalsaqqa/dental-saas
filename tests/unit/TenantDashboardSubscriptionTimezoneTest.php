@@ -587,6 +587,65 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
     // 6. Guard Path Boundary Agreement (Exact Start, End, Paused, Canceled)
     // -------------------------------------------------------------------------
 
+    public function testRenewalGrace(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            $this->markTestSkipped('Requires subscription grace schema');
+        }
+        $now = time();
+        $fixture = $this->createFixtureClinic('active', gmdate('Y-m-d H:i:s', $now-259200), gmdate('Y-m-d H:i:s', $now-86400));
+        $id = $fixture['subscription_id'];
+        $clinic = $fixture['clinic_id'];
+        $model = (new ClinicSubscriptionModel())->withoutTenantScope();
+        $admin = ['identity'=>$this->operator['email'], 'email'=>$this->operator['email'], 'user_id'=>(int)$this->operator['id'],
+            'last_check'=>$now, 'logged_in'=>true, 'global_mode'=>true];
+        $tenant = ['identity'=>$fixture['email'], 'email'=>$fixture['email'], 'user_id'=>$fixture['user_id'],
+            'last_check'=>$now, 'logged_in'=>true, 'global_mode'=>false, 'active_clinic_id'=>$clinic];
+        $route = "/controlplane/clinics/$clinic/subscription";
+        $tokens = static function () use ($model, $id) {
+            $row = $model->find($id);
+            return ['expected_subscription_id'=>$id, 'expected_grace_days'=>(string)$row['grace_days'],
+                'expected_end_at'=>$row['end_at'], 'expected_updated_at'=>$row['updated_at'] ?? '__NULL__'];
+        };
+        $initial = $tokens();
+        $result = $this->postWithCsrf("$route/grace", $initial + ['grace_days'=>'2'], $admin);
+        $dom = $this->assertSubscriptionFeedback($result, $clinic, 'UI.subscriptionCode_grace_saved', 'status');
+        $this->assertSame('1', $dom->evaluate('string(//input[@name="renew_today"]/@value)'));
+        $this->assertSame(lang('UI.renewToday'), $dom->evaluate('string(//*[@data-term-review]/@data-term-review)'));
+        $this->assertSame(lang('Studio.pcNewTerm'), $dom->evaluate('string(//label[@for="clinic-duration"])'));
+        $this->assertCount(2, $dom->query('//*[@data-term-label]/bdi[@dir="ltr" and contains(., " UTC")]'));
+        $this->assertSame('2', $dom->evaluate('string(//input[@name="grace_days"]/@value)'));
+        $this->assertStringContainsString('Grace period ends', $dom->document->textContent);
+        $this->assertSame('GRACE', ClinicSubscriptionModel::evaluateStanding($model->find($id), $now+86399)['reason']);
+        $this->assertSame('EXPIRED', ClinicSubscriptionModel::evaluateStanding($model->find($id), $now+86400)['reason']);
+        $this->postWithCsrf("$route/grace", $initial + ['grace_days'=>'5'], $admin);
+        $this->assertSame(2, (int)$model->find($id)['grace_days']);
+        $this->withSession($tenant)->get('/dashboard')->assertSee('Grace period ends');
+        $this->postWithCsrf("$route/grace", $tokens() + ['grace_days'=>'0'], $admin);
+        $this->withSession($tenant)->get('/dashboard')->assertSee(lang('UI.subscriptionReadOnly'));
+        $this->withSession($tenant)->get('/language/switch/ar?return_to=dashboard')->assertRedirectTo(base_url('dashboard'));
+        $this->assertSame('ar', session('ui_locale'));
+        $this->withSession($tenant + ['ui_locale'=>'ar'])->get('/dashboard')->assertSee(lang('UI.subscriptionReadOnly', [], 'ar'));
+        try {
+            $this->postWithCsrf('/language/switch', ['ui_language'=>'en'], $tenant);
+            $this->fail('An expired clinic cannot update language settings.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            $this->assertSame(404, $e->getCode());
+        }
+        $this->withSession($tenant)->get('/language/switch/en?return_to=dashboard')->assertRedirectTo(base_url('dashboard'));
+        try {
+            $this->withSession($tenant)->get('/patient/create');
+            $this->fail('Expired clinic must not reach registration.');
+        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+            $this->assertSame(404, $e->getCode());
+        }
+        $result = $this->postWithCsrf("$route/extend", $tokens() + ['duration'=>'monthly','renew_today'=>'1'], $admin);
+        $this->assertSubscriptionFeedback($result, $clinic, 'UI.subscriptionCode_extended', 'status');
+        $this->assertSame('ACTIVE', ClinicSubscriptionModel::evaluateStanding($model->find($id))['reason']);
+        $this->assertGreaterThanOrEqual($now, strtotime($model->find($id)['end_at'].' UTC -1 month'));
+        $this->withSession($tenant)->get('/dashboard')->assertDontSee(lang('UI.subscriptionReadOnly'));
+    }
+
     public function testGuardPathBoundaryAgreement(): void
     {
         $now = time();
@@ -605,7 +664,7 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $resStart = $this->withSession($sessionStart)->get('/dashboard');
         $resStart->assertStatus(200);
 
-        // Exact end equality: end_at == now -> Expired (404)
+        // At exact expiry, only a migrated clinic can open the read-only dashboard.
         $exactEndSub = $this->createFixtureClinic('active', gmdate('Y-m-d H:i:s', $now - 3600), gmdate('Y-m-d H:i:s', $now));
         $sessionEnd = [
             'identity' => $exactEndSub['email'],
@@ -616,11 +675,17 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             'global_mode' => false,
             'active_clinic_id' => $exactEndSub['clinic_id'],
         ];
-        try {
-            $this->withSession($sessionEnd)->get('/dashboard');
-            $this->fail('Exact end equality must fail closed with 404.');
-        } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
-            $this->assertSame(404, $e->getCode());
+        if ($this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            $page = $this->withSession($sessionEnd)->get('/dashboard');
+            $page->assertStatus(200);
+            $page->assertSee(lang('UI.subscriptionReadOnly'));
+        } else {
+            try {
+                $this->withSession($sessionEnd)->get('/dashboard');
+                $this->fail('Exact end equality must fail closed with 404 on legacy schemas.');
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $e) {
+                $this->assertSame(404, $e->getCode());
+            }
         }
 
         // Genuine future start -> NOT_STARTED (404)
@@ -2150,6 +2215,13 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $recovery = array_column(session()->getTempdata(), null, 'path');
             $this->assertEquals($system, $recovery['settings?tab=system']['draft']);
             $this->assertArrayHasKey('date_format', $recovery['settings?tab=system']['errors']);
+            $plan = array_replace($forms['subscription'][1], ['duration' => 'invalid']);
+            $rejected = $this->postWithCsrf('/settings/plan-request', $plan + [
+                'rendered_clinic_id' => (string) $first, 'password' => 'Secret',
+            ], $_SESSION);
+            $paths['subscription'] = $resultPath($rejected, 'subscription');
+            $recovery = array_column(session()->getTempdata(), null, 'path');
+            $this->assertSame($plan, $recovery['settings?tab=subscription']['planRequest']);
             $pending = $_SESSION;
             $session['_ci_old_input'] = ['post' => ['reason' => 'Secret', 'clinic_name' => 'Secret', 'timezone' => 'Secret']];
             foreach ($forms as $tab => $_) {
@@ -2158,6 +2230,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                 $body = html_entity_decode($page->getBody(), ENT_QUOTES | ENT_HTML5);
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $first . '"', $page->getBody());
                 $this->assertStringNotContainsString('Secret', $body);
+                if ($tab === 'subscription') {
+                    $this->assertStringContainsString('value="' . $plan['plan_id'] . '" selected', $body);
+                    $this->assertStringContainsString('value="Private request"', $body);
+                    $this->assertStringNotContainsString('value="invalid"', $body);
+                }
                 if ($tab === 'system') {
                     $this->assertStringContainsString('value="Asia/Tokyo" selected', $body);
                 }
@@ -2680,7 +2757,9 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $request->setMethod('POST');
         $request->setGlobal('post', ['rendered_clinic_id' => (string) $clinic, 'plan_id' => $plan, 'duration' => 'monthly']);
         $controller->initController($request, service('response'), service('logger'));
+        \App\Libraries\FormRetry::issue(session(), 'settings?tab=subscription', ['planRequest' => ['reason' => 'Earlier']]);
         $response = $controller->requestPlan();
+        $this->assertNotContains('settings?tab=subscription', array_column(session()->getTempdata(), 'path'));
         $this->assertStringEndsWith('/settings?tab=subscription', $response->getHeaderLine('Location'));
         $this->assertSame(lang('UI.settingsPlanRequestUncertain'), session()->getFlashdata('error'));
         $connection->close();

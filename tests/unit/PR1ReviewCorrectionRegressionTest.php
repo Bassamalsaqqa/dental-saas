@@ -622,7 +622,29 @@ final class PR1ReviewCorrectionRegressionTest extends CIUnitTestCase
         $resApi->assertStatus(403);
         $json = json_decode($resApi->getJSON(), true);
         $this->assertSame('tenant_plane_required', $json['error']['code'] ?? null);
-        // CI FeatureTestTrait exposes the web 404 as a PageNotFoundException.
+
+        $profile = $this->withSession($globalSession)->get('/profile');
+        $profile->assertStatus(404);
+        $this->assertContains('no-store', array_map('trim', explode(',', $profile->response()->getHeaderLine('Cache-Control'))));
+        $body = (string) $profile->response()->getBody();
+        $this->assertStringContainsString('href="' . base_url('controlplane/dashboard') . '"', $body);
+        $this->assertStringContainsString('action="' . base_url('controlplane/exit') . '" method="post"', $body);
+        $this->assertStringNotContainsString($this->prefix, $body);
+        $this->assertStringNotContainsString(base_url('clinic/select'), $body);
+    }
+
+    public function testGlobalModeFailsClosedWithoutSuperAdminRecovery(): void
+    {
+        $globalSession = [
+            'identity' => $this->targetUserEmail,
+            'user_id' => $this->targetUserId,
+            'global_mode' => true,
+            'active_clinic_id' => $this->clinicA,
+            'logged_in' => true,
+            'last_check' => time(),
+        ];
+
+        $this->assertFalse((new PermissionService($this->db))->isSuperAdmin($this->targetUserId));
         $this->expectException(\CodeIgniter\Exceptions\PageNotFoundException::class);
         $this->withSession($globalSession)->get('/profile');
     }

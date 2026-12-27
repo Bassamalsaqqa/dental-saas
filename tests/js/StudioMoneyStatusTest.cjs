@@ -54,7 +54,7 @@ function textOf(node) {
     return [node.textContent || '', ...(node.children || []).map(textOf)].join(' ').replace(/\s+/g, ' ').trim();
 }
 
-function runLocale(locale) {
+async function runLocale(locale, observe = false, focusDate = false) {
     const ar = locale === 'ar';
     const labels = ar
         ? {
@@ -62,14 +62,14 @@ function runLocale(locale) {
             amount: 'المبلغ', originalAmount: 'المبلغ الأصلي', linkedRefund: 'المبلغ المسترد',
             linkedVoid: 'المبلغ الملغى', netReceived: 'الصافي المقبوض', reference: 'المرجع', date: 'التاريخ',
             patient: 'المريض', empty: 'فارغ', loading: 'جارٍ التحميل', failed: 'فشل', denied: 'مرفوض',
-            previousResults: '', statsFailed: '', payment: 'دفع',
+            previousResults: '', statsFailed: 'summary unavailable', payment: 'دفع',
         }
         : {
             showing: 'Showing', of: 'of', open: 'Open', review: 'Review', edit: 'Edit', delete: 'Delete',
             amount: 'Amount', originalAmount: 'Original Amount', linkedRefund: 'Amount refunded',
             linkedVoid: 'Amount voided', netReceived: 'Net received', reference: 'Reference', date: 'Date',
             patient: 'Patient', empty: 'Empty', loading: 'Loading', failed: 'Failed', denied: 'Denied',
-            previousResults: '', statsFailed: '', payment: 'Pay',
+            previousResults: '', statsFailed: 'summary unavailable', payment: 'Pay',
         };
     const statuses = ar
         ? { paid: 'مدفوع', void: 'ملغى', partially_refunded: 'رُدّ جزء من المبلغ', refunded: 'رُدّ المبلغ بالكامل', unknown: 'غير متوفر' }
@@ -105,10 +105,11 @@ function runLocale(locale) {
         },
     ];
 
+    const statsUrl = '/finance/stats?start_date=2026-12-01&end_date=2026-12-25';
     const configNode = {
         textContent: JSON.stringify({
-            mode: 'ledger', dataUrl: '/finance/getFinancesData', base: '/finance', statsUrl: null,
-            currencyUnknown: 'UNK', permissions: { view: true, edit: false, delete: false, export: false },
+            mode: 'ledger', dataUrl: '/finance/getFinancesData', base: '/finance', statsUrl,
+            currencyUnknown: 'UNK', permissions: { view: true, edit: false, delete: false, export: observe },
             types: { payment: 'Payment' }, statuses, labels, access: {},
         }),
     };
@@ -149,12 +150,14 @@ function runLocale(locale) {
         'meta[name=csrf-header]': { content: 'X-CSRF-TOKEN' },
         'meta[name=csrf-token]': { content: 'tok' },
         '[data-money-export]': null,
-        '[data-money-print]': null,
+        '[data-money-print]': observe ? makeNode('button') : null,
         '[data-payout-reviews]': null,
         '#money-order': byId['money-order'],
         '#money-status': null,
     };
 
+    let notify, disconnected = false, debounce, reveal;
+    const calls = [];
     const sandbox = {
         console, URL, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
         location: { href: 'https://clinic.test/finance?start_date=2026-12-01&end_date=2026-12-25&day_page=2' },
@@ -163,7 +166,9 @@ function runLocale(locale) {
         setTimeout: () => 0,
         clearTimeout: () => {},
         encodeURIComponent,
-        fetch: async () => ({
+        fetch: async url => url === statsUrl ? {
+            status: 403, redirected: false, json: async () => ({error:'TEAM_SUMMARY_FORBIDDEN'}),
+        } : ({
             ok: true, status: 200, redirected: false,
             async json() { return { draw: 1, recordsTotal: sampleRows.length, recordsFiltered: sampleRows.length, data: sampleRows }; },
         }),
@@ -186,12 +191,60 @@ function runLocale(locale) {
             addEventListener() {},
         },
     };
+    if (observe) {
+        const panel = queryMap['.money-summary-panel'] = makeNode('section');
+        sandbox.window.IntersectionObserver = class {
+            constructor(callback) { notify = isIntersecting => callback([{ isIntersecting }]); }
+            observe(target) { assert.equal(target, panel); }
+            disconnect() { disconnected = true; }
+        };
+        sandbox.setTimeout = (fn, ms) => {
+            if (ms === 300) debounce = fn;
+            if (ms === 250) reveal = fn;
+            return 1;
+        };
+        const fetch = sandbox.fetch;
+        sandbox.fetch = url => { calls.push(url); return fetch(url); };
+    }
     sandbox.globalThis = sandbox;
     vm.runInNewContext(scriptSource, sandbox, { filename: scriptPath });
 
-    return new Promise((resolve, reject) => {
+    if (observe) {
+        notify(false);
+        await new Promise(setImmediate);
+        const rowsUrl = '/finance/getFinancesData';
+        assert.deepEqual(calls, [rowsUrl]);
+        const search = byId['money-search'];
+        search.value = 'filtered';
+        search.listeners.input[0]();
+        const panel = queryMap['.money-summary-panel'];
+        const date = makeNode('input');
+        panel.querySelector = () => date;
+        date.value = '2026-12-27'; // Unsubmitted edits must not change the requested period.
+        notify(true);
+        if (focusDate) {
+            panel.listeners.focusin[0]();
+            notify(false);
+        }
+        assert.deepEqual(calls, [rowsUrl]);
+        const filtered = debounce();
+        notify(true);
+        if (focusDate) notify(false);
+        assert.deepEqual(calls, [rowsUrl, rowsUrl]);
+        await filtered;
+        if (!focusDate) {
+            assert.deepEqual(calls, [rowsUrl, rowsUrl]);
+            reveal();
+        }
+        assert.deepEqual(calls, [rowsUrl, rowsUrl, statsUrl]);
+        assert.equal(disconnected, true);
+        notify(true);
+        assert.equal(calls.length, 3);
+    }
+    await new Promise((resolve, reject) => {
         setImmediate(() => {
             try {
+                assert.equal(queryMap['.money-stats-feedback'].textContent, labels.statsFailed);
                 assert.equal(tbody.children.length, 4, `${locale}: expected 4 ledger rows`);
                 const partialRowText = textOf(tbody.children[0]);
                 const voidRowText = textOf(tbody.children[1]);
@@ -280,11 +333,66 @@ function runLocale(locale) {
             }
         });
     });
+    if (observe) {
+        const retry = queryMap['.money-stats-retry'];
+        assert.equal(retry.hidden, false);
+        const panel = queryMap['.money-summary-panel'];
+        const date = panel.querySelector('input');
+        date.focus = () => { sandbox.document.activeElement = date; };
+        sandbox.document.activeElement = retry;
+        assert.equal(panel.getAttribute('data-stats-ready'), undefined);
+        let complete, prints = 0;
+        sandbox.fetch = () => new Promise(resolve => { complete = resolve; });
+        sandbox.print = () => { prints++; };
+        retry.focus = () => { sandbox.document.activeElement = retry; };
+        const button = queryMap['[data-money-print]'];
+        const printPage = () => button.listeners.click[0]({currentTarget: button});
+        sandbox.document.activeElement = null;
+        await printPage();
+        assert.equal(prints, 0);
+        assert.equal(sandbox.document.activeElement, retry);
+        sandbox.document.querySelectorAll = selector => selector === '[data-money-stat]' ? [{dataset:{moneyStat:'money_received_formatted'}}] : [];
+        const incomplete = retry.listeners.click[0]();
+        complete({ok:true, status:200, json:async () => ({start_date:'2026-12-01',end_date:'2026-12-25'})});
+        await incomplete;
+        await printPage();
+        assert.equal(prints, 0);
+        assert.equal(retry.hidden, false);
+        const stale = retry.listeners.click[0]();
+        complete({ok:true, status:200, json:async () => ({start_date:'2026-11-01',end_date:'2026-12-25',money_received_formatted:'12.00 ILS'})});
+        await stale;
+        await printPage();
+        assert.equal(prints, 0);
+        assert.equal(retry.hidden, false);
+        const pending = retry.listeners.click[0]();
+        const printing = printPage();
+        const duplicate = printPage();
+        const disabledWhileLoading = button.disabled;
+        assert.equal(sandbox.document.activeElement, date);
+        assert.equal(panel.getAttribute('data-stats-ready'), undefined);
+        assert.equal(prints, 0);
+        complete({ ok: true, status: 200, json: async () => ({ start_date:'2026-12-01',end_date:'2026-12-25',money_received_formatted: '25.00 ILS' }) });
+        await Promise.all([pending, printing, duplicate]);
+        assert.equal(prints, 1);
+        assert.equal(disabledWhileLoading, true);
+        assert.equal(button.disabled, false);
+        await printPage();
+        assert.equal(prints, 2, 'a later intentional print is allowed');
+        assert.equal(panel.getAttribute('data-stats-ready'), 'true');
+        assert.equal(queryMap['.money-stats-feedback'].textContent, '');
+        assert.equal(retry.hidden, true);
+    }
 }
 
 (async () => {
     await runLocale('en');
     await runLocale('ar');
+    await runLocale('en', true);
+    await runLocale('ar', true);
+    await runLocale('en', true, true);
+    await runLocale('ar', true, true);
+    const css = fs.readFileSync(path.join(__dirname, '../../public/assets/css/studio-money.css'), 'utf8');
+    assert.match(css, /@media print\s*\{\s*\.money-summary-panel:not\(\[data-stats-ready\]\) \.money-print-unavailable\{display:block!important/);
     console.log('StudioMoneyStatusTest passed (EN/AR list and drawer).');
 })().catch((err) => {
     console.error(err);

@@ -176,7 +176,12 @@ $_SERVER['database.defaultGroup'] = 'tests';
             public function render(string $view, ?array $options = null, ?bool $saveData = null): string
             {
                 $normalized = str_replace('\\', '/', $view);
-                return parent::render($normalized, $options, $saveData);
+                // CI resolves namespaced views (including validation errors) through its locator.
+                if ($normalized !== $view && preg_match('~^[a-zA-Z0-9_/-]+(?:\.php)?$~D', $normalized)) {
+                    $file = str_ends_with($normalized, '.php') ? $normalized : $normalized.'.php';
+                    if (is_file($this->viewPath.$file)) $view = $normalized;
+                }
+                return parent::render($view, $options, $saveData);
             }
         }
     }
@@ -184,6 +189,13 @@ $_SERVER['database.defaultGroup'] = 'tests';
     if (!class_exists('TestSession', false)) {
         class TestSession extends \CodeIgniter\Session\Session
         {
+            // CI skips destruction in testing. IonAuth restarts the native session after logout.
+            public function destroy()
+            {
+                if (session_status() === PHP_SESSION_ACTIVE) session_destroy();
+                $_SESSION = [];
+            }
+
             protected function startSession()
             {
                 if (session_status() === PHP_SESSION_NONE) {

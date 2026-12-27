@@ -1,16 +1,11 @@
 <?php
-$totalAmount = $finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']);
-$taxPercent = $finance['tax_percentage'] ?? 0;
-$taxableBase = max(0, floatval($finance['amount']) - floatval($finance['discount_amount'] ?? 0));
-if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
-    $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
-}
+[$totalAmount, $taxPercent] = \App\Services\FinanceWebMoney::documentTerms($finance);
 $baseCurrency = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
 $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' . $baseCurrency;
 [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
     = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $baseCurrency);
 $settlementRows = $finance['transaction_type'] === 'invoice'
-    ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $net_cash ?? null, $paid_total ?? null, $baseCurrency)
+    ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $baseCurrency)
     : [];
 $creatorName = trim(($finance['creator_first_name'] ?? '') . ' ' . ($finance['creator_last_name'] ?? ''));
 $kind = $finance['transaction_type'];
@@ -53,10 +48,22 @@ $statusText = $srStatus['effective']
     : $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status']));
 
 $sections = [];
-$details = [
-    'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
-    'Finance.printCreatedAt' => !empty($finance['created_at']) ? formatDateTime($finance['created_at']) : null,
-];
+if ($isPayment) {
+    $collected = $finance['paid_date'] ?? null;
+    $posted = $finance['transaction_date'] ?? null;
+    $day = static fn($date) => \App\Services\ClinicSchedulingSettings::validDate($date)
+        ? formatDate($date) : lang('Finance.unknown');
+    $details = $collected === $posted && \App\Services\ClinicSchedulingSettings::validDate($collected)
+        ? ['Finance.collectedAndPostedOn' => formatDate($collected)]
+        : ['Finance.collectedOn' => $day($collected), 'Finance.postedOn' => $day($posted)];
+    $details['Finance.recordedAt'] = !empty($finance['created_at'])
+        ? formatDateTime($finance['created_at']) : lang('Finance.unknown');
+} else {
+    $details = [
+        'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
+        'Finance.printCreatedAt' => !empty($finance['created_at']) ? formatDateTime($finance['created_at']) : null,
+    ];
+}
 if (!empty($finance['due_date'])) {
     $details['Finance.dueDate'] = formatDate($finance['due_date']);
 }
@@ -83,31 +90,27 @@ if ($isConverted) {
 if (!empty($scanId)) {
     $details['Finance.checkScanLabel'] = '#' . $scanId;
 }
-$details['Finance.description'] = $finance['description'];
-if (trim((string) $finance['service_details']) !== '') {
-    $details['Finance.printDetails'] = $finance['service_details'];
-}
-if ($isInvoice && !empty($finance['service_type'])) {
+if (trim((string)($finance['description'] ?? '')) !== '') $details['Finance.description'] = $finance['description'];
+[$notes, $items] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billed_clinical_charge_lines ?? []);
+if ($notes !== '') $details['Finance.printDetails'] = $notes;
+if ($isInvoice && !empty($sourceReviewRequired)) {
+    $details['Finance.source'] = lang('Finance.sourceReviewRequired');
+} elseif ($isInvoice && $items === '' && !empty($finance['service_type'])) {
     $details['Finance.serviceTypeLabel'] = $labelFor($finance['service_type']);
 }
 $sections[] = [lang('Finance.transactionDetails'), $details];
 if ($patient) {
-    $sections[] = [lang($isInvoice ? 'Finance.billTo' : 'Finance.patient'), [
+    $sections[] = [lang($isInvoice ? 'Finance.billTo' : 'Finance.patient'), array_filter([
         'Finance.patient' => trim($patient['first_name'] . ' ' . $patient['last_name']),
         'Finance.patientId' => $patient['patient_id'],
-        'Finance.phone' => $patient['phone'],
-        'Finance.email' => $patient['email'],
-    ]];
+        'Finance.phone' => $patient['phone'] ?? null,
+        'Finance.email' => $patient['email'] ?? null,
+    ], static fn($value) => trim((string)$value) !== '')];
 }
-if (!empty($billed_clinical_charge_lines)) {
-    foreach ($billed_clinical_charge_lines as $line) {
-        $sections[] = [lang('Finance.clinicalWorkBilled'), [
-            'Finance.description' => $line['procedure_name'] ?? lang('Finance.clinicalChargeLine'),
-            'Finance.amount' => \App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null),
-        ]];
-    }
-    $sections[] = [lang('Finance.clinicalWorkBilled'), [
-        'Finance.totalAmount' => \App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'net_production_amount', 'currency'),
+if ($items !== '') {
+    $sections[] = [lang(isset($settlementRows['correctedCharge']) ? 'Finance.originalTreatmentPrices' : 'Finance.clinicalWorkBilled'), [
+        'Finance.description' => $items,
+        'Finance.totalAmount' => \App\Services\FinanceDocumentSummary::totals($billed_clinical_charge_lines, 'invoice_price', 'currency'),
     ]];
 }
 if ($examination) {
@@ -169,6 +172,9 @@ if ($settlementRows) {
     $due = isset($currentInvoice) ? $currentInvoice['due']
         : ($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? $totalAmount);
     $summary['Finance.balanceDueLabel'] = $due === null ? lang('Finance.historicalBalanceUnavailable') : $documentMoney($due);
+}
+if (isset($currentInvoice['recordedDue'])) {
+    $sections[] = [lang('Finance.recordedInvoice'), ['Finance.balanceDueLabel'=>$currentInvoice['recordedDue']]];
 }
 $sections[] = [lang($isInvoice ? 'Finance.paymentSummary' : 'Finance.transactionSummary'), $summary];
 
@@ -249,12 +255,7 @@ $paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?stri
     } else {
         $amountText = $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $rawUnit);
     }
-    $fields = [];
-    if ($isReceiptDoc) {
-        $pid = $positiveInt($payment['id'] ?? null);
-        $fields['Finance.receiptNumber'] = $pid !== null ? '#' . $pid : lang('Finance.unknown');
-    }
-    $fields += [
+    $fields = [
         'Finance.date' => !empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown'),
         'Finance.type' => lang('Finance.' . $typeLabel),
         'Finance.method' => $type === 'adjustment' ? '—' : \App\Services\FinanceDocumentSummary::method($payment['payment_method'] ?? null),
@@ -265,6 +266,10 @@ $paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?stri
         $fields['Finance.dueAfterEntry'] = isset($payment['id'], $receiptBalances[$payment['id']]) && is_numeric($receiptBalances[$payment['id']])
             ? \App\Services\ProviderCurrencySummary::native($receiptBalances[$payment['id']], $rawUnit)
             : lang('Finance.historicalBalanceUnavailable');
+    }
+    if ($isReceiptDoc || $isInvoice) {
+        $reference = $positiveInt($payment['id'] ?? null);
+        $fields['Finance.paymentRecordReference'] = $reference ? '#'.$reference : lang('Finance.unknown');
     }
     if (!$isReceiptDoc) {
         $fields['Finance.notes'] = $payment['notes'] ?? null;

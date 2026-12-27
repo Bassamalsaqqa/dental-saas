@@ -16,11 +16,14 @@ $studioChecked=static function(string $name)use($studioPatient,$skipOldInput):bo
     $value=$skipOldInput?($studioPatient[$name]??null):old($name,$studioPatient[$name]??false);
     return in_array($value,['1',1,true,'true','on','yes'],true);
 };
+$shortIntake = !$studioEditing && function_exists('db_connect') && \App\Services\PatientIntake::available();
+$deferred = $shortIntake ? ['phone','gender','date_of_birth'] : ($missingDetails ?? []);
 $studioContactFields=['email'=>'patientEmail','city'=>'patientCity'];
 if(!$studioEditing)$studioContactFields+=['insurance_provider'=>'patientInsuranceProvider','insurance_number'=>'patientInsuranceNumber'];
 $optionalTextKeys=['email','city','insurance_provider','insurance_number','notes','alert_allergies_details','alert_medications_details','alert_blood_thinners_details','alert_diabetes_details','alert_blood_pressure_details','alert_heart_condition_details','alert_pregnancy_details','alert_anesthesia_problem_details'];
 $optionalAlertKeys=['alert_has_allergies','alert_taking_medications','alert_blood_thinners','alert_diabetes','alert_high_blood_pressure','alert_heart_condition','alert_pregnant','alert_anesthesia_problem'];
-$optionalEnabled=$studioEditing;
+$optionalEnabled=$studioEditing || isset($studioFormErrors['email']) || ($shortIntake && ($studioValue('date_of_birth') !== '' || $studioValue('gender') !== ''
+    || isset($studioFormErrors['date_of_birth']) || isset($studioFormErrors['gender'])));
 foreach($optionalTextKeys as $key){if($studioValue($key)!==''){$optionalEnabled=true;break;}}
 if(!$optionalEnabled){foreach($optionalAlertKeys as $key){if($studioChecked($key)){$optionalEnabled=true;break;}}}
 $dob=$studioValue('date_of_birth');$dobValue=$dob;
@@ -48,11 +51,12 @@ $medicalAlerts=[
 <?php $lookup = !$studioEditing && $v4Can('patients','view'); ?>
 <?php if (!$studioEditing): ?>
 <input type="hidden" name="rendered_context" value="<?= esc(\App\Libraries\StudioContext::marker(), 'attr') ?>">
+<?php if ($shortIntake): ?><input type="hidden" name="short_intake" value="1"><?php endif ?>
 <input type="hidden" name="registration_contract" value="issued">
 <input type="hidden" name="registration_key" value="<?= \App\Libraries\PatientRegistrationKey::issue() ?>">
 <?php endif ?>
 <section class="form-section registration-basics"<?= $studioEditing ? '' : ' data-intake-identity' ?> aria-labelledby="patient-basics">
-    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
+    <header><h2 id="patient-basics"><?= esc(lang('Studio.patientIdentity')) ?></h2><?php if ($lookup && empty($legacyIntake)): ?><button type="button" class="button secondary" data-dialog="search-dialog"><?= esc(lang('Studio.existingPatientSearch')) ?></button><?php endif; ?></header>
     <div class="registration-fields">
         <?php
         $names = ['first_name'=>'patientFirstName','last_name'=>'patientLastName'];
@@ -60,9 +64,13 @@ $medicalAlerts=[
         foreach ($order as $name => $label):
             if ($name === 'phone'): ?>
         <div class="form-field form-field--phone">
-            <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <span aria-hidden="true">*</span></label>
-            <input id="phone" name="phone" type="tel" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" required value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
+            <label for="phone"><?= esc(lang('UI.patientPhone')) ?> <?php if (!in_array('phone', $deferred, true)): ?><span aria-hidden="true">*</span><?php endif ?></label>
+            <input id="phone" name="phone" <?= isset($studioFormErrors['phone'])?'class="border-red-500"':'' ?> type="tel" inputmode="numeric" pattern="[0-9٠-٩۰-۹]{9,15}" minlength="9" maxlength="15" autocomplete="off" dir="ltr" <?= in_array('phone', $deferred, true) ? '' : 'required' ?> value="<?= esc($studioValue('phone'),'attr') ?>" aria-invalid="<?= isset($studioFormErrors['phone'])?'true':'false' ?>" <?= isset($studioFormErrors['phone'])?'aria-describedby="phone-error"':'' ?>>
             <?php if(isset($studioFormErrors['phone'])): ?><p class="field-error" id="phone-error"><?= esc($studioFormErrors['phone']) ?></p><?php endif; ?>
+            <?php if ($shortIntake): ?>
+                <label data-no-phone-choice><input type="checkbox" name="no_phone" value="1" <?= $studioChecked('no_phone')?'checked':'' ?>>
+                    <?= esc(lang('UI.patientNoPhone')) ?></label>
+            <?php endif ?>
             <?php if ($lookup): ?>
                 <input type="hidden" name="review_phone" value="1">
                 <div data-phone-search hidden
@@ -97,32 +105,23 @@ $medicalAlerts=[
             <?php if(isset($studioFormErrors[$name])): ?><p class="field-error" id="<?= $name ?>-error"><?= esc($studioFormErrors[$name]) ?></p><?php endif; ?>
         </div>
         <?php endif; endforeach ?>
-        <div class="form-field form-field--date">
-            <label for="date_of_birth"><?= esc(lang('UI.patientDateOfBirth')) ?> <span aria-hidden="true">*</span></label>
-            <input id="date_of_birth" name="date_of_birth" type="date" data-clinic-date="1" autocomplete="off" required value="<?= esc($dobValue,'attr') ?>" aria-invalid="<?= isset($studioFormErrors['date_of_birth'])?'true':'false' ?>" <?= isset($studioFormErrors['date_of_birth'])?'aria-describedby="date_of_birth-error"':'' ?>>
-            <?php if(isset($studioFormErrors['date_of_birth'])): ?><p class="field-error" id="date_of_birth-error"><?= esc($studioFormErrors['date_of_birth']) ?></p><?php endif; ?>
-            <?php if($dob!==''&&$dobValue===''): ?><p class="field-error"><?= esc(lang('Studio.previousEntry',['value'=>$dob])) ?></p><?php endif; ?>
-        </div>
-        <div class="form-field form-field--choice">
-            <label for="gender"><?= esc(lang('UI.patientGender')) ?> <span aria-hidden="true">*</span></label>
-            <select id="gender" name="gender" data-force-select2 required aria-invalid="<?= isset($studioFormErrors['gender'])?'true':'false' ?>" <?= isset($studioFormErrors['gender'])?'aria-describedby="gender-error"':'' ?>>
-                <option value=""><?= esc(lang('Studio.chooseOption')) ?></option>
-                <?php foreach(['male'=>'patientMale','female'=>'patientFemale','other'=>'patientOther'] as $value=>$label): ?><option value="<?= $value ?>" <?= $studioValue('gender')===$value?'selected':'' ?>><?= esc(lang('UI.'.$label)) ?></option><?php endforeach; ?>
-            </select>
-            <?php if(isset($studioFormErrors['gender'])): ?><p class="field-error" id="gender-error"><?= esc($studioFormErrors['gender']) ?></p><?php endif; ?>
-        </div>
+        <?php if (!$shortIntake) require __DIR__ . '/registration_demographics.php'; ?>
     </div>
 </section>
 <section class="form-section registration-additional">
     <div class="form-section-toggle">
-        <h2><?= esc(lang('Studio.optionalDetails')) ?></h2>
-        <?php if(!$studioEditing): ?><button type="button" id="optionalEnabled" class="button secondary" aria-expanded="<?= $optionalEnabled?'true':'false' ?>" aria-controls="optionalSection" data-show="<?= esc(lang('Studio.showOptionalDetails'),'attr') ?>" data-hide="<?= esc(lang('Studio.hideOptionalDetails'),'attr') ?>"><?= esc(lang('Studio.'.($optionalEnabled?'hideOptionalDetails':'showOptionalDetails'))) ?></button><?php endif; ?>
+        <?php if ($studioEditing): ?>
+            <h2><?= esc(lang('Studio.optionalDetails')) ?></h2>
+        <?php else: ?>
+            <h2><button type="button" id="optionalEnabled" class="button secondary" aria-expanded="<?= $optionalEnabled?'true':'false' ?>" aria-controls="optionalSection" data-show="<?= esc(lang('Studio.showOptionalDetails'),'attr') ?>" data-hide="<?= esc(lang('Studio.hideOptionalDetails'),'attr') ?>"><?= esc(lang('Studio.'.($optionalEnabled?'hideOptionalDetails':'showOptionalDetails'))) ?></button></h2>
+        <?php endif ?>
     </div>
     <div id="optionalSection" class="<?= $optionalEnabled?'':'hidden' ?>">
         <div class="registration-details">
             <section class="registration-contact" aria-labelledby="contact-details-title">
                 <h3 id="contact-details-title"><?= esc(lang($studioEditing?'Studio.contactDetails':'Studio.contactAndCover')) ?></h3>
                 <div class="registration-contact-fields">
+                    <?php if ($shortIntake) require __DIR__ . '/registration_demographics.php'; ?>
                     <?php foreach($studioContactFields as $name=>$label): ?>
                     <div class="form-field">
                         <label for="<?= $name ?>"><?= esc(lang('UI.'.$label)) ?></label>

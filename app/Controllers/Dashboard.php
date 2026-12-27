@@ -39,10 +39,7 @@ class Dashboard extends BaseController
         }
         
         try {
-            $actorId = (int) ($this->getCurrentUser()->id ?? 0);
-            $this->initPermissionService();
-            $can = fn (string $module, string $action): bool => $actorId > 0
-                && $this->permissionService->hasPermission($actorId, $module, $action);
+            $can = $this->dashboardAccess($clinicId);
             $canViewPatients = $can('patients', 'view');
             $canViewExams = $can('examinations', 'view');
             $canViewAppointments = $can('appointments', 'view');
@@ -102,6 +99,7 @@ class Dashboard extends BaseController
                 'upcoming_appointments' => $canViewAppointments ? $this->getUpcomingAppointmentsByClinic($clinicId) : [],
                 'today_routing' => $this->todayRoutingService->build($todayAppointments),
                 'can_route_appointments' => $canViewAppointments,
+                'can_access_finance_reports' => $can('finance', 'reports'),
                 'clinical_documentation_queue' => [
                     'ready_to_sign_count' => $canViewExams
                         ? $this->queueCount(fn($db) => (new ClinicalDocumentationQueueService($db))->readyToSignCount($clinicId)) : 0,
@@ -146,67 +144,84 @@ class Dashboard extends BaseController
         return null;
     }
 
-    private function getDashboardStatsByClinic($clinicId)
+    protected function hasFinanceReportPlan(int $clinicId): bool
     {
-        $patientStats = $this->patientModel->getPatientStatsByClinic($clinicId);
-        $examinationStats = $this->examinationModel->getExaminationStatsByClinic($clinicId);
-        $appointmentStats = $this->appointmentModel->getAppointmentStatsByClinic($clinicId);
-        $financeStats = $this->financeModel->getFinanceStatsByClinic($clinicId);
-        $treatmentStats = $this->treatmentModel->getTreatmentStatsByClinic($clinicId);
+        return (new \App\Services\PlanGuard())->canAccessFinanceReports($clinicId, true);
+    }
+
+    private function dashboardAccess(int $clinicId): \Closure
+    {
+        $actor = (int) ($this->getCurrentUser()->id ?? 0);
+        $this->initPermissionService();
+        return function (string $module, string $action) use ($actor, $clinicId): bool {
+            if ($actor <= 0 || !$this->permissionService->hasPermission($actor, $module, $action)) {
+                return false;
+            }
+            return $module !== 'finance' || $this->hasFinanceReportPlan($clinicId);
+        };
+    }
+
+    private function getDashboardStatsByClinic(int $clinicId): array
+    {
+        $can = $this->dashboardAccess($clinicId);
+        $appointments = $can('appointments', 'view');
+        // Keep response keys stable. A withheld figure must not look like a measured zero.
+        $patients = $can('patients', 'view') ? $this->patientModel->getPatientStatsByClinic($clinicId) : null;
+        $exams = $can('examinations', 'view') ? $this->examinationModel->getExaminationStatsByClinic($clinicId) : null;
+        $visits = $appointments ? $this->appointmentModel->getAppointmentStatsByClinic($clinicId) : null;
+        $finance = $can('finance', 'reports') ? $this->financeModel->getFinanceStatsByClinic($clinicId) : null;
+        $treatments = $can('treatments', 'view') ? $this->treatmentModel->getTreatmentStatsByClinic($clinicId) : null;
 
         return [
-            'total_patients' => $patientStats['total_patients'] ?? 0,
-            'total_examinations' => $examinationStats['total_examinations'] ?? 0,
-            'today_examinations' => $examinationStats['today_examinations'] ?? 0,
-            'total_appointments' => $appointmentStats['total_appointments'] ?? 0,
-            'today_appointments' => $appointmentStats['today_appointments'] ?? 0,
-            'upcoming_appointments' => $this->appointmentModel->countFutureAppointmentsByClinic($clinicId),
-            'total_revenue' => $financeStats['total_revenue'] ?? 0,
-            'pending_payments' => $financeStats['pending_payments'] ?? 0,
-            'overdue_payments' => $financeStats['overdue_payments'] ?? 0,
-            'active_treatments' => $treatmentStats['active_treatments'] ?? 0,
-            'completed_treatments' => $treatmentStats['completed_treatments'] ?? 0
+            'total_patients' => $patients['total_patients'] ?? null,
+            'total_examinations' => $exams['total_examinations'] ?? null,
+            'today_examinations' => $exams['today_examinations'] ?? null,
+            'total_appointments' => $visits['total_appointments'] ?? null,
+            'today_appointments' => $visits['today_appointments'] ?? null,
+            'upcoming_appointments' => $appointments ? $this->appointmentModel->countFutureAppointmentsByClinic($clinicId) : null,
+            'total_revenue' => $finance['total_revenue'] ?? null,
+            'pending_payments' => $finance['pending_payments'] ?? null,
+            'overdue_payments' => $finance['overdue_payments'] ?? null,
+            'active_treatments' => $treatments['active_treatments'] ?? null,
+            'completed_treatments' => $treatments['completed_treatments'] ?? null,
         ];
     }
 
     public function getStats()
     {
-        $clinicId = session()->get('active_clinic_id');
-        if (!$clinicId) {
+        $clinicId = (int) session()->get('active_clinic_id');
+        if ($clinicId <= 0) {
             return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
         }
         $stats = $this->getDashboardStatsByClinic($clinicId);
-        return $this->response->setJSON($stats);
-    }
-
-    public function testChartData()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        return $this->response->setJSON(['test' => 'success', 'message' => 'Chart data endpoint is working']);
+        return $this->response->noCache()->setJSON($stats);
     }
 
     public function getChartData()
     {
         try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
+            $clinicId = (int) session()->get('active_clinic_id');
+            if ($clinicId <= 0) {
                 return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
-            $monthlyRevenue = $this->getMonthlyRevenueForChartByClinic($clinicId);
-            $treatmentTypes = $this->getTreatmentTypesForChartByClinic($clinicId);
+            $can = $this->dashboardAccess((int) $clinicId);
+            $monthlyRevenue = $can('finance', 'reports') ? $this->getMonthlyRevenueForChartByClinic($clinicId) : [];
+            $treatmentTypes = $can('treatments', 'view') ? $this->getTreatmentTypesForChartByClinic($clinicId) : [];
             
+            if ($monthlyRevenue === null) {
+                throw new \RuntimeException('Revenue unavailable.');
+            }
             $data = [
                 'monthly_revenue' => $monthlyRevenue,
                 'treatment_types' => $treatmentTypes,
                 'success' => true
             ];
             
-            return $this->response->setJSON($data);
-        } catch (\Exception) {
+            return $this->response->noCache()->setJSON($data);
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_CHART_FAILED');
-            return $this->response->setJSON([
+            return $this->response->noCache()->setStatusCode(503)->setJSON([
                 'error' => lang('Studio.dashboardChartUnavailable'),
                 'message' => lang('Studio.dashboardChartRetry'),
                 'success' => false
@@ -220,59 +235,38 @@ class Dashboard extends BaseController
             $currentYear = date('Y');
             $monthlyRevenue = $this->financeModel->getMonthlyRevenueByClinic($clinicId, $currentYear);
             
-            $revenueData = [];
-            $existingData = [];
-            
-            foreach ($monthlyRevenue as $data) {
-                $existingData[(int)$data['month']] = (float)$data['total_amount'];
+            if ($monthlyRevenue === null) {
+                return null;
             }
-            
+            $revenueData = [];
+            $existingData = array_column($monthlyRevenue, 'total_amount', 'month');
             for ($i = 1; $i <= 12; $i++) {
                 $revenueData[] = [
                     'month' => $i,
                     'year' => $currentYear,
-                    'total_amount' => $existingData[$i] ?? 0
+                    'total_amount' => array_key_exists($i, $existingData) ? $existingData[$i] : 0
                 ];
             }
-            
             return $revenueData;
-        } catch (\Exception) {
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_REVENUE_CHART_FAILED');
-            return [];
+            return null;
         }
     }
 
     private function getTreatmentTypesForChartByClinic($clinicId)
     {
         try {
-            $treatmentTypes = $this->treatmentModel->getTreatmentTypesStatsByClinic($clinicId);
-            
-            $chartData = [];
-            $defaultTypes = ['Cleaning', 'Extraction', 'Filling', 'Crown', 'Root Canal', 'Orthodontic', 'Implant', 'Other'];
-            
-            foreach ($defaultTypes as $type) {
-                $found = false;
-                foreach ($treatmentTypes as $treatment) {
-                    if (strtolower($treatment['treatment_type'] ?? '') === strtolower($type)) {
-                        $chartData[] = [
-                            'treatment_type' => $type,
-                            'count' => (int)$treatment['count']
-                        ];
-                        $found = true;
-                        break;
-                    }
-                }
-                
-                if (!$found) {
-                    $chartData[] = [
-                        'treatment_type' => $type,
-                        'count' => 0
-                    ];
-                }
+            $counts = [];
+            foreach ($this->treatmentModel->getTreatmentTypesStatsByClinic($clinicId) as $row) {
+                $counts[strtolower($row['treatment_type'] ?? '')] ??= (int) $row['count'];
             }
-            
-            return $chartData;
-        } catch (\Exception) {
+            $types = ['Cleaning', 'Extraction', 'Filling', 'Crown', 'Root Canal', 'Orthodontic', 'Implant', 'Other'];
+            return array_map(static fn(string $type): array => [
+                'treatment_type' => $type,
+                'count' => $counts[strtolower($type)] ?? 0,
+            ], $types);
+        } catch (\Throwable) {
             log_message('error', 'event=DASHBOARD_TREATMENT_CHART_FAILED');
             return [];
         }

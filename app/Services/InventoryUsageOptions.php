@@ -14,7 +14,8 @@ final class InventoryUsageOptions
         private int $clinicId,
         private string $today,
         private InventoryModel $stock,
-        private InventoryBatchModel $batches
+        private InventoryBatchModel $batches,
+        private bool $showStock = true
     ) {
     }
 
@@ -35,7 +36,7 @@ final class InventoryUsageOptions
             $rows = (new TreatmentModel())->usageOptions($this->clinicId, trim($term), $page);
             $options = array_map(self::treatmentLabel(...), array_slice($rows, 0, 5));
         } else {
-            $rows = TreatmentStock::page($this->clinicId, $this->stock, $term, $page, true);
+            $rows = TreatmentStock::page($this->clinicId, $this->stock, $term, $page);
             $options = $this->stockLabels(array_slice($rows, 0, 5));
         }
         return ['results' => $options, 'pagination' => ['more' => count($rows) > 5]];
@@ -50,32 +51,52 @@ final class InventoryUsageOptions
         ];
     }
 
-    private function stockLabels(array $items): array
+    /** Read all selected lots together, before withdrawal can deplete the last dated batch. */
+    public static function alerts(int $clinic, array $items, InventoryBatchModel $batches, string $today): array
     {
-        $lots = $this->batches->expiryByItem($this->clinicId, array_column($items, 'id'));
+        $lots = $batches->expiryByItem($clinic, array_column($items, 'id'));
         $results = [];
         foreach ($items as $item) {
             $id = (int) $item['id'];
             $summary = $lots[$id] ?? [];
             $warnings = [];
             if ($summary && (int) $summary['recorded_qty'] !== (int) $item['quantity']) {
-                $warnings[] = lang('Inventory.batchStockChanged');
+                $warnings['batchStockChanged'] = null;
             } else {
                 $row = $item + $summary;
-                foreach (InventoryBatchModel::expiryAlerts($row, $this->today) as $date => $message) {
-                    $warnings[] = lang('Inventory.'.$message).' '."\u{2066}".$row[$date]."\u{2069}";
+                foreach (InventoryBatchModel::expiryAlerts($row, $today) as $date => $message) {
+                    $warnings[$message] = $row[$date];
                 }
             }
+            if ($warnings) $results[$id] = $warnings;
+        }
+        return $results;
+    }
+
+    public static function warningText(array $alerts): string
+    {
+        $messages = [];
+        foreach ($alerts as $key=>$date) {
+            $messages[] = lang('Inventory.'.$key).($date ? " \u{2066}".$date."\u{2069}" : '');
+        }
+        return implode(' · ', $messages);
+    }
+
+    private function stockLabels(array $items): array
+    {
+        $warnings = self::alerts($this->clinicId, $items, $this->batches, $this->today);
+        $results = [];
+        foreach ($items as $item) {
+            $id = (int)$item['id'];
             $quantity = (int) $item['quantity'];
             $unit = (string) $item['unit'];
             $key = 'Inventory.unit'.ucfirst($unit);
             $unitLabel = $unit !== '' && lang($key) !== $key ? lang($key) : $unit;
             $results[] = [
                 'id' => $id,
-                'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".$quantity.' '.$unitLabel,
-                'quantity' => $quantity,
-                'price' => $item['unit_price'],
-                'warning' => implode(' · ', $warnings),
+                'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".($this->showStock ? $quantity.' ' : '').$unitLabel,
+                ...($this->showStock ? ['quantity'=>$quantity, 'price'=>$item['unit_price']] : []),
+                'warning' => self::warningText($warnings[$id] ?? []),
             ];
         }
         return $results;

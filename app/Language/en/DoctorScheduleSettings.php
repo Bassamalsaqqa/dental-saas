@@ -55,6 +55,9 @@ return [
     'invalidDoctor' => 'Select a clinic doctor.',
     'linkedPatient' => 'This record is linked to a visit. Its patient cannot change.',
     'changedDoctor' => 'The treating doctor changed. Check the selected doctor before saving.',
+    'reviewExam' => 'Open or save an examination for this visit before adding treatment.',
+    'examRequired' => 'Save an examination for this visit before finishing it.',
+    'existingExam' => 'This visit already has an examination. Open it from the visit to continue.',
     'changedVisit' => 'The appointment changed. Reopen it to check the doctor.',
     'roleHelp' => 'Doctors work during clinic hours.',
     'advancedSettings' => 'Personal hours for doctor-based schedules',
@@ -174,6 +177,6 @@ return [
     'advancedMode' => 'Doctor, with optional personal hours',
     'staffLink' => 'Open Staff',
     'payrollLinkPermissionDenied' => 'Linking or creating a salary record requires both staff edit and finance edit permissions. Ask a clinic manager to update it.',
-    'payrollLinkContextBlocked' => 'Salary record linking is unavailable while viewing from Control Plane or impersonation. Exit to your clinic session to make changes.',
+    'payrollLinkContextBlocked' => 'Open the clinic workspace to link a salary record.',
     'payrollLinkUnavailable' => 'Salary record linking is currently unavailable. Try again later or contact your administrator.',
 ];

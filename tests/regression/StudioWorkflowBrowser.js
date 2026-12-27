@@ -1,7 +1,13 @@
 // Evaluate in a signed-in, populated synthetic Studio page after requests settle.
 // Read-only. Return fixed rule names and aggregate measurements, never field or record data.
 // To catch redirects to a different signed-in page, pass the requested path and query in the final ().
-((expectedPath) => {
+// For visit details pass synthetic fixture state as argument two, e.g. {stage:'arrived',can_edit:true,chair_state:'busy'}.
+// Clinic details need independent stored_status, subscription_state, renew_today, bounded,
+// UTC start_at/end_at (SQL timestamps or null), grace_days, grace_until (UTC minute in grace), optional retry_operation.
+// Omit chair_state for a visit without assignment. Include can_skip_reception, requires_examination and
+// requires_override from the independent completion assessment for in_chair and checkout.
+// Never infer permission to skip reception from the action being tested.
+((expectedPath, completion) => {
     if (!['127.0.0.1', 'localhost'].includes(location.hostname)) throw Error('Synthetic loopback only');
     const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const failures = [];
@@ -170,6 +176,222 @@
     // become required only with the date editor open and both dates usable.
     const secondary = new Set();
     const interactive = 'form,input,select,textarea,button,a,details,[tabindex],[contenteditable],[onclick],[role]:not([role=status])';
+    // A correction is the only exceptional action allowed inside this disclosure.
+    const reviewPath = /^\/examination\/[1-9]\d*$/.test(location.pathname);
+    const lockedPath = /^\/finance\/[1-9]\d*\/edit$/.test(location.pathname);
+    const arLabel = (en, ar) => locale === 'ar' ? ar : en;
+    const unsafeAction = '[onclick],[form],[formaction],[formmethod],[formnovalidate],[novalidate],[popovertarget],[contenteditable],[data-href],[target],[download]';
+    function namedPanel(panel, text) {
+        const summary = panel?.firstElementChild;
+        return summary?.matches('summary:not([role],[aria-label],[aria-labelledby],[tabindex])')
+            && shown(summary) && summary.tabIndex >= 0 && !summary.matches(':disabled')
+            && !summary.closest('[aria-disabled=true]') && summary.textContent.trim() === text && summary.childElementCount === 0
+            && parseFloat(getComputedStyle(summary).fontSize) > 0 && all('summary', panel).length === 1
+            && !panel.matches(unsafeAction + ',[role],[tabindex]') && !panel.querySelector(unsafeAction);
+    }
+    if (location.pathname === '/finance') {
+        const panels = all('main .money-overview > details#period.form-section');
+        const panel = panels[0];
+        const title = arLabel('Financial periods', 'الفترات المالية');
+        const closed = title + arLabel(' · Closed through ', ' · مغلقة حتى ');
+        const summary = panel?.firstElementChild?.textContent.trim() || '';
+        const day = /^\d{4}-\d{2}-\d{2}$/;
+        const through = summary.startsWith(closed) ? summary.slice(closed.length) : '';
+        const controls = new Set();
+        const actions = new Set();
+        const periodForm = form => {
+            const field = selector => form.querySelector(':scope > ' + selector);
+            const hidden = name => field('input[type=hidden]:enabled[name="' + name + '"]');
+            const csrf = hidden('csrf_test_name');
+            const context = hidden('rendered_context');
+            const change = hidden('change');
+            const id = hidden('period_id');
+            const last = hidden('last_close');
+            const close = change?.value === 'close';
+            const input = close ? field('.studio-date-field > input#close-day[type=date][name=through]')
+                || field('input#close-day[type=date][name=through]') : field('input#reopen-why[type=text][name=reason]');
+            const picker = close && field('.studio-date-field > #close-day + button.studio-date-trigger[type=button]:not([name])');
+            const confirm = field('label > input[type=checkbox][name=confirmed][value="1"]');
+            const submit = field('button[type=submit]:not([name])');
+            const label = close ? arLabel('Close through','إغلاق حتى تاريخ') : arLabel('Reason for reopening','سبب إعادة الفتح');
+            const confirmation = close
+                ? arLabel('Block new entries and changes up to and including this date.', 'منع التسجيل والتعديل حتى هذا التاريخ شاملًا.')
+                : arLabel('Allow entries and changes again for this period.', 'السماح بالتسجيل والتعديل في هذه الفترة مجددًا.');
+            const action = close ? arLabel('Close period','إغلاق الفترة') : arLabel('Reopen the last period','إعادة فتح آخر فترة');
+            if (!form.matches('form.form-field[method=post]') || form.action !== location.origin + '/finance/period'
+                || !csrf || csrf.name !== document.querySelector('meta[name=csrf-name]')?.content
+                || !/^[a-f0-9]{64}$/.test(csrf.value) || !/^[a-f0-9]{64}$/.test(context?.value)
+                || !/^\d+$/.test(id?.value) || !/^\d+$/.test(last?.value) || (!!through !== (Number(id.value) > 0))
+                || (!close && (change?.value !== 'reopen' || !through)) || actions.has(change.value)
+                || !input?.required || input.readOnly || input.labels.length !== 1 || input.labels[0].textContent.trim() !== label
+                || (close ? !day.test(input.max) : input.maxLength !== 250)
+                || (picker && !picker.getAttribute('aria-label')?.endsWith(': ' + label))
+                || !confirm?.required || confirm.checked || confirm.defaultChecked || confirm.parentElement.textContent.trim() !== confirmation
+                || submit?.textContent.trim() !== action) return false;
+            actions.add(change.value);
+            for (const node of [form, csrf, context, change, id, last, input, picker, confirm, submit]) if (node) controls.add(node);
+            return [input, picker, confirm, submit].filter(Boolean).every(node => node.form === form && node.tabIndex >= 0
+                && !node.closest(':disabled,[inert],[hidden],[aria-hidden=true],[aria-disabled=true]') && (!panel.open || usable(node)));
+        };
+        if (panels.length === 1 && (summary === title || day.test(through)) && namedPanel(panel, summary)
+            && all(':scope > form', panel).every(periodForm) && (through || actions.has('close'))
+            && !panel.querySelector('[role]:not(p.form-notice[role=status]),[tabindex],[aria-required=true]')
+            && all(interactive + ',[required]', panel).every(node => controls.has(node))) secondary.add(panel);
+        check(all('main .money-task-choice').every(direct), 'direct finance tasks');
+    }
+    if (reviewPath) {
+        const panels = all('main #clinical-review.clinical-note-governance > details');
+        const panel = panels[0];
+        const form = panel?.querySelector(':scope > form.clinical-note-form[data-prevent-repeat]');
+        const csrf = form?.querySelector(':scope > input[type=hidden][name=csrf_test_name]:enabled');
+        const revision = form?.querySelector(':scope > input[type=hidden][name=error_revision]:enabled');
+        const confirm = form?.querySelector(':scope > label.clinical-attestation > input[type=checkbox][name=confirm_error][value="1"][required]:enabled');
+        const submit = form?.querySelector(':scope > button[type=submit]:enabled');
+        const link = form?.querySelector(':scope > a[href="#billing-review"]');
+        const controls = [form, csrf, revision, confirm, submit, link];
+        if (panels.length === 1 && namedPanel(panel, arLabel('Wrong patient file?', 'الفحص بملف مريض آخر؟'))
+            && form?.method === 'post' && form.action === location.origin + location.pathname + '/clinical-note/entered-in-error'
+            && csrf?.name === document.querySelector('meta[name=csrf-name]')?.content && /^[a-f0-9]{64}$/.test(csrf?.value)
+            && /^[a-f0-9]{64}$/.test(revision?.value) && confirm && !confirm.defaultChecked && !confirm.checked
+            && confirm.parentElement.textContent.trim() && submit?.textContent.trim() === arLabel('Mark as entered in error','تأكيد تسجيل الفحص بالخطأ')
+            && (!link || (link.textContent.trim() && document.querySelector('main #billing-review')))
+            && all(interactive + ',[required],[role]', panel).every(node => controls.includes(node))
+            && [confirm, submit, link].filter(Boolean).every(node => node.tabIndex >= 0
+                && !node.closest('[hidden],[inert],[aria-hidden=true],[aria-disabled=true]') && (!panel.open || usable(node)))) {
+            secondary.add(panel);
+        }
+    }
+    const invoicePanels = locked => [
+        ['details', arLabel('Description · Optional details','الوصف · تفاصيل اختيارية'), [
+            'textarea#entry-description[name=description]', 'input[type=search][data-exam-search]:not([name])',
+            'button[type=button][data-exam-find]', 'select#examinationSelect[name=examination_id]',
+            'button[type=button][data-exam-prev]', 'button[type=button][data-exam-next]',
+            'textarea#entry-service_details[name=service_details]', 'textarea#entry-notes[name=notes]']],
+        ['amount', arLabel('Discount and tax','الخصم والضريبة'), [
+            ...(locked ? ['input#discountAmount[type=number][name=discount_amount]'] : [
+                'select[name=discount_mode]', 'input#discountAmount[type=text][name=discount_amount]']), 'input#taxPercentage[type=number][name=tax_percentage]']],
+    ];
+    if (['/finance/create', '/finance/income/create'].includes(location.pathname)) {
+        const forms = all('main .finance-entry-workspace form.finance-entry-form[data-finance-calc][data-studio-finance-entry]');
+        const form = forms[0];
+        const action = location.origin + '/finance/store' + (location.pathname === '/finance/income/create' ? '?origin=income' : '');
+        const valid = forms.length === 1 && form.method === 'post' && form.action === action && !form.matches(unsafeAction);
+        check(valid, 'finance creation form');
+        if (valid) {
+            const field = selector => form.querySelector(selector);
+            const routine = selector => {
+                const node = field(selector);
+                return direct(node) && node.form === form && !node.matches(unsafeAction);
+            };
+            const type = field('#entry-type')?.value;
+            const invoice = type === 'invoice';
+            const receipt = field('[data-initial-receipt]');
+            const collecting = invoice && receipt?.checked;
+            const patient = field('select#patientSelect[name=patient_id]:enabled');
+            const cancel = field(':scope > footer > a[data-form-cancel][href]');
+            check(patient?.form === form && !patient.closest('details') && (direct(patient)
+                || routine('.patient-picker-native > #patientSelect-search[role=combobox]')), 'direct patient picker');
+            check(['select#entry-type[name=transaction_type]', 'select#entry-service[name=service_type]',
+                'input#amountOriginal[name=amount_original]', 'select#currencySelect[name=currency]',
+                'input#entry-transaction_date[name=transaction_date]', 'select#paymentMethod[name=payment_method]',
+                'input#totalAmountLive[data-finance-total][readonly]', ':scope > footer > button[type=submit][data-entry-submit]',
+                ...(invoice ? ['input#entry-due_date[name=due_date]'] : []),
+                ...(invoice && receipt ? ['input[type=checkbox][name=initial_receipt]'] : []),
+                ...(collecting ? ['input#initialPaymentAmount[name=initial_payment_amount]'] : []),
+                ...(collecting || ['payment','adjustment'].includes(type) ? ['input#entry-paid_date[name=paid_date]'] : []),
+            ].every(routine) && direct(cancel) && cancel.origin === location.origin && cancel.textContent.trim()
+                && !cancel.matches(unsafeAction), 'direct transaction fields and actions');
+            for (const [section, label, selectors] of invoicePanels(false)) {
+                const panels = all('.finance-entry-section--' + section + ' > details.finance-entry-details', form);
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel)
+                    .filter(node => !node.matches('p[data-discount-error][role=alert]')) : [];
+                const matches = panels.length === 1 && namedPanel(panel, label)
+                    && (!form.hasAttribute('data-recovered') || panel.open)
+                    && fields.length === selectors.length && fields.every((node, i) => {
+                        if (node.form !== form || !node.matches(selectors[i] + ':not([required],[aria-required=true],[role],[tabindex],[readonly])')) return false;
+                        if (node.name === 'discount_mode' && !invoice) return node.hidden && node.disabled;
+                        if (node.matches('[data-exam-prev],[data-exam-next]') && node.hidden) return true;
+                        return node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                            && (!panel.open || usable(node));
+                    });
+                check(matches, 'optional transaction ' + section);
+                if (matches) secondary.add(panel);
+            }
+        }
+    }
+    const expenseCreate = location.pathname === '/finance/expenses/create';
+    if (lockedPath || expenseCreate) {
+        const attributes = expenseCreate ? '[data-finance-calc][data-studio-finance-entry]' : '[data-expense-edit][data-settlement-edit]';
+        const expenses = all('main .finance-entry-workspace form.finance-entry-form' + attributes);
+        if (expenseCreate) check(expenses.length === 1, 'expense creation form');
+        if (expenses.length) {
+            const expense = expenses[0];
+            const notesOnly = !expenseCreate && expense.querySelector(':scope > input[type=hidden][name=expense_notes_only][value="1"]');
+            const valid = expenses.length === 1 && expense.method === 'post' && !expense.matches(unsafeAction)
+                && expense.action === location.origin + (expenseCreate ? '/finance/expenses/store' : location.pathname.replace(/edit$/, 'update'))
+                && directControls(expense, ['textarea#entry-notes[name=notes]:not([readonly])', ':scope > footer > button[data-entry-submit][type=submit]']);
+            check(valid, 'direct expense notes and save');
+            if (notesOnly) {
+                check(!expense.querySelector('[name=description],[name=service_details],[name=amount_original],[name=amount_paid]'),
+                    'protected expense history');
+            } else {
+                const panels = all('.finance-entry-section--amount > details.finance-entry-details', expense);
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel) : [];
+                const [, label, selectors] = invoicePanels(true)[1];
+                const matches = valid && panels.length === 1 && namedPanel(panel, label)
+                    && (panel.open || !expense.hasAttribute('data-recovered'))
+                    && directControls(expense, ['textarea#entry-description[name=description]', 'input#amountOriginal[name=amount_original]'])
+                    && fields.length === selectors.length && fields.every((node, i) => node.form === expense
+                        && node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                        && (panel.open ? usable(node) : /^0+(?:[.]0+)?$/.test(node.value))
+                        && node.labels?.length === 1 && node.labels[0].textContent.trim() === (i === 0
+                            ? arLabel('Discount Amount','قيمة الخصم') : arLabel('Tax Percentage','نسبة الضريبة'))
+                        && node.matches(selectors[i] + '[min="0"][step="0.01"]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
+                        && (i === 0 || node.max === '100'));
+                const services = all('.finance-entry-section--details > details.finance-entry-details', expense);
+                const service = services[0];
+                const controls = service ? all(interactive + ',[required],[aria-required=true]', service) : [];
+                const field = controls[0];
+                const serviceLabel = arLabel('Service Details', 'تفاصيل الخدمة');
+                const serviceMatches = valid && services.length === 1 && namedPanel(service, serviceLabel)
+                    && controls.length === 1 && field.form === expense
+                    && field.matches('textarea#entry-service_details[name=service_details]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
+                    && field.labels?.length === 1 && field.labels[0].textContent.trim() === serviceLabel
+                    && !field.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                    && (service.open ? usable(field) : !field.value && !expense.hasAttribute('data-recovered'));
+                check(serviceMatches, 'optional expense service details');
+                if (serviceMatches) secondary.add(service);
+                check(matches, 'optional expense discount and tax');
+                if (matches) secondary.add(panel);
+            }
+        }
+    }
+    if (lockedPath) {
+        const locks = all('main form.finance-entry-form > fieldset.finance-entry-locked[disabled]');
+        const lock = locks[0];
+        const form = lock?.form;
+        if (lock || document.querySelector('main #invoiceInternalNote')) {
+            const note = form?.querySelector('textarea#invoiceInternalNote[name=internal_note]:not([readonly])');
+            const save = form?.querySelector(':scope > footer > button[data-entry-submit][type=submit]');
+            const valid = locks.length === 1 && form?.method === 'post'
+                && form.action === location.origin + location.pathname.replace(/edit$/, 'update')
+                && direct(note) && direct(save) && note.form === form && save.form === form
+                && !save.matches(unsafeAction) && save.textContent.trim() === arLabel('Save internal note','حفظ الملاحظة الداخلية');
+            check(valid, 'direct internal note and save');
+            for (const [section, label, selectors] of invoicePanels(true)) {
+                const panels = lock ? all('.finance-entry-section--' + section + ' > details.finance-entry-details', lock) : [];
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required]', panel) : [];
+                const matches = valid && panels.length === 1 && namedPanel(panel, label)
+                    && fields.length === selectors.length && fields.every((field, i) => field.form === form
+                        && field.matches(selectors[i] + ':disabled:not([required],[role],[tabindex])'));
+                check(matches, 'locked invoice ' + section);
+                if (matches) secondary.add(panel);
+            }
+        }
+    }
     function allowPanel(selector, permitted = [], repeated = null, {exact = false, requiredDates = []} = {}) {
         const panels = all(selector);
         if (panels.length !== 1) return;
@@ -195,6 +417,136 @@
     }
     function exactPanel(selector, controls, rule, requiredDates = []) {
         check(allowPanel(selector, controls, null, {exact: true, requiredDates}), rule);
+    }
+    if (/^\/patient\/[1-9]\d*$/.test(location.pathname)) {
+        const workspace = document.querySelector('main .patient-workspace');
+        const tab = workspace?.querySelector('[role=tab][aria-selected=true]');
+        const active = document.getElementById(tab?.getAttribute('aria-controls'));
+        check(direct(tab) && shown(active), 'active patient section');
+        const finance = 'main .patient-workspace #finances-content ';
+        for (const panel of all(finance + 'details:is(.ledger-payment-actions,.ledger-removed)')) {
+            const removed = panel.matches('.patient-finance-workspace > .patient-form-stack > details.ledger-removed');
+            const row = panel.closest('table[data-record-type=finances] > tbody > tr[data-ledger-row^="finance-"]');
+            if (!removed && (!row || !panel.matches('.patient-table-actions > details.ledger-payment-actions'))) continue;
+            const [summary, ...links] = panel.children;
+            if (!summary?.matches('summary.patient-table-action') || !links.length
+                || panel.matches('[onclick],[role],[tabindex],[contenteditable],[data-href]')
+                || panel.querySelector('[onclick],[role],[form],[formaction],[popovertarget],[tabindex],[contenteditable],[data-href],[target],[download]')
+                || all(interactive, panel).some(node => !links.includes(node))
+                || (visible(panel) && !usable(summary))) continue;
+            const label = removed ? (locale === 'ar' ? 'الدفعات المحذوفة والمستبدلة' : 'Deleted and replaced payments')
+                : (locale === 'ar' ? 'إجراءات أخرى للدفعة' : 'More payment actions');
+            const count = links.filter(link => link.style.display !== 'none').length;
+            if (summary.textContent.trim() !== label + (removed ? ' (' + count + ')' : '')
+                || (removed ? !summary.matches(':has(> span[data-removed-count]:only-child)') : summary.children.length)) continue;
+            const unique = new Set();
+            if (links.every(link => {
+                if (!link.matches('a.patient-table-action[href]') || !link.textContent.trim()
+                    || (visible(panel) && panel.open && link.style.display !== 'none' && !usable(link))) return false;
+                const url = new URL(link.href);
+                if (url.origin !== location.origin || !/^\/finance\/[1-9]\d*$/.test(url.pathname)) return false;
+                const key = removed ? link.dataset.removedRow : link.dataset.ledgerAction;
+                if (!key || unique.has(key)) return false;
+                unique.add(key);
+                if (removed) return !link.hasAttribute('data-ledger-action') && link.hasAttribute('data-date')
+                    && all('*',link).every(node => node.matches('bdi'))
+                    && (key === 'finance-' + url.pathname.split('/').pop() ? url.hash === '#receipt-links'
+                        : /^settlement-[1-9]\d*$/.test(key) && url.hash === '#receipt-' + key.slice(11))
+                    && [...url.searchParams.keys()].every(name => name === 'return_to');
+                return !link.children.length && ['move','release','transfer','refund','void'].includes(key)
+                    && url.pathname === '/finance/' + row.dataset.ledgerRow.slice(8) && url.hash === '#receipt-links'
+                    && url.searchParams.get('correct') === '1' && url.searchParams.get('receipt_action') === key
+                    && [...url.searchParams.keys()].every(name => ['return_to','correct','receipt_action'].includes(name));
+            })) secondary.add(panel);
+        }
+        if (tab && tab.id !== 'details-tab') {
+            check(directControls(workspace.querySelector('#historyControls'), [
+                'input#historySearch[type=search]', 'input#startDate[data-clinic-date]', 'input#endDate[data-clinic-date]',
+                'button[data-patient-history-apply]', 'button[data-patient-history-clear]',
+            ]), 'direct patient history filters');
+            if (active) {
+                if (['timeline','examinations','appointments','treatments'].includes(tab.dataset.patientTab)) {
+                    check(direct(active.querySelector('nav[data-history-ref] a[href]:not([rel=next])')), 'latest patient history');
+                }
+                const links = all('nav[data-history-ref] a,#ledger-pages a,.money-trail a', active);
+                check(links.every(link => direct(link) && link.matches('[href]:not([href="#"])')), 'direct patient history navigation');
+                for (const row of all('tr[data-ledger-row]', active).filter(visible)) {
+                    check(direct(row.querySelector('a[data-ledger-action=view][href]'))
+                        && all('[data-ledger-action]', row).every(link => direct(link) || secondary.has(link.closest('details.ledger-payment-actions'))), 'direct patient ledger actions');
+                }
+            }
+        }
+        // Inactive tabs and filtered rows remain in the DOM. Check their content too.
+        const settlementCell = 'table[data-record-type=finances] > tbody > tr[data-ledger-row^="settlement-"] > td';
+        for (const panel of all(finance + 'details')) {
+            const summary = panel.firstElementChild;
+            if (!summary?.matches('summary') || summary.children.length || !summary.textContent.trim()
+                || panel.children.length !== 2 || panel.querySelector(interactive)
+                || panel.matches('[onclick],[tabindex],[role],[contenteditable],[data-href]')
+                || panel.querySelector('[form],[formaction],[popovertarget],[data-href],[data-ledger-action]')
+                || (visible(panel) && !usable(summary))) continue;
+            const body = panel.lastElementChild;
+            if (panel.matches('.patient-finance-workspace > .patient-form-stack > details')
+                && summary.textContent.trim() === (locale === 'ar' ? 'تفاصيل الحساب' : 'Account details')
+                && body.matches('dl.patient-statement') && body.children.length
+                && all('*', body).every(node => node.matches('dl.patient-statement > div,div > dt,div > dd,dd > bdi'))
+                && Array.from(body.children).every(item => item.matches('div:has(> dt:first-child + dd:last-child > bdi:only-child)'))) {
+                secondary.add(panel);
+            }
+            if (panel.matches(':is(' + settlementCell + ',' + settlementCell + ' > div.grid-cell:only-child) > [id^=ledger-ref-] + details')
+                && summary.textContent.trim() === (locale === 'ar' ? 'التفاصيل الفنية' : 'Technical Details')
+                && body.matches('bdi[dir=ltr]') && !body.children.length && /^#[1-9]\d*$/.test(body.textContent)) {
+                secondary.add(panel);
+            }
+        }
+    }
+    if (location.pathname === '/dashboard') {
+        const selector = 'main aside.dashboard-rail-panel > :is([data-visit-dock],dialog#visit-sheet) > section.visit-focus[data-visit-pane]';
+        const pane = document.querySelector(selector);
+        check(!document.querySelector('main .visit-entry') || pane, 'dashboard visit pane');
+        if (pane) {
+            const selected = all('main .visit-entry[data-selected]');
+            const row = selected[0];
+            const active = !pane.hidden;
+            const reviewed = active && row?.dataset.reviewRequired !== 'true';
+            const more = pane.querySelector(':scope > .visit-focus-links > details[data-visit-more]');
+            const summary = more?.firstElementChild;
+            const details = more?.querySelector(':scope > a[data-details-link]');
+            const edit = more?.querySelector(':scope > a[data-edit-link]');
+            const links = [details, edit].filter(Boolean);
+            const dismiss = pane.querySelector(':scope > header > button[type=button][data-dismiss-visit]');
+            const sheet = pane.parentElement.matches('dialog#visit-sheet');
+            const tools = pane.querySelector(':scope > [data-visit-tools]');
+            const routine = tools && all('button,a,input:not([type=hidden]),select,textarea',tools);
+            const visitUrl = entry => location.origin + '/appointment/' + entry.dataset.visitId;
+            // Release closes the panel but leaves the previous row's URLs on its hidden pane.
+            const owner = active ? row : all('main .visit-entry').find(entry =>
+                details?.href === visitUrl(entry) + '?return_to=dashboard');
+            const bound = owner && /^[1-9]\d*$/.test(owner.dataset.visitId)
+                && details?.href === visitUrl(owner) + '?return_to=dashboard'
+                && !details.hidden && (!!edit === !!owner.dataset.editHref)
+                && (!edit || (!edit.hidden && edit.href === visitUrl(owner) + '/edit?return_to=dashboard'));
+            const cleared = links.every(link => link.hidden && !link.hasAttribute('href'));
+            if (more && details && summary?.matches('summary') && summary.textContent.trim()
+                && all('summary',more).length === 1 && details !== edit
+                && !more.matches('[onclick],[tabindex],[role]') && !summary.matches('[role],[aria-label],[aria-labelledby]')
+                && !more.querySelector('[required],[form],[formaction],[onclick],[aria-invalid=true],[popovertarget]')
+                && all(interactive,more).every(node => node === summary || links.includes(node))
+                && links.every(link => link.textContent.trim() && !link.matches('[target],[download],[role],[tabindex],[contenteditable]'))
+                && (reviewed ? bound && usable(summary) && (!more.open || links.every(usable))
+                    : active ? more.hidden && cleared : !more.open && (bound || cleared))) secondary.add(more);
+            check(more && secondary.has(more) && selected.length === Number(active)
+                && dismiss?.getAttribute('aria-label')?.trim() && all('[data-dismiss-visit]', pane).length === 1
+                && (active ? exposed(pane) && (sheet ? direct(dismiss) : !visible(dismiss))
+                    && tools?.querySelector(':scope > .visit-action')
+                    && routine.every(control => direct(control) || (reviewed && control.hidden
+                        && control.matches('.visit-action-group > a:not(.encounter-btn):not([data-assign-chair])')
+                        && control.href === details.href))
+                    && all('.visit-focus-links > a[href]',pane).every(direct)
+                    && (reviewed || direct(tools.querySelector('a[href]')))
+                    : !tools?.children.length && pane.parentElement.matches('[data-visit-dock]')),
+                'dashboard visit actions and secondary links');
+        }
     }
     const calendar = ['/appointment/calendar', '/appointments/calendar'].includes(location.pathname);
     if (calendar) {
@@ -359,27 +711,124 @@
 
         // TodayRoutingService picks the routine next step. Never infer that a
         // transition is secondary from its button styling or position alone.
-        const next = new Map([['scheduled','arrived'], ['confirmed','arrived'], ['arrived','ready'],
+        const next = new Map([['scheduled','arrived'], ['confirmed','arrived'], ['arrived','in_chair'],
             ['ready','in_chair'], ['in_chair','checkout'], ['checkout','completed']]);
         const path = '/appointment/' + visit[1];
         const primary = document.querySelector(actions + ' > form:has(> button.primary[type=submit])');
-        const current = primary?.querySelector('input[type=hidden][name=expected_status]')?.value;
-        const target = form => form.querySelector('input[type=hidden][name=status]')?.value;
+        const current = completion?.stage;
+        const editable = completion?.can_edit;
+        const edits = all(root + ' a[href]').filter(link => link.pathname === path + '/edit');
+        check(typeof editable === 'boolean' && edits.length === Number(editable) && edits.every(direct),
+            'independent visit edit permission');
+        const state = editable ? completion?.chair_state : null;
+        const waiting = ['available','busy','closed','short','failed','setup'].includes(state);
+        const blocked = waiting && state !== 'available';
+        const assigning = state === 'available' || state === 'busy';
+        const disabled = new Set();
+        const target = form => form?.querySelector('input[type=hidden][name=status]')?.value;
         const revision = form => form?.querySelector('input[type=hidden][name=record_revision]')?.value;
+        const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
+        const dashboard = params.getAll('return_to').length === 1 && params.get('return_to') === 'dashboard';
+        const destination = path.slice(1) + (dashboard ? '?return_to=dashboard' : '');
         const transition = form => form.method === 'post' && form.action === location.origin + path + '/transition'
+            && csrfName && form.querySelector('input[type=hidden][name="' + CSS.escape(csrfName) + '"]')?.value
+            && form.querySelector('input[type=hidden][name=expected_status]')?.value === current
+            && form.querySelector('input[type=hidden][name=return_to]')?.value === destination
             && /^[a-f0-9]{64}$/.test(revision(form)) && revision(form) === revision(primary);
-        const closed = document.querySelector(actions + ' > .booking-warning');
-        const editor = all(root + ' .record-heading a[href]').some(link => new URL(link.href).pathname === path + '/edit');
-        if (primary || document.querySelector(other + ' form') || (editor && !closed)) {
-            check(primary && next.has(current) && target(primary) === next.get(current)
-                && all(actions + ' > form').every(form => transition(form) && direct(form.querySelector(':scope > button[type=submit]'))),
-                'direct next visit stage');
+        const forms = all(actions + ' > form');
+        const chair = primary?.querySelector(':scope > fieldset#assign-chair');
+        const resources = ['assign_walk_in','provider_user_id','room_id'];
+        check((waiting || state == null) && all(root + ' #assign-chair').length === Number(waiting)
+            && resources.every(name => all(actions + ' [name="' + name + '"]').length === Number(assigning)),
+            'chair fields only for assignable walk-ins');
+        if (waiting) {
+            check(['arrived','ready'].includes(current) && target(primary) === 'in_chair'
+                && exposed(chair) && chair.getAttribute('tabindex') === '-1', 'walk-in chair assignment');
+        }
+        if (chair && waiting) {
+            const recovery = all(':scope > .booking-setup-actions > a[href]',chair);
+            const refresh = recovery[0];
+            const nonce = new URLSearchParams(refresh?.search).get('availability');
+            check(direct(refresh) && /^[a-f0-9]{16}$/.test(nonce) && !params.getAll('availability').includes(nonce)
+                && refresh.href === location.origin + path + '?availability=' + nonce
+                    + (dashboard ? '&return_to=dashboard' : '') + '#assign-chair'
+                && recovery.length === (blocked ? 2 : 1)
+                && (!blocked || (direct(recovery[1]) && recovery[1].href === location.origin + '/dashboard')),
+                'fresh visit availability and queue return');
+            const status = chair.querySelector(':scope > p[role=status]');
+            const reasons = locale === 'ar' ? {
+                busy: 'لا يتوفر طبيب وغرفة معًا الآن.', closed: 'العيادة مغلقة الآن.',
+                short: 'الوقت المتبقي قبل الإغلاق لا يكفي لهذه الزيارة.',
+                failed: 'تعذّر التحقق من توفر الأطباء والغرف. حدّث التوفر.',
+                setup: ['لم تتم إضافة طبيب أو غرفة علاج بعد.', 'لم تتم إضافة طبيب بعد.', 'لم تتم إضافة غرفة علاج بعد.']
+            } : {
+                busy: 'No doctor and room are available together right now.', closed: 'The clinic is closed now.',
+                short: 'There is not enough time for this visit before closing.',
+                failed: 'Could not check doctors and rooms. Refresh availability.',
+                setup: ['No doctor and no treatment room are set up.', 'No doctor is set up.', 'No treatment room is set up.']
+            };
+            const stillWaiting = locale === 'ar' ? 'المريض ما زال في الانتظار.' : 'The patient is still waiting.';
+            check(blocked ? exposed(status) && [reasons[state]].flat().some(reason =>
+                status.innerText.trim() === reason + ' ' + stillWaiting) : !status, 'chair availability explanation');
+            if (state === 'setup') {
+                const manager = locale === 'ar' ? 'اطلب من مسؤول العيادة يكمّل الإعدادات.' : 'Ask the clinic manager to finish setup.';
+                const setup = all(':scope > a',chair);
+                check(setup.every(link => direct(link) && [location.origin + '/users/create?from=hours',
+                    location.origin + '/settings?tab=hours#setting-room-name-new'].includes(link.href))
+                    && (setup.length || all(':scope > p',chair).some(p => exposed(p) && p.innerText.trim() === manager)),
+                    'chair setup recovery');
+            }
+            if (assigning) {
+                check(chair.querySelector('input[type=hidden][name=assign_walk_in][value="1"]:enabled'), 'assignment marker');
+                for (const name of resources.slice(1)) {
+                    const field = chair.querySelector('select[name="' + name + '"]');
+                    const choices = field ? all('option:not([value=""])', field) : [];
+                    const busy = choices.length > 0 && choices.every(option => option.disabled);
+                    if (busy) disabled.add(field);
+                    check(field?.required && choices.length && exposed(field)
+                        && (busy ? field.disabled && !field.value : direct(field)), 'required chair resources');
+                }
+                check((disabled.size > 0) === blocked, 'chair resources agree with availability');
+            }
+        }
+        if (editable && (current === 'in_chair' || current === 'checkout')) {
+            const warning = document.querySelector(actions + ' > .booking-warning');
+            const examRequired = locale === 'ar' ? 'احفظ فحصًا لهذه الزيارة قبل إنهائها.' : 'Save an examination for this visit before finishing it.';
+            const skip = completion?.can_skip_reception === true;
+            if (current === 'in_chair' && skip) next.set(current,'completed');
+            const finish = forms.find(form => target(form) === 'completed');
+            const overrides = all('[name=checkout_override],[name=checkout_override_reason]',workspace);
+            check(typeof completion?.can_skip_reception === 'boolean'
+                && typeof completion.requires_examination === 'boolean' && typeof completion.requires_override === 'boolean'
+                && (!skip || (!completion.requires_examination && !completion.requires_override))
+                && (completion.requires_examination ? !finish && exposed(warning) && warning.innerText.trim() === examRequired : !!finish)
+                && (completion.requires_override ? overrides.length === 2
+                    && direct(finish?.querySelector('input[type=checkbox][name=checkout_override][value="1"][required]'))
+                    && direct(finish?.querySelector('textarea[name=checkout_override_reason][required][minlength="10"][maxlength="500"]'))
+                    : !overrides.length), 'visit completion assessment');
+        }
+        const examBlocked = current === 'checkout' && completion?.requires_examination;
+        check(next.has(current) || ['completed','cancelled','no_show'].includes(current), 'independent visit stage');
+        if (editable === false) {
+            check(!forms.length && !all('main form').some(form => new URL(form.action).pathname === path + '/transition')
+                && !document.querySelector(actions + ' [name=status]'), 'no denied visit transitions');
+        } else if (examBlocked) {
+            check(!forms.length && !document.querySelector(other + ' form'), 'exam required before checkout completion');
+        } else if (next.has(current) || forms.length) {
+            const stages = [next.get(current)];
+            if (current === 'in_chair' && !completion?.can_skip_reception && !completion?.requires_examination) stages.push('completed');
+            check(primary && next.has(current) && target(primary) === stages[0]
+                && forms.length === stages.length && stages.every(stage => forms.some(form => target(form) === stage))
+                && forms.every(form => {
+                    const button = form.querySelector(':scope > button[type=submit]');
+                    return form.querySelectorAll('button[type=submit],input[type=submit]').length === 1
+                        && transition(form) && (blocked && form === primary ? exposed(button) && button.disabled : direct(button));
+                }), 'direct next visit stage');
         }
         check(all(root + ' .record-next-actions :is([required],[name=checkout_override],[name=checkout_override_reason])')
-            .every(direct), 'direct visit completion review');
+            .every(field => disabled.has(field) || direct(field)), 'direct visit completion review');
         if (document.querySelector(other)) {
             const controls = [':scope > summary.button.secondary'];
-            const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
             const seen = new Set();
             for (const [index, form] of all(other + ' > form').entries()) {
                 const stage = target(form);
@@ -464,6 +913,7 @@
                 const nodes = all(selector, panel);
                 if (nodes.length !== 1 || allowed.has(nodes[0])) return false;
                 const node = nodes[0];
+                if (node.matches('form[method=post]') && !node.querySelector(hidden(csrf) + ':enabled')?.value) return false;
                 if (node.hasAttribute('required') && !selector.includes('[required]')) return false;
                 if (node.matches('details') && !secondary.has(node)) return false;
                 if (panel.open && !dormant && node.matches('input:not([type=hidden]),select,textarea,button,a')
@@ -543,14 +993,58 @@
             const access = find('#clinic-access > details.clinic-advanced:has(> dl.clinic-authority-facts)');
             if (access) check(platformPanel(access) && (access.open || !find('#clinic-access .needs-attention')),
                 'administrator access facts');
+            const identity = find('.clinic-heading > div > details');
+            check(platformPanel(identity) && identity.querySelector(':scope > bdi')?.textContent === '#' + clinic[1],
+                'informational clinic identity');
+            const billing = find('#clinic-billing > details.clinic-advanced');
+            if (billing) check(platformPanel(billing) && billing.querySelector(':scope > dl.platform-invoice-metrics'),
+                'informational billing totals');
             const sub = 'clinics/' + clinic[1] + '/subscription/';
             const term = key => find('#clinic-subscription > details.clinic-advanced:has(> form[action="' + base + sub + key + '"])');
             const expected = ['expected_subscription_id','expected_updated_at'];
-            check(exposed(find('#clinic-subscription header .clinic-state'))
-                && all('#clinic-subscription .clinic-subscription-facts dd').every(exposed), 'direct subscription status and dates');
+            const {subscription_state:state, stored_status:stored, retry_operation:retry, bounded,
+                start_at:from, end_at:until, grace_days:days, grace_until:deadline} = completion ?? {};
+            const renew = stored === 'active' && (state === 'expired' || state === 'grace');
+            const arabic = locale === 'ar';
+            const labels = arabic
+                ? {active:'نشط',grace:'فترة السماح',expired:'منتهي الصلاحية',paused:'موقوف مؤقتًا',missing:'بلا اشتراك',canceled:'ملغى'}
+                : {active:'Active',grace:'Grace period',expired:'Expired',paused:'Paused',missing:'No subscription',canceled:'Canceled'};
+            const status = find('#clinic-subscription header .clinic-state');
+            const facts = all('#clinic-subscription > .clinic-subscription-facts dd');
+            const timestamp = value => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value);
+            check(exposed(status) && status.innerText.trim() === labels[state] && (state === 'missing' ? !facts.length
+                : facts.length === 3 && facts.every(exposed) && facts[0].innerText.trim()
+                    && (from === null || timestamp(from)) && facts[1].innerText.trim() === (from ? from + ' UTC' : '—')
+                    && (bounded ? timestamp(until) : until === null)
+                    && facts[2].innerText.trim() === (bounded ? until + ' UTC' : arabic ? 'بلا تاريخ انتهاء' : 'No end date')),
+                'direct subscription status and dates');
+            const notice = find('#clinic-subscription > dl + p.form-notice');
+            check(state === 'grace' ? exposed(notice) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(deadline)
+                && notice.innerText.trim() === (arabic ? 'تنتهي فترة السماح في \u2066' + deadline + '\u2069 بالتوقيت العالمي.'
+                    : 'Grace period ends on ' + deadline + ' UTC.') : !notice, 'independent grace deadline');
+            const editable = ['active','grace','paused'].includes(state);
             const extend = term('extend');
-            if (extend) check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
-                ['.form-field > select#clinic-duration[name=duration][required]'])), 'only subscription extension');
+            const grace = term('grace');
+            const dates = term('update-dates');
+            check(Object.hasOwn(labels, state) && (state === 'missing' ? stored === null : state === stored || renew)
+                && typeof bounded === 'boolean' && completion?.renew_today === renew && !!extend === (stored === 'active')
+                && !!dates === editable, 'independent subscription standing');
+            if (extend) {
+                const marker = 'input[type=hidden][name=renew_today][value="1"]:enabled';
+                check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
+                    ['.form-field > select#clinic-duration[name=duration][required]', ...(renew ? [marker] : [])]))
+                    && extend.open === (retry === 'extend' || (renew && !retry)), 'only subscription extension');
+            }
+            check(!!grace === (stored === 'active' && bounded) && (!renew || bounded)
+                && (!extend || extend.querySelector(hidden('expected_end_at'))?.value === (until ?? '__NULL__')),
+                'bounded grace availability');
+            if (grace) check(platformPanel(grace, post(sub + 'grace', [...expected,'expected_end_at','expected_grace_days'],
+                ['.form-field > input#clinic-grace[type=number][name=grace_days][min="0"][max="65535"][required]']))
+                && Number.isInteger(days) && days >= 0 && days <= 65535
+                && grace.querySelector('#clinic-grace').value === String(days)
+                && grace.querySelector(hidden('expected_grace_days')).value === String(days)
+                && grace.querySelector(hidden('expected_end_at')).value === until
+                && grace.open === (retry === 'grace'), 'only bounded grace adjustment');
             const start = term('start');
             const plans = 'a.button.secondary[href="' + base + 'plans"]';
             const change = start || find('#clinic-subscription > details.clinic-advanced:has(> ' + plans + ')');
@@ -558,9 +1052,10 @@
                 '.form-field > select#clinic-plan[name=plan_id][required]',
                 '.form-field > select#clinic-start-duration[name=duration][required]',
                 'label.clinic-pause > input[type=checkbox][required]:not([name])'
-            ]) : [':scope > ' + plans]) && (term('update-dates') || change.open), 'new term or plan and visible initial setup');
-            const dates = term('update-dates');
-            if (dates) check(platformPanel(dates, [
+            ]) : [':scope > ' + plans]) && change.open === ((!editable && !renew) || retry === 'start'),
+                'new term or plan and visible initial setup');
+            if (retry) check(({extend, grace, start, dates, cancel:dates})[retry]?.open, 'visible subscription retry');
+            if (dates) check(dates.open === ['dates','cancel'].includes(retry) && platformPanel(dates, [
                 ...post(sub + 'update-dates', [...expected,'expected_start_at','expected_end_at','time_basis'],
                     ['start_at','end_at'].map(key => '.form-field > input[type=datetime-local][name=' + key + ']')),
                 ...post(sub + 'cancel', [...expected,'canceled_reason'], [])
@@ -754,6 +1249,14 @@
     if (location.pathname === '/settings') {
         check(all('.settings-navigation [aria-current="page"]').length === 1, 'one active setting');
         check(!document.querySelector('.settings-subnavigation'), 'single navigation');
+    }
+    if (location.pathname === '/finance/reports') {
+        for (const series of all('main .analysis-monthly-series').filter(shown)) {
+            check(series.scrollWidth <= series.clientWidth + 1 && all(':scope > a.analysis-detail', series).every(row =>
+                row.offsetHeight <= series.clientHeight && direct(row)
+                && all(':scope > span:first-child, :scope > strong', row).every(field => field.scrollWidth <= field.clientWidth + 1)),
+            'monthly collections rows fit the chart');
+        }
     }
     if (location.pathname === '/finance/statements' && !location.search.includes('date=')) {
         check(all('input[type=date]').every(field => !field.value), 'all history');

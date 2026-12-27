@@ -167,6 +167,7 @@ class Users extends BaseController
 
         $assignments = $this->clinicUserModel()->where('user_id', $id)->findAll();
         $events = MembershipReview::latest(array_column($assignments, 'id'));
+        $links = MembershipReview::links(array_column($assignments, 'id'));
         $byClinic = array_column($assignments, null, 'clinic_id');
         // The directory counts active links, including those at unavailable clinics.
         $active = array_filter($assignments, static fn($row) => $row['status'] === 'active');
@@ -182,18 +183,27 @@ class Users extends BaseController
         }
         $clinicIds = array_column($clinics, 'id');
         $roleDirectory = $this->roleModel->platformMembershipRoles($clinicIds, array_column($active, 'clinic_id'));
+        $choices = [];
+        $roleReviews = MembershipReview::roles(array_filter($roleDirectory['roles'],
+            static fn($role) => (int) $role['is_active'] === 1 && $role['slug'] !== 'super_admin'), choices: $choices);
+        $eligible = array_filter($choices, static fn($role) => $role['extra']);
         $memberships = $assignableClinics = [];
         foreach ($clinics as $clinic) {
             $clinicId = (int) $clinic['id'];
             $membership = $byClinic[$clinicId] ?? null;
             $revision = $membership
-                ? MembershipReview::of($membership, $events[$membership['id']] ?? 0)
+                ? MembershipReview::of($membership, $events[$membership['id']] ?? 0, $links[$membership['id']] ?? [])
                 : MembershipReview::absent($clinicId, $id);
             if (($membership['status'] ?? '') !== 'active') {
                 $assignableClinics[] = $clinic + ['revision' => $revision, 'returning' => (bool) $membership];
                 continue;
             }
+            $assigned = $links[$membership['id']] ?? [];
+            $names = array_column($roleDirectory['choices'][$clinicId] ?? [], 'name', 'id');
+            $extras = array_intersect_key($names, $assigned, $eligible);
+            unset($extras[$membership['role_id']]);
             $memberships[] = $membership + [
+                'extraNames' => $extras, 'hiddenExtras' => count($assigned) > count($extras),
                 'revision' => $revision, 'clinic_name' => $clinic['name'], 'clinic_slug' => $clinic['slug'],
             ];
         }
@@ -235,6 +245,8 @@ class Users extends BaseController
             $clinicId = (int) ($membership['clinic_id'] ?? 0);
             $currentRole = $roleDirectory['roles'][(int) $membership['role_id']] ?? null;
             if (isset($currentRole['clinic_id']) && (int) $currentRole['clinic_id'] !== $clinicId) $currentRole = null;
+            $membership['effectiveExtras'] = isset($choices[$membership['role_id']]) && $currentRole
+                ? $membership['extraNames'] : [];
             $membership['role_name'] = $currentRole
                 ? $roleDirectory['labels']->name($currentRole, $clinicId)
                 : lang('ActivityLog.notAvailable');
@@ -258,8 +270,7 @@ class Users extends BaseController
             'userProfile' => array_intersect_key($user, array_flip(['id','first_name','last_name','email','phone','active','created_on'])),
             'memberships' => $memberships,
             'unavailableClinics' => $unavailableClinics,
-            'roleReviews' => MembershipReview::roles(array_filter($roleDirectory['roles'],
-                static fn($role) => (int) $role['is_active'] === 1 && $role['slug'] !== 'super_admin')),
+            'roleReviews' => $roleReviews,
             'restoreClinics' => $restoreClinics,
             'adminReviews' => $adminReviews,
             'platformOutcome' => PlatformAccountResult::take("controlplane/users/$id", $this->request->getGet('result')),
@@ -384,9 +395,14 @@ class Users extends BaseController
         }
 
         $clinicId = (int) $membership['clinic_id'];
+        $intent = $this->request->getPost('extra_intent');
+        if (!in_array($intent, [null, 'keep', 'clear'], true)) {
+            return PlatformAccountResult::redirect("controlplane/users/$id", false, 'UserRole.membershipOperationDenied');
+        }
         $result = (new ClinicMembershipService())->replaceRole(
             $clinicId, $id, $roleId, (int) $this->ionAuth->getUserId(), $this->reviewedRecordRevision(),
-            MembershipReview::selected($this->request->getPost('role_reviews'), $roleId)
+            MembershipReview::selected($this->request->getPost('role_reviews'), $roleId),
+            $intent === 'clear' ? [] : null, keepExtras: $intent === 'keep'
         );
         return PlatformAccountResult::membershipChange($id, $clinicId, $result);
     }

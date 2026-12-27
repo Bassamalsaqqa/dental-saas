@@ -32,7 +32,7 @@
         const quantity = /^[1-9]\d{0,9}$/.test(input.value) && Number(input.value) <= 2147483647
             ? Number(input.value) : null;
         const available = Number(option?.dataset.quantity);
-        const remaining = Number.isSafeInteger(available) && available > 0 ? available : null;
+        const remaining = /^-?\d+$/.test(option?.dataset.quantity) && Number.isSafeInteger(available) ? available : null;
         return {row, id, input, option, quantity, remaining, unit: price(option?.dataset.price)};
     }
 
@@ -67,16 +67,16 @@
             let problem = '';
             if (input.value && !quantity) problem = config.invalid;
             else if (id && (remaining === null || unit === null)) problem = config.invalidPrice;
-            else if (id && sum > remaining) {
-                problem = config.insufficient.replace('{0}', String(sum)).replace('{1}', String(remaining));
-            } else if (id && quantity && unit * quantity > maximum - cost) problem = config.excessive;
+            else if (id && quantity && unit * quantity > maximum - cost) problem = config.excessive;
 
             const message = row.querySelector('[data-usage-error]');
             input.setCustomValidity(problem);
             if (problem) input.setAttribute('aria-invalid', 'true');
             else input.removeAttribute('aria-invalid');
-            if (message.textContent !== problem) message.textContent = problem;
-            message.hidden = !problem;
+            const notice = problem || (id && sum > 0 && sum > remaining
+                ? config.insufficient.replace('{0}', String(sum)).replace('{1}', String(remaining)) : '');
+            if (message.textContent !== notice) message.textContent = notice;
+            message.hidden = !notice;
 
             const complete = id && quantity && !problem;
             const subtotal = complete ? unit * quantity : null;

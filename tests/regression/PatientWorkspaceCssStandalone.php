@@ -22,6 +22,8 @@ function section(string $text, string $start, string $end): string {
 $view = source(APPPATH.'Views/patient/show.php');
 $legacy = source($root.'/public/assets/css/patient-workspace.css');
 $active = source($root.'/public/assets/css/studio-patient-workspace.css');
+check(str_contains($active, '.patient-record-table[data-record-type="finances"] .patient-record-title bdi{white-space:normal;overflow-wrap:anywhere}'),
+    'Long finance references must wrap within the reference column before reaching the amount');
 // fb3cfd97 extracted CRLF lines and appended a single LF at EOF.
 check(str_ends_with($legacy, "\n"), 'Legacy terminal newline');
 $original = str_replace("\n", "\r\n", substr($legacy, 0, -1))."\n";

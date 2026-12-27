@@ -26,7 +26,7 @@ $invalid = static fn(string $field): string => isset($errors[$field])
 <header class="page-title-row profile-heading">
     <div>
         <h1><?= esc(lang('Studio.profile')) ?></h1>
-        <p><?= esc(lang('CredentialForm.profileScope')) ?></p>
+        <?php if (empty($archiveEarningsOnly)): ?><p><?= esc(lang('CredentialForm.profileScope')) ?></p><?php endif ?>
     </div>
     <?php if (!empty($clinicRole)): ?>
         <div class="profile-role">
@@ -35,6 +35,29 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </header>
+<?php if (!empty($effectiveAccess)): ?>
+<details class="form-section">
+    <summary><?= esc(lang('UserRole.effectiveAccess')) ?></summary>
+    <p><?= esc(implode(' • ', $effectiveAccess)) ?></p>
+<p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
+</details>
+<?php endif ?>
+<?php if (isset($earnings)): ?>
+<section class="form-section" aria-labelledby="my-earnings">
+    <h2 id="my-earnings"><?= esc(lang('Finance.myEarnings')) ?></h2>
+    <?php if (!$earnings): ?><p><?= esc(lang('Finance.noPersonalEarnings')) ?></p><?php endif ?>
+    <?php foreach ($earnings as $entry): ?>
+        <dl class="staff-provider-totals">
+            <?php foreach (['earned'=>'earned','settled'=>'settled','due'=>'dueToMe'] as $field=>$label): ?>
+                <div><dt><?= esc(lang('Finance.'.$label)) ?></dt>
+                    <dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($entry[$field], $entry['currency'])) ?></bdi></dd>
+                </div>
+            <?php endforeach ?>
+        </dl>
+    <?php endforeach ?>
+</section>
+<?php endif ?>
+<?php if (empty($archiveEarningsOnly)): ?>
 <?php if ($failure || $errors): ?>
     <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>
         <?php if ($failure): ?><p><?= esc(strip_tags((string) $failure)) ?></p><?php endif ?>
@@ -126,7 +149,10 @@ $invalid = static fn(string $field): string => isset($errors[$field])
         </div>
     <?php endif ?>
 </section>
+<?php endif ?>
 <?= $this->endSection() ?>
+<?php if (empty($archiveEarningsOnly)): ?>
 <?= $this->section('scripts') ?>
 <script src="<?= base_url('assets/js/studio-management.js') ?>?v=<?= esc(asset_version('assets/js/studio-management.js')) ?>" defer></script>
 <?= $this->endSection() ?>
+<?php endif ?>

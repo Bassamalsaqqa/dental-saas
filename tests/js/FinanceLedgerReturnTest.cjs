@@ -12,6 +12,49 @@ const render = (locale, mode) => execFileSync('php', [
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' reviewed invoice conceals the service and retains payment history', () => {
+        assert.match(render(locale, 'ordinary-source'), /PrivateProcedure/);
+        const reviewed = render(locale, 'review-source');
+        assert.doesNotMatch(reviewed, /PrivateProcedure/);
+        assert.match(reviewed, /href="#payment-history"/);
+    });
+    test(locale + ' identifies affected charges and preserves unrelated work', () => {
+        const full = render(locale, 'charge-full');
+        assert.match(plain(full), /#73 · 15\.00 ILS/);
+        assert.match(full, locale === 'ar' ? /لم يُلغِ الدين/ : /did not cancel the debt/);
+        assert.doesNotMatch(full, /\/corrections/);
+        const mixed = render(locale, 'charge-mixed');
+        assert.match(mixed, /Unaffected service/);
+        assert.match(mixed, /corrections#issued-history/);
+        assert.doesNotMatch(mixed, /charge=73/);
+        const preview = render(locale, 'charge-preview');
+        assert.equal(preview.match(/corrections\?charge=73%3A15.00#ic-line/g).length, 1);
+        assert.doesNotMatch(preview, /charge=74/);
+    });
+    test(locale + ' one review action targets the uncertain payment and preserves missing evidence', () => {
+        const ledger = render(locale, 'ledger-unknown');
+        const label = locale === 'ar' ? 'مراجعة العملة' : 'Review currency';
+        assert.equal(ledger.split('>' + label + '</a>').length, 2);
+        assert.match(ledger, new RegExp('href="/finance/17#receipt-31" data-ledger-action="view"[^>]*>' + label));
+        const refund = plain(render(locale, 'unknown-refund').split('id="receipt-31"')[1].split('</section>')[0]);
+        assert.match(refund, /10\.00 USD.*4\.00.*40\.00 (Unknown currency|عملة غير معروفة)/);
+        const evidence = mode => plain(render(locale, mode).split('id="currency-review"')[1].split('</section>')[0]);
+        assert.match(evidence('currency-fx'), /25\.00 USD.*4\.00/);
+        assert.doesNotMatch(evidence('currency-missing'), /0\.00|1\.00|ILS/);
+        assert.match(render(locale, 'selected-unknown'), locale === 'ar' ? /سعر الصرف المسجّل/ : /Recorded exchange rate/);
+    });
+    test(locale + ' removed-only ledger has a hidden no-match message for filters', () => {
+        const html = render(locale, 'ledger-removed');
+        assert.match(html, /data-ledger-empty[^>]*hidden>/);
+        assert.match(html, locale === 'ar' ? /لا توجد سجلات مطابقة/ : /No matching records/);
+    });
+    test(locale + ' ledger sorts amounts numerically before pagination without sources', () => {
+        const html = render(locale, 'ledger-amount');
+        const ids = Array.from(html.matchAll(/data-ledger-row="settlement-(\d+)"/g), m => Number(m[1]));
+        assert.deepEqual(ids, Array.from({length:100}, (_,i)=>131-i));
+        assert.match(html, /data-without-source/);
+        assert.match(html, /ledger_sort=4&amp;ledger_dir=asc.*ledger_page=2/);
+    });
     const ar = locale === 'ar';
     const note = ar ? 'ملاحظة داخلية' : 'Internal note';
     test(locale + ' selected receipt distinguishes original, booked and reversible funds', () => {
@@ -141,6 +184,64 @@ test('return targets the second event and exact action even if the first is hidd
         assert.deepEqual(after.focus,hidden.includes(32)?[]:[[32,'correct']]);
         assert.equal(after.sort.sorted,true);
     }
+});
+
+test('removed history reopens on a same-record return and respects hidden matches', async () => {
+    for (const hidden of [false,true]) {
+        const before = ledger();
+        const source = before.rows[1].links[0];
+        source.dataset.removedRow = 'finance-17';
+        source.closest = selector => selector.includes('data-removed-row') ? source
+            : selector.startsWith('a') || selector === '#finances-content' ? source : null;
+        await before.click();
+        const after = ledger({stored:before.stored});
+        const link = after.rows[1].links[0];
+        const details = {hidden,open:false};
+        link.dataset.removedRow = 'finance-17';
+        link.style = {display:hidden ? 'none' : ''};
+        link.closest = selector => selector.includes('details.ledger-removed') ? details : null;
+        link.getClientRects = () => details.open ? [{}] : [];
+        await after.back();
+        assert.equal(details.open,!hidden);
+        assert.deepEqual(after.focus,hidden ? [] : [[32,'view']]);
+    }
+});
+
+test('a secondary action reopens before visibility and focus checks', async () => {
+    const before = ledger();
+    await before.click(1);
+    const after = ledger({stored:before.stored});
+    const link = after.rows[1].links[1];
+    const details = {open:false};
+    link.style = {};
+    link.closest = selector => selector.includes('details.ledger-payment-actions') ? details : null;
+    link.getClientRects = () => details.open ? [{}] : [];
+    await after.back();
+    assert.equal(details.open,true);
+    assert.deepEqual(after.focus,[[32,'correct']]);
+});
+
+test('a filtered row keeps its secondary actions closed on return', async () => {
+    const before = ledger();
+    await before.click(1);
+    const after = ledger({stored:before.stored, hidden:[32]});
+    const link = after.rows[1].links[1];
+    const details = {open:false};
+    link.style = {};
+    link.closest = selector => selector.includes('details.ledger-payment-actions') ? details : null;
+    await after.back();
+    assert.equal(details.open,false);
+    assert.deepEqual(after.focus,[]);
+});
+
+test('an invalid clinic date keeps the user on the ledger before saving a return reference', async () => {
+    const page = ledger({send:()=>assert.fail('invalid dates must not be posted')});
+    page.window.validateClinicDates = () => false;
+    page.ids.startDate.value = '2026-02-30';
+    let prevented = false;
+    await page.click(0, {preventDefault(){ prevented = true; }});
+    assert.equal(prevented, true);
+    assert.deepEqual(page.navigated, []);
 });
 
 test('a live search and clinic dates travel only in the POST, even without Enter', async () => {
@@ -331,7 +432,9 @@ test('clearing pending filters keeps the applied page with an explicit clear mar
         'patient/42?tab=finances&ledger_sort=1&ledger_dir=desc&history_ref='+ref+'&ledger_page=2&ledger_draft=clear');
 });
 
-test('pager and sorting carry pending filters on the canonical route without reapplying or exposing terms', async () => {
+for (const withoutSource of [false, true]) {
+const hasAttribute = key => key === 'data-without-source' && withoutSource;
+test('pager and sorting preserve filters and the amount column, withoutSource=' + withoutSource, async () => {
     const ref = 'a'.repeat(32), draftRef = 'b'.repeat(32), sent = [];
     const send = async (url,method,body) => {
         sent.push([url,body.get('q')]);
@@ -350,8 +453,8 @@ test('pager and sorting carry pending filters on the canonical route without rea
     await page.click(0,{target:next});
     assert.equal(page.navigated[0].searchParams.get('ledger_page'),'3');
     assert.equal(page.navigated[0].searchParams.get('ledger_sort'),'1');
-    const table = {dataset:{recordType:'finances'},querySelector:()=>({})};
-    page.window.sortPatientRecordTable(table,4,'asc');
+    const table = {hasAttribute,dataset:{recordType:'finances'},querySelector:()=>({})};
+    page.window.sortPatientRecordTable(table,withoutSource ? 3 : 4,'asc');
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(page.navigated.length,2);
     assert.equal(page.navigated[1].searchParams.has('ledger_page'),false);
@@ -368,6 +471,37 @@ test('pager and sorting carry pending filters on the canonical route without rea
     assert.equal(page.stored.size,0);
 });
 
+test('server sorting keeps the applied direction and chooser, withoutSource=' + withoutSource, () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const init = history.slice(history.indexOf('function initializePatientRecordTables('),history.lastIndexOf("document.addEventListener('DOMContentLoaded'"))
+        .replace(/<\?=.+?\?>/g,'label');
+    const control = () => Object.assign(new EventTarget(), {
+        attrs:{},textContent:'field', add(){},replaceChildren(button){this.button=button;},
+        getAttribute(name){return this.attrs[name];},setAttribute(name,value){this.attrs[name]=value;},
+        removeAttribute(name){delete this.attrs[name];}
+    });
+    const cells = Array.from({length:withoutSource ? 7 : 8}, control);
+    let select;
+    const table = {hasAttribute,dataset:{recordType:'finances'},tHead:{rows:[{cells}]},
+        createCaption:()=>({append(node){select=node;}})};
+    const attempts = [];
+    vm.runInNewContext(init+'\ninitializePatientRecordTables();',{
+        document:{querySelectorAll:()=>[table],createElement:control,
+            getElementById:()=>({dataset:{ledgerReturn:'patient/42?tab=finances&ledger_sort=4&ledger_dir=desc'}})},
+        location:{origin:'https://studio.invalid'},URL,Option:class {},
+        sortPatientRecordTable:(_,index,dir)=>attempts.push([index,dir])
+    });
+    select.value='1-asc';
+    select.dispatchEvent(new Event('change'));
+    cells[1].button.dispatchEvent(new Event('click'));
+    assert.deepEqual(attempts,[[1,'asc'],[1,'asc']]);
+    const amount = withoutSource ? 3 : 4;
+    assert.equal(select.value,amount+'-desc');
+    assert.equal(cells[amount].getAttribute('aria-sort'),'descending');
+    assert.equal(cells[1].getAttribute('aria-sort'),undefined);
+});
+}
+
 test('unchanged restored draft uses its existing reference without POST and Search drops it', async () => {
     let calls = 0;
     const draftRef = 'c'.repeat(32);
@@ -381,31 +515,39 @@ test('unchanged restored draft uses its existing reference without POST and Sear
     assert.equal(page.navigated[1].searchParams.has('ledger_draft'),false);
 });
 
-test('server sorting keeps the applied direction and chooser until new rows arrive', () => {
+test('local finance search excludes the action column', () => {
     const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
-    const init = history.slice(history.indexOf('function initializePatientRecordTables('),history.lastIndexOf("document.addEventListener('DOMContentLoaded'"))
-        .replace(/<\?=.+?\?>/g,'label');
-    const control = () => Object.assign(new EventTarget(), {
-        attrs:{},textContent:'field', add(){},replaceChildren(button){this.button=button;},
-        getAttribute(name){return this.attrs[name];},setAttribute(name,value){this.attrs[name]=value;},
-        removeAttribute(name){delete this.attrs[name];}
-    });
-    const cells = [control(),control(),control()];
-    let select;
-    const table = {dataset:{recordType:'finances'},tHead:{rows:[{cells}]},
-        createCaption:()=>({append(node){select=node;}})};
-    const attempts = [];
-    vm.runInNewContext(init+'\ninitializePatientRecordTables();',{
-        document:{querySelectorAll:()=>[table],createElement:control,
-            getElementById:()=>({dataset:{ledgerReturn:'patient/42?tab=finances&ledger_sort=0&ledger_dir=desc'}})},
-        location:{origin:'https://studio.invalid'},URL,Option:class {},
-        sortPatientRecordTable:(_,index,dir)=>attempts.push([index,dir])
-    });
-    select.value='1-asc';
-    select.dispatchEvent(new Event('change'));
-    cells[1].button.dispatchEvent(new Event('click'));
-    assert.deepEqual(attempts,[[1,'asc'],[1,'asc']]);
-    assert.equal(select.value,'0-desc');
-    assert.equal(cells[0].getAttribute('aria-sort'),'descending');
-    assert.equal(cells[1].getAttribute('aria-sort'),undefined);
+    const source = history.slice(history.indexOf('function filterTable('), history.indexOf('function clearFilters('));
+    const row = {dataset:{}, style:{}, querySelectorAll:selector=>selector === ':scope > td:not(:last-child)'
+        ? [{textContent:'ACTIVE',dataset:{}}] : [{textContent:'Move',dataset:{}}]};
+    const sandbox = {document:{getElementById:()=>({dataset:{}}),querySelector:s=>s.endsWith('tbody') ? {querySelectorAll:()=>[row]} : null},
+        isBoundedHistoryTab:()=>false,historyFilters:()=>({q:sandbox.term})};
+    vm.runInNewContext(source,sandbox);
+    for (const term of ['Move','active']) {
+        sandbox.term = term;
+        sandbox.filterTable('finances');
+        assert.equal(row.style.display,term === 'Move' ? 'none' : '');
+    }
+});
+
+test('removed payments follow search and clinic dates independently of ordinary ledger paging', () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const source = history.slice(history.indexOf('function filterTable('), history.indexOf('function clearFilters('));
+    const rows = ['2026-12-01','2026-12-03'].map((date,i)=>({dataset:{date}, style:{}, textContent:'VOID-'+i}));
+    const count = {};
+    const section = {querySelectorAll:()=>rows, querySelector:()=>count};
+    for (const paged of [true,false]) {
+        const sandbox = {document:{getElementById:()=>({dataset:{}}), querySelector:s=>s.endsWith('.ledger-removed') ? section : null},
+            isBoundedHistoryTab:()=>paged, historyFilters:defaults=>{assert.equal(defaults,paged); return sandbox.filters;}};
+        vm.runInNewContext(source, sandbox);
+        for (const [filters, expected] of [[{q:'void-0'},['','none']], [{q:'',start:'2026-12-02'},['none','']],
+            [{q:'',end:'2026-11-30'},['none','none']], [{q:''},['','']]]) {
+            sandbox.filters = filters;
+            sandbox.filterTable('finances');
+            assert.deepEqual(rows.map(row=>row.style.display), expected);
+            assert.equal(count.textContent, String(expected.filter(value=>!value).length));
+            assert.equal(section.hidden, !expected.includes(''));
+            assert.equal(section.open, expected.includes('') && !!(filters.q || filters.start || filters.end));
+        }
+    }
 });

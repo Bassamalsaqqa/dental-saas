@@ -16,6 +16,7 @@ use App\Services\ClinicalAppointmentContextService;
 use App\Services\ClinicalRecordChanged;
 use App\Services\ClinicalDocumentationQueueService;
 use App\Services\ExaminationNoteGovernanceService;
+use App\Services\ExaminationError;
 use App\Services\MoneyTrailService;
 use App\Services\ParentRemovalReview;
 use App\Services\OdontogramSnapshotService;
@@ -73,7 +74,6 @@ class Examination extends BaseController
             'patients' => $patient ? [$patient] : [],
             'languageRetry' => $retry['languageRetry'] ?? null,
             'title' => 'Examination Management',
-            'loadSelect2' => true,
             'documentation_filter' => $documentationFilter,
             'documentation_queue' => $clinicId > 0
                 ? (new ClinicalDocumentationQueueService($this->db))->summary($clinicId)
@@ -137,7 +137,18 @@ class Examination extends BaseController
         // Link to the existing verified note. Never copy prior content into a new assessment.
         $priorExamId = null;
         if ($appointmentContext && has_permission('examinations', 'view')) {
-            $priorExam = $this->examinationModel->select('id')
+            if (!$retry) {
+                $id = (int) $appointmentContext['id'];
+                $existing = $this->examinationModel->getAssociatedByAppointmentIdsForClinic((int) $clinicId, [$id]);
+                $action = (new \App\Services\ClinicalEncounterActionResolver())->resolve(
+                    (int) $clinicId, $appointmentContext, $existing[$id] ?? null, true, false, (string) $returnTo, has_permission('patients', 'view')
+                );
+                if (in_array($action['type'], ['view', 'workspace'], true)) {
+                    return redirect()->to($action['url']);
+                }
+            }
+            $priorExam = $this->examinationModel->select('id')->where('deleted_at', null)
+                ->where('NOT ' . ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
                 ->where('clinic_id', $clinicId)->where('patient_id', $selectedPatient['id'])
                 ->where('status', 'completed')->where('examination_date <=', $appointmentContext['appointment_date'])
                 ->groupStart()->where('appointment_id', null)->orWhere('appointment_id !=', $appointmentContext['id'])->groupEnd()
@@ -156,7 +167,6 @@ class Examination extends BaseController
             'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'validation' => \Config\Services::validation(),
-            'loadSelect2' => true,
             'return_to' => $returnTo
         ];
 
@@ -195,6 +205,36 @@ class Examination extends BaseController
         return redirect()->to(base_url($path . '?retry=' . $token));
     }
 
+    private const MIN_COMPLAINT = 10;
+
+    private static function noteInput(array $post): array
+    {
+        $raw = $post['chief_complaint'] ?? null;
+        $text = is_string($raw) ? preg_replace('/^\s+|\s+$/u', '', $raw) : null;
+        if ($text === null) {
+            $post['chief_complaint'] = '';
+            return $post;
+        }
+        $post['chief_complaint'] = ExaminationNoteGovernanceService::visibleLength($text) >= self::MIN_COMPLAINT ? $text : '';
+        return $post;
+    }
+
+    private const NOTE_RULES = [
+        'patient_id' => 'required|integer',
+        'examination_date' => 'required|valid_date',
+        'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
+        'chief_complaint' => 'required|min_length[' . self::MIN_COMPLAINT . ']|max_length[500]',
+    ];
+
+    private const NOTE_ERRORS = [
+        'patient_id' => ['required'=>'Examination.choose_patient', 'integer'=>'Examination.choose_patient'],
+        'examination_date' => ['required'=>'Examination.enter_date', 'valid_date'=>'Examination.enter_date'],
+        'examination_type' => ['required'=>'Examination.choose_type', 'in_list'=>'Examination.choose_type'],
+        'chief_complaint' => ['required'=>'Examination.describe_complaint', 'min_length'=>'Examination.describe_complaint',
+            'max_length'=>'Examination.describe_complaint'],
+        'appointment_id' => ['integer'=>'Examination.choose_visit'],
+    ];
+
     private function saveNewExamination(?int $copyFrom = null)
     {
         $clinicId = (int) session()->get('active_clinic_id');
@@ -202,15 +242,10 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $rules = [
-            'patient_id' => 'required|integer',
-            'examination_date' => 'required|valid_date',
-            'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
-            'chief_complaint' => 'required|min_length[10]|max_length[500]',
-            'appointment_id' => 'permit_empty|integer',
-        ];
+        $rules = self::NOTE_RULES + ['appointment_id' => 'permit_empty|integer'];
 
-        if (!$this->validate($rules)) {
+        $note = self::noteInput($this->request->getPost());
+        if (!$this->validateData($note, $rules, self::NOTE_ERRORS)) {
             return $this->retryNewExamination($copyFrom, $this->validator->getErrors());
         }
 
@@ -236,7 +271,7 @@ class Examination extends BaseController
             'appointment_id' => $appointmentContext['id'] ?? null,
             'examination_date' => $examinationDate,
             'examination_type' => $this->request->getPost('examination_type'),
-            'chief_complaint' => $this->request->getPost('chief_complaint'),
+            'chief_complaint' => $note['chief_complaint'],
             'history_of_present_illness' => $this->request->getPost('history_of_present_illness'),
             'dental_history' => $this->request->getPost('dental_history'),
             'clinical_findings' => $this->request->getPost('clinical_findings'),
@@ -272,6 +307,13 @@ class Examination extends BaseController
             return $this->retryNewExamination($copyFrom, [], $e->getMessage());
         }
         if ($examinationId = $inserted) {
+            if ($this->request->getPost('after_save') === 'treatment' && !empty($examinationData['appointment_id'])
+                && has_permission('treatments', 'create')) {
+                return $this->redirectAfterWorkflow('treatment/create?' . http_build_query([
+                    'patient_id'=>$examinationData['patient_id'], 'appointment_id'=>$examinationData['appointment_id'],
+                    'examination_id'=>$examinationId,
+                ]), [], null, false)->with('success', lang('Studio.noticeExamCreated'));
+            }
             if ($this->request->getPost('after_save') === 'odontogram') {
                 return $this->redirectAfterWorkflow(
                     'odontogram/' . (int) $examinationData['patient_id'] . '?examination_id=' . $examinationId . '&return_to=examination/' . $examinationId,
@@ -308,11 +350,9 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('patients', 'patients.id = examinations.patient_id')
+        $examination = $this->examinationModel->visibleForClinic($clinicId)
+            ->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('users', 'users.id = examinations.created_by', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId)
             ->where('examinations.id', $id)
             ->first();
         
@@ -330,6 +370,7 @@ class Examination extends BaseController
         if ($signature) {
             $examination = $note + ['treating_name_snapshot' => null] + $examination;
         }
+        $enteredInError = ExaminationError::marked($addenda);
         $path = 'examination/' . (int) $id;
         $retry = null;
         $token = $this->request->getGet('retry');
@@ -362,8 +403,11 @@ class Examination extends BaseController
             ->where('examination_id', $examination['id'])
             ->orderBy('created_at', 'DESC')
             ->first();
+        $errorReview = $signature && !$enteredInError && has_permission('examinations', 'edit')
+            ? ExaminationError::review($this->db, (int)$clinicId, (int)$id, ($addenda ? end($addenda) : $signature)['content_hash'])
+            : null;
         $moneyTrail = has_permission('finance', 'view')
-            ? (new MoneyTrailService())->forExamination((int) $clinicId, (int) $examination['id'])
+            ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forExamination((int) $clinicId, (int) $examination['id'], $errorReview)
             : [];
         if (!$moneyTrail && has_permission('finance', 'create')) {
             $moneyTrail['charge_lines'] = (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $examination['patient_id']);
@@ -372,7 +416,7 @@ class Examination extends BaseController
         }
         $invoiceableChargeLines = array_values(array_filter(
             $moneyTrail['charge_lines'] ?? [],
-            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isInvoiceable($row)
         ));
 
         try {
@@ -382,6 +426,7 @@ class Examination extends BaseController
             $chartInvalid = true;
         }
         $data = [
+            'versions' => (new \App\Services\ClinicalVersions($this->db))->page('examination', $examination, $this->request->getGet('versions')),
             'title' => 'Examination Details - ' . $examination['examination_id'],
             'examination' => $examination,
             'next_appointment' => $nextAppointment,
@@ -394,6 +439,8 @@ class Examination extends BaseController
                 ->where('patient_id', $examination['patient_id'])->where('deleted_at', null)->getTreatmentsByExamination($id),
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getGet('return_to'), (int) ($examination['appointment_id'] ?? 0)),
+            'enteredInError' => $enteredInError,
+            'errorReview' => $errorReview ? array_intersect_key($errorReview, array_flip(['revision','charges','documents'])) : null,
             'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
             'record_revision' => !$signature && has_permission('examinations', 'edit')
                 ? ExaminationNoteGovernanceService::revision($examination) : null,
@@ -410,7 +457,9 @@ class Examination extends BaseController
 
     private function resolveReturnTo(int $patientId, $returnToRaw, int $appointmentId = 0): ?string
     {
-        if ($appointmentId > 0 && $returnToRaw === 'appointment/' . $appointmentId && has_permission('appointments', 'view')) {
+        if ($patientId > 0 && $appointmentId > 0
+            && in_array($returnToRaw, ["appointment/$appointmentId", "appointment/$appointmentId?return_to=dashboard"], true)
+            && has_permission('appointments', 'view')) {
             return $returnToRaw;
         }
         if (!is_string($returnToRaw)) return null;
@@ -443,7 +492,7 @@ class Examination extends BaseController
         }
 
         // S4-02f-FIX2: Use scoped query
-        $examination = $this->examinationModel->where('clinic_id', $clinicId)->find($id);
+        $examination = $this->examinationModel->visibleForClinic($clinicId)->select('examinations.*')->where('examinations.id', $id)->first();
         
         if (!$examination) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
@@ -502,7 +551,6 @@ class Examination extends BaseController
             'selected_patient_id' => $patient['id'] ?? null,
             'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
-            'loadSelect2' => true,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $returnTo, (int) ($examination['appointment_id'] ?? 0))
         ];
@@ -594,13 +642,6 @@ class Examination extends BaseController
                 ->with('error', lang(!empty($examination['appointment_id']) ? 'DoctorScheduleSettings.linkedPatient' : 'Examination.history_patient_locked'));
         }
 
-        $rules = [
-            'patient_id' => 'required|integer',
-            'examination_date' => 'required|valid_date',
-            'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
-            'chief_complaint' => 'required|min_length[10]|max_length[500]'
-        ];
-
         // The session's previous URL and old input can belong to another open note.
         $reviewed = $this->reviewedRecordRevision();
         $retry = function (array $errors = [], ?string $error = null, bool $conflict = false) use ($path, $examination, $returnTo, $query, $reviewed) {
@@ -624,7 +665,8 @@ class Examination extends BaseController
             }
             return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
         };
-        if (!$this->validate($rules)) {
+        $note = self::noteInput($this->request->getPost());
+        if (!$this->validateData($note, self::NOTE_RULES, self::NOTE_ERRORS)) {
             if (!RecordRevision::matches($reviewed, ExaminationNoteGovernanceService::revision($examination))) {
                 return $conflict();
             }
@@ -636,7 +678,7 @@ class Examination extends BaseController
             'patient_id' => $this->request->getPost('patient_id'),
             'examination_date' => $this->request->getPost('examination_date'),
             'examination_type' => $this->request->getPost('examination_type'),
-            'chief_complaint' => $this->request->getPost('chief_complaint'),
+            'chief_complaint' => $note['chief_complaint'],
             'history_of_present_illness' => $this->request->getPost('history_of_present_illness'),
             'dental_history' => $this->request->getPost('dental_history'),
             'clinical_findings' => $this->request->getPost('clinical_findings'),
@@ -663,6 +705,7 @@ class Examination extends BaseController
                     if (!$this->examinationModel->update($id, $examinationData)) {
                         throw new \RuntimeException('Examination narrative update failed.');
                     }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('examination', $locked, (int)$actorUserId);
                     $patient = $this->patientModel->where('clinic_id', $clinicId)->find($examinationData['patient_id']);
                     if (!$patient) { throw new \RuntimeException('Examination patient unavailable.'); }
                     $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
@@ -770,7 +813,7 @@ class Examination extends BaseController
         }
 
         // Scoped check
-        $examination = $this->examinationModel->where('clinic_id', $clinicId)->find($id);
+        $examination = $this->examinationModel->visibleForClinic($clinicId)->select('examinations.*')->where('examinations.id', $id)->first();
         
         if (!$examination) {
             return $this->response->setJSON(['error' => 'Examination not found']);
@@ -844,6 +887,7 @@ class Examination extends BaseController
                         || !$this->activityLogger->logExaminationActivity('complete', $id, 'Examination completed.')) {
                         throw new \RuntimeException('Required examination completion write failed.');
                     }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('examination', $locked, (int)$actorUserId);
                     $completed = (string) $locked['status'] !== 'completed';
                     if ($completed) {
                         $this->odontogramSnapshotService->capturePatientBaselineSnapshot(
@@ -913,6 +957,29 @@ class Examination extends BaseController
         }
     }
 
+    public function markEnteredInError($id)
+    {
+        $clinic = (int) session('active_clinic_id');
+        $actor = $this->getCurrentUser();
+        if (!$clinic || empty($actor->id) || !has_permission('examinations', 'view')
+            || !$this->examinationModel->where('clinic_id', $clinic)->find($id)) {
+            throw PageNotFoundException::forPageNotFound();
+        }
+        $target = base_url('examination/' . (int)$id);
+        $revision = $this->request->getPost('error_revision');
+        try {
+            if ($this->request->getPost('confirm_error') !== '1' || !is_string($revision)) {
+                throw new DomainException();
+            }
+            $this->noteGovernanceService->markEnteredInError($clinic, (int)$id, (int)$actor->id,
+                trim($actor->first_name . ' ' . $actor->last_name) ?: ('User #' . $actor->id), $revision);
+        } catch (DomainException) {
+            return redirect()->to($target)->with('error', lang('Studio.recordNeedsReview'));
+        }
+        $this->activityLogger->logExaminationActivity('add_note_addendum', (int)$id, 'Signed examination marked entered in error.');
+        return redirect()->to($target);
+    }
+
     public function addClinicalNoteAddendum($id)
     {
         $clinicId = (int) session()->get('active_clinic_id');
@@ -923,8 +990,10 @@ class Examination extends BaseController
         }
 
         $target = base_url('examination/' . (int) $id);
-        $reason = (string) $this->request->getPost('reason');
-        $body = (string) $this->request->getPost('body');
+        $reason = $this->request->getPost('reason');
+        $body = $this->request->getPost('body');
+        if (!is_string($reason)) $reason = '';
+        if (!is_string($body)) $body = '';
         try {
             $actorName = trim((string) ($actor->first_name ?? '') . ' ' . (string) ($actor->last_name ?? ''));
             $this->noteGovernanceService->addAddendum(
@@ -957,8 +1026,8 @@ class Examination extends BaseController
                 'draft' => [
                     'reason' => mb_substr($reason, 0, 255), 'body' => mb_substr($body, 0, 10000),
                     'focus' => match (true) {
-                        trim($reason) === '', mb_strlen(trim($reason)) > 255 => 'note_addendum_reason',
-                        mb_strlen(trim($body)) < 3, mb_strlen(trim($body)) > 10000 => 'note_addendum_body',
+                        ExaminationNoteGovernanceService::visibleLength($reason) === 0, mb_strlen(trim($reason)) > 255 => 'note_addendum_reason',
+                        ExaminationNoteGovernanceService::visibleLength($body) < 3, mb_strlen(trim($body)) > 10000 => 'note_addendum_body',
                         default => 'addendum-feedback',
                     },
                 ],
@@ -1025,8 +1094,9 @@ class Examination extends BaseController
                 ]);
             }
             
-            // Get filtered count
-            $filteredRecords = $this->examinationModel->countExaminationsByClinic($clinicId, $searchValue, $documentationFilter);
+            $filteredRecords = $searchValue === '' && $documentationFilter === ''
+                ? $totalRecords
+                : $this->examinationModel->countExaminationsByClinic($clinicId, $searchValue, $documentationFilter);
             
             // Get data (scoped)
             $examinations = $this->examinationModel->getExaminationsByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir, $documentationFilter);
@@ -1043,7 +1113,7 @@ class Examination extends BaseController
                     'examination_date_formatted' => formatDate($examination['examination_date'] ?? ''),
                     'examination_time_formatted' => '',
                     'examination_type' => $examination['examination_type'] ?? '',
-                    'status' => $examination['status'] ?? '',
+                    'status' => !empty($examination['entered_in_error']) ? 'entered_in_error' : ($examination['status'] ?? ''),
                     'chief_complaint' => $examination['chief_complaint'] ?? '',
                     'id' => intval($examination['id'] ?? 0),
                     'patient_id' => intval($examination['patient_id'] ?? 0),
@@ -1057,8 +1127,8 @@ class Examination extends BaseController
             
             return $this->response->setJSON([
                 'draw' => $draw,
-                'recordsTotal' => $totalRecords,
-                'recordsFiltered' => $filteredRecords,
+                'recordsTotal' => (string) $totalRecords,
+                'recordsFiltered' => (string) $filteredRecords,
                 'data' => $data
             ]);
             
@@ -1090,107 +1160,6 @@ class Examination extends BaseController
         return $this->response->setJSON($stats);
     }
 
-    public function testDataTables()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        // Simple test to verify the endpoint works
-        return $this->response->setJSON([
-            'draw' => 1,
-            'recordsTotal' => 0,
-            'recordsFiltered' => 0,
-            'data' => [],
-            'message' => 'DataTables endpoint is working'
-        ]);
-    }
-
-    public function debugDataTables()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-            }
-
-            $debugData = $this->examinationModel->getDebugDataByClinic($clinicId);
-            
-            return $this->response->setJSON([
-                'success' => true,
-                'debug' => $debugData
-            ]);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Examination debug list failed: event=EXAM_DEBUG_LIST_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->response->setJSON([
-                'error' => lang('Examination.error_loading_data'),
-            ]);
-        }
-    }
-
-    public function createSampleData()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId) {
-                return $this->response->setStatusCode(403)->setJSON(['error' => 'TENANT_CONTEXT_REQUIRED']);
-            }
-
-            // Check if we have patients first
-            $patientCount = $this->patientModel->where('clinic_id', $clinicId)->countAllResults();
-            if ($patientCount == 0) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => 'No patients found. Please create patients first.'
-                ]);
-            }
-            
-            // Get first few patients
-            $patients = $this->patientModel->where('clinic_id', $clinicId)->limit(3)->findAll();
-            
-            // Create sample examinations
-            $sampleExaminations = [];
-            $currentUser = $this->getCurrentUser();
-            $currentUserId = $currentUser ? (int) $currentUser->id : (session()->get('user_id') ? (int) session()->get('user_id') : null);
-
-            foreach ($patients as $index => $patient) {
-                $sampleExaminations[] = [
-                    'patient_id' => $patient['id'],
-                    'examination_id' => 'EXM' . date('Ymd') . str_pad($index + 1, 3, '0', STR_PAD_LEFT),
-                    'examination_date' => date('Y-m-d H:i:s', strtotime('-' . $index . ' days')),
-                    'examination_type' => ['initial', 'periodic', 'emergency'][$index % 3],
-                    'chief_complaint' => 'Sample complaint ' . ($index + 1),
-                    'status' => ['pending', 'completed', 'in_progress'][$index % 3],
-                    'created_by' => $currentUserId,
-                    'created_at' => date('Y-m-d H:i:s'),
-                    'updated_at' => date('Y-m-d H:i:s')
-                ];
-            }
-            
-            $this->examinationModel->insertBatchByClinic($clinicId, $sampleExaminations);
-            
-            return $this->response->setJSON([
-                'success' => true,
-                'message' => 'Sample examination data created successfully',
-                'count' => count($sampleExaminations)
-            ]);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Examination sample creation failed: event=EXAM_SAMPLE_DATA_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => lang('Examination.error_loading_data'),
-            ]);
-        }
-    }
-
     public function print($id)
     {
         $clinic = (int) session('active_clinic_id');
@@ -1208,6 +1177,18 @@ class Examination extends BaseController
             ->where('patients.clinic_id', $clinic)->where('patients.deleted_at', null)->where('examinations.deleted_at', null)->first();
         if (!$exam) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $unavailable = static fn() => $response->setStatusCode(409)->setBody(view('examination/confirm_print', [
+            'printPath' => "examination/$id", 'archiveUnavailable' => true,
+        ]));
+        // Check before archive lookup, including requests issued before the correction.
+        try {
+            [, , $entries] = $this->noteGovernanceService->printableNote($clinic, $exam);
+            if (ExaminationError::marked($entries)) {
+                return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
+            }
+        } catch (DomainException|\JsonException) {
+            return $unavailable();
         }
         if (!$this->request->is('post')) {
             return $response->setBody(view('examination/confirm_print', [
@@ -1227,9 +1208,10 @@ class Examination extends BaseController
             $html = $archive->deliver($key, $clinic, $actor, $exam, fn() => $this->renderReport($clinic, $exam));
         } catch (\Throwable $error) {
             log_message('warning', 'Examination print unavailable for record {id}', ['id' => $id]);
-            return $response->setStatusCode(409)->setBody(view('examination/confirm_print', [
-                'printPath' => "examination/$id", 'archiveUnavailable' => true,
-            ]));
+            return $unavailable();
+        }
+        if (ExaminationError::blocked($this->db, $clinic, (int)$id, false)) {
+            return $response->setStatusCode(409)->setBody(lang('ClinicalReview.enteredError'));
         }
         return $response->setBody(str_replace('</body>', '<script>window.print()</script></body>', $html));
     }
@@ -1258,7 +1240,7 @@ class Examination extends BaseController
         if (!$clinic || !$this->hasPermission('examinations', 'view')) {
             return $this->response->setStatusCode(403);
         }
-        $source = $this->examinationModel->where('clinic_id', $clinic)->find($id);
+        $source = $this->examinationModel->visibleForClinic($clinic)->select('examinations.*')->where('examinations.id', $id)->first();
         if (!$source || !($patient = $this->patientModel->where('clinic_id', $clinic)->find($source['patient_id']))) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }
@@ -1399,7 +1381,7 @@ class Examination extends BaseController
                     'end' => $examination['examination_date'],
                     'date_label' => formatDate($examination['examination_date']),
                     'allDay' => true,
-                    'status' => $examination['status'] ?? 'scheduled',
+                    'status' => !empty($examination['entered_in_error']) ? 'entered_in_error' : ($examination['status'] ?? 'scheduled'),
                     'patient_id' => $examination['patient_id'],
                     'examination_type' => $examination['examination_type'] ?? 'General',
                     'duration' => 30,

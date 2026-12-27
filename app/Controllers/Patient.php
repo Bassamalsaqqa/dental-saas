@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\FormRetry;
+use App\Services\PatientIntake;
 use App\Libraries\PatientAttachmentCatalog;
 use App\Libraries\PatientProfileReview;
 use App\Libraries\PatientRegistrationKey;
@@ -221,49 +222,6 @@ class Patient extends BaseController
     }
 
     /**
-     * Simple test method to check if data is available
-     */
-    public function testSimple()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            log_message('debug', 'Patient testSimple method called');
-            
-            // Get all patients without any filters
-            $patients = $this->patientModel->findAll();
-            log_message('debug', 'Patient testSimple - Found ' . count($patients) . ' patients');
-            
-            if (empty($patients)) {
-                return $this->response->setJSON([
-                    'success' => false,
-                    'message' => 'No patients found',
-                    'count' => 0
-                ]);
-            }
-            
-            // Return first patient summary without logging PHI payload
-            $firstPatient = $patients[0];
-
-            return $this->response->setJSON([
-                'success' => true,
-                'message' => 'Patients found',
-                'count' => count($patients),
-                'first_patient' => $firstPatient
-            ]);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Patient testSimple failed: event=PATIENT_TEST_SIMPLE_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => lang('UI.patientListLoadFailed'),
-            ]);
-        }
-    }
-
-    /**
      * Get patients data for server-side processing
      */
     public function getData()
@@ -286,10 +244,10 @@ class Patient extends BaseController
             $searchValue = trim($params['search']['value'] ?? '');
             $orderDir = strtolower($params['order'][0]['dir'] ?? '') === 'asc' ? 'asc' : 'desc';
 
-            $totalRecords = $this->patientModel->forClinic($clinicId)->countAllResults();
+            $page = $this->patientModel->forClinic($clinicId)->where('deleted_at', null);
+            $totalRecords = $page->countAllResults(false);
             log_message('debug', 'Patient getData - Total records (scoped): ' . $totalRecords);
 
-            $page = $this->patientModel->forClinic($clinicId);
             $filteredRecords = $totalRecords;
             if ($totalRecords > 0 && $searchValue !== '') {
                 $page->groupStart()
@@ -297,7 +255,7 @@ class Patient extends BaseController
                     ->orLike('last_name', $searchValue)
                     ->orLike('CONCAT(first_name, " ", last_name)', $searchValue)
                     ->orLike('email', $searchValue)
-                    ->orLike('phone', SettingsService::normalizeToLatinDigits($searchValue))
+                    ->orMatchPhone($searchValue)
                     ->orLike('patient_id', $searchValue)
                     ->orLike('city', $searchValue)
                     ->groupEnd();
@@ -346,7 +304,7 @@ class Patient extends BaseController
                     'id' => intval($patient['id'] ?? 0),
                     'patient_id' => $patient['patient_id'] ?? '',
                     'name' => trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')),
-                    'gender' => strtolower((string) ($patient['gender'] ?? 'other')),
+                    'gender' => strtolower((string) ($patient['gender'] ?? '')),
                     'email' => $patient['email'] ?? '',
                     'phone' => $patient['phone'] ?? '',
                     'status' => $patient['status'] ?? 'active',
@@ -424,7 +382,7 @@ class Patient extends BaseController
         } elseif ($message === 'UI.validationReviewHighlightedFields' && $retry['locale'] !== $this->request->getLocale()) {
             $input = $retry['draft'];
             $input['email'] = trim($input['email'] ?? '');
-            $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+            $this->validateData($input, $this->getPatientValidationRules($input), $this->getPatientValidationMessages());
             $errors = $this->validator->getErrors();
         }
         $errors = $this->orderPatientValidationErrors($errors, false); return $this->view('patient/create', [
@@ -436,7 +394,6 @@ class Patient extends BaseController
             'languageRetry' => $retry['languageRetry'] ?? null,
             'languageRetryPath' => 'patient/create',
             'return_to' => $returnTo,
-            'loadSelect2' => true,
         ]);
     }
 
@@ -447,7 +404,7 @@ class Patient extends BaseController
         // Never offer a stale submission or an unconfirmed insert for resubmission.
         if (!in_array($message, ['Studio.patientIntakeDenied', 'Studio.createUnconfirmed'], true)) {
             $data['draft'] = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', 'booking_only', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number', 'post_submit_action',
             ]);
             if (is_string($data['draft']['phone'] ?? null)) {
@@ -544,6 +501,11 @@ class Patient extends BaseController
         // a form key retain their original contract. CI serializes the session writes.
         $attempt = $this->request->getPost('registration_key');
         $contract = $this->request->getPost('registration_contract');
+        $stage = $this->request->getPost('booking_only');
+        if ($stage !== null && ($stage !== '1' || !$this->request->isAJAX() || $contract !== 'issued'
+            || !$this->hasPermission('appointments', 'create') || !$this->hasPermission('patients', 'view'))) {
+            return $this->unresolvedRegistration();
+        }
         if ($contract !== null && ($contract !== 'issued' || $attempt === null)) {
             return $this->unresolvedRegistration();
         }
@@ -553,7 +515,7 @@ class Patient extends BaseController
             }
             $attempts = session()->get('patient_registrations') ?? [];
             $fields = FormRetry::fields($this->request, [
-                ...PatientProfileReview::FIELDS, ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
+                ...PatientProfileReview::FIELDS, 'short_intake', 'no_phone', 'booking_only', ...array_keys(self::ALERT_FIELDS), ...array_values(self::ALERT_FIELDS),
                 'insurance_provider', 'insurance_number',
             ]);
             $fingerprint = hash('sha256', serialize([StudioContext::marker(), $fields]));
@@ -593,7 +555,7 @@ class Patient extends BaseController
             // Use 'patients_active_max' explicitly
             $planGuard->assertQuota((int) $clinicId, 'patients_active_max', 1);
 
-            $rules = $this->getPatientValidationRules();
+            $rules = $this->getPatientValidationRules($this->request->getPost());
 
             $validationMessages = $this->getPatientValidationMessages();
             
@@ -624,14 +586,14 @@ class Patient extends BaseController
                 $email = null;
             }
 
-            $phone = (string) $validationData['phone'];
+            $phone = ($validationData['phone'] ?? '') === '' ? null : (string) $validationData['phone'];
             $confirmation = $validationData['confirm_shared_phone'] ?? null;
             $confirmed = is_string($confirmation) && SettingsService::normalizeToLatinDigits($confirmation) === $phone;
             $errors = [];
             if ($this->patientModel->emailExistsInClinic($email, (int) $clinicId)) {
                 $errors['email'] = lang('UI.patientEmailInClinic');
             } elseif (($attempt !== null || ($validationData['review_phone'] ?? null) === '1')
-                && !$confirmed
+                && $phone !== null && !$confirmed
                 && $this->hasPermission('patients', 'view')
                 && $this->patientModel->activePhoneInClinic((int) $clinicId, $phone)) {
                 $errors['confirm_shared_phone'] = lang('Studio.phoneAlreadyUsed');
@@ -710,7 +672,7 @@ class Patient extends BaseController
                 'email' => $email,
                 'phone' => $phone,
                 'date_of_birth' => $this->normalizePostedDateOnly('date_of_birth'),
-                'gender' => $this->request->getPost('gender'),
+                'gender' => $this->request->getPost('gender') ?: null,
                 'city' => $this->request->getPost('city'),
                 'medical_history' => $legacyMedicalHistory,
                 'allergies' => $legacyAllergies,
@@ -736,6 +698,21 @@ class Patient extends BaseController
                 'status' => 'active',
                 'created_by' => $currentUserId
             ];
+
+            if ($stage === '1') {
+                // No persistent record until scheduling accepts the doctor's and room's availability.
+                if (!$db->transRollback() || (int) $db->transDepth !== 0) {
+                    $rollbackFailed = true;
+                    throw new \RuntimeException('Unable to close intake validation.');
+                }
+                $transStarted = false;
+                $reference = \App\Libraries\BookingPatient::stage($patientData, $confirmed);
+                PatientRegistrationKey::consume($attempt);
+                return $this->response->setJSON([
+                    'success'=>true, 'pending_patient'=>$reference,
+                    'registration_key'=>PatientRegistrationKey::issue(), 'csrf_token'=>csrf_hash(),
+                ]);
+            }
 
             if ($this->patientModel->insert($patientData)) {
                 $patientId = (int) $this->patientModel->getInsertID();
@@ -835,6 +812,169 @@ class Patient extends BaseController
         }
     }
 
+    public function quotation($id)
+    {
+        $clinic = (int) session('active_clinic_id');
+        if (!$clinic || !has_permission('finance', 'view') || !has_permission('treatments', 'view')) {
+            return $this->response->setStatusCode(403)->setBody('');
+        }
+        $patient = $this->patientModel->select('patient_id, first_name, last_name')->where('clinic_id', $clinic)->find($id);
+        if (!$patient) {
+            throw new \CodeIgniter\Exceptions\PageNotFoundException();
+        }
+        $lines = (new \App\Services\ClinicalChargeLineService())->plannedCharges($clinic, (int) $id);
+        foreach ($lines as $line) {
+            if (!\App\Services\ClinicalChargeLineService::invoiceCurrency([$line])) {
+                return $this->response->noCache()->setStatusCode(409)->setBody(esc(lang('Finance.providerCurrencyUnavailable')));
+            }
+        }
+        $zone = (new \App\Services\ClinicSchedulingSettings(\Config\Database::connect()))->timezone($clinic);
+        return $this->response->noCache()->setBody(view('treatment/quotation', [
+            'today'=>\App\Services\ClinicTemporalPolicyService::now($zone)->format('Y-m-d'),
+            'patient'=>$patient, 'lines'=>$lines, 'clinic'=>settings()->getClinicInfo(),
+        ]));
+    }
+
+    /** Reuse the patient ledger for discovery. Only a locked review can authorize an application. */
+    public function applyCredit($id)
+    {
+        $renderedClinicId = (int)session('active_clinic_id');
+        $actor = (int)session('user_id');
+        $id = \App\Services\ClinicSchedulingSettings::positiveInt($id);
+        $db = $this->patientModel->db;
+        $access = new \App\Services\PermissionService($db);
+        $post = $this->request->is('post');
+        if (!$id || !$access->allowsClinicWork($actor, $renderedClinicId)
+            || !$access->hasPermission($actor, 'finance', 'view') || !$access->hasPermission($actor, 'finance', 'edit')
+            || ($post && (!StudioContext::matchesSubmission($this->request)
+                || $this->request->getPost('rendered_clinic_id') !== (string)$renderedClinicId))) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $patient = $this->patientModel->select('id, patient_id, first_name, last_name')->where('clinic_id', $renderedClinicId)->find($id);
+        if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        $this->response->noCache();
+        $scope = "credit_{$renderedClinicId}_{$actor}_{$id}_" . StudioContext::marker() . '_';
+        $service = new \App\Services\ReceiptAllocation($db);
+        $return = $this->request->getGet('return_to');
+        if (!is_string($return) || !PatientHistoryReturn::isDestination($id, $return)
+            || !str_contains($return, '?tab=finances')) $return = "patient/$id?tab=finances";
+        $draft = $review = null;
+        $message = null;
+        $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page'), 100000) ?? 1;
+        if ($post) {
+            $input = $this->request->getPost();
+            $key = $input['key'] ?? null;
+            $held = is_string($key) && preg_match('/^[a-f0-9]{32}$/D', $key) ? session()->getTempdata($scope.$key) : null;
+            if (($held['expires'] ?? 0) <= time()) return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            $return = $held['return'];
+            $page = $held['page'];
+            $draft = array_intersect_key($input, $held['draft']);
+            if (count($draft) !== count($held['draft']) || !is_array($draft['amounts'] ?? null)
+                || array_keys($draft['amounts']) !== array_keys($held['draft']['amounts'])
+                || array_filter([...array_values($draft['amounts']), $draft['reason'], $draft['note'], $draft['invoice']],
+                    static fn($value) => !is_string($value) || strlen($value) > 1000)) {
+                return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            }
+            $exact = !isset($input['suggest']) && isset($held['revision']) && ($input['confirm'] ?? null) === '1'
+                && $draft['amounts'] === $held['draft']['amounts'] && $draft['reason'] === $held['draft']['reason']
+                && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice'];
+            if (!$exact && !empty($held['retry'])) {
+                $draft = $held['draft'];
+                return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return')
+                    + ['message'=>'creditUncertain', 'retry'=>true]);
+            }
+            if ($exact) {
+                try {
+                    $result = $service->applyCredit($renderedClinicId, $actor, $id, $held['terms'], $held['revision']);
+                    return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $result['replayed'] ? 'creditReplayed' : 'creditSaved');
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    $message = $service::conflictMessageKey($error->reason);
+                    if (in_array($error->reason, ['CREDIT_PERIOD_CLOSED', 'CREDIT_REVIEW_REQUIRED', 'CREDIT_ROLLED_BACK'], true)) {
+                        unset($held['revision'], $held['retry']);
+                        $held['display']['review'] = null;
+                        session()->set($scope.$key, $held);
+                        return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return', 'message'));
+                    }
+                } catch (\Throwable $error) {
+                    // Preserve the original tempdata deadline and key for exact recovery only.
+                    session()->set($scope.$key, ['retry'=>true] + $held);
+                    return view('patient/credit', $held['display'] + compact('patient', 'renderedClinicId', 'key', 'draft', 'return')
+                        + ['message'=>'creditUncertain', 'retry'=>true]);
+                }
+            }
+        }
+        $today = \App\Services\ClinicWorkflowFormatter::forClinic($db, $renderedClinicId)->currentDate();
+        $unit = (new \App\Services\FinanceBookedCurrency($db))->reportingUnit($renderedClinicId);
+        if (!$unit || !$service::correctionsAvailable($db)) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $unit ? 'writesDisabled' : 'locked');
+        }
+        $target = $draft['invoice'] ?? $this->request->getGet('invoice');
+        $invoiceId = \App\Services\ClinicSchedulingSettings::positiveInt($target);
+        if ($target !== null && !$invoiceId) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+        }
+        $sources = $service->availableSources($renderedClinicId, $id, $unit, $today);
+        $available = array_sum(array_column($sources, 'free'));
+        $limited = count($sources) > $service::MAX_LEG_COUNT;
+        $sources = array_slice($sources, 0, $service::MAX_LEG_COUNT, true);
+        $choices = $service->annotateChoices($renderedClinicId, $id, $unit, $today,
+            (new \App\Services\FinanceStatementReadService($db))->openInvoices($renderedClinicId, $id, $unit, $page, true, $invoiceId));
+        $invoices = array_column(array_filter($choices['rows'], static fn($row) => $row['eligible']), null, 'id');
+        if ($invoiceId && !isset($invoices[$invoiceId])) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+        }
+        $page = $choices['page'];
+        $pages = $choices['pages'];
+        $key = bin2hex(random_bytes(16));
+        $terms = null;
+        if ($sources && $invoices) {
+            $invoiceId ??= array_key_first($invoices);
+            $due = \App\Services\InvoiceCorrectionMoney::nonNegative($invoices[$invoiceId]['due']);
+            if ($draft && array_diff_key($draft['amounts'], $sources)) {
+                return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            }
+            if (!$draft || ($input['suggest'] ?? null) === '1') {
+                $draft ??= ['invoice'=>(string)$invoiceId, 'reason'=>lang('ReceiptLink.creditReason'), 'note'=>''];
+                $draft['amounts'] = $service::suggestedAmounts($sources, $due);
+            }
+            $draft['amounts'] = array_replace(array_fill_keys(array_keys($sources), ''), $draft['amounts']);
+            $splits = [];
+            foreach ($draft['amounts'] as $source=>$amount) {
+                if (trim($amount) !== '') $splits[] = ['receipt'=>$source, 'amount'=>$amount];
+            }
+            $terms = compact('key', 'unit', 'splits') + array_diff_key($draft, ['amounts'=>true]);
+            if (!$message) {
+                try {
+                    $review = $service->applyCredit($renderedClinicId, $actor, $id, $terms);
+                    if ($review['date'] !== $today || $review['change']['number'] !== $invoices[$draft['invoice']]['number']
+                        || $review['change']['before'] !== $invoices[$draft['invoice']]['due']
+                        || array_slice($review['identity'], 0, 3) !== [$patient['patient_id'], $patient['first_name'], $patient['last_name']]) {
+                        throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                    }
+                    foreach ($review['sources'] as $source=>$proof) {
+                        if ($proof['number'] !== $sources[$source]['number'] || $proof['original_receipt_date'] !== $sources[$source]['date']
+                            || $proof['available_before'] !== \App\Services\InvoiceCorrectionMoney::decimal($sources[$source]['free'])) {
+                            throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                        }
+                    }
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    $review = null;
+                    $message = $service::conflictMessageKey($error->reason);
+                } catch (\Throwable $error) {
+                    $review = null;
+                    $message = 'locked';
+                }
+            }
+        } else {
+            $message ??= 'noEligibleActions';
+        }
+        $title = lang('ReceiptLink.applyCredit');
+        $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages', 'available', 'limited');
+        if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
+            + ['revision'=>$review['current'] ?? null, 'expires'=>time() + 600], 600);
+        return view('patient/credit', $display + compact('patient', 'renderedClinicId', 'key', 'draft', 'return', 'message', 'post'));
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -879,7 +1019,9 @@ class Patient extends BaseController
                 ->findAll();
             $attachments = array_map(\App\Libraries\PatientAttachmentReview::forWorkspace(...), $attachments);
 
-            $storageUsageBytes = $this->attachmentModel->getTotalSizeByClinic($clinicId);
+            if ($storageLimitGb > 0) {
+                $storageUsageBytes = $this->attachmentModel->getTotalSizeByClinic($clinicId);
+            }
         }
 
         // Resolve exact links against this clinic and patient's existing list. A stale selection
@@ -951,14 +1093,21 @@ class Patient extends BaseController
             $historyQuery['before'] = $savedHistory['before'];
         }
         $historyDb = \Config\Database::connect();
-        $canViewFinance = has_permission('finance', 'view');
-        $canCreateFinance = has_permission('finance', 'create');
+        $permissions = new \App\Services\PermissionService($historyDb);
+        $ledgerActor = (int) ($this->getCurrentUser()->id ?? 0);
+        $access = $permissions->readPermissions($ledgerActor, [
+            'remove'=>['patients','delete'], 'edit'=>['finance','edit'],
+            'finance'=>['finance','view'], 'balance'=>['finance','patient_balance'], 'bill'=>['finance','create'], 'treat'=>['treatments','create'],
+            'examine'=>['examinations','create'], 'book'=>['appointments','create'],
+        ], patientFinance: true);
+        $canViewFinance = $access['finance'];
+        $canCreateFinance = $access['bill'];
         $financeRetry = $canCreateFinance
             ? FormRetry::take(session(), 'patient/' . (int) $id . '/finance', $this->request->getGet('retry'))
             : null;
-        $canCreateTreatment = has_permission('treatments', 'create');
-        $canChooseDoctor = $canCreateTreatment || has_permission('examinations', 'create');
-        $booking = has_permission('appointments', 'create')
+        $canCreateTreatment = $access['treat'];
+        $canChooseDoctor = $canCreateTreatment || $access['examine'];
+        $booking = $access['book']
             ? \App\Services\ProviderDirectoryService::bookingContextForView((int) $clinicId) : null;
         // Booking and clinical entry use the same active roster. A room lookup failure
         // should not disable clinical entry when the roster itself is available.
@@ -967,11 +1116,15 @@ class Patient extends BaseController
             $doctors = (new \App\Services\ProviderDirectoryService())->listForClinic((int) $clinicId);
         }
         $drawerDraft = $canCreateTreatment ? \App\Services\TreatmentStock::drawerDraft((int) $id) : [];
-        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance);
+        $teamEarnings = $canViewFinance && ($access['teamView'] ?? $permissions->maySeeTeamEarnings($ledgerActor));
+        $historyService = new \App\Services\PatientWorkspaceHistoryService($historyDb, $canViewFinance, $teamEarnings);
         $historyLimit = 100;
+        $ledgerLoaded = $canViewFinance && $historyQuery['tab'] === 'finances';
         $historyPages = [];
         try {
             foreach (['timeline' => null, 'examinations' => 'examination', 'appointments' => 'appointment', 'treatments' => 'treatment'] as $section => $type) {
+                // The ledger has its own chronology. Load clinical pages when their tab opens.
+                if ($ledgerLoaded) break;
                 // A complete timeline already contains each section in its canonical order.
                 if ($type !== null && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null) {
                     $historyPages[$section] = [
@@ -1004,11 +1157,13 @@ class Patient extends BaseController
         $clinicNow = \App\Services\ClinicTemporalPolicyService::now($clinicTimezone);
         $clinicToday = $clinicNow->format('Y-m-d');
         $clinicNowTime = $clinicNow->format('H:i:s');
-        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime, false);
+        $completeTimeline = !$ledgerLoaded && $historyQuery['before'] === null && $historyPages['timeline']['next'] === null;
+        $historySummary = $historyService->summary((int) $clinicId, (int) $id, $clinicToday, $clinicNowTime,
+            false, $completeTimeline ? $historyRows['timeline'] : null);
         $historySummary['clinic_today'] = $clinicToday;
         $historySummary['clinic_now_time'] = $clinicNowTime;
         $historyDates = [];
-        foreach (array_merge($appointments, $historyRows['timeline']['appointments']) as $historyAppointment) {
+        foreach (array_merge($appointments, $historyRows['timeline']['appointments'] ?? []) as $historyAppointment) {
             if (\App\Services\ClinicSchedulingSettings::validDate($historyAppointment['appointment_date'] ?? null)) {
                 $historyDates[] = $historyAppointment['appointment_date'];
             }
@@ -1021,41 +1176,38 @@ class Patient extends BaseController
         $ledgerPage = max(1, (int) $this->request->getGet('ledger_page'));
         $ledgerSort = (int) ($this->request->getGet('ledger_sort') ?? 0);
         $ledgerDirection = $this->request->getGet('ledger_dir') === 'asc' ? 'asc' : 'desc';
-        $moneyTrail = $canViewFinance ? (new MoneyTrailService($historyDb))->forPatient((int) $clinicId, (int) $id) : [];
+        $balanceOnly = !$canViewFinance && $access['balance'];
+        $readBalance = $balanceOnly && $this->request->getGet('balance') === '1';
+        $moneyTrail = [];
+        if ($readBalance) {
+            $moneyTrail = (new MoneyTrailService($historyDb))->forPatient((int)$clinicId, (int)$id, true);
+        } elseif ($canViewFinance) {
+            $trail = new MoneyTrailService($historyDb, $teamEarnings);
+            $moneyTrail = $ledgerLoaded ? $trail->forPatient((int) $clinicId, (int) $id)
+                : $trail->forPatientTimeline((int) $clinicId, (int) $id, $historyPages['timeline']['items'], $completeTimeline);
+        }
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
-        $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
-        $directIds = array_fill_keys(array_column(array_filter($finances,
-            static fn(array $row): bool => !empty($row['standalone_receipt'])
-        ), 'id'), true);
-        $invoiceIds = array_fill_keys(array_column(array_filter($finances,
-            static fn(array $row): bool => ($row['transaction_type'] ?? '') === 'invoice'
-        ), 'id'), true);
-        $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
-            static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
-                || (isset($directIds[$row['finance_id']]) && in_array($row['type'] ?? '', ['void', 'refund'], true))
-        );
-
         $patientAccount = null;
         $receiptRestrictions = [];
-        if ($canViewFinance) {
-            $positions = (new \App\Services\FinanceObligationReadService($historyDb))
-                ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
-            $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
-                $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday
-            );
-            $ledgerLoaded = count($finances) + count($financeSettlements) <= 100 || ($historyQuery['tab'] ?? '') === 'finances';
-            if ($ledgerLoaded) {
-                // Only the full trail includes unexpected children on unlinked receipts.
-                $paymentsByFinance = [];
-                foreach ($moneyTrail['payment_rows'] as $payment) {
-                    $paymentsByFinance[$payment['finance_id']][] = $payment;
-                }
-                $receiptRestrictions = (new \App\Services\ReceiptAllocation($historyDb))
-                    ->batchLedgerRestrictions((int) $clinicId, $finances, $clinicToday, $paymentsByFinance);
+        if (!$ledgerLoaded && !$readBalance) {
+            [$finances, , $financeSettlements] = MoneyTrailService::patientLedgerRows($moneyTrail);
+            if ($canViewFinance) {
+                $positions = (new \App\Services\FinanceObligationReadService($historyDb))
+                    ->patientPositions((int) $clinicId, (int) $id);
+                $patientAccount = \App\Services\FinanceDocumentSummary::invoiceShortcuts(
+                    $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $finances
+                );
             }
+        } else {
+            ['finances'=>$finances, 'invoiceIds'=>$invoiceIds, 'financeSettlements'=>$financeSettlements,
+                'patientAccount'=>$patientAccount, 'positions'=>$positions, 'receiptCredits'=>$receiptCredits,
+                'receiptRestrictions'=>$receiptRestrictions, 'paymentsByFinance'=>$paymentsByFinance]
+                = (new MoneyTrailService($historyDb))->patientLedgerAccount(
+                    (int)$clinicId, (int)$id, (string) settings()->get('currency', 'ILS'), $clinicToday, $moneyTrail
+                );
             if ($ledgerLoaded && $financeSettlements
-                && !session('global_mode') && has_permission('finance', 'edit')) {
+                && !session('global_mode') && $access['edit']) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>
                     isset($invoiceIds[$row['id']], $paymentsByFinance[$row['id']]));
                 $financeBooking = new \App\Services\FinanceBookedCurrency($historyDb);
@@ -1066,6 +1218,11 @@ class Patient extends BaseController
                     foreach ($compatible as $invoiceId => $verified) {
                         if (isset($patientAccount['invoices'][$invoiceId])) {
                             $patientAccount['invoices'][$invoiceId]['booking_compatible'] = $verified;
+                            if ($verified && isset($positions[$invoiceId]) && $patientAccount['invoices'][$invoiceId]['due'] !== null) {
+                                $patientAccount['invoices'][$invoiceId]['reversible'] = \App\Services\FinanceObligationReadService::reversiblePayments(
+                                    $positions[$invoiceId], $paymentsByFinance[$invoiceId]
+                                );
+                            }
                         }
                     }
                 }
@@ -1078,23 +1235,49 @@ class Patient extends BaseController
             $odontogram = [];
         }
         $whatsAppIdentity = $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id);
+        if ($canViewFinance && $access['edit'] && !empty($patientAccount['eligible']) && (!$financeRetry || $ledgerLoaded)) {
+            $receipts ??= new \App\Services\ReceiptAllocation($historyDb);
+            $ledger = $ledgerLoaded ? [$finances, $receiptCredits] : null;
+            if (isset($moneyTrail['receipt_children'])) {
+                $ledger = ['documents'=>$finances, 'children'=>$moneyTrail['receipt_children']];
+            }
+            $targets = $ledgerLoaded ? [] : null;
+            $offer = $receipts->creditOffer((int)$clinicId, (int)$id,
+                array_keys($patientAccount['eligible']), $ledger, positions: $positions, allocationTargets: $targets);
+            if (!$financeRetry) $patientAccount['credit_offer'] = $offer;
+            if ($ledgerLoaded) $patientAccount['allocation_targets'] = $targets;
+        }
+        unset($moneyTrail['receipt_children']);
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,
             'patient' => $patient,
-            'removal_revision' => has_permission('patients', 'delete')
+            'removal_revision' => $access['remove']
                 ? (new ParentRemovalReview($this->patientModel->db))->details('patients', $patient) : null,
             'workspace_history' => ['limit' => $historyLimit, 'query' => $historyQuery, 'pages' => $historyPages, 'rows' => $historyRows, 'summary' => $historySummary, 'same_day' => $historySameDay],
             'examinations' => $examinations,
             'appointments' => $appointments,
-            'finances' => $finances,
-            'finance_settlements' => $financeSettlements,
-            'receipt_restrictions' => $receiptRestrictions,
-            'patient_account' => $patientAccount,
+            'balance_only' => $balanceOnly,
+            'balance_summary' => $readBalance ? array_intersect_key($patientAccount, ['net_cents'=>true,'unit'=>true]) : null,
+            'finances' => $canViewFinance ? $finances : [],
+            'finance_settlements' => $canViewFinance ? $financeSettlements : [],
+            'canAllocateProvider' => $canCreateFinance && ($access['teamCreate'] ?? $permissions->maySeeTeamEarnings($ledgerActor, 'create')),
+            'commission_review' => $canCreateFinance && (new \App\Services\ProviderEarnings($historyDb))->enabled(),
+            'receipt_corrections_enabled' => $canViewFinance && \App\Services\ReceiptAllocation::correctionsAvailable($historyDb),
+            'receipt_restrictions' => $canViewFinance ? $receiptRestrictions : [],
+            'invoice_corrections' => $ledgerLoaded && $canCreateFinance && $finances
+                && config('InvoiceCorrections')->enabled && config('InvoiceCorrections')->documentMode === 'operational'
+                && (new \App\Services\InvoiceCorrectionService($historyDb))->supportsSchema(),
+            'credit_message' => $ledgerLoaded ? session()->getFlashdata("credit_{$clinicId}_{$ledgerActor}_{$id}_" . StudioContext::marker() . '_message') : null,
+            'correction_actor' => $ledgerActor,
+            'correction_extended' => $ledgerLoaded && $access['edit'] && $finances
+                && ($access['correctOthers'] ?? \App\Services\ReceiptReplacement::mayCorrectOthers($permissions, $ledgerActor)),
+            'patient_account' => $canViewFinance ? $patientAccount : null,
+            'defer_ledger' => !$ledgerLoaded,
             'ledger_page' => $ledgerPage,
             'ledger_sort' => $ledgerSort >= 0 && $ledgerSort <= 6 ? $ledgerSort : 0,
             'ledger_dir' => $ledgerDirection,
-            'money_trail' => $moneyTrail,
+            'money_trail' => $canViewFinance ? $moneyTrail : [],
             'chart_invalid' => $chartInvalid,
             'odontogram' => $odontogram,
             'odontogram_stats' => $this->odontogramModel->buildStatsFromRows($odontogram),
@@ -1116,7 +1299,8 @@ class Patient extends BaseController
             'patient_treatment_draft' => $drawerDraft,
             'financeRetry' => $financeRetry,
             'languageRetry' => $financeRetry['languageRetry'] ?? null,
-            'patient_command_inventory_items' => \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []),
+            'patient_command_inventory_items' => $canCreateTreatment && \App\Services\TreatmentStock::canRecord($this->patientModel->db)
+                ? \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []) : null,
             'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId, $doctors) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
             'patient_command_liquidity_account_options' => $canCreateFinance ? $this->getPatientCommandLiquidityAccountOptions() : [],
@@ -1139,7 +1323,6 @@ class Patient extends BaseController
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
             ),
-            'loadSelect2' => true,
         ];
 
         $data['workspace_history'] += PatientHistoryReturn::remember(session(), (int) $id, $historyQuery) + [
@@ -1153,7 +1336,7 @@ class Patient extends BaseController
 
         // Inactivity alone is not evidence that this workflow archived the file.
         if (($patient['status'] ?? null) === 'inactive' && has_permission('patients', 'edit')
-            && has_permission('patients', 'delete') && $this->archivedHere((int) $clinicId, (int) $id)) {
+            && $access['remove'] && $this->archivedHere((int) $clinicId, (int) $id)) {
             $reviews = (new ParentRemovalReview($this->patientModel->db))->patientDirectory([$patient]);
             $data['restore_revision'] = $reviews[(int) $id] ?? null;
         }
@@ -1531,9 +1714,9 @@ class Patient extends BaseController
         }
     }
 
-    private function getPatientValidationRules(): array
+    private function getPatientValidationRules(array $input, ?array $existing = null): array
     {
-        return [
+        $rules = [
             'first_name' => [
                 'label' => 'UI.patientFirstName',
                 'rules' => 'required|min_length[2]|max_length[50]',
@@ -1559,6 +1742,13 @@ class Patient extends BaseController
                 'rules' => 'required|in_list[male,female,other]',
             ],
         ];
+        if ($existing !== null || (($input['short_intake'] ?? null) === '1' && PatientIntake::available())) {
+            foreach (PatientIntake::optionalFields($input, $existing) as $field) {
+                $rules[$field]['rules'] = str_replace('required|', 'permit_empty|', $rules[$field]['rules']);
+                $this->patientModel->setValidationRule($field, $rules[$field]['rules']);
+            }
+        }
+        return $rules;
     }
 
     private function getPatientValidationMessages(): array
@@ -1619,7 +1809,7 @@ class Patient extends BaseController
             } else {
                 $input = $retry['draft'];
                 $input['email'] = trim($input['email'] ?? '');
-                $this->validateData($input, $this->getPatientValidationRules(), $this->getPatientValidationMessages());
+                $this->validateData($input, $this->getPatientValidationRules($input, $patient), $this->getPatientValidationMessages());
                 $retry['errors'] = $this->validator->getErrors();
             }
         }
@@ -1777,7 +1967,7 @@ class Patient extends BaseController
         if (isset($patientData['email'])) {
             $patientData['email'] = trim($patientData['email']);
         }
-        if (!$this->validateData($patientData, $this->getPatientValidationRules(), $this->getPatientValidationMessages())) {
+        if (!$this->validateData($patientData, $this->getPatientValidationRules($patientData, $patient), $this->getPatientValidationMessages())) {
             return $retry('UI.validationReviewHighlightedFields', $this->orderPatientValidationErrors($this->validator->getErrors(), true));
         }
         if ($this->patientModel->emailExistsInClinic($patientData['email'] ?? '', (int) $clinicId, (int) $id)) {
@@ -1787,6 +1977,9 @@ class Patient extends BaseController
             $patientData['email'] = null;
         }
         $patientData['date_of_birth'] = $this->normalizePostedDateOnly('date_of_birth');
+        foreach (PatientIntake::optionalFields($patientData, $patient) as $missing) {
+            unset($patientData[$missing]);
+        }
 
         try {
             \App\Services\PatientWriteLock::run($this->patientModel->db, (int) $clinicId, (int) $id,
@@ -1982,169 +2175,6 @@ class Patient extends BaseController
         }
 
         return $this->response->setJSON($patient);
-    }
-
-    public function testAjax()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        $this->response->setContentType('application/json');
-        return $this->response->setJSON([
-            'success' => true,
-            'message' => 'AJAX test successful',
-            'timestamp' => date('Y-m-d H:i:s')
-        ]);
-    }
-
-    /**
-     * Test DataTables endpoint
-     */
-    public function testDataTables()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            $this->response->setContentType('application/json');
-            
-            // Simple test data
-            $data = [
-                'draw' => intval($this->request->getGet('draw') ?? 1),
-                'recordsTotal' => 1,
-                'recordsFiltered' => 1,
-                'data' => [
-                    [
-                        'patient_id' => 'TEST001',
-                        'name' => 'Test Patient',
-                        'email' => 'test@example.com',
-                        'phone' => '123-456-7890',
-                        'age' => 30,
-                        'status' => 'Active',
-                        'examinations' => 0,
-                        'last_visit' => 'Never',
-                        'created_at' => date('M j, Y'),
-                        'actions' => 1
-                    ]
-                ]
-            ];
-            
-            return $this->response->setJSON($data);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Patient testDataTables failed: event=PATIENT_TEST_DATATABLES_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->response->setJSON([
-                'draw' => 1,
-                'recordsTotal' => 0,
-                'recordsFiltered' => 0,
-                'data' => [],
-                'error' => lang('UI.patientListLoadFailed'),
-            ]);
-        }
-    }
-
-
-    /**
-     * Test endpoint to verify DataTables endpoint is working
-     */
-    public function testEndpoint()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        $this->response->setContentType('application/json');
-        
-        // Test if we can get patients from database
-        try {
-            $patients = $this->patientModel->limit(2)->find();
-            $totalPatients = $this->patientModel->countAllResults(false);
-            
-            $data = [];
-            foreach ($patients as $patient) {
-                $age = 0;
-                if (!empty($patient['date_of_birth']) && $patient['date_of_birth'] !== '0000-00-00') {
-                    try {
-                        $dob = new \DateTime($patient['date_of_birth']);
-                        $now = new \DateTime();
-                        $age = $now->diff($dob)->y;
-                    } catch (\Exception $e) {
-                        $age = 0;
-                    }
-                }
-                
-                $data[] = [
-                    'patient_id' => $patient['patient_id'] ?? 'N/A',
-                    'name' => trim(($patient['first_name'] ?? '') . ' ' . ($patient['last_name'] ?? '')),
-                    'email' => $patient['email'] ?: 'N/A',
-                    'phone' => $patient['phone'] ?: 'N/A',
-                    'status' => ucfirst($patient['status'] ?? 'unknown'),
-                    'examinations' => 0,
-                    'actions' => $patient['id'] ?? 0
-                ];
-            }
-            
-            $response = [
-                'draw' => 1,
-                'recordsTotal' => $totalPatients,
-                'recordsFiltered' => count($data),
-                'data' => $data,
-                'debug' => [
-                    'total_patients' => $totalPatients,
-                    'returned_count' => count($data),
-                ]
-            ];
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Patient testEndpoint failed: event=PATIENT_TEST_ENDPOINT_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            $response = [
-                'draw' => 1,
-                'recordsTotal' => 0,
-                'recordsFiltered' => 0,
-                'data' => [],
-                'error' => lang('UI.patientListLoadFailed'),
-            ];
-        }
-        
-        return $this->response->setJSON($response);
-    }
-
-    /**
-     * Test database connection and data retrieval
-     */
-    public function testDatabase()
-    {
-        \App\Libraries\DiagnosticAccess::requireTestProcess();
-
-        try {
-            $this->response->setContentType('application/json');
-            
-            // Test basic query
-            $patients = $this->patientModel->select('id, patient_id, first_name, last_name, email, phone, status, created_at')
-                ->where('deleted_at', null)
-                ->limit(5)
-                ->find();
-            
-            $response = [
-                'success' => true,
-                'message' => 'Database connection successful',
-                'patient_count' => count($patients),
-                'patients' => $patients,
-                'timestamp' => date('Y-m-d H:i:s') 
-            ];
-            
-            return $this->response->setJSON($response);
-            
-        } catch (\Exception $e) {
-            log_message('error', 'Patient testDatabase failed: event=PATIENT_TEST_DATABASE_FAILED exception={exception}', [
-                'exception' => get_class($e),
-            ]);
-            return $this->response->setJSON([
-                'success' => false,
-                'error' => lang('UI.patientListLoadFailed'),
-                'timestamp' => date('Y-m-d H:i:s')
-            ]);
-        }
     }
 
     /**

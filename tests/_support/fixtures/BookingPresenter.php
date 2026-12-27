@@ -23,10 +23,20 @@ function old($key, $default = null) {
 }
 function getAppointmentDuration() { return 30; }
 function has_permission($module, $action) {
+    if ($module === 'patients' && $GLOBALS['scenario'] === 'clinic-registration') return true;
     if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
     if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;
     return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
-function session($key) { return null; }
+require_once APPPATH.'Libraries/ApiRuntimeContext.php';
+require APPPATH.'Libraries/BookingDraft.php';
+require APPPATH.'Libraries/StudioContext.php';
+function session($key = null) {
+    if ($key !== null) return ['user_id' => 5, 'active_clinic_id' => 8][$key] ?? null;
+    return new class {
+        public function getTempKeys() { return []; }
+        public function setTempdata($key, $value, $ttl) {}
+    };
+}
 function site_url($path) { return base_url($path); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function csrf_field() { return '<input type="hidden" name="csrf_test" value="synthetic">'; }
@@ -52,8 +62,9 @@ if (in_array($scenario, ['user-show', 'user-paused', 'user-staff'], true)) {
         $current_user = (object)['id' => 1];
         $membership_status = 'active';
         $is_self = false;
-        $canViewFinance = true;
-        $canEditFinance = true;
+        $teamFinance = true;
+        $canEditTeamFinance = true;
+        $effectiveAccess = [];
         $canEditUsers = true;
         $canDeleteUsers = false;
         $provider_finance_summary = ['provider_share_total' => 1000, 'provider_paid_total' => 600, 'provider_balance_total' => 400, 'payout_count' => 3];
@@ -167,10 +178,13 @@ if ($scenario === 'edit') {
     $booking_context = ['enabled'=>true,'schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],'chair_options'=>[]];
     $errors = ['appointment_time' => 'The appointment_time field is required.'];
 }
-if (in_array($scenario,['clinic-create','clinic-multiple','clinic-edit','clinic-locked'],true)) {
+$studioIcon = static fn(string $name) => '';
+$bookingIntake = $scenario === 'clinic-registration';
+if (in_array($scenario,['clinic-registration','clinic-create','clinic-multiple','clinic-edit','clinic-locked'],true)) {
     $editing=in_array($scenario,['clinic-edit','clinic-locked'],true);
     $booking_context=['enabled'=>true,'mode'=>'clinic_only','schema_ready'=>true,'providers'=>[['user_id'=>11,'name'=>'Synthetic Doctor']],
         'rooms'=>[['id'=>31,'name'=>'غرفة ١'],['id'=>32,'name'=>'Room two']], 'chair_options'=>[]];
+    if ($scenario==='clinic-registration') $booking_context['providers'][0]['preferred_room_id']=32;
     if ($scenario==='clinic-create') $booking_context['rooms']=[$booking_context['rooms'][0]];
     if ($scenario==='clinic-multiple') $booking_context['providers'][]=['user_id'=>12,'name'=>'Other Doctor'];
     if ($editing) {

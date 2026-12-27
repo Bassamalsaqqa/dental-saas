@@ -217,11 +217,13 @@ class StorageService
         // Share the clinic lock with staged reports. A storage or publication failure
         // must not refund the independently committed monthly admission.
         $db = $this->exportDb;
-        $this->beginReportAdmission($db, $clinicId, 'exports', 1);
+        $blocked = static fn() => ExaminationError::outputBlocked($db, (int)$clinicId, (string)$entityType,
+            (int)$entityId, (string)$purpose, (string)$fileName, true);
+        $charge = $this->beginReportAdmission($db, $clinicId, 'exports', 1, [], $blocked);
         $this->commitReportAdmission($db, 'charge');
         $this->beginReportAdmission($db, $clinicId, 'storage_gb', strlen($content), [
             'entity_type' => $entityType, 'entity_id' => $entityId, 'purpose' => $purpose,
-        ]);
+        ], $blocked, $charge);
         $undo = null;
         try {
             $row = $this->writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, $clinical, $undo);
@@ -365,7 +367,7 @@ class StorageService
 
     /** On success the caller owns the transaction until charge or publication commits. */
     private function beginReportAdmission(\CodeIgniter\Database\BaseConnection $db, int $clinicId,
-        string $metric, int $delta, array $meta = []): void
+        string $metric, int $delta, array $meta = [], ?callable $blocked = null, ?array $charge = null): ?array
     {
         if ($db->transDepth !== 0 || !$db->transStatus() || !$db->transBegin()) {
             throw new \RuntimeException('Report admission unavailable.');
@@ -374,6 +376,21 @@ class StorageService
             // Lock before the first consistent read, even when the usage row does not exist yet.
             if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRow()) {
                 throw new \RuntimeException('Report clinic unavailable.');
+            }
+            // A wrong-file correction can win the clinic lock between admission and publication.
+            if ($blocked && $blocked()) {
+                if (isset($charge['usage_id'])) {
+                    // Undo only this metered admission, even across a month boundary. Unlimited plans never charged.
+                    $released = $db->table('plan_usage')->where([
+                        'id'=>$charge['usage_id'], 'clinic_id'=>$clinicId, 'metric_key'=>'exports',
+                        'period_start'=>$charge['period_start'], 'metric_value >'=>0,
+                    ])->decrement('metric_value', 1);
+                    if (!$released || $db->affectedRows() !== 1 || !$db->transStatus()) {
+                        throw new \RuntimeException('Export usage release unconfirmed.');
+                    }
+                    $this->commitReportAdmission($db, 'release');
+                }
+                throw new \RuntimeException('Examination no longer printable.');
             }
             try {
                 $result = $this->planGuard->assertQuota($clinicId, $metric, $delta, $meta);
@@ -390,6 +407,7 @@ class StorageService
             if (!$db->transStatus()) {
                 throw new \RuntimeException('Report quota check failed.');
             }
+            return is_array($result) ? $result : null;
         } catch (\Throwable $error) {
             if ($db->transDepth > 0) {
                 $db->transRollback();

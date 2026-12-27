@@ -106,7 +106,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->db->table('plans')->where('id', $this->plan)->delete();
         }
         session()->remove(['identity', 'email', 'user_id', 'last_check', 'active_clinic_id', 'active_clinic_role_id',
-            'active_clinic_membership_id', 'cp_ui_locale', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
+            'active_clinic_membership_id', 'cp_ui_locale', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id', 'impersonation_visit']);
         parent::tearDown();
     }
 
@@ -811,6 +811,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'), 'assigned_by' => $this->actor, 'is_active' => 1]);
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->actor)->delete();
+        $this->assertFalse($this->service()->authorizeActor($this->clinicA, $this->actor, 'edit')['authorized']);
+        session()->set('impersonation_visit', \App\Libraries\ImpersonationVisit::create($this->actor, $this->clinicA));
         $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole));
         $this->assertTrue($result['success'], json_encode($result));
         $this->assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);
@@ -859,8 +861,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             'first_name'=>'Updated', 'last_name'=>'Fixture', 'email'=>$this->prefix.'-actor@example.test', 'phone'=>'',
         ])->assertRedirectTo(site_url('profile'));
         self::assertSame('Updated', $this->db->table('users')->where('id',$this->actor)->get()->getRow('first_name'));
-        $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->actorRole])->assertStatus(200);
-        $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->staffRole])->assertStatus(422);
+        $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$this->actorRole])->assertStatus(409);
+        foreach ([$this->actorRole=>200, $this->staffRole=>422] as $role=>$status) {
+            $this->postWithCsrf($path . '/inline-update-role', ['role_id'=>$role,
+                'record_revision'=>$this->membershipRevision($this->clinicA,$this->actor),
+                'role_reviews'=>json_encode([$role=>$this->roleReview($role)])])->assertStatus($status);
+        }
         $this->postWithCsrf($path . '/update', ['role'=>$this->staffRole]);
         self::assertSame($before, $this->membership($this->clinicA, $this->actor));
         $this->postWithCsrf('/users/' . $this->target . '/update', ['role'=>$this->actorRole,
@@ -2309,8 +2315,13 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 $locale = $snapshot['ui_locale'] ?? 'en';
                 $dir = $locale === 'ar' ? 'rtl' : 'ltr';
                 self::assertStringContainsString('<html lang="'.$locale.'" dir="'.$dir.'">', $body);
-                self::assertStringContainsString('<h1>'.esc($before['first_name'].' '.$before['last_name']).'</h1>', $body);
-                self::assertStringContainsString($before['patient_id'], $body);
+                $dom = new \DOMDocument();
+                $dom->loadHTML($body, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+                $identity = new \DOMXPath($dom);
+                self::assertSame($before['first_name'].' '.$before['last_name'],
+                    $identity->evaluate('string(//header[@class="patient-identity"]//h1[@dir="auto"])'));
+                self::assertSame($before['patient_id'],
+                    $identity->evaluate('string(//header[@class="patient-identity"]//bdi[@dir="ltr"])'));
             }
         }
         self::assertSame($before, $row());
@@ -2372,6 +2383,48 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($foreign, $this->membership($b, $this->target));
     }
 
+    public function testPausedLoginRejectsDutyEditsAndRequiresReviewOfLegacyAssignments(): void
+    {
+        $this->installMembershipRoles();
+        $clinic = $this->clinicA;
+        $doctor = $this->user('paused-duties');
+        $this->db->table('roles')->where('id', $this->staffRole)->update(['is_doctor'=>1]);
+        $this->member($clinic, $doctor, $this->staffRole);
+        $mid = (int)$this->membership($clinic, $doctor)['id'];
+        $extra = $this->customRole('stock', $clinic);
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$extra,'permission_id'=>$permission,'granted'=>1]);
+        $service = $this->service();
+        $assign = fn(string $revision) => $service->replaceRole($clinic, $doctor, $this->staffRole, $this->actor,
+            $revision, $this->roleReview($this->staffRole), [$extra=>$this->roleReview($extra)]);
+        $review = fn() => $this->membershipRevision($clinic, $doctor);
+        $old = $review();
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', [])['success']);
+        self::assertFalse($assign($old)['success']);
+        self::assertSame('login_paused', $assign($review())['code']);
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+
+        $stale = $this->loginReview($clinic, $doctor);
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid, 'role_id'=>$extra]);
+        $blocked = $service->replaceRole($clinic, $doctor, $this->staffRole, $this->actor,
+            $review(), $this->roleReview($this->staffRole));
+        self::assertFalse($blocked['success']);
+        self::assertSame('paused_primary', $blocked['code']);
+        self::assertSame(lang('UserRole.pausedPrimary'), $blocked['message']);
+        $resume = fn(array $input) => $service->manageDoctor($clinic, $doctor, $this->actor, 'resume', $input)['success'];
+        $confirm = ['clear_paused_duties'=>'1'];
+        self::assertFalse($resume($stale + $confirm));
+        self::assertFalse($resume($this->loginReview($clinic, $doctor)));
+        self::assertSame([$extra], array_keys(MembershipReview::links([$mid], $this->db)[$mid]));
+        self::assertSame(0, (int)$this->db->table('users')->where('id', $doctor)->get()->getRow('active'));
+        self::assertTrue($resume($this->loginReview($clinic, $doctor) + $confirm));
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+        self::assertFalse($assign($old)['success']);
+        self::assertTrue($assign($review())['success']);
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', $this->loginReview($clinic, $doctor))['success']);
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+    }
+
     public function testSignedInLocalDoctorSuspensionAndRecovery(): void
     {
         $this->grantSearchPermissions();
@@ -2392,7 +2445,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($original, $row());
         self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($clinic, $doctor));
         $this->assertPatientAccess($this->signedIn($this->actor, $clinic), $patient);
-        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', [])['success']);
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'resume', $this->loginReview($clinic, $doctor))['success']);
         $this->assertPatientAccess($this->signedIn($doctor, $clinic), $patient);
         self::assertSame($original, $row());
     }
@@ -2584,7 +2637,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertNotNull((new \App\Services\ProviderDirectoryService())->findBookable($this->clinicA, $doctor));
         $this->login();
         $password = bin2hex(random_bytes(12));
-        self::assertTrue($this->service()->manageDoctor($this->clinicA, $doctor, $this->actor, 'grant', [
+        self::assertTrue($this->service()->manageDoctor($this->clinicA, $doctor, $this->actor, 'grant', $this->loginReview($this->clinicA, $doctor) + [
             'email'=>$this->prefix.'-roster@example.test', 'password'=>$password, 'password_confirm'=>$password,
         ])['success']);
         self::assertTrue(password_verify($password, $account()['password']));
@@ -2795,7 +2848,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         foreach (['grant','disable','resume'] as $intent) {
             $page = $this->page($profile);
             $fields = $this->submission($page, '//form[.//input[@name="doctor_action" and @value="'.$intent.'"]]',
-                $path.'/doctor', $intent === 'grant' ? $credentials : [], ['doctor_action'=>$intent]);
+                $path.'/doctor', $intent === 'grant' ? $credentials : [], ['doctor_action'=>$intent] + ($intent === 'disable' ? [] : $this->loginReview($clinic, $id)));
             $reply = $this->submit(...$fields);
             $reply->assertRedirectTo(site_url($profile));
             $saved = $this->page($profile);
@@ -2885,7 +2938,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $check(true, false);
             self::assertSame($auth, [$account(), $groups(), $expiry()]);
             self::assertSame($original, $history());
-            self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'resume', [])['success']);
+            self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'resume', $this->loginReview($clinic, $id))['success']);
             $check(true, true);
             self::assertTrue($this->service()->manageDoctor($clinic, $id, $this->actor, 'disable', [])['success']);
             $this->membershipAction($id, $suspendedDeparture);
@@ -2981,6 +3034,15 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
                 || ($control->hasAttribute('disabled') && in_array($name, ['email','password','password_confirm'], true)))) {
                 continue;
             }
+            if ($name === 'additional_roles[]') {
+                self::assertSame('checkbox', $control->getAttribute('type'));
+                $value = $control->getAttribute('value');
+                if (in_array($value, $values['additional_roles'] ?? [], true)) {
+                    self::assertFalse($control->hasAttribute('disabled'));
+                    $data['additional_roles'][] = $value;
+                }
+                continue;
+            }
             if ($control->getAttribute('type') === 'radio') {
                 self::assertArrayHasKey($name, $values);
                 if ($control->getAttribute('value') !== $values[$name]) {
@@ -3035,6 +3097,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $selected = (int) ($values['role'] ?? $values['role_id'] ?? $hidden['role']);
             self::assertSame($this->roleReview($selected), MembershipReview::selected($data['role_reviews'], $selected));
             $hidden['role_reviews'] = $data['role_reviews'];
+            if (isset($data['roles_complete'])) $hidden['roles_complete'] = '1';
         }
         $hidden = \Tests\Support\StudioFormInputs::fill($path, $hidden);
         self::assertEqualsCanonicalizing([$token, ...array_keys($values), ...array_keys($hidden)], array_keys($data));
@@ -3292,6 +3355,278 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($taken, $model->identityErrors($systemIdentity, $this->clinicA, null));
     }
 
+    private function installMembershipRoles(): \App\Database\Migrations\AddClinicMembershipRoles
+    {
+        require_once APPPATH.'Database/Migrations/2026-12-27-070000_AddClinicMembershipRoles.php';
+        $migration = new \App\Database\Migrations\AddClinicMembershipRoles(Database::forge($this->db));
+        if (!$this->db->tableExists('clinic_membership_roles')) {
+            // Exercise a reviewed scalar submission on a legacy synthetic baseline before expansion.
+            $before = $this->membershipRevision($this->clinicA, $this->target);
+            self::assertTrue($this->service()->replaceRole($this->clinicA, $this->target, $this->staffRole,
+                $this->actor, $before, $this->roleReview($this->staffRole))['success']);
+            self::assertSame([], MembershipReview::links([$this->membership($this->clinicA,$this->target)['id']], $this->db));
+        }
+        $member = $this->membership($this->clinicA, $this->target);
+        $migration->up();
+        $this->db->resetDataCache();
+        self::assertSame($member, $this->membership($this->clinicA, $this->target));
+        return $migration;
+    }
+
+    public function testMembershipRoleMigrationAndSelfReview(): void
+    {
+        $migration = $this->installMembershipRoles();
+        $migration->up();
+        $indexes = $this->db->query("SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) AS columns_list
+            FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='clinic_membership_roles'
+            AND non_unique=0 GROUP BY index_name")->getResultArray();
+        self::assertContains('membership_id,role_id', array_column($indexes, 'columns_list'));
+        $keys = $this->db->query("SELECT referenced_table_name AS parent_table, delete_rule AS rule_name
+            FROM information_schema.referential_constraints WHERE constraint_schema=DATABASE()
+            AND table_name='clinic_membership_roles'")->getResultArray();
+        self::assertEquals(['clinic_users'=>'CASCADE','roles'=>'RESTRICT'], array_column($keys,'rule_name','parent_table'));
+        $clinic = $this->clinicA;
+        $actor = $this->actor;
+        $mid = $this->membership($clinic,$actor)['id'];
+        $old = $this->membershipRevision($clinic,$actor);
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid,'role_id'=>$this->staffRole]);
+        $fresh = $this->membershipRevision($clinic,$actor);
+        $existing = [$this->staffRole=>$this->roleReview($this->staffRole)];
+        $self = fn($revision,$extras)=>$this->service()->replaceRole($clinic,$actor,$this->actorRole,$actor,
+            $revision,$this->roleReview($this->actorRole),$extras)['code'];
+        self::assertSame('membership_changed',$self($old,[]));
+        self::assertSame('cannot_change_own_role',$self($fresh,[]));
+        self::assertSame('role_unchanged',$self($fresh,$existing));
+        try {
+            $migration->down();
+            self::fail('Rollback must refuse live assignments');
+        } catch (\RuntimeException $error) {
+            self::assertStringContainsString('additional roles', $error->getMessage());
+        }
+        self::assertSame($existing, MembershipReview::links([$mid],$this->db)[$mid]);
+    }
+
+    public function testCreateRetryReviewsExtraDutiesIndependentlyOfMissingPrimary(): void
+    {
+        $this->installMembershipRoles();
+        $this->grantUserView();
+        $stock = $this->customRole('stock', $this->clinicA);
+        $other = $this->customRole('other', $this->clinicA);
+        foreach (['/users/create','/users'] as $path) {
+            $page = $this->page($path);
+            $data = ['role'=>'', 'roles_complete'=>'1',
+                'role_reviews'=>$page->evaluate('string(//input[@name="role_reviews"]/@value)')];
+            if ($path === '/users') $data['source_modal'] = 'studio_users_create';
+            foreach ([[],[$stock],[$stock,$other]] as $checked) {
+                $post = $data;
+                if ($checked) $post['additional_roles'] = array_map('strval',$checked);
+                $failure = $this->postWithCsrf('/users/store',$post);
+                $failure->assertRedirect();
+                if (count($checked) === 2) {
+                    $this->db->table('roles')->where('id',$other)->update(['description'=>'changed '.$path]);
+                    $checked = [$stock];
+                }
+                $retry = $this->page($path.'?'.parse_url($failure->getRedirectUrl(),PHP_URL_QUERY));
+                $actual = [];
+                foreach ($retry->query('//input[@name="additional_roles[]" and @checked]') as $box) {
+                    $actual[] = (int)$box->getAttribute('value');
+                }
+                self::assertSame($checked,$actual,$path);
+                self::assertSame(1,$retry->query('//select[@name="role" and @aria-invalid="true"]')->length);
+            }
+        }
+    }
+
+    public function testEditRetryPreservesReviewedChecksAndEmptySetUntilStale(): void
+    {
+        $this->installMembershipRoles();
+        $this->grantUserView();
+        $path = '/users/'.$this->target;
+        $mid = $this->membership($this->clinicA,$this->target)['id'];
+        $extra = $this->customRole('stock',$this->clinicA);
+        $saved = $this->customRole('saved',$this->clinicA);
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid,'role_id'=>$saved]);
+        $page = $this->page($path.'/edit');
+        $data = [
+            'role'=>'', 'roles_complete'=>'1',
+            'record_revision'=>$page->evaluate('string(//input[@name="record_revision"]/@value)'),
+            'role_reviews'=>$page->evaluate('string(//input[@name="role_reviews"]/@value)'),
+        ];
+        foreach ([[$extra],[],[$extra]] as $index=>$checked) {
+            $post = $data;
+            if ($checked) $post['additional_roles'] = array_map('strval',$checked);
+            $failure = $this->postWithCsrf($path.'/update',$post);
+            $failure->assertRedirect();
+            if ($index === 2) {
+                $this->db->table('roles')->where('id',$extra)->update(['description'=>'Changed after submission']);
+                $checked = [$saved];
+            }
+            $retry = $this->page($path.'/edit?'.parse_url($failure->getRedirectUrl(),PHP_URL_QUERY));
+            $actual = [];
+            foreach ($retry->query('//input[@name="additional_roles[]" and @checked]') as $box) {
+                $actual[] = (int)$box->getAttribute('value');
+            }
+            self::assertSame($checked,$actual);
+            self::assertSame([$saved], array_keys(MembershipReview::links([$mid],$this->db)[$mid]));
+        }
+    }
+
+    public function testSchedulingSharesGlobalRoleReferenceChecksButBlocksRevocation(): void
+    {
+        $this->installMembershipRoles();
+        $role = $this->customRole('shared', null);
+        $member = $this->membership($this->clinicA, $this->target)['id'];
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$member,'role_id'=>$role]);
+        $peer = Database::connect('tests', false);
+        try {
+            $peer->transBegin();
+            $model = new \App\Models\RoleModel($peer);
+            self::assertTrue($model->hasSupplementalAssignments($role, true));
+            $this->db->query('SET SESSION innodb_lock_wait_timeout=2');
+            $this->db->transBegin();
+            $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$this->clinicA]);
+            \App\Services\SchedulingAuthorityLocks::acquire($this->db, $this->clinicA, [$this->target]);
+            $peer->transRollback();
+            $peer->transBegin();
+            self::assertTrue($model->hasSupplementalAssignments($role, true));
+            $peer->transRollback();
+            // Use the same index as scheduling. A role_id-only probe can use a
+            // different covering index and miss an incompatible record lock.
+            self::assertNotEmpty($peer->query('SELECT role_id FROM clinic_membership_roles
+                WHERE membership_id=? AND role_id=? LOCK IN SHARE MODE NOWAIT', [$member,$role])->getRowArray());
+            try {
+                $peer->query('SELECT id FROM clinic_membership_roles WHERE membership_id=? AND role_id=? FOR UPDATE NOWAIT', [$member,$role]);
+                self::fail('Revocation must wait for scheduling');
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException $error) {
+                self::assertSame(1205, $error->getCode());
+            }
+            $this->db->transRollback();
+            self::assertTrue($peer->table('clinic_membership_roles')->where('role_id',$role)->delete());
+        } finally {
+            if ($peer->transDepth) $peer->transRollback();
+            if ($this->db->transDepth) $this->db->transRollback();
+            $this->db->query('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+            $peer->close();
+        }
+    }
+
+    public function testConcurrentMembershipReadersSharePermissionDefinitions(): void
+    {
+        $this->installMembershipRoles();
+        $other = $this->user('peer');
+        $role = $this->customRole('peer', $this->clinicB);
+        $this->member($this->clinicB, $other, $role);
+        $permission = $this->db->table('permissions')->where(['module'=>'users','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$role,'permission_id'=>$permission,'granted'=>1]);
+        $peer = Database::connect('tests', false);
+        try {
+            $this->db->transBegin();
+            $peer->transBegin();
+            foreach ([[$this->db,$this->clinicA,$this->actor],[$peer,$this->clinicB,$other]] as [$db,$clinic,$actor]) {
+                $db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE NOWAIT', [$clinic]);
+                $db->query('SELECT id FROM users WHERE id=? FOR UPDATE NOWAIT', [$actor]);
+                $grants = (new PermissionService($db))->tenantGrants($actor,$clinic,true,true);
+                self::assertArrayHasKey('edit',$grants['users']);
+            }
+        } finally {
+            if ($peer->transDepth) $peer->transRollback();
+            if ($this->db->transDepth) $this->db->transRollback();
+            $peer->close();
+        }
+    }
+
+    #[DataProvider('roleEditLocales')]
+    public function testPlatformReviewedAdditionalRoles(string $locale): void
+    {
+        $this->installMembershipRoles();
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        $mid = $this->membership($clinic,$user)['id'];
+        $extra = $this->customRole('inventory',$clinic);
+        $new = $this->customRole('desk',$clinic);
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid,'role_id'=>$extra]);
+        $operator = $this->platformOperator();
+        session()->remove(['active_clinic_id','active_clinic_role_id','active_clinic_membership_id']);
+        $session = ['identity'=>$this->prefix.'-operator@example.test','user_id'=>$operator,
+            'last_check'=>time(),'global_mode'=>true,'cp_ui_locale'=>$locale];
+        $path = "/controlplane/users/$user";
+        $action = "$path/memberships/$mid/update-role";
+        $form = function () use ($session,$path,$action,$new) {
+            $page = $this->adminSurface($session,$path);
+            $selector = '//form[@action="'.base_url($action).'"]';
+            self::assertSame(2, $page->query($selector.'//input[@name="extra_intent" and @required]')->length);
+            self::assertStringContainsString($this->prefix.'-inventory', $page->query($selector)->item(0)->textContent);
+            $fields = ['role_id'=>(string)$new];
+            foreach ($page->query($selector.'//input[@type="hidden"]') as $input) {
+                $fields[$input->getAttribute('name')] = $input->getAttribute('value');
+            }
+            return $fields;
+        };
+        $foreign = $this->membership($this->clinicB,$user);
+        $old = $form();
+        $this->submit($action,$old)->assertRedirect();
+        self::assertSame($this->staffRole,(int)$this->membership($clinic,$user)['role_id']);
+        $this->submit($action,$form()+['extra_intent'=>'keep'])->assertRedirect();
+        self::assertSame($new,(int)$this->membership($clinic,$user)['role_id']);
+        self::assertSame([$extra], array_keys(MembershipReview::links([$mid],$this->db)[$mid]));
+        $fresh = $form();
+        $fresh['record_revision'] = $old['record_revision'];
+        $this->submit($action,$fresh+['extra_intent'=>'clear'])->assertRedirect();
+        self::assertSame([$extra], array_keys(MembershipReview::links([$mid],$this->db)[$mid]));
+        $this->submit($action,$form()+['extra_intent'=>'clear'])->assertRedirect();
+        self::assertSame([], MembershipReview::links([$mid],$this->db));
+        self::assertSame($foreign,$this->membership($this->clinicB,$user));
+    }
+
+    public function testIndependentRoleReviewAndMembershipLifecycle(): void
+    {
+        $this->installMembershipRoles();
+        $this->grantUserView();
+        $clinic = $this->clinicA;
+        $user = $this->target;
+        $stock = $this->customRole('stock', $clinic);
+        $foreign = $this->customRole('foreign', $this->clinicB);
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        self::assertNotEmpty($permission);
+        $this->db->table('role_permissions')->insert(['role_id'=>$stock,'permission_id'=>$permission,'granted'=>1]);
+        $service = $this->service();
+        $access = new PermissionService($this->db);
+        $roles = new \App\Models\RoleModel($this->db);
+        $current = fn()=> $this->membershipRevision($clinic,$user);
+        $assign = fn(array $extras, string $revision)=> $service->replaceRole($clinic,$user,$this->staffRole,
+            $this->actor,$revision,$this->roleReview($this->staffRole),$extras);
+        $before = $current();
+        foreach ([$foreign,$this->actorRole,$this->staffRole,$this->systemRole('doctor'),$this->systemRole('practice_manager')] as $bad) {
+            self::assertFalse($assign([$bad=>$this->roleReview($bad)],$before)['success']);
+        }
+        $page = $this->page('/users/'.$user.'/edit');
+        [$path,$fields] = $this->submission($page,'//form[.//select[@name="role"]]','/users/'.$user.'/update',
+            ['role'=>(string)$this->staffRole,'additional_roles'=>[(string)$stock]]);
+        $this->submit($path,$fields)->assertRedirect();
+        self::assertSame([$this->staffRole,$stock],$access->getEffectiveRoleIds($user));
+        self::assertTrue($access->hasPermission($user,'inventory','view'));
+        self::assertFalse($assign([], $before)['success']);
+        self::assertFalse($service->replaceRole($clinic,$user,$this->staffRole,$this->actor,$current(),
+            $this->roleReview($this->staffRole))['success']);
+        $audit = $this->db->table('control_plane_audits')->where(['actor_user_id'=>$this->actor,
+            'event_type'=>'clinic_member_role_update'])->orderBy('id','DESC')->get()->getRowArray();
+        self::assertNotEmpty($audit['ip']);
+        self::assertSame([$stock],json_decode($audit['metadata_json'],true)['additional_role_ids']);
+        $danger = $this->db->table('permissions')->where(['module'=>'users','action'=>'edit'])->get()->getRow('id');
+        self::assertFalse($roles->updateWithPermissions($stock,['description'=>'changed'],[$danger],
+            $roles->find($stock),$this->roleReview($stock),$restricted));
+        self::assertTrue($restricted);
+        self::assertFalse($roles->deleteRole($stock,$this->roleReview($stock)));
+        $stale = $current();
+        $this->db->table('role_permissions')->where('role_id',$stock)->update(['granted'=>0]);
+        self::assertFalse($access->hasPermission($user,'inventory','view'));
+        self::assertFalse($assign([], $stale)['success']);
+        self::assertTrue($service->removeMembership($clinic,$user,$this->actor,$current())['success']);
+        self::assertTrue($service->updateStatus($clinic,$user,'active',$this->actor,$current())['success']);
+        self::assertSame([$this->staffRole],$access->getEffectiveRoleIds($user));
+        self::assertTrue($roles->deleteRole($stock,$this->roleReview($stock)));
+    }
+
     public function testRoleOffersRejectChangedGrantsAcrossTenantFormsAndAliases(): void
     {
         $this->grantUserView();
@@ -3445,6 +3780,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             @$dom->loadHTML('<?xml encoding="UTF-8">' . $list->response()->getBody());
             $rows = new \DOMXPath($dom);
             $targetRow = '//tr[.//span[normalize-space(.)="' . $this->prefix . '-target@example.test"]]';
+            self::assertSame(1, $rows->query($targetRow . '//a[@class="staff-primary" and contains(@href,"/users/' . $this->target . '")]')->length,
+                'The directory must render the staff profile link, even when the error fallback also returns HTTP 200.');
             self::assertSame(lang('UserRole.inactiveMembership', [], $locale),
                 trim($rows->evaluate('string(' . $targetRow . '//span[@class="staff-badge inactive"])')));
             $config = $rows->query('//script[contains(@src,"/studio-email-check.js")]')->item(0);
@@ -3474,6 +3811,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $doctor = \App\Libraries\FormRetry::render(session(), ['draft'=>$retry],
                 fn() => view('users/partials/doctor_profile', [
                     'person'=>(object) ['id'=>$this->actor, 'email'=>null], 'manageLogin'=>true,
+                    'loginRole'=>'Doctor', 'duties'=>'', 'grantRetry'=>true,
                 ]));
             @$retryDoc->loadHTML('<?xml encoding="UTF-8">' . $doctor);
             $inputs = new \DOMXPath($retryDoc);
@@ -3555,6 +3893,12 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
     }
     private function createdIdentity(): ?array { return $this->db->table('users')->where('email', $this->prefix . '-new@example.test')->get()->getRowArray(); }
     private function auditCount(): int { return $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)->countAllResults(); }
+    private function loginReview(int $clinic, int $user): array
+    {
+        $row = $this->membership($clinic, $user);
+        return ['record_revision'=>MembershipReview::activation(MembershipReview::of($row), $this->roleReview((int)$row['role_id']))];
+    }
+
     private function membershipRevision(int $clinic, int $user): string
     {
         $row = $this->membership($clinic, $user);

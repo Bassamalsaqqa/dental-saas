@@ -17,6 +17,12 @@ php spark migrate:rollback
 cmd /c "\"C:\xampp\mysql\bin\mysqldump.exe\" -h 127.0.0.1 -P 3306 -u root --default-character-set=utf8mb4 --routines --triggers --events --single-transaction --skip-lock-tables --set-charset --no-create-db democa_dental_saas > democa_dental_saas_schema_superadmin.sql"
 ```
 
+### WalkInArrival release preflight
+
+[WalkInArrival](../app/Database/Proposals/WalkInArrival.php) remains outside discovery and requires separate approval. Queue support checks column presence only. Inspect the target appointments definition before release. Require nullable `provider_user_id`, `room_id`, `chair_name` and `room_name_snapshot`. The proposed `walk_in_arrived_at` must be exactly `DATETIME NULL DEFAULT NULL` with no automatic update. Reject incompatible existing definitions. An absent arrival column means legacy admission only until an approved rollout. Compare existing bookings before and after. Preserve all rows and resource assignments and leave legacy arrival values null.
+
+Before rollback, pause admissions and reconcile every clinic. Block queue-unaware code while any arrived walk-in has an arrival timestamp and both resource IDs null. Investigate partially assigned records. Resolve waiting visits with queue-aware workflows and retain original clinic-local arrivals through chair assignment and recovery. Keep the column and evidence. The proposal refuses destructive `down()`.
+
 ## Build and Verification
 
 ```powershell
@@ -64,7 +70,7 @@ Requires separate Owner authorization for source integration and production depl
 4. Preserve `.env`, both `.htaccess` files, uploads, storage, data, quarantine (only root `.htaccess` overlay expected). The PR24 quarantine deletions are already committed; never reuse their former deletion allowance. Verify public 503 + admitted requests, visible workers, baseline under maintenance using absolute stage path.
 5. Run only the reviewed exact-SHA helper (`umask 0022` checkout, `0077` private). No archive overwrite, reset, protected replacement, broad chmod, or local SQL import. Verify HEAD/tree/bytes/`0644` web assets.
 6. For authorized DDL: verify pre-DDL data/source, apply only reviewed versions under gate, verify schema/history/unchanged rows, re-verify after auth checks. Keep maintenance on failure. Old-schema recovery helpers become ineligible after DDL.
-7. For source-only: compare all rows/DDL/history/settings/protected files before and after EN/AR auth checks. Check HTTP 200 + served JS/CSS hashes (incl. `select2-init.js`, `contextual-workspace.js`); purge scoped CDN only if origin≠served.
+7. For source-only releases, compare all rows, DDL, history, settings and protected files before and after EN/AR checks. Account separately for authorized login, session and locale effects. Check HTTP 200 and served JS/CSS hashes (including `select2-init.js` and `contextual-workspace.js`) at bare and versioned URLs. If served bytes differ from origin, purge only the DENTA+ CDN scope and recheck.
 8. Confirm normal operation, gate revocation, API `401`, retired files absent (`_debug_diff.txt`, `index_public.php`, `redirect.php` → 403/404). A 503 during maintenance proves only the gate. Persist each session rotation, restore original locale, CSRF logout, and retain private evidence. Verify rollback against the recovery tree’s own page markers and assets.
 
 ### Rollback Guidance
@@ -73,6 +79,7 @@ Pin installed commit/tree from [PROJECT_STATE](PROJECT_STATE.md), installed fing
 
 | Installed | Private recovery ref | Recovery tree |
 |---|---|---|
+| `beb41075` | Prior source `9a69a87c` (evidence only after reopening) | `db5f3e4b69497177b74c9df678a019c95e3cc249` |
 | `9a69a87c` | Vault object `3b0b011d` (pre-DDL evidence only) | `47a41725c634d3a6e4375b0c5e89341861b421f0` |
 | `c2cd9906` | `refs/recovery/c2cd9906` | `5b98ed4162179cbf8ebec0484b9730e92f29717f` |
 | `d10afd1b` | `refs/recovery/d10afd1b` | `eaee996c0dcaf988a871ff9d7c89f7bfae720872` |
@@ -91,9 +98,13 @@ Live since Dec 25 (`2026-12-22-000001_LinkStandaloneReceipts`, batch 66; `financ
 - **Auth, classification & locked terms:** Requires active clinic, active subscription, `finance:view` + `finance:edit` (Web also rejects impersonation/`global_mode`). Unlinked earlier-day (`historical_unclassified`) or drifted (`classification_terms_changed`) receipts require Web classification before allocation/API refund (`409 receipt_classification_required`; `separate_income` returns `409 RECEIPT_CLASSIFIED_SEPARATE_INCOME`). After `receipt_classify`, `changesClassifiedTerms()` blocks edits to patient/amounts/currency/rate/method/account/dates (`409 CONFLICT` API; rolled-back error Web); notes-only stays allowed while unlinked.
 - **Post-use recovery & restricted cases:** `down()` refuses destructive rollback. Normalize only trailing InnoDB `AUTO_INCREMENT=<n>` when comparing populated `SHOW CREATE TABLE`. After posting, pause writes (`financecheckout.receiptLinksEnabled = false` blocks new writes `403`; idempotent replays still return `200`), keep link-aware readers active, reconcile, and fix forward. `ReceiptAllocation::inspect()` restricts unlinked/unverified legacy payments (`has_unlinked_payments`), unverified currency (`currency_unverified`), and provider payouts (`has_provider_payouts`), and `ReceiptAllocation::ambiguousLegacyRefund()` blocks automatic correction/classification (`409 RECEIPT_AMBIGUOUS_REFUND`) for unlinked non-cancelled refunds not strictly prior in `id`, `paid_date`, `transaction_date`, and `created_at`. Leave these restricted for manual `clinic_manager` / `finance_editor` review.
 
+### PR 37 source recovery
+
+[Production reopened at `beb41075`](PROJECT_STATE.md#december-26-release-beb41075) with receipt links enabled. Preserve the encrypted checkpoint and release evidence. The pre-write return window closed at reopening. If writes occurred or are uncertain, retain the current readers, reconcile receipts, payments, balances and audit history, and fix forward under separate authorization. Never restore an older dump over later activity.
+
 ### PR 35 source recovery
 
-Reopened at `9a69a87c` (75/88, batch 66, `receiptLinksEnabled = true`). Pre-DDL vault object `3b0b011dce7fac6abe943d8be20be6dcef0bb4b3` is evidence only. On incident: set `financecheckout.receiptLinksEnabled = false` (`0600`, preserving other `.env` lines), keep `9a69a87c` readers, reconcile `finance_receipt_links`/`finance_payments`/`finances`/`activity_logs`, fix forward under separate authorization. Never call `down()`, drop the ledger, revert to `c2cd9906` over classified/linked rows, or restore older DB dumps over newer activity.
+For the December 25 release only. Reopened at `9a69a87c` (75/88, batch 66, `receiptLinksEnabled = true`). Pre-DDL vault object `3b0b011dce7fac6abe943d8be20be6dcef0bb4b3` is evidence only. On incident: set `financecheckout.receiptLinksEnabled = false` (`0600`, preserving other `.env` lines), keep `9a69a87c` readers, reconcile `finance_receipt_links`/`finance_payments`/`finances`/`activity_logs`, fix forward under separate authorization. Never call `down()`, drop the ledger, revert to `c2cd9906` over classified/linked rows, or restore older DB dumps over newer activity.
 
 ### PR 33 source recovery
 

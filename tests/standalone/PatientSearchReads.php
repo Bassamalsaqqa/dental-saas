@@ -60,6 +60,7 @@ namespace {
         public array $params = [];
         public function get($key) { return $key === 'active_clinic_id' ? $this->clinic : null; }
         public function getMethod() { return $this->method; }
+        public function getHeaderLine($key) { return ""; }
         public function getGet($key = null) {
             if ($this->method !== 'GET') throw new LogicException('GET on POST');
             return $key === null ? $this->params : ($this->params[$key] ?? null);
@@ -85,10 +86,16 @@ namespace {
         (5,2,'active','E','Test','Same','555','foreign@local','City',NULL,NULL,'2026-01-05','private')");
     $db->query('CREATE TABLE examinations (clinic_id INTEGER, patient_id INTEGER)');
     $db->query('INSERT INTO examinations VALUES (1,1),(1,1),(2,1),(1,2)');
+    $db->query('ALTER TABLE examinations ADD COLUMN deleted_at TEXT');
+    $db->query("INSERT INTO examinations VALUES (1,1,'2026-01-01'),(1,5,NULL),(1,4,NULL)");
     $db->connID->createFunction('CONCAT', static fn(...$args) => implode('', $args));
 
+    $db->connID->createFunction('REGEXP_REPLACE', static fn($value,$pattern,$replace) =>
+        preg_replace('/'.$pattern.'/', $replace, (string) $value));
+    $db->query('ALTER TABLE patients ADD COLUMN deleted_at TEXT');
     $model = new PatientModel($db);
     $registry = new class($model, $http, $db) extends Patient {
+        protected function isLoggedIn() { return false; }
         public function __construct($model, $http, $db) {
             $this->patientModel = $model;
             $this->examinationModel = new ExaminationModel($db);
@@ -119,7 +126,7 @@ namespace {
             if ($ids) {
                 check(!str_contains(Events::$queries[count(Events::$queries) - 2], '*')
                     && !str_contains(Events::$queries[count(Events::$queries) - 2], 'notes'), 'Registry avoids clinical fields');
-                check(array_column($page['data'], 'gender') === ($term === '0' ? ['other'] : ['male', 'female'])
+                check(array_column($page['data'], 'gender') === ($term === '0' ? [''] : ['male', 'female'])
                     && array_column($page['data'], 'examinations') === ($term === '0' ? [0] : [1, 2]), "$label fields and scoped examinations");
             }
         }
@@ -183,6 +190,15 @@ namespace {
     $http->clinic = 1;
     check($model->searchPatientsByClinic(1, 'one@local')[0]['notes'] === 'private', 'Full web search fields');
 
+    $db->query("UPDATE patients SET phone = '059-123 4567' WHERE id IN (1,4,5)");
+    check($model->activePhoneInClinic(1, '0591234567'), 'Shared formatted phone not detected');
+    check(array_column($model->searchPatientsByClinic(1, '0591234567'), 'id') === [1], 'Scoped formatted phone search');
+    check($model->countSearchPatientsByClinic(1, '0591234567') === 1, 'Formatted phone count');
+    $db->query("UPDATE patients SET deleted_at = '2026-12-26' WHERE id=1");
+    check((new ExaminationModel($db))->countByPatientIdsForClinic(1, [1, 2, 4, 5]) === [1=>0, 2=>1, 4=>1, 5=>0],
+        'Only undeleted examinations and local undeleted files count, including inactive patients');
+    check($model->searchPatientsByClinic(1, '0591234567') === [], 'Deleted file appeared in the picker');
+    check(!$model->activePhoneInClinic(1, '0591234567'), 'Deleted, inactive or other clinic match disclosed');
     Events::$queries = [];
     check($public->patients()['error']['code'] === 'tenant_context_forbidden' && $http->status === 403, 'Missing API clinic');
     $http->clinic = 0;

@@ -322,6 +322,9 @@ class FileController extends BaseController
                         throw new PageNotFoundException('File not found');
                     }
                 }
+                if (!$this->permissionService->permitsExpense($userId, $record['expense_category'] ?? null)) {
+                    throw new PageNotFoundException('File not found');
+                }
                 if (!$this->permissionService->hasPermission($userId, 'finance', 'view')) {
                     return $this->failForbidden('You do not have permission to access financial records.');
                 }
@@ -330,7 +333,8 @@ class FileController extends BaseController
                 if (!in_array($purpose, self::ALLOWED_FINANCE_EXPORT_PURPOSES, true)) {
                     throw new PageNotFoundException('File not found');
                 }
-                if (!$this->permissionService->hasPermission($userId, 'finance', 'export')) {
+                if (!$this->permissionService->hasPermission($userId, 'finance', 'export')
+                    || !$this->permissionService->maySeeTeamEarnings($userId, 'export')) {
                     return $this->failForbidden('You do not have permission to access financial exports.');
                 }
                 if (in_array($purpose, ['finance_export', 'finance_ledger_export'], true)) {
@@ -373,6 +377,11 @@ class FileController extends BaseController
 
         if (($purpose === 'contract_pdf' || ($entityType === 'contract' && (int) $record['signed_attachment_id'] === $id))
             && ($entityType !== 'contract' || $purpose !== 'contract_pdf' || $mode !== 'download')) {
+            throw new PageNotFoundException('File not found');
+        }
+
+        if (\App\Services\ExaminationError::outputBlocked($db, $clinicId, $entityType, (int)$entityId,
+            $purpose, (string)$attachment['file_name'])) {
             throw new PageNotFoundException('File not found');
         }
 

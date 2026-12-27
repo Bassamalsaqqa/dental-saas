@@ -1,3 +1,8 @@
+[data-duties] { border: 0; padding: 0; margin: 0 0 16px; min-width: 0; }
+[data-duties] legend { font-weight: 600; margin-bottom: 8px; }
+[data-duties] .permission-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem),1fr)); gap: 8px; }
+[data-duties] .permission-choice { min-height: 44px; padding: 8px; }
+[data-role-form] summary { cursor: pointer; padding-block: 12px; }
 [data-role-form] { min-width: 0; overflow-wrap: anywhere; }
 [data-role-form] :is(.form-section, .permission-module, .permission-choice > span) { min-width: 0; }
 [data-role-form] .button { max-width: 100%; white-space: normal; text-align: center; }

@@ -51,6 +51,13 @@ final class ClinicSettingsReview
         return false;
     }
 
+    public static function roomPreference(int $clinic, int $doctor, array $preferences, array $rooms): string
+    {
+        return RecordRevision::of('doctor-room-preference', [
+            'clinic'=>$clinic, 'doctor'=>$doctor, 'room'=>$preferences[$doctor] ?? null,
+        ], array_column($rooms, 'name', 'id'));
+    }
+
     public static function room(int $clinic, array $row): string
     {
         return RecordRevision::of('clinic-room', [

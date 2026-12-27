@@ -67,6 +67,70 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         ]);
     }
 
+    public function testTrailLabelsAndTimelineSearch(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            self::assertSame(lang('UI.patientNa'), money_trail_label('  '));
+            self::assertSame('Legacy type', money_trail_label(' legacy_type '));
+            self::assertSame(lang('Finance.payment'), money_trail_label('payment'));
+            self::assertSame(lang('UI.moneyTrailProvider'), money_trail_provider([]));
+            $provider = ['id' => 9, 'finance_id' => 7, 'created_at' => '2026-10-15', 'provider_name_snapshot' => ' Former '];
+            self::assertSame('Former', money_trail_provider($provider));
+            $provider += ['provider_first_name' => ' Lina', 'provider_last_name' => 'Ali '];
+            self::assertSame('Lina Ali', money_trail_provider($provider));
+            foreach (['{', '[]', '[null,{},{"item_name":"Third"}]'] as $json) {
+                self::assertSame(lang('UI.moneyTrailInventoryUsage'), inventory_usage_summary(['items_used' => $json]));
+            }
+            $usage = ['id' => 10, 'treatment_id' => 3, 'usage_date' => '2026-10-14',
+                'items_used' => '[null,{"item_name":" شاش ","quantity_used":"0"},{"item_name":"Third"}]'];
+            self::assertSame('شاش x0 +2', inventory_usage_summary($usage));
+            $context = ['patientContextReturnTo' => 'patient/1', 'providerPayoutName' => money_trail_provider(...),
+                'inventoryUsageSummary' => inventory_usage_summary(...),
+                'moneyTrailForPatient' => ['provider_payouts' => [$provider], 'inventory_usage_rows' => [$usage]]];
+            foreach (['provider_payout' => ['Lina Ali', $provider], 'inventory_usage' => ['شاش x0', $usage]] as $type => [$query, $row]) {
+                $key = ['event_type' => $type, 'id' => $row['id'], 'event_at' => $row['created_at'] ?? $row['usage_date'],
+                    'source_rank' => array_search($type, \App\Services\PatientWorkspaceHistoryService::TYPES, true), 'source_order' => 0];
+                $page = \App\Services\PatientWorkspaceTimelinePresenter::page($context, [$key], null, $query);
+                self::assertSame([$row['id']], array_column($page['items'], 'id'));
+            }
+        });
+    }
+
+    public function testCorrectedSourcesAndCopiedDescriptionsAreAbsentFromLedgerSearchRows(): void
+    {
+        $this->bilingual(function (): void {
+            $lines = [
+                ['finance_id'=>7, 'entered_in_error'=>1, 'linked_treatment'=>91, 'treatment_name'=>'Private name',
+                    'linked_examination'=>93, 'treatment_number'=>'Private reference'],
+                ['finance_id'=>7, 'linked_treatment'=>92, 'treatment_name'=>'Unaffected'],
+            ];
+            $sources = FinanceDocumentSummary::sources($lines, true, true);
+            self::assertNull($sources[7][0]['url']);
+            self::assertStringContainsString('treatment/92', $sources[7][1]['url']);
+            $ledger = new \App\Services\PatientLedgerActions(false, false, false, false);
+            $document = ['id'=>7, 'transaction_type'=>'invoice', 'description'=>'Private copy', 'service_type'=>'Private service',
+                'transaction_id'=>'SYN', 'payment_status'=>'pending', 'total_amount'=>55, 'booked_currency'=>'ILS'];
+            [$rows] = $ledger->rows([$document], [], [], [], [], $sources, []);
+            self::assertStringNotContainsString('Private', json_encode($rows));
+            self::assertStringContainsString('Unaffected', json_encode($rows));
+            self::assertSame('Private copy', $document['description']);
+        });
+    }
+
+    public function testOnlyMatchedChargeReferencesLinkToInvoices(): void
+    {
+        $this->bilingual(function (string $locale): void {
+            $charge = ['status'=>'invoiced','currency'=>'ILS','net_production_amount'=>'10.00'];
+            $trail = $this->buildTrail([
+                ['id'=>1,'finance_id'=>1234,'matched_invoice'=>null] + $charge,
+                ['id'=>2,'finance_id'=>5678,'matched_invoice'=>5678] + $charge,
+            ]);
+            $html = html_entity_decode($this->renderTrail($trail, $locale === 'ar'), ENT_QUOTES | ENT_HTML5);
+            self::assertStringNotContainsString('finance/1234', $html);
+            self::assertStringContainsString('finance/5678', $html);
+        });
+    }
+
     public function testSingleKnownCurrencyPreservesScalarsAndNativeDisplay(): void
     {
         $this->bilingual(function (string $locale): void {
@@ -411,7 +475,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         self::assertStringContainsString("lang('Finance.providerCurrencyWarning')", $view);
 
         $service = (string) file_get_contents(APPPATH . 'Services/MoneyTrailService.php');
-        self::assertSame(4, substr_count($service, '$this->attachInventoryCostUnit('));
+        self::assertSame(5, substr_count($service, '$this->inventoryUsage('));
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $service);
         $financeController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $financeController);

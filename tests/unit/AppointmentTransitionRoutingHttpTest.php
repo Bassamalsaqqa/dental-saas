@@ -8,6 +8,7 @@ require_once dirname(__DIR__) . '/_support/PhaseBFixture.php';
 require_once dirname(__DIR__, 2) . '/scripts/TestDatabasePreflight.php';
 
 use App\Controllers\Appointment;
+use App\Libraries\BookingDraft;
 use App\Models\AppointmentModel;
 use App\Models\ActivityLogModel;
 use App\Services\ActivityLogger;
@@ -81,6 +82,33 @@ final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
         ];
         $this->db->table('appointments')->insert($data);
         return (int) $this->db->insertID();
+    }
+
+    public function testBookingSetupBelongsToOneAuthorizedSupportVisit(): void
+    {
+        $operator = $this->platformOperator();
+        try {
+            $this->openPlatformVisit($operator);
+            $members = new \App\Services\ClinicMembershipService();
+            self::assertTrue($members->authorizeActor($this->clinic, $operator, 'create')['authorized']);
+            $token = BookingDraft::issue(['step' => 'doctor'], $operator);
+            self::assertNotNull(BookingDraft::pendingKey($token, $operator, 'doctor'));
+            self::assertNull(BookingDraft::pendingKey($token, $this->actor));
+            \App\Libraries\ApiRuntimeContext::setClinicId($this->clinic);
+            try { self::assertNull(BookingDraft::pendingKey($token, $operator)); }
+            finally { \App\Libraries\ApiRuntimeContext::clear(); }
+            $visit = session('impersonation_visit');
+            session()->set('impersonation_visit', ['id' => bin2hex(random_bytes(16))] + $visit);
+            self::assertNull(BookingDraft::pendingKey($token, $operator));
+            session()->remove('impersonation_visit');
+            self::assertFalse($members->authorizeActor($this->clinic, $operator, 'create')['authorized']);
+            self::assertNull(BookingDraft::issue(['step' => 'doctor'], $operator));
+            session()->set('impersonation_visit', $visit);
+            $this->db->table('user_roles')->where('user_id', $operator)->update(['is_active' => 0]);
+            self::assertNull(BookingDraft::pendingKey($token, $operator));
+        } finally {
+            $this->db->table('control_plane_audits')->where('actor_user_id', $operator)->delete();
+        }
     }
 
     public function testStaleAppointmentRemovalRequiresFreshConfirmation(): void
@@ -956,11 +984,9 @@ PHP;
             if ($exception) {
                 self::assertCount(1, $dom->query("{$form}[ancestor::details]/button[contains(@class, 'destructive')]"));
             }
-            $alternate = ['arrived' => 'in_chair', 'in_chair' => 'completed'][$stage] ?? null;
-            if ($alternate !== null) {
-                $direct = $forms . "[input[@name='status' and @value='$alternate'] and not(ancestor::details)]";
-                self::assertCount(1, $dom->query("$direct/button[contains(@class,'secondary')]"));
-                self::assertSame($stage, $dom->evaluate("string($direct/input[@name='expected_status']/@value)"));
+            self::assertCount(0, $dom->query("{$forms}//input[@name='status' and @value='ready']"));
+            if ($stage === 'in_chair' && !$review) {
+                self::assertCount(0, $dom->query("{$forms}//input[@name='status' and @value='checkout']"));
             }
             self::assertCount(0, $dom->query("{$forms}[ancestor::details]//*[@required]"));
             self::assertSame($stage, $dom->evaluate("string($form//input[@name='expected_status']/@value)"));
@@ -1031,9 +1057,9 @@ PHP;
             self::assertArrayNotHasKey('rebook_from', $fields);
             self::assertArrayNotHasKey('rebook_revision', $fields);
         }
-        self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', (string) $room],
+        self::assertSame([(string) $this->patient, $returnTo, self::VISIT_DAY, '30', $sourceId ? (string) $room : ''],
             [$fields['patient_id'], $fields['return_to'], $fields['appointment_date'], $fields['duration'], $fields['room_id']]);
-        foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation'] as $key => $choice) {
+        foreach (['provider_user_id' => $this->providers[0], 'appointment_type' => 'consultation', 'room_id'=>$room] as $key => $choice) {
             $fields[$key] = $dom->evaluate("string($form//select[@name='$key' and not(@disabled)]/option[@value='$choice']/@value)");
             self::assertSame((string) $choice, $fields[$key]);
         }
@@ -1075,7 +1101,8 @@ PHP;
             [(int) $visit['patient_id'], (int) $visit['created_by'], (int) $visit['provider_user_id'], (int) $visit['room_id'],
                 $visit['room_name_snapshot'], $visit['appointment_date'], $visit['appointment_time'], (int) $visit['duration'], $visit['status']]);
         self::assertSame(1, $this->db->table('patients')->where('clinic_id', $this->clinic)->countAllResults());
-        foreach (['examinations', 'treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
+        self::assertSame(0, $this->db->table('examinations')->where('appointment_id', $visit['id'])->countAllResults());
+        foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }
     }
@@ -1152,6 +1179,130 @@ PHP;
 
     #[TestWith(['en'])]
     #[TestWith(['ar'])]
+    public function testBookingDialogBelongsOnlyToTheActiveSurface(string $locale): void
+    {
+        $this->prepareReception($locale);
+        $calendar = $this->db->table('permissions')->where(['module'=>'appointments','action'=>'calendar'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$calendar,'granted'=>1]);
+        foreach (['appointments'=>1, 'appointment/calendar'=>1, 'appointments/calendar'=>1, 'appointment/create'=>0] as $path=>$count) {
+            $dom = $this->receptionPage($path);
+            self::assertSame($locale === 'ar' ? 'rtl' : 'ltr', $dom->evaluate('string(/html/@dir)'));
+            self::assertCount($count, $dom->query('//dialog[@id="booking-create-dialog"]'), $path);
+            self::assertCount(0, $dom->query('//*[@id="newAppointmentModal"]'), $path);
+        }
+    }
+
+    #[TestWith(['en'])]
+    #[TestWith(['ar'])]
+    public function testWalkInJoinsTheQueueOnceAtClinicTime(string $locale): void
+    {
+        $room = $this->prepareReception($locale);
+        \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:07:15', 'Asia/Hebron');
+        $queue = (new \App\Services\AppointmentEffectiveSchedule($this->db))->supportsQueue();
+        if ($queue) {
+            $busy = $this->createAppointment();
+            $this->db->table('appointments')->where(['clinic_id'=>$this->clinic, 'id'=>$busy])
+                ->update(['room_id'=>$room, 'appointment_date'=>self::VISIT_DAY]);
+            $before = $this->availableTimes($room);
+        }
+        $page = $this->receptionPage("appointment/create?patient_id=$this->patient");
+        self::assertCount(1, $page->query('//input[@name="walk_in"]'));
+        $post = function (array $extra = []) use ($room) {
+            $hash = csrf_hash();
+            return $this->withSession()->withHeaders(['Cookie'=>config('Security')->cookieName . '=' . $hash,
+                'X-CSRF-TOKEN'=>$hash, 'X-Requested-With'=>'XMLHttpRequest'])->post('appointment/store', $extra + [
+                csrf_token()=>$hash, 'walk_in'=>'1', 'patient_id'=>$this->patient, 'duration'=>30,
+                'appointment_type'=>'consultation', 'provider_user_id'=>$this->providers[0], 'room_id'=>$room,
+            ]);
+        };
+        $saved = $post($queue ? ['provider_user_id'=>null, 'room_id'=>null] : []);
+        $saved->assertOK();
+        $saved->assertJSONFragment(['success'=>true]);
+        self::assertSame('arrived', json_decode($saved->getJSON(),true)['appointment']['status']);
+        $repeat = $post(['appointment_date'=>'2031-01-01','appointment_time'=>'13:00']);
+        $repeat->assertStatus(422);
+        $repeat->assertJSONFragment(['code'=>'ALREADY_WAITING']);
+        $visits = $this->receptionVisits();
+        if ($queue) {
+            self::assertSame($before, $this->availableTimes($room));
+            self::assertSame($busy, (int)array_shift($visits)['id']);
+            self::assertNull($visits[0]['provider_user_id']);
+            self::assertNull($visits[0]['room_id']);
+            self::assertSame(self::VISIT_DAY . ' 10:07:00', $visits[0]['walk_in_arrived_at']);
+        }
+        self::assertCount(1, $visits);
+        self::assertSame([self::VISIT_DAY,'10:07:00','arrived'], array_map(fn($key) => $visits[0][$key],
+            ['appointment_date','appointment_time','status']));
+        $audit = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'appointment',
+            'entity_id'=>$visits[0]['id'],'action'=>'create'])->get()->getRow('metadata');
+        self::assertSame('walk_in', json_decode($audit,true)['origin']);
+        $visit = ['clinic_id'=>$this->clinic, 'id'=>$visits[0]['id']];
+        $this->db->table('appointments')->where($visit)->update(['status'=>'checkout']);
+        $post()->assertJSONFragment(['code'=>'ALREADY_WAITING']);
+        $this->db->table('appointments')->where($visit)->update(['status'=>'arrived']);
+        foreach (['examinations','finances','treatments'] as $table) {
+            self::assertSame(0, $this->db->table($table)->where('clinic_id',$this->clinic)->countAllResults());
+        }
+        $id = (int) $visits[0]['id'];
+        $start = ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'arrived',
+            'status'=>'in_chair', 'return_to'=>"appointment/$id"];
+        if ($queue) {
+            foreach (['08:00'=>'walkInClosed', '16:50'=>'walkInShort'] as $time=>$message) {
+                \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . " $time:00", 'Asia/Hebron');
+                $review = $this->receptionPage("appointment/$id");
+                self::assertStringContainsString(lang('Studio.'.$message, [], $locale), $review->evaluate("string(//fieldset[@id='assign-chair'])"));
+                self::assertCount(0, $review->query("//fieldset[@id='assign-chair']//select"));
+                self::assertCount(1, $review->query("//form[fieldset[@id='assign-chair']]/button[@disabled]"));
+            }
+            \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:07:15', 'Asia/Hebron');
+            $review = $this->receptionPage("appointment/$id");
+            $busyOption = $review->query("//select[@name='room_id']/option[@value='$room' and @disabled]");
+            self::assertCount(1, $busyOption);
+            self::assertStringContainsString(lang('Studio.busyNow'), $busyOption->item(0)->textContent);
+            foreach (['provider_user_id','room_id'] as $field) {
+                self::assertCount(1, $review->query("//fieldset[@id='assign-chair']//select[@name='$field' and @required]/option[1][@value='']"));
+            }
+            $this->postTransition($id, $start)->assertStatus(422);
+            $start['assign_walk_in'] = '1';
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'PROVIDER_REQUIRED']);
+            $start['provider_user_id'] = $this->providers[0];
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'ROOM_REQUIRED']);
+            $start['room_id'] = $room;
+            $this->postTransition($id, $start)->assertJSONFragment(['code'=>'WALK_IN_BUSY']);
+            self::assertSame('arrived', $this->db->table('appointments')->where($visit)->get()->getRow('status'));
+            try {
+                (new \App\Services\ClinicalAppointmentContextService($this->db))->resolve($this->clinic, $this->patient, $id);
+                self::fail('An unassigned arrival cannot start clinical work');
+            } catch (\DomainException) {
+            }
+            \CodeIgniter\I18n\Time::setTestNow(self::VISIT_DAY . ' 10:31:00', 'Asia/Hebron');
+            // The browser lost the room selection. Only the explicitly reviewed doctor may be restored.
+            $hash = csrf_hash();
+            $retry = $this->withSession(session()->get())->withHeaders(['Cookie'=>config('Security')->cookieName.'='.$hash,
+                'X-CSRF-TOKEN'=>$hash])->post("appointment/$id/transition", [csrf_token()=>$hash, 'room_id'=>''] + $start);
+            $retry->assertStatus(302);
+            $query = parse_url($retry->response()->getHeaderLine('Location'), PHP_URL_QUERY);
+            self::assertStringStartsWith('retry=', $query);
+            $review = $this->receptionPage("appointment/$id?$query");
+            self::assertSame((string)$this->providers[0], $review->evaluate("string(//select[@name='provider_user_id']/option[@selected]/@value)"));
+            self::assertCount(0, $review->query("//select[@name='room_id']/option[@selected]"));
+            self::assertSame('arrived', $this->db->table('appointments')->where($visit)->get()->getRow('status'));
+        }
+        $this->postTransition($id, $start)->assertJSONFragment(['current_status'=>'in_chair']);
+        if ($queue) {
+            $assigned = $this->db->table('appointments')->where($visit)->get()->getRowArray();
+            self::assertSame('10:31:00', $assigned['appointment_time']);
+            self::assertSame(self::VISIT_DAY . ' 10:07:00', $assigned['walk_in_arrived_at']);
+            self::assertSame($room, (int)$assigned['room_id']);
+            self::assertSame($this->providers[0], (int)$assigned['provider_user_id']);
+            $this->postTransition($id, $start)->assertStatus(409);
+        }
+        $this->saveExam($id);
+        self::assertSame(1, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+    }
+
+    #[TestWith(['en'])]
+    #[TestWith(['ar'])]
     public function testSameDayBookingFromPatient(string $locale): void
     {
         $room = $this->prepareReception($locale);
@@ -1181,20 +1332,33 @@ PHP;
         $expected = $visit();
         self::assertCount(1, $expected);
         $audit = [];
-        foreach (['scheduled' => 'arrived', 'arrived' => 'ready', 'ready' => 'in_chair',
-            'in_chair' => 'checkout', 'checkout' => 'completed'] as $from => $to) {
+        foreach (['scheduled' => 'arrived', 'arrived' => 'in_chair',
+            'in_chair' => 'completed'] as $from => $to) {
             $dom = $this->reopenVisit($id, $locale, $from, $to);
             $context = $dom->evaluate('string(//dl[@class="record-visit-context"])');
-            self::assertStringContainsString('#' . $this->providers[0] . ' - Duplicate Doctor', $context);
+            self::assertStringContainsString('Duplicate Doctor - #' . $this->providers[0], $context);
             self::assertStringContainsString("#$room - Room A", $context);
             $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => $from, 'status' => $to, 'return_to' => "appointment/$id"];
             $response = $this->postTransition($id, $input);
             $response->assertOK();
             $response->assertJSONFragment(['success' => true, 'current_status' => $to]);
-            if (in_array($to, ['ready', 'completed'], true)) {
+            if (in_array($to, ['in_chair', 'completed'], true)) {
                 $retry = $this->postTransition($id, $input);
                 $retry->assertStatus(409);
                 $retry->assertJSONFragment(['error' => 'CONFLICT', 'current_status' => $to]);
+            }
+            if ($to === 'in_chair') {
+                $cancelled = $this->saveExam($id);
+                $deleted = $this->saveExam($id);
+                $this->db->table('examinations')->where('id', $cancelled)->update(['status' => 'cancelled']);
+                $this->db->table('examinations')->where('id', $deleted)->update(['deleted_at' => date('Y-m-d H:i:s')]);
+                $model = new \App\Models\ExaminationModel($this->db);
+                self::assertSame([], $model->getAssociatedByAppointmentIdsForClinic($this->clinic, [$id])[$id]);
+                $checkout = (new \App\Services\AppointmentCheckoutService($this->db))->review($this->clinic, $id);
+                self::assertSame([], $checkout['examinations']);
+                $missing = $this->receptionPage("appointment/$id");
+                self::assertCount(0, $missing->query("//input[@name='status' and @value='completed']"));
+                $this->saveExam($id);
             }
             $expected[0]['status'] = $to;
             self::assertSame($expected, $visit());
@@ -1204,7 +1368,8 @@ PHP;
             self::assertSame($this->actor, (int) end($rows)['user_id']);
         }
         $this->reopenVisit($id, $locale, 'completed', null);
-        foreach (['examinations', 'treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
+        self::assertSame(3, $this->db->table('examinations')->where('appointment_id', $id)->countAllResults());
+        foreach (['treatments', 'clinical_charge_lines', 'finances', 'finance_payments'] as $table) {
             self::assertSame(0, $this->db->table($table)->where('clinic_id', $this->clinic)->countAllResults(), $table);
         }
         self::assertFalse(config('FinanceCheckout')->enabled);
@@ -1217,7 +1382,8 @@ PHP;
     public function testCheckoutPreservesLinkedInvoiceAndReceipt(string $locale, bool $paid): void
     {
         self::assertFalse(config('FinanceCheckout')->enabled);
-        $id = $this->createAppointment('checkout');
+        $id = $this->createAppointment($paid ? 'checkout' : 'in_chair');
+        $this->saveExam($id);
         $now = date('Y-m-d H:i:s');
         $today = substr($now, 0, 10);
         $amount = '85.25';
@@ -1258,6 +1424,13 @@ PHP;
         self::assertSame($paid ? 0.0 : (float) $amount, $review['summary']['balance_due']);
         $status = fn () => $this->db->table('appointments')->where(['clinic_id' => $this->clinic, 'id' => $id])
             ->get()->getRow('status');
+        if (!$paid) {
+            $finish = ['record_revision'=>$this->stageRevision($id), 'expected_status'=>'in_chair',
+                'status'=>'checkout', 'finish_if_clear'=>'1', 'return_to'=>'dashboard'];
+            $this->postTransition($id,$finish)->assertJSONFragment(['success'=>true,'current_status'=>'checkout']);
+        }
+        $handoff = $this->statusAudits($id);
+        self::assertSame($paid ? [] : ['Appointment visit stage changed from in_chair to checkout'], array_column($handoff,'description'));
         $dom = $this->reopenVisit($id, $locale, 'checkout', 'completed', !$paid);
         $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => 'checkout', 'status' => 'completed', 'return_to' => "appointment/$id"];
         if (!$paid) {
@@ -1271,7 +1444,7 @@ PHP;
                 self::assertSame([], $body['checkout_issues']);
                 self::assertSame(lang('UI.checkoutReviewRequired', [], $locale), $body['message']);
                 self::assertSame('checkout', $status());
-                self::assertSame([], $this->statusAudits($id));
+                self::assertSame($handoff, $this->statusAudits($id));
                 self::assertSame($before, $ledger());
             }
             $input += $acknowledgement + $reason;
@@ -1284,7 +1457,7 @@ PHP;
         self::assertSame('completed', $status());
         self::assertSame($before, $ledger());
         self::assertFalse(config('FinanceCheckout')->enabled);
-        $audit = $this->statusAudits($id);
+        $audit = array_slice($this->statusAudits($id), count($handoff));
         self::assertCount(1, $audit);
         self::assertSame($this->actor, (int) $audit[0]['user_id']);
         if ($paid) {
@@ -1300,12 +1473,8 @@ PHP;
     /**
      * Completion guard: outstanding checkout issues require explicit checkout_override.
      */
-    public function testCompletionGuardRequiresCheckoutOverride(): void
+    private function saveExam(int $appointmentId): int
     {
-        $appointmentId = $this->createAppointment('checkout');
-        $revision = $this->stageRevision($appointmentId);
-
-        // Insert pending examination and active treatment for this patient/appointment to generate an issue
         $this->db->table('examinations')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,
@@ -1313,14 +1482,55 @@ PHP;
             'examination_id' => 'EX-' . bin2hex(random_bytes(4)),
             'examination_date' => date('Y-m-d'),
             'examination_type' => 'initial',
-            'chief_complaint' => 'Unfinished examination',
+            'chief_complaint' => 'Synthetic visit assessment',
             'status' => 'pending',
             'created_by' => $this->actor,
             'created_at' => date('Y-m-d H:i:s'),
             'updated_at' => date('Y-m-d H:i:s'),
         ]);
-        $examId = (int) $this->db->insertID();
+        return (int) $this->db->insertID();
+    }
 
+    public function testFinishCareRequiresExamAndSkipsOnlyAnEmptyHandoff(): void
+    {
+        $id = $this->createAppointment('in_chair');
+        $row = $this->db->table('appointments')->where('id',$id)->get()->getRowArray();
+        $input = ['record_revision'=>\App\Services\AppointmentStageReview::revision($row), 'expected_status'=>'in_chair',
+            'status'=>'checkout','finish_if_clear'=>'1','return_to'=>'dashboard'];
+        $this->postTransition($id,$input)->assertStatus(422);
+        self::assertSame([], $this->statusAudits($id));
+        $exam = $this->saveExam($id);
+        $other = \Config\Database::connect('tests', false);
+        $other->transException(true);
+        $blocked = false;
+        $probe = function ($query) use ($other,$exam,&$blocked) {
+            if (!preg_match('/^UPDATE appointments\s/i',str_replace(chr(96),'',(string)$query))) return;
+            $other->transBegin();
+            try {
+                $other->query('SELECT id FROM examinations WHERE clinic_id=? AND id=? FOR UPDATE NOWAIT', [$this->clinic,$exam]);
+            } catch (\Throwable $e) {
+                $blocked = (int)$e->getCode() === 1205 || (int)$other->error()['code'] === 1205;
+            } finally {
+                $other->transRollback();
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery',$probe);
+        try {
+            $this->postTransition($id,$input)->assertJSONFragment(['success'=>true,'current_status'=>'completed']);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery',$probe);
+            $other->close();
+        }
+        self::assertTrue($blocked, 'The reviewed examination must remain locked through the visit write.');
+        $this->postTransition($id,$input)->assertStatus(409);
+        self::assertSame(['Appointment visit stage changed from in_chair to completed'],array_column($this->statusAudits($id),'description'));
+    }
+
+    public function testCompletionGuardRequiresCheckoutOverride(): void
+    {
+        $appointmentId = $this->createAppointment('checkout');
+        $examId = $this->saveExam($appointmentId);
+        $revision = $this->stageRevision($appointmentId);
         $this->db->table('treatments')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,
@@ -1365,24 +1575,8 @@ PHP;
     public function testCompletionWithLongOverrideMetadataPreservation(): void
     {
         $appointmentId = $this->createAppointment('checkout');
+        $examId = $this->saveExam($appointmentId);
         $revision = $this->stageRevision($appointmentId);
-
-        // Insert pending examination and active treatment to require override
-        $this->db->table('examinations')->insert([
-            'clinic_id' => $this->clinic,
-            'patient_id' => $this->patient,
-            'appointment_id' => $appointmentId,
-            'examination_id' => 'EX-' . bin2hex(random_bytes(4)),
-            'examination_date' => date('Y-m-d'),
-            'examination_type' => 'initial',
-            'chief_complaint' => 'Unfinished examination',
-            'status' => 'pending',
-            'created_by' => $this->actor,
-            'created_at' => date('Y-m-d H:i:s'),
-            'updated_at' => date('Y-m-d H:i:s'),
-        ]);
-        $examId = (int) $this->db->insertID();
-
         $this->db->table('treatments')->insert([
             'clinic_id' => $this->clinic,
             'patient_id' => $this->patient,

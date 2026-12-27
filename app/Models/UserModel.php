@@ -149,7 +149,8 @@ class UserModel extends Model
         // Keep memberships visible even when their role is missing or out of scope.
         $members->join('roles r', "r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id) AND r.slug != 'super_admin'", 'left');
         if ($filters['role']) {
-            $members->where('r.id', $filters['role']);
+            $role = (int)$filters['role'];
+            $members->where((new RoleModel($this->db))->assignmentCondition('m', $role, $clinicId), null, false);
         }
         if ($filters['status'] !== '') {
             $members->where('m.status', $filters['status']);
@@ -164,9 +165,18 @@ class UserModel extends Model
                 $members->orWhere("LOCATE($needle, u.email) > 0", null, false)
                     ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
                     ->orWhere("LOCATE($needle, r.name) > 0", null, false);
-                if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
-                    $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
+                if ($this->db->tableExists('clinic_membership_roles')) {
+                    $roles = new RoleModel($this->db);
+                    $roles->groupStart()->where("LOCATE($needle, name)>0", null, false);
+                    RoleModel::includeLocalizedNames($roles->builder(), $term);
+                    $matches = $roles->groupEnd()->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinicId)->groupEnd()->findAll();
+                    $ids = implode(',', array_map('intval', $roles->extraRoleIds($matches)));
+                    if ($ids !== '') {
+                        $members->orWhere("(m.status='active' AND u.active=1 AND r.is_active=1 AND EXISTS (
+                            SELECT 1 FROM clinic_membership_roles x WHERE x.membership_id=m.id AND x.role_id IN ($ids)))", null, false);
+                    }
                 }
+                RoleModel::includeLocalizedNames($members, $term, 'r.');
                 $members->groupEnd();
             }
         }

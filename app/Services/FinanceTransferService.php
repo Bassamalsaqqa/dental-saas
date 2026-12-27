@@ -292,9 +292,10 @@ final class FinanceTransferService
         }
 
         try {
-            $this->lockClinicAndAuthorize($clinic, $actor, 'create');
+            $guard = new TreasuryWriteGuard($this->db);
+            $guard->lockClinicAndAuthorize($clinic, $actor, 'create');
 
-            $today = $this->lockedToday($clinic);
+            $today = $guard->lockedNow($clinic)->format('Y-m-d');
             $normalized = self::validateCreateInput($input, $today);
             $amountCents = Money::nonNegative($normalized['amount']);
             $targetHash = hash('sha256', json_encode([self::OP_CREATE, $clinic], JSON_THROW_ON_ERROR));
@@ -335,6 +336,7 @@ final class FinanceTransferService
             }
             $claimId = (int) $this->db->insertID();
 
+            FinancePeriod::requireOpen($this->db, $clinic, $normalized['transfer_date']);
             if (!$this->db->table('finance_liquidity_transfers')->insert([
                 'clinic_id' => $clinic,
                 'from_account' => $normalized['from_account'],
@@ -381,7 +383,7 @@ final class FinanceTransferService
                 'entity_id' => $transferId,
                 'description' => self::OP_CREATE,
                 'metadata' => json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'ip_address' => $this->requestIp(),
+                'ip_address' => $guard->requestIp(),
                 'created_at' => $now,
                 'updated_at' => $now,
             ])) {
@@ -424,7 +426,8 @@ final class FinanceTransferService
         }
 
         try {
-            $this->lockClinicAndAuthorize($clinic, $actor, 'edit');
+            $guard = new TreasuryWriteGuard($this->db);
+            $guard->lockClinicAndAuthorize($clinic, $actor, 'edit');
 
             $onceKey = self::reverseKey($clinic, $originalId);
             $inputHash = hash('sha256', json_encode([$actor, $originalId, $reason, $clientKey], JSON_THROW_ON_ERROR));
@@ -504,7 +507,7 @@ final class FinanceTransferService
                 $leg['from_account'] => Money::decimal(-$leg['amount_cents']),
                 $leg['to_account'] => Money::decimal($leg['amount_cents']),
             ];
-            $today = $this->lockedToday($clinic);
+            $today = $guard->lockedNow($clinic)->format('Y-m-d');
             $originalDate = (string) ($original['transfer_date'] ?? '');
             if (!ClinicSchedulingSettings::validDate($originalDate)) {
                 throw new FinanceSettlementConflict('TRANSFER_DATE_INVALID', 409);
@@ -568,6 +571,7 @@ final class FinanceTransferService
             $claimId = (int) $this->db->insertID();
 
             $notes = mb_substr("Reversal of TRF-{$originalId}: {$reason}", 0, 1000);
+            FinancePeriod::requireOpen($this->db, $clinic, $today);
             if (!$this->db->table('finance_liquidity_transfers')->insert([
                 'clinic_id' => $clinic,
                 'from_account' => $leg['from_account'],
@@ -617,7 +621,7 @@ final class FinanceTransferService
                 'entity_id' => $compensatingId,
                 'description' => self::OP_REVERSE,
                 'metadata' => json_encode($meta, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-                'ip_address' => $this->requestIp(),
+                'ip_address' => $guard->requestIp(),
                 'created_at' => $now,
                 'updated_at' => $now,
             ])) {
@@ -659,16 +663,6 @@ final class FinanceTransferService
         }
     }
 
-    private function lockClinicAndAuthorize(int $clinic, int $actor, string $action): void
-    {
-        $clinicRow = $this->db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRowArray();
-        if (!$clinicRow || ($clinicRow['status'] ?? '') !== 'active') {
-            throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
-        }
-        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor]);
-        $this->assertAuthorized($clinic, $actor, $action);
-    }
-
     private function lockedCurrency(int $clinic): string
     {
         try {
@@ -680,47 +674,5 @@ final class FinanceTransferService
             throw new FinanceSettlementConflict('TRANSFER_CURRENCY_UNAVAILABLE', 409);
         }
         return $unit;
-    }
-
-    private function lockedToday(int $clinic): string
-    {
-        $rows = $this->db->query(
-            'SELECT setting_key, setting_value FROM settings WHERE clinic_id = ? AND setting_key IN (?, ?, ?) FOR UPDATE',
-            [$clinic, 'date_format', 'time_format', 'timezone']
-        )->getResultArray();
-        try {
-            return (new ClinicWorkflowFormatter(array_column($rows, 'setting_value', 'setting_key')))->currentDate();
-        } catch (\DomainException) {
-            throw new FinanceSettlementConflict('TRANSFER_DATE_INVALID', 409);
-        }
-    }
-
-    private function assertAuthorized(int $clinic, int $actor, string $action): void
-    {
-        if ((int) session('active_clinic_id') !== $clinic || (int) session('user_id') !== $actor
-            || session('is_impersonating') || session('global_mode')) {
-            throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
-        }
-        $access = new PermissionService($this->db);
-        if (!$access->hasPermission($actor, 'finance', 'view')
-            || !$access->hasPermission($actor, 'finance', $action)) {
-            throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
-        }
-        $subscription = (new \App\Models\ClinicSubscriptionModel($this->db))
-            ->withoutTenantScope()
-            ->lockCurrentSubscription($clinic);
-        if (!\App\Models\ClinicSubscriptionModel::evaluateStanding($subscription)['is_valid']) {
-            throw new FinanceSettlementConflict('TRANSFER_SUBSCRIPTION_INACTIVE', 403);
-        }
-    }
-
-    private function requestIp(): ?string
-    {
-        try {
-            $ip = service('request')->getIPAddress();
-            return (!is_string($ip) || $ip === '' || $ip === '0.0.0.0') ? null : $ip;
-        } catch (\Throwable) {
-            return null;
-        }
     }
 }

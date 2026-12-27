@@ -211,7 +211,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         patient_id: event.patient_id,
                         appointment_type: event.appointment_type || '',
                         duration: event.duration || '',
-                        doctor_name: Number(event.provider_user_id) > 0 ? '#' + Number(event.provider_user_id) + (event.doctor_name ? ' - ' + event.doctor_name : '') : (event.doctor_name || ''),
+                        doctor_name: Number(event.provider_user_id) > 0 ? (event.doctor_name ? event.doctor_name + ' - ' : '') + '#' + Number(event.provider_user_id) : (event.doctor_name || ''),
                         room_id: event.room_id ?? null,
                         room_name_snapshot: event.room_name_snapshot ?? null,
                         room_label: event.room_label || '',
@@ -418,6 +418,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     function formatStatus(status) {
         const key = String(status || '').toLowerCase();
+        if (['scheduled','confirmed'].includes(key) && appointmentI18n.statuses.booked) return appointmentI18n.statuses.booked;
         if (appointmentI18n.statuses[key]) {
             return appointmentI18n.statuses[key];
         }
@@ -521,7 +522,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const eventStatus = String(event.status || '');
         const eventType = String(event.appointment_type || '').toLowerCase().replace(/\s+/g, '_');
 
-        if (selectedStatus && eventStatus !== selectedStatus) {
+        if (selectedStatus && (selectedStatus === 'booked' ? !['confirmed','scheduled'].includes(eventStatus) : eventStatus !== selectedStatus)) {
             return false;
         }
 

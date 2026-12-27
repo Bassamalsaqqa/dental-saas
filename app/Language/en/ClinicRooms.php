@@ -1,5 +1,11 @@
 <?php
 return [
+    'savePreference' => 'Save preference',
+    'preference' => 'Preferred room',
+    'noPreference' => 'No preference',
+    'suggested' => 'Suggested room',
+    'preferenceSaved' => 'Room preference saved.',
+    'preferenceHelp' => 'Suggest this room when booking. Any available room can still be chosen.',
     'unavailableReason' => 'The treatment room is unavailable or retired.',
     'retirement' => 'Room retirement',
     'retire' => 'Review room retirement',

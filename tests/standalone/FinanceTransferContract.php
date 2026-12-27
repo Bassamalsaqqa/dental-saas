@@ -5,6 +5,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 $root = dirname(__DIR__, 2);
 define('APPPATH', $root . '/app/');
 
+require_once APPPATH . 'Helpers/navigation_helper.php';
 require_once $root . '/app/Libraries/StudioContext.php';
 foreach ([
     'FinanceSettlementConflict',
@@ -176,6 +177,8 @@ $ok(str_contains($financeSrc, 'canClassifyNow'), 'Finance::buildReceiptPanel all
 
 // 5b. Service source invariants (Huda confirmed FinanceBookedCurrency::transfer, no broad audit lock, rollback before ledger read, integer cents, locked subscription)
 $transferSvcSrc = (string) file_get_contents($root . '/app/Services/FinanceTransferService.php');
+$ok(substr_count($transferSvcSrc, '->lockClinicAndAuthorize(') === 2, 'Creation and reversal use the shared treasury guard');
+$transferSvcSrc .= file_get_contents($root . '/app/Services/TreasuryWriteGuard.php');
 $ok(str_contains($transferSvcSrc, "->transfer(\$clinic, 'ft')"), 'FinanceTransferService uses confirmed FinanceBookedCurrency::transfer($clinic, \'ft\')');
 $ok(str_contains($transferSvcSrc, 'lockCurrentSubscription($clinic)'), 'FinanceTransferService locks current subscription');
 $ok(!str_contains($transferSvcSrc, 'assertSubscriptionActive'), 'FinanceTransferService avoids throwing PageNotFoundException via PlanGuard');
@@ -334,6 +337,7 @@ foreach (['en', 'ar'] as $loc) {
     $ok(!str_contains($html, 'Wrong drawer <x>') && str_contains($html, 'Wrong drawer &lt;x&gt;'), "Review reason escaped ({$loc})");
     $ok(!str_contains($html, 'FinanceTransfer.'), "No leaked FinanceTransfer keys ({$loc})");
     $ok(str_contains($html, 'name="request_key" value="' . str_repeat('b', 32) . '"'), "Hidden request_key emitted ({$loc})");
+    $ok(substr_count($html, 'data-reason-choices=') === 1 && str_contains($html, esc($GLOBALS['t_cats'][$loc]['FinanceTransfer']['reasonRequired'])), "Only eligible reversal offers reasons ($loc)");
     $ok(str_contains($html, 'action="/finance/transfers/4/reverse"'), "Eligible active transfer offers reverse ({$loc})");
     $ok(!str_contains($html, 'action="/finance/transfers/1/reverse"'), "Already reversed hides reverse ({$loc})");
     $ok(!str_contains($html, 'action="/finance/transfers/2/reverse"'), "Compensating row hides reverse ({$loc})");

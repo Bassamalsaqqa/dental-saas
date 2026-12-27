@@ -31,17 +31,18 @@ $resumed = !$editing && !empty($resumed_booking);
 $bookingValue = static fn(string $key, $default = null) => $editing ? ($edit_retry['draft'][$key] ?? $default) : $default;
 $rawSelectedProvider=$bookingValue('provider_user_id',$editing?($currentProviderUserId??''):($provider_id_prefill??''));
 $selectedProviderId=($rawSelectedProvider!==''&&is_numeric($rawSelectedProvider))?(int)$rawSelectedProvider:'';
-if (!$editing && $selectedProviderId === '' && $bookingValue('provider_user_id') === null && count($providers) === 1) $selectedProviderId = (int) $providers[0]['user_id'];
+
+$queueReady = !empty($bookingContext['queue_ready']);
 $currentRoomId = (string) ($appointment['room_id'] ?? '');
-$selectedRoomId = $bookingValue('room_id', $editing ? $currentRoomId : ($room_id_prefill ?? (count($rooms) === 1 ? (string) $rooms[0]['id'] : '')));
+$selectedRoomId = $bookingValue('room_id', $editing ? $currentRoomId : ($room_id_prefill ?? ''));
 $selectedRoomId = is_scalar($selectedRoomId) ? (string) $selectedRoomId : '';
 $roomIds = array_map(static fn($room) => (string) $room['id'], $rooms);
 $isCurrentRoomActive = in_array($currentRoomId, $roomIds, true);
 if (!$editing && $selectedRoomId !== '' && !in_array($selectedRoomId, $roomIds, true)) {
-    $selectedRoomId = count($roomIds) === 1 ? $roomIds[0] : '';
+    $selectedRoomId = '';
 }
 $defaultDuration = $appointment['duration'] ?? $duration_prefill ?? (int) getAppointmentDuration();
-$selectedDuration=(int)$bookingValue('duration',$defaultDuration);$durationOptions=[30,45,60,90,120,180];if($selectedDuration>0&&!in_array($selectedDuration,$durationOptions,true)){$durationOptions[]=$selectedDuration;sort($durationOptions,SORT_NUMERIC);}
+$selectedDuration = (int) $bookingValue('duration', $defaultDuration);
 $selectedPatient=$selected_patient??null;if($editing&&!$selectedPatient&&isset($appointment['patient_id']))$selectedPatient=['id'=>$appointment['patient_id'],'first_name'=>$appointment['first_name']??'','last_name'=>$appointment['last_name']??'','phone'=>$appointment['phone']??''];
 $patientId=(string)$bookingValue('patient_id',$selectedPatient['id']??'');$type=(string)$bookingValue('appointment_type',$appointment['appointment_type']??$appointment_type_prefill??'');
 $slotEditContext=($editing&&is_string($slot_edit_context??null)&&preg_match('/^[a-f0-9]{64}$/D',$slot_edit_context)===1)?$slot_edit_context:null;
@@ -74,14 +75,14 @@ if($clinicToday===null){
 <?php $needsSetup = !$editing && $schemaReady && (!$providers || !$rooms);
 if ($needsSetup):
     $message = !$providers && !$rooms ? 'setupFirst' : (!$providers ? 'setupDoctor' : 'setupRoom');
-    $canResume = !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
-        && $v4Can('appointments', 'create');
-    $canSetUp = $canResume && $v4Can('settings', 'view');
+    // Fresh drafts authorize inside issue(). Resumed drafts still need a current permission check.
+    $actor = (int) session('user_id');
+    $canSetUp = (!$resumed || \App\Libraries\BookingDraft::canResume($actor)) && $v4Can('settings', 'view');
     $canDoctor = !$providers && $canSetUp && $v4Can('users', 'create');
     $canRoom = !$rooms && $canSetUp && $v4Can('settings', 'edit');
     $doctorPath = 'users/create?from=hours';
     $token = $resumed ? $resumed_booking : null;
-    if (!$resumed && $canResume && (int) session('user_id') > 0) {
+    if (!$resumed) {
         $draft = [
             'patient_id' => $selectedPatient['id'] ?? null,
             'appointment_date' => $requested_date ?? $clinicToday,
@@ -89,7 +90,7 @@ if ($needsSetup):
             'duration' => $defaultDuration,
             'appointment_type' => $appointment_type_prefill ?? null,
             'provider_user_id' => $provider_id_prefill ?? null,
-            'room_id' => $room_id_prefill ?? (count($rooms) === 1 ? $rooms[0]['id'] : null),
+            'room_id' => $room_id_prefill ?? null,
             'examination_id' => $examination_id ?? null,
             'clinical_procedure_id' => $clinical_procedure_id ?? null,
             'return_to' => $bookingReturn ?? $return_to ?? null,
@@ -100,7 +101,10 @@ if ($needsSetup):
             $draft['rebook_revision'] = \App\Services\AppointmentStageReview::revision($rebook_source);
         }
         $draft['step'] = $canDoctor ? 'doctor' : 'return';
-        $token = \App\Libraries\BookingDraft::issue($draft, (int) session('user_id'));
+        $token = \App\Libraries\BookingDraft::issue($draft, $actor);
+        if ($token === null) {
+            $canDoctor = $canRoom = false;
+        }
     }
     if ($canDoctor && $token) $doctorPath .= '&resume_booking=' . $token;
     $roomPath = 'settings?tab=hours' . ($token ? '&resume_booking=' . $token : '') . '#setting-room-name-new';
@@ -135,12 +139,20 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <?php endif; ?>
 <section class="form-section booking-person"><header><h2><?= esc(lang('Studio.bookingPatient')) ?></h2>
 <?php if ($bookingIntake): ?>
-<button type="button" class="button secondary" data-patient-create-open data-booking-patient hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
+<button type="button" class="button secondary" data-patient-create-open data-booking-patient <?php if ($v4Can('patients','view')): ?>data-intake-url="<?= esc(base_url('appointment/create?lookup=booking-intake'), 'attr') ?>" data-review-intake="<?= esc($review_intake ?? '', 'attr') ?>" data-intake-failed="<?= esc(lang('Studio.bookingReviewPatient'), 'attr') ?>" data-pending-arrival="<?= esc(lang('Studio.useForVisit'),'attr') ?>" data-pending-intake="<?= esc(lang('Studio.useForBooking'),'attr') ?>"<?php endif ?> hidden aria-haspopup="dialog" aria-controls="patient-intake-dialog"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></button>
 <noscript><a class="button secondary" href="<?= esc(base_url('patient/create?return_to=appointment/create'), 'attr') ?>"><?= $studioIcon('plus') ?><?= esc(lang('UI.patientNewPatient')) ?></a></noscript>
 <?php endif ?>
 </header>
 <?php if ($bookingIntake): ?>
-<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>" hidden><?= esc(lang('Studio.bookingPatientSelected')) ?></p>
+<?php
+$noticeSuffix = $v4Can('patients','view') ? 'PatientPending' : 'PatientSelected';
+$bookingNotice = lang('Studio.booking'.$noticeSuffix);
+$arrivalNotice = lang('Studio.'.($queueReady ? 'queue' : 'arrival').$noticeSuffix);
+?>
+<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"
+   data-booked="<?= esc($bookingNotice, 'attr') ?>" data-arrival="<?= esc($arrivalNotice, 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>>
+    <?= esc(($booking_retry['draft']['walk_in'] ?? '') === '1' ? $arrivalNotice : $bookingNotice) ?>
+</p>
 <?php endif ?><div class="booking-person-grid">
 <?php if ($editing): ?>
 <div class="form-field">
@@ -155,7 +167,7 @@ $patientLabel = '';
 if ($patientId !== '') {
     if ($selectedPatient && (string) $selectedPatient['id'] === $patientId) {
         $patientLabel = trim(($selectedPatient['first_name'] ?? '') . ' ' . ($selectedPatient['last_name'] ?? ''))
-            . ' · ' . ($selectedPatient['phone'] ?? $patientId);
+            . ' · ' . ($selectedPatient['phone'] ?? lang('UI.patientNoPhone'));
         $code = trim((string) ($selectedPatient['patient_id'] ?? ''));
         if ($code !== '') $patientLabel .= " · \u{2066}" . $code . "\u{2069}";
     } else {
@@ -174,26 +186,35 @@ if ($patientId !== '') {
 <?php endif; ?>
 <div class="form-field"><label for="appointmentType"><?= esc(lang('UI.appointmentTypeRequired')) ?></label><select id="appointmentType" name="appointment_type" <?= ($notesOnlyLocked || !empty($amending_schedule))?'disabled':'' ?> required<?= $hasError('appointment_type')?' aria-invalid="true"':'' ?>><option value=""><?= esc(lang('UI.appointmentSelectType')) ?></option><?php foreach(['consultation','treatment','follow_up','emergency','cleaning','checkup'] as $value): ?><option value="<?= $value ?>" <?= $type===$value?'selected':'' ?>><?= esc(lang('UI.appointmentType'.str_replace(' ','',ucwords(str_replace('_',' ',$value))))) ?></option><?php endforeach; ?></select></div></div></section>
 <section class="form-section booking-plan">
-<header>
+<header data-booking-schedule>
     <h2><?= esc(lang('Studio.bookingWhen')) ?></h2>
     <?php if ($v4Can('settings','view')): ?>
         <a class="field-help" href="<?= esc(base_url('settings?tab=hours'),'attr') ?>"><?= esc(lang('UI.appointmentBookingSettings')) ?></a>
     <?php endif ?>
 </header>
+<?php if (!$editing && !$requiresUpcoming && $v4Can('appointments', 'edit')): ?>
+<label class="button secondary" hidden data-walk-in>
+    <input type="checkbox" id="bookingWalkIn" data-today="<?= esc($clinicToday, 'attr') ?>" data-type-label="<?= esc(lang('Studio.arrivalType'), 'attr') ?>" data-queue-ready="<?= $queueReady ? '1' : '0' ?>" name="walk_in" value="1" disabled
+        data-save="<?= esc(lang($queueReady ? 'Studio.queueNow' : 'Studio.recordArrival'), 'attr') ?>" <?= ($booking_retry['draft']['walk_in'] ?? '') === '1' ? 'checked' : '' ?>>
+    <?= esc(lang('Studio.walkIn')) ?>
+</label>
+<?php endif ?>
 <div class="booking-resource-grid">
 <div class="form-field"><label for="providerSelect"><?= esc(lang('DoctorScheduling.doctorRequired')) ?> *</label>
 <?php if($isLegacyOrInactive): ?><p class="booking-warning"><?= esc(lang('DoctorScheduling.legacyProviderNotice')) ?> <?= esc($storedChairName) ?></p><?php endif; ?>
-<select id="providerSelect" name="provider_user_id" data-appointment-provider<?php if ($searchDoctors): ?> data-studio-local-picker
+<select id="providerSelect" aria-describedby="providerSelect-available" name="provider_user_id" data-appointment-provider<?php if ($searchDoctors): ?> data-studio-local-picker
     data-placeholder="<?= esc(lang('DoctorScheduling.searchDoctor'), 'attr') ?>"
     data-clear-label="<?= esc(lang('DoctorScheduling.clearDoctor'), 'attr') ?>"
     data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"<?php endif; ?> <?= $notesOnlyLocked||!$schemaReady||!$providers?'disabled required':($editing&&$currentProviderUserId===null?'':'required') ?><?= $hasError('provider_user_id')?' aria-invalid="true"':'' ?>>
 <?php if(!$schemaReady): ?><option value="<?= (int)($currentProviderUserId??0)?:'' ?>"><?= esc(lang('DoctorScheduling.schemaNotReadyTitle')) ?></option>
 <?php elseif(!$providers): ?><option value="<?= (int)($currentProviderUserId??0)?:'' ?>"><?= esc(lang('DoctorScheduling.noEligibleProviders')) ?></option>
 <?php else: ?><?php if($editing&&$currentProviderUserId!==null&&!$isCurrentProviderActive): ?><option value="<?= $currentProviderUserId ?>" data-picker-retired <?= $selectedProviderId===$currentProviderUserId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forInactiveOption($currentProviderUserId,$storedChairName)) ?></option><?php elseif($editing&&$currentProviderUserId===null&&$storedChairName!==''): ?><option value="" <?= $selectedProviderId===''?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forUnassignedOption($storedChairName)) ?></option><?php else: ?><option value=""><?= esc(lang('DoctorScheduling.selectDoctor')) ?></option><?php endif; ?>
-<?php foreach($providers as $provider):$pId=(int)($provider['user_id']??$provider['id']??0);$pName=(string)($provider['name']??trim(($provider['first_name']??'').' '.($provider['last_name']??''))); ?><option value="<?= $pId ?>" <?= $selectedProviderId===$pId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($pId,$pName)) ?></option><?php endforeach;endif; ?></select>
+<?php foreach($providers as $provider):$pId=(int)($provider['user_id']??$provider['id']??0);$pName=(string)($provider['name']??trim(($provider['first_name']??'').' '.($provider['last_name']??''))); ?><option value="<?= $pId ?>"<?php if (!empty($provider['preferred_room_id'])): ?> data-preferred-room="<?= (int)$provider['preferred_room_id'] ?>"<?php endif ?> <?= $selectedProviderId===$pId?'selected':'' ?>><?= esc(\App\Libraries\ProviderDisplayLabel::forOption($pId,$pName)) ?></option><?php endforeach;endif; ?></select>
+<p id="providerSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableDoctors'), 'attr') ?>"></p>
 </div>
 <div class="form-field"><label for="roomSelect"><?= esc(lang('ClinicRooms.required')) ?> *</label>
-<select id="roomSelect" name="room_id" data-appointment-room required
+<select id="roomSelect" aria-describedby="roomSelect-available" name="room_id" data-appointment-room required
     <?php if ($schemaReady && !$notesOnlyLocked && count($rooms) > 1): ?>
         data-studio-local-picker data-placeholder="<?= esc(lang('ClinicRooms.select'), 'attr') ?>"
         data-clear-label="<?= esc(lang('Studio.clear'), 'attr') ?>" data-search-empty="<?= esc(lang('Studio.searchEmpty'), 'attr') ?>"
@@ -208,16 +229,30 @@ if ($patientId !== '') {
     ?>
     <option value="<?= (int) $room['id'] ?>" <?= $selectedRoomId === (string) $room['id'] ? 'selected' : '' ?>><?= esc($roomLabel) ?></option>
 <?php endforeach ?>
-</select></div>
+</select>
+<p id="roomSelect-available" class="records-note" role="status" aria-atomic="true" hidden
+   data-label="<?= esc(lang('DoctorSchedulingOutcome.availableRooms'), 'attr') ?>"></p>
+<?php if (!$notesOnlyLocked && array_column($providers, 'preferred_room_id')): ?>
+<button type="button" class="button secondary" id="booking-preferred-room" hidden>
+    <?= esc(lang('ClinicRooms.suggested')) ?> <bdi></bdi>
+</button>
+<?php endif ?>
+</div>
 <div class="form-field"><label for="appointmentDate"><?= esc(lang('UI.appointmentDateRequired')) ?></label><input id="appointmentDate" type="date" name="appointment_date" value="<?= esc($bookingValue('appointment_date',$appointment['appointment_date']??$requested_date??$clinicToday),'attr') ?>" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_date')?' aria-invalid="true"':'' ?>><?php if(!$editing): ?><p id="booking-past-date-hint" class="field-help" role="status" hidden></p><?php endif; ?></div>
-<div class="form-field"><label for="duration"><?= esc(lang('UI.appointmentDurationRequired')) ?></label><select id="duration" name="duration" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('duration')?' aria-invalid="true"':'' ?>><?php foreach($durationOptions as $option): ?><option value="<?= $option ?>" <?= $selectedDuration===$option?'selected':'' ?>><?= $option ?> <?= esc(lang('UI.patientMinutes')) ?></option><?php endforeach; ?></select></div>
+<div class="form-field">
+    <?php
+    $durationId = 'duration';
+    $durationLocked = $notesOnlyLocked;
+    $durationInvalid = $hasError('duration');
+    require APPPATH . 'Views/appointment/partials/duration.php';
+    ?>
+</div>
 <?php $manualTime = !$editing && !$v4Can('appointments', 'view'); ?>
 <div class="form-field booking-time"><label for="appointmentTime"><?= esc(lang('UI.appointmentTimeRequired')) ?></label><?php if ($manualTime || !empty($amending_schedule)): ?><input type="time" id="appointmentTime" name="appointment_time" required dir="ltr" value="<?= esc($selectedTime, 'attr') ?>"<?= $hasError('appointment_time') ? ' aria-invalid="true"' : '' ?> <?= $manualTime ? 'aria-describedby="manual-time-help"' : '' ?>>
 <?php if ($manualTime): ?><p id="manual-time-help"><?= esc(lang('Studio.checkTimeOnSave')) ?></p><?php endif ?>
 <?php else: ?><select id="appointmentTime" name="appointment_time" dir="auto" <?= $notesOnlyLocked?'disabled ':'' ?>required<?= $hasError('appointment_time')?' aria-invalid="true"':'' ?>><?php if($notesOnlyLocked): ?><option value="<?= esc($originalTime,'attr') ?>" selected><?= esc($originalTime!==''?$originalTime:($appointment['appointment_time']??'')) ?></option><?php else: ?><option value=""><?= esc(lang('UI.appointmentSelectTime')) ?></option><?php endif; ?></select><?php endif ?><p id="booking-slot-feedback" class="field-error" role="status" hidden></p><button class="button secondary" id="booking-slot-suggestion" type="button" hidden></button><button class="button secondary" id="booking-slot-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></div></div></section>
 <?php if (empty($amending_schedule)): ?><section class="form-section"><div class="form-field booking-notes"><label for="booking-notes"><?= esc(lang('UI.appointmentAdditionalNotes')) ?></label><textarea id="booking-notes" name="notes" rows="3"<?= $hasError('notes')?' aria-invalid="true"':'' ?>><?= esc($bookingValue('notes',$appointment['notes']??$notes_prefill??'')) ?></textarea></div></section><?php endif ?>
 <?php if (!$editing): ?>
-<p class="booking-review" role="status" data-booking-review tabindex="-1"
-   data-appointment-id-label="<?= esc(lang('UI.appointmentIdLabel'), 'attr') ?>" hidden></p>
+<p class="booking-review" role="status" data-booking-review tabindex="-1" hidden></p>
 <?php endif ?>
-<script id="booking-config" type="application/json"><?= json_encode(['manualTime'=>$manualTime,'url'=>base_url('appointment/available-time-slots'),'editing'=>$editing,'id'=>(int)($appointment['id']??0),'slotEditContext'=>$slotEditContext,'reschedulable'=>$isReschedulable,'requiresUpcoming'=>$requiresUpcoming,'clinicalProcedureId'=>$clinicalProcedureId,'today'=>$clinicToday,'originalDate'=>$appointment['appointment_date']??'','originalDuration'=>(int)($appointment['duration']??0),'originalResource'=>(string)($currentProviderUserId??''),'originalRoom'=>$currentRoomId,'originalTime'=>$originalTime,'selectedTime'=>$selectedTime,'labels'=>['timeUnavailable'=>lang('DoctorScheduleSettings.timeUnavailable'),'select'=>lang('UI.appointmentSelectTime'),'loading'=>lang('UI.appointmentLoadingTimeSlots'),'empty'=>lang('AppointmentRebooking.empty'),'suggest'=>lang('AppointmentRebooking.suggest'),'prerequisites'=>lang('UI.appointmentSelectPrerequisites'),'failed'=>lang('UI.appointmentFailedLoadingSlots'),'current'=>lang('Studio.currentTime'),'pastHint'=>lang('Studio.bookingPastDateHint'),'procedureRequiresUpcoming'=>lang(!empty($rebook_source) ? 'AppointmentRebooking.upcoming' : 'DoctorSchedulingOutcome.procedureRequiresUpcoming')]],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>
+<script id="booking-config" type="application/json"><?= json_encode(['manualTime'=>$manualTime,'url'=>base_url('appointment/available-time-slots'),'editing'=>$editing,'id'=>(int)($appointment['id']??0),'slotEditContext'=>$slotEditContext,'reschedulable'=>$isReschedulable,'requiresUpcoming'=>$requiresUpcoming,'clinicalProcedureId'=>$clinicalProcedureId,'today'=>$clinicToday,'originalDate'=>$appointment['appointment_date']??'','originalDuration'=>(int)($appointment['duration']??0),'originalResource'=>(string)($currentProviderUserId??''),'originalRoom'=>$currentRoomId,'originalTime'=>$originalTime,'selectedTime'=>$selectedTime,'labels'=>['chooseDoctor'=>lang('DoctorScheduling.selectDoctor'),'chooseRoom'=>lang('ClinicRooms.select'),'doctorBusy'=>lang('DoctorSchedulingOutcome.doctorBusy'),'roomBusy'=>lang('DoctorSchedulingOutcome.roomBusy'),'timeUnavailable'=>lang('DoctorScheduleSettings.timeUnavailable'),'select'=>lang('UI.appointmentSelectTime'),'loading'=>lang('UI.appointmentLoadingTimeSlots'),'empty'=>lang('AppointmentRebooking.empty'),'suggest'=>lang('AppointmentRebooking.suggest'),'prerequisites'=>lang($editing ? 'UI.appointmentSelectPrerequisites' : 'UI.appointmentSelectDateDuration'),'failed'=>lang('UI.appointmentFailedLoadingSlots'),'current'=>lang('Studio.currentTime'),'pastHint'=>lang('Studio.bookingPastDateHint'),'procedureRequiresUpcoming'=>lang(!empty($rebook_source) ? 'AppointmentRebooking.upcoming' : 'DoctorSchedulingOutcome.procedureRequiresUpcoming')]],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_UNESCAPED_UNICODE) ?></script>

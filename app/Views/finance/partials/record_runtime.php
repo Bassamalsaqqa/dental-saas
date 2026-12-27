@@ -1,8 +1,6 @@
 <script>
 const financeBaseCurrency = '<?= esc($baseCurrency) ?>';
 const financeFieldLabels = <?= json_encode([
-    'invalidDate' => lang('Finance.invalidSettlementDate'),
-    'datePicker' => lang('Finance.datePickerHint'),
     'invalidRate' => lang('Finance.invalidDocumentRate'),
     'invalidAmount' => lang('Finance.twoDecimalAmount'),
     'excess' => lang('Finance.invalidPaymentAmount'),
@@ -23,6 +21,10 @@ function reversedDue(due, credit, amount) {
     const balance = cents(due) + cents(amount) - cents(credit);
     if (balance <= 0n) return '0.00';
     return String(balance / 100n) + '.' + String(balance % 100n).padStart(2, '0');
+}
+
+function paymentReference(id) {
+    return <?= json_encode(lang('Finance.paymentRecordReference')) ?> + ' \u2066#' + id + '\u2069';
 }
 
 function refreshRefundReceipts(form, receipt, context) {
@@ -50,10 +52,8 @@ function refreshRefundReceipts(form, receipt, context) {
         }
         const [id, entry] = match;
         const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
-        // A native select clips long options at larger text sizes. The locked
-        // receipt keeps its number in the control and its full limit beside it.
-        const option = new Option('\u2066#' + id + '\u2069', id, true, true);
-        details.textContent = [date, entry.amount + ' ' + context.currency].filter(Boolean).join(' · ');
+        const option = new Option(date || <?= json_encode(lang('Finance.unknown')) ?>, id, true, true);
+        details.textContent = [entry.method, entry.amount + ' ' + context.currency, paymentReference(id)].filter(Boolean).join(' · ');
         details.hidden = false;
         option.dataset.limit = entry.amount;
         receipt.add(option);
@@ -65,10 +65,16 @@ function refreshRefundReceipts(form, receipt, context) {
         receipt.add(new Option(entries.length ? <?= json_encode(lang('Finance.selectRefundReceipt')) ?>
             : <?= json_encode(lang('Finance.nothingToReverse')) ?>, '', true, true));
     }
-    for (const [id, entry] of entries) {
+    const labels = entries.map(([, entry]) => {
         const date = entry.date && (window.formatClinicDateFromIso?.(entry.date) || entry.date);
-        const text = ['#' + id, date, entry.amount + ' ' + context.currency].filter(Boolean)
-            .map(value => '\u2066' + value + '\u2069').join(' · ');
+        return [date, entry.method, entry.amount + ' ' + context.currency].filter(Boolean)
+            .map(value => '\u2068' + value + '\u2069').join(' · ');
+    });
+    const counts = new Map();
+    for (const label of labels) counts.set(label, (counts.get(label) || 0) + 1);
+    for (const [index, [id, entry]] of entries.entries()) {
+        const label = labels[index];
+        const text = counts.get(label) > 1 ? label + ' · \u2066#' + id + '\u2069' : label;
         const option = new Option(text, id, entries.length === 1, entries.length === 1);
         option.dataset.limit = entry.amount;
         receipt.add(option);
@@ -92,6 +98,17 @@ function syncSettlementForm(form, context) {
     }
 
     const currency = currencyInput ? currencyInput.value : financeBaseCurrency;
+    if (form.dataset.suggestDue && context?.facts && currency === financeBaseCurrency
+        && (!amountInput.value || amountInput.value === amountInput.dataset.suggested)
+        && context.currency === currency && context.facts.due === form.dataset.verifiedLimit
+        && /^\d+\.\d{2}$/.test(context.facts.due)) {
+        amountInput.value = context.facts.due === '0.00' ? '' : context.facts.due;
+        amountInput.dataset.suggested = context.facts.due;
+    }
+    if (amountInput.dataset.suggested && currency !== financeBaseCurrency) {
+        if (amountInput.value === amountInput.dataset.suggested) amountInput.value = '';
+        delete amountInput.dataset.suggested;
+    }
     if (rateInput) {
         // A repeated input/change or a rejected submission must preserve the current draft.
         if (rateInput.dataset.currency !== undefined && rateInput.dataset.currency !== currency) {
@@ -190,7 +207,7 @@ function initSettlementForm(form) {
 
     const watchedInputs = form.querySelectorAll('input[name="amount_original"], input[name="amount"], [data-settlement-currency], [data-settlement-rate]');
     watchedInputs.forEach((input) => {
-        input.addEventListener('input', function () { syncSettlementForm(form); });
+        input.addEventListener('input', function () { delete input.dataset.suggested; syncSettlementForm(form); });
         input.addEventListener('change', function () { syncSettlementForm(form); });
     });
 
@@ -199,7 +216,7 @@ function initSettlementForm(form) {
 
 async function markAsPaid(transactionId) {
     let context;try {context=await window.StudioSettlement.forUrl(`<?= base_url('finance') ?>/${transactionId}/mark-paid`);}catch{window.StudioDialogs?.notice(window.StudioSettlement?.labels.settlementConflictHelp);return;}
-    if (window.StudioDialogs && await window.StudioDialogs.confirm(<?= json_encode(lang('Finance.confirmMarkTransactionPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Finance.markAsPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Finance.markAsPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['id']),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>})) {
+    if (window.StudioDialogs && await window.StudioDialogs.confirm(<?= json_encode(lang('Finance.confirmMarkTransactionPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Finance.markAsPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Finance.markAsPaid'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['transaction_id']??lang('Finance.unknown')),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>})) {
         const csrfHeader = window.csrfConfig?.header || 'X-CSRF-TOKEN';
         const csrfToken = window.getCsrfToken ? window.getCsrfToken() : '';
         fetch(`<?= base_url('finance') ?>/${transactionId}/mark-paid`, {
@@ -230,7 +247,7 @@ async function markAsPaid(transactionId) {
 }
 
 async function deleteFinance(id) {
-    if (window.StudioDialogs && await window.StudioDialogs.confirm(<?= json_encode(lang('Finance.confirmDeleteTransaction'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Studio.delete'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Studio.delete'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['id']),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,destructive:true})) {
+    if (window.StudioDialogs && await window.StudioDialogs.confirm(<?= json_encode(lang('Finance.confirmDeleteTransaction'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,{title:<?= json_encode(lang('Studio.delete'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,confirmLabel:<?= json_encode(lang('Studio.delete'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,subject:<?= json_encode((string)($finance['invoice_number']??$finance['transaction_id']??lang('Finance.unknown')),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?>,destructive:true})) {
         const csrfHeader = window.csrfConfig?.header || 'X-CSRF-TOKEN';
         const csrfToken = window.getCsrfToken ? window.getCsrfToken() : '';
         fetch(`<?= base_url('finance') ?>/${id}`, {
@@ -268,7 +285,10 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
         if (event.defaultPrevented) return;
         event.preventDefault();
         syncSettlementForm(form);
-        if (!form.reportValidity()) return;
+        if (!form.reportValidity()) {
+            window.StudioFinanceTask?.displayDates?.(form);
+            return;
+        }
         window.StudioFinanceTask?.submit(form, <?= json_encode(base_url('finance/'.(int)$finance['id'].'/'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?> + suffix);
     });
 }
@@ -304,7 +324,9 @@ async function correctInvoice(paymentId) {
         }
         const receipt = context.reversible?.[paymentId];
         if (!waiver && !receipt) {
-            window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse')) ?>);
+            window.StudioDialogs.notice(context.ownership_excluded?.includes(Number(paymentId))
+                ? <?= json_encode(lang('ReceiptLink.ownDayOnly')) ?>
+                : <?= json_encode(lang('Finance.nothingToReverse')) ?>);
             return;
         }
         const due = context.facts?.due;
@@ -320,8 +342,7 @@ async function correctInvoice(paymentId) {
         const details = [correctionPatient.map(value => '\u2068' + value + '\u2069').concat(isolate(context.transaction_id)).join(' · ')];
         if (!waiver) {
             const date = receipt.date ? (window.formatClinicDateFromIso?.(receipt.date) || receipt.date) : <?= json_encode(lang('Finance.unknown')) ?>;
-            details.push([<?= json_encode(lang('Finance.receiptLabel')) ?> + ' ' + isolate('#' + paymentId),
-                isolate(date), money(receipt.amount)].join(' · '));
+            details.push([isolate(date), receipt.method, money(receipt.amount), paymentReference(paymentId)].filter(Boolean).join(' · '));
         }
         details.push(<?= json_encode(lang('Finance.dueBeforeCorrection')) ?> + ' ' + money(due)
             + ' · ' + <?= json_encode(lang('Finance.dueAfterCorrection')) ?> + ' ' + money(after));

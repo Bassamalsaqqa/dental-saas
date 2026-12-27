@@ -20,8 +20,7 @@ final class ProviderDisplayLabel
     }
 
     /**
-     * Format an active doctor option text with reference FIRST (#123 - Name).
-     * Ensures narrow controls do not hide doctor identity after a long name.
+     * Lead with the recorded name and retain the stable reference.
      */
     public static function forOption(int|string|null $userId, ?string $name): string
     {
@@ -36,29 +35,25 @@ final class ProviderDisplayLabel
             return '#' . $id;
         }
 
-        return '#' . $id . ' - ' . $cleanName;
+        return $cleanName . ' - #' . $id;
     }
 
     /**
      * Format an inactive doctor option text retaining stored snapshot with visible stable ID.
-     * e.g., "#123 - Dr. Jane (Currently Inactive)"
+     * e.g., "Dr. Jane - #123 (Currently Inactive)"
      */
     public static function forInactiveOption(int|string|null $userId, ?string $storedName, ?string $inactiveLabel = null): string
     {
         $id = (int) $userId;
         $name = trim((string) $storedName);
         if ($name === '') {
-            $name = $id > 0 ? ('Doctor #' . $id) : 'Doctor';
+            $name = function_exists('lang') ? lang('UserRole.doctor') : 'Doctor';
         }
 
         $tag = trim((string) ($inactiveLabel ?? (function_exists('lang') ? lang('DoctorScheduling.inactiveProviderLabel') : 'Currently Inactive')));
         $suffix = $tag !== '' ? ' (' . $tag . ')' : '';
 
-        if ($id > 0) {
-            return '#' . $id . ' - ' . $name . $suffix;
-        }
-
-        return $name . $suffix;
+        return self::forOption($id, $name) . $suffix;
     }
 
     /**
@@ -81,6 +76,6 @@ final class ProviderDisplayLabel
             return $prefix . ' - ' . $chair . $suffix;
         }
 
-        return $prefix . $suffix;
+        return $prefix;
     }
 }

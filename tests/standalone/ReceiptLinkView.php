@@ -70,10 +70,13 @@ function view(string $name, array $data = []): string
     return json_encode(['view' => $name, 'data' => $data], JSON_THROW_ON_ERROR);
 }
 
+function session($key) { return ['active_clinic_id'=>7,'user_id'=>8][$key] ?? null; }
+require $root . '/app/Libraries/StudioContext.php';
 require $root . '/app/Libraries/PatientHistoryReturn.php';
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
 require $root . '/app/Services/StandaloneReceiptProjection.php';
 require $root . '/app/Services/FinanceTreasuryService.php';
+require $root . '/app/Services/ClinicSchedulingSettings.php';
 require $root . '/app/Services/FinanceWebMoney.php';
 require $root . '/app/Services/ProviderCurrencySummary.php';
 require $root . '/app/Services/FinanceDocumentSummary.php';
@@ -259,12 +262,27 @@ foreach (['en', 'ar'] as $locale) {
         && !preg_match('/<details[^>]*name="receipt-correction"[^>]* open/', $html), "General correction leaves all choices together ($locale)");
     assertOk(preg_match('~<h2[^>]*id="receipt-correction-heading"[^>]*>.*?#PAY-42.*?90.00 ILS.*?</h2>~s', $html) === 1,
         "Landing identifies the original receipt and net amount ($locale)");
-    $apply = renderReceiptLink($fresh, $record, ['continueApply'=>true]);
+    $apply = renderReceiptLink($fresh, $record, ['requestedOperation'=>'apply']);
     assertOk(str_contains($apply, 'data-rl-op="apply" open'), "Explicit Apply remains open ($locale)");
+    $split = renderReceiptLink(['funds'=>['free'=>15001], 'total'=>15001] + $fresh, $record);
+    assertOk(preg_match('/id="rl-apply-target"[^>]*>.*?value="101"[^>]*selected/s', $split)
+        && preg_match('/id="rl-apply-amount"[^>]*value="150.00"/', $split)
+        && preg_match('/id="rl-apply-second"[^>]*>.*?value="102"[^>]*selected/s', $split)
+        && preg_match('/id="rl-apply-split"[^>]*value="0.01"/', $split), "Oldest first, exact split ($locale)");
+    $blockedFirst = $fresh;
+    $blockedFirst['choices']['rows'][0]['eligible'] = false;
+    $skip = renderReceiptLink($blockedFirst, $record);
+    assertOk(preg_match('/id="rl-apply-target"[^>]*>.*?value="102"[^>]*selected/s', $skip)
+        && preg_match('/id="rl-apply-amount"[^>]*value="90.00"/', $skip), "Skip restricted older debt ($locale)");
+    $excess = renderReceiptLink(['funds'=>['free'=>50000], 'total'=>50000] + $fresh, $record);
+    assertOk(preg_match('/id="rl-apply-amount"[^>]*value="150.00"/', $excess)
+        && preg_match('/id="rl-apply-split"[^>]*value="300.00"/', $excess), "Leave excess unapplied ($locale)");
+    $retryBlank = renderReceiptLink(['draft'=>['operation'=>'apply','target'=>'','amount'=>'']] + $fresh, $record);
+    assertOk(!preg_match('/id="rl-apply-amount"[^>]*value=/', $retryBlank), "No suggestion over blank retry ($locale)");
     $origin = 'patient/5?tab=finances&history_ref=' . str_repeat('a', 32) . '&ledger_page=2';
     $paged = ['choices'=>$choices, 'return_to'=>$origin] + $fresh;
     foreach ([false, true] as $explicit) {
-        $rendered = renderReceiptLink($paged, $record, ['continueApply'=>$explicit]);
+        $rendered = renderReceiptLink($paged, $record, ['requestedOperation'=>$explicit ? 'apply' : null]);
         preg_match_all('/data-rl-pager-link href="([^"]+)"/', $rendered, $links);
         assertOk(count($links[1]) === 2, "Both page directions available ($locale)");
         foreach ($links[1] as $index => $href) {
@@ -275,9 +293,9 @@ foreach (['en', 'ar'] as $locale) {
                 && ($query['receipt_action'] ?? null) === ($explicit ? 'apply' : null), "Pager preserves intent and return ($locale)");
         }
     }
-    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['continueApply'=>true]);
+    $blocked = renderReceiptLink(['operations'=>['refund','void']] + $paged, $record, ['requestedOperation'=>'apply']);
     assertOk(!str_contains($blocked, 'data-rl-op="apply"'), "Explicit intent cannot grant Apply ($locale)");
-    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['continueApply'=>true]);
+    $retry = renderReceiptLink(['draft'=>['operation'=>'refund','amount'=>'12.00']] + $fresh, $record, ['requestedOperation'=>'apply']);
     assertOk(str_contains($retry, 'data-rl-op="refund" open') && !str_contains($retry, 'id="receipt-correction-heading"'),
         "Restored refund takes precedence ($locale)");
     $notice = renderReceiptLink(['message'=>'locked'] + $fresh, $record);
@@ -351,6 +369,7 @@ foreach (['en', 'ar'] as $locale) {
 // 7. Split void review shows every restored invoice balance in one confirmation (Finding 2)
 $GLOBALS['rl_locale'] = 'en';
 $voidReviewHtml = renderReceiptLink([
+    'operations' => ['void'],
     'can_edit' => true,
     'writes_enabled' => true,
     'review' => [
@@ -740,12 +759,42 @@ foreach (['en', 'ar'] as $locale) {
                 'payment_method' => 'cash', 'payment_date' => '2026-12-22', 'notes' => 'Other receipt note',
             ],
         ];
+        $finance = ($overrides['dates'] ?? []) + $finance;
         extract($overrides, EXTR_OVERWRITE);
+        if (!empty($sourceReviewRequired)) {
+            $finance['transaction_type'] = 'invoice';
+            $finance['service_type'] = 'private service';
+            $payments = $receipt_links = [];
+        }
         ob_start();
         require $root . '/app/Views/finance/invoice.php';
         return (string) ob_get_clean();
     };
 
+    foreach ([[], [
+        ['entered_in_error'=>1,'procedure_name'=>'private procedure','invoice_price'=>'15.00','currency'=>'ILS'],
+        ['procedure_name'=>'unaffected service','invoice_price'=>'35.00','currency'=>'ILS'],
+    ]] as $lines) {
+        $copy = json_decode($renderPaymentPrint(['sourceReviewRequired'=>true,'billed_clinical_charge_lines'=>$lines]), true);
+        $fields = $copy['data']['sections'][0][1];
+        assertOk(($fields['Finance.source'] ?? '') === lang('Finance.sourceReviewRequired')
+            && !str_contains(json_encode($copy), 'private ')
+            && (!$lines || str_contains(json_encode($copy), 'unaffected service')), "Reviewed invoice warning and redaction ($locale)");
+    }
+    foreach ([
+        ['2026-09-19', ['Finance.collectedOn'=>'2026-09-19', 'Finance.postedOn'=>'2026-09-20']],
+        ['2026-09-20', ['Finance.collectedAndPostedOn'=>'2026-09-20']],
+        [null, ['Finance.collectedOn'=>lang('Finance.unknown'), 'Finance.postedOn'=>'2026-09-20']],
+        ['2026-02-30', ['Finance.collectedOn'=>lang('Finance.unknown'), 'Finance.postedOn'=>'2026-09-20']],
+    ] as [$paid, $expected]) {
+        $dates = ['paid_date'=>$paid, 'transaction_date'=>'2026-09-20', 'created_at'=>'2026-09-20 09:15:00'];
+        $copy = json_decode($renderPaymentPrint(compact('dates')), true, 512, JSON_THROW_ON_ERROR);
+        $fields = $copy['data']['sections'][0][1];
+        $expected['Finance.recordedAt'] = $dates['created_at'];
+        $keys = ['Finance.collectedOn','Finance.postedOn','Finance.collectedAndPostedOn','Finance.recordedAt',
+            'Finance.transactionDate','Finance.printCreatedAt'];
+        assertOk(array_intersect_key($fields, array_flip($keys)) === $expected, "Payment dates ($locale, $paid)");
+    }
     $paymentPrintOut = $renderPaymentPrint();
     $decoded = json_decode($paymentPrintOut, true, 512, JSON_THROW_ON_ERROR);
     $sections = $decoded['data']['sections'] ?? [];
@@ -810,7 +859,8 @@ foreach (['en', 'ar'] as $locale) {
         }
     }
     assertOk(($voidDetails['Finance.status'] ?? null) === lang('ReceiptLink.voided') && lang('ReceiptLink.voided') !== 'ReceiptLink.voided', "Proven voided receipt shows ReceiptLink.voided status ($locale)");
-    assertOk(($voidDetails['Finance.transactionDate'] ?? null) === '2026-12-20'
+    assertOk(($voidDetails['Finance.postedOn'] ?? null) === '2026-12-20'
+        && ($voidDetails['Finance.collectedOn'] ?? null) === lang('Finance.unknown')
         && ($voidDetails['Finance.paymentMethodLabel'] ?? null) === lang('Finance.cash')
         && ($voidDetails['Finance.currency'] ?? null) === 'ILS'
         && ($voidDetails['Finance.description'] ?? null) === 'Patient advance', "Voided receipt retains original historical details ($locale)");
@@ -843,7 +893,7 @@ foreach (['en', 'ar'] as $locale) {
             if ($secTitle === lang('Finance.transactionDetails')) $failClosedDetails = $secFields;
         }
         assertOk(($failClosedDetails['Finance.status'] ?? null) === lang('Finance.historicalBalanceUnavailable'), "Fails closed on $caseLabel ($locale)");
-        assertOk(($failClosedDetails['Finance.transactionDate'] ?? null) === '2026-12-20' && ($failClosedDetails['Finance.currency'] ?? null) === 'ILS', "Retains original historical details on $caseLabel ($locale)");
+        assertOk(($failClosedDetails['Finance.postedOn'] ?? null) === '2026-12-20' && ($failClosedDetails['Finance.currency'] ?? null) === 'ILS', "Retains original historical details on $caseLabel ($locale)");
     }
 
     // Reverse-order equal same-day refunds match exclusively by void_payment_id === id (never by amount/date/order).
@@ -863,8 +913,8 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($reverseRefundSections) === 2, "Reverse-order equal refunds emit two merged entries ($locale)");
-    assertOk(($reverseRefundSections[0][1]['Finance.receiptNumber'] ?? null) === '#91' && ($reverseRefundSections[0][1]['Finance.method'] ?? null) === lang('Finance.cash'), "Link 21 matches payment #91 cash ($locale)");
-    assertOk(($reverseRefundSections[1][1]['Finance.receiptNumber'] ?? null) === '#92' && ($reverseRefundSections[1][1]['Finance.method'] ?? null) === lang('Finance.card'), "Link 22 matches payment #92 card ($locale)");
+    assertOk(($reverseRefundSections[0][1]['Finance.paymentRecordReference'] ?? null) === '#91' && ($reverseRefundSections[0][1]['Finance.method'] ?? null) === lang('Finance.cash'), "Link 21 matches payment #91 cash ($locale)");
+    assertOk(($reverseRefundSections[1][1]['Finance.paymentRecordReference'] ?? null) === '#92' && ($reverseRefundSections[1][1]['Finance.method'] ?? null) === lang('Finance.card'), "Link 22 matches payment #92 card ($locale)");
     assertOk(!str_contains($reverseRefundsOut, 'Internal 1') && !str_contains($reverseRefundsOut, 'Internal 2'), "Reverse-order refunds never leak notes ($locale)");
 
     // Different IDs with equal same-day amounts NEVER combine.
@@ -882,7 +932,7 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($differentSections) === 2, "Equal same-day refunds with different IDs never combine ($locale)");
-    assertOk($differentSections[0][0] === lang('ReceiptLink.refunded') && $differentSections[1][0] === lang('Finance.paymentHistory') && ($differentSections[1][1]['Finance.receiptNumber'] ?? null) === '#92', "Preserves distinct link and payment #92 ($locale)");
+    assertOk($differentSections[0][0] === lang('ReceiptLink.refunded') && $differentSections[1][0] === lang('Finance.paymentHistory') && ($differentSections[1][1]['Finance.paymentRecordReference'] ?? null) === '#92', "Preserves distinct link and payment #92 ($locale)");
 
     // Missing void_payment_id / missing payment id NEVER guesses a match and never fabricates #0.
     $missingIdOut = $renderPaymentPrint([
@@ -899,7 +949,7 @@ foreach (['en', 'ar'] as $locale) {
         static fn(array $s): bool => $s[0] === lang('ReceiptLink.refunded') || $s[0] === lang('Finance.paymentHistory')
     ));
     assertOk(count($missingIdSections) === 2, "Missing identity does not guess match by amount/currency/date ($locale)");
-    assertOk(($missingIdSections[1][1]['Finance.receiptNumber'] ?? null) === lang('Finance.unknown'), "Missing payment id displays unknown instead of fabricating #0 ($locale)");
+    assertOk(($missingIdSections[1][1]['Finance.paymentRecordReference'] ?? null) === lang('Finance.unknown'), "Missing payment id displays unknown instead of fabricating #0 ($locale)");
 
     // Missing currency on matched link or standalone payment never fabricates a unit and never counts twice.
     $missingCurrMatchedOut = $renderPaymentPrint([
@@ -1019,7 +1069,7 @@ $checks++;
 // 19. Explicit classify / reclassify progressive disclosure and preview in EN & AR (never pre-checked, hidden once history exists)
 foreach (['en', 'ar'] as $locale) {
     $GLOBALS['rl_locale'] = $locale;
-    $unclassChoicesHtml = renderReceiptLink([
+    $unclassifiedPanel = [
         'funds' => ['free' => 20000, 'recorded_free' => 20000, 'linked' => [], 'refunded' => 0, 'void' => false],
         'total' => 20000,
         'unit' => 'ILS',
@@ -1032,7 +1082,25 @@ foreach (['en', 'ar'] as $locale) {
         'choices' => $choices,
         'history' => [],
         'clinic_today' => '2026-12-22',
-    ], $baseRecord);
+    ];
+    $unclassChoicesHtml = renderReceiptLink($unclassifiedPanel, $baseRecord);
+    unset($unclassifiedPanel['choices']);
+    $initial = renderReceiptLink($unclassifiedPanel, $baseRecord);
+    assertOk(str_contains($initial, lang('ReceiptLink.classifyWarning')) && str_contains($initial, lang('ReceiptLink.classify')),
+        "Explains the missing classification on first view ($locale)");
+    foreach ([$initial, $unclassChoicesHtml] as $page) {
+        assertOk(substr_count($page, 'data-rl-form="classify"') === 1, "One classification form ($locale)");
+    }
+    $closedPanel = $unclassifiedPanel;
+    $closedPanel['classification']['closed'] = true;
+    $closedPanel['classification']['can_classify'] = false;
+    $closed = renderReceiptLink($closedPanel, $baseRecord);
+    assertOk(str_contains($closed, lang('ReceiptLink.classificationClosed')) && !str_contains($closed, 'data-rl-form="classify"')
+        && str_contains($closed, 'receipt_action=void'), "Closed period explains unavailable classification and retains other actions ($locale)");
+    foreach (['can_edit'=>false, 'writes_enabled'=>false, 'history'=>$history] as $key=>$value) {
+        $denied = renderReceiptLink([$key=>$value] + $unclassifiedPanel, $baseRecord);
+        assertOk(!str_contains($denied, 'data-rl-form="classify"'), "Classification blocked by $key ($locale)");
+    }
     $classifyForm = explode('</form>', explode('data-rl-form="classify"', $unclassChoicesHtml)[1] ?? '')[0];
     assertOk($classifyForm !== '', "Renders explicit classify form for unclassified historical receipt ($locale)");
     assertOk(str_contains($classifyForm, 'value="patient_advance"') && str_contains($classifyForm, 'value="separate_income"'), "Offers both classification choices ($locale)");

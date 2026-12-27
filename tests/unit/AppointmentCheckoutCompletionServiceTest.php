@@ -49,6 +49,16 @@ final class AppointmentCheckoutCompletionServiceTest extends CIUnitTestCase
         ], $assessment['issue_codes']);
     }
 
+    public function testUnreconciledChargesCannotSkipReception(): void
+    {
+        foreach ([['summary'=>['currency_mismatch'=>true]],['summary'=>['invoice_currency_mismatch'=>true]],
+            ['billing_state'=>'needs_review'],['billing_state'=>'captured'],['settlement_state'=>'needs_review']] as $state) {
+            $assessment = $this->service->assessReview($this->review($state));
+            self::assertFalse($assessment['can_skip_reception']);
+            self::assertFalse($assessment['requires_override']);
+        }
+    }
+
     public function testMixedCurrenciesReplaceTheGeneralUninvoicedChargeIssue(): void
     {
         $assessment = $this->service->assessReview($this->review([

@@ -51,7 +51,7 @@ namespace App\Models {
         function staffRoleDirectory(int $clinic) {
             check($clinic === 4, 'doctor roles scoped to current clinic');
             $roles = $GLOBALS['doctorRoles'];
-            $labels = new \App\Libraries\RoleLabels($roles, true);
+            $labels = new \App\Libraries\RoleLabels($roles);
             $names = [];
             foreach ($roles as $role) $names[$role['id']] = $labels->name($role);
             return compact('roles', 'names');
@@ -66,7 +66,8 @@ namespace App\Controllers {
         function prepare($query = [], $post = []) {
             $this->response = new class {
                 function setStatusCode($status) { $this->status = $status; return $this; }
-                public int $status;
+                public int $status = 200;
+                function setHeader($name, $value) { check($name === 'Cache-Control' && str_contains($value, 'no-store'), 'private response'); }
                 function setJSON($payload) { return [$this->status, $payload]; }
             };
             $this->ionAuth = new class { function getUserId() { return session('user_id'); } };
@@ -78,10 +79,12 @@ namespace App\Controllers {
                 function __construct(public $query, public $post) {}
                 function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
                 function getPost($key = null) { if ($key === null) return $this->post; return is_array($key) ? array_intersect_key($this->post, array_flip($key)) : ($this->post[$key] ?? null); }
+                function getHeaderLine($key) { return $GLOBALS['intakeHeader'] ?? ''; }
                 function isAJAX() { return !empty($GLOBALS['ajax']); }
             };
             return $this;
         }
+        protected function hasPermission($module, $action) { return has_permission($module, $action); }
         function normalizeDateOnly($value) { return $value; }
         function normalizePostedDateOnly($field) { return $this->request->getPost($field); }
         function sanitizeInternalReturnTo($value) { return preg_match('~^(appointment|patient/)~', (string) $value) ? $value : null; }
@@ -109,13 +112,20 @@ namespace App\Controllers {
 namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2).'/app/');
+    require_once APPPATH.'Libraries/ApiRuntimeContext.php';
     require_once APPPATH.'Libraries/StudioContext.php';
-    foreach (['Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
+    require_once APPPATH.'Libraries/PersonNameSearch.php';
+    require_once APPPATH.'Libraries/PatientRegistrationKey.php';
+    function config($name) {
+        if ($name !== 'Session') throw new RuntimeException('Unexpected config');
+        return (object) ['expiration'=>7200];
+    }
+    foreach (['Config/Permissions','Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
         'Libraries/AppointmentLabels','Libraries/AppointmentRoomLabel','Libraries/RecordRevision','Libraries/RoleLabels',
         'Services/AppointmentStageReview','Services/AppointmentEffectiveSchedule',
-        'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
+        'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingPatient','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
     set_error_handler(static fn($code, $text) => throw new ErrorException($text));
-    $checks = 0;
+    $checks = $bookingChecks = 0;
     function check($value, $message) {
         if (!$value) throw new RuntimeException($message);
         $GLOBALS['checks']++;
@@ -131,6 +141,7 @@ namespace {
     function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES); }
     function old($key, $default = null) { return session('_ci_old_input')['post'][$key] ?? $default; }
     function has_permission($module, $action) {
+        if ($module === 'appointments' && $action === 'create') $GLOBALS['bookingChecks']++;
         return in_array($module, ['users','settings','appointments','patients'], true)
             && !in_array($GLOBALS['denied'], [$module, "$module.$action"], true);
     }
@@ -192,8 +203,8 @@ namespace {
             'booking context');
         $fields = [];
         foreach ($xpath->query("$form//input[@name] | $form//select[@name] | $form//textarea[@name]") as $node) {
-            if ($action === '/users/store' && ($node->hasAttribute('disabled')
-                || ($node->getAttribute('type') === 'checkbox' && !$node->hasAttribute('checked')))) continue;
+            if (($action === '/users/store' && $node->hasAttribute('disabled'))
+                || ($node->getAttribute('type') === 'checkbox' && (!$node->hasAttribute('checked') || $node->hasAttribute('disabled')))) continue;
             $fields[$node->getAttribute('name')] = match ($node->tagName) {
                 'select' => $xpath->evaluate('string(option[@selected]/@value)', $node),
                 'textarea' => $node->textContent,
@@ -235,6 +246,15 @@ namespace {
         }
         function saved() { return $this->schedulingService->saved; }
     };
+    $return = new ReflectionMethod(App\Controllers\Appointment::class, 'appointmentDateReturnTo');
+    $list = 'appointments?view=all&date=2026-12-29&status=booked&page=2&search_ref='.str_repeat('a',32);
+    check($return->invoke($appointments, $list, '2026-12-30', 91) === $list.'#visit-91', 'edit restores filtered visit');
+    check($return->invoke($appointments, $list, '2026-12-30') === $list, 'creation keeps the original list');
+    check($return->invoke($appointments, 'appointments?date=2026-12-29', '2026-12-30', 91)
+        === 'appointments?date=2026-12-30#visit-91', 'day follows the edited visit');
+    foreach (['dashboard', 'patient/42', 'appointment/91', 'appointment/calendar?date=2026-12-30'] as $other) {
+        check($return->invoke($appointments, $other, '2026-12-30', 91) === $other, 'no list focus on other destinations');
+    }
     $users = new class extends App\Controllers\Users {
         function __construct() {
             $this->roleModel = new App\Models\RoleModel();
@@ -285,8 +305,16 @@ namespace {
         ];
         $session->data['errors'] = ['first_name'=>'unrelated'];
         $session->data['error'] = 'unrelated';
+        $denied = 'appointments.create';
+        $beforeDrafts = $session->temp;
+        $blocked = view('appointment/partials/studio_booking_fields', ['booking_context'=>$context]);
+        check($session->temp === $beforeDrafts && !str_contains($blocked, 'users/create')
+            && !str_contains($blocked, 'resume_booking='), 'no denied draft or setup link');
+        $denied = '';
+        $bookingChecks = 0;
         $dialog = setupQuery(view('appointment/partials/studio_booking_fields', ['booking_context'=>$context,
             'requested_date'=>'2027-05-09', 'bookingReturn'=>'appointments?date=2027-05-09']));
+        check($bookingChecks === 1, "fresh draft authorization checks: $bookingChecks");
         check($setup !== $dialog && !str_contains(serialize($session->temp), 'unrelated'), 'independent allowlisted drafts');
         $html = $users->prepare($setup)->create();
         check(substr_count($html, 'name="rendered_context" value="'.App\Libraries\StudioContext::marker().'"') === 1,
@@ -349,7 +377,7 @@ namespace {
         check(!str_contains(serialize($session->temp), 'Check doctor'), 'retire doctor retry');
         check($users->prepare([], $return + $post)->store()->url === '/appointment/create', 'return token cannot provision');
         $html = $appointments->prepare($return + ['patient_id'=>99, 'date'=>'2027-06-01'])->create();
-        foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" selected',
+        foreach (['Test Patient', '2027-05-03', '"selectedTime":"10:15"', 'value="45" list="duration-presets"',
             'value="32" selected','value="77" selected','value="cleaning" selected','Private &lt;note&gt; &amp; text'] as $fragment) {
             check(str_contains($html, $fragment), "restored $fragment");
         }
@@ -454,8 +482,36 @@ namespace {
         missingRetry(fn() => $appointments->prepare($expire)->create(), 'expired retry');
 
         $ajax = true;
+        $intakeHeader = App\Libraries\BookingPatient::stage(['first_name'=>'Synthetic', 'last_name'=>'Family',
+            'phone'=>'0500000000', 'created_by'=>9, 'notes'=>'<draft>', 'alert_diabetes'=>1], true);
+        $lookup = ['lookup'=>'booking-intake'];
+        $rejectBooking = 'PATIENT_REVIEW';
+        $staged = ['patient_id'=>$intakeHeader, 'appointment_time'=>'10:45', 'clinical_procedure_id'=>'', 'examination_id'=>''] + $modal;
+        [$status, $review] = $appointments->prepare([], $staged)->store();
+        check($status === 422 && $review['review_intake'] && $review['message'] === lang('Studio.bookingReopenPatient'), 'inline review');
+        $ajax = false;
+        $stale = retryQuery($appointments->prepare([], $staged)->store());
+        $reviewHtml = $appointments->prepare($stale)->create();
+        check(str_contains($reviewHtml, 'data-intake-review-error') && str_contains($reviewHtml, 'data-review-intake="'.$intakeHeader.'"') && str_contains($reviewHtml, lang('Studio.bookingReopenPatient'))
+            && str_contains($reviewHtml, '"selectedTime":"10:45"') && !str_contains($reviewHtml, 'value="'.$intakeHeader.'"')
+            && !str_contains($reviewHtml, '0500000000'), 'review has no selection, keeps slot, fetches answers only on reopen');
+        $ajax = true;
+        [$status, $response] = $appointments->prepare($lookup)->create();
+        check($status === 200 && $response['fields']['notes'] === '<draft>' && $response['fields']['alert_diabetes'] === 1
+            && !isset($response['fields']['created_by']) && !isset($response['fields']['confirm_shared_phone']), 'editable answers only');
+        foreach (['patients.view', 'patients.create'] as $denied) {
+            check($appointments->prepare($lookup)->create()[0] === 404, 'recheck intake permissions');
+        }
+        $denied = '';
+        $session->data['active_clinic_id'] = 5;
+        check($appointments->prepare($lookup)->create()[0] === 404, 'no intake across clinics');
+        $session->data['active_clinic_id'] = 4;
+        $session->now += 901;
+        check($appointments->prepare($lookup)->create()[0] === 404, 'no intake after expiry');
         $before = $session->temp;
         $valid = ['appointment_time'=>'10:45'] + $modal;
+        [$http, $body] = $appointments->prepare([], ['patient_id'=>'new-'.str_repeat('a',32)] + $valid)->store();
+        check($http === 422 && $body['errors']['patient_id'] === lang('Studio.bookingReviewPatient'), 'expired staged patient stays in dialog');
         foreach (['SLOT_UNAVAILABLE'=>422, 'EXECUTION_ERROR'=>500] as $rejectBooking=>$status) {
             [$http, $body] = $appointments->prepare([], $valid)->store();
             check($http === $status && $body['code'] === $rejectBooking && !$body['success'], 'dialog failure protocol');
@@ -511,10 +567,11 @@ namespace {
         $ready = $appointments->prepare($retryQuery)->create();
         $retryFields = postedFields($ready);
         check(!isset($retryFields['clinical_procedure_id']) && !isset($retryFields['examination_id'])
-            && $retryFields['room_id'] === '33' && $retryFields['duration'] === '45'
+            && $retryFields['room_id'] === '' && $retryFields['duration'] === '45'
             && $retryFields['appointment_type'] === 'cleaning' && $retryFields['notes'] === 'Check <room>'
             && $retryFields['appointment_date'] === $ordinary['appointment_date']
             && str_contains($ready, '"selectedTime":"10:15"'), 'no cross-tab procedure on drawer retry');
+        $retryFields['room_id'] = '33';
         $retryFields['appointment_time'] = '10:15';
         check($appointments->prepare([], $retryFields)->store()->url === '/'.$ordinary['return_to'], 'return to filtered appointments tab');
         $writes = $appointments->saved();
@@ -532,7 +589,7 @@ namespace {
         $context['rooms'] = [['id'=>31, 'name'=>'One']];
         $ready = $appointments->prepare($query)->create();
         check(str_contains($ready, 'Test Patient') && str_contains($ready, '"selectedTime":"10:15"')
-            && postedFields($ready)['room_id'] === '31', 'stale room replaced by sole eligible option');
+            && postedFields($ready)['room_id'] === '', 'a retired room requires a fresh choice even with one option');
         $context['rooms'][] = ['id'=>33, 'name'=>'Three'];
         check(postedFields($appointments->prepare($query)->create())['room_id'] === '', 'multiple rooms require a fresh choice');
 
@@ -591,7 +648,12 @@ namespace {
         check(str_contains($users->prepare($retryQuery)->create(), 'Retry &amp; test'), 'ordinary retry recovers field');
         check($users->prepare([], $details + $ordinaryDoctor)->store()->url === '/settings?tab=hours', 'ordinary hours flow unchanged');
 
-        $doctorRoles = [$doctorRoles[0]];
+        $standard = $doctorRoles[0];
+        $doctorRoles = [$doctorRoles[1]];
+        $custom = $users->prepare(['from'=>'doctors'])->create();
+        check(postedFields($custom, '/users/store')['role'] === '' && str_contains($custom, 'Senior'),
+            'single nonstandard role requires a deliberate choice');
+        $doctorRoles = [$standard];
         $sole = postedFields($users->prepare(['from'=>'doctors'])->create(), '/users/store');
         check($sole['role'] === '3', 'sole role on a fresh form');
         $doctorGrants[3] = [15=>1];

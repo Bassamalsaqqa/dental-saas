@@ -10,27 +10,28 @@
         </div>
     </div>
     <div class="patient-identity-contact">
+        <?php $details = array_filter([$patientGenderLabel, $patientAgeLabel, trim($patient['city'] ?? '')]); ?>
+        <?php if ($details): ?><p><?php foreach ($details as $detail): ?><bdi><?= esc($detail) ?></bdi><?php endforeach ?></p><?php endif ?>
         <p>
-            <bdi><?= esc($patientGenderLabel) ?></bdi>
-            <bdi><?= esc($patientAgeLabel) ?></bdi>
-            <?php if (trim($patient['city'] ?? '') !== ''): ?><bdi><?= esc($patientCity) ?></bdi><?php endif ?>
-        </p>
-        <p>
-            <span><?= esc(lang('UI.patientPhone')) ?> <bdi dir="ltr"><?= esc($patientPhone) ?></bdi></span>
+            <?php if (!empty($patient['phone'])): ?>
+                <a dir="ltr" href="tel:<?= esc(preg_replace('/[^+0-9]/', '', $patientPhone), 'attr') ?>"><?= esc($patientPhone) ?></a>
+            <?php endif ?>
             <strong data-wa-stopped<?= empty($patient_whatsapp_optout) ? ' hidden' : '' ?>><?= esc(lang('UI.patientWhatsAppOptedOut')) ?></strong>
         </p>
     </div>
     <dl class="patient-identity-facts">
+        <?php if (!empty($nextAppointment['id'])): ?>
         <div>
             <dt><?= esc($nextVisitHeading) ?></dt>
             <dd>
-                <?php if (!empty($nextAppointment['id']) && $v4Can('appointments', 'view')): ?>
+                <?php if ($v4Can('appointments', 'view')): ?>
                     <a href="<?= esc(workflow_context_url('appointment/' . (int) $nextAppointment['id'], $patientContextReturnTo), 'attr') ?>"><bdi dir="ltr"><?= esc($nextAppointmentLabel) ?></bdi></a>
                 <?php else: ?>
                     <bdi><?= esc($nextAppointmentLabel) ?></bdi>
                 <?php endif ?>
             </dd>
         </div>
+        <?php endif ?>
         <?php if ($canViewFinance): ?>
             <div>
                 <dt id="snapshot-card-label-finances"><?= esc(lang('Finance.openInvoices')) ?></dt>
@@ -68,4 +69,3 @@
         </button>
     </section>
 <?php endif ?>
-<p class="medical-assessment-note" role="note"><?= esc(lang('Studio.medicalAssessmentNotice')) ?></p>

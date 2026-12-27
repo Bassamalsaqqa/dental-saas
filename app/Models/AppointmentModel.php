@@ -201,6 +201,8 @@ class AppointmentModel extends TenantAwareModel
             $query->whereIn('appointments.status', AppointmentRecoveryQueueService::STATUSES)
                 ->where('appointments.appointment_date >=', $from)
                 ->where('appointments.appointment_date <=', $through);
+        } elseif ($status === 'booked') {
+            $query->whereIn('appointments.status', \App\Libraries\AppointmentLabels::BOOKED);
         } elseif (!empty($status)) {
             $query->where('appointments.status', $status);
         }
@@ -323,15 +325,6 @@ class AppointmentModel extends TenantAwareModel
         return $builder->first();
     }
 
-    public function getAppointmentsByDate($date)
-    {
-        return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
-            ->join('patients', 'patients.id = appointments.patient_id')
-            ->where('appointments.appointment_date', $date)
-            ->orderBy('appointment_time', 'ASC')
-            ->findAll();
-    }
-
     public function getAllAppointments($limit = 10, $offset = 0, $search = '', $status = '')
     {
         $query = $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
@@ -388,14 +381,6 @@ class AppointmentModel extends TenantAwareModel
         return $result ? $result->total : 0;
     }
 
-    public function getAppointmentsByPatient($patientId)
-    {
-        return $this->where('patient_id', $patientId)
-            ->orderBy('appointment_date', 'DESC')
-            ->orderBy('appointment_time', 'DESC')
-            ->findAll();
-    }
-
     public function getNextAppointmentForPatient($clinicId, $patientId)
     {
         try {
@@ -431,23 +416,6 @@ class AppointmentModel extends TenantAwareModel
             ->whereIn('appointments.status', ['scheduled', 'confirmed']);
     }
 
-    public function getUpcomingAppointments($limit = 10)
-    {
-        try {
-            return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
-                ->join('patients', 'patients.id = appointments.patient_id')
-                ->where('appointments.appointment_date >=', date('Y-m-d'))
-                ->where('appointments.status', 'scheduled')
-                ->orderBy('appointments.appointment_date', 'ASC')
-                ->orderBy('appointments.appointment_time', 'ASC')
-                ->limit($limit)
-                ->findAll();
-        } catch (\Exception $e) {
-            log_message('error', 'UPCOMING_APPOINTMENTS_FAILED');
-            return [];
-        }
-    }
-
     public function getExaminationsByDateRange($startDate, $endDate)
     {
         return $this->select('appointments.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone, patients.email')
@@ -457,30 +425,6 @@ class AppointmentModel extends TenantAwareModel
             ->orderBy('appointment_date', 'ASC')
             ->orderBy('appointment_time', 'ASC')
             ->findAll();
-    }
-
-    public function getAppointmentStats()
-    {
-        try {
-            $base = $this->db->table('appointments');
-
-            return [
-                'total_appointments' => (clone $base)->countAllResults(),
-                'today_appointments' => (clone $base)->where('appointments.appointment_date', date('Y-m-d'))->countAllResults(),
-                'upcoming_appointments' => (clone $base)->where('appointment_date >=', date('Y-m-d'))->where('status', 'scheduled')->countAllResults(),
-                'completed_appointments' => (clone $base)->where('status', 'completed')->countAllResults(),
-                'cancelled_appointments' => (clone $base)->where('status', 'cancelled')->countAllResults()
-            ];
-        } catch (\Exception $e) {
-            log_message('error', 'APPOINTMENT_STATS_FAILED');
-            return [
-                'total_appointments' => 0,
-                'today_appointments' => 0,
-                'upcoming_appointments' => 0,
-                'completed_appointments' => 0,
-                'cancelled_appointments' => 0
-            ];
-        }
     }
 
     /**

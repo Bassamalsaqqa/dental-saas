@@ -6,8 +6,10 @@ use App\Services\ProviderCurrencySummary;
 $dates = ['start_date' => $day, 'end_date' => $day];
 $report = static fn(bool $incoming): string => site_url('finance/reports') . '?'
     . http_build_query($dates + ($incoming ? ['event_direction' => 'in'] : [])) . '#analysis-events';
+$mine = !empty($receipts['day']['drawer']);
+$dayFilters = ($period ?? []) + ($mine ? ['drawer'=>'mine'] : []);
 $pageUrl = static fn(int $page): string => site_url('finance') . '?'
-    . http_build_query(['day_page' => $page] + ($period ?? [])) . '#finance-day-rows';
+    . http_build_query(['day_page' => $page] + $dayFilters) . '#finance-day-rows';
 $amounts = ['receivedTodayAll' => $receipts['total'] ?? null, 'receivedTodayCash' => $receipts['cash'] ?? null]
     + ($receipts['methods'] ?? []);
 $summary = $receipts['day'] ?? null;
@@ -66,7 +68,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         }
                     }
                     $dayPage = (int) ($summary['page'] ?? 1);
-                    $dayReturnTo = 'finance?' . http_build_query(($period ?? []) + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
+                    $dayReturnTo = 'finance?' . http_build_query($dayFilters + ($dayPage > 1 ? ['day_page' => $dayPage] : []));
                     foreach ($summary['rows'] as $row):
                         $transfer = $row['event_source'] === 'liquidity_transfer';
                         $url = $transfer ? 'finance/transfers' : ($row['finance_id'] ? 'finance/' . (int) $row['finance_id'] : 'finance/payouts');
@@ -80,12 +82,14 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             };
                         }
                         $correctTargetUrl = '';
+                        $correctLabel = lang('ReceiptLink.correct');
                         $reason = null;
                         if ($row['group'] === 'gross' && !empty($row['finance_id'])) {
                             if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])) {
                                 $paymentId = (int) $row['id'];
                                 $eligibility = $summary['invoice_receipts'][$paymentId] ?? [];
                                 if (($canCorrectInvoice ?? false) === true && ($eligibility['can_correct'] ?? false) === true) {
+                                    if (empty($eligibility['can_void'])) $correctLabel = lang('ReceiptLink.returnMoneyToPatient');
                                     $correctTargetUrl = workflow_context_url($url . '?correct_receipt=' . $paymentId, $dayReturnTo)
                                         . '#receipt-' . $paymentId;
                                 } else {
@@ -115,7 +119,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             <div class="finance-day-ref">
                                 <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
                                 <?php if ($correctTargetUrl !== ''): ?>
-                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc($correctLabel . ' · ' . $row['reference'], 'attr') ?>"><?= esc($correctLabel) ?></a>
                                 <?php elseif ($reason): ?>
                                     <small><?= esc(lang($reason)) ?></small>
                                 <?php endif ?>
@@ -159,30 +163,55 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                 <?php endif ?>
             </section>
         <?php endif ?>
-        <section>
-            <h3><?= $label('count') ?></h3>
-            <p><?= $label('openingHelp') ?></p>
+        <section id="cash-count">
+            <?php $toggle = http_build_query(($period ?? []) + ($mine ? [] : ['drawer'=>'mine'])); ?>
+            <h3><?= $label('count') ?> · <?= $label($mine ? 'mine' : 'shared') ?></h3>
+            <a class="button secondary" href="<?= esc(site_url('finance') . ($toggle ? '?' . $toggle : '') . '#cash-count', 'attr') ?>"><?= $label($mine ? 'useShared' : 'useMine') ?></a>
+            <?php if ($mine): ?><p><?= $label('personalScope') ?></p><?php endif ?>
+            <?php if (!empty($drawerMessage)): ?>
+                <p role="status"><?= $label($drawerMessage) ?></p>
+            <?php endif ?>
+            <?php $saveCount = !empty($canCount) && isset($receipts['last_count']);
+            if ($last = $receipts['last_count'] ?? []): ?>
+                <p><?= $label('lastCount') ?> · <bdi><?= esc(trim($last['first_name'].' '.$last['last_name']) ?: lang('ActivityLog.unknownActor')) ?></bdi>
+                    <bdi dir="ltr"><?= esc($last['time'] ?? '') ?></bdi></p>
+                <?php foreach (['opening','expected','counted','difference'] as $key): ?>
+                    <div><?= $label($key) ?> · <strong><bdi dir="ltr"><?= esc(ProviderCurrencySummary::native($last[$key], $last['currency'])) ?></bdi></strong></div>
+                <?php endforeach ?>
+            <?php endif ?>
             <?php if ($summary['cash'] === null): ?>
                 <p class="money-warning"><?= $label('cashGap') ?></p>
             <?php else: ?>
-                <?php $figures($summary['cash']); ?>
+                <h4><?= $label($last ? 'recount' : 'startCount') ?></h4>
+                <?php $figures(array_filter($summary['cash'], static fn ($amount) => $amount !== 0)); ?>
                 <noscript><?= $label('javascript') ?></noscript>
+                <?php if ($saveCount): ?>
+                    <form action="<?= esc(site_url('finance/cash-count'), 'attr') ?>" method="post" id="save-cash-count">
+                        <?= csrf_field() ?><?= view('components/studio_context') ?>
+                        <input type="hidden" name="key" value="<?= bin2hex(random_bytes(16)) ?>">
+                        <?php if ($mine): ?><input type="hidden" name="drawer" value="mine"><?php endif ?>
+                        <input type="hidden" name="revision" value="<?= \App\Services\CashCount::revision($day, $receipts, $last) ?>">
+                    </form>
+                <?php endif ?>
                 <div class="finance-day-count" hidden data-day-count="<?= (int) array_sum($summary['cash']) ?>"
                      data-unit="<?= esc($unit, 'attr') ?>" data-pending="<?= esc(lang('FinanceDay.pending'), 'attr') ?>"
                      data-verify="<?= esc(lang('FinanceDay.verify'), 'attr') ?>">
                     <?php foreach (['opening', 'counted'] as $field): ?>
                         <div class="form-field">
                             <label for="day-<?= esc($field) ?>"><?= $label($field) ?> <bdi><?= esc($unit) ?></bdi></label>
-                            <input id="day-<?= esc($field) ?>" inputmode="decimal" autocomplete="off" dir="ltr"
+                            <input id="day-<?= esc($field) ?>" <?php if ($saveCount): ?>form="save-cash-count" name="<?= esc($field) ?>" required<?php endif ?> inputmode="decimal" autocomplete="off" dir="ltr"
                                    aria-describedby="day-<?= esc($field) ?>-error">
                             <small id="day-<?= esc($field) ?>-error" hidden><?= $label('invalid') ?></small>
                         </div>
                     <?php endforeach ?>
-                    <label><input type="checkbox" id="day-confirm" autocomplete="off"> <?= $label('confirm') ?></label>
+                    <label><input type="checkbox" id="day-confirm" <?php if ($saveCount): ?>form="save-cash-count" name="confirmed" value="1" required<?php endif ?> autocomplete="off"> <?= $label('confirm') ?></label>
                     <dl aria-live="polite" aria-atomic="true">
                         <div><dt><?= $label('expected') ?></dt><dd><bdi id="day-expected"></bdi></dd></div>
                         <div><dt><?= $label('difference') ?></dt><dd><bdi id="day-difference"></bdi></dd></div>
                     </dl>
+                    <?php if ($saveCount): ?>
+                        <button form="save-cash-count" class="button primary" type="submit" disabled><?= $label('save') ?></button>
+                    <?php endif ?>
                 </div>
             <?php endif ?>
         </section>

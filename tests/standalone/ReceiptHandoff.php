@@ -28,6 +28,15 @@ namespace CodeIgniter\Database {
         }
     }
 }
+namespace App\Services {
+    // This synthetic invoice has no affected clinical sources.
+    final class MoneyTrailService {
+        public function affectedIds(int $clinic, array $ids): array {
+            if ($clinic !== 4 || array_diff($ids, [81])) throw new \RuntimeException('Unexpected clinical review');
+            return [];
+        }
+    }
+}
 namespace {
     use App\Libraries\FormRetry;
     use App\Libraries\StudioContext;
@@ -54,25 +63,29 @@ namespace {
 
     $db = new CodeIgniter\Database\BaseConnection();
     $read = new FinanceStatementReadService($db);
-    $row = ['id'=>'81', 'transaction_id'=>'INV-81', 'document_date'=>'2021-01-17', 'due'=>'9.08',
+    $row = ['seq'=>101, 'id'=>'81', 'transaction_id'=>'INV-81', 'document_date'=>'2021-01-17', 'due'=>'9.08',
         'eligible'=>1, 'eligible_count'=>101, 'eligible_total'=>'1000000000000.08', 'has_uncertain'=>1, 'has_incompatible'=>1];
     $db->batch = [$row];
     $page = $read->openInvoices(4, 5, 'ILS', PHP_INT_MAX);
     check(count($db->queries) === 1, 'one page query');
     foreach (['f.clinic_id=4', 'f.patient_id=5', 'finance_id IN (SELECT id FROM fixture_finances WHERE clinic_id=4 AND patient_id=5',
+        'COALESCE(moved.issue_day,f.transaction_date)', 'invoice_correction_issued', 'COUNT(DISTINCT kind)=3',
         'invoice_id IN (SELECT id FROM fixture_finances', 'payment_count<>all_payment_count', "COALESCE(payment_status,'')<>'cancelled'",
         'ORDER BY eligible DESC, document_date DESC, id DESC', 'SUM(IF(eligible,due,0)) OVER ()', 'ORDER BY seq LIMIT 100'] as $sql) {
         check(str_contains($db->queries[0], $sql), $sql);
     }
     check($page['page'] === 2 && $page['pages'] === 2 && $page['count'] === 101 && $page['total'] === '1000000000000.08'
         && $page['rows'] === [['id'=>81, 'number'=>'INV-81', 'date'=>'2021-01-17', 'due'=>'9.08']], 'exact totals and last page');
-    $db->batch = [['eligible'=>0, 'eligible_count'=>0, 'eligible_total'=>'0.00'] + $row];
+    $db->batch = [['seq'=>1, 'eligible'=>0, 'eligible_count'=>0, 'eligible_total'=>'0.00'] + $row];
     $review = $read->openInvoices(4, 5, 'ILS');
     check(!$review['rows'] && $review['uncertain'] && $review['incompatible'], 'no out-of-scope details on summary row');
     $db->batch = [];
     $empty = $read->openInvoices(4, 5, 'ILS');
     check(!$empty['rows'] && !$empty['uncertain'] && !$empty['incompatible'] && $empty['total'] === '0.00', 'verified zero');
     check($read->openInvoices(4, 5, 'UNKNOWN')['uncertain'] && count($db->queries) === 3, 'no fallback unit');
+    $read->openInvoices(4, 5, 'ILS', oldestFirst: true);
+    check(str_contains(end($db->queries), 'ORDER BY eligible DESC, document_date IS NULL, document_date ASC, id ASC'),
+        'Allocation orders dated invoices before paging with deterministic ties');
     $session = new class {
         public array $data = ['active_clinic_id'=>4, 'user_id'=>7], $temp = [];
         public function get($key) { return $this->data[$key] ?? null; }

@@ -121,6 +121,7 @@ namespace {
     use App\Models\ClinicSubscriptionModel;
     use CodeIgniter\HTTP\RequestInterface;
 
+    require __DIR__ . '/../../app/Filters/AppApiFilterResponse.php';
     foreach ([Foundation::class, Auth::class, AppApiPermission::class, PermissionFilter::class, ClinicNotificationChannelModel::class] as $class) {
         require __DIR__ . '/../../app/' . str_replace('\\', '/', substr($class, 4)) . '.php';
     }

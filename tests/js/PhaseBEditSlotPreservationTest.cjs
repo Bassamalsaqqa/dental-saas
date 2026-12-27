@@ -29,6 +29,7 @@ class MockElement {
     this.listeners = {};
     this.form = attrs.form || null;
   }
+  removeAttribute(name) { delete this.attributes[name]; }
   hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) && this.attributes[name] !== false && this.attributes[name] !== null; }
   getAttribute(name) { return this.hasAttribute(name) ? String(this.attributes[name]) : null; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
@@ -81,11 +82,11 @@ function parseBookingHtml(html) {
     form,
   });
 
-  const durSelect = selectTag('duration');
-  const durEl = new MockElement('duration', durSelect ? selectedOptValue(durSelect.body) : '30', {
-    disabled: durSelect ? /\bdisabled\b/.test(durSelect.open) : false,
-    form,
+  const duration = inputTag('duration');
+  const durEl = new MockElement('duration', duration.match(/value="([^"]*)"/)[1], {
+    disabled: /\bdisabled\b/.test(duration), form,
   });
+  durEl.dataset = {unit: duration.match(/data-unit="([^"]*)"/)[1]};
 
   const resTag = selectTag('providerSelect');
   const resId = 'providerSelect';
@@ -131,6 +132,9 @@ function mountStudioBooking(parsed, fetchImpl) {
     appointmentDate: parsed.dateEl,
     duration: parsed.durEl,
     appointmentTime: parsed.timeEl,
+    'booking-conflict': parsed.summary,
+    'providerSelect-available': parsed.doctorHint,
+    'roomSelect-available': parsed.roomHint,
     'booking-slot-feedback': parsed.feedbackEl,
     'booking-slot-retry': parsed.retryEl,
     'booking-created-refresh': parsed.noticeEl,
@@ -224,7 +228,7 @@ const flush = () => new Promise(r => setImmediate(r));
       // Changed duration -> drops original 10:00
       parsed.dateEl.value = parsed.config.originalDate;
       parsed.durEl.value = '60';
-      parsed.durEl.listeners.change[0]();
+      parsed.durEl.listeners.input[0]();
       requests[4].resolve({ ok: true, json: async () => [] });
       await flush();
       assert.equal(parsed.timeEl.options.some(o => o.value === '10:00'), false); checks++;
@@ -343,6 +347,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.match(parsed.html, /<input type="time" id="appointmentTime" name="appointment_time" required/); checks++;
       assert.equal(parsed.config.manualTime, true); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       parsed.timeEl.value = '11:15';
       const requests = [];
       mountStudioBooking(parsed, url => requests.push(url));
@@ -356,6 +361,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.config.editing, false); checks++;
       assert.equal(parsed.config.slotEditContext, null); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
@@ -381,10 +387,12 @@ const flush = () => new Promise(r => setImmediate(r));
       const review = new ReviewNode('p');
       assert.match(parsed.html, /role="status" data-booking-review/); checks++;
       assert.ok(selectTag(patient.id).open.includes(locale === 'ar' ? 'الاسم أو الهاتف أو رقم الملف' : 'Name, phone or file number')); checks++;
-      for (const control of [type, parsed.resourceEl, parsed.roomEl, parsed.durEl]) {
+      for (const control of [type, parsed.resourceEl, parsed.roomEl]) {
         control.options = Array.from(selectTag(control.id).body.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([^<]*)<\/option>/g),
           ([,value,text]) => new MockOption(text, value));
       }
+      parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       patient.options = ['5','6'].map(id => new MockOption('ريم (0500000000) · \u2066F-00' + id + '\u2069', id));
       form.elements = {namedItem: name => ({patient_id:patient, appointment_type:type})[name]};
       form.querySelector = selector => selector === '[data-booking-review]' ? review : null;
@@ -403,9 +411,9 @@ const flush = () => new Promise(r => setImmediate(r));
       const row = index => review.children[index].children.map(node => node.textContent);
       assert.equal(review.hidden, false); checks++;
       assert.deepEqual(row(0), [patient.options[0].text]); checks++;
-      assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', '#11 - Synthetic Doctor', 'Room one']); checks++;
+      assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', 'Synthetic Doctor - #11', 'Room one']); checks++;
       assert.equal(row(2)[1], '11:00'); checks++;
-      assert.equal(row(2)[2], parsed.durEl.selectedOptions[0].text); checks++;
+      assert.equal(row(2)[2], locale === 'ar' ? '30 دقيقة' : '30 minutes'); checks++;
       type.value = 'follow_up';
       listeners.change();
       assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
@@ -424,7 +432,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.match(row(2)[0], /8.*2026/); checks++;
       assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
       listeners['studio:refresh-slots']({type:'studio:refresh-slots'});
-      requests[2](available);
+      requests[2]({ok:true, json:async () => []});
       await flush();
       assert.equal(review.hidden, true); checks++;
       assert.equal(review.childElementCount, 0); checks++;
@@ -434,12 +442,13 @@ const flush = () => new Promise(r => setImmediate(r));
     {
       const html = execFileSync(phpBin, ['tests/standalone/AppointmentDoctorSetup.php', '--render', locale], {encoding:'utf8'});
       const parsed = parseBookingHtml(html);
+      parsed.resourceEl.value = "77"; parsed.roomEl.value = "31";
       assert.equal(parsed.config.selectedTime, '10:15'); checks++;
       assert.match(html, /name="resume_booking" value="[0-9a-f]{48}"/); checks++;
       const requests = [];
       mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url: new URL(url), resolve})));
       assert.deepEqual(Object.fromEntries(requests[0].url.searchParams),
-        {date:'2027-05-07', duration:'30', provider_user_id:'77', room_id:'31'}); checks++;
+        {date:'2027-05-07', duration:'30', partial:'1'}); checks++;
       requests[0].resolve({ok:true, json:async () => [{value:'11:00', display:'11:00'}]});
       await flush();
       assert.equal(parsed.timeEl.value, ''); checks++;
@@ -452,6 +461,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.durEl.value, '30'); checks++;
 
       const available = parseBookingHtml(html);
+      available.resourceEl.value = "77"; available.roomEl.value = "31";
       mountStudioBooking(available, async () => ({ok:true, json:async () => [{value:'10:15:00', display:'10:15'}]}));
       await flush();
       assert.equal(available.timeEl.value, '10:15'); checks++;
@@ -472,6 +482,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.equal(parsed.config.clinicalProcedureId, 44); checks++;
       assert.equal(parsed.config.slotEditContext, null); checks++;
       parsed.resourceEl.value = '11';
+      parsed.roomEl.value = '31';
       const requests = [];
       mountStudioBooking(parsed, (url) => new Promise((resolve) => requests.push({ url: new URL(url), resolve })));
       assert.equal(requests.length, 1); checks++;
@@ -501,7 +512,34 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.ok(parsed.roomEl);checks++;
       const requests=[];
       mountStudioBooking(parsed,url=>new Promise(resolve=>requests.push({url:new URL(url),resolve})));
-      if (scenario==='clinic-multiple') { assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,0);checks+=3; }
+      if (scenario==='clinic-multiple' || scenario==='clinic-create') {
+        assert.equal(parsed.resourceEl.value,'');assert.equal(parsed.roomEl.value,'');assert.equal(requests.length,1);checks+=3;
+        const first = requests[0].url.searchParams;
+        assert.equal(first.get('partial'),'1');
+        assert.ok(!first.has('provider_user_id') && !first.has('room_id')); checks+=2;
+        const available = {ok:true,json:async()=>[{value:'10:15',display:'10:15'}]};
+        requests[0].resolve(available); await flush();
+        parsed.timeEl.value = '10:15';
+        parsed.timeEl.dispatchEvent({type:'change'});
+        const choices = [[parsed.resourceEl,'11','provider_user_id'], [parsed.roomEl,'31','room_id']];
+        if (scenario === 'clinic-create') choices.reverse();
+        parsed.durEl.value = '37';
+        for (const [field, value] of choices) {
+          field.value = value;
+          field.dispatchEvent({type:'change'});
+        }
+        assert.equal(requests.length,3);
+        assert.equal(requests[1].url.searchParams.get('partial'), '1');
+        assert.ok(choices.every(([, , key]) => !requests[1].url.searchParams.has(key)));
+        assert.equal(requests[2].url.searchParams.get('duration'),'37'); checks+=4;
+        requests[2].resolve(available); await flush();
+        requests[1].resolve({ok:true,json:async()=>[]}); await flush();
+        assert.equal(parsed.timeEl.value,'10:15'); checks++;
+        parsed.durEl.value = '481';
+        parsed.durEl.validity = {valid:false};
+        parsed.durEl.dispatchEvent({type:'input'});
+        assert.equal(parsed.timeEl.disabled,true);assert.equal(requests.length,3);checks+=2;
+      }
       else if (scenario==='clinic-locked') { assert.equal(requests.length,0);assert.equal(parsed.roomEl.disabled,true);assert.equal(parsed.roomEl.value,'31');assert.ok(parsed.html.includes('Original room'));checks+=4; }
       else {
         assert.equal(requests.length,1);assert.equal(requests[0].url.searchParams.get('room_id'),'31');assert.equal(requests[0].url.searchParams.get('provider_user_id'),'11');checks+=3;
@@ -514,6 +552,63 @@ const flush = () => new Promise(r => setImmediate(r));
           assert.equal(parsed.timeEl.options.some(o=>o.value==='10:00'),false);checks++;
         }
       }
+    }
+
+    // Whole-interval choices, including a rejected room after another operator books it.
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'clinic-multiple'));
+      const warning = {};
+      parsed.summary = {querySelector:()=>warning};
+      parsed.doctorHint = {dataset:{label:'Doctors'}};
+      parsed.roomHint = {dataset:{label:'Rooms'}};
+      const {resourceEl: doctor, roomEl: room, timeEl: time, feedbackEl: feedback} = parsed;
+      doctor.options = [new MockOption('Plain','11'), new MockOption('Extra','13')];
+      room.options = [new MockOption('A','31'), new MockOption('B','32')];
+      time.setCustomValidity = message => time.error = message;
+      const requests = [];
+      mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url, resolve})));
+      const reply = (rooms, doctors = [11]) => ({ok:true, json:async()=>[
+        {value:'09:00',display:'09:00',available_provider_ids:doctors,available_room_ids:rooms},
+        {value:'11:00',display:'11:00',available_provider_ids:[11,13],available_room_ids:[31,32]},
+      ]});
+      requests[0].resolve(reply([32])); await flush();
+      time.value='09:00'; time.dispatchEvent({type:'change'});
+      assert.equal(doctor.value,''); assert.equal(room.value,'');
+      assert.ok(doctor.options[1].disabled && room.options[0].disabled);
+      assert.match(parsed.doctorHint.textContent, /Plain/);
+      assert.doesNotMatch(parsed.doctorHint.textContent, /Extra/);
+      assert.match(parsed.roomHint.textContent, /Rooms.*B/);
+      const order = locale === 'ar' ? [room,doctor] : [doctor,room];
+      for (const field of order) {
+        field.value = field === room ? '32' : '11';
+        field.dispatchEvent({type:'change',target:field});
+      }
+      assert.equal(requests.length,1);
+      assert.equal(time.value,'09:00');
+      assert.ok(parsed.doctorHint.hidden && parsed.roomHint.hidden);
+      parsed.durEl.dispatchEvent({type:'input'});
+      requests[1].resolve(reply([31])); await flush();
+      assert.equal(time.value,'09:00'); assert.equal(doctor.value,'11'); assert.equal(room.value,'32');
+      assert.equal(feedback.textContent, 'B · ' + parsed.config.labels.roomBusy);
+      assert.ok(time.error && !feedback.hidden && !room.options[0].disabled);
+      assert.match(parsed.roomHint.textContent, /Rooms.*A/);
+      assert.equal(warning.textContent, time.error); assert.equal(parsed.summary.hidden, false);
+      room.value=''; room.dispatchEvent({type:'change',target:room});
+      assert.equal(warning.textContent, parsed.config.labels.chooseRoom);
+      assert.ok(!time.error && feedback.hidden && !parsed.summary.hidden);
+      room.value='31'; room.dispatchEvent({type:'change',target:room});
+      assert.ok(!time.error && feedback.hidden && parsed.summary.hidden);
+      assert.equal(time.value,'09:00');
+      parsed.durEl.dispatchEvent({type:'input'});
+      requests[2].resolve(reply([31], [13])); await flush();
+      assert.equal(feedback.textContent, 'Plain · ' + parsed.config.labels.doctorBusy);
+      doctor.value=''; doctor.dispatchEvent({type:'change',target:doctor});
+      assert.equal(warning.textContent, parsed.config.labels.chooseDoctor);
+      doctor.value='13'; doctor.dispatchEvent({type:'change',target:doctor});
+      assert.ok(parsed.summary.hidden && feedback.hidden && !time.error);
+      time.value='11:00'; time.dispatchEvent({type:'change'});
+      assert.ok(!time.error && feedback.hidden && !doctor.options[0].disabled && !room.options[1].disabled);
+      checks += 25;
     }
 
     // Failed availability leaves the saved slot usable for notes on the original schedule only.

@@ -264,6 +264,12 @@ class Clinics extends BaseController
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Clinic not found.');
         }
 
+        $this->auditService->logEvent('clinic_impersonate', [
+            'route' => '/controlplane/impersonate',
+            'method' => 'POST',
+            'metadata' => ['clinic_id' => $clinicId],
+        ], true);
+
         session()->set([
             'global_mode' => false,
             'active_clinic_id' => $clinicId,
@@ -273,12 +279,6 @@ class Clinics extends BaseController
         ]);
         session()->remove('active_clinic_role_id');
         session()->regenerate(true);
-
-        $this->auditService->logEvent('clinic_impersonate', [
-            'route' => '/controlplane/impersonate',
-            'method' => 'POST',
-            'metadata' => ['clinic_id' => $clinicId],
-        ]);
 
         // The persistent banner names the clinic and provides the audited return action.
         return redirect()->to('/dashboard');
@@ -383,7 +383,7 @@ class Clinics extends BaseController
             'clinic' => $clinic,
             'can_impersonate' => self::canImpersonate($clinic, $subscription),
             'admin_info' => $adminInfo,
-            'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin)
+            'platformOutcome' => $statusOutcome ?? $this->clinicSectionOutcome($id, $waOrigin, $subscription)
                 ?? PlatformAccountResult::take("controlplane/clinics/$id", $this->request->getGet('result'), (int) ($adminUser['id'] ?? 0)),
             'adminPasswordReview' => $adminUser
                 ? (new PlatformAccountActions($this->ionAuth, $this->auditService))->administrator($id, $adminInfo) : '',
@@ -435,6 +435,13 @@ class Clinics extends BaseController
         return $this->subscriptionResult($id, 'start', $result);
     }
 
+    public function changeGrace(int $id)
+    {
+        return $this->subscriptionResult($id, 'grace', $this->subscriptionService->changeGrace(
+            $id, (int) session('user_id'), $this->request->getPost()
+        ));
+    }
+
     /**
      * POST /controlplane/clinics/{id}/subscription/extend
      */
@@ -452,7 +459,8 @@ class Clinics extends BaseController
             $expectedEndAt !== null ? (string) $expectedEndAt : null,
             $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
             '/controlplane/clinics/' . $id . '/subscription/extend',
-            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
+            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id')),
+            $this->request->getPost('renew_today') === '1'
         );
 
         return $this->subscriptionResult($id, 'extend', $result);
@@ -496,22 +504,30 @@ class Clinics extends BaseController
         $startAt = $startInput !== '' ? $this->normalizeDateTime($startInput, $zone) : null;
         $endAt = $endInput !== '' ? $this->normalizeDateTime($endInput, $zone) : null;
 
-        if (($startInput !== '' && $startAt === null) || ($endInput !== '' && $endAt === null)) {
-            return $this->subscriptionResult($id, 'dates', ['success'=>false, 'code'=>'invalid_dates']);
+        $invalidStart = $startInput !== '' && $startAt === null;
+        $invalidEnd = $endInput !== '' && $endAt === null;
+        $result = $invalidStart || $invalidEnd ? ['success'=>false, 'code'=>'invalid_dates']
+            : $this->subscriptionService->updateSubscriptionDates(
+                $id,
+                $startAt,
+                $endAt,
+                $actorUserId,
+                $expectedStartAt !== null ? (string) $expectedStartAt : null,
+                $expectedEndAt !== null ? (string) $expectedEndAt : null,
+                $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
+                '/controlplane/clinics/' . $id . '/subscription/update-dates',
+                ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
+            );
+
+        if ($zone === 'UTC' && $result['code'] === 'invalid_dates') {
+            $result['dateDraft'] = [
+                'start_at'=>$invalidStart ? null : str_replace(' ', 'T', $startAt ?? ''),
+                'end_at'=>$invalidEnd ? null : str_replace(' ', 'T', $endAt ?? ''),
+                'review'=>PlatformFormResult::fields($this->request, [
+                    'expected_subscription_id', 'expected_start_at', 'expected_end_at', 'expected_updated_at',
+                ]),
+            ];
         }
-
-        $result = $this->subscriptionService->updateSubscriptionDates(
-            $id,
-            $startAt,
-            $endAt,
-            $actorUserId,
-            $expectedStartAt !== null ? (string) $expectedStartAt : null,
-            $expectedEndAt !== null ? (string) $expectedEndAt : null,
-            $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/update-dates',
-            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
-        );
-
         return $this->subscriptionResult($id, 'dates', $result);
     }
 
@@ -522,12 +538,13 @@ class Clinics extends BaseController
         $code = $result['code'];
         $label = $operation === 'start' && in_array($code, ['missing_concurrency_token', 'stale_state'], true)
             ? 'SubscriptionReview.retry' : 'UI.subscriptionCode_' . $code;
-        $token = PlatformFormResult::issue(session(), "$path#clinic-subscription", compact('success', 'label', 'operation'));
+        $dateDraft = $result['dateDraft'] ?? null;
+        $token = PlatformFormResult::issue(session(), "$path#clinic-subscription", compact('success', 'label', 'operation', 'dateDraft'));
         return redirect()->to(base_url("$path?section=subscription&result=$token") . '#clinic-subscription');
     }
 
     /** Keep feedback next to the reviewed form, including after a language switch. */
-    private function clinicSectionOutcome(int $id, array $origin): ?array
+    private function clinicSectionOutcome(int $id, array $origin, ?array $subscription): ?array
     {
         $section = $this->request->getGet('section');
         $token = $this->request->getGet('result');
@@ -535,7 +552,20 @@ class Clinics extends BaseController
 
         $path = $section === 'whatsapp' ? WhatsAppNavigation::clinic($id, $origin) : "controlplane/clinics/$id#clinic-subscription";
         try {
-            $result = PlatformFormResult::take(session(), $path, $token);
+            $result = PlatformFormResult::take(session(), $path, $token, true, static function (array $result) use ($subscription): array {
+                // Never pair an earlier draft with replacement or concurrently edited dates.
+                $draft = $result['dateDraft'] ?? null;
+                if ($draft !== null && $draft['review'] !== [
+                    'expected_subscription_id'=>(string)($subscription['id'] ?? ''),
+                    'expected_start_at'=>$subscription['start_at'] ?? '__NULL__',
+                    'expected_end_at'=>$subscription['end_at'] ?? '__NULL__',
+                    'expected_updated_at'=>$subscription['updated_at'] ?? '__NULL__',
+                ]) {
+                    $result['dateDraft'] = null;
+                    $result['label'] = 'UI.subscriptionCode_stale_state';
+                }
+                return $result;
+            });
         } catch (\CodeIgniter\Exceptions\PageNotFoundException) {
             $result = ['success'=>false, 'label'=>'Studio.commandUnknown'];
         }
@@ -543,6 +573,7 @@ class Clinics extends BaseController
         return [
             'success'=>null, 'token'=>$result['languageRetry'] ?? null,
             'section'=>$section, 'saved'=>$result['success'], 'message'=>lang($result['label']),
+            'dateDraft'=>$result['dateDraft'] ?? null,
             'retryOperation'=>$result['success'] ? null : ($result['operation'] ?? null),
         ];
     }
@@ -550,6 +581,8 @@ class Clinics extends BaseController
     private static function subscriptionSummary(?array $subscription): string
     {
         if (!$subscription) return lang('Studio.pcMissingSubscription');
+        $term = ClinicSubscriptionModel::evaluateStanding($subscription);
+        if (isset($term['until'])) return lang('UI.subscriptionGrace', [gmdate('Y-m-d H:i', $term['until'])]);
         return lang('Studio.pcSubscription') . ' #' . (int) $subscription['id'] . ' · '
             . lang('Studio.pcState_' . $subscription['status']);
     }

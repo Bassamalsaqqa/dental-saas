@@ -33,8 +33,8 @@ class InventoryStockMovementModel extends TenantAwareModel
         'movement_type' => 'required|max_length[50]',
         'batch_id' => 'permit_empty|integer',
         'quantity_change' => 'required|integer',
-        'quantity_before' => 'required|integer|greater_than_equal_to[0]',
-        'quantity_after' => 'required|integer|greater_than_equal_to[0]',
+        'quantity_before' => 'required|integer',
+        'quantity_after' => 'required|integer',
         'unit_cost' => 'permit_empty|decimal',
         'total_cost' => 'permit_empty|decimal',
         'reference_type' => 'permit_empty|max_length[50]',
@@ -63,7 +63,7 @@ class InventoryStockMovementModel extends TenantAwareModel
                 ->join('inventory_batches', 'inventory_batches.id = inventory_stock_movements.batch_id AND inventory_batches.clinic_id = inventory_stock_movements.clinic_id AND inventory_batches.inventory_id = inventory_stock_movements.inventory_id', 'left')
                 ->where('inventory_stock_movements.inventory_id', $inventoryId);
         }
-        return $this->select('inventory_stock_movements.*, inventory.item_name')
+        return $this->select('inventory_stock_movements.*, inventory.item_name, inventory.unit')
             ->join('inventory', 'inventory.id = inventory_stock_movements.inventory_id AND inventory.clinic_id = inventory_stock_movements.clinic_id')
             ->where('inventory_stock_movements.clinic_id', $clinicId)
             ->where('inventory_stock_movements.id', $movementId)

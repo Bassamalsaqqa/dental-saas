@@ -34,14 +34,36 @@ if ($failure): ?>
 </form>
 <?php if ($manageLogin): ?>
     <?php $intent = !$person->email ? 'grant' : ($person->active ? 'disable' : 'resume'); ?>
-    <form class="studio-form form-section" method="post" action="<?= esc($action, 'attr') ?>">
+    <?php if ($intent === 'grant'): ?>
+        <details class="form-section staff-account-info" <?= !empty($grantRetry) ? 'open' : '' ?>>
+            <summary><?= esc(lang('DoctorScheduleSettings.withLogin')) ?></summary>
+    <?php endif ?>
+    <form class="studio-form <?= $intent === 'grant' ? '' : 'form-section' ?>" method="post" action="<?= esc($action, 'attr') ?>">
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
         <input type="hidden" name="doctor_action" value="<?= $intent ?>">
+        <?php if ($intent !== 'disable' || !empty($person->additional_roles)): ?>
+            <input type="hidden" name="record_revision" value="<?= esc($person->activation_revision ?? '', 'attr') ?>">
+            <p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($loginRole) ?></bdi><?= $duties ? ' · '.esc($duties) : '' ?></p>
+        <?php endif ?>
+        <?php if ($intent === 'resume' && !empty($person->additional_roles)): ?>
+            <fieldset>
+                <legend><?= esc(lang('UserRole.reviewPausedDuties')) ?></legend>
+                <ul>
+                    <?php foreach ($person->additional_roles as $id): ?>
+                        <li><bdi><?= esc($roleNames[$id] ?? lang('Finance.unknown')) ?></bdi> <bdi dir="ltr">#<?= (int)$id ?></bdi></li>
+                    <?php endforeach ?>
+                </ul>
+                <label><input type="checkbox" name="clear_paused_duties" value="1" required> <?= esc(lang('UserRole.resumePrimaryOnly')) ?></label>
+            </fieldset>
+        <?php endif ?>
+        <?php if ($intent === 'disable' && !empty($person->additional_roles)): ?>
+            <p><?= esc(lang('UserRole.disableExtras')) ?></p>
+        <?php endif ?>
         <?php if ($intent === 'grant'): ?>
-            <h2><?= esc(lang('DoctorScheduleSettings.withLogin')) ?></h2>
             <?= view('users/partials/doctor_credentials', ['optional'=>false, 'doctorRetry'=>['errors'=>$errors]]) ?>
         <?php endif ?>
         <button class="button secondary" type="submit"><?= esc(lang('DoctorScheduleSettings.'.$intent)) ?></button>
     </form>
+    <?php if ($intent === 'grant'): ?></details><?php endif ?>
 <?php endif ?>

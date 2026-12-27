@@ -12,3 +12,5 @@
 @media(max-width:550px){.context-usage-columns>label:last-child{grid-column:1/-1}}
 
 .context-fixed-type{padding:12px 16px;border-radius:10px;background:var(--color-surface-strong)}.context-fixed-type p:first-child{font-size:var(--studio-font-14,14px);color:var(--color-ink-muted)}.context-fixed-type p:last-child{font-size:var(--studio-font-18,18px);font-weight:750;margin-top:4px}
+
+.context-money-fields select[name=discount_mode]:not([hidden]){margin-block-end:9px}

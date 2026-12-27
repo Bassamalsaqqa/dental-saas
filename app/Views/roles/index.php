@@ -115,7 +115,7 @@ $reopen = $create && old('source_modal') === 'studio_role_create';
             </td>
             <td class="staff-state">
                 <span class="staff-badge <?= $active ? '' : 'inactive' ?>"><?= esc(lang('UserRole.'.($active ? 'active' : 'inactive'))) ?></span>
-                <?php if (!empty($role['is_medical'])): ?><span class="staff-badge"><?= esc(lang('UserRole.medical')) ?></span><?php endif ?>
+                <?php if (\App\Services\ProviderDirectoryService::isDoctorRole($role['slug'], (int)($role['is_doctor'] ?? 0))): ?><span class="staff-badge"><?= esc(lang('UserRole.doctorBooking')) ?></span><?php elseif (!empty($role['is_medical'])): ?><span class="staff-badge"><?= esc(lang('UserRole.medical')) ?></span><?php endif ?>
             </td>
             <td>
                 <div class="role-directory-actions">

@@ -29,6 +29,7 @@ final class PatientWorkspaceTimelinePresenter
             'contract' => match ($status) {
                 'draft' => 'Studio.crDraft', 'signed' => 'Studio.crSigned', default => null,
             },
+            'provider_payout' => in_array($status, ['pending','partial','paid','void'], true) ? 'Finance.' . $status : null,
             'finance' => match ($status) {
                 'paid', 'pending', 'partial', 'unpaid', 'overdue' => 'Finance.' . $status,
                 'cancelled' => 'Studio.cancelled',
@@ -315,6 +316,13 @@ final class PatientWorkspaceTimelinePresenter
             $paymentStatus = $patient_account['invoices'][$finance['id']]['status'] ?? $finance['payment_status'] ?? 'unknown';
             $financeStatus = lang('Finance.' . $paymentStatus);
             if ($financeStatus === 'Finance.' . $paymentStatus) $financeStatus = ucfirst((string) $paymentStatus);
+            if (isset($finance['standalone_receipt']) || !empty($finance['standalone_receipt_ambiguous'])) {
+                $receipt = StandaloneReceiptProjection::status($finance);
+                if ($receipt['effective']) {
+                    $paymentStatus = $receipt['key'];
+                    $financeStatus = lang($receipt['label_key']);
+                }
+            }
             $financeAmount = $finance['total_amount'] ?? (($finance['amount'] ?? 0) - ($finance['discount_amount'] ?? 0) + ($finance['tax_amount'] ?? 0));
             $financeMeta = [];
             $financeMeta[] = [
@@ -342,7 +350,7 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'finance',
                 'date' => $finance['created_at'],
-                'title' => lang('Finance.' . ($finance['transaction_type'] ?? 'unknown')) . ' · ' . ($finance['transaction_id'] ?? '#' . $finance['id']),
+                'title' => lang('Finance.' . ($finance['transaction_type'] ?? 'unknown')) . ' · ' . ($finance['transaction_id'] ?? lang('Finance.unknown')),
                 'description' => $finance['description'] ?? lang('UI.patientNoDescription'),
                 'status' => $paymentStatus,
                 'status_label' => $financeStatus,
@@ -364,7 +372,7 @@ final class PatientWorkspaceTimelinePresenter
             $paymentType = strtolower((string) ($paymentRow['type'] ?? 'payment'));
             [$prefix, $paymentLabel] = FinanceDocumentSummary::receipt($paymentType, ($paymentRow['transaction_type'] ?? '') === 'expense');
             $paymentAmount = max(0, (float) ($paymentRow['amount'] ?? 0));
-            $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? ('#' . $paymentFinanceId)));
+            $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? lang('Finance.unknown')));
             $paymentId = (int) ($paymentRow['id'] ?? 0);
             $paymentAnchor = match ($paymentRow['transaction_type'] ?? '') {
                 'payment' => '#receipt-links',
@@ -378,13 +386,13 @@ final class PatientWorkspaceTimelinePresenter
                 ],
                 [
                     'icon' => 'fas fa-file-invoice-dollar',
-                    'text' => $paymentReference . ($paymentId > 0 ? ' · #' . $paymentId : ''),
+                    'text' => $paymentReference,
                 ],
             ];
             if ($paymentType !== 'adjustment' && !empty($paymentRow['payment_method'])) {
                 $paymentMeta[] = [
                     'icon' => 'fas fa-wallet',
-                    'text' => $financeMethodLabel((string) $paymentRow['payment_method']),
+                    'text' => FinanceDocumentSummary::method((string) $paymentRow['payment_method']),
                 ];
             }
             foreach (($clinicalSourcesByFinanceId[$paymentFinanceId] ?? []) as $clinicalSource) {
@@ -445,7 +453,7 @@ final class PatientWorkspaceTimelinePresenter
                 'title' => lang('Finance.providerPayout') . ' - ' . $providerName,
                 'description' => trim((string) ($providerRow['notes'] ?? '')) !== '' ? (string) $providerRow['notes'] : (string) ($providerRow['transaction_id'] ?? lang('Finance.providerShare')),
                 'status' => $providerRow['status'] ?? null,
-                'status_label' => $financeStatusLabel($providerRow['status'] ?? null),
+                'status_label' => self::displayStatus(['type'=>'provider_payout', 'status'=>$providerRow['status'] ?? '']),
                 'id' => $providerRow['id'] ?? null,
                 'icon' => 'fas fa-user-doctor',
                 'color' => $providerBalance > 0.009 ? 'purple' : 'green',

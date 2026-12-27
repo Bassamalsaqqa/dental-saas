@@ -40,6 +40,24 @@ async function exercise(browser, locale, state, width, missing = false) {
     const review = page.locator(profile ? '#platform-account-confirm' : '#clinic-final-review');
     const proceed = review.locator('[data-clinic-proceed],[data-account-proceed]');
     const enter = async locator => { await locator.focus(); await page.keyboard.press('Enter'); };
+    const confirmLabel = (await proceed.textContent()).trim();
+    if (!profile && !missing) {
+        const title = review.locator('h2');
+        const initialTitle = (await title.textContent()).trim();
+        const renewal = page.locator('form[action$="/subscription/extend"]');
+        const label = await renewal.locator('[data-term-review]').getAttribute('data-term-review');
+        assert.notEqual(label, confirmLabel);
+        assert.equal(await renewal.locator('[name=renew_today]').inputValue(), '1');
+        await renewal.locator('select').selectOption('monthly');
+        const submit = renewal.locator('button[type=submit]');
+        await enter(submit);
+        assert.equal(await title.textContent(), label);
+        assert.equal(await proceed.textContent(), label);
+        await review.locator('[data-clinic-cancel]').click();
+        await page.waitForFunction(label => document.querySelector('[data-clinic-proceed]').textContent === label, confirmLabel);
+        assert.equal(await title.textContent(), initialTitle);
+        assert(await submit.evaluate(b => b === document.activeElement));
+    }
     const accepted = () => page.evaluate(() => events.filter(e => !e.blocked));
     for (const item of profile ? modes : [state]) {
         const outside = item === 'outside';
@@ -80,6 +98,7 @@ async function exercise(browser, locale, state, width, missing = false) {
             if (choice) await form.locator('[value="' + choice + '"]').check();
             await enter(button);
             await review.waitFor({state:'visible'});
+            assert.equal((await proceed.textContent()).trim(), confirmLabel);
             assert.equal(await page.evaluate(() => events.at(-1).blocked), true);
             await review.evaluate((dialog, {mode, choice, profile, clinic, locale}) => {
                 const check = (ok, message) => { if (!ok) throw Error(message); };

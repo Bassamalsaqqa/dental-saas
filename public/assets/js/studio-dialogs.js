@@ -17,6 +17,7 @@
     // Suggestions fill the editable reason. Keep any detail the operator has already typed.
     function reasonField(field) {
         const group = document.createElement('div');
+        group.className = 'reason-choices';
         field.before(group);
         let choices = [], requiredMessage = '';
         const validate = () => {
@@ -46,7 +47,7 @@
         };
     }
     const setReason = reasonField(reason);
-    for (const field of document.querySelectorAll('textarea[data-reason-choices]')) {
+    for (const field of document.querySelectorAll('textarea[data-reason-choices],input[data-reason-choices]')) {
         reasonField(field)(JSON.parse(field.dataset.reasonChoices), field.dataset.requiredMessage);
     }
 

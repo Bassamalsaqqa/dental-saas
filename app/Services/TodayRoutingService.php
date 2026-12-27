@@ -17,7 +17,7 @@ final class TodayRoutingService
     private const PRIMARY_NEXT_STAGE = [
         'scheduled' => 'arrived',
         'confirmed' => 'arrived',
-        'arrived' => 'ready',
+        'arrived' => 'in_chair',
         'ready' => 'in_chair',
         'in_chair' => 'checkout',
         'checkout' => 'completed',

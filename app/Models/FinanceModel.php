@@ -7,6 +7,8 @@ use App\Libraries\ApiRuntimeContext;
 
 class FinanceModel extends TenantAwareModel
 {
+    public const EXPENSE_CATEGORY_LIST = 'rent,utilities,salaries,laboratory,supplies,equipment,maintenance,software,marketing,taxes,fees,inventory_purchase,inventory_cogs,miscellaneous';
+
     public function linkedHistoryIds(
         int $clinicId,
         int $financeId,
@@ -92,7 +94,7 @@ class FinanceModel extends TenantAwareModel
         'liquidity_account' => 'permit_empty|in_list[safe_cash,bank,undeposited_checks]',
         'payment_status' => 'required|in_list[pending,paid,partial,overdue,cancelled]',
         'service_type' => 'permit_empty|in_list[consultation,treatment,medication,procedure,other]',
-        'expense_category' => 'permit_empty|in_list[rent,utilities,salaries,laboratory,supplies,equipment,maintenance,software,marketing,taxes,fees,inventory_purchase,inventory_cogs,miscellaneous]',
+        'expense_category' => 'permit_empty|in_list[' . self::EXPENSE_CATEGORY_LIST . ']',
         'counterparty_name' => 'permit_empty|max_length[150]',
         'supplier_id' => 'permit_empty|integer',
         'source_entity_type' => 'permit_empty|max_length[50]',
@@ -146,7 +148,7 @@ class FinanceModel extends TenantAwareModel
     protected $cleanValidationRules = true;
 
     protected $beforeInsert = ['generateTransactionId', 'calculateTotals', 'setClinicId', 'lockFinanceCreationIdentity'];
-    protected $beforeUpdate = ['enforceTenantScope', 'protectInvoiceDocument', 'protectExpenseHistory', 'calculateTotals'];
+    protected $beforeUpdate = ['enforceTenantScope', 'protectDocumentHistory', 'calculateTotals'];
     protected $beforeDelete = ['enforceTenantScope', 'preventUnmanagedFinanceDeletion'];
     protected $beforeInsertBatch = ['preventUnmanagedFinanceBatchMutation'];
     protected $beforeUpdateBatch = ['preventUnmanagedFinanceBatchMutation'];
@@ -165,30 +167,19 @@ class FinanceModel extends TenantAwareModel
     protected function lockFinanceCreationIdentity(array $data): array
     {
         $row = $data['data'] ?? [];
-        if (($row['transaction_type'] ?? '') === 'invoice') {
-            return $this->lockInvoiceCreationIdentity($data);
+        $clinic = $this->resolveActiveClinicId();
+        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock($row, $clinic);
+        $row = $data['data'];
+        // Only new inserts. Request replay and historical reconciliation still resolve the original parents.
+        if (\App\Services\ExaminationError::blocked($this->db, $clinic, (int)($row['examination_id'] ?? 0))) {
+            throw new \App\Services\FinanceCreationParentException(lang('ClinicalReview.enteredError'));
         }
-        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock(
-            $row,
-            $this->resolveActiveClinicId(),
-            false
-        );
+        \App\Services\FinancePeriod::requireOpen($this->db, $clinic, $row['transaction_date'] ?? $row['paid_date'] ?? null,
+            $row['paid_date'] ?? $row['transaction_date'] ?? null);
         return $data;
     }
 
-    protected function lockInvoiceCreationIdentity(array $data): array
-    {
-        $row = $data['data'] ?? [];
-        if (($row['transaction_type'] ?? '') !== 'invoice') { return $data; }
-        $data['data'] = (new \App\Services\FinanceCreationGuard($this->db))->validateAndLock(
-            $row,
-            $this->resolveActiveClinicId(),
-            true
-        );
-        return $data;
-    }
-
-    protected function protectExpenseHistory(array $data): array
+    protected function protectDocumentHistory(array $data): array
     {
         // Posted documents have an allowlist. An expense basis list cannot protect
         // their identity, settlement columns or future model fields.
@@ -221,6 +212,34 @@ class FinanceModel extends TenantAwareModel
         if (!$row) {
             throw new \DomainException('Finance history target does not belong to the active clinic.');
         }
+        // Invoice and expense guards share a single tenant-scoped locked snapshot.
+        if (($row['transaction_type'] ?? '') === 'invoice') {
+            $protected = array_merge(\App\Services\InvoiceLifecyclePolicy::STRICT_IMMUTABLE_FIELDS,
+                \App\Services\InvoiceLifecyclePolicy::INVOICE_PROTECTED_BASIS_FIELDS, ['tax_amount', 'total_amount']);
+            foreach (array_intersect($touched, $protected) as $field) {
+                if (!\App\Services\InvoiceLifecyclePolicy::sameValue($field, $data['data'][$field], $row[$field] ?? null)) {
+                    throw new \DomainException('Persisted invoice document values are protected; issuance is not proven unissued.');
+                }
+                // An unchanged form must never recalculate historical totals.
+                unset($data['data'][$field]);
+            }
+            $touched = array_diff($touched, $protected);
+        } elseif (($data['data']['transaction_type'] ?? '') === 'invoice') {
+            throw new \DomainException('New invoices must use the audited creation workflow.');
+        }
+        $changes = $data['data'];
+        // Settling an earlier invoice today is distinct from changing its original terms.
+        $dates = [];
+        if (array_diff($touched, ['amount_paid','balance_due','payment_status','paid_date'])) {
+            $dates[] = $row['transaction_date'] ?? $row['paid_date'] ?? null;
+            if (isset($changes['transaction_date'])) $dates[] = $changes['transaction_date'];
+            if (isset($row['paid_date'])) $dates[] = $row['paid_date'];
+        }
+        if (array_key_exists('paid_date', $changes) && $changes['paid_date'] !== ($row['paid_date'] ?? null)) {
+            if (isset($row['paid_date'])) $dates[] = $row['paid_date'];
+            if (isset($changes['paid_date'])) $dates[] = $changes['paid_date'];
+        }
+        if ($dates) \App\Services\FinancePeriod::requireOpen($this->db, $clinicId, ...$dates);
         if (in_array($row['transaction_type'] ?? '', \App\Services\ReceiptAllocation::DIRECT_TYPES, true)
             && (array_diff($touched, \App\Services\ReceiptAllocation::EDITABLE_DETAILS)
                 || \App\Services\ReceiptAllocation::history($this->db, $clinicId, $id, true))) {
@@ -250,54 +269,11 @@ class FinanceModel extends TenantAwareModel
         return $data;
     }
 
-    protected function protectInvoiceDocument(array $data): array
-    {
-        $protected = array_merge(\App\Services\InvoiceLifecyclePolicy::STRICT_IMMUTABLE_FIELDS,
-            \App\Services\InvoiceLifecyclePolicy::INVOICE_PROTECTED_BASIS_FIELDS, ['tax_amount', 'total_amount']);
-        $touched = array_intersect(array_keys($data['data'] ?? []), $protected);
-        if ($touched === []) { return $data; }
-        $ids = $data['id'] ?? null;
-        $ids = is_array($ids) ? $ids : [$ids];
-        if ($ids === [] || count($ids) > 500) { throw new \DomainException('Explicit invoice targets are required.'); }
-        foreach ($ids as $id) {
-            if ((!is_int($id) && !is_string($id)) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) { throw new \DomainException('Invalid invoice target.'); }
-        }
-        $ids = array_values(array_unique(array_map('intval', $ids)));
-        sort($ids, SORT_NUMERIC);
-        $clinicId = $this->resolveActiveClinicId();
-        $invoiceSeen = false;
-        foreach ($ids as $id) {
-            $row = $this->db->query('SELECT * FROM ' . $this->db->escapeIdentifiers($this->db->prefixTable('finances'))
-                . ' WHERE id = ? FOR UPDATE', [$id])->getRowArray();
-            if (!$row) { continue; }
-            if (($row['transaction_type'] ?? '') !== 'invoice') {
-                if (($data['data']['transaction_type'] ?? '') === 'invoice') {
-                    throw new \DomainException('New invoices must use the audited creation workflow.');
-                }
-                continue;
-            }
-            if ((int) $row['clinic_id'] !== $clinicId) {
-                throw new \DomainException('Invoice document mutation does not match the active clinic.');
-            }
-            if ((int) $this->db->transDepth < 1 || !$this->db->transStatus()) { throw new \DomainException('Invoice document edits require an active transaction.'); }
-            $invoiceSeen = true;
-            foreach ($touched as $field) {
-                if (!\App\Services\InvoiceLifecyclePolicy::sameValue($field, $data['data'][$field], $row[$field] ?? null)) {
-                    throw new \DomainException('Persisted invoice document values are protected; issuance is not proven unissued.');
-                }
-            }
-        }
-        if ($invoiceSeen) {
-            if (count($ids) !== 1) { throw new \DomainException('Invoice document mass updates are not supported.'); }
-            // Identical roundtrips must not recompute historical monetary values.
-            foreach ($touched as $field) { unset($data['data'][$field]); }
-        }
-        return $data;
-    }
-
     private function documentDateExpr(string $alias = 'finances'): string
     {
-        return "COALESCE({$alias}.transaction_date, {$alias}.paid_date, DATE({$alias}.created_at))";
+        $cashDate = \App\Services\FinanceCashReadService::receiptDateSql($alias);
+        return "CASE WHEN {$alias}.transaction_type IN ('payment','refund') THEN {$cashDate}
+            ELSE COALESCE({$alias}.transaction_date, {$alias}.paid_date, DATE({$alias}.created_at)) END";
     }
 
     private function resolveReportingClinicId($clinicId): int
@@ -501,7 +477,7 @@ class FinanceModel extends TenantAwareModel
         $taxPercent = round((float) $rawTax, 2);
 
         if ($discount > $amount) {
-            throw new \InvalidArgumentException('Discount amount cannot exceed amount.');
+            throw new \InvalidArgumentException(lang('Finance.discountExceedsAmount'));
         }
 
         if ($amount > 99999999.99) {
@@ -581,6 +557,14 @@ class FinanceModel extends TenantAwareModel
     /**
      * Get finances by clinic for DataTables
      */
+    public function visibleDocuments(bool $teamEarnings): self
+    {
+        if (!$teamEarnings) {
+            $this->where("LOWER(TRIM(COALESCE(finances.expense_category,''))) <> 'salaries'", null, false);
+        }
+        return $this;
+    }
+
     public function getFinancesByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $orderColumn = 'finances.id', $orderDir = 'desc')
     {
         $builder = $this->select('finances.*, patients.first_name, patients.last_name, patients.phone, patients.gender, patients.patient_id as patient_number')
@@ -589,9 +573,10 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        $this->applyDirectorySearch($builder, (string) $search);
+        $this->applyDirectorySearch($builder, (string) $search, (int)$clinicId);
 
         $rows = $builder->orderBy($orderColumn, $orderDir)->limit($limit, $offset)->find();
+        $rows = (new \App\Services\MoneyTrailService($this->db))->displayDocuments((int)$clinicId, $rows);
         return $this->withInvoiceCorrectionBalances($rows, (int) $clinicId);
     }
 
@@ -604,12 +589,12 @@ class FinanceModel extends TenantAwareModel
             ->join('patients', 'patients.id = finances.patient_id AND patients.clinic_id = finances.clinic_id', 'left')
             ->where('finances.clinic_id', $clinicId);
 
-        $this->applyDirectorySearch($builder, (string) $search);
+        $this->applyDirectorySearch($builder, (string) $search, (int)$clinicId);
 
         return $builder->countAllResults();
     }
 
-    private function applyDirectorySearch($builder, string $search): void
+    private function applyDirectorySearch($builder, string $search, int $clinic): void
     {
         $normalized = \App\Libraries\PersonNameSearch::normalize($search);
         if ($normalized === '') {
@@ -621,7 +606,9 @@ class FinanceModel extends TenantAwareModel
             ->like('finances.id', $literal);
         \App\Libraries\PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $normalized);
         $builder->orLike('patients.phone', $literal)
-            ->orLike('finances.description', $literal)
+            ->orGroupStart()->like('finances.description', $literal)
+                ->whereNotIn('finances.id', (new \App\Services\MoneyTrailService($this->db))->affectedDocuments($clinic))
+            ->groupEnd()
             ->orLike('finances.transaction_id', $literal)
             ->orLike('finances.counterparty_name', $literal)
             ->orLike('finances.expense_category', $literal)
@@ -630,25 +617,21 @@ class FinanceModel extends TenantAwareModel
             ->groupEnd();
     }
 
+    private static function unavailableStats(): array
+    {
+        return array_fill_keys([
+            'total_revenue', 'total_invoices', 'pending_payments', 'pending_amount', 'overdue_payments',
+            'monthly_revenue', 'outstanding_invoices', 'total_expenses', 'net_income', 'total_transactions',
+            'average_transaction', 'invoice_increases', 'credited_invoice_total', 'net_invoice_total', 'patient_credit_liability',
+        ], null) + ['transaction_summary'=>[]];
+    }
+
     public function getFinanceStatsByClinic($clinicId, $startDate = null, $endDate = null)
     {
         try {
             $clinicId = (int) $clinicId;
             if ($clinicId <= 0) {
-                return [
-                    'total_revenue' => 0,
-                    'total_invoices' => 0,
-                    'pending_payments' => 0,
-                    'pending_amount' => 0,
-                    'overdue_payments' => 0,
-                    'monthly_revenue' => 0,
-                    'outstanding_invoices' => 0,
-                    'total_expenses' => 0,
-                    'net_income' => 0,
-                    'total_transactions' => 0,
-                    'average_transaction' => 0,
-                    'transaction_summary' => []
-                ];
+                return self::unavailableStats();
             }
 
             $builder = $this->db->table('finances')->where('clinic_id', $clinicId);
@@ -663,40 +646,17 @@ class FinanceModel extends TenantAwareModel
             $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
             $balanceField = $this->db->fieldExists('balance_due', 'finances') ? 'balance_due' : '(' . $sumField . ' - COALESCE(amount_paid, 0))';
 
-            $standalonePayments = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'payment')->get()->getRow()->total_amount ?? 0;
-            $totalInvoices = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'invoice')->get()->getRow()->total_amount ?? 0;
-            $refunds = (clone $builder)->selectSum($sumField, 'total_amount')->where('transaction_type', 'refund')->get()->getRow()->total_amount ?? 0;
-            $totalTransactions = (clone $builder)->countAllResults();
+            $today = $this->db->escape(date('Y-m-d'));
+            $invoices = (clone $builder)->where('transaction_type', 'invoice')
+                ->select("SUM(CASE WHEN payment_status IN ('pending','partial','overdue') THEN $balanceField ELSE 0 END) pending,
+                    SUM(CASE WHEN due_date < $today AND $balanceField > 0 THEN $balanceField ELSE 0 END) overdue,
+                    COUNT(CASE WHEN $balanceField > 0 THEN 1 END) outstanding", false)
+                ->get()->getRowArray();
+            $pendingPayments = $invoices['pending'];
+            $overduePayments = $invoices['overdue'];
+            $outstandingInvoices = $invoices['outstanding'];
 
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $startDate, $endDate)
-                ->select("SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $pendingPayments = (clone $builder)
-                ->selectSum($balanceField, 'total_amount')
-                ->where('transaction_type', 'invoice')
-                ->whereIn('payment_status', ['pending', 'partial', 'overdue'])
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $overduePayments = (clone $builder)
-                ->selectSum($balanceField, 'total_amount')
-                ->where('transaction_type', 'invoice')
-                ->where('due_date <', date('Y-m-d'))
-                ->where($balanceField . ' >', 0, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-
-            $outstandingInvoices = (clone $builder)
-                ->where('transaction_type', 'invoice')
-                ->where($balanceField . ' >', 0, false)
-                ->countAllResults();
-
-            $creditedInvoices = 0.0;
+            $creditedInvoices = $increases = 0.0;
             $patientCreditLiability = 0.0;
             if ($this->hasInvoiceCorrections($clinicId)) {
                 // Set-based base-currency projection: no invoice/history hydration.
@@ -709,46 +669,16 @@ class FinanceModel extends TenantAwareModel
                 $overduePayments = (float) $correctionSummary['overdue_amount'];
                 $outstandingInvoices = (int) $correctionSummary['invoice_count'];
                 $creditedInvoices = (float) $correctionSummary['credited_invoice_total'];
+                $increases = (float) $correctionSummary['invoice_increases'];
                 $patientCreditLiability = (float) $correctionSummary['patient_credit_liability'];
             }
 
-            $monthStart = date('Y-m-01');
-            $monthEnd = date('Y-m-t');
-            $monthlyStandalonePayments = $this->db->table('finances')
-                ->selectSum($sumField, 'total_amount')
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'payment')
-                ->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($monthStart), null, false)
-                ->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($monthEnd), null, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyStandaloneRefunds = $this->db->table('finances')
-                ->selectSum($sumField, 'total_amount')
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'refund')
-                ->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($monthStart), null, false)
-                ->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($monthEnd), null, false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyInvoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $monthStart, $monthEnd)
-                ->select("SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->get()
-                ->getRow()
-                ->total_amount ?? 0;
-            $monthlyRevenue = floatval($monthlyStandalonePayments) - floatval($monthlyStandaloneRefunds) + floatval($monthlyInvoicePayments);
-
-            $summaryBuilder = $this->db->table('finances')
-                ->select('transaction_type, COUNT(*) as count, SUM(' . $sumField . ') as total_amount')
-                ->where('clinic_id', $clinicId);
-            if ($startDate) {
-                $summaryBuilder->where($this->documentDateExpr('finances') . ' >= ' . $this->db->escape($startDate), null, false);
-            }
-            if ($endDate) {
-                $summaryBuilder->where($this->documentDateExpr('finances') . ' <= ' . $this->db->escape($endDate), null, false);
-            }
-            $summaryRows = $summaryBuilder->groupBy('transaction_type')->get()->getResultArray();
+            $cash = new \App\Services\FinanceCashReadService($this->db);
+            $monthlyRevenue = $cash->netReceipts($clinicId, date('Y-m-01'), date('Y-m-t'));
+            $summaryRows = $builder->select("transaction_type, COUNT(*) as count, SUM($sumField) as total_amount", false)
+                ->groupBy('transaction_type')->get()->getResultArray();
+            $totalTransactions = array_sum(array_column($summaryRows, 'count'));
+            $totalInvoices = array_column($summaryRows, 'total_amount', 'transaction_type')['invoice'] ?? 0;
             $transactionSummary = [];
             foreach ($summaryRows as $row) {
                 $count = intval($row['count'] ?? 0);
@@ -779,18 +709,18 @@ class FinanceModel extends TenantAwareModel
                 ->getRow()
                 ->total_amount ?? 0;
 
-            $legacyExpenses = (new \App\Services\FinanceCashReadService($this->db))
-                ->legacyExpenseTotal($clinicId, $startDate, $endDate);
+            $legacyExpenses = $cash->legacyExpenseTotal($clinicId, $startDate, $endDate);
             $expenses = $legacyExpenses === null ? null : (float) $expenseSettlements + $legacyExpenses;
-            $totalRevenue = floatval($standalonePayments) + floatval($invoicePayments) - floatval($refunds);
-            $netIncome = $expenses === null ? null : $totalRevenue - $expenses;
+            $totalRevenue = $cash->netReceipts($clinicId, $startDate, $endDate);
+            $netIncome = $expenses === null || $totalRevenue === null ? null : $totalRevenue - $expenses;
             $averageTransaction = $netIncome === null ? null : ($totalTransactions > 0 ? ($netIncome / $totalTransactions) : 0);
 
             return [
                 'total_revenue' => $totalRevenue,
                 'total_invoices' => floatval($totalInvoices),
+                'invoice_increases' => round($increases, 2),
                 'credited_invoice_total' => round($creditedInvoices, 2),
-                'net_invoice_total' => round(floatval($totalInvoices) - $creditedInvoices, 2),
+                'net_invoice_total' => round(floatval($totalInvoices) + $increases - $creditedInvoices, 2),
                 'patient_credit_liability' => round($patientCreditLiability, 2),
                 'pending_payments' => floatval($pendingPayments),
                 // Legacy alias used by finance/reports view
@@ -804,152 +734,41 @@ class FinanceModel extends TenantAwareModel
                 'average_transaction' => $averageTransaction,
                 'transaction_summary' => $transactionSummary
             ];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             if ($e instanceof \UnexpectedValueException && $e->getPrevious() !== null) { throw $e; }
             log_message('error', 'CLINIC_FINANCE_STATS_FAILED');
-            return [
-                'total_revenue' => 0,
-                'total_invoices' => 0,
-                'pending_payments' => 0,
-                'pending_amount' => 0,
-                'overdue_payments' => 0,
-                'monthly_revenue' => 0,
-                'outstanding_invoices' => 0,
-                'total_expenses' => 0,
-                'net_income' => 0,
-                'total_transactions' => 0,
-                'average_transaction' => 0,
-                'transaction_summary' => []
-            ];
+            return self::unavailableStats();
         }
     }
 
+    /** An empty result means no matching receipts. A failed read is unavailable. */
     public function getMonthlyRevenueByClinic($clinicId, $year = null)
     {
         try {
-            $clinicId = (int) $clinicId;
-            if ($clinicId <= 0) {
-                return [];
+            $year ??= date('Y');
+            if ((int) $clinicId <= 0 || (int) $clinicId !== $this->resolveReportingClinicId(null)
+                || (!is_int($year) && !is_string($year))
+                || !preg_match('/^[1-9][0-9]{3}$/D', (string) $year)) {
+                return null;
             }
-            $year = $year ?? date('Y');
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-
-            $dateExpr = $this->documentDateExpr('finances');
-            $standalone = $this->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'payment')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->findAll();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId)
-                ->select("MONTH(fp.payment_date) as month, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) as total_amount", false)
-                ->where('YEAR(fp.payment_date)', $year)
-                ->groupBy('MONTH(fp.payment_date)')
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'refund')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
-            ksort($merged);
             $result = [];
-            foreach ($merged as $month => $total) {
-                $result[] = [
-                    'month' => $month,
-                    'total_amount' => $total,
-                ];
+            foreach ((new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts((int) $clinicId, "$year-01-01", "$year-12-31") as $key => $total) {
+                $result[] = ['month' => (int) substr($key, 5), 'total_amount' => $total];
             }
-
             return $result;
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'CLINIC_MONTHLY_REVENUE_FAILED');
-            return [];
+            return null;
         }
     }
 
-    public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): array
+    public function getMonthlyRevenueByClinicRange(int $clinicId, string $startDate, string $endDate): ?array
     {
         try {
-            $clinicId = (int) $clinicId;
-            if ($clinicId <= 0) {
-                return [];
+            if ($clinicId <= 0 || $clinicId !== $this->resolveReportingClinicId(null)) {
+                return null;
             }
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-            $dateExpr = $this->documentDateExpr('finances');
-
-            $standalone = $this->db->table('finances')
-                ->select("DATE_FORMAT({$dateExpr}, '%Y-%m') AS month_key, SUM({$sumField}) AS total_amount", false)
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'payment')
-                ->where($dateExpr . ' >= ' . $this->db->escape($startDate), null, false)
-                ->where($dateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-                ->groupBy("DATE_FORMAT({$dateExpr}, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId, $startDate, $endDate)
-                ->select("DATE_FORMAT(fp.payment_date, '%Y-%m') AS month_key, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) AS total_amount", false)
-                ->groupBy("DATE_FORMAT(fp.payment_date, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("DATE_FORMAT({$dateExpr}, '%Y-%m') AS month_key, SUM({$sumField}) AS total_amount", false)
-                ->where('clinic_id', $clinicId)
-                ->where('transaction_type', 'refund')
-                ->where($dateExpr . ' >= ' . $this->db->escape($startDate), null, false)
-                ->where($dateExpr . ' <= ' . $this->db->escape($endDate), null, false)
-                ->groupBy("DATE_FORMAT({$dateExpr}, '%Y-%m')", false)
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $key = (string) ($row['month_key'] ?? '');
-                if ($key === '') {
-                    continue;
-                }
-                $merged[$key] = ($merged[$key] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
+            $merged = (new \App\Services\FinanceCashReadService($this->db))->monthlyReceipts($clinicId, $startDate, $endDate);
             $start = new \DateTime(date('Y-m-01', strtotime($startDate)));
             $end = new \DateTime(date('Y-m-01', strtotime($endDate)));
             $end->modify('first day of next month');
@@ -961,14 +780,14 @@ class FinanceModel extends TenantAwareModel
                 $result[] = [
                     'month_key' => $key,
                     'month' => $month->format('M Y'),
-                    'total_amount' => round(floatval($merged[$key] ?? 0), 2),
+                    'total_amount' => array_key_exists($key, $merged) ? $merged[$key] : 0.0,
                 ];
             }
 
             return $result;
-        } catch (\Exception $e) {
+        } catch (\Throwable) {
             log_message('error', 'CLINIC_REVENUE_RANGE_FAILED');
-            return [];
+            return null;
         }
     }
 
@@ -1000,36 +819,10 @@ class FinanceModel extends TenantAwareModel
     {
         try {
             $resolvedClinicId = $this->resolveReportingClinicId($clinicId);
-            if ($resolvedClinicId <= 0) {
-                log_message('warning', 'FinanceModel::getFinanceStats called without clinic context. Returning empty summary.');
-                return [
-                    'total_revenue' => 0,
-                    'total_invoices' => 0,
-                    'pending_payments' => 0,
-                    'pending_amount' => 0,
-                    'overdue_payments' => 0,
-                    'total_expenses' => 0,
-                    'net_income' => 0,
-                    'total_transactions' => 0,
-                    'average_transaction' => 0,
-                    'transaction_summary' => []
-                ];
-            }
             return $this->getFinanceStatsByClinic($resolvedClinicId, $startDate, $endDate);
         } catch (\Exception $e) {
             log_message('error', 'FINANCE_STATS_FAILED');
-            return [
-                'total_revenue' => 0,
-                'total_invoices' => 0,
-                'pending_payments' => 0,
-                'pending_amount' => 0,
-                'overdue_payments' => 0,
-                'total_expenses' => 0,
-                'net_income' => 0,
-                'total_transactions' => 0,
-                'average_transaction' => 0,
-                'transaction_summary' => []
-            ];
+            return self::unavailableStats();
         }
     }
 
@@ -1085,15 +878,27 @@ class FinanceModel extends TenantAwareModel
         return array_values($merged);
     }
 
-    public function hasInvoiceCorrections(int $clinicId): bool
+    public function hasInvoiceCorrections(int $clinicId, ?array $invoiceIds = null): bool
     {
-        if ($clinicId <= 0) { return false; }
-        $service = new \App\Services\InvoiceCorrectionService($this->db);
-        if ($this->db->tableExists('finance_receipt_links') && $this->db->table('finance_receipt_links')
-            ->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray()) return true;
-        return $service->supportsSchema()
-            && ($this->db->table('invoice_corrections')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null
-                || $this->db->table('invoice_credit_applications')->select('id')->where('clinic_id', $clinicId)->limit(1)->get()->getRowArray() !== null);
+        if ($clinicId <= 0 || $invoiceIds === []) return false;
+        $checks = [];
+        $check = function (string $table, string ...$columns) use ($clinicId, $invoiceIds, &$checks): void {
+            $query = $this->db->table($table)->select('1', false)->where('clinic_id', $clinicId);
+            if ($invoiceIds !== null) {
+                $query->groupStart()->whereIn(array_shift($columns), $invoiceIds);
+                foreach ($columns as $column) $query->orWhereIn($column, $invoiceIds);
+                $query->groupEnd();
+            }
+            $checks[] = 'EXISTS ('.$query->getCompiledSelect().')';
+        };
+        if ($this->db->tableExists(\App\Services\ReceiptAllocation::TABLE)) {
+            $check(\App\Services\ReceiptAllocation::TABLE, 'invoice_id');
+        }
+        if ((new \App\Services\InvoiceCorrectionService($this->db))->supportsSchema()) {
+            $check('invoice_corrections', 'finance_id');
+            $check('invoice_credit_applications', 'source_finance_id', 'target_finance_id');
+        }
+        return $checks && (bool) $this->db->query('SELECT '.implode(' OR ', $checks).' AS present')->getRow('present');
     }
 
     /**
@@ -1104,14 +909,21 @@ class FinanceModel extends TenantAwareModel
     public function withInvoiceCorrectionBalances(array $rows, int $clinicId, ?string $asOf = null): array
     {
         if ($clinicId <= 0 || $rows === []) { return $rows; }
-        $service = new \App\Services\InvoiceCorrectionService($this->db);
-        if (!$this->hasInvoiceCorrections($clinicId)) { return $rows; }
         $ids = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $key=>$row) {
+            // Resolve each current row before the page-wide fast path. A neighbouring correction
+            // must neither break the list nor turn conflicting evidence into a collectible balance.
+            if ($asOf === null && \App\Services\FinanceWebMoney::conflictingInvoiceTotal($row)) {
+                $rows[$key]['balance_due'] = null;
+                continue;
+            }
             if (($row['transaction_type'] ?? 'invoice') === 'invoice' && (int) ($row['id'] ?? 0) > 0) {
                 $ids[] = (int) $row['id'];
             }
         }
+        // A dated projection includes every invoice. Bound the fast path to one normal read batch.
+        $scope = $asOf === null && count($ids) <= 500 ? $ids : null;
+        if (!$ids || !$this->hasInvoiceCorrections($clinicId, $scope)) return $rows;
         $positions = (new \App\Services\InvoiceCorrectionReadService($this->db))->positions($clinicId, $ids, $asOf);
         foreach ($rows as &$row) {
             $position = $positions[(int) ($row['id'] ?? 0)] ?? null;
@@ -1155,70 +967,7 @@ class FinanceModel extends TenantAwareModel
 
     public function getMonthlyRevenue($year = null, $clinicId = null)
     {
-        try {
-            $clinicId = $this->resolveReportingClinicId($clinicId);
-            if ($clinicId <= 0) {
-                return [];
-            }
-            $year = $year ?? date('Y');
-
-            $sumField = $this->db->fieldExists('total_amount', 'finances') ? 'total_amount' : '(amount - discount_amount + tax_amount)';
-
-            $dateExpr = $this->documentDateExpr('finances');
-            $standalone = $this->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'payment')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->findAll();
-
-            $invoicePayments = $this->invoicePaymentReceiptsBuilder($clinicId)
-                ->select("MONTH(fp.payment_date) as month, SUM(CASE WHEN fp.type = 'payment' THEN fp.amount WHEN fp.type IN ('refund','void') THEN -fp.amount ELSE 0 END) as total_amount", false)
-                ->where('YEAR(fp.payment_date)', $year)
-                ->groupBy('MONTH(fp.payment_date)')
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $refunds = $this->db->table('finances')
-                ->select("MONTH({$dateExpr}) as month, SUM(" . $sumField . ') as total_amount', false)
-                ->where('clinic_id', $clinicId)
-                ->where("YEAR({$dateExpr})", $year, false)
-                ->where('transaction_type', 'refund')
-                ->groupBy("MONTH({$dateExpr})", false)
-                ->orderBy('month', 'ASC')
-                ->get()
-                ->getResultArray();
-
-            $merged = [];
-            foreach ($standalone as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($invoicePayments as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) + floatval($row['total_amount'] ?? 0);
-            }
-            foreach ($refunds as $row) {
-                $month = (int) $row['month'];
-                $merged[$month] = ($merged[$month] ?? 0) - floatval($row['total_amount'] ?? 0);
-            }
-
-            ksort($merged);
-            $result = [];
-            foreach ($merged as $month => $total) {
-                $result[] = [
-                    'month' => $month,
-                    'total_amount' => $total,
-                ];
-            }
-
-            return $result;
-        } catch (\Exception $e) {
-            log_message('error', 'MONTHLY_REVENUE_FAILED');
-            return [];
-        }
+        return $this->getMonthlyRevenueByClinic($this->resolveReportingClinicId($clinicId), $year);
     }
 
     public function getOverduePayments($clinicId = null)

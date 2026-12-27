@@ -20,6 +20,7 @@ final class SubscriptionReplacementReview
                 'id' => (int) $row['id'],
                 'plan_id' => (int) $row['plan_id'],
                 'stored_status' => $row['status'],
+                'grace_days' => $row['grace_days'] ?? 0,
                 'status' => $model->markExpiredIfNeeded($row)['status'],
                 'start_at' => $row['start_at'],
                 'end_at' => $row['end_at'],
@@ -29,7 +30,7 @@ final class SubscriptionReplacementReview
         $winner = $current ? $describe($current) : null;
         $replacements = array_map($describe, $rows); // Ordered by subscription ID on both reads.
         return [
-            'current' => $current ? ['status' => $winner['status']] + $current : null,
+            'current' => $current ? ['status' => $winner['status'], 'stored_status'=>$winner['stored_status']] + $current : null,
             'replacements' => $replacements,
             'revision' => RecordRevision::of('subscription_replacement', [$clinic, $winner, $replacements]),
         ];

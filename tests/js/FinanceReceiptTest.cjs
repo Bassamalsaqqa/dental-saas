@@ -75,6 +75,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
         'input[data-clinic-date="1"]': date,
     };
     form.id = id;
+    if (body.includes('data-suggest-due')) form.dataset.suggestDue = '1';
     form.contains = () => false;
     form.querySelector = key => fields[key] || null;
     form.querySelectorAll = key => key.includes('clinic-date') ? [date] : [amount, currency, rate];
@@ -83,8 +84,8 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
         Option: function(text, value, _, selected) { Object.assign(this, {text, value, selected, dataset:{}}); },
         document: {
             readyState: 'complete', documentElement: {getAttribute: () => locale === 'ar' ? 'rtl' : 'ltr'},
-            getElementById: key => key === id ? form : key === 'studio-finance-fields-config'
-                ? {textContent: JSON.stringify({value0: format})} : null,
+            getElementById: key => key === id ? form : key === 'clinic-dates-config'
+                ? {textContent: JSON.stringify({...JSON.parse(html.split('id="clinic-dates-config">')[1].split('</script>')[0]), format})} : null,
             querySelector: () => null,
             querySelectorAll: key => key === 'form' || (provider && key === '.provider-payout-payment-form')
                 ? [form] : key.includes('clinic-date') ? [date] : [],
@@ -97,18 +98,112 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
     context.window = context;
     vm.runInContext(asset('finance-calc'), context);
     vm.runInContext(html.match(/<script>(\s*const financeBaseCurrency[^]*?)<\/script>/)[1], context);
-    vm.runInContext(asset('studio-finance-fields'), context);
-    return {form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left, receipt, refundAccount, sync: data => context.syncSettlementForm(form, data)};
+    vm.runInContext(asset('studio-clinic-dates'), context);
+    return {dates: context, form, submitted, date, amount, rate, currency, base, fx, method, account, body, preview, left, receipt, refundAccount, sync: data => context.syncSettlementForm(form, data)};
 }
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' affected invoice warning remains visible inside payment dialog', () => {
+        const dialog = mode => render(locale, mode).match(/<dialog id="paymentModal"[^]*?<\/dialog>/)[0];
+        assert.match(dialog('review-source'), /id="paymentModalDescription"[^]*?<strong class="money-warning">[^<]+<\/strong>/);
+        assert.doesNotMatch(dialog('ordinary-source'), /class="money-warning"/);
+    });
+
+    test(locale + ' linked expense cannot invent a missing method', () => {
+        const detail = render(locale, 'expense-linked-blank');
+        assert.doesNotMatch(detail, /Finance\.<|\/finance\/17\/edit/);
+        assert.ok(detail.includes(locale === 'ar' ? 'لم تُسجّل طريقة الدفع' : 'No payment method was recorded'));
+        const edit = render(locale, 'expense-linked-edit');
+        assert.doesNotMatch(edit, /<form/);
+        assert.match(edit, /href="\/finance\/17"/);
+        assert.ok(render(locale, 'expense-blank').includes('/finance/17/edit'));
+    });
+
+    test(locale + ' expense source review explains why editing is unavailable', () => {
+        const detail = render(locale, 'expense-review');
+        assert.ok(!detail.includes('/finance/17/edit'));
+        assert.ok(detail.includes(locale === 'ar' ? 'مراجعة مصدره' : 'source is reviewed'));
+        assert.ok(render(locale, 'expense').includes('/finance/17/edit'));
+    });
+
+    test(locale + ' corrected earnings retain original gross and recorded clinic share', () => {
+        const detail = text(render(locale, 'corrected-share'));
+        assert.ok(detail.includes(locale === 'ar' ? 'المبلغ الإجمالي الأصلي' : 'Original gross amount'));
+        for (const amount of ['1,000.00', '240.00', '300.00', '560.00']) assert.ok(detail.includes(amount + ' ILS'));
+        assert.ok(!detail.includes('760.00 ILS'));
+        assert.ok(text(render(locale)).includes('90.00 ILS'));
+    });
+
     const html = render(locale);
-    test(locale + ' distinguishes equal ledger payments without notes and filters by the visible number', () => {
+    test(locale + ' invalid credit stays editable with its limit, and review follows edit order', () => {
+        const error = render(locale, 'credit-error');
+        assert.match(error, /name="amounts\[9\]" value="99999"\s+aria-invalid="true" aria-describedby="credit-error-9" autofocus/);
+        assert.match(error, /id="credit-error-9">[^<]*390\.00 ILS/);
+        assert.match(error, /name="amounts\[2\]" value="300"/);
+        const review = render(locale, 'credit-review');
+        for (const page of [review, error]) assert.match(page, /name="rendered_clinic_id" value="42"/);
+        assert.match(review, /data-credit-preview[^]*10\.00 ILS[^]*200\.00 ILS[^]*OLD[^]*NEW[^]*<details[^]*OLD[^]*NEW/);
+        const settled = render(locale, 'settled');
+        assert.match(settled, /id="credit-status">[^<]*(Nothing due|ما في مبلغ مستحق)/);
+        assert.match(settled, /class="button secondary"[^>]*data-app-drawer-open="patientPaymentDrawer"/);
+    });
+    test(locale + ' equal payment copies keep a separate reference and the same issued number', () => {
+        for (const id of [31,32]) {
+            const copy = JSON.parse(render(locale, 'copy' + id));
+            assert.equal(copy.reference, 'SYN-17');
+            assert.equal(copy.sections[1][1]['Finance.paymentRecordReference'], '#' + id);
+        }
+        const rows = render(locale, 'ledger-25');
+        assert.equal(rows.match(/data-ledger-row=/g).length, 25);
+        for (let id=31; id<=55; id++) assert.ok(rows.includes('correct_receipt=' + id + '#receipt-' + id + '"'));
+    });
+    test(locale + ' credit covers the balance and an advance remains available', () => {
+        const account = render(locale, 'covered');
+        assert.match(account, /data-credit-offer/);
+        assert.doesNotMatch(account, /#record-payment/);
+        assert.match(account, /class="button secondary"[^>]*data-app-drawer-open="patientPaymentDrawer"/);
+    });
+    test(locale + ' suggest only a verified invoice amount and preserve edits and drafts', () => {
+        const {form, amount, currency, sync} = fixture(html, locale);
+        const context = {currency:'ILS', facts:{due:'42.55'}};
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '');
+        form.dataset.verifiedLimit = '42.55';
+        sync(context);
+        assert.equal(amount.value, '42.55');
+        context.facts.due = form.dataset.verifiedLimit = '80.00';
+        sync(context);
+        assert.equal(amount.value, '80.00');
+        amount.emit('input');
+        context.facts.due = form.dataset.verifiedLimit = '95.00';
+        sync(context);
+        assert.equal(amount.value, '80.00');
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '95.00');
+        currency.value = 'USD';
+        currency.emit('change');
+        assert.equal(amount.value, '');
+        currency.value = 'ILS';
+        amount.value = '10.50';
+        amount.emit('input');
+        sync(context);
+        assert.equal(amount.value, '10.50');
+        currency.value = 'USD';
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '');
+        for (const mode of ['receipt-draft','expense','converted']) assert.doesNotMatch(render(locale, mode), /data-suggest-due/);
+    });
+    test(locale + ' keeps equal payments searchable by their collapsed references and limits cancellation', () => {
         const ledger = render(locale, 'ledger');
         for (const id of [31, 32]) {
             const row = ledger.split('#receipt-' + id + '" data-date=')[1].split('</tr>')[0];
             assert.match(row, new RegExp('<bdi dir="ltr">#' + id + '</bdi>'));
-            assert.equal(row.match(new RegExp('aria-label="[^"]*#' + id + '[^"]*"', 'g'))?.length, 2);
+            assert.match(row, /SYN-17[^]*<details><summary>[^]*<\/details>/);
+            assert.match(row, new RegExp('receipt_action=refund&amp;correct_receipt=' + id + '#receipt-' + id));
+            assert.equal(row.includes('receipt_action=void'), id === 31);
         }
         const filtered = render(locale, 'ledger-search');
         assert.match(filtered, /correct_receipt=31#receipt-31/);
@@ -117,7 +212,7 @@ for (const locale of ['en', 'ar']) {
     });
     test(locale + ' limits selected refunds to one entry, keeping prior review and sibling access', () => {
         const refundButtons = /<button\b[^>]*data-finance-open="refundModal"/g;
-        assert.equal(html.match(refundButtons)?.length, 1);
+        assert.equal(html.match(refundButtons)?.length, 2);
         for (const mode of ['selected', 'selected-review']) {
             const selected = render(locale, mode);
             assert.equal(selected.match(refundButtons)?.length, 1);
@@ -136,13 +231,13 @@ for (const locale of ['en', 'ar']) {
         form.dataset.verifiedLimit = '13.00';
         form.dataset.preselectReceipt = '31';
         const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
-            reversible:{31:{amount:'8.00', date:'2026-03-01'}, 32:{amount:'5.00', date:'2026-03-01'}}};
+            reversible:{31:{amount:'8.00', method:'Card', date:'2026-03-01'}, 32:{amount:'5.00', date:'2026-03-01'}}};
         const details = form.querySelector('#refundReceiptDetails');
         sync(context);
         assert.equal(receipt.value, '31');
         assert.equal(receipt.options.length, 1);
-        assert.match(receipt.options[0].text, /#31/);
-        assert.equal(details.textContent, '01/03/2026 · 8.00 ILS');
+        assert.equal(receipt.options[0].text, '01/03/2026');
+        assert.match(details.textContent, /^Card · 8\.00 ILS · .*#31/);
         assert.equal(details.hidden, false);
         delete context.reversible[31];
         sync(context);
@@ -191,10 +286,15 @@ for (const locale of ['en', 'ar']) {
             const record = render(locale, mode);
             const confirmation = record.split('id="settlement-result"')[1].split('</section>')[0];
             const review = record.split('data-review-entry')[1].split('</button>')[0];
+            if (mode === 'converted') {
+                assert.ok(text(confirmation).includes(after + ' 90.00 ILS'));
+            } else {
+                assert.ok(!text(confirmation).includes(after) && !text(confirmation).includes(unavailable));
+            }
+            assert.ok(text(review).includes(after + ' ' + (mode === 'converted' ? '90.00 ILS' : unavailable)));
             for (const summary of [text(confirmation), text(review)]) {
                 assert.ok(summary.includes('F-42') && summary.includes('SYN-17'));
                 assert.ok(summary.includes(remaining + ' 80.00 ILS'));
-                assert.ok(summary.includes(after + ' ' + (mode === 'converted' ? '90.00 ILS' : unavailable)));
                 if (mode === 'same-unit') {
                     assert.ok(summary.includes(received + ' 10.00 ILS') && !summary.includes(equivalent));
                 } else {
@@ -205,6 +305,13 @@ for (const locale of ['en', 'ar']) {
                 }
             }
         }
+    });
+    test(locale + ' replay and reprint preserve unavailable posting history', () => {
+        const replay = text(render(locale, 'replay').split('id="settlement-result"')[1].split('</section>')[0]);
+        assert.ok(replay.includes(after + ' ' + unavailable));
+        assert.ok(replay.includes(received + ' 10.00 ILS') && replay.includes(remaining + ' 80.00 ILS'));
+        const copy = JSON.parse(render(locale, 'copy31'));
+        assert.equal(copy.sections[1][1]['Finance.dueAfterPayment'], unavailable);
     });
     test(locale + ' shows the remaining invoice amount only from current, cent-exact receipt facts', () => {
         const {form, amount, preview, left, currency, rate} = fixture(html, locale);
@@ -249,15 +356,18 @@ for (const locale of ['en', 'ar']) {
         assert.match(body, /name="notes"[^>]*required/);
         form.dataset.verifiedLimit = '25.00';
         const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
-            reversible:{31:{amount:'10.00', date:'2026-03-01'}}};
+            reversible:{31:{amount:'10.00', method:'Card', date:'2026-03-01'}}};
         sync(context);
         assert.equal(receipt.value, '31');
-        assert.match(receipt.options[0].text, /#31.*01\/03\/2026.*10.00 ILS/);
+        assert.match(receipt.options[0].text, /01\/03\/2026.*Card.*10.00 ILS/);
         assert.equal(left.textContent, '40.00 ILS');
         amount.value = '10.01';
         amount.emit('input');
         assert.ok(amount.message);
         assert.equal(left.textContent, '—');
+        context.reversible[32] = {...context.reversible[31]};
+        sync(context);
+        assert.notEqual(receipt.options[1].text, receipt.options[2].text);
         context.reversible[32] = {amount:'15.00', date:'2026-03-02'};
         sync(context);
         assert.equal(receipt.value, '');
@@ -369,6 +479,25 @@ for (const locale of ['en', 'ar']) {
         currency.emit('change');
         assert.equal(rate.value, '');
     });
+    test(locale + ' shared history and finance dates preserve invalid input and normalize together', () => {
+        const {dates, date} = fixture(html, locale);
+        const start = control('29/02/2024');
+        date.value = '2026-02-30';
+        date.emit('click');
+        assert.equal(date.type, 'text');
+        assert.equal(dates.validateClinicDates([start, date], true), false);
+        assert.equal(start.value, '29/02/2024');
+        assert.equal(date.value, '2026-02-30');
+        assert.match(date.message, language);
+        date.value = '28/02/2026';
+        date.emit('input');
+        assert.equal(dates.validateClinicDates([start, date]), true);
+        assert.equal(date.value, '28/02/2026');
+        assert.equal(dates.validateClinicDates([start, date], true), true);
+        assert.equal(start.value, '2024-02-29');
+        assert.equal(date.value, '2026-02-28');
+    });
+
     test(locale + ' clinic date formats and discard clear stale validation', () => {
         for (const [format, invalid, valid] of [['m/d/Y', '02/30/2026', '02/28/2026'], ['Y-m-d', '2026-02-30', '2026-02-28']]) {
             const {form, date, rate, currency, submitted} = fixture(html, locale, 'invoicePaymentForm', format);
@@ -388,6 +517,26 @@ for (const locale of ['en', 'ar']) {
             assert.deepEqual(submitted, [['/finance/17/payments', '2026-02-28', 'ILS', '1.00', '10.00']]);
         }
     });
+    test(locale + ' linked correction keeps the selected payment, cancellation and refund distinct', () => {
+        const record = render(locale, 'correctable');
+        assert.equal(record.match(/id="invoice-correction"/g)?.length, 1);
+        assert.match(record, /data-correct-payment="31" data-kind="replace"/);
+        assert.match(record, /data-correct-payment="31" data-kind="transfer"/);
+        assert.match(record, /data-finance-void-payment="31"/);
+        assert.match(record, /data-preselect-receipt="31"/);
+        assert.doesNotMatch(record, /data-correct-payment="(32|33)"/);
+        const panel = record.split('id="invoice-correction"')[1].split('</section>')[0];
+        assert.match(panel, /name="new_date" readonly max="2026-02-15"/);
+        assert.match(panel, /name="destination_patient".*data-studio-patient-picker/);
+        assert.match(panel, /data-confirm .* hidden/);
+        assert.match(panel, /F-42/);
+        assert.match(panel, /data-private-earnings hidden/);
+        assert.match(panel, /data-earnings hidden/);
+        assert.doesNotMatch(panel, /(ReceiptLink|Finance|Studio|InvoiceCorrections)\.[a-zA-Z]+/);
+        for (const mode of ['viewer','selected-fx','unverified','selected-blocked']) {
+            assert.doesNotMatch(render(locale, mode), /data-correct-payment=|id="invoice-correction"/);
+        }
+    });
     test(locale + ' account preview is read-only and history only uses recorded custody', () => {
         const {method, account, body} = fixture(html, locale);
         const [cash, bank, checks, invoice, unknown] = locale === 'ar'
@@ -404,14 +553,15 @@ for (const locale of ['en', 'ar']) {
         const unverified = render(locale, 'unverified');
         assert.doesNotMatch(unverified, /correct_receipt=|data-finance-void-payment="|id="void-task"|id="record-payment"|id="refundModal"/);
         assert.match(unverified, /Check the currency and payments|راجع عملة الفاتورة/);
-        assert.match(html, /href="\/finance\/17\?correct_receipt=31#receipt-31"/);
-        assert.doesNotMatch(html, /correct_receipt=(32|33)|data-finance-void-payment="/);
+        assert.match(html, /data-preselect-receipt="31"/);
+        assert.match(html, /data-finance-void-payment="31"/);
+        assert.doesNotMatch(html, /data-(preselect-receipt|finance-void-payment)="(32|33)"/);
         const selected = render(locale, 'selected');
         assert.equal(selected.match(/data-finance-void-payment="31"/g)?.length, 1);
         assert.equal(selected.match(/data-preselect-receipt="31"/g)?.length, 1);
         assert.doesNotMatch(selected, /correct_receipt=31/);
         const panel = selected.split('id="selected-receipt-actions"')[1].split('</section>')[0];
-        assert.match(text(panel), /#31.*10\.00 ILS.*8\.00 ILS/);
+        assert.match(text(panel), /SYN-17.*2026-02-15.*10\.00 ILS.*8\.00 ILS/);
         assert.match(panel, /data-finance-void-payment="31"/);
         assert.match(panel, /data-preselect-receipt="31"/);
         const viewer = render(locale, 'viewer');
@@ -430,3 +580,46 @@ for (const locale of ['en', 'ar']) {
         assert.doesNotMatch(expense, /data-receiving-account="/);
     });
 }
+
+test('correction errors retain the draft and focus the editable amount', async () => {
+    const nodes = new Map();
+    let focused;
+    const find = selector => {
+        if (!nodes.has(selector)) nodes.set(selector, Object.assign(control(), {
+            focus() { focused = this; }, removeAttribute(key) { delete this[key]; }, scrollIntoView() {},
+        }));
+        return nodes.get(selector);
+    };
+    const panel = find('invoice-correction'), form = find('form'), button = find('button');
+    panel.querySelector = find;
+    form.elements = {new_amount:find('amount'), new_date:control(), new_method:control(), notes:control()};
+    form.reset = () => {};
+    form.elements.new_method.options = [{value:'cash', text:'Cash'}];
+    button.dataset = {kind:'replace', amount:'200', method:'cash', correctPayment:'31'};
+    button.textContent = 'Correct';
+    find('linked-reasons').options = [{value:'Reason'}];
+    find('[role="status"].rl-live-feedback').id = 'invoice-correction-feedback';
+    let error;
+    vm.runInNewContext(asset('studio-invoice-correction'), {
+        window:{StudioFinanceTask:{post:async () => ({response:{ok:false,status:409},result:{error,message:'Check amount'}})}},
+        document:{getElementById:find,querySelectorAll:()=>[button]}, financeBaseCurrency:'ILS', paymentReference:String,
+        FormData:class extends Map { constructor() { super(); } },
+    });
+    button.emit('click');
+    for (const [value, code] of [['150.010','RECEIPT_INVALID_AMOUNT'],['450.01','RECEIPT_DUE_EXCEEDED']]) {
+        error = code;
+        const amount = form.elements.new_amount;
+        amount.value = value;
+        form.emit('submit');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(focused, amount);
+        assert.equal(amount.value, value);
+        assert.equal(form.elements.notes.value, 'Reason');
+        assert.equal(find('[data-inputs]').disabled, false);
+        assert.equal(amount['aria-invalid'], 'true');
+        assert.equal(amount['aria-describedby'], 'invoice-correction-feedback');
+        amount.emit('input');
+        assert.equal(amount['aria-invalid'], undefined);
+        assert.equal(amount['aria-describedby'], undefined);
+    }
+});

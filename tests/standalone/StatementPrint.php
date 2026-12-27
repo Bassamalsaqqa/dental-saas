@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // Fresh CLI process. No framework boot, database, or file delivery.
-namespace CodeIgniter { class Controller {} }
+namespace CodeIgniter { class Controller { protected $response; } }
 namespace CodeIgniter\Filters { interface FilterInterface {} }
 namespace CodeIgniter\Exceptions {
     class PageNotFoundException extends \RuntimeException {
@@ -37,18 +37,31 @@ namespace App\Services {
         public const PAGE_SIZE = 100;
         public function accounts(...$args): array { session()->reads++; return []; }
         public function selectedStatement($clinic, $kind, $id, $anchor, $start, $end, $edit, $page,
-            $eventPage, $currency, $emit, $tag = null, bool $receive = false): array
+            $eventPage, $currency, $emit, $tag = null, bool $receive = false, bool $distribute = false, bool $explicitEnd = false): array
         {
             session()->reads++;
-            check($clinic === session()->clinic && !$edit && !$receive, 'session scope and read only');
-            $directory = [31 => [42 => 'Synthetic & تجربة', 44 => 'Empty'], 99 => [43 => 'Other clinic']];
+            check($clinic === session()->clinic && !$edit && !$receive && !$distribute, 'session scope and read only');
+            $directory = [31 => [42 => 'Synthetic & تجربة', 46 => 'Undated', 47 => 'Partial', 44 => 'Empty', 45 => 'Patient'], 99 => [43 => 'Other clinic']];
             if (!isset($directory[$clinic][$id])) return [];
             $account = ['id'=>$id, 'name'=>$directory[$clinic][$id]];
             $scope = $id;
             $base = 'ILS';
-            if ($id === 44) {
+            if ($id === 45) {
+                check($kind === 'patient' && $explicitEnd === !empty(session()->query['end_date']), 'explicit cutoff');
+                $statement = ['currencies'=>['ILS'], 'totals'=>['ILS'=>['opening'=>0,'movement'=>8600,'closing'=>8600]],
+                    'rows'=>[], 'events'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement,
+                    $explicitEnd ? null : ['unit'=>'ILS','net_cents'=>691000,'available_cents'=>169000]);
+                return compact('account','scope','base','statement');
+            }
+            if (in_array($id, [44,46,47], true)) {
                 check([$kind,$start,$end,$currency] === ['patient','','9999-12-31',''], 'all history default');
-                $statement = ['totals'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                $statement = ['totals'=>['ILS'=>['opening'=>0.0,'movement'=>0.0,'closing'=>0.0]], 'currencies'=>['ILS'],
+                    'invoice_complete'=>$id === 44, 'empty_projection'=>$id === 44, 'invoice_credit'=>[],
+                    'rows'=>[], 'events'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                if ($id === 47) $statement['totals']['ILS']['closing'] = 123.45;
+                $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement,
+                    FinanceDocumentSummary::statementAccount($statement, $base, []));
                 return compact('account','scope','base','statement');
             }
             check([$kind,$start,$end,$currency] === ['provider','2026-01-01','2026-01-31','USD'], 'selection');
@@ -63,6 +76,11 @@ namespace App\Services {
                 'finance_id'=>1, 'provider_payout_id'=>1, 'payment_method'=>'cash']];
             $statement = ['totals'=>['USD'=>['opening'=>15, 'movement'=>-2.75, 'closing'=>12.25]],
                 'rows_count'=>2, 'events_count'=>1, 'undated_expense_cash'=>false];
+            if (session()->eventsOnly) {
+                $rows = [];
+                $statement['rows_count'] = 0;
+                $statement['totals'] = [];
+            }
             if ($emit) {
                 check($page === null, 'unpaged output');
                 foreach ($rows as $row) $emit('rows', [$row]);
@@ -79,7 +97,8 @@ namespace {
     if (PHP_SAPI !== 'cli') exit(1);
     const APPPATH = __DIR__ . '/../../app/';
     foreach (['Controllers/BaseController','Controllers/ClinicalPrint','Controllers/Finance',
-        'Filters/PermissionFilter','Services/FinanceDocumentSummary','Services/FinanceStatementPrint'] as $file) require APPPATH . $file . '.php';
+        'Filters/PermissionFilter','Services/FinanceDocumentSummary','Services/FinanceStatementPrint',
+        'Services/InvoiceCorrectionMoney','Services/ProviderCurrencySummary','Services/PatientLedgerActions'] as $file) require APPPATH . $file . '.php';
     function check(bool $ok, string $case): void { if (!$ok) throw new RuntimeException($case); }
     function session() { return $GLOBALS['fixture']; }
     function service($name) { return session(); }
@@ -104,7 +123,8 @@ namespace {
     final class Fixture implements CodeIgniter\HTTP\RequestInterface {
         public int $actor = 7, $clinic = 31, $reads = 0;
         public string $permission = 'view', $path = 'finance/statements/print';
-        public bool $enabled = false;
+        public mixed $enabled = false;
+        public bool $eventsOnly = false;
         public int $downloads = 0;
         public function setStatusCode($code) { check($code === 403, 'forbidden'); return $this; }
         public function download($path, $data) {
@@ -127,7 +147,11 @@ namespace {
         public function hasPermission($actor,$module,$action) {
             return [$actor,$module] === [7,'finance'] && in_array($action, explode(',', $this->permission), true);
         }
+        public function maySeeTeamEarnings($actor, $action): bool { return $actor === 7; }
         public function canAccessFinanceReports(int $clinicId): bool { return false; }
+        public function reportGrants(int $clinic): array {
+            return ['export'=>$clinic === $this->clinic ? $this->enabled : false];
+        }
         public function isFeatureEnabled(...$args) {
             return $args === [$this->clinic, 'exports.enabled', false] && $this->enabled;
         }
@@ -194,10 +218,40 @@ namespace {
             '2026-01-01','2026-01-31',lang('Finance.statementTotals')] as $value) check(str_contains($html,$value), $value);
     }
     check(!preg_match('~<(a |form|button|script)~', $print), 'read-only print');
+    $fixture->eventsOnly = true;
+    foreach ([$controller->statements(), $controller->printStatement()->body] as $activity) {
+        check(str_contains($activity, 'PAY-A') && !str_contains($activity, lang('Finance.statementEmpty'))
+            && !str_contains($activity, lang('Finance.statementDocuments')), 'events without documents');
+    }
+    $fixture->eventsOnly = false;
     $fixture->query = ['account'=>'44'];
     $empty = $controller->printStatement()->body;
-    foreach (['allHistory','statementEmpty','statementNoEvents'] as $key) {
+    $interactiveEmpty = $controller->statements();
+    check(substr_count($interactiveEmpty, lang('Finance.statementEmptyAllHistory')) === 1
+        && !str_contains($interactiveEmpty, lang('Finance.statementEmpty'))
+        && !str_contains($empty, lang('Finance.statementEmpty'))
+        && !str_contains($interactiveEmpty, lang('Finance.statementNoEvents'))
+        && !str_contains($interactiveEmpty, lang('Finance.statementMovementHelp'))
+        && !str_contains($interactiveEmpty, lang('Finance.invoiceOutstanding'))
+        && !str_contains($interactiveEmpty, lang('Finance.statementTotals')), 'compact interactive empty account');
+    foreach ([$interactiveEmpty, $empty] as $html) {
+        check(str_contains($html, lang('Finance.noNetBalance')) && str_contains($html, '0.00 ILS')
+            && !str_contains($html, lang('Finance.reviewAccount')), 'verified empty balance');
+    }
+    foreach (['allHistory','statementEmptyAllHistory','statementNoEvents','statementTotals','invoiceOutstanding','statementMovementHelp'] as $key) {
         check(str_contains($empty, lang('Finance.' . $key)), $key);
+    }
+    foreach ([46,47] as $id) {
+        $fixture->query = ['account'=>(string)$id];
+        foreach ([$controller->statements(), $controller->printStatement()->body] as $html) {
+            foreach (['reviewAccount','statementPartialTotals','statementNoResults'] as $key) {
+                check(str_contains($html, lang('Finance.' . $key)), $key);
+            }
+            foreach (['statementTotals','statementEmptyAllHistory','statementEmpty','noNetBalance'] as $key) {
+                check(!str_contains($html, lang('Finance.' . $key)), 'unverified ' . $key);
+            }
+            if ($id === 47) check(str_contains($html, '123.45'), 'retain known dated amount');
+        }
     }
     $fixture->query = $filters;
     $fixture->permission = '';
@@ -207,6 +261,8 @@ namespace {
     $fixture->query += ['page'=>'2','event_page'=>'3','clinic_id'=>'99'];
     $fixture->permission = 'view,export';
     check(!str_contains($controller->statements(), '/statements/export'), 'disabled plan');
+    $fixture->enabled = 1;
+    check(!str_contains($controller->statements(), '/statements/export'), 'nonboolean grant');
     $fixture->enabled = true;
     $authorized = $controller->statements();
     check(preg_match('~href="/finance/statements/export\?([^"]+)"~', $authorized, $match) === 1, 'CSV link');
@@ -258,7 +314,43 @@ namespace {
             lang('Finance.bookedCurrency'),lang('Finance.statementOriginalAmount'),lang('Finance.currency'),lang('Finance.method')],
         ['PAY-A','2026-01-04',lang('Finance.providerPayout'),'-18.00','ILS','5.00','USD',lang('Finance.cash')],
     ], 'localized statement CSV');
+    $fixture->query = ['account'=>'44'];
+    $emptyCsv = $controller->exportStatement()->body;
+    check(str_contains($emptyCsv, lang('Finance.noNetBalance')) && str_contains($emptyCsv, 'ILS,0.00,0.00,0.00')
+        && !str_contains($emptyCsv, lang('Finance.reviewAccount')), 'verified empty CSV');
+    $fixture->query = ['account'=>'45', 'page'=>'2'];
+    $patientCsv = $controller->exportStatement()->body;
+    $summary = array_map(static fn($line)=>str_getcsv($line, ',', '"', ''), explode("\n", $patientCsv));
+    check($summary[1] === [lang('Finance.currency'),lang('Finance.patientOwes'),lang('Finance.invoiceOutstanding'),lang('Finance.unappliedMoney')]
+        && $summary[2] === ['ILS','6910.00','8600.00','1690.00'] && $summary[4] === ['ILS','0.00','8600.00','8600.00'], 'patient net then gross CSV');
+    $fixture->path = 'finance/statements/print';
+    $fixture->permission = 'view';
+    $patientScreen = $controller->statements();
+    $patientPrint = $controller->printStatement()->body;
+    foreach ([$patientScreen, $patientPrint] as $html) {
+        foreach ([lang('Finance.patientOwes'), '6,910.00 ILS', '8,600.00 ILS', '1,690.00 ILS', lang('Finance.statementInvoiceClosing')] as $value) {
+            check(str_contains($html, $value), $value);
+        }
+        check(str_contains($html, lang('Finance.statementNoResults'))
+            && !str_contains($html, lang('Finance.statementEmptyAllHistory'))
+            && !str_contains($html, lang('Finance.statementEmpty')), 'no end date without proof of empty history');
+        check(strpos($html, '6,910.00 ILS') < strpos($html, lang('Finance.statementTotals')), 'net first');
+    }
+    foreach (['2026-01-31','9999-12-31'] as $end) {
+        $fixture->query['end_date'] = $end;
+        $fixture->path = 'finance/statements/print';
+        $outputs = [$controller->statements(), $controller->printStatement()->body];
+        $fixture->path = 'finance/statements/export';
+        $fixture->permission = 'view,export';
+        foreach ($outputs as $html) {
+            check(str_contains($html, lang('Finance.statementEmpty')), 'explicit end date retained');
+        }
+        $outputs[] = $controller->exportStatement()->body;
+        foreach ($outputs as $output) {
+            check(str_contains($output, lang('Finance.statementDatedCredit')) && !str_contains(str_replace(',', '', $output), '1690.00'), 'dated credit withheld');
+        }
+    }
     echo match ($argv[2] ?? '') {
-        'screen'=>$authorized, 'csv'=>$csv, 'print'=>$print, default=>"Statement print and CSV passed ($locale)\n",
+        'patient-screen'=>$patientScreen, 'patient-print'=>$patientPrint, 'screen'=>$authorized, 'csv'=>$csv, 'print'=>$print, default=>"Statement print and CSV passed ($locale)\n",
     };
 }

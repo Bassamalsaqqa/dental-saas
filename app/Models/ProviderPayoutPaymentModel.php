@@ -52,6 +52,8 @@ class ProviderPayoutPaymentModel extends TenantAwareModel
         $limit = max(1, min($limit, 200));
 
         $rows = $this->db->table('provider_payout_payments ppp')
+            ->select($this->db->fieldExists('commission_action','provider_payout_payments')
+                ? 'ppp.commission_action' : 'NULL AS commission_action', false)
             ->select("
                 ppp.id,
                 ppp.provider_payout_id,

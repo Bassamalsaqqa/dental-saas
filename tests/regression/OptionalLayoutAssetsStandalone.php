@@ -17,35 +17,21 @@ function check(bool $condition, string $message): void
     $checks++;
 }
 
-foreach (['main_auth', 'main_control_plane', 'studio', 'studio_control_plane'] as $layout) {
+foreach (['studio', 'studio_control_plane'] as $layout) {
     $html = source('layouts/' . $layout);
     check(!preg_match('~(?:chart\.js|fullcalendar|datatables\.net|jszip|pdfmake|vfs_fonts)~i', $html),
         "$layout includes a page-specific vendor");
     preg_match_all('~<script\b[^>]*\bsrc=["\x27](https?://[^"\x27]+)~i', $html, $matches);
-    $legacy = str_starts_with($layout, 'main_');
-    check($matches[1] === ($legacy ? [
-        'https://code.jquery.com/jquery-3.7.1.min.js',
-        'https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js',
-    ] : []), "$layout remote script versions or order changed");
-    if ($legacy) {
-        check(str_contains($html, 'select2@4.1.0-rc.0/dist/css/select2.min.css'), "$layout Select2 CSS");
-        check(str_contains($html, 'assets/js/select2-init.js'), "$layout Select2 initialization");
-    }
+    check(!$matches[1], "$layout loads a remote script");
 }
 
-foreach (['debug/rbac', 'debug/role_permissions', 'dashboard/simple', 'notifications/index',
-          'finance/corrections/document', 'control_plane/email_templates', 'components/toast',
+foreach (['debug/rbac', 'debug/role_permissions', 'dashboard/simple',
+          'finance/corrections/document', 'control_plane/settings_partials/communications/email_templates', 'components/toast',
           'components/studio_impersonation_banner'] as $view) {
     check(!preg_match('~jquery|select2|\$(?:\(|\.)~i', source($view)), "$view needs a vendor audit");
 }
-$tenant = source('layouts/main_auth');
-check(str_contains($tenant, 'if (window.jQuery && $.ajaxPrefilter)')
-    && str_contains($tenant, '$(document).ajaxComplete')
-    && strpos($tenant, 'jquery-3.7.1') < strpos($tenant, '$.ajaxPrefilter'), 'tenant AJAX CSRF integration');
-foreach (['patient', 'appointment', 'examination'] as $module) {
-    check(str_contains(source('components/global_quick_create_modals'), $module . '/partials/quick_create_modal')
-        && str_contains(source($module . '/partials/quick_create_modal'), 'data-select2-dropdown-parent'),
-        "$module quick-create dependency");
+foreach (['patient/partials/studio_intake_dialog','appointment/partials/studio_create_dialog'] as $dialog) {
+    check(str_contains(source($dialog), 'csrf_field()') && !str_contains(source($dialog), 'select2'), "$dialog native form");
 }
 foreach (['prescription', 'appointment'] as $module) {
     $form = source($module . '/studio_form_page');

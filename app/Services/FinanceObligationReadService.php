@@ -7,6 +7,11 @@ use CodeIgniter\Database\BaseConnection;
 /** Dated balance reads over the existing document and settlement records. */
 final class FinanceObligationReadService
 {
+    // Apply before aggregation and pagination, including null-category legacy bills.
+    public const NON_SALARY = "LOWER(TRIM(COALESCE(f.expense_category,''))) <> 'salaries'";
+
+    public const NON_SALARY_POSITION = "LOWER(TRIM(COALESCE(positions.expense_category,''))) <> 'salaries'";
+
     private const BUCKETS = [
         'current' => 'days <= 0',
         'days_1_30' => 'days BETWEEN 1 AND 30',
@@ -67,10 +72,7 @@ final class FinanceObligationReadService
         $settled = "COALESCE(p.settled,0) + {$legacyPaid}";
         $currency = new FinanceBookedCurrency($this->db);
         $bookedCurrency = $currency->document($clinic, 'f.id', 'f.created_at');
-        $paidCurrency = $currency->receipt($clinic, 'fp');
-        $currencyGap = "EXISTS (SELECT 1 FROM {$payments} fp
-            WHERE fp.clinic_id={$clinic} AND fp.finance_id=f.id AND fp.payment_date<={$date} AND fp.amount<>0
-                AND NOT ({$paidCurrency} <=> {$bookedCurrency}))";
+        $currencyGap = $currency->paymentGap($clinic, $date);
         return "SELECT f.id, f.transaction_id, f.supplier_id, f.counterparty_name, f.expense_category,
                     f.due_date, f.transaction_date, f.created_at, f.updated_at, f.payment_status, f.amount_paid, p.n receipt_count,
                     {$bookedCurrency} booked_currency,
@@ -109,14 +111,16 @@ final class FinanceObligationReadService
     }
 
     /** Bound the all-history statement projection to invoices already shown in one patient file. */
-    public function patientPositions(int $clinic, int $patient, array $ids): array
+    public function patientPositions(int $clinic, int $patient, ?array $ids = null): array
     {
-        if ($patient <= 0 || !$ids) return [];
+        if ($clinic <= 0 || $patient <= 0 || $ids === []) return [];
         $projection = new InvoiceCorrectionReadService($this->db);
         $positions = [];
-        foreach (array_chunk($ids, 500) as $batch) {
-            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch), '9999-12-31');
-            $rows = $this->db->query("SELECT id, history_unknown, booked_currency currency, payment_count, ledger_settled,
+        foreach ($ids === null ? [[]] : array_chunk($ids, 500) as $batch) {
+            $sql = $this->withHistory($projection->datedReceivableProjection($clinic, '9999-12-31', $batch, $patient), '9999-12-31');
+            $rows = $this->db->query("SELECT id, patient_id, payment_status, all_payment_count, history_unknown, booked_currency currency,
+                invalid, gross, cached_paid, cached_balance, payment_count, cash, outgoing, patient_credit,
+                ledger_settled, credits, increases, gross - credits AS corrected_charge,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining
                 FROM ({$sql}) p WHERE patient_id=?", [$patient])->getResultArray();
             $positions += array_column($rows, null, 'id');
@@ -156,7 +160,7 @@ final class FinanceObligationReadService
     }
 
     /** Current action eligibility is separate from dated reporting and legacy display. */
-    public function payableActions(int $clinic, array $ids): array
+    public function payableActions(int $clinic, array $ids, bool $allowSalary = true): array
     {
         $actions = [];
         if (!$ids) {
@@ -164,8 +168,9 @@ final class FinanceObligationReadService
         }
         foreach (array_chunk($ids, 500) as $batch) {
             $positions = $this->payableProjection($clinic, "'9999-12-31'", true, $batch);
-            $rows = $this->db->query("SELECT id, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
-                FROM ({$positions}) bills")->getResultArray();
+            $scope = $allowSalary ? '' : ' WHERE ' . self::NON_SALARY;
+            $rows = $this->db->query("SELECT id, 'expense' AS transaction_type, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
+                FROM ({$positions}) f{$scope}")->getResultArray();
             $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions(
                 $clinic, $rows, (string) settings()->get('currency', 'ILS')
             );
@@ -177,8 +182,23 @@ final class FinanceObligationReadService
         return $actions;
     }
 
+    /** The SQL projection excludes noncash adjustments and counts reversals once. */
+    public static function reversiblePayments(array $position, array $entries): array
+    {
+        if (($position['history_unknown'] ?? true) || (int) ($position['payment_count'] ?? -1) !== count($entries)) {
+            return [];
+        }
+        try {
+            $cash = InvoiceCorrectionMoney::nonNegative($position['cash'] ?? null);
+            $outgoing = InvoiceCorrectionMoney::nonNegative($position['outgoing'] ?? null);
+        } catch (\DomainException) {
+            return [];
+        }
+        return \App\Models\FinancePaymentModel::reversibleReceipts($entries, ($cash - $outgoing) / 100);
+    }
+
     /** Only the visible daily page. A receipt can have later reversals outside this day. */
-    public function invoiceReceiptActions(int $clinic, array $rows, string $unit): array
+    public function invoiceReceiptActions(int $clinic, array $rows, string $unit, int $actor = 0): array
     {
         $targets = [];
         foreach ($rows as $row) {
@@ -202,9 +222,7 @@ final class FinanceObligationReadService
         foreach ($parents as $parent) {
             $id = (int) $parent['id'];
             $entries = $payments[$id] ?? [];
-            $available = \App\Models\FinancePaymentModel::reversibleReceipts(
-                $entries, (float) $parent['cash'] - (float) $parent['outgoing']
-            );
+            $available = self::reversiblePayments($parent, $entries);
             foreach ($entries as $payment) {
                 $receipt = (int) $payment['id'];
                 if (!isset($targets[$id][$receipt]) || $payment['type'] !== 'payment') continue;
@@ -225,6 +243,11 @@ final class FinanceObligationReadService
                 $actions[$receipt] = ['can_correct' => $reason === null, 'reason' => $reason];
             }
         }
+        $voidable = $actor > 0 ? ReceiptReplacement::voidablePayments($this->db, $clinic, $actor,
+            array_merge([], ...array_values($payments)), array_filter($actions, static fn($row) => $row['can_correct'])) : [];
+        foreach ($actions as $receipt => $action) {
+            $actions[$receipt]['can_void'] = isset($voidable[$receipt]);
+        }
         return $actions;
     }
 
@@ -243,6 +266,9 @@ final class FinanceObligationReadService
                 $actions[$id] = false;
             }
         }
+        $byId = array_filter($byId, static fn(array $row): bool =>
+            ($row['payment_status'] ?? '') !== 'cancelled' && !FinanceWebMoney::conflictingInvoiceTotal($row)
+        );
         if (!$byId) {
             return $actions;
         }
@@ -322,7 +348,7 @@ final class FinanceObligationReadService
                 continue;
             }
             if ($before && ($kind === 'supplier' && (int) ($before['supplier_id'] ?? 0) !== $account
-                || $kind === 'salary' && (($before['expense_category'] ?? '') !== 'salaries'
+                || $kind === 'salary' && (strtolower(trim((string) ($before['expense_category'] ?? ''))) !== 'salaries'
                     || !empty($before['supplier_id']) || ($before['counterparty_name'] ?? '') !== $account))) {
                 continue;
             }
@@ -331,7 +357,26 @@ final class FinanceObligationReadService
         return $unknown;
     }
 
-    public function summary(int $clinic, string $asOf, bool $receivable): array
+    private function issuedSince(string $from, string $asOf): string
+    {
+        if (!ClinicSchedulingSettings::validDate($from) || $from > $asOf) {
+            throw new \InvalidArgumentException('Invalid invoice period.');
+        }
+        return 'COALESCE(transaction_date, DATE(created_at)) >= ' . $this->db->escape($from);
+    }
+
+    /** Same corrected closing projection as billed, including fully settled invoices. */
+    public function billedInvoices(int $clinic, string $from, string $asOf, int $limit, int $offset): array
+    {
+        $sql = $this->projection($clinic, $asOf, true);
+        $issued = $this->issuedSince($from, $asOf);
+        return $this->db->query("SELECT id, transaction_id, COALESCE(transaction_date, DATE(created_at)) issued_on,
+                booked_currency, CASE WHEN history_unknown=0 AND payment_status IS NOT NULL THEN gross-credits END billed
+            FROM ({$sql}) balances WHERE {$issued} AND (history_unknown OR COALESCE(payment_status,'')<>'cancelled')
+            ORDER BY issued_on DESC, id DESC LIMIT {$limit} OFFSET {$offset}")->getResultArray();
+    }
+
+    public function summary(int $clinic, string $asOf, bool $receivable, ?string $billedFrom = null): array
     {
         $sql = $this->projection($clinic, $asOf, $receivable);
         $base = $this->db->escape(ProviderCurrencySummary::currency(settings()->get('currency', 'ILS')));
@@ -344,10 +389,29 @@ final class FinanceObligationReadService
             "COALESCE(SUM(CASE WHEN {$open} AND days>0 THEN remaining ELSE 0 END),0) overdue_balance",
             "COALESCE(SUM(CASE WHEN {$open} THEN remaining ELSE 0 END),0) total_balance_due",
         ];
+        // Count invoices issued in this period at their price on the closing date, even if fully paid.
+        if ($receivable && $billedFrom !== null) {
+            $issued = $this->issuedSince($billedFrom, $asOf);
+            $columns[] = "COALESCE(SUM(CASE WHEN {$issued} AND payment_status<>'cancelled' THEN gross-credits ELSE 0 END),0) billed";
+            $columns[] = "COALESCE(SUM({$issued} AND (payment_status IS NULL OR history_unknown OR (payment_status<>'cancelled' AND NOT (booked_currency <=> {$base})))),0) billing_gaps";
+        }
         foreach (self::BUCKETS as $name => $condition) {
             $columns[] = "COALESCE(SUM(CASE WHEN {$open} AND {$condition} THEN remaining ELSE 0 END),0) {$name}";
         }
+        // The maximum LIMIT prevents MariaDB from merging this projection, so buckets reuse computed balances.
+        $billing = $receivable && $billedFrom !== null ? ', transaction_date, created_at, gross, credits' : '';
+        $currency = 'booked_currency';
+        if ($receivable) {
+            $needed = $billedFrom === null ? 'remaining>0' : "remaining>0 OR {$issued}";
+            $currency = "CASE WHEN {$needed} THEN booked_currency END AS booked_currency";
+        }
+        $sql = "SELECT history_unknown, payment_status, remaining, {$currency}, days{$billing}
+                FROM ({$sql}) positions LIMIT 18446744073709551615";
         $row = $this->db->query('SELECT ' . implode(', ', $columns) . " FROM ({$sql}) balances")->getRowArray();
+        if (isset($row['billing_gaps'])) {
+            $row['billed'] = $row['billing_gaps'] ? null : (float)$row['billed'];
+            unset($row['billing_gaps']);
+        }
         $row['as_of_date'] = $asOf;
         $row['unknown_count'] = (int) $row['unknown_count']
             + ($receivable ? 0 : $this->missingPayableHistory($clinic, $asOf));
@@ -403,14 +467,17 @@ final class FinanceObligationReadService
                 s.name supplier_name, s.contact_person supplier_contact_person, s.phone supplier_phone, s.email supplier_email';
             $join = 'LEFT JOIN ' . $this->table('suppliers') . " s ON s.clinic_id={$clinic} AND s.id=a.supplier_id";
         }
+        // For invoices, skip historical evidence checks on settled balances before pagination.
+        $eligible = $receivable
+            ? "COALESCE(a.payment_status,'')<>'cancelled' AND CASE WHEN a.remaining>0 THEN a.history_unknown=0 AND a.booked_currency={$base} ELSE 0 END"
+            : "a.history_unknown=0 AND COALESCE(a.payment_status,'')<>'cancelled' AND a.remaining>0 AND a.booked_currency={$base}";
         $rows = $this->db->query("SELECT {$select}, a.booked_currency, a.gross total_amount, a.remaining balance_due,
                     a.effective_due due_date, a.transaction_date, a.created_at, a.days,
                     CASE WHEN a.remaining<a.gross THEN 'partial'
                          WHEN a.days>0 THEN 'overdue' ELSE 'pending' END payment_status,
                     a.gross-a.remaining amount_paid
                 FROM ({$sql}) a {$join}
-                WHERE a.history_unknown=0 AND COALESCE(a.payment_status,'')<>'cancelled' AND a.remaining>0
-                    AND a.booked_currency={$base}
+                WHERE {$eligible}
                 ORDER BY a.effective_due, a.id LIMIT {$limit} OFFSET {$offset}")->getResultArray();
         foreach ($rows as &$row) {
             $days = (int) $row['days'];

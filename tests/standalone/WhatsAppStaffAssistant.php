@@ -8,6 +8,7 @@ use CodeIgniter\Model;
 
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/WhatsAppWebhookJournal.php';
+require __DIR__ . '/../../app/Models/ClinicSubscriptionModel.php';
 require __DIR__ . '/../../app/Services/WhatsAppStaffSession.php';
 
 $db = new BaseConnection();
@@ -32,16 +33,18 @@ $app = new class implements CodeIgniter\Session\SessionInterface {
 };
 $auth = new App\Libraries\IonAuth();
 $membership = new App\Models\ClinicUserModel();
+$subscription = ['status'=>'active'];
 $owners = [];
 $withdrawals = [];
 $permissions = new App\Services\PermissionService();
 $roles = new App\Models\RoleModel();
 $plan = new App\Services\PlanGuard();
 $session = new App\Services\WhatsAppStaffSession($auth, $app, $membership, $permissions);
-$restart = function () use ($permissions, $roles, $plan, $session, &$owners, &$withdrawals, &$now) {
+$restart = function () use ($permissions, $roles, $plan, $session, &$owners, &$withdrawals, &$now, &$subscription) {
     return new WhatsAppStaffAssistant(Model::$store, $permissions, $roles, $plan, str_repeat('k', 32),
         $session->confirm(7),
-        function ($clinic, $sender, $identity) use (&$owners, &$withdrawals) {
+        function ($clinic, $sender, $identity) use (&$owners, &$withdrawals, &$now, &$subscription) {
+            if (!App\Models\ClinicSubscriptionModel::evaluateStanding($subscription, $now->getTimestamp())['is_valid']) return [];
             return array_intersect_assoc($identity, $withdrawals) ? [] : $owners;
         },
         function () use (&$now) { return $now; }, 60, 300, 10, 5, 3);
@@ -71,10 +74,10 @@ $replay = static function (int $event) use (&$assistant, $db, $number) {
 $auth->authenticated = false;
 check(!$assistant->begin($number), 'unverified app');
 $auth->authenticated = true;
-$grants = $roles->grants;
-$roles->grants = [];
+$grants = $permissions->grants;
+$permissions->grants = [];
 check(!$assistant->begin($number), 'no authorized shortcut');
-$roles->grants = $grants;
+$permissions->grants = $grants;
 $owners[0]['number'] = '000123';
 check(!$assistant->begin($number), 'approved profile must match the keyed sender');
 $owners[0]['number'] = $number;
@@ -135,9 +138,9 @@ check($assistant->open(7) === '/appointment/create?appointment_date=2026-12-19',
 $app->clinic = 8;
 check(!$assistant->open(7), 'explicit selection required');
 $app->clinic = 7;
-$roles->grants['appointments.create'] = false;
+$permissions->grants['appointments.create'] = false;
 check(!$assistant->open(7) && $send(9, 'slots tomorrow') === 'silent', 'no stale directory grant');
-$roles->grants['appointments.create'] = true;
+$permissions->grants['appointments.create'] = true;
 $subject = ['user_id' => 'private-subject'];
 $contacts = [['wa_id' => '00222', 'user_id' => 'other'], ['wa_id' => '+' . $number, 'parent_user_id' => 'private-parent']];
 foreach (['bsuid' => 'private-subject', 'parent_bsuid' => 'private-parent'] as $key => $withdrawal) {
@@ -152,7 +155,7 @@ foreach (['bsuid' => 'private-subject', 'parent_bsuid' => 'private-parent'] as $
     $withdrawals = [];
 }
 $gates = [&$owners[0]['enabled'], &$plan->whatsApp, &$owners[0]['canReceive'], &$plan->reports,
-    &$roles->grants['finance.reports'], &$permissions->active];
+    &$permissions->grants['finance.reports'], &$permissions->active];
 foreach ($gates as $i => &$gate) {
     $event = 10 + $i;
     check($send($event, 'cash today') === 'queued', 'cash intake');
@@ -186,13 +189,13 @@ check($send(19, 'help') === 'silent', 'assistant entitlement required independen
 $owners[0]['entitled'] = true;
 check($send(20, 'help') === 'queued' && $assistant->process(20, $assistant->claim(20),
     fn ($job) => ['status' => 'blocked'] + $receipt($job)) === 'failed', 'blocked ID');
-$roles->grants['appointments.view'] = false;
-$roles->grants['appointments.read'] = true;
+$permissions->grants['appointments.view'] = false;
+$permissions->grants['appointments.read'] = true;
 check($send(63, 'schedule today') === 'queued', 'read alias intake');
 check($assistant->process(63, $assistant->claim(63), $receipt) === 'completed' && $assistant->open(63), 'read alias permitted');
-$roles->grants['appointments.read'] = false;
+$permissions->grants['appointments.read'] = false;
 check(!$assistant->open(63), 'read alias revoked');
-$roles->grants['appointments.view'] = true;
+$permissions->grants['appointments.view'] = true;
 foreach ([60 => 'lease', 61 => 'midnight', 62 => 'both'] as $event => $case) {
     check($send($event, 'schedule today') === 'queued', 'slow handoff intake');
     $before = $owners[0]['clinicNow'];
@@ -259,9 +262,9 @@ foreach ([84 => ['Received today', 'received', 'en', '300.00 ILS'], 85 => ['قد
     $plan->reports = false;
     check(!$fresh->open($event) && !$record($event) && !$reads, 'report entitlement refreshed');
     $plan->reports = true;
-    $roles->grants['finance.reports'] = false;
+    $permissions->grants['finance.reports'] = false;
     check(!$fresh->open($event) && !$record($event) && !$reads, 'report permission refreshed');
-    $roles->grants['finance.reports'] = true;
+    $permissions->grants['finance.reports'] = true;
     check($fresh->recordReply(7, $id, $event, 'recorder', static fn($reply) => str_starts_with($reply['text'], "$amount\n"))
         && $reads === [[$intent, $locale]], 'exact summary after restart');
     $db->notifications[$id]['status'] = 'sent';
@@ -313,14 +316,23 @@ $withdrawals = [];
 $db->journal[78]['provider_event_id'] = 'different';
 check(!$record(78) && !$assistant->open(78), 'mismatched original evidence cannot authorize a reply');
 $prepare(75, 'schedule today');
-$roles->grants['appointments.view'] = false;
+$permissions->grants['appointments.view'] = false;
 check(!$record(75), 'permission lost after enqueue');
-$roles->grants['appointments.view'] = true;
+$permissions->grants['appointments.view'] = true;
 $owners[0]['patientMatches'] = 1;
 check(!$record(75), 'late patient overlap');
 $owners[0]['patientMatches'] = 0;
 $now = $now->modify('+300 seconds');
 check(!$record(75), 'late delivery');
+$subscription = ['status'=>'active', 'end_at'=>gmdate('Y-m-d H:i:s', $now->getTimestamp()-86399), 'grace_days'=>1];
+check($send(101, 'help') === 'queued' && $send(102, 'help') === 'queued', 'grace allows intake');
+$claim = $assistant->claim(102);
+$prepare(103, 'help');
+$now = $now->modify('+1 second');
+check(!$assistant->claim(101), 'archive before claim');
+check($assistant->process(102, $claim, $never) === 'cancelled', 'archive before handoff');
+check(!$record(103) && !$assistant->open(103) && $send(104, 'help') === 'silent', 'archive before recording and intake');
+$subscription = ['status'=>'active'];
 $prepare(76, 'help');
 check($send(21, 'schedule today') === 'queued', 'schedule');
 $owners[0]['clinicNow'] = $owners[0]['clinicNow']->modify('+1 minute');

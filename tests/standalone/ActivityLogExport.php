@@ -3,6 +3,23 @@
 declare(strict_types=1);
 
 // Fresh CLI process only. No framework bootstrap, database or persisted export.
+namespace App\Services {
+    final class PlanGuard
+    {
+        public static bool $enabled = true;
+        public function reportGrants(int $clinic): array { return ['export'=>self::$enabled]; }
+        public function canExportReport(int $clinic, bool $finance): bool
+        {
+            check(!$finance && $clinic === session()->get('active_clinic_id'), 'tenant export scope');
+            return self::$enabled;
+        }
+    }
+    final class PermissionService
+    {
+        public function maySeeTeamEarnings(int $actor): bool { return session()->teamEarnings; }
+    }
+}
+
 namespace App\Controllers {
     class BaseController
     {
@@ -13,6 +30,7 @@ namespace App\Controllers {
 }
 
 namespace App\Models {
+    require __DIR__ . '/../_support/fixtures/ActivitySearch.php';
     class ActivityLogModel
     {
         public static int $reads = 0;
@@ -113,6 +131,7 @@ namespace {
     function esc($text): string { return htmlspecialchars($text); }
     if (($argv[2] ?? '') === 'workspace') {
         $activity_plane = 'tenant';
+        $canExport = true;
         $filters = ['entity_types' => ['patient'], 'actions' => ['update']];
         require APPPATH . 'Views/components/studio_activity_workspace.php';
         exit;
@@ -126,11 +145,9 @@ namespace {
     }
 
     const DESCRIPTION = "Edit, تعديل " . '\"note"' . "\nsecond line";
-    final class ActivityQuery
+    final class ActivityQuery extends \CodeIgniter\Database\BaseBuilder
     {
         private array $conditions = [];
-        private array $likes = [];
-        private bool $group = false;
         private array $order = [];
         public function select($fields): self { return $this; }
         public function join($table, $on, $type): self
@@ -148,15 +165,6 @@ namespace {
             $this->order[] = [$key, $direction];
             return $this;
         }
-        public function groupStart(): self { $this->group = true; return $this; }
-        public function groupEnd(): self { $this->group = false; return $this; }
-        public function like($key, $value): self
-        {
-            check($this->group, 'actor search grouped');
-            $this->likes[$key] = $value;
-            return $this;
-        }
-        public function orLike($key, $value): self { return $this->like($key, $value); }
         public function countAllResults(): int { return count($this->getResultArray()); }
         public function limit(int $limit, int $offset): self
         {
@@ -197,15 +205,7 @@ namespace {
                         continue 2;
                     }
                 }
-                foreach ($this->likes as $key => $term) {
-                    if (str_contains((string) $row[explode('.', $key)[1]], $term)) {
-                        $result[] = $row;
-                        continue 2;
-                    }
-                }
-                if (!$this->likes) {
-                    $result[] = $row;
-                }
+                if ($this->matchesActor($row)) $result[] = $row;
             }
             return $result;
         }
@@ -215,6 +215,7 @@ namespace {
     {
         public bool $patients = false;
         public bool $finance = false;
+        public bool $teamEarnings = true;
         public ?int $expectedClinic = null;
         public ?array $customAvailable = null;
         public ?array $customPermissions = null;
@@ -233,6 +234,9 @@ namespace {
         public function with($key, $value): self { return $this; }
         public function setHeader($key, $value): self { $this->headers[$key] = $value; return $this; }
         public function setBody($value): self { $this->body = $value; return $this; }
+    }
+    function settings(): object {
+        return new class { public function get($name) { return 'Asia/Hebron'; } };
     }
     function session(): Exchange { return $GLOBALS['exchange']; }
     function redirect(): Exchange { return session(); }
@@ -274,6 +278,12 @@ namespace {
         check($controller->index()->location !== '', 'page refused');
         check(empty($controller->api()->json['success']), 'JSON and details refused');
     }
+    \App\Services\PlanGuard::$enabled = false;
+    foreach ([[], ['format'=>'readable']] as $query) {
+        $denied = runExport($query);
+        check($denied->location === '/activity-log' && !$denied->headers && $denied->body === '', 'no export grant');
+    }
+    \App\Services\PlanGuard::$enabled = true;
     check(ActivityLogModel::$reads === 0, 'no reads on denial');
     $controller->request = $controller->response = $GLOBALS['exchange'] =
         new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['limit'=>'9000']);
@@ -305,11 +315,24 @@ namespace {
         }
         return $rows;
     }
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+    foreach (['2026-01-02T03:04:05+00:00'=>true, '2026-01-02T03:04:06+00:00'=>false,
+        '2026-01-02T03:04:05+14:01'=>false, '2026-01-02T03:04:05+00:60'=>false, ''=>false] as $at=>$valid) {
+        session()->financeRows = [['id'=>10,'metadata'=>json_encode(['audit_context'=>compact('at')])]];
+        $row = $controller->api()->json['activities'][0];
+        check($row['created_at'] === '2026-01-02 03:04:05' && $row['formatted_time'] === ($valid ? '2026-01-02 05:04:05' : $row['created_at'])
+            && $row['zone'] === ($valid ? 'UTC+02:00' : ''), 'only verified instants use clinic time');
+        session()->query = ['format'=>'readable'];
+        check(str_contains($controller->export()->body, $row['formatted_time']), 'readable export uses display time');
+        session()->query = [];
+        check(csvRows($controller->export())[0][1] === $row['created_at'], 'standard export preserves timestamp');
+    }
     $all = csvRows(runExport(['clinic_id'=>18]));
     check(array_column($all, 0) === ['5','4','3','2','1'], 'scope');
     check($all[2][2] === lang('ActivityLog.patientKiosk') && $all[3][2] === lang('ActivityLog.unknownActor'), 'actor attribution');
     $filters = ['entity_type'=>'patient', 'action'=>'update'];
-    foreach ([['user'=>'تجربة'], ['user_id'=>'9'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
+    foreach ([['user'=>'Test  تجربة'], ['user'=>'تجربة'], ['user_id'=>'9'], ['user'=>'staff@'], ['user'=>'Test']] as $actor) {
         check(csvRows(runExport($filters + $actor)) === [$all[4]], 'filtered rows');
     }
     check(csvRows(runExport(['user'=>'absent'])) === [], 'empty');
@@ -364,10 +387,12 @@ namespace {
         ['id'=>11, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_release',
             'ip_address'=>'0.0.0.0', 'metadata'=>$receiptMeta],
     ];
-    foreach ([false, true] as $canFinance) {
+    foreach ([[false,true], [true,false], [true,true]] as [$view, $team]) {
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
+        $canFinance = $view && $team;
         session()->financeRows = $finRows;
         $json = $controller->api()->json;
         check($json['success'] && count($json['activities']) === 5, 'finance activity API');
@@ -409,6 +434,31 @@ namespace {
             check(str_contains($csvText, '2026-12-20') && str_contains($csvText, '2026-12-01'), 'dates in readable CSV');
             check(str_contains($csvText, '150.00 ILS'), 'balances in readable CSV');
         }
+    }
+    foreach ([false, true] as $granted) {
+        $controller->request = $controller->response = $GLOBALS['exchange'] =
+            new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
+        session()->finance = $granted;
+        $sale = ['entity_type'=>'finance', 'action'=>'create', 'entity_id'=>91];
+        $discount = ['invoice_discount_amount'=>'15.00', 'invoice_discount_percent'=>'12.50', 'booked_currency'=>'ILS'];
+        session()->financeRows = [
+            ['id'=>44, 'metadata'=>json_encode($discount)] + $sale,
+            ['id'=>43, 'metadata'=>json_encode(['invoice_discount_amount'=>'5.00','booked_currency'=>'ILS'])] + $sale,
+            ['id'=>42, 'entity_id'=>998, 'metadata'=>json_encode($discount)] + $sale,
+            ['id'=>41, 'metadata'=>json_encode(['booked_currency'=>null] + $discount)] + $sale,
+            ['id'=>40, 'metadata'=>json_encode(['invoice_discount_amount'=>'0.00'] + $discount)] + $sale,
+            ['id'=>39, 'metadata'=>json_encode(['invoice_discount_percent'=>'100.01'] + $discount)] + $sale,
+        ];
+        $entries = $controller->api()->json['activities'];
+        $key = lang('ActivityLog.invoiceDiscount');
+        check($entries[0]['details'] === ($granted ? [$key=>'15.00 ILS (12.50%)'] : []), 'authorized invoice discount');
+        check($entries[1]['details'] === ($granted ? [$key=>'5.00 ILS'] : []), 'fixed invoice discount');
+        check(!$entries[2]['details'] && !$entries[3]['details'], 'unavailable record or missing unit');
+        check(!$entries[4]['details'], 'zero discount omitted');
+        check($entries[5]['details'] === ($granted ? [$key=>'15.00 ILS'] : []), 'invalid relative rate omitted');
+        $csv = $controller->export()->body;
+        check((bool) preg_match('/(?<![0-9])5[.]00 ILS/', $csv) === $granted && !str_contains($csv, '100.01%'), 'fixed discount and invalid rate in export');
+        check(substr_count($csv, '15.00 ILS (12.50%)') === (int) $granted, 'authorized readable discount export');
     }
     // Verify export processes >100 rows in bounded batches (<=100 rows per enrichment call),
     // deduplicates repeated ID lookups across batches, and still resolves new IDs in later batches.
@@ -486,18 +536,19 @@ namespace {
         ['id'=>20, 'entity_type'=>'finance', 'entity_id'=>91, 'action'=>'receipt_classify',
             'ip_address'=>'198.51.100.87', 'metadata'=>$classifyAvailableMeta],
     ];
-    foreach ([false, true] as $canFinance) {
-        session()->finance = $canFinance;
-        session()->financeRows = $classifyRows;
+    foreach ([[false,true], [true,false], [true,true]] as [$view, $team]) {
+        $canFinance = $view && $team;
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['format'=>'readable']);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
         session()->financeRows = $classifyRows;
         $json = $controller->api()->json;
         $readableCsv = $controller->export()->body;
         $controller->request = $controller->response = $GLOBALS['exchange'] =
             new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
-        session()->finance = $canFinance;
+        session()->finance = $view;
+        session()->teamEarnings = $team;
         session()->financeRows = $classifyRows;
         $standardRows = csvRows($controller->export());
 

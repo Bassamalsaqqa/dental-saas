@@ -61,6 +61,12 @@ namespace {
     require APPPATH . 'Models/InventorySupplierLinkModel.php';
     require APPPATH . 'Models/InventoryReorderItemModel.php';
     function check(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
+    function view($name) {
+        check($name === 'components/studio_context', 'expected import context');
+        ob_start();
+        require APPPATH.'Views/'.$name.'.php';
+        return ob_get_clean();
+    }
     function helper($name) {}
     function asset_version($path) { return 'test'; }
     function csrf_field() { return '<input type="hidden" name="csrf" value="test">'; }
@@ -90,6 +96,7 @@ namespace {
 
     final class Fixture extends App\Controllers\Inventory
     {
+        protected function clinicToday(int $clinicId): string { if ($clinicId !== 1) throw new Error("Clinic scope"); return "2026-12-19"; }
         public bool $editor = true;
         public array $post = ['inventory_id'=>7];
         public int $status = 200;

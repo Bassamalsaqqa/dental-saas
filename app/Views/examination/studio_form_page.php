@@ -48,6 +48,9 @@
 <?php if ($canSubmit): ?>
 <footer class="form-actions task-actions">
 <button type="submit" class="button primary"><?= esc($tr($editing?'update_examination':'create_examination')) ?></button>
+<?php if (!$editing && !empty($selected_appointment_id) && $v4Can('treatments', 'create')): ?>
+<button type="submit" name="after_save" value="treatment" class="button secondary"><?= esc($tr('saveAndTreat')) ?></button>
+<?php endif ?>
 <?php if ($v4Can('patients', 'view')): ?>
 <button type="submit" name="after_save" value="odontogram" class="button secondary"><?= esc($tr($editing?'save_and_open_chart':'create_and_open_chart')) ?></button>
 <?php endif ?>

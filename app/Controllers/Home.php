@@ -29,13 +29,9 @@ class Home extends BaseController
         // Preserve concealment behavior if subscription is invalid.
         $subModel = new ClinicSubscriptionModel();
         $sub = $subModel->withoutTenantScope()->getCurrentSubscription((int)$clinicId);
-        if ($sub) {
-            $sub = $subModel->markExpiredIfNeeded($sub);
-        }
         $standing = ClinicSubscriptionModel::evaluateStanding($sub);
-        $isValid = $standing['is_valid'];
-
-        if (!$isValid) {
+        $archive = !$session->get('is_impersonating') && ClinicSubscriptionModel::canReadExpired($sub, $standing);
+        if (!$standing['is_valid'] && !$archive) {
             throw PageNotFoundException::forPageNotFound("Access Denied: Subscription required.");
         }
 
@@ -58,6 +54,7 @@ class Home extends BaseController
             ];
 
             foreach ($fallbacks as $fallback) {
+                if ($archive && $fallback['module'] === 'settings') continue;
                 if ($permissionService->hasPermission($userId, $fallback['module'], $fallback['action'])) {
                     return redirect()->to($fallback['route']);
                 }

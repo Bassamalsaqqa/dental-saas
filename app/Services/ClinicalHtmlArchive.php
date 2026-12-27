@@ -79,6 +79,9 @@ final class ClinicalHtmlArchive
         if (!hash_equals($claim['digest'], hash('sha256', $bytes))) {
             throw new RuntimeException('Print attachment unverified.');
         }
+        if (ExaminationError::outputBlocked(db_connect(), $clinic, $entity, $id, $purpose, $name)) {
+            throw new RuntimeException('Examination no longer printable.');
+        }
         return ['html' => $bytes, 'id' => $claim['id']];
     }
 }

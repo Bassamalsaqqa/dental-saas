@@ -7,6 +7,43 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../..');
 
+// Method defaults follow the current selection until an operator chooses an account.
+for (const editing of [false,true]) {
+  const field = value => Object.assign(new EventTarget(), {value});
+  const method = field('cash'), status = field('partial'), account = field('');
+  const wrapper = {};
+  method.closest = selector => selector === '.form-field' ? wrapper : null;
+  const inputs = {'select[name=payment_status]':status, '#expenseLiquidityAccount':account,
+    '#expenseLiquidityAccountField':{}, '[data-expense-paid-amount]':{}};
+  const form = Object.assign(new EventTarget(), {dataset:{}, hasAttribute:key=>editing && key==='data-expense-edit',
+    elements:{payment_method:method,amount_paid:field('40'),paid_date:field('')}, querySelector:key=>inputs[key]});
+  const document = {querySelector:key=>key==='[data-studio-finance-entry]'?form:key==='#finance-entry-labels'?{textContent:'{}'}:null};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'public/assets/js/studio-finance-entry.js'),'utf8'),{window:{},document});
+  function select(input,value,expected) {
+    input.value=value;
+    input.dispatchEvent(new Event('change'));
+    assert.equal(account.value, expected);
+  }
+  assert.equal(account.value,'safe_cash');
+  select(method,'bank_transfer','bank');
+  select(method,'cash','safe_cash');
+  select(method,'card','bank');
+  select(account,'undeposited_checks','undeposited_checks');
+  select(method,'check','undeposited_checks');
+  select(account,'','bank');
+  select(status,'pending','');
+  assert.equal(wrapper.hidden,true);
+  assert.equal(method.disabled,true);
+  assert.equal(method.required,false);
+  for (const state of ['partial','paid']) {
+    select(status,state,'bank');
+    assert.equal(wrapper.hidden,false);
+    assert.equal(method.disabled,false);
+    assert.equal(method.required,true);
+    assert.equal(method.value,'check');
+  }
+}
+
 // The supplier's canonical name wins only for a linked bill.
 {
   const supplier = new EventTarget();
@@ -89,6 +126,7 @@ class MockNode {
     return force;
   }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); }
   dispatchEvent(ev) {
     ev.target = ev.target || this;
     ev.currentTarget = this;
@@ -144,9 +182,15 @@ class MockNode {
     return sel.split(',').some(part => {
       const s = part.trim();
       if (!s) return false;
+      if (['fieldset','label','bdi'].includes(s)) return this.tagName === s.toUpperCase();
+      if (s === 'output bdi') return this.tagName === 'BDI' && this.parentElement?.tagName === 'OUTPUT';
+      if (s === '[type="checkbox"]') return this.type === 'checkbox';
+      if (s === '[role="status"]') return this.getAttribute('role') === 'status';
+      if (s.startsWith('[name="initial_credit[')) return s === '[name="' + this.name + '"]';
       if (s === 'form' || s === 'p' || s === 'ul' || s === 'a' || s === 'button' || s === 'input' || s === 'select' || s === 'textarea' || s === 'dialog') return this.tagName === s.toUpperCase();
       if (s.startsWith('#')) return this.id === s.slice(1);
       if (s.startsWith('.')) return this.classList.contains(s.slice(1));
+      if (s === '[data-invoice-label]') return this.hasAttribute('data-invoice-label');
       if (s === '[data-finance-calc]') return this.hasAttribute('data-finance-calc');
       if (s === '[data-clinical-charge-picker]') return this.hasAttribute('data-clinical-charge-picker');
       if (s === '[data-clinical-charge-total]') return this.hasAttribute('data-clinical-charge-total');
@@ -172,6 +216,7 @@ class MockNode {
       if (s === 'input:not([type=hidden]):not([disabled])') return this.tagName === 'INPUT' && this.type !== 'hidden' && !this.disabled;
       if (s === 'select:not([disabled])') return this.tagName === 'SELECT' && !this.disabled;
       if (s === 'textarea:not([disabled])') return this.tagName === 'TEXTAREA' && !this.disabled;
+      if (s === '[name="discount_mode"]') return this.name === 'discount_mode';
       if (s === '[name="transaction_type"]') return this.name === 'transaction_type';
       if (s === '[name="source_modal"]') return this.name === 'source_modal';
       if (s === '[name="service_type"]') return this.name === 'service_type';
@@ -218,7 +263,7 @@ class MockNode {
 {
   const financeCalcSource = fs.readFileSync(path.join(root, 'public/assets/js/finance-calc.js'), 'utf8');
 
-  function runFinanceCalc(initialType) {
+  function runFinanceCalc(initialType, credit = null) {
     const doc = new MockNode('document');
     doc.readyState = 'complete';
     const form = new MockNode('form', { 'data-finance-calc': '', 'data-base-currency': 'ILS' });
@@ -230,6 +275,14 @@ class MockNode {
     currency.options = [{ value: 'ILS' }, { value: 'USD' }];
     const rate = new MockNode('input', { id: 'exchangeRate', name: 'exchange_rate' });
     rate.value = '1';
+    const discount = new MockNode('input', {id:'discountAmount', name:'discount_amount', type:'number'});
+    discount.setSelectionRange = () => {};
+    discount.setCustomValidity = message => { discount.validationMessage = message; };
+    const mode = new MockNode('select', {name:'discount_mode'});
+    mode.value = 'amount';
+    mode.dataset.lineDiscount = 'Existing discount';
+    mode.dataset.invalid = 'Invalid discount';
+    if (initialType === 'invoice') form.append(discount, mode);
     const tax = new MockNode('input', { id: 'taxPercentage', name: 'tax_percentage' });
     const converted = new MockNode('input', { id: 'amountConverted', 'data-finance-converted': '' });
     const total = new MockNode('input', { id: 'totalAmountLive', 'data-finance-total': '' });
@@ -258,12 +311,43 @@ class MockNode {
     amount.setCustomValidity = message => { amount.validationMessage = message; };
     chargePicker.append(chargeTotal, checkbox, source);
 
-    form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker);
+    const receive = new MockNode('input', {'data-initial-receipt':'',type:'checkbox'});
+    const paid = new MockNode('input', {'data-initial-payment-amount':'',type:'number'});
+    paid.setSelectionRange = () => {};
+    paid.setCustomValidity = value => { paid.validationMessage = value; };
+    const balance = new MockNode('output', {'data-checkout-balance':''});
+    balance.dataset.error = 'Excess';
+    const section = new MockNode('fieldset', {'data-initial-receipt-section':''});
+    section.append(receive, paid, balance, new MockNode('bdi', {'data-receipt-unit':''}));
+    if (credit) {
+      const node = (tag, attrs) => new MockNode(tag, attrs);
+      const offer = node('div', {'data-credit-offer':''});
+      offer.dataset = {creditOffer:'/finance/checkout-credit', draft:JSON.stringify(credit.draft || {}), error:'Excess'};
+      const label = node('label'), output = node('output');
+      const toggle = node('input', {'data-use-credit':'',type:'checkbox'});
+      const panel = node('fieldset'), rows = node('div', {'data-credit-rows':''});
+      const confirm = node('input', {type:'checkbox'});
+      label.append(toggle, node('bdi'));
+      output.append(node('bdi'), node('bdi'));
+      panel.append(rows, output, confirm, node('p', {'data-credit-limit':''}),
+        node('input', {name:'initial_credit[total]'}), node('input', {name:'initial_credit[used]'}));
+      offer.append(node('span', {role:'status'}), node('button'), label, panel);
+      section.append(offer);
+      form.elements = {transaction_type:typeSelect, patient_id:node('select', {value:'8'})};
+      doc.createElement = node;
+      const submit = node('button', {'data-invoice-label':''});
+      submit.dataset.invoiceLabel = 'Issue invoice';
+      offer.dataset.submit = 'Use credit';
+      form.append(submit);
+      Object.assign(credit, {toggle, panel, rows, confirm, output, submit});
+    }
+    form.append(typeSelect, amount, currency, rate, tax, converted, total, serviceType, serviceDetails, chargePicker, section);
     doc.append(form);
 
     const timers = [];
     const window = {};
     vm.runInNewContext(financeCalcSource, {
+      fetch:credit?.fetch,
       document: doc,
       window,
       CustomEvent: class { constructor(type) { this.type = type; } },
@@ -272,8 +356,141 @@ class MockNode {
     });
     while (timers.length) timers.shift()();
 
-    return { receipt: window.financeReceiptPreview, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
+    return { receive, paid, balance, receipt: window.financeReceiptPreview, discount, mode, source, form, typeSelect, amount, currency, rate, tax, total, serviceType, serviceDetails, chargePicker, chargeTotal, checkbox };
   }
+
+  (async () => {
+    const requests = [];
+    const credit = {fetch:async url => {
+      requests.push(url);
+      return {ok:true, json:async () => ({unit:'ILS', rows:[{id:7,free:5000,revision:'a'},{id:9,free:9000,revision:'b'}]})};
+    }};
+    const form = runFinanceCalc('invoice', credit);
+    await new Promise(resolve => setImmediate(resolve));
+    const {toggle, panel, rows, confirm, output} = credit;
+    assert.equal(panel.disabled, true);
+    toggle.checked = true;
+    toggle.fire('change');
+    const [first, second] = rows.children.map(field => field.querySelector('input'));
+    assert.equal(panel.disabled, false);
+    assert.deepEqual([first.value, second.value], ['50.00','70.00']);
+    assert.equal(output.children[1].textContent, '0.00 ILS');
+    confirm.checked = true;
+    first.value = '10.50';
+    first.fire('input');
+    assert.equal(confirm.checked, false);
+    assert.equal(output.children[1].textContent, '39.50 ILS');
+    assert.equal(form.form.dataset.appliedCredit, '80.50');
+    const patient = form.form.elements.patient_id;
+    confirm.checked = true;
+    patient.value = '';
+    patient.fire('patientselection');
+    assert.equal(panel.disabled, true);
+    assert.equal(form.form.dataset.appliedCredit, '');
+    patient.value = '8';
+    patient.fire('patientselection');
+    assert.equal(toggle.checked, true);
+    assert.equal(panel.disabled, false);
+    assert.equal(confirm.checked, true);
+    assert.deepEqual([first.value, second.value], ['10.50','70.00']);
+    assert.deepEqual(requests, ['/finance/checkout-credit/8']);
+    first.value = '40.00';
+    second.value = '80.01';
+    second.fire('input');
+    assert.equal(second.validation, 'Excess');
+    assert.equal(form.form.dataset.appliedCredit, '');
+    second.value = '80.00';
+    second.fire('input');
+    assert.equal(second.validation, '');
+    first.value = '50.01';
+    first.fire('input');
+    assert.equal(first.validation, 'Excess');
+    form.receive.checked = true;
+    form.receive.fire('change');
+    assert.equal(panel.disabled, true);
+    assert.equal(toggle.checked, false);
+    toggle.checked = true;
+    toggle.fire('change');
+    assert.equal(form.receive.checked, false);
+    assert.equal(form.paid.disabled, true);
+    patient.value = '10';
+    patient.fire('change');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(toggle.checked, false);
+    assert.equal(rows.children[0].querySelector('input').value, '');
+    assert.deepEqual(requests, ['/finance/checkout-credit/8','/finance/checkout-credit/10']);
+    toggle.checked = true;
+    toggle.fire('change');
+    confirm.checked = true;
+    assert.equal(credit.submit.textContent, 'Use credit');
+    patient.value = '';
+    patient.fire('change');
+    assert.equal(credit.submit.textContent, 'Issue invoice');
+    assert.equal(toggle.checked, false);
+    assert.equal(confirm.checked, false);
+    assert.equal(rows.children.length, 0);
+    assert.equal(form.form.dataset.appliedCredit, '');
+    patient.value = '10';
+    patient.fire('change');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.slice(1), ['/finance/checkout-credit/10','/finance/checkout-credit/10']);
+    assert.equal(rows.children[0].querySelector('input').value, '');
+    const stale = {fetch:credit.fetch, draft:{7:{revision:'a',amount:'4.00'}, 9:{revision:'old',amount:'12.00'}}};
+    runFinanceCalc('invoice', stale);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stale.toggle.checked, false);
+    assert.equal(stale.panel.disabled, true);
+    form.typeSelect.value = 'payment';
+    form.typeSelect.fire('change');
+    assert.equal(panel.disabled, true);
+    assert.equal(rows.children.length, 0);
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+
+  const checkout = runFinanceCalc('invoice');
+  assert.equal(checkout.paid.disabled, true);
+  checkout.receive.checked = true;
+  checkout.receive.fire('change');
+  checkout.paid.value = '٧٥٫٠٠';
+  checkout.paid.fire('input');
+  assert.equal(checkout.paid.value, '75.00');
+  assert.match(checkout.balance.textContent, /45\.00 ILS/);
+  checkout.paid.value = '121';
+  checkout.paid.fire('input');
+  assert.equal(checkout.paid.validationMessage, 'Excess');
+  checkout.receive.checked = false;
+  checkout.receive.fire('change');
+  assert.equal(checkout.paid.validationMessage, '');
+  const quote = runFinanceCalc('invoice');
+  quote.discount.value = '5';
+  quote.mode.value = 'percent';
+  quote.mode.fire('change');
+  assert.equal(quote.discount.value, '');
+  quote.discount.value = '١٢٫٥٠';
+  quote.tax.value = '10';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '115.50');
+  quote.typeSelect.value = 'payment';
+  quote.typeSelect.fire('change');
+  assert.equal(quote.discount.value, '');
+  quote.typeSelect.value = 'invoice';
+  quote.typeSelect.fire('change');
+  assert.equal(quote.mode.value, 'percent');
+  assert.equal(quote.discount.value, '12.50');
+  quote.discount.value = '100.01';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '');
+  assert.equal(quote.discount.validationMessage, 'Invalid discount');
+  quote.mode.value = 'amount';
+  quote.mode.fire('change');
+  assert.equal(quote.discount.value, '5');
+  assert.equal(quote.total.value, '126.50');
+  quote.checkbox.dataset.discounted = '1';
+  quote.checkbox.fire('change');
+  assert.equal(quote.total.value, '');
+  assert.equal(quote.discount.validationMessage, 'Existing discount');
+  quote.discount.value = '';
+  quote.discount.fire('input');
+  assert.equal(quote.total.value, '132.00');
 
   const bill = runFinanceCalc('expense');
   assert.equal(bill.receipt('1', '1.005'), '');
@@ -707,7 +924,11 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
     const firstName = new MockNode('input', { id: 'firstName', type: 'text', name: 'first_name', value: 'Test' });
     if (kind === 'patient') form.append(feedback, firstName, footer);
     else form.append(feedback, dateInput, timeSelect, footer);
-    Object.defineProperty(form, 'elements', { get() { return form.querySelectorAll('input,select,textarea,button'); } });
+    Object.defineProperty(form, 'elements', { get() {
+      const controls = form.querySelectorAll('input,select,textarea,button');
+      controls.patient_id = controls.find(field => field.name === 'patient_id');
+      return controls;
+    } });
 
     dialog.append(form, discard, success, anotherBtn);
     doc.append(trigger, dialog);
@@ -718,6 +939,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
       window: { addEventListener: (t, fn) => { if (t === 'beforeunload') beforeUnloadListeners.push(fn); } },
       document: {
         ...doc,
+        createElement: tag => new MockNode(tag),
         querySelector: (sel) => doc.querySelector(sel),
         querySelectorAll: (sel) => doc.querySelectorAll(sel),
         addEventListener: (type, fn) => doc.addEventListener(type, fn),
@@ -776,6 +998,29 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   assert.equal(lostHarness.reconcile.getAttribute('href'), 'https://example.test/appointments?date=2026-12-07');
   assert.equal(lostHarness.reconcile.hidden, false);
 
+  for (const error of [{message:'Review'}, {errors:{patient_id:'Review'}}, {errors:{patient_id:'Review',room_id:'Room'}}]) {
+    const booking = buildBookingModalHarness({fetchImpl: async () => ({
+      ok:false, status:422, headers:{get:()=>'application/json'},
+      json: async () => ({success:false, code:'PATIENT_REVIEW', ...error}),
+    })});
+    booking.doc.fire('click', {button:0, target:booking.trigger});
+    const selected = new MockNode('select', {name:'patient_id'});
+    selected.value = 'new-' + 'a'.repeat(32);
+    let removed = false, ready = true;
+    selected.selectedOptions = [{remove:()=>{removed=true;}}];
+    selected.addEventListener('change', ()=>{ready=false;});
+    booking.form.append(selected);
+    booking.form.fire('submit');
+    await new Promise(setImmediate);
+    assert.deepEqual([selected.value, removed, ready, booking.dateInput.value, booking.reconcile.hidden],
+      ['', true, false, '2026-12-08', true]);
+    assert.equal(booking.feedback.hidden, false);
+    selected.value = 'new-' + 'b'.repeat(32);
+    selected.fire('change');
+    assert.equal(booking.feedback.hidden, !error.errors?.room_id);
+    assert.deepEqual(booking.feedback.querySelector('ul').children.map(item=>item.textContent), error.errors?.room_id ? ['Room'] : []);
+  }
+
   // (b) Invalid submitted date (e.g. 2026-02-31) does NOT overwrite valid default reconciliation date, and EXECUTION_ERROR triggers uncertain lock
   const invalidHarness = buildBookingModalHarness({
     fetchImpl: async () => ({
@@ -805,7 +1050,6 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   okHarness.doc.fire('click', { button: 0, target: okHarness.trigger });
   okHarness.dateInput.value = '2026-12-07';
   const review = new MockNode('p', {'data-booking-review': ''});
-  review.dataset.appointmentIdLabel = 'رقم الموعد:';
   const lines = ['ريم · F-006', 'متابعة · Doctor · Room one', '7 ديسمبر 2026 · 10:00'];
   review.childNodes = lines.map(textContent => ({
     cloneNode: deep => {
@@ -819,8 +1063,7 @@ for (const [dir, selected, replacement] of [['ltr', 'Amal', 'Salma'], ['rtl', '�
   await new Promise(setImmediate);
   assert.equal(okHarness.success.hidden, false);
   const saved = okHarness.success.querySelector('[data-intake-saved-name]');
-  assert.deepEqual(saved.children.map(node => node.textContent), [...lines, '#247']);
-  assert.equal(saved.children.at(-1).dir, 'ltr');
+  assert.deepEqual(saved.children.map(node => node.textContent), lines);
   assert.equal(okHarness.recordLink.href, 'https://example.test/appointment/247?return_to=appointments%3Fdate%3D2026-12-08');
   assert.equal(okHarness.events.at(-1).type, 'studio:appointment-created');
   okHarness.anotherBtn.fire('click');

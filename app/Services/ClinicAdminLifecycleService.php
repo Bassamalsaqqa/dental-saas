@@ -865,6 +865,8 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/assign",
                 'method' => 'POST',
                 'metadata' => [
+                    'additional_role_ids' => [],
+                    'previous_additional_role_ids' => $targetMembership ? MembershipReview::clearLinks($db, (int)$targetMembership['id']) : [],
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'target_user_id' => $userId,
@@ -1068,6 +1070,12 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/replace",
                 'method' => 'POST',
                 'metadata' => [
+                    'additional_role_ids' => [],
+                    'previous_additional_role_ids' => $targetMembership ? MembershipReview::clearLinks($db, (int)$targetMembership['id']) : [],
+                    'previous_admin_duties' => $changes ? [
+                        'previous_additional_role_ids' => MembershipReview::clearLinks($db, (int)$prevMembership['id']),
+                        'additional_role_ids' => [],
+                    ] : null,
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'new_user_id' => $newUserId,
@@ -1250,6 +1258,8 @@ class ClinicAdminLifecycleService
                     : "/controlplane/clinics/{$clinicId}/admin/restore",
                 'method' => 'POST',
                 'metadata' => [
+                    'additional_role_ids' => [],
+                    'previous_additional_role_ids' => $membership ? MembershipReview::clearLinks($db, (int)$membership['id']) : [],
                     'clinic_id' => $clinicId,
                     'actor_user_id' => $actorUserId,
                     'target_user_id' => $userId,
@@ -1284,9 +1294,10 @@ class ClinicAdminLifecycleService
     public function getEligibleUsersForClinic(int $clinicId): array
     {
         $memberships = $this->clinicUserModel
-            ->select('clinic_users.*, users.id as uid, users.email, users.username, users.first_name, users.last_name, users.active as user_active, roles.name as role_name')
+            ->select('clinic_users.*, users.id as uid, users.email, users.username, users.first_name, users.last_name, users.active as user_active, roles.name as role_name,
+                roles.slug as role_slug, roles.is_system as role_system, roles.clinic_id as role_clinic_id')
             ->join('users', 'users.id = clinic_users.user_id')
-            ->join('roles', 'roles.id = clinic_users.role_id', 'left')
+            ->join('roles', 'roles.id = clinic_users.role_id AND (roles.clinic_id IS NULL OR roles.clinic_id = clinic_users.clinic_id)', 'left')
             ->where('clinic_users.clinic_id', $clinicId)
             ->where('clinic_users.status', 'active')
             ->where('users.active', 1)
@@ -1318,7 +1329,11 @@ class ClinicAdminLifecycleService
                 'membership' => array_intersect_key($m, array_flip(['id', 'clinic_id', 'user_id', 'status', 'role_id', 'updated_at'])),
                 'membership_status' => $m['status'] ?? null,
                 'current_role' => $m['role_name'] ?? null,
-                'clinic_role_title' => $m['role_name'] ?? 'Staff',
+                'clinic_role_title' => trim((string)$m['role_name']) === '' ? lang('UserRole.teamRole')
+                    : \App\Libraries\RoleLabels::displayName([
+                        'name'=>$m['role_name'], 'slug'=>$m['role_slug'],
+                        'is_system'=>$m['role_system'], 'clinic_id'=>$m['role_clinic_id'],
+                    ]),
             ];
         }
 

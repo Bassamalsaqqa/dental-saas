@@ -41,6 +41,7 @@ $editError = isset($retry['message']) ? lang($retry['message']) : session('error
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?>
 <?= view('patient/partials/studio_create_fields', [
     'studioFormErrors' => $studioFormErrors, 'is_rtl' => $is_rtl ?? false,
+    'missingDetails' => array_keys(array_filter($patient, static fn($value) => $value === null)),
     'studioEditing' => true, 'ignoreOldInput' => true,
     'studioPatient' => ($retry['draft'] ?? []) + $patient,
 ]) ?>

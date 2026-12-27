@@ -71,6 +71,7 @@ $renderRow = static function (int|string $index, array $row) use ($tr, $studioIc
 <form action="<?= base_url('inventory/record-usage') ?>" method="post" id="usageForm" class="studio-form"
       data-unsaved-form<?= !empty($draft) ? ' data-recovered' : '' ?> data-prevent-repeat data-pending-text="<?= esc($tr('recording'), 'attr') ?>">
     <?= csrf_field() ?>
+    <input type="hidden" name="request_key" value="<?= esc($requestKey, 'attr') ?>">
     <input type="hidden" name="return_to" value="<?= esc($inventoryReturn, 'attr') ?>">
     <section class="form-section usage-entry" aria-label="<?= esc($tr('itemsUsed'), 'attr') ?>">
         <div id="itemsContainer">

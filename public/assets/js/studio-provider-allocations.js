@@ -1,6 +1,6 @@
 /* Existing provider allocation presenter, with scoped idempotent mounting for native dialogs. The server remains authoritative. */
 (()=>{'use strict';
-window.initStudioProviderAllocations = (root = document) => root.querySelectorAll('[data-provider-rows]').forEach(section => {
+window.initStudioProviderAllocations = (root = document) => root.querySelectorAll('[data-provider-rows], [data-context-split-rows]').forEach(section => {
     const form = section.closest('form');
     if (!form || section.dataset.providerBound) return;
     section.dataset.providerBound = 'true';
@@ -24,7 +24,9 @@ function initialize(section, form, recovery, pending) {
     const addBtn = section.querySelector('[id$="addProviderAllocationBtn"]');
     const rowTemplate = section.querySelector('[data-provider-allocation-template]');
     const grossInput = form.querySelector('[data-finance-total], #totalAmountLive, [name="total_amount"], [name="amount"]');
-    const initialRows = JSON.parse(section.dataset.providerRows);
+    const drawer = section.dataset.contextSplitRows !== undefined;
+    const defaultDate = section.dataset.contextSplitDate ?? section.dataset.providerDate;
+    const initialRows = JSON.parse(section.dataset.contextSplitRows ?? section.dataset.providerRows);
 
     if (recovery || pending) {
         const keys = ['provider_type', 'provider_user_id', 'provider_name_snapshot', 'split_mode', 'split_value',
@@ -37,6 +39,35 @@ function initialize(section, form, recovery, pending) {
             throw new Error('Invalid provider recovery');
         }
     }
+
+    const initSelect2 = (select) => {
+        if (!select || !window.jQuery || !window.jQuery.fn || !window.jQuery.fn.select2) {
+            return;
+        }
+        const $select = window.jQuery(select);
+        if ($select.data('select2')) {
+            return;
+        }
+        const optionCount = select.options ? select.options.length : 0;
+        const pageIsRtl = document.documentElement.getAttribute('dir') === 'rtl';
+        const dropdownParent = typeof window.getAppSelect2DropdownParent === 'function'
+            ? window.getAppSelect2DropdownParent(select)
+            : (select.closest('.app-drawer__panel') ? window.jQuery(select.closest('.app-drawer__panel')) : window.jQuery(document.body));
+        $select.select2({
+            placeholder: select.dataset.placeholder || (pageIsRtl ? 'اختر خياراً...' : 'Select an option...'),
+            dir: pageIsRtl ? 'rtl' : 'ltr',
+            allowClear: false,
+            width: '100%',
+            theme: 'default',
+            dropdownParent: dropdownParent,
+            minimumResultsForSearch: optionCount > 5 ? 0 : Infinity,
+            language: {
+                noResults: function () {
+                    return pageIsRtl ? 'لا توجد نتائج' : 'No results found';
+                }
+            }
+        });
+    };
 
     const syncToggleVisual = (row) => {
         const toggle = row.querySelector('.provider-paid-toggle');
@@ -71,6 +102,7 @@ function initialize(section, form, recovery, pending) {
             userSelect.disabled = type !== 'user';
             if (type !== 'user') {
                 userSelect.value = '';
+                if (drawer && window.jQuery) window.jQuery(userSelect).trigger('change.select2');
             }
         }
         if (guestInput) {
@@ -89,6 +121,11 @@ function initialize(section, form, recovery, pending) {
             markPaidInput.value = active ? '1' : '0';
         }
         row.querySelector('.provider-paid-method').required = active;
+        if (drawer) {
+            const date = row.querySelector('.provider-paid-date');
+            date.disabled = !active;
+            if (!active) date.setCustomValidity('');
+        }
         setVisible(paidFields, active);
         syncToggleVisual(row);
 
@@ -104,8 +141,17 @@ function initialize(section, form, recovery, pending) {
         const providerTypeSelect = row.querySelector('.provider-type-select');
         const syncProviderType = () => {
             updateRowState(row);
+            updateSummary();
         };
-        providerTypeSelect?.addEventListener('change', syncProviderType);
+        const staff = row.querySelector('.provider-user-select');
+        if (drawer && window.jQuery?.fn?.select2) window.jQuery(staff).on('change', updateSummary);
+        else staff?.addEventListener('change', updateSummary);
+        if (drawer && window.jQuery?.fn?.select2) {
+            row.querySelectorAll('select[data-force-select2]').forEach(initSelect2);
+            window.jQuery(providerTypeSelect).on('change', syncProviderType);
+        } else {
+            providerTypeSelect?.addEventListener('change', syncProviderType);
+        }
         bindAllocation(row, amountSubmitted);
     };
 
@@ -139,7 +185,7 @@ function initialize(section, form, recovery, pending) {
             provider_split_notes: row.notes || '',
             provider_paid_amount: row.provider_paid_amount ?? '',
             provider_paid_method: row.provider_paid_method ?? 'cash',
-            provider_paid_date: row.provider_paid_date ?? section.dataset.providerDate,
+            provider_paid_date: row.provider_paid_date ?? defaultDate,
         };
         Object.entries(values).forEach(([name, value]) => {
             const field = element.querySelector(`[name="${name}[]"]`);
@@ -156,6 +202,7 @@ function initialize(section, form, recovery, pending) {
         });
         element.querySelector('.provider-paid-toggle').checked = !!row.mark_paid_now;
         allocationsList.appendChild(element);
+        if (drawer) window.initializeClinicDateInputs?.(element);
         bindRow(element, row.amountSubmitted);
         updateSummary();
     };
@@ -179,10 +226,13 @@ function initialize(section, form, recovery, pending) {
     }
 
     initialRows.forEach((row) => addRow(row));
-    addBtn?.addEventListener('click', () => addRow({ provider_type: 'user', split_mode: 'percent', split_value: '', provider_paid_method: 'cash', provider_paid_date: section.dataset.providerDate }));
+    addBtn?.addEventListener('click', () => addRow({ provider_type: 'user', split_mode: 'percent', split_value: '', provider_paid_method: 'cash', provider_paid_date: defaultDate }));
     splitToggle?.addEventListener('change', syncSplitToggleState);
     grossInput?.addEventListener('input', updateSummary);
     const recalcTriggers = [
+        form.querySelector('[name="initial_receipt"]'),
+        form.querySelector('[name="initial_payment_amount"]'),
+        form.querySelector('[name="transaction_type"]'),
         form.querySelector('[name="amount_original"]'),
         form.querySelector('[name="exchange_rate"]'),
         form.querySelector('[name="currency"]'),
@@ -205,7 +255,7 @@ function initialize(section, form, recovery, pending) {
         versionGroup.disabled = false;
     }
     const notice = form.querySelector('[data-provider-cleared]');
-    if (recovery && (!notice || allocationsList.children.length !== initialRows.length)) {
+    if (recovery && ((!drawer && !notice) || allocationsList.children.length !== initialRows.length)) {
         throw new Error('Incomplete provider rows');
     }
     if (notice) {

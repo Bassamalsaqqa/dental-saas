@@ -137,8 +137,8 @@ for (const locale of ['en', 'ar']) {
   const presenter = scenario => execFileSync(process.env.PHP_BINARY || 'php',
     ['tests/_support/fixtures/BookingPresenter.php', locale, scenario], { encoding: 'utf8' });
   const single = presenter('clinic-create');
-  assert.match(single, /id="providerSelect"[^>]*>\s*<option value="">[^<]+<\/option><option value="11" selected/);
-  assert.match(single, /id="roomSelect"[^>]*>[\s\S]*?<option value="31" selected/);
+  assert.match(single, /id="providerSelect"[^>]*>\s*<option value="">[^<]+<\/option><option value="11"\s*>/);
+  assert.match(single, /id="roomSelect"[^>]*>[\s\S]*?<option value="31"\s*>/);
   assert.doesNotMatch(single, /data-studio-local-picker/);
   assert.match(presenter('clinic-multiple'), /id="providerSelect"[^>]*data-studio-local-picker/);
   assert.match(presenter('edit-dynamic'), /id="providerSelect"[^>]*data-studio-local-picker[\s\S]*<option value="11" selected/);
@@ -174,6 +174,16 @@ for (const locale of ['en', 'ar']) {
   assert.equal(panel.style.width, '330px');
   assert.ok(parseFloat(panel.style.left) + parseFloat(panel.style.width) <= 348);
   assert.ok(parseFloat(panel.style.top) < 430, 'Mobile picker opens above the input when space is limited');
+
+  const staleOption = list.children[Number(replacementId) - 1];
+  select.options[Number(replacementId)].disabled = true;
+  select.fire('studio:choices');
+  assert.ok(!list.children.some(entry => entry.textContent === replacementName));
+  staleOption.fire('click');
+  assert.equal(select.value, initialId);
+  select.options[Number(replacementId)].disabled = false;
+  select.fire('studio:choices');
+  assert.equal(list.children.length, variants.length);
 
   // Typing to browse keeps committed doctor ID and fires zero change events
   search.value = locale === 'ar' ? 'امل عَلي' : 'AMAL ALI';

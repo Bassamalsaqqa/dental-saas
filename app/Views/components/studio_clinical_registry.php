@@ -38,6 +38,7 @@ $registry['access'] = [
 ];
 $registry['labels']['reload'] = lang('ActivityLog.refresh');
 $statuses = $exam ? ['pending', 'in_progress', 'completed', 'cancelled'] : ['active', 'completed', 'cancelled', 'on_hold'];
+if ($exam) $registry['statuses']['entered_in_error'] = lang('ClinicalReview.errorStatus');
 foreach ($statuses as $key) {
     $registry['statuses'][$key] = lang(($exam ? 'Examination.status_' : 'Treatment.status_values.') . $key);
 }

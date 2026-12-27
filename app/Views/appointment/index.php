@@ -21,7 +21,7 @@ $calendarPath = 'appointment/calendar?' . http_build_query(array_filter([
     'date' => $filters['date'], 'search_ref' => $filters['search_ref'], 'status' => $recent ? '' : $filters['status'],
 ], static fn($value) => $value !== '' && $value !== null), '', '&', PHP_QUERY_RFC3986);
 $bookingPath = $all ? 'appointment/create' : 'appointment/create?date='.rawurlencode($filters['date']);
-$stageLabels = \App\Libraries\AppointmentLabels::stages();
+$stageLabels = \App\Libraries\AppointmentLabels::deskStages();
 if ($all) {
     $stageLabels['recent_missed'] = lang($recent ? 'Studio.recoverTask' : 'Studio.recentMissed');
 }
@@ -47,8 +47,9 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
 <?= $this->section('content') ?>
 <header class="visit-desk">
     <div class="visit-heading">
-        <h1><?= esc(lang('Studio.day')) ?></h1>
+        <h1 tabindex="-1"><?= esc(lang('Studio.day')) ?></h1>
         <?php if ($canBook): ?>
+            <button class="button secondary" type="button" hidden data-walk-in-open><?= esc(lang('Studio.walkIn')) ?></button>
             <a class="button primary" data-booking-create-open href="<?= esc(workflow_context_url($bookingPath, $listReturn), 'attr') ?>">
                 <?= $studioIcon('plus') ?><?= esc(lang('Studio.book')) ?>
             </a>
@@ -112,7 +113,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
                     <label for="visit-status"><?= esc(lang('Studio.status')) ?></label>
                     <select id="visit-status" name="status">
                         <option value=""><?= esc(lang('Studio.all')) ?></option>
-                        <?php foreach ($stageLabels as $value => $label): ?>
+                        <?php foreach (\App\Libraries\AppointmentLabels::filters($stageLabels, $filters['status']) as $value => $label): ?>
                             <option value="<?= esc($value, 'attr') ?>" <?= $filters['status'] === $value ? 'selected' : '' ?>><?= esc($label) ?></option>
                         <?php endforeach ?>
                     </select>
@@ -141,9 +142,7 @@ $total = $all ? (int) ($pagination['total_count'] ?? 0) : count($appointments ??
 <?= view('appointment/partials/studio_create_dialog', array_merge($this->getData(), ['studioIcon'=>$studioIcon, 'bookingReturnTo'=>$listReturn])) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>
-<?php if (!$showFilters): ?>
-    <script src="<?= base_url('assets/js/studio-appointment-filters.js') ?>?v=<?= esc(asset_version('assets/js/studio-appointment-filters.js')) ?>" defer></script>
-<?php endif ?>
+<script src="<?= base_url('assets/js/studio-appointment-filters.js') ?>?v=<?= esc(asset_version('assets/js/studio-appointment-filters.js')) ?>" defer></script>
 <?php if ($all): ?>
     <script id="records-config" type="application/json">{}</script>
     <script src="<?= base_url('assets/js/studio-records.js') ?>?v=<?= esc(asset_version('assets/js/studio-records.js')) ?>" defer></script>

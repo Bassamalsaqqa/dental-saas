@@ -21,6 +21,17 @@ class ExpenseHistoryGuard
         $this->db = $db;
     }
 
+    private static function hasSourceLink(array $expense): bool
+    {
+        return !empty($expense['source_entity_type']) || !empty($expense['source_entity_id']) || !empty($expense['examination_id']);
+    }
+
+    /** The edit form requires a method, but a linked record cannot acquire one through editing. */
+    public static function missingLinkedMethod(array $expense): bool
+    {
+        return trim((string) ($expense['payment_method'] ?? '')) === '' && self::hasSourceLink($expense);
+    }
+
     private function table(string $name): string
     {
         return $this->db->escapeIdentifiers($this->db->prefixTable($name));
@@ -112,7 +123,7 @@ class ExpenseHistoryGuard
         }
 
         // 8. Require no source_entity_type/id/examination link
-        if (!empty($lockedExpense['source_entity_type']) || !empty($lockedExpense['source_entity_id']) || !empty($lockedExpense['examination_id'])) {
+        if (self::hasSourceLink($lockedExpense)) {
             throw new \DomainException('This entry is linked to clinical history and cannot be modified.');
         }
 

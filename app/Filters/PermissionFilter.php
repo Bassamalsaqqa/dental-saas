@@ -34,7 +34,9 @@ class PermissionFilter implements FilterInterface
             || ($request->hasHeader('Accept') && str_contains($request->getHeaderLine('Accept'), 'application/json'))
             || ($request->hasHeader('X-Requested-With') && strtolower($request->getHeaderLine('X-Requested-With')) === 'xmlhttprequest');
 
-        $jsonError = static function (int $statusCode, string $code, string $message) {
+        $jsonError = static function (int $statusCode, string $code, string $message) use ($isApiV1) {
+            // A before-filter response skips the normal API after-filter cleanup.
+            if ($isApiV1) \App\Libraries\ApiRuntimeContext::clear();
             $response = service('response');
             return $response->setStatusCode($statusCode)->setJSON([
                 'error' => [

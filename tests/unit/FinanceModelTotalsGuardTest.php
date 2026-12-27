@@ -232,7 +232,7 @@ class FinanceModelTotalsGuardTest extends CIUnitTestCase
     public function test_before_update_restores_enforce_tenant_scope(): void
     {
         $callbacks = $this->model->getBeforeUpdateCallbacks();
-        $this->assertSame(['enforceTenantScope', 'protectInvoiceDocument', 'protectExpenseHistory', 'calculateTotals'], $callbacks);
+        $this->assertSame(['enforceTenantScope', 'protectDocumentHistory', 'calculateTotals'], $callbacks);
     }
 
     public function test_resolve_active_clinic_id_fails_closed_without_context(): void

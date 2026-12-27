@@ -15,11 +15,11 @@ $balanceLabel = $refundTask ? 'Studio.financeRefundable' : ($isInvoice ? 'Financ
     <dl>
         <div>
             <dt><?= esc(lang('Finance.totalAmount')) ?></dt>
-            <dd><bdi dir="ltr" data-settlement-fact="total"><?= number_format((float) $totalAmount, 2) ?> <?= esc($documentUnit ?? $baseCurrency) ?></bdi></dd>
+            <dd><bdi dir="ltr" data-settlement-fact="total"><?= number_format((float) ($finance['correction_position']['corrected_charge'] ?? $totalAmount), 2) ?> <?= esc($documentUnit ?? $baseCurrency) ?></bdi></dd>
         </div>
         <div>
             <dt><?= esc(lang('Finance.paidToDate')) ?></dt>
-            <dd><bdi dir="ltr" data-settlement-fact="paid"><?= number_format((float) $paidSoFar, 2) ?> <?= esc($documentUnit ?? $baseCurrency) ?></bdi></dd>
+            <dd><bdi dir="ltr" data-settlement-fact="paid"><?= esc($settlementRows['settledAfterTransfers'] ?? $settlementRows['totalSettled'] ?? $expenseRows['paidToDate'] ?? lang('Finance.unknown')) ?></bdi></dd>
         </div>
         <div>
             <dt><?= esc(lang($balanceLabel)) ?></dt>

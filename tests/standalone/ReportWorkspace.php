@@ -86,17 +86,12 @@ namespace App\Services {
         }
     }
     class FinanceCashReadService extends \CodeIgniter\Database\BaseBuilder {
-        public function receiptKeys($clinic, $start, $end) {
-            \check($clinic === 31, 'receipt tenant');
-            \session()->financialReads++;
-            return $this;
-        }
-        public function receiptOverview($clinic, $start, $end) {
+        public function receiptOverview($clinic, $start, $end, $previous = null) {
             \check($clinic === 31, 'overview tenant');
-            return \session()->receiptScope + ['amount'=>8643.12,'currency'=>'ILS','excluded'=>0,'excluded_period'=>0];
+            \session()->financialReads++;
+            return \session()->receiptScope + ['amount'=>8643.12,'currency'=>'ILS','excluded'=>0,'excluded_period'=>0,
+                'monthly'=>[['period'=>'2026-01-01', 'total_amount'=>6543.21]],'comparison'=>(\session()->receiptScope['currency'] ?? '') === 'UNKNOWN' ? null : 4321.23];
         }
-        public function getResultArray() { return [['period'=>'2026-01-01', 'total_amount'=>'6543.21']]; }
-        public function comparisonInflow() { return 4321.23; }
         public function ledger() {
             return ['rows'=>[['event_source'=>'direct_transaction', 'id'=>15, 'signed_amount_base'=>6543.21,
                 'currency'=>'USD', 'base_currency'=>'ILS', 'amount_original'=>2000, 'exchange_rate'=>'3.271605']]];

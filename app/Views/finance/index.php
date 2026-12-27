@@ -9,7 +9,7 @@
 <?php require APPPATH . 'Views/components/studio_money_config.php'; ?>
 <div class="money-workspace money-overview" data-money-view="<?= esc(lang('Finance.view'), 'attr') ?>">
 <header class="money-heading"><div><h1><?= esc(lang('Studio.moneyWorkspace')) ?></h1><p><?= esc(lang('Studio.moneyContext')) ?></p></div></header>
-<?= view('components/studio_workflow_navigation',['workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
+<?= view('components/studio_workflow_navigation',['teamEarnings'=>!empty($teamEarnings),'workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
 <?php if(empty($financeRetry) && session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php
 $overviewStart = $overview_start ?? date('Y-m-01');
@@ -17,7 +17,7 @@ $canReceive = $moneyConfig['permissions']['edit'];
 include APPPATH . 'Views/layouts/partials/studio_platform_context.php';
 $canCorrectInvoice = $canReceive && $moneyConfig['permissions']['view'] && !session('global_mode')
     && (!session('is_impersonating') || $studioImpersonating);
-$canRefund = $canCorrectInvoice && !session('is_impersonating');
+$canRefund = $canCorrectInvoice && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating);
 $canCorrectReceipts = $canRefund && ($receipt_corrections_enabled ?? false) === true;
 $canRecord = $v4Can('finance', 'create');
 $overviewEnd = $overview_end ?? date('Y-m-d');
@@ -32,22 +32,31 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php endif ?>
 </section>
 <?php endif ?>
+<?php if (!empty($teamEarnings)): ?>
 <section class="money-task-panel money-task-panel--secondary"><h2><?= esc(lang('Studio.partnerWorkspace')) ?></h2><a class="money-task-choice" href="<?= base_url('finance/payouts') ?>"><?= $studioIcon('people') ?><span><?= esc(lang('Studio.providerBalances')) ?></span></a></section>
+<?php endif ?>
 </div>
 <?php if (!empty($receipt_day)): ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
         'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts,
-        'canCorrectInvoice' => $canCorrectInvoice]) ?>
+        'canCorrectInvoice' => $canRefund, 'canCount' => $canRecord && !session('global_mode')
+            && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating),
+        'drawerMessage' => session('drawer_message')]) ?>
 <?php endif ?>
+<?php if (!empty($periodControl)): ?>
+    <?= view('finance/partials/period', $periodControl) ?>
+<?php endif ?>
+<?php if ($moneyConfig['statsUrl']): ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
-    <header><h2 id="money-overview-title"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
-    <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>">
+    <header><h2 id="money-overview-title" tabindex="-1"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" aria-describedby="money-stats-feedback" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
+    <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>#money-overview-title">
         <?php foreach (['start_date' => [$overviewStart, 'startDate'], 'end_date' => [$overviewEnd, 'endDate']] as $name => [$value, $label]): ?>
             <div class="form-field"><label for="money-<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label><input type="date" name="<?= $name ?>" id="money-<?= $name ?>" value="<?= esc($value, 'attr') ?>" required dir="ltr"></div>
         <?php endforeach ?>
         <button class="button secondary" type="submit"><?= esc(lang('Finance.filter')) ?></button>
     </form>
-    <p class="money-stats-feedback" role="status"></p>
+    <p id="money-stats-feedback" class="money-stats-feedback" role="status"></p>
+    <p class="money-print-unavailable"><?= esc(lang('Finance.overviewUnavailable')) ?> <bdi dir="ltr"><?= esc(formatDate($overviewStart) . ' · ' . formatDate($overviewEnd)) ?></bdi></p>
     <dl><?php foreach ([
         ['money_received_formatted', 'moneyReceived', false],
         ['money_paid_formatted', 'moneyPaid', false],
@@ -59,14 +68,18 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
     <?php endforeach ?></dl>
     <p class="money-context-note"><?= esc(lang('Finance.overviewScopeHelp')) ?></p>
 </section>
+<?php endif ?>
 <?php if ($canRecord): ?>
         <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
-            <?php foreach ([['finance/create?transaction_type=payment', 'Finance.otherMoneyReceived'], ['finance/expenses/create?category=laboratory', 'Finance.recordLabBill']] as [$url, $label]): ?><a class="money-task-choice" href="<?= esc(workflow_context_url($url, 'finance'), 'attr') ?>"><?= esc(lang($label)) ?></a><?php endforeach ?>
+            <a class="money-task-choice" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance'), 'attr') ?>"><?= esc(lang('Finance.otherMoneyReceived')) ?></a>
+            <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=laboratory', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordLabBill')) ?></a>
+            <?php if (isset($expense_category_options['salaries'])): ?>
             <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordSalary')) ?></a>
+            <?php endif ?>
         </div></section>
 <?php endif ?>
 <div class="money-overview-ledger">
-<?php if ($moneyConfig['permissions']['export']): ?>
+<?php if (!empty($teamEarnings) && $moneyConfig['permissions']['export']): ?>
     <div class="money-export-actions">
         <button type="button" class="button secondary" data-money-export><?= esc(lang('Studio.exportPage')) ?></button>
         <button type="button" class="button secondary" data-money-print><?= $studioIcon('print') ?><?= esc(lang('Studio.printPage')) ?></button>

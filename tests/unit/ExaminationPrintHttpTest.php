@@ -136,6 +136,20 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         }
         self::assertSame($before, $evidence());
 
+        if ($this->db->tableExists('clinical_versions')) {
+            $versions = fn() => $this->db->table('clinical_versions')->where([
+                'clinic_id'=>$this->clinic,'record_kind'=>'examination','record_id'=>$this->id,
+            ])->countAllResults();
+            self::assertSame(0, $versions());
+            $post('update', ['record_revision'=>$this->examRevision(), 'chief_complaint'=>'Revised complaint after review',
+                'treating_user_id'=>(string)$this->providers[0]] + $edit)->assertRedirect();
+            self::assertSame(1, $versions(), (string)session()->getFlashdata('error'));
+            $earlier = $read($path.'?versions=1');
+            self::assertStringContainsString('Updated by another clinician', $earlier->evaluate('string(//*[@id="versions"])'));
+            self::assertSame(0,$read($path)->query('//*[@id="versions"]')->length);
+            $post('complete', ['record_revision'=>$this->examRevision(), 'examination_notes'=>'Reviewed at completion'])->assertRedirect();
+            self::assertSame(2, $versions(), (string)session()->getFlashdata('error'));
+        }
         $change(['status'=>'completed']);
         $old = $revision($read($path), 'clinical-note/sign');
         $change(['diagnosis'=>'New diagnosis after review']);
@@ -194,6 +208,64 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($before,$this->files());
         $this->expectExceptionMessage('Inconsistent examination evidence');
         $service->addAddendum($this->clinic,$this->id,$this->actor,'Signer','Review','New correction');
+    }
+
+    public function testCorrectionDuringRenderingPreventsArchivePublication(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Signer',$this->examRevision());
+        $review = \App\Services\ExaminationError::review($this->db,$this->clinic,$this->id,$signed['signature']['content_hash']);
+        $archive = new \App\Services\ExaminationPrintArchive(new \App\Services\StorageService($this->db));
+        try {
+            $archive->deliver(bin2hex(random_bytes(16)), $this->clinic, $this->actor,
+                ['id'=>$this->id,'patient_id'=>$this->patient], function () use ($service,$review) {
+                    $service->markEnteredInError($this->clinic,$this->id,$this->actor,'Signer',$review['revision']);
+                    return '<html>Rendered before correction</html>';
+                });
+            self::fail('Published an obsolete print.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Examination no longer printable.', $e->getMessage());
+        }
+        self::assertSame([], $this->files());
+        self::assertSame(0, $this->db->transDepth);
+    }
+
+    public function testCorrectionBlocksPreviouslyUsablePrintKeyAndDownload(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Signer',$this->examRevision());
+        $key = bin2hex(random_bytes(16));
+        $this->submit($key)->assertStatus(200);
+        $this->submit($key,'examinations')->assertStatus(200);
+        $files = $this->files();
+        $review = \App\Services\ExaminationError::review($this->db,$this->clinic,$this->id,$signed['signature']['content_hash']);
+        $service->markEnteredInError($this->clinic,$this->id,$this->actor,'Signer',$review['revision']);
+        foreach (['examination','examinations'] as $alias) {
+            $result = $this->submit($key,$alias);
+            $result->assertStatus(409);
+            self::assertStringNotContainsString($this->prefix,$result->getBody());
+            $this->submit(bin2hex(random_bytes(16)),$alias)->assertStatus(409);
+        }
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach (['getExaminationsData','calendar-events?start=2026-01-01&end=2026-01-02'] as $feed) {
+                $response = $this->withSession(session()->get())->get('/examination/'.$feed);
+                $response->assertOK();
+                $payload = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                unset($payload['csrf_token']); // CsrfJson adds this sibling to both web feeds.
+                $rows = $feed === 'getExaminationsData' ? $payload['data'] : $payload;
+                if ($feed !== 'getExaminationsData') {
+                    foreach ($rows as $event) {
+                        self::assertArrayNotHasKey('chief_complaint', $event);
+                        self::assertArrayNotHasKey('note_signature_id', $event);
+                    }
+                }
+                self::assertIsList($rows);
+                self::assertSame('entered_in_error', array_column($rows, 'status', 'id')[$this->id] ?? null, $feed);
+            }
+        }
+        $this->missing(fn() => $this->withSession(session()->get())->get('/file/download/'.$files[0]['id']));
+        self::assertSame($files,$this->files());
     }
 
     public function testSignedArchiveAndReplay(): void
@@ -428,6 +500,41 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             }
         }
         self::assertSame([], $this->files());
+    }
+
+    public function testExpiredClinicRetainsExamAndPrintWithoutEdit(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            self::markTestSkipped('Requires subscription grace schema.');
+        }
+        $permission = $this->db->table('permissions')->where(['module'=>'examinations','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login('ar');
+        $path = "/examination/$this->id";
+        $review = $this->examRevision();
+        $term = fn($end) => $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)->update(['end_at'=>$end]);
+        $this->withSession()->get("$path/edit")->assertOK();
+        $term(gmdate('Y-m-d H:i:s', time() - 86400));
+        $page = $this->withSession()->get($path);
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertDontSee("$path/edit");
+        $page->assertSee('data-clinical-print');
+        $this->missing(fn() => $this->withSession()->get("$path/edit"));
+        $key = bin2hex(random_bytes(16));
+        $print = $this->submit($key);
+        $print->assertOK();
+        $print->assertSee('ألم');
+        $this->submit($key, 'examinations')->assertOK();
+        self::assertCount(1, $this->files());
+        $download = $this->withSession()->get('/file/download/'.$this->files()[0]['id']);
+        $download->assertStatus(200);
+        ob_start();
+        $download->response()->sendBody();
+        self::assertSame(str_replace('<script>window.print()</script>', '', $print->response()->getBody()), ob_get_clean());
+        self::assertSame($review, $this->examRevision());
+        $term(null);
+        $this->withSession()->get("$path/edit")->assertOK();
     }
 
     public function testUnsignedAndReplayAuthority(): void

@@ -71,7 +71,8 @@ function renderUsersShow(
     string $locale,
     array $grants,
     array $sessionData,
-    array $payroll
+    array $payroll,
+    ?bool $blocked = false
 ): string {
     setLocaleRequest($locale, 'users/42');
     $GLOBALS['testGrants'] = $grants;
@@ -129,6 +130,7 @@ function renderUsersShow(
         'membership_status' => 'active',
         'rosterReturn' => false,
         'is_globally_disabled' => false,
+        'teamFinance' => true,
         'localDoctor' => false,
         'manageLogin' => false,
         'schedule_provider' => ['user_id' => 42, 'name' => 'Dr. Khalid Nasser'],
@@ -150,6 +152,8 @@ function renderUsersShow(
             static fn(string $m, string $a): bool => in_array("$m:$a", $grants, true)
         ),
     ];
+
+    if ($blocked !== null) $viewData['payrollContextBlocked'] = $blocked;
 
     // Render using a temporary layout override isn't needed: evaluate view('users/show') directly?
     // Wait: layouts/studio loads session/settings DB. Capture ONLY the content slice directly.
@@ -201,12 +205,12 @@ foreach (['en', 'ar'] as $locale) {
     check(str_contains($htmlNoFinanceEdit, esc(lang('DoctorScheduleSettings.payrollLinkPermissionDenied', [], $locale))),
         "[$locale] Shows localized permission denial without finance:edit");
 
-    // 3. Impersonating / global_mode context blocked (even WITH both edit permissions!)
+    // 3. Without a verified visit decision, even both grants must not show linking.
     $htmlImpersonating = renderUsersShow(
         $locale,
         ['users:view', 'users:edit', 'finance:view', 'finance:edit'],
         array_replace($session, ['is_impersonating' => true, 'impersonated_clinic_id' => 1]),
-        ['available' => $availableOptions]
+        ['available' => $availableOptions], null
     );
     check(!str_contains($htmlImpersonating, '/employee"'), "[$locale] No /employee form while impersonating");
     check(str_contains($htmlImpersonating, esc(lang('DoctorScheduleSettings.payrollLinkContextBlocked', [], $locale))),
@@ -225,6 +229,13 @@ foreach (['en', 'ar'] as $locale) {
     check(str_contains($htmlAllowed, 'name="employee_id"'), "[$locale] Renders employee_id select");
     check(str_contains($htmlAllowed, 'name="rendered_context"'), "[$locale] Renders rendered_context marker");
     check(str_contains($htmlAllowed, 'EMP-55'), "[$locale] Renders employee option");
+
+    $support = array_replace($session, ['is_impersonating'=>true, 'impersonated_clinic_id'=>1]);
+    foreach ([true, false] as $blocked) {
+        $staff = renderUsersShow($locale, ['users:view','users:edit','finance:view','finance:edit'],
+            $support, ['available'=>$availableOptions], $blocked);
+        check(str_contains($staff, '/employee"') === !$blocked, "[$locale] Link only in verified support context");
+    }
 
     // 6. Rendered studio_status.php 403 stale_context
     setLocaleRequest($locale, 'finance');

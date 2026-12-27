@@ -15,7 +15,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
     {
         parent::setUp();
         $settings = $this->createMock(SettingsService::class);
-        $settings->method('get')->willReturn('ILS');
+        $settings->method('get')->willReturnCallback(static fn($key) => $key === 'timezone' ? 'UTC' : 'ILS');
         Services::injectMock('settings', $settings);
         helper('settings');
     }
@@ -102,6 +102,25 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertSame(600.00, $state['balance_due']);
         $this->assertSame('2026-11-05', $state['paid_date']);
         $this->assertSame($dueDate, $state['due_date']);
+    }
+
+    public function testQuickExpensePostsOneFullPaymentOnDisplayedDate(): void
+    {
+        $input = ['payment_status'=>'paid', 'payment_method'=>'cash', 'amount_original'=>'12.34',
+            'transaction_date'=>'2026-12-26', 'expense_category'=>'supplies'];
+        $method = new \ReflectionMethod(Finance::class, 'buildExpensePaymentState');
+        $calculate = fn(array $changes) => $method->invoke($this->createFinanceControllerWithPost($changes + $input), 12.34, 1.0, [], null, true);
+        self::assertSame(['payment_status'=>'paid', 'amount_paid'=>12.34, 'balance_due'=>0.0,
+            'due_date'=>null, 'paid_date'=>'2026-12-26'], $calculate([]));
+        foreach (['payment_status'=>'partial','amount_paid'=>'12.34','amount_original'=>'10.00','payment_method'=>'',
+            'transaction_date'=>'','expense_category'=>'salaries','discount_amount'=>'1','tax_percentage'=>'5'] as $key=>$value) {
+            try {
+                $calculate([$key=>$value]);
+                self::fail('Unexpected quick payment with ' . $key);
+            } catch (\DomainException $error) {
+                self::assertNotSame('', $error->getMessage());
+            }
+        }
     }
 
     public function testSalaryExpenseFullPaymentCalculation(): void
@@ -299,6 +318,21 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $method->invoke($controller, 1, 1000.00);
     }
 
+    public function testProviderHalfCentRoundingPreservesHistoricalVoidShare(): void
+    {
+        $controller = $this->createFinanceControllerWithPost([
+            'provider_split_enabled'=>'1', 'provider_type'=>['guest'], 'provider_payout_id'=>['7'],
+            'provider_name_snapshot'=>['Example'], 'provider_split_mode'=>['percent'], 'provider_split_value'=>['10.000'],
+        ]);
+        $normalize = new \ReflectionMethod(Finance::class, 'normalizeProviderSplitPayloads');
+        $fresh = $normalize->invoke($controller, 1, 1.15)[0];
+        self::assertSame(0.12, $fresh['provider_share_amount']);
+        $prior = [7=>['status'=>'void', 'provider_share_amount'=>'0.11']];
+        $saved = $normalize->invoke($controller, 1, 1.15, $prior)[0];
+        self::assertSame(0.11, $saved['provider_share_amount']);
+        self::assertSame(1.04, $saved['clinic_share_amount']);
+    }
+
     public function testFixedShareAboveTransactionTotalIsCapped(): void
     {
         $controller = $this->createFinanceControllerWithPost([
@@ -330,8 +364,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
     private function summarizeCash(array $rows): array
     {
-        $controller = (new \ReflectionClass(Finance::class))->newInstanceWithoutConstructor();
-        return (new \ReflectionMethod(Finance::class, 'summarizeCashReport'))->invoke($controller, $rows);
+        return \App\Services\FinanceAnalysis::summarize($rows);
     }
 
     private function cashRow(string $type, string $source, float $amount, int $sign): array
@@ -342,6 +375,15 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
             'amount_original' => $amount, 'currency' => 'ILS',
             'payment_method' => 'cash', 'liquidity_account' => 'safe_cash',
         ];
+    }
+
+    public function testActiveCashClosingWithholdsUnknownAccountAndCurrency(): void
+    {
+        $treasury = new \App\Services\FinanceTreasuryService();
+        $cash = $this->cashRow('payment', 'finance_payment', 50, 1) + ['base_currency'=>'ILS'];
+        foreach ([['liquidity_account'=>'retired'], ['base_currency'=>'USD'], ['signed_amount_base'=>null]] as $invalid) {
+            self::assertSame([null,null,null,null], array_values($treasury->summarizeClosingBalances([$cash, $invalid + $cash], [], 'ILS')));
+        }
     }
 
     public function testActiveCashSummarySeparatesExpensePayoutAndRefundOnce(): void
@@ -359,6 +401,20 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertSame(450.0, $stats['net_clinic_cash']);
         $this->assertSame(450.0, $stats['safe_cash_net']);
         $this->assertSame(4, $stats['total_transactions']);
+    }
+
+    public function testDoctorReturnReducesPayoutCashWithoutAddingRevenue(): void
+    {
+        $stats = $this->summarizeCash([
+            $this->cashRow('provider_payout_payment', 'provider_payout_payment', 300.0, -1),
+            $this->cashRow('providerRepayment', 'provider_payout_payment', 60.0, 1),
+        ]);
+        self::assertSame(240.0, $stats['provider_paid_cash_total']);
+        self::assertSame(240.0, $stats['provider_cash_summary']['currency_buckets']['ILS']['total_provider_paid_cash']);
+        self::assertSame(60.0, $stats['safe_cash_in']);
+        self::assertSame(300.0, $stats['safe_cash_out']);
+        self::assertSame(-240.0, $stats['net_clinic_cash']);
+        self::assertCount(2, $stats['transaction_summary']);
     }
 
     public function testInternalTransfersAndNoncashAdjustmentsDoNotChangeCashResult(): void
@@ -428,7 +484,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         // The actual view must retain a corrected category/payee after failed validation.
         $oldInput = ['expense_category' => 'rent', 'counterparty_name' => 'Synthetic landlord'];
-        $retryHtml = view('finance/partials/studio_transaction_form', $data);
+        $retryHtml = view('finance/partials/studio_transaction_form', $data + ['financeRetry'=>['draft'=>$oldInput]]);
         $this->assertStringContainsString('selected>Rent</option>', $retryHtml);
         $this->assertStringNotContainsString('selected>Salaries</option>', $retryHtml);
         $retryDoc = new \DOMDocument();
@@ -449,7 +505,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('finance-entry-main', $invoiceHtml);
         $this->assertStringNotContainsString('finance-expense-layout', $invoiceHtml);
 
-        // Case 3: Linked expense edit locks amount_paid to readonly
+        // Case 3: Linked expense displays the reviewed amount and submits no financial terms
         $lockedExpenseData = [
             'studioExpense' => true,
             'studioEditing' => true,
@@ -469,20 +525,24 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
             'currency_options' => ['ILS'],
             'expense_category_options' => ['salaries' => 'Salaries', 'rent' => 'Rent'],
         ];
+        $lockedExpenseData['expenseContext'] = [
+            'transaction_id'=>'EXP-101', 'request_key'=>'key', 'settlement_revision'=>'revision',
+            'facts'=>['total'=>'1000.00', 'paid'=>'1000.00', 'due'=>'0.00'], 'currency'=>'ILS',
+        ];
         $lockedHtml = view('finance/partials/studio_transaction_form', $lockedExpenseData);
-        $this->assertStringContainsString('name="amount_paid" id="entry-amount-paid"', $lockedHtml);
-        $this->assertStringContainsString('readonly', $lockedHtml);
-        $this->assertStringContainsString('selected>Rent</option>', $lockedHtml, 'A salary query preset must not replace the existing record category.');
-        $doc = new \DOMDocument();
-        @$doc->loadHTML($lockedHtml);
-        $paid = (new \DOMXPath($doc))->query('//input[@name="amount_paid"]')->item(0);
-        $this->assertNotNull($paid);
-        $this->assertTrue($paid->hasAttribute('readonly'));
-        $this->assertSame('1000', $paid->getAttribute('value'));
+        $this->assertStringContainsString('<bdi>Rent</bdi>', $lockedHtml, 'A salary query preset must not replace the existing record category.');
+        $this->assertStringContainsString(lang('Finance.paidToDate').' <bdi dir="ltr">1000.00 ILS</bdi>', $lockedHtml);
+        $this->assertStringContainsString('name="expense_notes_only" value="1"', $lockedHtml);
+        $this->assertStringContainsString('name="notes"', $lockedHtml);
+        foreach (['amount_paid','expense_category','description','service_details','amount_original','payment_method'] as $field) {
+            $this->assertStringNotContainsString('name="'.$field.'"', $lockedHtml);
+        }
 
         // Case 4: Lab preset and precedence
         $getCategoryValue = 'laboratory';
         $labData = [
+            'expense_has_settlement_entries' => false, 'expenseContext' => null,
+            'financeRetry' => null,
             'studioExpense' => true,
             'studioEditing' => false,
             'finance' => [],
@@ -503,13 +563,13 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         // 4b: Old input rent beats lab GET preset
         $oldInput = ['expense_category' => 'rent'];
-        $oldRentHtml = view('finance/partials/studio_transaction_form', $labData);
+        $oldRentHtml = view('finance/partials/studio_transaction_form', ['financeRetry'=>['draft'=>$oldInput]] + $labData);
         $this->assertStringContainsString('selected>Rent</option>', $oldRentHtml);
         $this->assertStringNotContainsString('selected>Laboratory</option>', $oldRentHtml);
 
         // 4c: Old input empty beats lab GET preset
         $oldInput = ['expense_category' => ''];
-        $oldEmptyHtml = view('finance/partials/studio_transaction_form', $labData);
+        $oldEmptyHtml = view('finance/partials/studio_transaction_form', ['financeRetry'=>['draft'=>$oldInput]] + $labData);
         $this->assertStringNotContainsString('selected>Laboratory</option>', $oldEmptyHtml);
         $this->assertStringNotContainsString('selected>Rent</option>', $oldEmptyHtml);
         $oldInput = [];

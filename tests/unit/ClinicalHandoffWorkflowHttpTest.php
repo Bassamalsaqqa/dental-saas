@@ -107,7 +107,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'patient_id' => $targetPatient,
             'provider_user_id' => $this->providers[0],
             'appointment_id' => $apptCode,
-            'appointment_date' => date('Y-m-d'),
+            'appointment_date' => \App\Services\ClinicWorkflowFormatter::forClinic($this->db, $targetClinic)->currentDate(),
             'appointment_time' => '10:00:00',
             'status' => $status,
             'appointment_type' => 'consultation',
@@ -374,7 +374,10 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ]);
         $startRes->assertStatus(200);
         $startRes->assertJSONFragment(['success' => true, 'status' => 'in_chair']);
-        $chairRevision = json_decode($startRes->getJSON(), true, 512, JSON_THROW_ON_ERROR)['record_revision'];
+        $started = json_decode($startRes->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+        $chairRevision = $started['record_revision'];
+        $examPath = 'examination/create?patient_id=' . $this->patient . '&appointment_id=' . $aptId . '&return_to=dashboard';
+        self::assertSame(base_url($examPath), $started['encounter_url']);
 
         // INVARIANT CHECK: Start visit must NOT create any examination, invoice, or payment
         $examsAfterStart = $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults();
@@ -388,8 +391,15 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $auditsAfterStart = $this->db->table('activity_logs')->where('entity_id', $aptId)->where('action', 'status')->countAllResults();
         self::assertSame($auditsBefore + 1, $auditsAfterStart);
 
+        $blocked = $this->postTransition($aptId, [
+            'record_revision' => $chairRevision, 'status' => 'completed', 'expected_status' => 'in_chair',
+            'checkout_override' => '1', 'checkout_override_reason' => 'Do not bypass the examination',
+        ]);
+        $blocked->assertStatus(422);
+        $blocked->assertJSONFragment(['requires_override' => false]);
+
         // 2. GET examination/create with patient and appointment context
-        $createGetRes = $this->withSession(session()->get())->get('examination/create?patient_id=' . $this->patient . '&appointment_id=' . $aptId . '&return_to=dashboard');
+        $createGetRes = $this->withSession(session()->get())->get($examPath);
         $createGetRes->assertStatus(200);
         $createBody = (string) $createGetRes->response()->getBody();
         $doc = new \DOMDocument();
@@ -433,7 +443,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertStringContainsString('name="source_provider_user_id" value="' . $this->providers[0] . '"', $createBody);
 
         // 4. Valid examination submission with return_to=dashboard
-        $validRes = $this->postWithCsrf('examination/store', [
+        $examInput = [
             'patient_id' => $this->patient,
             'appointment_id' => $aptId,
             'source_schedule_revision' => '0',
@@ -444,7 +454,27 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             'clinical_findings' => 'Deep carious lesion on tooth #36.',
             'diagnosis' => 'Irreversible pulpitis.',
             'return_to' => 'dashboard',
-        ]);
+        ];
+        foreach (['a         ', 'س'.str_repeat("\u{200B}", 9), 'a'.str_repeat("\u{FEFF}", 9),
+            str_repeat("\u{200F}", 10), "س\u{00A0}\t       ن", ['invalid'], str_repeat('أ', 501)] as $invalid) {
+            $rejected = $this->postWithCsrf('examination/store', ['chief_complaint'=>$invalid, 'after_save'=>'treatment'] + $examInput);
+            $rejected->assertStatus(302);
+            $retryUrl = $rejected->response()->getHeaderLine('Location');
+            self::assertStringStartsWith(base_url('examination/create') . '?retry=', $retryUrl);
+            if (is_string($invalid)) {
+                service('superglobals')->setGlobalArray('post', []);
+                $retryPage = $this->withSession()->get('examination/create?' . parse_url($retryUrl, PHP_URL_QUERY));
+                $retryPage->assertStatus(200);
+                self::assertStringContainsString('>' . $invalid . '</textarea>', (string) $retryPage->response()->getBody());
+            }
+            self::assertSame($examsBefore, $this->db->table('examinations')->where('clinic_id', $this->clinic)->countAllResults());
+        }
+        $this->postTransition($aptId, [
+            'record_revision'=>$chairRevision, 'status'=>'completed', 'expected_status'=>'in_chair',
+            'checkout_override'=>'1', 'checkout_override_reason'=>'Rejected notes cannot unlock completion',
+        ])->assertStatus(422);
+        $examInput['chief_complaint'] = "\u{3000}Toothache\n  lower left\t";
+        $validRes = $this->postWithCsrf('examination/store', $examInput);
         $validRes->assertStatus(302);
         $validRes->assertRedirectTo(base_url('dashboard'));
 
@@ -455,9 +485,16 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             ->get()
             ->getRowArray();
         self::assertNotNull($createdExam);
+        self::assertSame("Toothache\n  lower left", $createdExam['chief_complaint']);
         self::assertSame('pending', $createdExam['status'], 'Examination must be pending; NO auto-signing or auto-completion');
         self::assertSame($this->patient, (int) $createdExam['patient_id']);
         self::assertSame($aptId, (int) $createdExam['appointment_id']);
+
+        $this->withSession(session()->get())->get($examPath)
+            ->assertRedirectTo(base_url('examination/' . $createdExam['id'] . '?return_to=dashboard'));
+        $this->postWithCsrf('examination/store', $examInput)->assertStatus(302);
+        self::assertSame(1, $this->db->table('examinations')->where('clinic_id', $this->clinic)
+            ->where('appointment_id', $aptId)->countAllResults());
 
         // 5. Handoff transition: in_chair -> checkout
         $checkoutRes = $this->postTransition($aptId, [
@@ -630,6 +667,18 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
 
         $allowedPatientRes = $this->withSession(session()->get())->get('patient/' . $this->patient . '?tab=examinations');
         $allowedPatientRes->assertStatus(200);
+    }
+
+    public function testExaminationReturnLoadsPatientWithTreatmentCreation(): void
+    {
+        $this->grantPermission('patients', 'view');
+        $this->grantPermission('treatments', 'create');
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $response = $this->withSession(session()->get())->get("patient/$this->patient?tab=examinations");
+            $response->assertStatus(200);
+            self::assertStringContainsString('patientTreatmentDrawer', (string) $response->response()->getBody());
+        }
     }
 
     public function testExaminationSaveCannotReturnToThePreviouslySelectedPatient(): void
@@ -888,9 +937,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
                 $text = $xpath->evaluate("string(//*[@id='$tab-content'])");
                 self::assertStringNotContainsString('EnteredByClerk', $text);
                 self::assertStringNotContainsString('LaterRename', $text);
-                if ($tab !== 'treatments') self::assertStringContainsString('#'.$examiner.' - Original examiner', $text, $tab);
-                if ($tab !== 'examinations') self::assertStringContainsString('#'.$dentist.' - '.$treatment['treating_name_snapshot'], $text, $tab);
-                if ($tab === 'timeline') self::assertStringContainsString('#'.$dentist.' - Booked provider', $text);
+                if ($tab !== 'treatments') self::assertStringContainsString('Original examiner - #'.$examiner, $text, $tab);
+                if ($tab !== 'examinations') self::assertStringContainsString($treatment['treating_name_snapshot'].' - #'.$dentist, $text, $tab);
+                if ($tab === 'timeline') self::assertStringContainsString('Booked provider - #'.$dentist, $text);
             }
             self::assertStringContainsString(lang('UI.patientLastVisit', [], $locale), $doc->textContent);
         }
@@ -909,12 +958,72 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         ];
     }
 
+    public function testSaveAndTreatCarriesTheNewExamAndVisit(): void
+    {
+        $form = $this->treatmentForm();
+        $visit = $this->createAppointment('in_chair');
+        $query = "patient_id=$this->patient&appointment_id=$visit";
+        $page = $this->withSession()->get("examination/create?$query");
+        self::assertStringContainsString('name="after_save" value="treatment"', $page->getBody());
+        $dom = new \DOMDocument();
+        @$dom->loadHTML($page->getBody());
+        $xpath = new \DOMXPath($dom);
+        $input = [
+            'patient_id'=>$this->patient, 'appointment_id'=>$visit, 'examination_date'=>date('Y-m-d'),
+            'examination_type'=>'follow_up', 'chief_complaint'=>'Synthetic follow-up visit', 'after_save'=>'treatment',
+        ];
+        foreach (['source_provider_user_id'=>(string)$form['treating_user_id'], 'source_schedule_revision'=>'0'] as $key=>$expected) {
+            $controls = $xpath->query("//input[@name='$key']");
+            self::assertSame(1, $controls->length);
+            $input[$key] = $controls->item(0)->getAttribute('value');
+            self::assertSame($expected, $input[$key]);
+        }
+        foreach (['source_provider_user_id'=>'99999999', 'source_schedule_revision'=>'1'] as $key=>$stale) {
+            $missing = $input;
+            unset($missing[$key]);
+            foreach ([$missing, [$key=>$stale] + $input] as $invalid) {
+                $this->postWithCsrf('examination/store', $invalid)->assertRedirect();
+                self::assertSame(0, $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'appointment_id'=>$visit])->countAllResults());
+            }
+        }
+        $response = $this->postWithCsrf('examination/store', $input);
+        $rows = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'appointment_id'=>$visit])->get()->getResultArray();
+        self::assertCount(1, $rows);
+        self::assertSame((int)$form['treating_user_id'], (int)$rows[0]['treating_user_id']);
+        self::assertSame('0', (string)$rows[0]['source_schedule_revision']);
+        $response->assertRedirectTo(base_url("treatment/create?$query&examination_id=" . $rows[0]['id']));
+    }
+
+    public function testTreatmentEntryReusesOnlyOneCurrentVisitExam(): void
+    {
+        $form = $this->treatmentForm();
+        $source = $this->createAppointment('in_chair');
+        $query = "patient_id=$this->patient&appointment_id=$source";
+        $open = fn() => $this->withSession()->get("treatment/create?$query");
+        $cancelled = $this->createExamination(['appointment_id'=>$source,'status'=>'cancelled']);
+        $open()->assertRedirectTo(base_url("examination/create?$query"));
+        $exam = $this->createExamination(['appointment_id'=>$source]);
+        $page = $open();
+        $page->assertOK();
+        self::assertStringContainsString('name="examination_id" value="' . $exam . '"', $page->getBody());
+        $this->createExamination(['appointment_id'=>$source]);
+        $open()->assertRedirectTo(base_url("appointment/$source"));
+        foreach ([$cancelled, $this->createExamination()] as $invalid) {
+            $this->postWithCsrf('treatment/store', $form + [
+                'appointment_id'=>$source, 'examination_id'=>$invalid, 'description'=>'Visit exam check',
+                'source_schedule_revision'=>'0', 'source_provider_user_id'=>$form['treating_user_id'],
+            ])->assertRedirect();
+            self::assertSame(0, $this->db->table('treatments')->where('clinic_id', $this->clinic)->countAllResults());
+        }
+    }
+
     public function testPlannedTreatmentKeepsOneProcedureAndLedgerThroughSchedulingAndCompletionReplay(): void
     {
         $this->grantPermission('inventory', 'view');
         $this->setting('finance_auto_post_inventory_cogs', 1);
         $form = $this->treatmentForm() + ['description'=>'Synthetic treatment plan', 'tooth_number'=>'16'];
         $source = $this->createAppointment('in_chair');
+        $form['examination_id'] = $this->createExamination(['appointment_id'=>$source]);
         $rows = fn(string $table) => $this->db->table($table)->where('clinic_id', $this->clinic)
             ->orderBy('id')->get()->getResultArray();
         $one = static function (string $table) use ($rows): array {
@@ -929,7 +1038,7 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $this->postWithCsrf('treatment/store', $form + [
             'procedure_intent'=>'planned', 'appointment_id'=>(string)$source,
             'source_schedule_revision'=>'0', 'source_provider_user_id'=>$form['treating_user_id'],
-        ])->assertRedirectTo(base_url('treatment'));
+        ])->assertRedirectTo(base_url('examination/' . $form['examination_id']));
         $id = (int)$one('treatments')['id'];
         $path = "treatment/$id";
         $planned = $one('clinical_procedures');
@@ -1033,7 +1142,10 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         self::assertSame(['proposed', 'accepted', 'scheduled', 'in_progress', 'completed'], array_column($history, 'to_status'));
         self::assertSame(array_fill(0, 5, $done['id']), array_column($history, 'procedure_id'));
         self::assertSame($saved['history'], array_slice($history, 0, 3));
-        self::assertSame($saved['ledger'], $ledger());
+        $promoted = $saved['ledger'];
+        $promoted[3][0]['status'] = 'completed';
+        $promoted[3][0]['updated_at'] = $one('clinical_charge_lines')['updated_at'];
+        self::assertSame($promoted, $ledger());
         $completed = $evidence();
         $replay = $complete($revision);
         $replay->assertStatus(409);

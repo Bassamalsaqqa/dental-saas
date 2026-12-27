@@ -5,12 +5,15 @@
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-platform-billing.css') ?>?v=<?= esc(asset_version('assets/css/studio-platform-billing.css')) ?>">
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
-<?php $billingErrors = (array) session('errors'); ?>
+<?php
+$billingErrors = (array) session('errors');
+$back = base_url('controlplane/invoices' . (!empty($selectedClinic) ? '?clinic_id=' . (int)$selectedClinic : ''));
+?>
 <header class="page-title-row">
 <h1>
 <?= esc(lang('Studio.platformInvoiceCreate')) ?>
 </h1>
-<a class="button secondary" href="<?= base_url('controlplane/invoices') ?>">
+<a class="button secondary" href="<?= esc($back, 'attr') ?>">
 <?= esc(lang('Studio.back')) ?>
 </a>
 </header>
@@ -34,7 +37,7 @@
 <form id="invoiceForm" class="studio-form" action="<?= base_url('controlplane/invoices') ?>" method="post" data-unsaved-form<?= !empty($platformOutcome['token']) && !empty(session('_ci_old_input')['post']) ? ' data-recovered' : '' ?> data-prevent-repeat data-pending-text="<?= esc(lang('Studio.submittingForm'), 'attr') ?>">
 <?= csrf_field() ?>
 <?= view('control_plane/invoices/partials/studio_compose_fields', [
-    'clinics'=>$clinics, 'studioIcon'=>$studioIcon, 'invoiceKey'=>$invoiceKey, 'composeDialog'=>false,
+    'clinics'=>$clinics, 'studioIcon'=>$studioIcon, 'invoiceKey'=>$invoiceKey, 'composeDialog'=>false, 'back'=>$back, 'selectedClinic'=>$selectedClinic ?? 0,
 ]) ?>
 </form>
 <dialog id="form-discard-dialog" class="help-dialog" aria-labelledby="discard-title">

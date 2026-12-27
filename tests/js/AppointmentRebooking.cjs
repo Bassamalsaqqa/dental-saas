@@ -6,6 +6,7 @@ const source = fs.readFileSync('public/assets/js/studio-booking.js', 'utf8');
 
 class Field extends EventTarget {
     constructor(value = '') { super(); this.value = value; this.hidden = true; }
+    removeAttribute(key) { delete this[key]; }
     closest() { return null; }
     replaceChildren(...options) { this.value = options.find(option => option.selected)?.value ?? ''; }
     focus() { this.focused = true; }
@@ -41,7 +42,7 @@ class Option {
         await new Promise(resolve => setImmediate(resolve));
     }
     assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), {
-        date: date.value, duration: '45', provider_user_id: '2', room_id: '31', intent: 'upcoming'
+        date: date.value, duration: '45', partial: '1', intent: 'upcoming'
     });
     await slots(0, '11:15', '11:45');
     assert.equal(time.value, '11:15');
@@ -66,5 +67,49 @@ class Option {
     await slots(4);
     assert(suggestion.hidden && !time.value);
     assert.equal(controls['booking-slot-feedback'].textContent, 'No times');
+    room.value = '';
+    room.dispatchEvent(new Event('change'));
+    requests[5].resolve({ok:false, json:async () => ({error:'Try again'})});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(controls['booking-slot-retry'].hidden, false);
+    controls['booking-slot-retry'].dispatchEvent(new Event('click'));
+    await slots(6, '11:45');
+    assert.equal(time.value, '11:45');
+    assert.equal(room.value, '');
+    assert.equal(provider.value, '3');
+    for (const moved of [false, true]) {
+        const alert = {id:'edit-time-error'};
+        const choice = new Field(), editTime = new Field();
+        let available = '11:45';
+        choice.setAttribute = (key, value) => { choice[key] = value; };
+        editTime.form = new Field();
+        const edit = {...controls, appointmentTime:editTime, 'edit-time-error':alert, 'booking-slot-suggestion':choice,
+            'booking-config':Object.assign(new Field(), {textContent:JSON.stringify({
+                ...JSON.parse(controls['booking-config'].textContent), editing:true
+            })})};
+        const document = {activeElement:alert, getElementById:id => edit[id], addEventListener() {},
+            querySelector: () => new Field('2')};
+        vm.runInNewContext(source, {
+            document, window:{}, location:{origin:'https://synthetic.invalid'}, URL, Event, Option, AbortController,
+            fetch:async () => ({ok:true, json:async () => [{value:available, display:available}]})
+        });
+        if (moved) document.activeElement = date;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(choice.hidden, false);
+        assert.equal(Boolean(choice.focused), !moved);
+        if (!moved) assert.equal(choice['aria-describedby'], alert.id);
+        assert.equal(editTime.value, '');
+        choice.dispatchEvent(new Event('click'));
+        assert.equal(editTime.value, '11:45');
+        available = '12:00';
+        choice.focused = false;
+        document.activeElement = editTime;
+        editTime.form.dispatchEvent(new Event('studio:refresh-slots'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(choice.hidden, false);
+        assert.equal(choice.value, '12:00');
+        assert.equal(choice['aria-describedby'], undefined);
+        assert.equal(choice.focused, false);
+    }
     console.log('Replacement slot selection and conflict recovery passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

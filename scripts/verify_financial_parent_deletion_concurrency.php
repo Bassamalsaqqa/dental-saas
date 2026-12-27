@@ -30,7 +30,7 @@ foreach ($db->query('SHOW GRANTS')->getResultArray() as $grantRow) {
         throw new RuntimeException('Excessive synthetic grants.');
     }
 }
-if (!method_exists(\App\Models\FinanceModel::class, 'lockInvoiceCreationIdentity')) {
+if (!method_exists(\App\Models\FinanceModel::class, 'lockFinanceCreationIdentity')) {
     throw new RuntimeException('Reviewed invoice creation lock callback is absent.');
 }
 $db->query('SET SESSION innodb_lock_wait_timeout=8');
@@ -66,9 +66,9 @@ if (($argv[2] ?? '') === 'worker') {
         if ($slot === 'create') {
             $model = new class($db, $manifest) extends \App\Models\FinanceModel {
                 public function __construct($db, private string $barrier) { parent::__construct($db); }
-                protected function lockInvoiceCreationIdentity(array $data): array
+                protected function lockFinanceCreationIdentity(array $data): array
                 {
-                    $data = parent::lockInvoiceCreationIdentity($data);
+                    $data = parent::lockFinanceCreationIdentity($data);
                     if ((int) $this->db->transDepth !== 1) { throw new RuntimeException('Creator transaction not owned.'); }
                     file_put_contents($this->barrier . '.parents-locked', 'clinic/patient/examination locked before insert', LOCK_EX);
                     parentDeletionRaceWait($this->barrier . '.release');

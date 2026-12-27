@@ -76,6 +76,47 @@ class ClinicRoomLifecycleService
         }
     }
 
+    /** A suggestion only. Never alter a visit, a room's capacity or a doctor's eligibility. */
+    public function prefer(int $clinic, int $actor, mixed $doctorId, mixed $roomId, string $revision): void
+    {
+        $doctor = ClinicSchedulingSettings::positiveInt($doctorId);
+        $room = $roomId === '' ? null : ClinicSchedulingSettings::positiveInt($roomId);
+        if (!$doctor || ($roomId !== '' && !$room)) throw new DomainException('invalidInput');
+        if ($this->db->transDepth !== 0 || !$this->db->transStatus() || !$this->db->transBegin()) {
+            throw new DomainException('saveFailed');
+        }
+        try {
+            $this->lockState($clinic, $actor);
+            $this->authorize($clinic, $actor);
+            if (!$this->schemaReady()) throw new DomainException('schemaMissing');
+            $directory = new ProviderDirectoryService($this->db);
+            if (!$directory->findBookable($clinic, $doctor, true)) throw new DomainException('invalidInput');
+            $rooms = (new ClinicRoomDirectoryService($this->db))->listActive($clinic);
+            $preferences = (new ClinicSchedulingSettings($this->db))->get($clinic, 'doctor_room_preferences', []);
+            if (!is_array($preferences)) throw new DomainException('invalidInput');
+            RecordRevision::check($revision, ClinicSettingsReview::roomPreference($clinic, $doctor, $preferences, $rooms));
+            if ($room && !in_array($room, array_map('intval', array_column($rooms, 'id')), true)) {
+                throw new DomainException('invalidInput');
+            }
+            $old = $preferences[$doctor] ?? null;
+            if ($room !== $old) {
+                if ($room) $preferences[$doctor] = $room;
+                else unset($preferences[$doctor]);
+                if (!(new \App\Models\SettingsModel($this->db))->setSetting('doctor_room_preferences', $preferences, 'json')) {
+                    throw new RuntimeException('Preference save failed');
+                }
+                $this->audit($clinic, $actor, 'preference', (int)($room ?? $old),
+                    ['doctor_id'=>$doctor, 'room_id'=>$old], ['doctor_id'=>$doctor, 'room_id'=>$room]);
+            }
+            if ($this->db->transDepth !== 1 || !$this->db->transStatus() || !$this->db->transCommit()) {
+                throw new RuntimeException('Preference commit failed');
+            }
+        } catch (\Throwable $e) {
+            if ($this->db->transDepth > 0) $this->db->transRollback();
+            throw $e;
+        }
+    }
+
     public function retire(int $clinicId, int $actorId, array $input, ?array $proof = null): array
     {
         if ($this->db->transDepth !== 0) throw new DomainException('saveFailed');
@@ -129,15 +170,8 @@ class ClinicRoomLifecycleService
 
     protected function authorize(int $clinicId, int $actorId): void
     {
-        $auth = new \App\Libraries\IonAuth();
-        if ($clinicId <= 0 || $actorId <= 0 || !$auth->loggedIn() || (int) $auth->getUserId() !== $actorId
-            || (int) session('active_clinic_id') !== $clinicId || session('global_mode') === true
-            || session('is_impersonating') === true || (int) session('impersonated_clinic_id') > 0
-            || \App\Libraries\ApiRuntimeContext::getUserId() !== null || \App\Libraries\ApiRuntimeContext::getClinicId() !== null) throw new DomainException('forbidden');
-        $user = $this->db->query('SELECT id, active FROM users WHERE id = ? FOR UPDATE', [$actorId])->getRowArray();
-        $member = $this->db->query('SELECT cu.role_id, cu.status, r.is_active, r.slug, r.clinic_id AS role_clinic_id FROM clinic_users cu JOIN roles r ON r.id=cu.role_id WHERE cu.clinic_id=? AND cu.user_id=? FOR UPDATE', [$clinicId, $actorId])->getRowArray();
-        if (!$user || (int) $user['active'] !== 1 || !$member || $member['status'] !== 'active' || (int) $member['is_active'] !== 1
-            || $member['slug'] === 'super_admin' || ($member['role_clinic_id'] !== null && (int) $member['role_clinic_id'] !== $clinicId)) throw new DomainException('forbidden');
-        if (!$this->db->query("SELECT rp.permission_id FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND rp.granted=1 AND p.module='settings' AND p.action IN ('edit','update') FOR UPDATE", [(int) $member['role_id']])->getRowArray()) throw new DomainException('forbidden');
+        if ((new PermissionService($this->db))->schedulingActor($clinicId, true) !== $actorId) {
+            throw new DomainException('forbidden');
+        }
     }
 }

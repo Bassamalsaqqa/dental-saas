@@ -1,3 +1,61 @@
+window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
+    let handoff, stopFallback, loading = false, failures = 0;
+    const labels = JSON.parse(reminder.dataset.receiptHandoff);
+    const status = reminder.querySelector('[data-invoice-status]');
+    const retry = reminder.querySelector('[data-invoice-retry]');
+    const open = () => !paymentDrawer || paymentDrawer.getAttribute('aria-hidden') === 'false';
+    const form = reminder.closest('form');
+    const type = form.elements.transaction_type;
+    const separate = reminder.querySelector('[data-invoice-separate]');
+    if (form.elements.after_payment && separate) {
+        const preview = form.elements.payment_preview;
+        const syncPreview = () => { preview.disabled = type.value !== 'payment'; };
+        syncPreview();
+        type.addEventListener('change', syncPreview);
+        const fallback = () => {
+            separate.disabled = reminder.querySelector('[data-invoice-fallback]').hidden = preview.disabled;
+            if (separate.disabled) separate.checked = false;
+        };
+        fallback();
+        type.addEventListener('change', fallback);
+        form.addEventListener('submit', event => {
+            if (!handoff && type.value === 'payment' && !separate.checked) {
+                event.preventDefault();
+                separate.focus();
+            }
+        }, true);
+        stopFallback = () => type.removeEventListener('change', fallback);
+    }
+    const sync = async () => {
+        if (!open()) return handoff?.close();
+        if (handoff) return handoff.open();
+        if (loading) return;
+        loading = true;
+        status.textContent = labels.loading;
+        if (document.activeElement === retry) status.focus();
+        retry.hidden = true;
+        try {
+            // A failed module fetch can be cached for the lifetime of the page.
+            const url = new URL(reminder.dataset.module, document.baseURI);
+            if (failures) url.searchParams.set('retry', failures);
+            await import(url.href);
+            if (!open()) return;
+            handoff = window.initReceiptHandoff(form, reminder);
+            stopFallback?.();
+            retry.removeEventListener('click', sync);
+        } catch {
+            failures++;
+            status.textContent = labels.loadFailed;
+            retry.hidden = false;
+        } finally {
+            loading = false;
+        }
+    };
+    retry.addEventListener('click', sync);
+    if (paymentDrawer) new MutationObserver(sync).observe(paymentDrawer, { attributes:true, attributeFilter:['aria-hidden'] });
+    sync();
+};
+
 (() => {
   // Fresh web inputs must already fit the displayed scale.
   const scaled = (value, places) => {
@@ -50,13 +108,42 @@
     const providerPreview = section.querySelector('[id$="splitProviderPreview"]');
     const clinicPreview = section.querySelector('[id$="splitClinicPreview"]');
     const grossCents = () => scaled(grossInput?.value, 2) ?? 0n;
-    const share = (gross, row) => providerShareCents(gross,
-      row.querySelector('.provider-split-mode').value, row.querySelector('.provider-split-value').value);
+    const share = (gross, row) => {
+      const mode = row.querySelector('.provider-split-mode').value;
+      const basis = row.querySelector('[name^="provider_earning_basis"]');
+      if (basis) {
+        const staff = row.querySelector('.provider-type-select').value === 'user';
+        const doctor = row.querySelector('.provider-user-select');
+        const label = row.querySelector('[data-collected]');
+        const fields = basis.form.elements;
+        const selected = staff && mode === 'percent' && fields.transaction_type?.value === 'invoice'
+          ? [...basis.form.querySelectorAll('[data-clinical-charge-line]:checked:enabled')] : [];
+        const current = doctor.selectedOptions[0]?.dataset.basis;
+        const frozen = selected[0]?.dataset.completionBasis;
+        const verified = selected.length && ['collected','completed'].includes(frozen) &&
+          selected.every(box => box.dataset.completedProvider === doctor.value && box.dataset.completionBasis === frozen);
+        const review = staff && doctor.value && mode === 'percent' && (selected.length ? !verified : current !== 'collected');
+        basis.value = review ? '' : verified ? frozen : 'collected';
+        label.textContent = review ? label.dataset.review : mode === 'percent' ? ' · ' + label.dataset[basis.value] : '';
+        row.querySelector('.provider-split-value').setCustomValidity(review && fields.provider_split_enabled.checked ? label.dataset.review : '');
+        if (review) return 0n;
+        if (mode === 'percent' && basis.value === 'collected' && basis.form.elements.transaction_type?.value === 'invoice') {
+          const paid = fields.initial_receipt?.checked ? scaled(fields.initial_payment_amount?.value, 2) ?? 0n : 0n;
+          const rate = scaled(fields.exchange_rate?.value || '1', 6) ?? 0n;
+          const collected = fields.initial_receipt?.checked ? (paid * rate + 500000n) / 1000000n
+            : scaled(basis.form.dataset.appliedCredit, 2) ?? 0n;
+          if (collected < gross) gross = collected;
+        }
+      }
+      return providerShareCents(gross, mode, row.querySelector('.provider-split-value').value);
+    };
 
     const updateSummary = () => {
       const gross = grossCents();
       let total = 0n;
       const rows = allocationsList.querySelectorAll('.provider-allocation-row');
+      const totals = grossPreview?.closest?.('dl');
+      totals?.classList.toggle('hidden', rows.length < 2);
       rows.forEach((row, index) => {
         const cents = share(gross, row);
         total += cents;
@@ -68,7 +155,7 @@
         });
         const remove = row.querySelector('.provider-remove-row');
         remove.disabled = rows.length <= 1;
-        remove.classList.toggle('opacity-50', remove.disabled);
+        remove.classList.toggle('hidden', remove.disabled);
       });
       if (total > gross) total = gross;
       if (grossPreview) grossPreview.textContent = money(gross);
@@ -136,24 +223,178 @@
 
   // Number fields can discard Arabic digits before input fires. A drawer can open
   // before the deferred Studio script or its lazy invoice lookup has loaded.
+  const decimalInput = (field, requirePositive = false) => {
+    if (!field || (field.type !== 'number' && !field.name?.startsWith('line_prices['))) return;
+    field.type = 'text';
+    field.dir = 'ltr';
+    field.inputMode = 'decimal';
+    const positive = !requirePositive ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
+    field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
+    field.addEventListener('input', () => {
+      const latin = window.StudioDigits?.(field.value) ?? field.value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15));
+      const normalized = latin.replace(/٫/g, '.');
+      if (normalized === field.value) return;
+      const caret = field.selectionStart;
+      field.value = normalized;
+      field.setSelectionRange(caret, caret);
+    }, true);
+  };
   window.initReceiptMoneyInputs = form => {
-    const {amount_original: amount, exchange_rate: rate} = form.elements;
-    for (const field of [amount, rate]) {
-      if (field?.type !== 'number') continue;
-      field.type = 'text';
-      field.dir = 'ltr';
-      field.inputMode = 'decimal';
-      const positive = field === amount ? '' : String.raw`(?!0*(?:\.0{1,2})?$)`;
-      field.pattern = positive + String.raw`(?:[0-9]+(?:\.[0-9]{1,2})?|\.[0-9]{1,2})`;
-      field.addEventListener('input', () => {
-        const latin = window.StudioDigits?.(field.value) ?? field.value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15));
-        const normalized = latin.replace(/٫/g, '.');
-        if (normalized === field.value) return;
-        const caret = field.selectionStart;
-        field.value = normalized;
-        field.setSelectionRange(caret, caret);
-      }, true);
-    }
+    decimalInput(form.elements.amount_original);
+    decimalInput(form.elements.exchange_rate, true);
+  };
+
+  const bindCheckoutCredit = (form, offer, cash, total, currency, base, refresh) => {
+    const patient = form.elements.patient_id;
+    const toggle = offer.querySelector('[data-use-credit]');
+    const label = toggle.closest('label');
+    const panel = offer.querySelector('fieldset');
+    const rows = panel.querySelector('[data-credit-rows]');
+    const status = offer.querySelector('[role="status"]');
+    const retry = offer.querySelector('button');
+    const confirm = panel.querySelector('[type="checkbox"]');
+    const [used, due] = panel.querySelectorAll('output bdi');
+    let draft = JSON.parse(offer.dataset.draft);
+    const reviewedTotal = panel.querySelector('[name="initial_credit[total]"]');
+    const reviewedUse = panel.querySelector('[name="initial_credit[used]"]');
+    let active = '', inputs = [], edited = false, generation = 0;
+    const preview = () => {
+      panel.hidden = panel.disabled = !toggle.checked;
+      for (const {input, name} of inputs) input.name = toggle.checked ? name : '';
+      if (!toggle.checked) {
+        confirm.checked = false;
+        form.dataset.appliedCredit = '';
+        return;
+      }
+      const balance = scaled(total.value, 2) || 0n;
+      let left = balance, invalid = false;
+      for (const {input, free} of inputs) {
+        if (!edited) {
+          const amount = left < free ? left : free;
+          input.value = amount ? money(amount) : '';
+        }
+        const amount = scaled(input.value || '0', 2);
+        const error = amount === null || amount > free || (amount > 0n && amount > left) || (input.value !== '' && !amount);
+        invalid ||= error;
+        input.setCustomValidity(error ? offer.dataset.error : '');
+        left -= amount || 0n;
+      }
+      const valid = !invalid && left >= 0n && left < balance;
+      const applied = valid ? money(balance - left) : '';
+      if (reviewedTotal.value !== total.value) confirm.checked = false;
+      reviewedTotal.value = total.value;
+      reviewedUse.value = applied;
+      confirm.setCustomValidity(valid ? '' : offer.dataset.error);
+      used.textContent = valid ? applied + ' ' + base : '—';
+      due.textContent = valid ? money(left) + ' ' + base : '—';
+      form.dataset.appliedCredit = applied;
+    };
+    const sync = async () => {
+      const eligible = form.elements.transaction_type.value === 'invoice' && currency.value === base;
+      const id = eligible && !patient.disabled && /^[1-9]\d*$/.test(patient.value) ? patient.value : '';
+      // Searching temporarily clears the picker. Escape restores the same selection.
+      if (eligible && !id && active) {
+        offer.hidden = panel.disabled = true;
+        form.dataset.appliedCredit = '';
+        return;
+      }
+      if (id === active) {
+        if (id && (!label.hidden || !retry.hidden || status.textContent)) offer.hidden = false;
+        return preview();
+      }
+      if (active) draft = {};
+      const request = ++generation;
+      const reset = toggle.checked;
+      active = id;
+      toggle.checked = false;
+      offer.hidden = !id;
+      retry.hidden = label.hidden = true;
+      inputs = [];
+      rows.replaceChildren();
+      preview();
+      if (reset) refresh();
+      if (!id) return;
+      status.textContent = offer.dataset.loading;
+      try {
+        const response = await fetch(offer.dataset.creditOffer + '/' + id, {cache:'no-store', redirect:'error'});
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (request !== generation) return;
+        status.textContent = '';
+        if (data.unit !== base || !data.rows.length) {
+          offer.hidden = true;
+          return;
+        }
+        // Never restore just the surviving part of a rejected distribution.
+        const revisions = new Map(data.rows.map(row => [String(row.id), row.revision]));
+        if (Object.entries(draft).some(([key, row]) => revisions.get(key) !== row.revision)) draft = {};
+        let available = 0n;
+        edited = false;
+        for (const row of data.rows) {
+          const free = BigInt(row.free);
+          available += free;
+          const field = document.createElement('label');
+          field.className = 'form-field';
+          const caption = document.createElement('bdi');
+          caption.textContent = [row.number, row.date, money(free) + ' ' + base].join(' · ');
+          const name = 'initial_credit[rows][' + row.id + ']';
+          const input = document.createElement('input');
+          input.type = 'number';
+          decimalInput(input, true);
+          if (Object.hasOwn(draft, row.id)) {
+            input.value = draft[row.id].amount;
+            edited = true;
+          }
+          const revision = document.createElement('input');
+          revision.type = 'hidden';
+          revision.name = name + '[revision]';
+          revision.value = row.revision;
+          field.append(caption, input, revision);
+          rows.append(field);
+          inputs.push({input, free, name:name + '[amount]'});
+        }
+        draft = {};
+        panel.querySelector('[data-credit-limit]').hidden = !data.limited;
+        label.querySelector('bdi').textContent = money(available) + ' ' + base;
+        label.hidden = false;
+        toggle.checked = edited && !cash.checked;
+        if (toggle.checked) refresh();
+      } catch {
+        if (request !== generation) return;
+        status.textContent = offer.dataset.failed;
+        retry.hidden = false;
+      }
+    };
+    retry.addEventListener('click', () => { active = ''; sync(); });
+    toggle.addEventListener('change', () => {
+      if (toggle.checked && cash.checked) {
+        cash.checked = false;
+        cash.dispatchEvent(new Event('change'));
+      } else refresh();
+    });
+    cash.addEventListener('change', () => { if (cash.checked) toggle.checked = false; });
+    rows.addEventListener('input', () => {
+      edited = true;
+      confirm.checked = false;
+      form.dispatchEvent(new CustomEvent('finance:totalsUpdated'));
+    });
+    patient.addEventListener('change', () => {
+      // The picker emits change for Clear and patientselection during a temporary search.
+      if (!patient.value) {
+        generation++;
+        active = '';
+        draft = {};
+        inputs = [];
+        edited = toggle.checked = confirm.checked = false;
+        offer.hidden = label.hidden = retry.hidden = true;
+        status.textContent = label.querySelector('bdi').textContent = '';
+        rows.replaceChildren();
+        preview();
+      }
+      refresh();
+    });
+    patient.addEventListener('patientselection', refresh);
+    form.addEventListener('finance:totalsUpdated', sync, true);
   };
 
   const initForm = (target) => {
@@ -169,6 +410,9 @@
     const currencySelect = field('#currencySelect, [name="currency"]');
     const convertedOutput = field('[data-finance-converted], #amountConverted');
     const discountInput = field('#discountAmount, [name="discount_amount"]');
+    const discountMode = field('[name="discount_mode"]');
+    const discountError = field('[data-discount-error]');
+    if (discountMode) decimalInput(discountInput);
     const taxInput = field('#taxPercentage, [name="tax_percentage"]');
     const totalOutput = field('[data-finance-total], #totalAmountLive');
     const methodSelect = field('#paymentMethod, [name="payment_method"]');
@@ -181,6 +425,12 @@
     const chargePicker = field('[data-clinical-charge-picker]');
     const chargeTotal = field('[data-clinical-charge-total]');
     const chargeCheckboxes = Array.from(form.querySelectorAll('[data-clinical-charge-line]'));
+    const prices = new Map();
+    for (const editor of form.querySelectorAll('[data-line-editor]')) {
+      const price = editor.querySelector('input[required]');
+      decimalInput(price);
+      prices.set(editor.dataset.lineEditor, {editor, price});
+    }
     const optionalToggle = field('[data-finance-optional-toggle]');
     const optionalSections = Array.from(form.querySelectorAll('[data-finance-optional]'));
     const optionalChevron = field('[data-finance-optional-chevron]');
@@ -188,11 +438,31 @@
     const dueDateField = field('[data-finance-due-date-field]');
     const expenseStatusSelect = field('[data-expense-payment-status]');
 
+    form.addEventListener('invalid', event => {
+      const panel = event.target.closest('details.finance-entry-details');
+      if (panel) panel.open = true;
+    }, true);
     const receiptSection = field('[data-initial-receipt-section]');
     const receiptCheckbox = field('[data-initial-receipt]');
     const receiptAmount = field('[data-initial-payment-amount]');
+    const creditOffer = field('[data-credit-offer]');
 
+    const remaining = field('[data-checkout-balance]');
     const baseCurrency = form.getAttribute('data-base-currency') || 'ILS';
+    if (remaining && receiptAmount) {
+      decimalInput(receiptAmount, true);
+      const unit = field('[data-receipt-unit]');
+      const preview = () => {
+        unit.textContent = currencySelect.value;
+        const received = window.financeReceiptPreview(receiptAmount.value, currencySelect.value === baseCurrency ? '1' : rateInput?.value);
+        const left = window.financeRemainderPreview(totalOutput.value, received);
+        const error = !receiptAmount.disabled && receiptAmount.value && totalOutput.value && !left ? remaining.dataset.error : '';
+        receiptAmount.setCustomValidity(error);
+        remaining.textContent = error || (left ? remaining.dataset.label + ' · \u2066' + left + ' ' + baseCurrency + '\u2069' : '');
+      };
+      receiptAmount.addEventListener('input', preview);
+      form.addEventListener('finance:totalsUpdated', preview);
+    }
 
     const historical = form.hasAttribute('data-historical-expense');
     const booking = form.dataset;
@@ -217,7 +487,22 @@
         return;
       }
       const amount = scaled(convertedOutput?.value, 2);
-      const discount = scaled(discountInput?.value || '0', 2);
+      let discount = scaled(discountInput?.value || '0', 2);
+      if (discountMode && discountInput) {
+        const duplicate = discount > 0n && selectedChargeLines().some(line => line.dataset.discounted === '1');
+        const invalid = discount === null || (discountMode.value === 'percent' && discount > 10000n);
+        const message = duplicate ? discountMode.dataset.lineDiscount : invalid ? discountMode.dataset.invalid : '';
+        discountInput.setCustomValidity(message);
+        if (discountError) {
+          discountError.textContent = message;
+          discountError.hidden = !message;
+        }
+        if (duplicate) discount = null;
+        if (discountMode.value === 'percent') {
+          discount = discount !== null && discount <= 10000n && amount !== null
+            ? (amount * discount + 5000n) / 10000n : null;
+        }
+      }
       const percent = scaled(taxInput?.value || '0', 2);
       let preview = '';
       if (amount !== null && discount !== null && discount <= amount && percent !== null
@@ -304,7 +589,7 @@
       const expenseStatus = expenseStatusSelect?.value || '';
       const showPaidDate = expenseStatus
         ? ['paid', 'partial'].includes(expenseStatus)
-        : ['payment', 'refund', 'adjustment'].includes(transactionType);
+        : ['payment', 'refund', 'adjustment'].includes(transactionType) || (transactionType === 'invoice' && receiptCheckbox?.checked);
       const showDueDate = expenseStatus
         ? ['pending', 'partial'].includes(expenseStatus)
         : transactionType === 'invoice';
@@ -328,12 +613,44 @@
     const selectedChargeLines = () => chargeCheckboxes.filter((checkbox) => !checkbox.disabled && checkbox.checked);
 
     let pickerLockedAmount = false;
-    let pickerDetails = null;
+    const chargeLabels = selected => selected.map(box => box.dataset.label || '').filter(Boolean).join('\n');
+    let pickerDetails = chargeLabels(selectedChargeLines());
+    let discountDrafts = {};
+    let invoiceMode = discountMode?.value;
+    let previousMode;
+    const syncDiscount = () => {
+      if (!discountMode || !discountInput) return;
+      const invoice = transactionTypeSelect?.value === 'invoice';
+      if (invoice && previousMode === 'other') discountMode.value = invoiceMode;
+      discountMode.disabled = discountMode.hidden = !invoice;
+      if (invoice) invoiceMode = discountMode.value;
+      else discountMode.value = 'amount';
+      const mode = invoice ? invoiceMode : 'other';
+      if (previousMode && previousMode !== mode) {
+        discountDrafts[previousMode] = discountInput.value;
+        discountInput.value = discountDrafts[mode] || '';
+      }
+      previousMode = mode;
+    };
+    discountMode?.addEventListener('change', () => { syncDiscount(); updateConverted(); });
     const syncClinicalChargePicker = () => {
+      syncDiscount();
       const transactionType = transactionTypeSelect?.value || form.querySelector('[name="transaction_type"][type="hidden"]')?.value || '';
       const isInvoice = transactionType === 'invoice';
+      const collecting = isInvoice && receiptCheckbox?.checked;
+      const usingCredit = isInvoice && creditOffer?.querySelector('[data-use-credit]').checked;
       const invoiceHelp = field('[data-invoice-only]');
-      if (invoiceHelp) invoiceHelp.hidden = !isInvoice;
+      if (invoiceHelp) invoiceHelp.hidden = !isInvoice || collecting || usingCredit;
+      const label = field('[data-method-label]');
+      if (label) label.textContent = isInvoice && !collecting ? label.dataset.expected : label.dataset.method;
+      const detail = field('[data-receipt-detail]');
+      if (detail) detail.hidden = !collecting;
+      const submit = field('[data-invoice-label]') || (transactionTypeSelect && form.closest('#finance-create-dialog')?.querySelector('[data-native-submit]'));
+      if (submit) {
+        submit.dataset.defaultLabel ??= submit.textContent;
+        submit.textContent = collecting ? submit.dataset.checkoutLabel : usingCredit ? creditOffer.dataset.submit : isInvoice ? submit.dataset.invoiceLabel
+          : transactionType === 'payment' ? submit.dataset.paymentLabel : submit.dataset.defaultLabel;
+      }
       const paymentHelp = field('[data-payment-only]');
       if (paymentHelp) paymentHelp.hidden = transactionType !== 'payment';
       if (chargePicker) {
@@ -341,6 +658,13 @@
       }
       chargeCheckboxes.forEach((checkbox) => {
         checkbox.disabled = !isInvoice || checkbox.hasAttribute('data-unsupported-unit');
+        const fields = prices.get(checkbox.value);
+        if (fields) {
+          const hide = checkbox.disabled || !checkbox.checked;
+          fields.editor.hidden = hide;
+          fields.price.setCustomValidity('');
+          for (const input of fields.editor.querySelectorAll('input')) input.disabled = hide;
+        }
         checkbox.setCustomValidity('');
       });
 
@@ -358,8 +682,22 @@
       const currencies = new Set(selected.map(checkbox => checkbox.dataset.currency));
       const unit = selected[0]?.dataset.currency;
       chargeCurrency = currencies.size === 1 && unit && currencyOptions.some(option => option.value === unit) ? unit : null;
-      const sum = selected.reduce((value, checkbox) => value + scaled(checkbox.dataset.amount, 2), 0n);
-      if (sum <= 0n) chargeCurrency = null;
+      let sum = 0n;
+      let invalidPrice;
+      for (const box of selected) {
+        const price = prices.get(box.value)?.price;
+        const amount = scaled(price?.value ?? box.dataset.amount, 2);
+        if (amount === null) invalidPrice ??= price;
+        else sum += amount;
+      }
+      if (sum <= 0n || sum > 999999999999n) {
+        invalidPrice ??= prices.get(selected[0]?.value)?.price;
+        chargeCurrency = null;
+      }
+      if (invalidPrice) {
+        invalidPrice.setCustomValidity(chargePicker.dataset.priceError);
+        chargeCurrency = null;
+      }
       if (selected.length && chargePicker && chargePicker.dataset.reselect !== '1') {
         chargePicker.dataset.reselect = '1';
         const source = field('[name="source_modal"]');
@@ -372,7 +710,7 @@
       }
       const needsSelection = isInvoice && chargePicker?.dataset.reselect === '1' && !selected.length;
       invalidSelection = needsSelection || (selected.length > 0 && !chargeCurrency);
-      if (invalidSelection && selected.length) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
+      if (invalidSelection && selected.length && !invalidPrice) selected[0].setCustomValidity(chargePicker.dataset.currencyError);
       if (chargePicker?.dataset.reselect === '1') {
         amountInput.setCustomValidity(needsSelection ? chargePicker.dataset.currencyError : '');
         amountInput.required = !needsSelection;
@@ -385,7 +723,7 @@
         option.disabled = chargeCurrency !== null && option.value !== chargeCurrency;
       });
       if (chargeTotal) {
-        chargeTotal.textContent = needsSelection ? '' : invalidSelection ? chargePicker.dataset.currencyError
+        chargeTotal.textContent = needsSelection || invalidPrice ? '' : invalidSelection ? chargePicker.dataset.currencyError
           : chargeCurrency ? chargeCurrency + ' ' + total : '0.00';
       }
 
@@ -405,8 +743,8 @@
             window.jQuery(serviceTypeSelect).val('treatment').trigger('change');
           }
         }
-        if (serviceDetailsField && !serviceDetailsField.readOnly) {
-          pickerDetails = selected.map((checkbox) => checkbox.dataset.label || '').filter(Boolean).join('\n');
+        if (serviceDetailsField && !serviceDetailsField.readOnly && (!serviceDetailsField.value || serviceDetailsField.value === pickerDetails)) {
+          pickerDetails = chargeLabels(selected);
           serviceDetailsField.value = pickerDetails;
         }
       } else {
@@ -415,7 +753,7 @@
           amountInput.value = '';
           pickerLockedAmount = false;
         }
-        if (pickerDetails !== null && serviceDetailsField.value === pickerDetails) serviceDetailsField.value = '';
+        if (pickerDetails && serviceDetailsField?.value === pickerDetails) serviceDetailsField.value = '';
         pickerDetails = null;
       }
 
@@ -433,6 +771,7 @@
       updateConverted();
     });
 
+    if (creditOffer) bindCheckoutCredit(form, creditOffer, receiptCheckbox, totalOutput, currencySelect, baseCurrency, syncClinicalChargePicker);
     receiptCheckbox?.addEventListener('change', () => {
       syncClinicalChargePicker();
       toggleTransactionDates();
@@ -444,6 +783,7 @@
     });
     expenseStatusSelect?.addEventListener('change', toggleTransactionDates);
     chargeCheckboxes.forEach((checkbox) => checkbox.addEventListener('change', syncClinicalChargePicker));
+    for (const {price} of prices.values()) price.addEventListener('input', syncClinicalChargePicker);
 
     if (window.jQuery) {
       if (currencySelect) {
@@ -486,6 +826,14 @@
         setOptionalDetails(optionalToggle.getAttribute('aria-expanded') === 'true');
       }
     };
+
+    if (discountMode) form.addEventListener('reset', event => setTimeout(() => {
+      if (event.defaultPrevented) return;
+      discountDrafts = {};
+      previousMode = undefined;
+      invoiceMode = discountMode.value;
+      recomputeAll();
+    }, 0));
 
     const notifyInitialValuesReady = () => {
       form.dispatchEvent(new Event('studio:initial-values-ready', { bubbles: true }));

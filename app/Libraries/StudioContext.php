@@ -9,6 +9,17 @@ final class StudioContext
 {
     public static function marker(?object $owner = null): string
     {
+        return self::digest($owner, true);
+    }
+
+    /** An exact patient creation retry may follow a return to the same membership. */
+    public static function registrationReplayMarker(): string
+    {
+        return self::digest(null, false);
+    }
+
+    private static function digest(?object $owner, bool $bindClinicVisit): string
+    {
         $read = static fn (string $key) => $owner === null ? session($key) : $owner->get($key);
         $acting = $read('is_impersonating') === true;
         $global = $read('global_mode') === true;
@@ -27,6 +38,8 @@ final class StudioContext
         }
         if ($acting) {
             $parts[] = $read('impersonation_visit')['id'] ?? '';
+        } elseif ($bindClinicVisit && !$global && ($visit = $read('clinic_visit_id')) !== null) {
+            $parts[] = $visit;
         }
 
         return hash('sha256', implode(':', $parts));

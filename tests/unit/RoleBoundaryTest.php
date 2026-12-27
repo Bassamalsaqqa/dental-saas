@@ -139,6 +139,27 @@ final class RoleBoundaryTest extends CIUnitTestCase
         self::assertSame([], $this->roles->directory(10, true)['rows']);
     }
 
+    public function testLocalizedDirectoryMatchesOnlyCanonicalNamesWithPadding(): void
+    {
+        $this->sqlite->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY)');
+        $this->sqlite->query('CREATE TABLE role_permissions (role_id INTEGER, permission_id INTEGER, granted INTEGER)');
+        foreach ([6=>" READ  \t Only ", 7=>'Custom'] as $id=>$name) {
+            $this->sqlite->table('roles')->insert(['id'=>$id, 'name'=>$name, 'slug'=>'read_only',
+                'clinic_id'=>null, 'is_system'=>1, 'is_active'=>1]);
+        }
+        $language = service('language');
+        $locale = $language->getLocale();
+        try {
+            $language->setLocale('ar');
+            foreach (['  للقراءة   فقط ', ' read   only '] as $search) {
+                $rows = $this->roles->directory(10, false, compact('search'))['rows'];
+                self::assertSame([6], array_column($rows, 'id'));
+            }
+        } finally {
+            $language->setLocale($locale);
+        }
+    }
+
     public function testDirectoryBoundsRowsBeforeCountingAndRestoresAnArabicSearch(): void
     {
         $this->sqlite->query('CREATE TABLE permissions (id INTEGER PRIMARY KEY)');
@@ -175,6 +196,38 @@ final class RoleBoundaryTest extends CIUnitTestCase
                 return $this->find($id);
             }
         };
+    }
+
+    public function testAdditionalAssignmentCountsOnceAndBlocksDeletionEvenWhenInactive(): void
+    {
+        $this->sqlite->query('CREATE TABLE clinic_membership_roles (id INTEGER PRIMARY KEY, membership_id INTEGER, role_id INTEGER)');
+        $this->sqlite->query("INSERT INTO users VALUES (7,'Member')");
+        $this->sqlite->query("INSERT INTO clinic_users VALUES (10,10,7,1,'active',NULL)");
+        $this->sqlite->query('INSERT INTO clinic_membership_roles VALUES (1,10,2)');
+        $roles = $this->deletionModel();
+        $this->sqlite->query('ALTER TABLE users ADD active INTEGER DEFAULT 1');
+        $this->sqlite->query('ALTER TABLE permissions ADD module TEXT');
+        $this->sqlite->query('ALTER TABLE permissions ADD action TEXT');
+        $directory = fn()=>array_column($roles->directory(10,false)['rows'],null,'id')[2];
+        self::assertSame(1,$directory()['user_count']);
+        self::assertTrue($roles->hasSupplementalAssignments(2));
+        self::assertSame(1,$roles->getUserCount(2,10));
+        self::assertCount(1,$roles->getUsers(2,10));
+        self::assertSame(0,$roles->getUserCount(2,20));
+        foreach (["is_active=0","slug='practice_manager'"] as $change) {
+            $this->sqlite->transBegin();
+            $this->sqlite->query("UPDATE roles SET $change WHERE id=2");
+            self::assertSame(0,$roles->getUserCount(2,10));
+            self::assertCount(0,$roles->getUsers(2,10));
+            self::assertSame(0,$directory()['user_count']);
+            self::assertFalse($directory()['can_delete']);
+            $this->sqlite->transRollback();
+        }
+        $this->sqlite->query("UPDATE clinic_users SET status='inactive'");
+        self::assertSame(0,$roles->getUserCount(2,10));
+        self::assertFalse($directory()['can_delete']);
+        self::assertFalse($roles->deleteRole(2,RoleModel::revision($roles->find(2), [])));
+        self::assertNotNull($roles->find(2));
     }
 
     public function testInactiveMembershipAnywherePreventsCascadeDeletion(): void

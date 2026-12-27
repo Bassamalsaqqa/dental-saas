@@ -11,6 +11,17 @@ final class AppointmentCheckoutCompletionService
         $this->checkout ??= new AppointmentCheckoutService();
     }
 
+    /** An appointment lock alone cannot stop a concurrent exam, treatment or charge change.
+     * InnoDB holds shared locks on the rows and ranges used in the review until the visit write commits.
+     * SET TRANSACTION applies only to the immediately following transaction.
+     */
+    public static function beginReview(\CodeIgniter\Database\BaseConnection $db): void
+    {
+        if ($db->transDepth !== 0 || !$db->query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE') || !$db->transBegin()) {
+            throw new \RuntimeException('Cannot protect checkout review.');
+        }
+    }
+
     public function assess(int $clinicId, int $appointmentId): array
     {
         return $this->assessReview($this->checkout->review($clinicId, $appointmentId));
@@ -18,6 +29,12 @@ final class AppointmentCheckoutCompletionService
 
     public function assessReview(array $review): array
     {
+        $visit = $review['appointment'] ?? [];
+        $needsExam = in_array($visit['status'] ?? '', ['in_chair', 'checkout'], true)
+            && !array_filter($review['examinations'] ?? [], static fn(array $exam): bool =>
+                empty($exam['entered_in_error']) && ClinicalEncounterActionResolver::belongsToVisit((int) ($visit['clinic_id'] ?? 0), $visit, $exam)
+                && in_array($exam['status'] ?? '', \App\Models\ExaminationModel::VISIT_STATUSES, true)
+            );
         $issues = [];
         $hasClinicalRecords = !empty($review['examinations'])
             || !empty($review['treatments'])
@@ -44,13 +61,23 @@ final class AppointmentCheckoutCompletionService
         return [
             'issues' => $issues,
             'issue_codes' => array_column($issues, 'code'),
-            'requires_override' => $issues !== [],
-            'can_complete_without_override' => $issues === [],
+            'requires_examination' => $needsExam,
+            'requires_override' => !$needsExam && $issues !== [],
+            'can_complete_without_override' => !$needsExam && $issues === [],
+            // Preserve manual review policy. Only an unambiguous handoff may be skipped.
+            'can_skip_reception' => !$needsExam && !$issues
+                && empty($review['summary']['invoice_currency_mismatch'])
+                && empty($review['summary']['currency_mismatch'])
+                && in_array($review['billing_state'] ?? '', ['not_captured','invoiced'], true)
+                && in_array($review['settlement_state'] ?? '', ['no_invoice','settled'], true),
         ];
     }
 
     public function authorize(array $assessment, bool $override, ?string $reason): array
     {
+        if (!empty($assessment['requires_examination'])) {
+            throw new DomainException(lang('DoctorScheduleSettings.examRequired'));
+        }
         if (empty($assessment['requires_override'])) {
             return ['override' => false, 'reason' => null, 'issue_codes' => []];
         }

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ExaminationModel;
 use CodeIgniter\Database\BaseBuilder;
 use CodeIgniter\Database\BaseConnection;
 
@@ -44,14 +45,12 @@ class ClinicalDocumentationQueueService
 
     private function baseQuery(int $clinicId)
     {
-        return $this->db->table('examinations')
-            ->join('patients', 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id')
+        return ExaminationModel::scopeVisible($this->db->table('examinations'), $clinicId)
             ->join(
                 'examination_note_signatures',
                 'examination_note_signatures.examination_id = examinations.id AND examination_note_signatures.clinic_id = examinations.clinic_id',
                 'left'
-            )
-            ->where('examinations.clinic_id', $clinicId);
+            );
     }
 
     private function items($builder, int $limit): array

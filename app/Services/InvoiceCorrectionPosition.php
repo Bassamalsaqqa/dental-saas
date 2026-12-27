@@ -5,6 +5,32 @@ namespace App\Services;
 /** Pure correction-aware position; never writes invoice or receipt history. */
 final class InvoiceCorrectionPosition
 {
+    /** Keep the direction in the reviewed payload, never infer it from a submitted negative amount. */
+    public static function priceChange(array $position, string $reviewed, string $price): array
+    {
+        $current = $position['corrected_charge_cents'];
+        $next = InvoiceCorrectionMoney::nonNegative($price);
+        if (InvoiceCorrectionMoney::nonNegative($reviewed) !== $current || $next === $current) {
+            throw new \DomainException('Review the current charge before changing it.');
+        }
+        return ['amount_original'=>InvoiceCorrectionMoney::decimal(abs($current - $next))]
+            + ($next > $current ? ['increase'=>'1'] : []);
+    }
+
+    /** Validate both decimal and minor-unit evidence before replaying a completed issue. */
+    public static function fromSnapshot(array $after): array
+    {
+        $inputs = [];
+        foreach (['gross','credits','cash_net','noncash_adjustments','outgoing_allocations','incoming_allocations'] as $field) {
+            $inputs[] = InvoiceCorrectionMoney::nonNegative($after[$field] ?? null);
+        }
+        $issued = self::calculate(...$inputs);
+        foreach ($issued as $field=>$value) {
+            if (($after[$field] ?? null) !== $value) throw new \DomainException('Inconsistent correction evidence.');
+        }
+        return $issued;
+    }
+
     /** Inputs are integer minor units, already normalized in a single accounting currency. */
     public static function calculate(int $gross, int $credits, int $cash, int $adjustments, int $outgoing = 0, int $incoming = 0): array
     {

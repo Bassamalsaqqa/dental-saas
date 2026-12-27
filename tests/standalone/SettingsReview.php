@@ -16,12 +16,12 @@ function verify(bool $condition, string $message): void
 {
     if (!$condition) throw new RuntimeException($message);
 }
-function renderFixture(string $template, bool $settingsEdit): string
+function renderFixture(string $template, bool $settingsEdit, array $planRequest = []): string
 {
     $settingsTab = 'subscription';
     $renderedClinicId = 42;
     $settings = ['clinic_name'=>'<Clinic>'];
-    $settingsRecovery = ['draft'=>['clinic_name'=>'Draft']];
+    $settingsRecovery = ['planRequest'=>$planRequest, 'draft'=>['clinic_name'=>'Draft']];
     $plans = [['id'=>2,'name'=>'<Plus>']];
     $subscription = ['plan_id'=>1,'status'=>'active'];
     $subscription_plan = ['name'=>'Base'];
@@ -40,6 +40,11 @@ foreach (['en','ar'] as $locale) {
     $request = renderFixture('subscription', true);
     verify(str_contains($request, 'data-saved="Base · #1"') && str_contains($request, '&lt;Plus&gt; · #2'), 'Plan identity');
     verify(str_contains($request, '<option value="">' . $messages['term']), 'No implicit term');
+    $retry = renderFixture('subscription', true, ['plan_id'=>'2', 'duration'=>'yearly', 'reason'=>'"<Draft>']);
+    verify(substr_count($retry, ' selected') === 2 && str_contains($retry, 'value="2" selected')
+        && str_contains($retry, 'value="yearly" selected') && str_contains($retry, 'value="&quot;&lt;Draft&gt;"'), 'Restore approved choices and escape reason');
+    $invalid = renderFixture('subscription', true, ['plan_id'=>'2x', 'duration'=>'weekly']);
+    verify(!str_contains($invalid, ' selected') && !str_contains($invalid, 'weekly'), 'Only current options');
     $review = renderFixture('change_review', true);
     verify(str_contains($review, $messages['request']) && str_contains($review, '&lt;Clinic&gt;'), 'Clinic-scoped preview');
 }

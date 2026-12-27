@@ -7,7 +7,7 @@ final class ProviderAllocationInput
 {
     private const CREATE_FIELDS = [
         'provider_split_enabled', 'provider_type', 'provider_user_id', 'provider_name_snapshot',
-        'provider_split_mode', 'provider_split_value', 'provider_split_notes', 'provider_mark_paid_now',
+        'provider_earning_basis', 'provider_split_mode', 'provider_split_value', 'provider_split_notes', 'provider_mark_paid_now',
         'provider_paid_amount', 'provider_paid_method', 'provider_paid_date',
     ];
 

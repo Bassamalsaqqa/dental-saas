@@ -94,6 +94,11 @@ namespace {
         }
 
         $model = new AppointmentModel($db);
+        $booked = array_column($model->getAppointmentsByClinic(7, 100, 0, '', 'booked'), 'id');
+        sort($booked);
+        check($booked === [8,9,14,15,16,20] && (int)$model->countAppointmentsByClinic(7, '', 'booked') === 6,
+            'Booked includes both pre-arrival stages and excludes deleted and other-clinic records');
+        check((int)$model->countAppointmentsByClinic(7, '', 'confirmed') === 2, 'Exact legacy filter still works');
         check($model->getNextAppointmentForPatient(7, 2) === null, 'No upcoming visit for second patient');
         $page = static function (string $search = '', int $limit = 100, int $offset = 0) use ($model): array {
             Events::$queries = [];

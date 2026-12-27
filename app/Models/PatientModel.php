@@ -6,6 +6,7 @@ use CodeIgniter\Model;
 
 class PatientModel extends TenantAwareModel
 {
+    private const PHONE_DIGITS = "REGEXP_REPLACE(phone, '[^0-9]', '') =";
     public const KIOSK_MATCH_LIMIT = 20;
 
     public function lockLivePatient(int $clinicId, int $patientId): ?array
@@ -25,7 +26,7 @@ class PatientModel extends TenantAwareModel
         return $this->select('id, first_name, last_name, phone')
             ->where('clinic_id', $clinicId)
             ->where('deleted_at', null)
-            ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
+            ->where(self::PHONE_DIGITS, $digits)
             ->where('id >', $after)
             ->orderBy('id', 'ASC')
             ->findAll(self::KIOSK_MATCH_LIMIT + 1);
@@ -42,7 +43,7 @@ class PatientModel extends TenantAwareModel
         return $this->select('first_name, last_name')
             ->where('clinic_id', $clinicId)
             ->where('deleted_at', null)
-            ->where("REGEXP_REPLACE(phone, '[^0-9]', '') =", $digits)
+            ->where(self::PHONE_DIGITS, $digits)
             ->whereNotIn('id', array_column($page, 'id'))
             ->findAll();
     }
@@ -64,7 +65,7 @@ class PatientModel extends TenantAwareModel
         if ($clinicId <= 0) { throw new \DomainException('Clinic context required.'); }
         return $this->db->table($this->table)->select('id')
             ->where('clinic_id', $clinicId)->where('status', 'active')->where('deleted_at', null)
-            ->where('phone', $phone)->limit(1)->get()->getRowArray() !== null;
+            ->where(self::PHONE_DIGITS, $phone)->limit(1)->get()->getRowArray() !== null;
     }
 
     protected $table = 'patients';
@@ -215,10 +216,22 @@ class PatientModel extends TenantAwareModel
         return $this->activePatientSearch($clinicId, $searchTerm)->countAllResults();
     }
 
+    /** Inside a tenant-scoped search group, retain partial matches and include formatted legacy numbers. */
+    public function orMatchPhone(string $query): self
+    {
+        $phone = \App\Services\SettingsService::normalizeToLatinDigits($query);
+        $this->orLike('phone', $phone);
+        $digits = preg_replace('/[+().\s-]/u', '', $phone);
+        if (is_string($digits) && preg_match('/^[0-9]{9,15}$/D', $digits)) {
+            $this->orWhere(self::PHONE_DIGITS, $digits);
+        }
+        return $this;
+    }
+
     private function activePatientSearch($clinicId, $searchTerm)
     {
         $builder = $this->where('clinic_id', $clinicId)
-                        ->where('status', 'active');
+                        ->where('status', 'active')->where('deleted_at', null);
 
         if ($searchTerm !== null && $searchTerm !== '') {
             $builder->groupStart()
@@ -226,9 +239,9 @@ class PatientModel extends TenantAwareModel
                 ->orLike('last_name', $searchTerm)
                 ->orLike('CONCAT(first_name, " ", last_name)', $searchTerm)
                 ->orLike('email', $searchTerm)
-                ->orLike('phone', $searchTerm)
-                ->orLike('patient_id', $searchTerm)
-                ->groupEnd();
+                ->orMatchPhone($searchTerm)
+                ->orLike('patient_id', $searchTerm);
+            $builder->groupEnd();
         }
 
         return $builder;

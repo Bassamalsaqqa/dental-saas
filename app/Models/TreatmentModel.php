@@ -109,11 +109,13 @@ class TreatmentModel extends TenantAwareModel
     }
 
     /** Match usage recorded independently, in the same order on display and under the treatment lock. */
-    public function reviewedUsage(int $clinicId, int $id, bool $lock): array
+    public function reviewedUsage(int $clinicId, int $id, bool $lock): ?array
     {
         if ($clinicId <= 0 || $id <= 0 || ($lock && !$this->db->transDepth)) {
             throw new \DomainException('Invalid treatment context.');
         }
+        // Unknown history must remain distinct from a reviewed empty list.
+        if (!\App\Services\TreatmentStock::historyAvailable($this->db)) return null;
         $table = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
         return $this->db->query(
             "SELECT * FROM $table WHERE clinic_id=? AND treatment_id=? ORDER BY id" . ($lock ? ' FOR UPDATE NOWAIT' : ''),

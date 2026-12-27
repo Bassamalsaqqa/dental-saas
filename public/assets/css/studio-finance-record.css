@@ -6,7 +6,7 @@
 
 .fr-panel-heading>div:last-child:has(a){display:flex;gap:14px;align-items:center;flex-wrap:wrap}.finance-inline-modal-form select{appearance:auto}.finance-inline-modal-form input[type=number]{appearance:textfield}.finance-inline-modal-form input::-webkit-inner-spin-button{appearance:none}
 
-.fr-clinical-context{background:var(--color-surface-raised);padding:18px;border-radius:12px;margin-bottom:18px}.fr-trace-stat{background:var(--color-control);padding:12px;border-radius:8px}.fr-trace-stat p:last-child{font-weight:750;margin:0}.fr-provider-history{margin-top:20px;padding-top:18px}.fr-provider-cta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--color-surface-strong);padding:14px;border-radius:10px;margin-top:18px}.fr-provider-cta p{margin:0}
+.fr-provider-history{margin-top:20px;padding-top:18px}.fr-provider-cta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--color-surface-strong);padding:14px;border-radius:10px;margin-top:18px}.fr-provider-cta p{margin:0}
 
 .fr-confirmation {
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -26,7 +26,9 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px;
     scroll-margin-block-start: 110px;
 }
-.fr-invoice-summary h2 { flex-basis: 100%; margin: 0; }
+.fr-invoice-summary h2 { flex-basis: 100%; margin: 0; font-size: var(--studio-font-16, 16px); }
+.fr-invoice-totals .fr-remaining-credit { border-inline-start: 3px solid var(--color-action); padding-inline-start: 10px; }
+.fr-invoice-totals .fr-remaining-credit dt { color: var(--color-ink); font-weight: 700; }
 .fr-invoice-summary dl { margin: 0; min-width: 0; font-variant-numeric: tabular-nums; }
 .fr-invoice-balance {
     display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px;
@@ -150,4 +152,9 @@
 @media (max-width: 650px) {
     .receipt-links .rl-actions .button { flex: 1 1 100%; }
     .receipt-links .rl-change-row { flex-direction: column; align-items: flex-start; }
+}
+
+@media (max-width: 1150px) {
+    .finance-record[data-bill] .fr-side { grid-row: 1; }
+    .finance-record[data-bill] .fr-layout, .finance-record[data-bill] { gap: 12px; }
 }

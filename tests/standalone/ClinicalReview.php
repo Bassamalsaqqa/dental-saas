@@ -2,6 +2,7 @@
 // Reuse the synthetic session, model doubles and transaction boundary. No framework or database.
 if (PHP_SAPI !== 'cli') exit(2);
 require __DIR__.'/TreatmentRecovery.php';
+require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
 require APPPATH.'Controllers/Prescription.php';
 require APPPATH.'Controllers/Examination.php';
 require APPPATH.'Services/PrescriptionMedicines.php';
@@ -26,6 +27,25 @@ function clinicalHtml(string $html, array $checks): void
     }
     clinicalCheck(!str_contains($html, 'ClinicalReview.'), 'Missing translation');
 }
+require_once APPPATH.'Services/NavigationService.php';
+foreach (['prescription','treatment','examination'] as $kind) {
+    $path = site_url("$kind/301");
+    $return_to = 'appointments?date=2026-12-17&page=2';
+    foreach ([0=>[1], 2=>[1,3]] as $number=>$targets) {
+        $versions = compact('path','kind') + ['page'=>$number, 'entries'=>[], 'more'=>true];
+        ob_start();
+        require APPPATH.'Views/components/clinical_versions.php';
+        $links = html_entity_decode(ob_get_clean());
+        foreach ($targets as $target) {
+            $url = "$path?versions=$target&return_to=".rawurlencode($return_to).'#versions';
+            clinicalCheck(str_contains($links, 'href="'.$url.'"'), 'History keeps the calling list');
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            clinicalCheck((new \App\Services\NavigationService())->previousSafe($kind.'s', $query['return_to'])
+                === base_url($return_to), 'Back after pagination');
+        }
+    }
+}
+unset($return_to, $versions);
 $permissionMode = 'all';
 $locked = false;
 $session = new RecoverySession();
@@ -88,6 +108,27 @@ clinicalHtml($completed->edit(301), [
     'not(//*[@name="description" or @name="treatment_type" or @name="tooth_number" or @name="treating_user_id"])',
     '//input[@data-charge-toggle]', '//input[@name="usage_enabled"]',
 ]);
+$untracked = new class([], true) extends ReviewTreatment {
+    public function reviewedUsage($clinic, $id, $lock) {
+        return in_array('inventory_usage', $this->missing, true) ? null : parent::reviewedUsage($clinic, $id, $lock);
+    }
+    protected function clinicalCommandFailure($path, $status = 409, $key = 'recordNeedsReview') {
+        return [$status, $key];
+    }
+};
+$untracked->missing = ['inventory_usage'];
+$untracked->ajax = true;
+$untracked->post['record_revision'] = App\Services\ClinicalActionRevision::forRecord('treatment', $untracked->find(301), null, null);
+clinicalCheck($untracked->delete(301) === [422, 'treatmentUsageUnknown'], 'Cannot delete without usage evidence');
+$untracked->missing = [];
+clinicalCheck($untracked->delete(301) === [409, 'recordNeedsReview'], 'Restored tracking invalidates stale review');
+$untracked->missing = ['inventory_usage'];
+$untracked->status = 'completed';
+clinicalHtml($untracked->edit(301), [
+    '//h1[.="'.lang('ClinicalReview.reviewCharge').'"]',
+    '//button[@type="submit" and .="'.lang('ClinicalReview.saveCharge').'"]',
+    'not(//input[@name="usage_enabled"])',
+]);
 $completed->ajax = true;
 $corrections = 0;
 foreach (['0','1'] as $supplement) {
@@ -141,6 +182,11 @@ foreach (['proposed','accepted','in_progress','completed','referred','rejected',
 $data = ['treatment'=>$completed->find(301) + ['patient_number'=>'P-101', 'first_name'=>'Pat'],
     'careMode'=>'supplement', 'charge_line'=>['id'=>2, 'status'=>'planned', 'currency'=>'ILS',
         'net_production_amount'=>'35.10', 'finance_id'=>null, 'provider_name_snapshot'=>'Charge provider']];
+clinicalHtml(view('treatment/show', $data), ['not(//a[contains(@href,"finance/create")])',
+    '//a[normalize-space(.)="'.lang('ClinicalReview.reviewCharge').'"]']);
+clinicalHtml(view('treatment/show', ['canRecordMaterials'=>true] + $data),
+    ['//a[normalize-space(.)="'.lang('ClinicalReview.supplement').'"]']);
+$data['charge_line']['status'] = 'completed';
 clinicalHtml(view('treatment/show', $data), [
     '//a[contains(@href,"patient_id=101") and contains(@href,"appointment_type=follow_up")]',
     'not(//*[@data-dialog="treatment-delete-dialog" or @data-dialog="treatment-complete-dialog"])',
@@ -180,6 +226,11 @@ foreach (['history-view','clinical'] as $permissionMode) {
         'count(//form[@id="note-addendum"])='.($permissionMode === 'clinical' ? 1 : 0),
     ]);
 }
+$reason = lang('Examination.addendumClarification').' <detail>';
+clinicalHtml(view('examination/show', $state + ['addendumDraft'=>['reason'=>$reason,'body'=>'Original <body>']]), [
+    '//input[@id="note_addendum_reason" and @required and @maxlength="255" and @data-reason-choices and @data-required-message and @value="'.$reason.'"]',
+    '//textarea[@id="note_addendum_body" and @required and @minlength="3" and not(@data-reason-choices) and .="Original <body>"]',
+]);
 $fields = ['created_by','chief_complaint','history_of_present_illness','medical_history','dental_history',
     'health_update_medical_changes','health_update_medication_changes','health_update_allergies_reactions',
     'health_update_pregnancy','health_update_current_symptoms','health_update_details','clinical_findings',

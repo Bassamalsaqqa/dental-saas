@@ -7,10 +7,16 @@ use CodeIgniter\Database\BaseConnection;
 /** Canonical treasury and external cash events for the Finance and Reports consumers. */
 final class FinanceCashReadService
 {
+    public static function receiptDateSql(string $alias): string
+    {
+        return "COALESCE({$alias}.paid_date, {$alias}.transaction_date, DATE({$alias}.created_at))";
+    }
+
     private readonly ?string $reportCurrency;
 
     /** A report spans several reads. Pin its verified unit to this request and clinic only. */
-    public function __construct(private BaseConnection $db, private readonly ?int $reportClinic = null)
+    public function __construct(private BaseConnection $db, private readonly ?int $reportClinic = null,
+        private readonly bool $viewSupplierSalaries = true)
     {
         $this->reportCurrency = $reportClinic === null ? null
             : ((new FinanceBookedCurrency($db))->reportingUnit($reportClinic) ?? 'UNKNOWN');
@@ -24,12 +30,35 @@ final class FinanceCashReadService
         return $this->reportCurrency ?? (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
     }
 
-    public static function filterEvents(array $rows, string $query, string $direction): array
+    public const DETAILS = [
+        'gross_collections'=>'grossCollections', 'voided_receipts'=>'voidedReceipts',
+        'refunds_total'=>'refunds', 'expenses_paid'=>'expensesPaid',
+        'provider_paid_cash_total'=>'providerPaidCash', 'net_clinic_cash'=>'netClinicCash',
+    ];
+
+    public static function category(array $row): ?string
     {
-        if ($query === '' && $direction === '') {
+        if (($row['event_source'] ?? '') === 'liquidity_transfer') return null;
+        return match ($row['event_type'] ?? '') {
+            'payment' => 'gross_collections',
+            'void' => 'voided_receipts',
+            'refund' => 'refunds_total',
+            'expense', 'vendor_refund', 'supplier_refund' => 'expenses_paid',
+            'adjustment', 'transfer_in', 'transfer_out' => null,
+            default => ($row['event_source'] ?? '') === 'provider_payout_payment' ? 'provider_paid_cash_total' : null,
+        };
+    }
+
+    public static function filterEvents(array $rows, string $query, string $direction, string $detail = ''): array
+    {
+        if ($query === '' && $direction === '' && $detail === '') {
             return $rows;
         }
-        return array_values(array_filter($rows, static function (array $row) use ($query, $direction): bool {
+        return array_values(array_filter($rows, static function (array $row) use ($query, $direction, $detail): bool {
+            if ($detail !== '') {
+                $category = self::category($row);
+                if (!$category || ($detail !== 'net_clinic_cash' && $category !== $detail)) return false;
+            }
             if ($direction !== '' && ($row['external_direction'] ?? null) !== $direction) {
                 return false;
             }
@@ -54,13 +83,6 @@ final class FinanceCashReadService
             }
             return mb_stripos(implode(' ', $fields), $query) !== false;
         }));
-    }
-
-    private function supportsFinancePaymentExchangeFields(): bool
-    {
-        return $this->db->fieldExists('currency', 'finance_payments')
-            && $this->db->fieldExists('amount_original', 'finance_payments')
-            && $this->db->fieldExists('exchange_rate', 'finance_payments');
     }
 
     public function accountEvents(int $clinicId, string $start, string $end, string $kind, int|string $accountId): array
@@ -124,9 +146,10 @@ final class FinanceCashReadService
             $query->where('f.payment_method', $method);
         }
         if (($account[0] ?? null) === 'supplier') {
+            if (!$this->viewSupplierSalaries) $query->where(FinanceObligationReadService::NON_SALARY, null, false);
             $query->where('f.supplier_id', $account[1]);
         } elseif (($account[0] ?? null) === 'salary') {
-            $query->where('f.expense_category', 'salaries')->where('f.supplier_id', null)
+            $query->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.supplier_id', null)
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($account[1]), null, false);
         }
         if (in_array($account[0] ?? null, ['salary', 'employee'], true)) {
@@ -145,7 +168,12 @@ final class FinanceCashReadService
         $documentCurrency = $provenance->document($clinicId, 'f.id', 'f.created_at');
         $receiptCurrency = $provenance->receipt($clinicId, 'fp');
         $payoutCurrency = $provenance->at($clinicId, 'ppp.created_at');
-        $directReportDateExpr = 'COALESCE(f.paid_date, f.transaction_date, DATE(f.created_at))';
+        $hasDecisions = $this->db->fieldExists('commission_action','provider_payout_payments');
+        if ($hasDecisions) {
+            // A return was explicitly checked against the locked allocation and booking unit.
+            $payoutCurrency = "IF(ppp.commission_action='repayment', pp.currency, {$payoutCurrency})";
+        }
+        $directReportDateExpr = self::receiptDateSql('f');
         $financeAmountExpr = $this->db->fieldExists('total_amount', 'finances')
             ? 'f.total_amount'
             : '(f.amount - COALESCE(f.discount_amount, 0) + COALESCE(f.tax_amount, 0))';
@@ -191,11 +219,12 @@ final class FinanceCashReadService
             ->whereIn('f.transaction_type', ['payment', 'refund', 'expense']);
         if ($kind === 'salary') {
             $financeRowsBuilder->where('f.supplier_id', null)
-                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.transaction_type', 'expense')
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
         } elseif ($kind === 'patient') {
             $financeRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['payment', 'refund']);
         } elseif ($kind === 'supplier') {
+            if (!$this->viewSupplierSalaries) $financeRowsBuilder->where(FinanceObligationReadService::NON_SALARY, null, false);
             $financeRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense')
                 ->where('f.paid_date IS NOT NULL', null, false);
         }
@@ -209,7 +238,7 @@ final class FinanceCashReadService
         $financeRows = $kind === 'provider' ? null : $financeRowsBuilder
             ->where($directReportDateExpr . ' <= ' . $this->db->escape($endDate), null, false);
 
-        $paymentFxSelect = $this->supportsFinancePaymentExchangeFields()
+        $paymentFxSelect = \App\Models\FinancePaymentModel::supportsExchangeFields($this->db)
             ? "
                 fp.currency AS settlement_currency,
                 fp.amount_original AS settlement_amount_original,
@@ -250,11 +279,12 @@ final class FinanceCashReadService
             ->where('fp.clinic_id', $clinicId);
         if ($kind === 'salary') {
             $invoicePaymentRowsBuilder->where('f.supplier_id', null)
-                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.transaction_type', 'expense')
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
         } elseif ($kind === 'patient') {
             $invoicePaymentRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['invoice', 'payment']);
         } elseif ($kind === 'supplier') {
+            if (!$this->viewSupplierSalaries) $invoicePaymentRowsBuilder->where(FinanceObligationReadService::NON_SALARY, null, false);
             $invoicePaymentRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense');
         }
         if (in_array($kind, ['salary', 'employee'], true)) {
@@ -301,6 +331,10 @@ final class FinanceCashReadService
             ->join('patients p', 'p.id = pp.patient_id AND p.clinic_id = pp.clinic_id', 'left')
             ->join('users u', \App\Models\ProviderPayoutModel::CLINIC_PROVIDER_JOIN, 'left', false)
             ->where('ppp.clinic_id', $clinicId);
+        ProviderDifference::cashOnly($payoutPaymentRowsBuilder,$this->db);
+        if ($hasDecisions) {
+            $payoutPaymentRowsBuilder->select('ppp.commission_action');
+        }
         if ($kind === 'provider') {
             $payoutPaymentRowsBuilder->where('pp.provider_user_id', $accountId);
         }
@@ -313,7 +347,36 @@ final class FinanceCashReadService
         return [$financeRows, $invoicePaymentRows, $payoutPaymentRows];
     }
 
-    /** Same signed inflows as ledger(), before resolving the historical unit. */
+    /** Net patient receipts. A month with incomplete or mixed booking evidence has no reliable total. */
+    public function netReceipts(int $clinic, ?string $start, ?string $end): ?float
+    {
+        $months = $this->monthlyReceipts($clinic, $start, $end ?: '9999-12-31');
+        return in_array(null, $months, true) ? null : round(array_sum($months), 2);
+    }
+
+    /** Net patient receipts by booking unit and collection month. */
+    public function monthlyReceipts(int $clinic, ?string $start, string $end): array
+    {
+        [$direct, $linked] = $this->sources($clinic, $start, $end);
+        $documents = $this->db->newQuery()->fromSubquery($direct, 'd')
+            ->select("report_date, booked_currency, IF(transaction_type='refund', -amount_base, amount_base) net", false)
+            ->whereIn('transaction_type', ['payment', 'refund']);
+        $settlements = $this->db->newQuery()->fromSubquery($linked, 's')
+            ->select("payment_date, booked_currency, IF(type='payment', amount, -amount)", false)
+            ->where('finance_transaction_type !=', 'expense')->whereIn('type', ['payment', 'refund', 'void']);
+        $unit = $this->db->escape($this->ledgerUnit($clinic));
+        $rows = $this->db->newQuery()->fromSubquery($documents->unionAll($settlements), 'cash')
+            ->select("DATE_FORMAT(report_date, '%Y-%m') month_key,
+                IF(COUNT(*)=SUM(IF(net IS NOT NULL AND BINARY booked_currency={$unit} AND {$unit}<>'UNKNOWN',1,0)),
+                    SUM(net), NULL) total", false)
+            ->groupBy('month_key')->orderBy('month_key')->get()->getResultArray();
+        $totals = [];
+        foreach ($rows as $row) {
+            $totals[$row['month_key']] = $row['total'] === null ? null : (float) $row['total'];
+        }
+        return $totals;
+    }
+
     private function positiveEvents(int $clinic, ?string $start, string $end, bool $cashEvidence = false): \CodeIgniter\Database\BaseBuilder
     {
         [$direct, $payments] = $this->sources($clinic, $start, $end, inflowsOnly: true);
@@ -341,22 +404,45 @@ final class FinanceCashReadService
             ->where('total_amount >', 0);
     }
 
-    /** Keep the verified subtotal and make exclusions visible without another ledger scan. */
-    public function receiptOverview(int $clinic, string $start, string $end): array
+    /** A single receipt snapshot for lifetime totals, monthly points and the previous period. */
+    public function receiptOverview(int $clinic, string $start, string $end, ?array $previous = null): array
     {
         $unit = $this->ledgerUnit($clinic);
         $known = "booked_currency <> 'UNKNOWN' AND booked_currency = " . $this->db->escape($unit);
         $from = $this->db->escape($start);
-        $row = $this->positiveEvents($clinic, null, $end)
-            ->select("SUM(CASE WHEN {$known} THEN total_amount ELSE 0 END) amount,
-                COUNT(CASE WHEN {$known} THEN NULL ELSE 1 END) excluded,
-                COUNT(CASE WHEN {$known} THEN NULL WHEN report_date >= {$from} THEN 1 END) excluded_period", false)
-            ->get()->getRowArray();
+        if ($previous && (empty($previous['start_date']) || empty($previous['end_date'])
+            || $previous['start_date'] > $previous['end_date'] || $previous['end_date'] >= $start)) {
+            throw new \InvalidArgumentException('Comparison must precede the reporting period.');
+        }
+        $prior = $previous ? 'WHEN report_date BETWEEN ' . $this->db->escape($previous['start_date'])
+            . ' AND ' . $this->db->escape($previous['end_date']) . " THEN 'prior'" : '';
+        $rows = $this->positiveEvents($clinic, null, $end)
+            ->select("CASE WHEN report_date >= {$from} THEN DATE_FORMAT(report_date,'%Y-%m-01')
+                       {$prior} ELSE 'older' END period,
+                SUM(CASE WHEN {$known} THEN total_amount ELSE 0 END) amount,
+                COUNT(CASE WHEN {$known} THEN NULL ELSE 1 END) excluded", false)
+            ->groupBy('period')->orderBy('period')->get()->getResultArray();
+
+        $monthly = [];
+        $excluded = 0;
+        $comparison = $unit === 'UNKNOWN' || !$previous ? null : 0.0;
+        foreach ($rows as $row) {
+            if ($row['period'] === 'prior') {
+                $comparison = $row['excluded'] || $unit === 'UNKNOWN' ? null : round((float) $row['amount'], 2);
+            } elseif ($row['period'] !== 'older') {
+                $excluded += (int) $row['excluded'];
+                if ($row['amount'] > 0) {
+                    $monthly[] = ['period' => $row['period'], 'total_amount' => (float) $row['amount']];
+                }
+            }
+        }
         return [
             'currency' => $unit,
-            'amount' => $unit === 'UNKNOWN' ? null : round((float) $row['amount'], 2),
-            'excluded' => (int) $row['excluded'],
-            'excluded_period' => (int) $row['excluded_period'],
+            'amount' => $unit === 'UNKNOWN' ? null : round(array_sum(array_column($rows, 'amount')), 2),
+            'excluded' => array_sum(array_column($rows, 'excluded')),
+            'excluded_period' => $excluded,
+            'monthly' => $monthly,
+            'comparison' => $comparison,
         ];
     }
 
@@ -386,7 +472,8 @@ final class FinanceCashReadService
         }
         foreach ($rows as $row) {
             $key = substr((string) ($row['report_date'] ?? ''), 0, 7);
-            if (($row['event_type'] ?? '') !== 'payment' || !isset($months[$key])) continue;
+            if (self::category($row) !== 'gross_collections' || !isset($months[$key])
+                || $row['report_date'] < $start || $row['report_date'] > $end) continue;
             $amount = $row['amount_base'] ?? null;
             $months[$key] = is_numeric($amount) ? $months[$key] + (float) $amount : null;
         }
@@ -412,29 +499,57 @@ final class FinanceCashReadService
     }
 
     /** Finance home only. Keep the existing gross contract for reports and messaging. */
-    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0): ?array
+    public function dailyOwnerReceipts(int $clinic, string $date, int $page = 0, bool $withCount = false, int $drawer = 0): ?array
     {
         if ($this->reportClinic !== null && $clinic !== $this->reportClinic) {
             throw new \LogicException('Report clinic changed.');
         }
-        return $this->consistentRead(fn () => $this->ownerDay($clinic, $date, $page));
+        return $this->consistentRead(function () use ($clinic, $date, $page, $withCount, $drawer) {
+            $receipts = $this->ownerDay($clinic, $date, $page, $drawer);
+            if ($withCount && isset($receipts['day'])) {
+                try {
+                    $receipts['last_count'] = (new CashCount($this->db))->latest($clinic, $date, $drawer);
+                } catch (\Throwable) {
+                    log_message('warning', 'Cash count history unavailable.');
+                }
+            }
+            return $receipts;
+        });
     }
 
     public function drawerSnapshot(int $clinic, string $date): array
     {
         return $this->consistentRead(function () use ($clinic, $date) {
             $reader = new self($this->db, $clinic);
-            return [$reader->ledger($clinic, null, $date), $reader->ownerDay($clinic, $date, 0)];
+            return [$reader->closingBalances($clinic, $date), $reader->ownerDay($clinic, $date, 0), $reader->ledgerUnit($clinic)];
         });
     }
 
-    private function ownerDay(int $clinic, string $date, int $page): ?array
+    /** Re-read after the clinic lock, using the writer's transaction. */
+    public function cashForCount(int $clinic, string $date, int $drawer = 0): ?array
+    {
+        if ($this->db->transDepth !== 1) throw new \LogicException('Cash count requires its own transaction.');
+        return $this->ownerDay($clinic, $date, 0, $drawer);
+    }
+
+    private function ownerDay(int $clinic, string $date, int $page, int $drawer = 0): ?array
     {
         $gross = $this->dailyReceipts($clinic, $date);
         if ($gross !== null) {
             $ledger = $this->readLedger($clinic, $date, $date, null, null, $gross['currency']);
             if ($ledger !== null) {
-                $gross['day'] = FinanceDaySummary::project($ledger, $date, $page);
+                if ($drawer > 0) {
+                    $collectors = ReceiptReplacement::collectors($this->db, $clinic, array_column($ledger['rows'], 'finance_id'));
+                    foreach ($ledger['rows'] as &$event) {
+                        if (!in_array($event['event_source'], ['direct_transaction','invoice_settlement'], true)
+                            || !in_array($event['event_type'], ['payment','void'], true)) continue;
+                        $key = $event['event_source'] === 'direct_transaction' ? 0
+                            : ($event['event_type'] === 'void' ? ($event['original_id'] ?? -1) : $event['id']);
+                        $event['operator'] = $collectors[$event['finance_id']][$key] ?? $event['operator'];
+                    }
+                    unset($event);
+                }
+                $gross['day'] = FinanceDaySummary::project($ledger, $date, $page, $drawer);
             } else {
                 $gross['day_limit'] = true;
             }
@@ -557,18 +672,46 @@ final class FinanceCashReadService
         return $this->readLedger($clinicId, $startDate, $endDate, $account, $keys);
     }
 
-    /** A busy day must never produce a partial total. Leave the complete gross report available. */
-    private function readLedger(int $clinicId, ?string $startDate, string $endDate, ?array $account,
-        ?array $keys, ?string $dayUnit = null): ?array
+    /** Closing needs only three totals. Consume the same postings without retaining or sorting the ledger. */
+    public function closingBalances(int $clinic, string $end): array
     {
-        $baseCurrency = $dayUnit ?? $this->ledgerUnit($clinicId);
+        $unit = $this->ledgerUnit($clinic);
+        return (new FinanceTreasuryService())->summarizeClosingBalances(
+            $this->events($clinic, null, $end, null, null, null),
+            $this->undatedExpenseAccounts($clinic, null, ''), $unit
+        );
+    }
+
+    private static function records($builder, ?int $limit): iterable
+    {
+        // Bounded day reads count each source before returning any figures.
+        if ($limit !== null) return $builder->get()->getResultArray();
+        return self::stream($builder);
+    }
+
+    private static function stream($builder): \Generator
+    {
+        $result = $builder->get();
+        try {
+            while ($row = $result->getUnbufferedRow('array')) yield $row;
+        } finally {
+            $result->freeResult();
+        }
+    }
+
+    private function events(int $clinicId, ?string $startDate, string $endDate, ?array $account,
+        ?array $keys, ?int $limit): \Generator
+    {
         $transferCurrency = (new FinanceBookedCurrency($this->db))->transfer($clinicId, 'ft');
-        $rows = [];
         $sources = $this->sources($clinicId, $startDate, $endDate, $account);
-        $limit = $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT;
+        if ($limit !== null) {
+            $sources[0]->select('f.created_by');
+            $sources[1]->select('fp.created_by, f.created_by AS direct_operator');
+            $sources[2]->select('ppp.created_by');
+        }
         if ($limit !== null && $this->db->fieldExists('related_payment_id', 'finance_payments')) {
             // Only the linked payment on this exact document can establish a void's original day.
-            $sources[1]->select('original.id AS original_id, original.payment_date AS original_date,
+            $sources[1]->select('original.id AS original_id, original.payment_date AS original_date, original.created_by AS original_operator,
                     original.payment_method AS original_method, original.liquidity_account AS original_account')
                 ->join('finance_payments original', new \CodeIgniter\Database\RawSql(
                     "original.clinic_id = fp.clinic_id AND original.finance_id = fp.finance_id
@@ -579,7 +722,7 @@ final class FinanceCashReadService
         foreach ($keys ?? [] as $key) {
             $ids[$key['source_rank']][] = (int) $key['id'];
         }
-        $read = static function (int $rank, string $column, string $date) use ($sources, $ids, $keys, $limit): array {
+        $read = static function (int $rank, string $column, string $date) use ($sources, $ids, $keys, $limit): iterable {
             $builder = $sources[$rank];
             if (!$builder || ($keys !== null && empty($ids[$rank]))) {
                 return [];
@@ -590,13 +733,13 @@ final class FinanceCashReadService
             if ($limit !== null) {
                 $builder->limit($limit + 1);
             }
-            return $builder->orderBy($date, 'DESC', false)->orderBy($column, 'DESC')->get()->getResultArray();
+            return self::records($builder->orderBy($date, 'DESC', false)->orderBy($column, 'DESC'), $limit);
         };
         $financeRows = $read(0, 'f.id', 'report_date');
         $invoicePaymentRows = $read(1, 'fp.id', 'fp.payment_date');
         $payoutPaymentRows = $read(2, 'ppp.id', 'ppp.paid_date');
         if ($limit !== null && max(count($financeRows), count($invoicePaymentRows), count($payoutPaymentRows)) > $limit) {
-            return null;
+            return false;
         }
 
         foreach ($financeRows as $row) {
@@ -617,11 +760,12 @@ final class FinanceCashReadService
             $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
             $reportDate = (string) $row['report_date'];
 
-            $rows[] = [
+            yield [
                 'finance_id' => (int) ($row['id'] ?? 0),
                 'provider_payout_id' => null,
                 'id' => (int) $row['id'],
                 'patient_id' => (int) ($row['patient_id'] ?? 0),
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'direct_transaction',
                 'source_label' => 'Direct transaction',
                 'event_type' => $type,
@@ -649,12 +793,18 @@ final class FinanceCashReadService
 
         foreach ($invoicePaymentRows as $row) {
             $event = self::settlementEvent($row);
+            if (($account[0] ?? null) === 'patient') {
+                $event['reference'] = $row['invoice_transaction_id'] ?: lang('Finance.unknown');
+            }
+            if ($limit !== null) $event['operator'] = (int)($row['created_by'] ?? 0);
             if ($limit !== null && $row['type'] === 'void') {
+                // A void removes the original entry. Only actual refunds use the returning operator.
+                $event['operator'] = (int)($row[$event['event_source'] === 'direct_transaction' ? 'direct_operator' : 'original_operator'] ?? 0);
                 // The gross ledger groups supplier voids with incoming supplier refunds.
                 $event['event_type'] = 'void';
                 $event += array_intersect_key($row, array_flip(['original_id', 'original_date', 'original_method', 'original_account']));
             }
-            $rows[] = $event;
+            yield $event;
         }
 
         foreach ($payoutPaymentRows as $row) {
@@ -663,19 +813,21 @@ final class FinanceCashReadService
                 $providerLabel = (string) ($row['provider_name_snapshot'] ?? ('Provider #' . (string) ($row['provider_user_id'] ?? '0')));
             }
             $patientName = trim((string) (($row['patient_first_name'] ?? '') . ' ' . ($row['patient_last_name'] ?? '')));
-            $nativeAmount = floatval($row['amount'] ?? 0);
+            $returned = ($row['commission_action'] ?? null) === 'repayment';
+            $nativeAmount = ($returned ? -1 : 1) * floatval($row['amount'] ?? 0);
             $nativeCurrency = \App\Services\ProviderCurrencySummary::currency($row['provider_currency'] ?? null);
             $bookedCurrency = ProviderCurrencySummary::currency($row['booked_currency']);
             $amountBase = $nativeCurrency !== 'UNKNOWN' && $nativeCurrency === $bookedCurrency ? $nativeAmount : null;
 
-            $rows[] = [
+            yield [
                 'finance_id' => (int) ($row['finance_id'] ?? 0),
                 'provider_payout_id' => (int) ($row['provider_payout_id'] ?? 0),
                 'id' => (int) $row['id'],
                 'patient_id' => (int) ($row['patient_id'] ?? 0),
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'provider_payout_payment',
-                'source_label' => 'Provider payout',
-                'event_type' => 'provider_payout_payment',
+                'source_label' => $returned ? 'Provider repayment' : 'Provider payout',
+                'event_type' => $returned ? 'providerRepayment' : 'provider_payout_payment',
                 'event_at' => ((string) ($row['paid_date'] ?? '')) . ' 00:00:00',
                 'report_date' => (string) ($row['paid_date'] ?? ''),
                 'created_at' => $row['created_at'] ?? null,
@@ -693,7 +845,7 @@ final class FinanceCashReadService
                 'exchange_rate' => $amountBase !== null ? 1.0 : null,
                 'amount_original' => $nativeAmount,
                 'amount_base' => $amountBase,
-                'signed_amount_base' => $amountBase !== null ? -$amountBase : null,
+                'signed_amount_base' => $amountBase !== null ? ($returned ? $amountBase : -$amountBase) : null,
             ];
         }
 
@@ -706,15 +858,13 @@ final class FinanceCashReadService
         if ($limit !== null) {
             $transferRowsBuilder->limit($limit + 1);
         }
-        $transferRows = $account !== null || $keys !== null ? [] : $transferRowsBuilder
+        $transferRows = $account !== null || $keys !== null ? [] : self::records($transferRowsBuilder
             ->where('ft.transfer_date <=', $endDate)
             ->orderBy('ft.transfer_date', 'DESC')
-            ->orderBy('ft.id', 'DESC')
-            ->get()
-            ->getResultArray();
+            ->orderBy('ft.id', 'DESC'), $limit);
 
         if ($limit !== null && count($transferRows) > $limit) {
-            return null;
+            return false;
         }
         foreach ($transferRows as $row) {
             $amountBase = floatval($row['amount'] ?? 0);
@@ -723,9 +873,10 @@ final class FinanceCashReadService
             $routeReference = strtoupper((string) ($row['from_account'] ?? '')) . ' -> ' . strtoupper((string) ($row['to_account'] ?? ''));
             $label = ucfirst(str_replace('_', ' ', (string) ($row['transfer_type'] ?? 'internal_transfer')));
 
-            $rows[] = [
+            yield [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'liquidity_transfer',
                 'source_label' => 'Liquidity transfer',
                 'event_type' => 'transfer_out',
@@ -749,9 +900,10 @@ final class FinanceCashReadService
                 'signed_amount_base' => -$amountBase,
             ];
 
-            $rows[] = [
+            yield [
                 'finance_id' => !empty($row['related_finance_id']) ? (int) $row['related_finance_id'] : 0,
                 'provider_payout_id' => null,
+                ...($limit === null ? [] : ['operator'=>(int)($row['created_by'] ?? 0)]),
                 'event_source' => 'liquidity_transfer',
                 'source_label' => 'Liquidity transfer',
                 'event_type' => 'transfer_in',
@@ -775,7 +927,17 @@ final class FinanceCashReadService
                 'signed_amount_base' => $amountBase,
             ];
         }
+    }
 
+    /** A busy day must never produce a partial total. Leave the complete gross report available. */
+    private function readLedger(int $clinicId, ?string $startDate, string $endDate, ?array $account,
+        ?array $keys, ?string $dayUnit = null): ?array
+    {
+        $baseCurrency = $dayUnit ?? $this->ledgerUnit($clinicId);
+        $events = $this->events($clinicId, $startDate, $endDate, $account, $keys,
+            $dayUnit === null ? null : FinanceDaySummary::SOURCE_LIMIT);
+        $rows = iterator_to_array($events, false);
+        if ($events->getReturn() === false) return null;
         usort($rows, static function (array $a, array $b): int {
             return strcmp((string) ($b['event_at'] ?? ''), (string) ($a['event_at'] ?? ''));
         });
@@ -784,21 +946,30 @@ final class FinanceCashReadService
         $outflow = 0.0;
         $net = 0.0;
         $operatingCount = 0;
+        $netBySide = ['in'=>0, 'out'=>0];
         $unknownIn = $unknownOut = false;
         foreach ($rows as &$row) {
             $sign = $row['signed_amount_base'];
             // Conversion can be unknown even when the cash movement is certain.
             $external = $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment';
             $payout = $row['event_source'] === 'provider_payout_payment';
-            $directionSign = $payout ? ($row['amount_original'] > 0 ? -1 : 0) : $sign;
+            $directionSign = $payout ? ($row['event_type'] === 'providerRepayment' ? 1 : ($row['amount_original'] > 0 ? -1 : 0)) : $sign;
+            // A void corrects the original side. It is not a second movement of money.
+            if (!empty($row['is_void'])) $directionSign *= -1;
             $row['external_direction'] = !$external || !$directionSign ? null : ($directionSign > 0 ? 'in' : 'out');
             if ($row['base_currency'] === 'UNKNOWN' || ($account === null && $row['base_currency'] !== $baseCurrency)) {
                 $row['amount_base'] = $row['signed_amount_base'] = null;
             }
-            if ($row['signed_amount_base'] === null
-                && $row['event_source'] !== 'liquidity_transfer' && $row['event_type'] !== 'adjustment') {
-                $unknownIn = $unknownIn || $sign > 0;
-                $unknownOut = $unknownOut || $sign < 0 || $row['event_source'] === 'provider_payout_payment';
+            // Keep the gross statement intact. A correction can reverse a prior period,
+            // so the net for one side can be negative even with no new money moving.
+            $side = $row['external_direction'];
+            if ($side !== null && $netBySide[$side] !== null) {
+                $netBySide[$side] = $row['signed_amount_base'] === null ? null :
+                    $netBySide[$side] + (int) round($row['signed_amount_base'] * ($side === 'in' ? 100 : -100));
+            }
+            if ($row['signed_amount_base'] === null && $external) {
+                $unknownIn = $unknownIn || ($payout ? $directionSign : $sign) > 0;
+                $unknownOut = $unknownOut || ($payout ? $directionSign : $sign) < 0;
             }
         }
         unset($row);
@@ -808,8 +979,7 @@ final class FinanceCashReadService
             }
             return ['rows' => $rows];
         }
-        $unconverted = array_filter($rows, static fn(array $r): bool => $r['event_source'] === 'provider_payout_payment' && $r['amount_base'] === null);
-        $nativeCash = \App\Services\ProviderCurrencySummary::summarize([], array_map(static fn(array $r): array => ['currency' => $r['currency'], 'amount' => $r['amount_original']], array_values(array_filter($rows, static fn(array $r): bool => ($r['event_source'] ?? '') === 'provider_payout_payment'))));
+        [$nativeCash, $unconverted] = \App\Services\ProviderCurrencySummary::cash($rows);
         foreach ($rows as $row) {
             $eventType = (string) ($row['event_type'] ?? '');
             $eventSource = (string) ($row['event_source'] ?? '');
@@ -836,6 +1006,8 @@ final class FinanceCashReadService
             'reporting_currency' => $baseCurrency,
             'summary' => [
                 'count' => $operatingCount,
+                'net_received' => $netBySide['in'] === null ? null : $netBySide['in'] / 100,
+                'net_paid' => $netBySide['out'] === null || $undatedAccounts ? null : $netBySide['out'] / 100,
                 'inflow_total' => $unknownIn ? null : $inflow,
                 'outflow_total' => $unknownOut || $undatedAccounts ? null : $outflow,
                 'booked_currency_unavailable' => $unknownIn || $unknownOut,
@@ -902,6 +1074,7 @@ final class FinanceCashReadService
             'event_source' => $eventSource,
             'source_label' => $sourceLabel,
             'event_type' => $normalizedType,
+            'is_void' => $type === 'void',
             'event_at' => ((string) ($row['payment_date'] ?? '')) . ' 00:00:00',
             'report_date' => (string) ($row['payment_date'] ?? ''),
             'created_at' => $row['created_at'] ?? null,

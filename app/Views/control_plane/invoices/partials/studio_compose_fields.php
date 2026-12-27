@@ -20,7 +20,7 @@ $itemJson = json_encode($lineItems, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
                     <label for="clinic_id"><?= $bill('Clinic') ?> *</label>
                     <?= view('control_plane/partials/directory_select', [
                         'fieldId'=>'clinic_id', 'fieldName'=>'clinic_id', 'choices'=>$clinics,
-                        'selectedId'=>(int) $old('clinic_id'), 'required'=>true,
+                        'selectedId'=>(int) $old('clinic_id', (string) ($selectedClinic ?? '')), 'required'=>true,
                         'emptyLabel'=>lang('Studio.chooseOption'), 'pickerLabel'=>'Studio.platformClinicPicker',
                     ]) ?>
                 </div>
@@ -100,7 +100,7 @@ $itemJson = json_encode($lineItems, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
         <noscript><?= $bill('InvoiceScript') ?></noscript>
         <?php if (empty($composeDialog)): ?>
             <button class="button primary" type="submit"><?= $bill('InvoiceCreate') ?></button>
-            <a class="button secondary" href="<?= base_url('controlplane/invoices') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a>
+            <a class="button secondary" href="<?= esc($back ?? base_url('controlplane/invoices'), 'attr') ?>" data-form-cancel><?= esc(lang('Studio.cancel')) ?></a>
         <?php endif ?>
     </aside>
 </div>

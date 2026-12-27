@@ -9,7 +9,7 @@ final class PatientWorkspaceHistoryService
 {
     public const TYPES = ['examination', 'appointment', 'treatment', 'prescription', 'contract', 'imaging', 'finance', 'finance_payment', 'provider_payout', 'inventory_usage'];
 
-    public function __construct(private BaseConnection $db, private bool $includeFinance = false)
+    public function __construct(private BaseConnection $db, private bool $includeFinance = false, private bool $includePayouts = true)
     {
     }
 
@@ -80,8 +80,8 @@ final class PatientWorkspaceHistoryService
                 $financeJoin = ' JOIN ' . $table('finances') . ' f ON f.id=h.finance_id AND f.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=f.patient_id AND p.clinic_id=f.clinic_id';
                 $financeWhere = 'h.clinic_id=? AND f.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : '');
                 $definitions['finance_payment'] = [$table('finance_payments') . ' h' . $financeJoin, 'COALESCE(h.payment_date,h.created_at)', $financeWhere, []];
-                $definitions['provider_payout'] = [$table('provider_payouts') . ' h' . $financeJoin, 'h.created_at', $financeWhere . ' AND h.patient_id=f.patient_id', []];
-                $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
+                if ($this->includePayouts) $definitions['provider_payout'] = [$table('provider_payouts') . ' h' . $financeJoin, 'h.created_at', $financeWhere . ' AND h.patient_id=f.patient_id', []];
+                if (TreatmentStock::historyAvailable($this->db)) $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
                     'COALESCE(h.usage_date,h.created_at)', 'h.clinic_id=? AND t.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : ''), []];
             }
         }
@@ -152,12 +152,20 @@ final class PatientWorkspaceHistoryService
             if ($projection === null) {
                 $booked = (new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at');
                 $query->select($booked . ' AS clinical_charge_invoice_unit', false);
+                $query->select(self::readyCharge($this->db) . ' AS clinical_charge_ready', false);
             }
             $latest = $this->db->escapeIdentifiers($this->db->prefixTable('clinical_charge_lines'));
             $query->join($latest . ' ccl', "ccl.id=(SELECT cl.id FROM " . $latest . " cl WHERE cl.treatment_id=h.id AND cl.clinic_id=h.clinic_id AND cl.source_entity_type='treatment' AND cl.status!='voided' ORDER BY cl.id DESC LIMIT 1)", 'left', false)
                 ->join('finances f', 'f.id=ccl.finance_id AND f.clinic_id=ccl.clinic_id', 'left');
         }
         return $query;
+    }
+
+    private static function readyCharge(BaseConnection $db): string
+    {
+        return "h.status='completed' AND ccl.status='completed' AND ccl.source_entity_id=h.id
+            AND ccl.patient_id=h.patient_id AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0 AND NOT "
+            . \App\Models\ClinicalChargeLineModel::conflictProjection($db);
     }
 
     /** At most one detail row per requested candidate key; no clinical narratives beyond the existing summary fields. */
@@ -227,29 +235,33 @@ final class PatientWorkspaceHistoryService
     }
 
     /** Complete overview summaries do not depend on the currently visible history page. */
-    public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null, bool $includeLatest = true): array
+    public function summary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime = null, bool $includeLatest = true, ?array $completeTimeline = null): array
     {
         if ($clinicId <= 0 || $patientId <= 0 || !ClinicSchedulingSettings::validDate($clinicToday)) {
             throw new \InvalidArgumentException('Invalid workspace summary context.');
         }
-        $counts = [];
         $latest = [];
-        foreach (['examination' => ['examinations','examination_date'],'appointment' => ['appointments','appointment_date'],'treatment' => ['treatments','start_date']] as $type => [$table,$date]) {
-            $query = $this->db->table($table.' h')->join('patients p', 'p.id=h.patient_id AND p.clinic_id=h.clinic_id')->where('h.clinic_id', $clinicId)->where('h.patient_id', $patientId);
-            if ($this->db->fieldExists('deleted_at', 'patients')) {
-                $query->where('p.deleted_at', null);
+        $sections = ['examination'=>['examinations','examination_date'], 'appointment'=>['appointments','appointment_date'], 'treatment'=>['treatments','start_date']];
+        if (!$includeLatest && $completeTimeline !== null) {
+            foreach ($sections as [$table]) $counts[$table] = count($completeTimeline[$table]);
+            $activeCount = count(array_filter($completeTimeline['treatments'],
+                static fn(array $row): bool => !in_array($row['status'] ?? null, ['completed','cancelled'], true)));
+        } else {
+            // One snapshot for the tab badges. Aggregate separately to avoid multiplying visits by treatments.
+            $query = $this->db->table('patients p')->where(['p.id'=>$patientId, 'p.clinic_id'=>$clinicId])
+                ->join('treatments t', 't.patient_id=p.id AND t.clinic_id=p.clinic_id', 'left')
+                ->select("COUNT(t.id) treatments, COUNT(CASE WHEN t.status IN ('completed','cancelled') THEN NULL ELSE t.id END) active_count", false)
+                ->groupBy(['p.id','p.clinic_id']);
+            if ($this->db->fieldExists('deleted_at', 'patients')) $query->where('p.deleted_at', null);
+            foreach (['appointments','examinations'] as $table) {
+                $query->selectSubquery($this->db->table($table)->selectCount('id')
+                    ->where(['clinic_id'=>$clinicId,'patient_id'=>$patientId]), $table);
             }
-            if ($type === 'treatment') {
-                $totals = $query->select("COUNT(*) AS total, COUNT(CASE WHEN h.status IN ('completed','cancelled') THEN NULL ELSE 1 END) AS active_count", false)
-                    ->get()->getRowArray();
-                $counts[$table] = (int) $totals['total'];
-                $activeCount = (int) $totals['active_count'];
-            } else {
-                $counts[$table] = $query->countAllResults();
-            }
-            if (!$includeLatest) {
-                continue;
-            }
+            $totals = $query->get()->getRowArray();
+            foreach ($sections as [$table]) $counts[$table] = (int) ($totals[$table] ?? 0);
+            $activeCount = (int) ($totals['active_count'] ?? 0);
+        }
+        foreach ($includeLatest ? $sections : [] as $type => [$table,$date]) {
             $latestQuery = $this->clinicalQuery($clinicId, $patientId, $type)->orderBy('h.'.$date, 'DESC');
             if ($type === 'appointment') {
                 $latestQuery->orderBy('h.appointment_time', 'ASC');
@@ -259,30 +271,10 @@ final class PatientWorkspaceHistoryService
             }
             $latest[$table] = $latestQuery->orderBy('h.id', 'DESC')->limit(1)->get()->getRowArray();
         }
-        // A scheduled slot, a plan or a note alone does not establish attendance.
-        $completed = $this->clinicalQuery($clinicId, $patientId, 'appointment', 'h.appointment_date', true)
-            ->where('h.status', 'completed')->where('h.appointment_date <=', $clinicToday);
-        if ($this->db->fieldExists('deleted_at', 'appointments')) {
-            $completed->where('h.deleted_at', null);
-        }
-        $lastCompleted = $completed->orderBy('h.appointment_date', 'DESC')->limit(1)->get()->getRowArray();
-        $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment', effectiveSchedule: true)
-            ->groupStart()->whereNotIn('h.status', ['cancelled', 'completed', 'no_show'])->orWhere('h.status', null)->groupEnd();
-        if ($clinicNowTime !== null && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $clinicNowTime) === 1) {
-            $nextQuery->groupStart()
-                ->where('h.appointment_date >', $clinicToday)
-                ->orGroupStart()
-                    ->where('h.appointment_date', $clinicToday)
-                    ->where('h.appointment_time >=', $clinicNowTime)
-                ->groupEnd()
-            ->groupEnd();
-        } else {
-            $nextQuery->where('h.appointment_date >=', $clinicToday);
-        }
-        $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
-        $statuses = implode(',', array_map($this->db->escape(...), \App\Models\ClinicalChargeLineModel::OPEN_STATUSES));
-        $open = "ccl.status IN ($statuses) AND ccl.finance_id IS NULL AND ccl.net_production_amount > 0";
-        $rows = !$this->includeFinance ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
+        [$lastCompleted, $next] = $counts['appointments']
+            ? $this->visitSummary($clinicId, $patientId, $clinicToday, $clinicNowTime) : [null, null];
+        $open = $this->includeFinance ? self::readyCharge($this->db) : '0';
+        $rows = !$this->includeFinance || !$counts['treatments'] ? [] : $this->clinicalQuery($clinicId, $patientId, 'treatment', "
             ccl.currency, ccl.net_production_amount, ($open) AS is_open,
             COALESCE(f.balance_due,0)>0.009 AS unpaid
         ")->where("($open OR (ccl.status='invoiced' AND ccl.finance_id>0))", null, false)->get()->getResultArray();
@@ -304,6 +296,32 @@ final class PatientWorkspaceHistoryService
                 'open_count' => count($charges), 'open_amount' => $total['amount'], 'open_display' => $total['display'],
                 'paid_count' => $paid, 'unpaid_count' => $unpaid,
             ]];
+    }
+
+    private function visitSummary(int $clinicId, int $patientId, string $clinicToday, ?string $clinicNowTime): array
+    {
+        // A scheduled slot, a plan or a note alone does not establish attendance.
+        $completed = $this->clinicalQuery($clinicId, $patientId, 'appointment', 'h.appointment_date', true)
+            ->where('h.status', 'completed')->where('h.appointment_date <=', $clinicToday);
+        if ($this->db->fieldExists('deleted_at', 'appointments')) {
+            $completed->where('h.deleted_at', null);
+        }
+        $lastCompleted = $completed->orderBy('h.appointment_date', 'DESC')->limit(1)->get()->getRowArray();
+        $nextQuery = $this->clinicalQuery($clinicId, $patientId, 'appointment', effectiveSchedule: true)
+            ->groupStart()->whereNotIn('h.status', ['cancelled', 'completed', 'no_show'])->orWhere('h.status', null)->groupEnd();
+        if ($clinicNowTime !== null && preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$/D', $clinicNowTime) === 1) {
+            $nextQuery->groupStart()
+                ->where('h.appointment_date >', $clinicToday)
+                ->orGroupStart()
+                    ->where('h.appointment_date', $clinicToday)
+                    ->where('h.appointment_time >=', $clinicNowTime)
+                ->groupEnd()
+            ->groupEnd();
+        } else {
+            $nextQuery->where('h.appointment_date >=', $clinicToday);
+        }
+        $next = $nextQuery->orderBy('h.appointment_date', 'ASC')->orderBy('h.appointment_time', 'ASC')->orderBy('h.id', 'ASC')->limit(1)->get()->getRowArray();
+        return [$lastCompleted, $next];
     }
 
     /** Complete same-day counts with at most one displayed link per clinical type/date. */

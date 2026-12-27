@@ -557,7 +557,7 @@ abstract class BaseController extends Controller
             'valid_email' => 'CredentialForm.validEmail',
             'min_length' => 'CredentialForm.minLength',
             'max_length' => 'CredentialForm.maxLength',
-            'matches' => 'CredentialForm.matches',
+            'matches' => 'CredentialForm.passwordMismatch',
         ];
 
         $fieldMessages = array_fill_keys(array_keys($rules), $messages);

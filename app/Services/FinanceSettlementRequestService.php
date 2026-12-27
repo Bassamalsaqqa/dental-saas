@@ -5,7 +5,7 @@ use CodeIgniter\Database\BaseConnection;
 /** Operation identities only. Existing settlement writers own all monetary calculations. */
 class FinanceSettlementRequestService  {
     private bool $schemaChecked=false;
-    public const OPERATIONS=['payment','refund','void','close_balance','mark_paid','bulk_settle','provider_payment','provider_mark_paid','update'];
+    public const OPERATIONS=['correct_payment','payment','refund','void','close_balance','mark_paid','bulk_settle','provider_payment','provider_mark_paid','update'];
     public function __construct(private BaseConnection $db) {
     }
     private function table(string $name):string {
@@ -103,6 +103,7 @@ class FinanceSettlementRequestService  {
                 return [];
             }
             $prefixes[$this->prefix($clinic, $actor, $operation, [$invoice])] = true;
+            if ($operation === 'void') $prefixes[$this->prefix($clinic, $actor, 'correct_payment', [$invoice])] = true;
         }
 
         $receipts = [];
@@ -124,10 +125,22 @@ class FinanceSettlementRequestService  {
                     || !is_array($result['receipts']['finance'] ?? null)) {
                     throw new \DomainException('Unverified payment context.');
                 }
+                $correction = $record['operation'] === 'correct_payment';
+                if ($correction) {
+                    $legs = $result['receipts']['finance'];
+                    $outcome = $result['outcome'] ?? [];
+                    $expected = isset($outcome['advance_id']) ? ['void'] : ['void','payment'];
+                    if (count($legs) !== count($expected) || array_column($legs, 'type') !== $expected
+                        || (int) $legs[0]['related_payment_id'] !== ($outcome['original_id'] ?? null)
+                        || (int) $legs[0]['id'] !== ($outcome['void_id'] ?? null)
+                        || (isset($legs[1]) && (int) $legs[1]['id'] !== ($outcome['payment_id'] ?? null))) {
+                        throw new \DomainException('Unverified correction legs.');
+                    }
+                }
                 foreach ($result['receipts']['finance'] as $receipt) {
                     $id = (int) ($receipt['id'] ?? 0);
                     $operation = ($receipt['type'] ?? '') === 'adjustment' ? 'close_balance' : ($receipt['type'] ?? '');
-                    if ($id <= 0 || isset($receipts[$id]) || $operation !== $record['operation']
+                    if ($id <= 0 || isset($receipts[$id]) || (!$correction && $operation !== $record['operation'])
                         || (int) ($receipt['finance_id'] ?? 0) !== $invoice || (int) ($receipt['clinic_id'] ?? 0) !== $clinic
                         || (int) ($receipt['created_by'] ?? 0) !== (int) $record['actor_id']) {
                         throw new \DomainException('Unverified payment record.');
@@ -143,10 +156,21 @@ class FinanceSettlementRequestService  {
     public function receiptSnapshot(int $clinic, array $ids): array
     {
         $this->requireSchema();
-        return $this->snapshot($clinic, 'payment', $this->ids($ids));
+        return $this->snapshot($clinic, 'payment', $this->ids($ids), requireReceiptHistory: true);
     }
 
-    private function snapshot(int $clinic,string $operation,array $targets):array  {
+    public function correctionReview(int $clinic, int $actor, int $invoice): array
+    {
+        $this->requireSchema();
+        $snapshot = $this->snapshot($clinic, 'correct_payment', [$invoice], $actor, true);
+        return [
+            'snapshot'=>$snapshot,
+            'request_key'=>$this->prefix($clinic, $actor, 'correct_payment', [$invoice]).bin2hex(random_bytes(16)),
+            'settlement_revision'=>$snapshot['revision'],
+        ];
+    }
+
+    private function snapshot(int $clinic,string $operation,array $targets, ?int $actor = null, bool $requireReceiptHistory = false):array  {
         $this->owned();
         $ids=$targets;
         $provider=str_starts_with($operation,'provider_');
@@ -161,10 +185,17 @@ class FinanceSettlementRequestService  {
         }
         $parents=[];
         $state=[];
+        $entries=[];
         $receiptIds=['finance'=>[],'provider'=>[]];
         foreach($ids as $id) {
             $r=$this->db->query('SELECT * FROM '.$this->table('finances').' WHERE clinic_id=? AND id=? FOR UPDATE',[$clinic,$id])->getRowArray();
             if(!$r)throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
+            if ($actor !== null && !empty($r['expense_category'])) {
+                $permissions ??= new PermissionService($this->db);
+                if (!$permissions->permitsExpense($actor, $r['expense_category'], 'edit')) {
+                    throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
+                }
+            }
             $parents[$id]=$r;
         }
         foreach($parents as $id=>$parent) {
@@ -176,10 +207,8 @@ class FinanceSettlementRequestService  {
                 $providerPayments=array_merge($providerPayments,$pp);
             }
             $correction=[];
-            if ($this->db->tableExists('finance_receipt_links')) {
-                $links = ReceiptAllocation::history($this->db, $clinic, $id, true);
-                if ($links) $correction['receipt_links'] = $links;
-            }
+            $links = ReceiptAllocation::history($this->db, $clinic, $id, true, $requireReceiptHistory);
+            if ($links) $correction['receipt_links'] = $links;
             foreach([['invoice_corrections','finance_id'],['invoice_credit_applications','source_finance_id'],['invoice_credit_applications','target_finance_id']] as [$table,$column])if($this->db->tableExists($table))$correction[$table.'.'.$column]=$this->db->query('SELECT * FROM '.$this->table($table).' WHERE clinic_id=? AND '.$column.'=? ORDER BY id FOR UPDATE',[$clinic,$id])->getResultArray();
             if($this->db->tableExists('invoice_credit_application_reversals')) {
                 $applications=[];
@@ -187,7 +216,13 @@ class FinanceSettlementRequestService  {
                 ksort($applications,SORT_NUMERIC);
                 foreach(array_keys($applications) as $applicationId)$correction['reversals.'.$applicationId]=$this->db->query('SELECT * FROM '.$this->table('invoice_credit_application_reversals').' WHERE clinic_id=? AND application_id=? ORDER BY id FOR UPDATE',[$clinic,$applicationId])->getResultArray();
             }
-            $state[]=['parent'=>$parent,'payments'=>$payments,'payouts'=>$payouts,'provider_payments'=>$providerPayments,'corrections'=>$correction];
+            $entry=['parent'=>$parent,'payments'=>$payments,'payouts'=>$payouts,'provider_payments'=>$providerPayments,'corrections'=>$correction];
+            // Keep empty histories out of the historical revision hash, but explicit for receipt writers.
+            $state[] = $entry;
+            if ($requireReceiptHistory) {
+                $entry['corrections']['receipt_links'] = $links;
+                $entries[$id] = $entry;
+            }
             $receiptIds['finance']=array_merge($receiptIds['finance'],array_map('intval',array_column($payments,'id')));
             $receiptIds['provider']=array_merge($receiptIds['provider'],array_map('intval',array_column($providerPayments,'id')));
         }
@@ -197,7 +232,9 @@ class FinanceSettlementRequestService  {
             sort($found);
             if($found!==$targets)throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
         }
-        return ['revision'=>hash('sha256',$this->json(['state'=>$state,'base_currency'=>(string)settings()->get('currency','ILS')])),'parents'=>$parents,'state'=>$state,'receipt_ids'=>$receiptIds];
+        $snapshot = ['revision'=>hash('sha256',$this->json(['state'=>$state,'base_currency'=>(string)settings()->get('currency','ILS')])),'parents'=>$parents,'state'=>$state,'receipt_ids'=>$receiptIds];
+        if ($requireReceiptHistory) $snapshot['entries'] = $entries;
+        return $snapshot;
     }
     /**
      * Compare the allocation the operator saw with the locked row before opening a payment.
@@ -272,7 +309,7 @@ class FinanceSettlementRequestService  {
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
         if((int)$this->db->transDepth!==0||!$this->db->transBegin())throw new \RuntimeException('Unable to read settlement context.');
         try {
-            $snapshot=$this->snapshot($clinic,$operation,$targets);
+            $snapshot=$this->snapshot($clinic,$operation,$targets,$actor);
             $key = null;
             if ($previous !== null) {
                 // The parent lock orders this check against any delayed or in-flight writer.
@@ -322,7 +359,11 @@ class FinanceSettlementRequestService  {
                 }
                 else {
                     $canonical=(new FinanceSettlementService($this->db))->getLockedSettlementState($clinic,$parent);
-                    $result['facts']=['paid'=>number_format((float)$canonical['base_settled_before'],2,'.',''),'due'=>number_format((float)$canonical['remaining_base'],2,'.',''),'total'=>number_format((float)$canonical['total_amount'],2,'.','')];
+                    $result['facts'] = [
+                        'paid'=>FinanceWebMoney::amount($canonical['effective_settlement'] ?? $canonical['base_settled_before']),
+                        'due'=>FinanceWebMoney::amount($canonical['remaining_base']),
+                        'total'=>FinanceWebMoney::amount($canonical['corrected_charge'] ?? $canonical['total_amount']),
+                    ];
                 }
             }
             if (in_array($operation, ['payment', 'refund', 'void', 'close_balance'], true)) {
@@ -340,9 +381,7 @@ class FinanceSettlementRequestService  {
                 $reversible = !empty($result['booking_conflict']) ? []
                     : \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
                 if ($reversible) {
-                    $supportsFx = $this->db->fieldExists('currency', 'finance_payments')
-                        && $this->db->fieldExists('amount_original', 'finance_payments')
-                        && $this->db->fieldExists('exchange_rate', 'finance_payments');
+                    $supportsFx = \App\Models\FinancePaymentModel::supportsExchangeFields($this->db);
                     $treasury = new FinanceTreasuryService();
                     foreach ($snapshot['state'][0]['payments'] as $paymentRow) {
                         $pid = (int) ($paymentRow['id'] ?? 0);
@@ -357,10 +396,17 @@ class FinanceSettlementRequestService  {
                             (string) ($result['currency'] ?? '')
                         ) !== null) {
                             unset($reversible[$pid]);
+                        } else {
+                            $reversible[$pid]['method'] = FinanceDocumentSummary::method($paymentRow['payment_method'] ?? null);
                         }
                     }
                 }
-                $result['reversible'] = $reversible;
+                $result['reversible'] = $operation === 'void'
+                    ? ReceiptReplacement::voidablePayments($this->db, $clinic, $actor, $snapshot['state'][0]['payments'], $reversible)
+                    : $reversible;
+                if ($operation === 'void') {
+                    $result['ownership_excluded'] = array_keys(array_diff_key($reversible, $result['reversible']));
+                }
                 if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }
@@ -380,7 +426,7 @@ class FinanceSettlementRequestService  {
         $key=$wire['request_key']??null;
         $revision=$wire['settlement_revision']??null;
         if($clinic<=0||$actor<=0||!in_array($operation,self::OPERATIONS,true)||($operation!=='bulk_settle'&&count($targets)!==1)||!is_string($key)||!str_starts_with($key,$this->prefix($clinic,$actor,$operation,$targets))||!preg_match('/^[a-f0-9]{32}$/D',substr($key,strlen($this->prefix($clinic,$actor,$operation,$targets))))||!is_string($revision)||!preg_match('/^[a-f0-9]{64}$/D',$revision))throw new FinanceSettlementConflict('SETTLEMENT_CONTEXT_REQUIRED');
-        $snapshot=$this->snapshot($clinic,$operation,$targets);
+        $snapshot=$this->snapshot($clinic,$operation,$targets,$actor,$operation === 'correct_payment');
         $hash=hash('sha256',$this->json($this->terms($input)));
         $targetHash=$this->targetHash($targets);
         $prior = $this->priorRequest($clinic, $actor, $operation, $key, $targetHash, $hash, $revision);
@@ -390,7 +436,7 @@ class FinanceSettlementRequestService  {
         // selection against the locked bill only after exact replay resolution.
         if ($operation === 'payment' && array_key_exists('salary_group', $input)) {
             $bill = $snapshot['parents'][$targets[0]];
-            if (!is_string($input['salary_group']) || ($bill['expense_category'] ?? '') !== 'salaries'
+            if (!is_string($input['salary_group']) || strtolower(trim((string) ($bill['expense_category'] ?? ''))) !== 'salaries'
                 || !hash_equals(FinanceStatementReadService::salaryTag($clinic, (string) $bill['counterparty_name']), $input['salary_group'])
                 || (new FinanceEmployeePayees($this->db))->bill($clinic, (int) $bill['id']) !== null) {
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE');
@@ -444,7 +490,10 @@ class FinanceSettlementRequestService  {
             'patient_id' => $parent['patient_id'], 'transaction_type' => $parent['transaction_type'],
         ])->getCompiledSelect();
         $row = $this->db->query($query . ' FOR UPDATE NOWAIT')->getRowArray();
-        if (!$row || ($parent['examination_id'] && (int) $row['examination_id'] !== $parent['examination_id'])) {
+        // The request identifies the visit the operator started from. The result
+        // identifies the billed visit, including zero for a combined invoice.
+        $exam = $prior['result']['billed_exam'] ?? ($parent['examination_id'] ?: null);
+        if (!$row || ($exam !== null && (int)$row['examination_id'] !== $exam)) {
             throw new FinanceSettlementConflict('SETTLEMENT_RECONCILIATION_REQUIRED');
         }
         // A create permission authorizes the original acknowledgement only. Never return later edits.
@@ -470,13 +519,14 @@ class FinanceSettlementRequestService  {
         return hash('sha256', $this->json($this->canonical($row, false)));
     }
 
-    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null): void
+    public function completeCreation(array $claim, int $financeId, ?int $auditId = null, ?array $apiResponse = null, ?int $billedExam = null): void
     {
         $this->owned();
         if ($claim['replayed'] || $claim['operation'] !== 'finance_create' || $financeId <= 0) {
             throw new \LogicException('Invalid finance creation result.');
         }
         $result = ['finance_id' => $financeId];
+        if ($billedExam !== null) $result['billed_exam'] = $billedExam;
         if ($apiResponse !== null) {
             if (!$auditId || (int) ($apiResponse['id'] ?? 0) !== $financeId) {
                 throw new \LogicException('Missing finance creation evidence.');

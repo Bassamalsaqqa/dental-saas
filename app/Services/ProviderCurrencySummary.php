@@ -4,6 +4,21 @@ namespace App\Services;
 /** Native provider amounts have no recorded FX conversion. Never combine unlike units. */
 final class ProviderCurrencySummary
 {
+    public static function cash(array $events): array
+    {
+        $payments = [];
+        $missing = false;
+        foreach ($events as $event) {
+            if (($event['event_source'] ?? '') !== 'provider_payout_payment') continue;
+            $missing = $missing || $event['amount_base'] === null;
+            $payments[] = [
+                'currency' => $event['currency'],
+                'amount' => $event['event_type'] === 'providerRepayment' ? -$event['amount_original'] : $event['amount_original'],
+            ];
+        }
+        return [self::summarize([], $payments), $missing];
+    }
+
     public static function currency($value): string
     {
         $value = strtoupper(trim((string) $value));
@@ -16,7 +31,7 @@ final class ProviderCurrencySummary
         return ($allocation['status'] ?? '') === 'void' ? 0.0 : (float) ($allocation['provider_balance_due'] ?? 0);
     }
 
-    public static function summarize(array $rows, array $cashRows = []): array
+    public static function summarize(array $rows, array $cashRows = [], bool $invoiceDetail = false): array
     {
         $keys = ['total_provider_share', 'total_provider_paid', 'total_provider_paid_cash',
             'total_provider_balance', 'total_clinic_share', 'total_gross_amount'];
@@ -53,9 +68,21 @@ final class ProviderCurrencySummary
                     continue;
                 }
                 $gross = $grosses[0];
-                $share = array_sum(array_column($allocationRows, 'provider_share_amount'));
+                $retained = $gross - array_sum(array_column($allocationRows, 'provider_share_amount'));
+                if ($invoiceDetail) {
+                    // Earnings refresh writes one corrected remainder across all live
+                    // allocations. Historical splits without a basis retain gross semantics.
+                    $live = array_filter($allocationRows, static fn(array $r): bool => ($r['status'] ?? '') !== 'void');
+                    if (array_filter($live, static fn(array $r): bool => isset($r['earning_basis']))) {
+                        $amounts = array_map(static fn(array $r) => is_numeric($r['clinic_share_amount'] ?? null)
+                            ? (float) $r['clinic_share_amount'] : null, $live);
+                        $retained = count(array_unique($amounts)) === 1 ? reset($amounts) : null;
+                        if ($retained === null) $inconsistent[] = $id;
+                    }
+                }
                 if ($buckets[$currency]['total_gross_amount'] !== null) { $buckets[$currency]['total_gross_amount'] += $gross; }
-                if ($buckets[$currency]['total_clinic_share'] !== null) { $buckets[$currency]['total_clinic_share'] += $gross - $share; }
+                if ($retained === null) $buckets[$currency]['total_clinic_share'] = null;
+                elseif ($buckets[$currency]['total_clinic_share'] !== null) $buckets[$currency]['total_clinic_share'] += $retained;
             }
         }
         foreach ($cashRows as $row) {

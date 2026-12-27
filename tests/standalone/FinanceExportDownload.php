@@ -21,6 +21,11 @@ namespace Config {
         public static function connect() { return new \CodeIgniter\Database\BaseConnection(); }
     }
 }
+namespace App\Filters {
+    class SubscriptionFilter {
+        public static function readOnly(int $clinic): bool { check($clinic === 17); return false; }
+    }
+}
 namespace App\Libraries {
     class IonAuth { public function getUserId() { return 8; } }
     class ApiRuntimeContext { public static function getUserId() { return null; } }
@@ -125,6 +130,7 @@ namespace {
             check($actor === 8 && $clinic === 17);
             return self::$member ? 2 : null;
         }
+        public function maySeeTeamEarnings($actor, $action) { return $actor === 8 && $action === "export"; }
         public function hasPermission($actor, $module, $action) {
             check([$actor,$module,$action] === [8,'finance','export']);
             return self::$permission;
@@ -146,7 +152,7 @@ namespace {
     }
 
     foreach (['Services/PlanGuard','Services/StorageService','Services/RecordPrintScope','Services/ClinicalHtmlArchive',
-              'Controllers/ClinicalPrint','Controllers/Finance','Controllers/FileController'] as $source) {
+              'Services/ExaminationError','Controllers/ClinicalPrint','Controllers/Finance','Controllers/FileController'] as $source) {
         require __DIR__ . '/../../app/' . $source . '.php';
     }
     class DownloadRequest extends FileController {
@@ -212,7 +218,7 @@ namespace {
         $claims = $prior + [$identity=>91];
         Fixture::$writes = Fixture::$stores = [];
         Fixture::$row = $row = ['clinic_id'=>17,'id'=>91,'entity_type'=>'finance','entity_id'=>0,
-            'purpose'=>$purpose,'original_name'=>'fixture.csv','mime_type'=>'text/csv'];
+            'purpose'=>$purpose,'file_name'=>'fixture.csv','original_name'=>'fixture.csv','mime_type'=>'text/csv'];
         Fixture::$features = $enabled = ['finance_reports'=>['enabled'=>true],'exports'=>['enabled'=>true]];
         $invalidPlans = [];
         foreach (['false', 'true', [true], false, 1] as $value) {

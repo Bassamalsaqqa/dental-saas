@@ -7,7 +7,6 @@ $localeArg = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $argv[1] = $localeArg;
 $argv[2] = 'directory';
 
-function site_url($path) { return base_url($path); }
 function ui_initials() { return 'NS'; }
 
 require __DIR__ . '/PatientDocuments.php';
@@ -20,6 +19,7 @@ require_once APPPATH . 'Libraries/PatientProfileReview.php';
 require_once APPPATH . 'Services/PatientWhatsAppContact.php';
 require_once APPPATH . 'Services/InvoiceCorrectionMoney.php';
 require_once APPPATH . 'Services/StandaloneReceiptProjection.php';
+require_once APPPATH . 'Services/PatientLedgerActions.php';
 
 foreach (['PatientRecovery', 'PatientHistory'] as $group) {
     $translations[$group] = require APPPATH . "Language/$locale/$group.php";

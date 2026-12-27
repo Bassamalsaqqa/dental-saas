@@ -1,5 +1,5 @@
 <?php
-$settingsEdit = $settingsEdit && session('global_mode') !== true && session('is_impersonating') !== true && !(int) session('impersonated_clinic_id');
+$settingsEdit = $settingsEdit && ($scheduleEditAllowed ?? (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')));
 $roomView = [
     'room_settings' => $room_settings ?? ['ready' => false, 'rooms' => []],
     'settingsEdit' => $settingsEdit,
@@ -68,5 +68,37 @@ $dayLabels = [
             <?php else: ?><span><?= esc($doctor['name']) ?></span><?php endif ?>
         <?php endforeach ?>
     </div>
+    <?php if ($settingsEdit && $hasDoctor && $hasRoom):
+        $activeRooms = array_filter($room_settings['rooms'], static fn($room) => (int)$room['is_active'] === 1);
+        $preferences = $settings['doctor_room_preferences'] ?? [];
+        $clinicId = (int)$roomView['renderedClinicId'];
+    ?>
+    <details>
+        <summary class="button secondary"><?= esc(lang('ClinicRooms.preference')) ?></summary>
+        <p class="form-help"><?= esc(lang('ClinicRooms.preferenceHelp')) ?></p>
+        <?php foreach ($provider_settings['members'] as $doctor):
+            $id = (int)$doctor['user_id'];
+            $revision = \App\Libraries\ClinicSettingsReview::roomPreference($clinicId, $id, (array)$preferences, $activeRooms);
+        ?>
+            <form method="post" action="<?= base_url('settings/rooms') ?>" data-settings-form>
+                <?= csrf_field() ?>
+                <input type="hidden" name="rendered_clinic_id" value="<?= $clinicId ?>">
+                <input type="hidden" name="settings_revision" value="<?= esc($revision, 'attr') ?>">
+                <input type="hidden" name="room_action" value="preference">
+                <input type="hidden" name="doctor_id" value="<?= $id ?>">
+                <div class="form-field">
+                    <label for="doctor-room-<?= $id ?>"><bdi><?= esc($doctor['name']) ?> · #<?= $id ?></bdi></label>
+                    <select name="room_id" id="doctor-room-<?= $id ?>">
+                        <option value=""><?= esc(lang('ClinicRooms.noPreference')) ?></option>
+                        <?php foreach ($activeRooms as $room): ?>
+                            <option value="<?= (int)$room['id'] ?>" <?= ($preferences[$id] ?? null) === (int)$room['id'] ? 'selected' : '' ?>><?= esc($room['name']) ?> · #<?= (int)$room['id'] ?></option>
+                        <?php endforeach ?>
+                    </select>
+                </div>
+                <button type="submit" class="button secondary"><?= esc(lang('ClinicRooms.savePreference')) ?></button>
+            </form>
+        <?php endforeach ?>
+    </details>
+    <?php endif ?>
 </section>
 <?= view('settings/partials/rooms', $roomView) ?>

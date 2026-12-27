@@ -105,7 +105,7 @@ class FinanceApiMutationService
     private BaseConnection $db;
     private FinanceModel $model;
     private FinanceTreasuryService $treasury;
-    private array $tableExistsCache = [];
+    use FinanceWriteTransaction { lockFinance as private; }
 
     public function __construct(
         ?BaseConnection $db = null,
@@ -122,52 +122,17 @@ class FinanceApiMutationService
         $this->treasury = $treasury ?? new FinanceTreasuryService();
     }
 
-    private function table(string $name): string
-    {
-        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
-    }
-
-    private function hasTable(string $table): bool
-    {
-        return $this->tableExistsCache[$table] ??= $this->db->tableExists($table);
-    }
-
-    private function begin(): void
-    {
-        if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false || !$this->db->transBegin()) {
-            throw new \RuntimeException('Unable to start finance transaction.');
-        }
-    }
-
-    private function commit(): void
-    {
-        if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-            throw new \RuntimeException('Unable to commit finance transaction.');
-        }
-    }
-
     /** Override only in isolated fault-injection tests. */
     protected function recordAudit(int $clinicId, int $actorId, int $id, array $existing, array $finalRow): void
     {
-        $auditSuccess = $this->db->table('activity_logs')->insert([
-                'clinic_id'   => $clinicId,
-                'user_id'     => $actorId,
-                'action'      => 'update',
-                'entity_type' => 'finance',
-                'entity_id'   => $id,
-                'description' => $this->internalNote !== null ? 'Internal invoice note: ' . $this->internalNote : 'Finance record updated; history preserved.',
-                'metadata'    => json_encode([
-                    'internal_note' => $this->internalNote,
-                    'finance_before' => $existing,
-                    'finance_after'  => $finalRow,
-                ], JSON_THROW_ON_ERROR),
-                'created_at'  => date('Y-m-d H:i:s'),
-            ]);
-
-        if (!$auditSuccess) {
-                throw new \RuntimeException('Unable to record finance update audit log.');
-            }
-
+        $description = $this->internalNote !== null
+            ? 'Internal invoice note: ' . $this->internalNote
+            : 'Finance record updated; history preserved.';
+        $this->audit($clinicId, $actorId, 'update', $id, $description, [
+            'internal_note' => $this->internalNote,
+            'finance_before' => $existing,
+            'finance_after' => $finalRow,
+        ]);
     }
 
     /** Normalize the stored pair together, including partial API updates. */
@@ -244,12 +209,12 @@ class FinanceApiMutationService
 
         $this->begin();
         try {
-            $existing = $this->db->query(
-                'SELECT * FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
-                [$clinicId, $id]
-            )->getRowArray();
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
+            $existing = $this->lockFinance($clinicId, $id);
 
-            if (!$existing) {
+            $permissions = new PermissionService($this->db);
+            if (!$existing || !$permissions->permitsExpense($actorId, $existing['expense_category'] ?? null, 'edit')
+                || !$permissions->permitsExpense($actorId, $payload['expense_category'] ?? null, 'edit')) {
                 throw new FinanceNotFoundException('Invoice not found');
             }
 
@@ -258,6 +223,11 @@ class FinanceApiMutationService
             }
 
             (new InvoiceReminderService($this->db))->assertNoProcessingForMutation($clinicId, $id);
+
+            if (array_intersect_key($payload, array_flip(ReceiptAllocation::EDITABLE_DETAILS))
+                && (new MoneyTrailService($this->db))->documentNeedsReview($existing, true)) {
+                $payload = MoneyTrailService::preserveConcealedDetails($payload);
+            }
 
             if (in_array($existing['transaction_type'] ?? '', ReceiptAllocation::DIRECT_TYPES, true)) {
                 $payload = ReceiptAllocation::preserveServiceType($payload);
@@ -356,7 +326,8 @@ class FinanceApiMutationService
                         'SELECT id, patient_id FROM ' . $this->table('examinations') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
                         [$clinicId, $targetExamId]
                     )->getRowArray();
-                    if (!$exam) {
+                    if (!$exam || ((int)$targetExamId !== (int)($existing['examination_id'] ?? 0)
+                        && ExaminationError::blocked($this->db, $clinicId, (int)$targetExamId))) {
                         throw new FinanceValidationException(['examination_id' => 'Examination does not belong to the active clinic.']);
                     }
                     if ($targetPatientId !== null && (int) ($exam['patient_id'] ?? 0) !== $targetPatientId) {
@@ -401,7 +372,7 @@ class FinanceApiMutationService
                     }
                     $disc = round((float) $payload['discount_amount'], 2);
                     if ($disc > $effAmount) {
-                        throw new FinanceValidationException(['discount_amount' => 'Discount amount cannot exceed amount.']);
+                        throw new FinanceValidationException(['discount_amount' => lang('Finance.discountExceedsAmount')]);
                     }
                     $payload['discount_amount'] = $disc;
                 } else {

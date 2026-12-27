@@ -5,6 +5,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 2) . '/app/');
 function lang(string $key, array $args = []): string { return $key; }
 foreach ([
+    'Services/MoneyTrailService',
     'Services/ProviderCurrencySummary',
     'Services/InvoiceCorrectionMoney',
     'Services/FinanceStatementReadService',
@@ -65,13 +66,13 @@ $paymentRows = [
     ['id' => 203, 'finance_id' => 11, 'transaction_type' => 'payment', 'type' => 'payment', 'amount' => '200.00', 'booked_unit' => 'ILS'],
 ];
 
-// Verify Patient.php uses the exact ['void', 'refund'] predicate on standalone payments.
-$patientSource = file_get_contents(APPPATH . 'Controllers/Patient.php');
-checkStandaloneFilter(
-    str_contains($patientSource, "isset(\$directIds[\$row['finance_id']]) && in_array(\$row['type'] ?? '', ['void', 'refund'], true)"),
-    'Patient.php must include both void and refund rows for standalone receipts'
-);
+// Both the patient file and the statement must use the same complete ledger projection.
+foreach (['Controllers/Patient.php','Services/MoneyTrailService.php'] as $consumer) {
+    checkStandaloneFilter(str_contains(file_get_contents(APPPATH . $consumer), '->patientLedgerAccount('), $consumer);
+}
 
+checkStandaloneFilter(str_contains(file_get_contents(APPPATH . 'Services/FinanceStatementReadService.php'), '->statementReceipts('),
+    'Statements must use complete receipt batches');
 $directIds = array_fill_keys(array_column(array_filter($finances,
     static fn(array $row): bool => !empty($row['standalone_receipt'])
 ), 'id'), true);
@@ -85,11 +86,10 @@ $voidOnly = array_values(array_filter($paymentRows,
 $brokenAccount = \App\Services\FinanceDocumentSummary::patientAccount($finances, $voidOnly, [], 'ILS', '2026-12-22');
 checkStandaloneFilter($brokenAccount['amounts']['Finance.netCashReceived'] === 'Finance.historicalBalanceUnavailable', 'Void-only regression check failed');
 
-// Fixed predicate: retains both 'void' and 'refund' rows.
-$financeSettlements = array_values(array_filter($paymentRows,
-    static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
-        || (isset($directIds[$row['finance_id']]) && in_array($row['type'] ?? '', ['void', 'refund'], true))
-));
+// Exercise the production filter directly, including exclusion of the unrelated payment.
+[, , $financeSettlements] = \App\Services\MoneyTrailService::patientLedgerRows([
+    'finance_rows'=>$finances, 'payment_rows'=>$paymentRows,
+]);
 
 checkStandaloneFilter(count($financeSettlements) === 2, 'Expected both refund (201) and void (202) rows');
 checkStandaloneFilter(array_column($financeSettlements, 'id') === [201, 202], 'Unexpected settlement rows');

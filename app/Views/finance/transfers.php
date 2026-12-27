@@ -110,7 +110,7 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
 <?= $this->section('content') ?>
 <div class="record-workspace">
 <header class="record-heading"><div><h1><?= esc($tr('treasuryTransfers')) ?></h1></div><nav><a class="button secondary" data-form-cancel href="<?= esc(workflow_cancel('finance', $return_to ?? null), 'attr') ?>"><?= esc($tr('finance')) ?></a><?php if (!empty($can_access_finance_reports)): ?><a class="button secondary" href="<?= base_url('finance/reports') ?>"><?= esc($tr('backToReports')) ?></a><?php endif; ?></nav></header>
-<?= view('components/studio_workflow_navigation', ['workflowArea' => 'money', 'can_access_finance_reports' => $can_access_finance_reports ?? false]) ?>
+<?= view('components/studio_workflow_navigation', ['teamEarnings'=>!empty($teamEarnings),'workflowArea' => 'money', 'can_access_finance_reports' => $can_access_finance_reports ?? false]) ?>
 <?php if (session('error')): ?><p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 
 <?php if ($canShowDrawer && ($closing !== null || $drawer !== null || $drawerLimit)): ?>
@@ -270,7 +270,8 @@ $accountLabel = static fn(?string $acc): string => (string) ($liquidity_account_
             <?php if (!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc((string) $return_to, 'attr') ?>"><?php endif ?>
             <div class="transfer-reverse-field">
                 <label for="reverse-reason-<?= $tid ?>"><?= esc($tt('reason')) ?></label>
-                <input id="reverse-reason-<?= $tid ?>" type="text" name="reason" dir="auto" maxlength="240" required>
+                <input id="reverse-reason-<?= $tid ?>" data-reason-choices="<?= esc(json_encode([$tt('wrongAccount'), $tt('wrongAmount'), $tt('duplicateTransfer')]), 'attr') ?>"
+                data-required-message="<?= esc($tt('reasonRequired'), 'attr') ?>" type="text" name="reason" dir="auto" maxlength="240" required>
             </div>
             <div class="transfer-reverse-actions">
                 <button type="submit" class="button secondary"><?= esc($tt('reviewReverse')) ?></button>

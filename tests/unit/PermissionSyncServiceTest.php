@@ -317,7 +317,8 @@ final class PermissionSyncServiceTest extends TestCase
         $this->links->beforeLock = function () {
             $this->roles->rows[4] = ['id'=>4, 'slug'=>'taken', 'clinic_id'=>null];
         };
-        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'taken'], [12], $expected, RoleModel::revision($expected, [])));
+        self::assertFalse($this->roles->updateWithPermissions(2, ['slug'=>'taken'], [12], $expected, RoleModel::revision($expected, []), $restricted));
+        self::assertFalse($restricted);
         self::assertSame($expected, $this->roles->rows[2]);
         self::assertSame(0, $this->roles->replacements);
         self::assertTrue($this->roles->updateWithPermissions(2, ['slug'=>'free'], [12], $expected, RoleModel::revision($expected, [])));
@@ -619,6 +620,12 @@ final class MemoryAssignments
     public bool $locked = false;
     public bool $closed = false;
     public ?\Closure $beforeLock = null;
+
+    public function tableExists(string $name): bool
+    {
+        if ($name !== 'clinic_membership_roles') throw new \LogicException('Unexpected table');
+        return false; // Legacy installation.
+    }
 
     public function query($sql, $args)
     {

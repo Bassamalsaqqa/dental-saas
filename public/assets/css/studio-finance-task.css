@@ -42,9 +42,6 @@
 #refundModal { container: refund / size; }
 #refundModal button { min-height: 44px; }
 #refundModal :is(input, textarea, select, button) { scroll-margin-block: 8px; }
-#refundModal .fr-field > div:has(+ textarea[data-reason-choices]):not([hidden]) {
-    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;
-}
 #refundReceiptDetails:not([hidden]) { display: block; margin-top: 6px; font-weight: 700; }
 @container refund (max-width: 40rem) or (max-height: 34rem) {
     .finance-inline-modal-panel {

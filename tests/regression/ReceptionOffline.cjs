@@ -1,5 +1,4 @@
 // Synthetic PHP views and intercepted responses only. No listener or database.
-const {chromium} = require('playwright-core');
 const {execFileSync} = require('node:child_process');
 const assert = require('node:assert/strict');
 const patients = JSON.parse(execFileSync('php',['tests/_support/fixtures/PatientSearchResults.php']));
@@ -8,9 +7,38 @@ const render = (name,...args) => execFileSync('php', ['tests/_support/fixtures/'
 const visit = (...args) => render('PatientWorkflow', ...args);
 const registration = (...args) => render('RegistrationSearch', ...args);
 
+const stagedPatient = {success:true,pending_patient:'new-'+'a'.repeat(32),registration_key:'b'.repeat(32)};
+async function chooseResources(page, tabTo) {
+    for (const [selector,id] of [['#providerSelect','7'],['#roomSelect','3']]) {
+        if (tabTo) await tabTo(selector);
+        assert.equal(await page.inputValue(selector),'');
+        await page.selectOption(selector,id);
+    }
+}
+
+function arrivalLabel(locale, queued) {
+    if (queued) return locale === 'ar' ? 'إضافة إلى الانتظار' : 'Add to queue';
+    return locale === 'ar' ? 'تسجيل وصول المريض' : 'Record arrival';
+}
+
 function parity(locale) {
+    for (const queued of [true, false]) {
+        const dialog = visit(locale,'visit-empty','book-only',queued ? 'queue' : 'direct');
+        const input = dialog.match(/<input[^>]+id="bookingWalkIn"[^>]*>/)?.[0];
+        assert(input?.includes('data-queue-ready="' + Number(queued) + '"'));
+        assert(input.includes('data-save="' + arrivalLabel(locale,queued) + '"'), 'walk-in title and submit label');
+        const label = queued ? (locale === 'ar' ? 'عرض المريض المنتظر' : 'View waiting patient')
+            : (locale === 'ar' ? 'عرض الزيارة' : 'View visit');
+        assert(dialog.includes('data-intake-record data-arrival="' + label + '"'), 'walk-in destination');
+    }
     const booking = visit(locale, 'visit-create');
-    assert.match(booking, /data-booking-patient hidden/);
+    const [button] = booking.match(/<button\b[^>]*\sdata-booking-patient(?=[\s>])[^>]*>/g) || [];
+    assert.match(button, /\shidden(?=[\s>])/);
+    assert.match(button, /\sdata-pending-arrival="[^"]+"/);
+    assert.match(button, /\sdata-pending-intake="[^"]+"/);
+    const manual = visit(locale, 'visit-create', 'create-only');
+    assert.match(manual, /<input\b(?=[^>]*\stype="time")(?=[^>]*\sid="appointmentTime")(?=[^>]*\srequired\b)[^>]*>/);
+    assert.doesNotMatch(manual, /\sdata-booking-patient(?=[\s>])|name="walk_in"/);
     assert.match(booking, /<noscript><a [^>]*href="[^"]*patient\/create\?return_to=appointment\/create"/);
     assert(!visit(locale, 'visit-create', 'book-only').includes('patient/create?return_to=appointment/create'));
     const treatmentIds = html => [...html.matchAll(/treatment\/create\?examination_id=(\d+)/g)].map(match => match[1]);
@@ -183,12 +211,14 @@ async function enlargedIntake(page,locale,respond) {
     await focused('#patient-intake-dialog [data-dialog="search-dialog"]');
     await fillPatient('#first_name', 'button');
     await tabTo('#patient-intake-form [value=save_only]');
-    respond({success:true,patient_id:9017});
+    respond(stagedPatient);
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-booking-confirmation]:visible');
     await focused('#appointmentType');
     await page.selectOption('#appointmentType','consultation');
-    for (const id of ['providerSelect','roomSelect','appointmentDate','duration','appointmentTime']) await tabTo('#'+id);
+    await chooseResources(page,tabTo);
+    await page.waitForSelector('#appointmentTime:enabled option[value="10:00"]',{state:'attached'});
+    for (const id of ['appointmentDate','duration','appointmentTime']) await tabTo('#'+id);
     await page.selectOption('#appointmentTime','10:00');
     await tabTo('#booking-create-dialog button[type=submit]');
     respond({success:true,id:802});
@@ -269,6 +299,8 @@ async function check(browser,locale,width) {
     page.on('pageerror',e=>errors.push(e.message));
     let html, posts=0, response, patientSearch;
     const writes = [];
+    const submissions = [];
+    let slotReads = 0;
     await page.route('**/*',route=>{
         const url=new URL(route.request().url());
         if(url.origin!==origin) return route.abort();
@@ -282,11 +314,15 @@ async function check(browser,locale,width) {
                 pagination:{more:!second && !search}}});
         }
         if(url.pathname==='/api/search/patients') return route.fulfill(patientSearch ? patientSearch(url) : {json:patients});
-        if(url.pathname==='/appointment/available-time-slots') return route.fulfill({json:[{value:'10:00',display:'10:00'},{value:'11:00',display:'11:00'}]});
+        if(url.pathname==='/appointment/available-time-slots') {
+            slotReads++;
+            return route.fulfill({json:[{value:'10:00',display:'10:00'},{value:'11:00',display:'11:00'}]});
+        }
         if(url.pathname==='/appointment/store' || url.pathname==='/patient/store'){
             assert.equal(route.request().method(),'POST');
             const body = route.request().postData();
             const field = key => body.split('name="'+key+'"\r\n\r\n')[1]?.split('\r\n')[0];
+            submissions.push({key:field('registration_key'), doctor:field('provider_user_id'), room:field('room_id')});
             writes.push([url.pathname,field('patient_id'),field('appointment_time')]);
             posts++;
             return route.fulfill(response);
@@ -350,6 +386,34 @@ async function check(browser,locale,width) {
         assert.deepEqual(await fields(), ['102',...notes]);
     }
     // Start after the calendar has supplied a slot. Count choices separately from typing or physical taps.
+    const readsBeforeManual = slotReads;
+    await load(visit(locale, 'visit-create', 'create-only'));
+    const url = origin + '/appointment/store';
+    async function submitBooking(form, expected) {
+        await page.route(url, route=>route.fulfill({status:204}), {times:1});
+        // A 204 is deliberately not a navigation. Wait for the intercepted response itself.
+        const [accepted] = await Promise.all([
+            page.waitForResponse(url), form.locator('button[type=submit]').click({noWaitAfter:true})
+        ]);
+        assert.equal(accepted.status(),204);
+        const sent = accepted.request();
+        assert.equal(sent.method(),'POST');
+        const posted = new URLSearchParams(sent.postData());
+        for (const [key,value] of Object.entries({patient_id:'102', provider_user_id:'7', room_id:'3',
+            appointment_type:'consultation', duration:'30', csrf_test_name:'synthetic', ...expected})) {
+            assert.deepEqual(posted.getAll(key), [value], key);
+        }
+        assert(!posted.has('walk_in'));
+    }
+    const manualForm = page.locator('form[action$="/appointment/store"]');
+    await manualForm.locator('#patientSelect-search').fill('000');
+    await manualForm.locator('[role=option]').filter({hasText:'PAT9001'}).click();
+    await manualForm.locator('#appointmentType').selectOption('consultation');
+    await chooseResources(page);
+    await manualForm.locator('#appointmentDate').fill('2030-06-17');
+    await manualForm.locator('input#appointmentTime[type=time]').fill('10:15');
+    await submitBooking(manualForm,{appointment_date:'2030-06-17',appointment_time:'10:15'});
+    assert.equal(slotReads,readsBeforeManual);
     const slot = visit(locale, 'visit-create', 'all', 'slot');
     const calendar = 'appointment/calendar?date=2030-06-17';
     html = `<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"><head>
@@ -364,22 +428,10 @@ async function check(browser,locale,width) {
     await chosen.click();
     assert(await slotForm.locator('#appointmentType:focus').count());
     await slotForm.locator('#appointmentType').selectOption('consultation');
+    await chooseResources(page);
     await page.waitForFunction(() => document.querySelector('#appointmentTime').value === '10:00');
-    const url = origin + '/appointment/store';
-    await page.route(url, route=>route.fulfill({status:204}), {times:1});
-    // A 204 is deliberately not a navigation. Wait for the intercepted response itself.
-    const [slotResponse] = await Promise.all([
-        page.waitForResponse(url), slotForm.locator('button[type=submit]').click({noWaitAfter:true})
-    ]);
-    assert.equal(slotResponse.status(),204);
-    const sent = slotResponse.request();
-    assert.equal(sent.method(), 'POST');
-    const posted = new URLSearchParams(sent.postData());
-    for (const [key, value] of Object.entries({patient_id:'102', provider_user_id:'7', room_id:'3',
-        appointment_type:'consultation', appointment_date:'2030-06-17', appointment_time:'10:00', duration:'30', return_to:calendar})) {
-        assert.deepEqual(posted.getAll(key), [value], key);
-    }
-    console.log('Free slot',locale,width,'patient, type, confirm');
+    await submitBooking(slotForm,{appointment_date:'2030-06-17',appointment_time:'10:00',return_to:calendar});
+    console.log('Free slot',locale,width,'patient, type, doctor, room, confirm');
 
     if (width === 390) {
         const bookingPage = visit(locale, 'visit-create');
@@ -413,6 +465,26 @@ async function check(browser,locale,width) {
         patientSearch = null;
     }
     const focus=async selector=>assert(await page.locator(selector).evaluate(e=>e===document.activeElement),selector);
+    const loadBooking = async content => {
+        await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
+            <meta name="csrf-name" content="csrf_test_name"><meta name="csrf-token" content="synthetic">
+            <link rel="stylesheet" href="/assets/css/studio.css"><script defer src="/assets/js/studio.js"></script>
+            <body class="studio" id="application"><nav id="studio-nav"></nav><main id="studio-workspace">
+            ${content}<script defer src="/assets/js/studio-controls.js"></script></main></body></html>`);
+    };
+    for (const queued of [true, false]) {
+        await loadBooking(visit(locale,'visit-empty','book-only',queued ? 'queue' : 'direct'));
+        await page.locator('[data-booking-create-open]').press('Enter');
+        const dialog = page.locator('#booking-create-dialog');
+        const labels = dialog.locator('#booking-create-title,button[type=submit]');
+        const original = await labels.allTextContents();
+        await dialog.locator('#bookingWalkIn').check();
+        const label = arrivalLabel(locale,queued);
+        assert.deepEqual(await labels.allTextContents(), [label,label]);
+        assert.equal(await dialog.locator('#booking-create-title:visible,button[type=submit]:visible').count(),2);
+        await dialog.locator('#bookingWalkIn').uncheck();
+        assert.deepEqual(await labels.allTextContents(),original);
+    }
     for (const type of ['visit','visit-calendar','dashboard']) {
         const dashboard = type === 'dashboard';
         if (!dashboard) {
@@ -421,11 +493,7 @@ async function check(browser,locale,width) {
                 !restricted.includes('data-patient-intake-dialog') && restricted.includes('studio-create-dialog.js'));
         }
         const content = dashboard ? render('DashboardTodayTable',locale,'allowed','booking') : visit(locale,type);
-        await load(`<!doctype html><html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}">
-            <meta name="csrf-name" content="csrf_test_name"><meta name="csrf-token" content="synthetic">
-            <link rel="stylesheet" href="/assets/css/studio.css"><script defer src="/assets/js/studio.js"></script>
-            <body class="studio" id="application"><nav id="studio-nav"></nav><main id="studio-workspace">
-            ${content}<script defer src="/assets/js/studio-controls.js"></script></main></body></html>`);
+        await loadBooking(content);
         assert.equal(await page.locator('script[src*="studio-create-dialog.js"]').count(),1);
         assert(await page.evaluate(()=>{
             const ids=[...document.querySelectorAll('[id]')].map(el=>el.id);
@@ -440,12 +508,14 @@ async function check(browser,locale,width) {
             for(const [key,value] of Object.entries({first_name:'Demo',last_name:'New',date_of_birth:'1990-01-01'}))
                 await intake.locator('#'+key).fill(value);
             await intake.locator('#gender').selectOption('male');
-            response={json:{success:true,patient_id:id}};
+            const staging = await booking.isVisible();
+            response={json:staging ? stagedPatient : {success:true,patient_id:id,registration_key:id.toString(16).padStart(32,'0')}};
             const count = posts;
             const [result] = await Promise.all([
                 page.waitForResponse(origin+'/patient/store'),
                 explicit ? intake.locator('[value=save_only]').click() : intake.locator('#last_name').press('Enter')
             ]);
+            assert.equal(result.request().postData().includes('name="booking_only"\r\n\r\n1\r\n'),staging);
             const actions = [...result.request().postData().matchAll(/name="post_submit_action"\r\n\r\n([^\r]+)/g)];
             assert.deepEqual(actions.map(match => match[1]), [action]);
             assert.equal(posts, count + 1);
@@ -461,6 +531,7 @@ async function check(browser,locale,width) {
         await open.press('Enter');
         const search = booking.locator('#patientSelect-search');
         const typedPhone = locale === 'ar' ? '٠٥٩۰۰٠٠٠٠٠' : '0590000000';
+        await chooseResources(page);
         if (dashboard) {
             await booking.locator('#appointmentTime:enabled').waitFor();
             const original = await draft();
@@ -622,17 +693,21 @@ async function check(browser,locale,width) {
             await focus('#appointmentTime');
             await page.selectOption('#appointmentTime','10:00');
         } else await focus('#booking-create-dialog [data-booking-review]');
-        const confirmed = {...before,patient_id:'9017'};
+        const confirmed = {...before,patient_id:stagedPatient.pending_patient};
         assert.deepEqual(await draft(),confirmed);
         assert.deepEqual(writes.slice(start),[['/patient/store',undefined,undefined]]);
         const submit = booking.locator('button[type=submit]');
-        response={status:422,json:{success:false,code:'SLOT_UNAVAILABLE',message:'Choose another time'}};
+        const conflict = locale === 'ar'
+            ? 'الطبيب أو الغرفة المحددة غير متاحة في هذا الوقت. اختار وقت أو مورد آخر.'
+            : 'The selected doctor or room is unavailable at this time. Please choose another time or resource.';
+        response={status:422,json:{success:false,code:'SLOT_UNAVAILABLE',message:conflict}};
         await submit.press('Enter');
         await booking.locator('[data-create-feedback]').waitFor().catch(async error => {
             console.error(type,locale,width,writes.slice(start),await draft(),errors);
             throw error;
         });
         assert.deepEqual(await draft(),confirmed);
+        assert.equal(await booking.locator('[data-create-feedback] p').innerText(),conflict);
         await booking.locator('[data-refresh-booking]').press('Enter');
         await page.waitForSelector('#appointmentTime:focus:enabled');
         assert.deepEqual(await draft(),{...confirmed,appointment_time:''});
@@ -643,9 +718,16 @@ async function check(browser,locale,width) {
         await submit.press('Enter');
         await booking.locator('[data-create-success]').waitFor();
         const confirmation = await booking.locator('[data-intake-saved-name]').innerText();
-        assert(confirmation.includes('11:00') && confirmation.includes('Demo New') && confirmation.includes('#802'), confirmation);
+        assert(confirmation.includes('11:00') && confirmation.includes('Demo New'), confirmation);
+        const record = booking.locator('[data-create-success] [data-intake-record]');
+        assert(await record.isVisible());
+        const target = new URL(await record.getAttribute('href'));
+        assert.equal(target.origin, origin);
+        assert.equal(target.pathname, '/appointment/802');
+        assert.equal(target.searchParams.get('return_to'), await booking.getAttribute('data-return-context'));
+        assert.deepEqual(submissions.slice(start+1).map(({doctor,room})=>[doctor,room]), [['7','3'],['7','3']]);
         assert.deepEqual(writes.slice(start),[['/patient/store',undefined,undefined],
-            ['/appointment/store','9017','10:00'],['/appointment/store','9017','11:00']]);
+            ['/appointment/store',stagedPatient.pending_patient,'10:00'],['/appointment/store',stagedPatient.pending_patient,'11:00']]);
         await page.keyboard.press('Escape');
         await booking.waitFor({state:'hidden'});
         if (dashboard) {
@@ -730,6 +812,7 @@ async function check(browser,locale,width) {
             assert((await input.inputValue()).includes('PAT9001'));
             if ([390,768,1366].includes(width)) {
                 await page.selectOption('#appointmentType','consultation');
+                await chooseResources(page);
                 await page.selectOption('#appointmentTime',{index:1});
                 await input.evaluate(el=>{
                     const hint=document.createElement('small');
@@ -761,6 +844,8 @@ async function check(browser,locale,width) {
                 assert.equal(await input.getAttribute('aria-describedby'),'existing-help');
                 await page.selectOption('#appointmentType','');
                 await page.selectOption('#appointmentTime','');
+                await page.selectOption('#providerSelect','');
+                await page.selectOption('#roomSelect','');
             }
             await page.locator('#booking-create-dialog .patient-picker-clear:visible').first().click();
         }
@@ -770,7 +855,7 @@ async function check(browser,locale,width) {
         if (!all && width === 320) {
             const start = writes.length;
             await enlargedIntake(page,locale,json => { response = {json}; });
-            assert.deepEqual(writes.slice(start), [['/patient/store',undefined,undefined],['/appointment/store','9017','10:00']]);
+            assert.deepEqual(writes.slice(start), [['/patient/store',undefined,undefined],['/appointment/store',stagedPatient.pending_patient,'10:00']]);
         }
     }
     for (const [role,context] of [['none',''],['all','fixed'],['all','exam'],['all','procedure']])
@@ -802,6 +887,7 @@ async function check(browser,locale,width) {
     }));
     const draft = () => page.locator('[data-unsaved-form]').evaluate(form=>Object.fromEntries(new FormData(form)));
     await page.selectOption('#appointmentType','consultation');
+    await chooseResources(page);
     await page.selectOption('#appointmentTime','10:00');
     await page.fill('#patientSelect-search','Test');
     await page.waitForSelector('#patientSelect-options [role=option]');
@@ -827,9 +913,14 @@ async function check(browser,locale,width) {
         await page.fill('#'+id,value);
     await page.selectOption('#gender','male');
     const save = page.locator('#patient-intake-form [value=save_only]');
+    const keyField = page.locator('#patient-intake-form [name=registration_key]');
+    const key = await keyField.inputValue();
+    assert.match(key,/^[a-f0-9]{32}$/);
+    assert.notEqual(key,stagedPatient.registration_key);
     response={json:{success:false,db_errors:{phone:'Check phone'},csrf_token:'retry'}};
     await save.press('Enter');
     await page.waitForSelector('#intake-feedback a[href="#phone"]');
+    assert.equal(await keyField.inputValue(),key);
     assert.deepEqual(await draft(),{...before,csrf_test_name:'retry'});
     const shared = page.locator('#confirm_shared_phone');
     assert(!await shared.isVisible());
@@ -837,6 +928,7 @@ async function check(browser,locale,width) {
     await save.press('Enter');
     const warning = page.locator('#intake-feedback a[href="#confirm_shared_phone"]');
     await warning.press('Enter');
+    assert.equal(await keyField.inputValue(),key);
     await focus('#confirm_shared_phone');
     await shared.press('Space');
     assert.equal(await shared.evaluate(c=>new FormData(c.form).get(c.name)), '0590000000');
@@ -848,16 +940,19 @@ async function check(browser,locale,width) {
     assert.equal(await shared.getAttribute('aria-describedby'),null);
     await save.press('Enter');
     await warning.press('Enter');
+    assert.equal(await keyField.inputValue(),key);
     await shared.press('Space');
     assert.equal(await shared.evaluate(c=>new FormData(c.form).get(c.name)), '0590000001');
-    response={json:{success:true,patient_id:9017,csrf_token:'rotated'}};
+    response={json:{...stagedPatient,csrf_token:'rotated'}};
     await save.press('Enter');
     await page.waitForSelector('[data-booking-confirmation]:visible');
     patientSearch = null;
     await focus('[data-unsaved-form] [data-booking-review]');
-    assert.deepEqual(await draft(),{...before,patient_id:'9017',csrf_test_name:'rotated'});
-    assert.equal(await page.inputValue('#patientSelect-search'),'Demo New · #9017');
+    assert.deepEqual(await draft(),{...before,patient_id:stagedPatient.pending_patient,csrf_test_name:'rotated'});
+    assert.equal(await page.inputValue('#patientSelect-search'),'Demo New');
     assert.equal(posts,count+4);
+    assert.deepEqual(submissions.slice(count).map(item=>item.key),Array(4).fill(key));
+    assert.equal(await keyField.inputValue(),stagedPatient.registration_key);
     assert.equal(page.url(),origin+'/');
     assert.equal(await add.getAttribute('aria-describedby'),'booking-confirmation');
     if (width === 390) {
@@ -943,6 +1038,10 @@ async function check(browser,locale,width) {
     assert.equal(await page.locator('.item-select').count(),1);
     assert(await page.isHidden('#usageSection'));
     await load(registration(locale,'fullshell','allowed','allowed','allowed','','errors'));
+    // An email error opens optional details. Collapse them to exercise summary recovery.
+    assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'true');
+    assert(await page.isVisible('#email'));
+    await page.locator('#optionalEnabled').press('Enter');
     assert.equal(await page.getAttribute('#optionalEnabled','aria-expanded'),'false');
     const summary = page.locator('[aria-labelledby=form-error-title]');
     const duplicate = summary.locator('a[href="#confirm_shared_phone"]');
@@ -1201,6 +1300,8 @@ async function patientValidationBounds(page, locale, width) {
 }
 
 (async()=>{
+    if(process.argv.includes('--source-only')) { for(const locale of ['en','ar']) parity(locale); return; }
+    const {chromium} = require('playwright-core');
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for(const locale of ['en','ar']){

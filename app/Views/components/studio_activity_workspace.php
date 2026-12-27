@@ -16,14 +16,19 @@ foreach (['event', 'activity', 'user', 'entity', 'time', 'ipAddress',
     'previousResults', 'unknownEvent', 'unknownFilter', 'zoneUnknown', 'zone', 'channel', 'result', 'technical', 'activityId'] as $key) {
     $words[$key] = lang('ActivityLog.' . $key);
 }
+$words['references'] = array_map(static fn ($key) => lang('ActivityLog.' . $key),
+    array_values(array_unique(ActivityPresentation::FINANCE_REFERENCES)));
+$words['amount'] = lang('ActivityLog.amount');
 $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{max}']);
 ?>
 <header class="page-title-row">
     <h1><?= esc($title) ?></h1>
     <div class="management-actions">
         <button type="button" class="button secondary" data-activity-refresh><?= esc(lang('ActivityLog.refresh')) ?></button>
+        <?php if ($platform || !empty($canExport)): ?>
         <a class="button primary" data-activity-export data-url="<?= esc(base_url($prefix . '/export'), 'attr') ?>"
            aria-disabled="true"><?= esc(lang('ActivityLog.export')) ?></a>
+        <?php endif ?>
     </div>
 </header>
 <section class="staff-directory" id="activity-workspace" data-plane="<?= $platform ? 'platform' : 'tenant' ?>"
@@ -96,5 +101,9 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
             <form method="dialog"><button class="button secondary" autofocus><?= esc(lang('Studio.close')) ?></button></form>
         </header>
         <dl></dl>
+        <details>
+            <summary><?= esc(lang('ActivityLog.technicalDetails')) ?></summary>
+            <dl></dl>
+        </details>
     </dialog>
 </section>

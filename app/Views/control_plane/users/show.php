@@ -154,6 +154,7 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 </td>
 <td>
 <?= esc($membership['role_name']??'') ?>
+<?php foreach ($accountActive ? ($membership['effectiveExtras'] ?? []) : [] as $name): ?> · <bdi><?= esc($name) ?></bdi><?php endforeach ?>
 </td>
 <td>
 <?= esc(!empty($membership['is_designated_admin'])&& !empty($membership['admin_is_healthy'])?lang('UI.primaryAdmin'):(!empty($membership['is_fallback_candidate'])?lang('UI.legacyAdminCandidate'):$adminStateLabel($membership['admin_info']??[]))) ?>
@@ -270,6 +271,20 @@ $repair = $accountActive && !empty($membership['is_designated_admin']) && empty(
 <?php endforeach; ?>
 </select>
 </div>
+<?php if (!empty($membership['extraNames']) || !empty($membership['hiddenExtras'])): ?>
+<fieldset>
+    <legend><?= esc(lang('UserRole.additionalRolesReview')) ?></legend>
+    <?php foreach ($membership['extraNames'] as $name): ?><p><bdi><?= esc($name) ?></bdi></p><?php endforeach ?>
+    <?php if ($membership['hiddenExtras']): ?>
+        <p><?= esc(lang('UserRole.hiddenExtras')) ?></p>
+    <?php elseif (!empty($userProfile['email'])): ?>
+        <label class="button secondary"><input required type="radio" data-review-label="<?= esc(lang('UserRole.additionalRolesReview'),'attr') ?>" name="extra_intent" value="keep"> <?= esc(lang('UserRole.keepExtras')) ?></label>
+    <?php endif ?>
+    <label class="button secondary"><input required type="radio" data-review-label="<?= esc(lang('UserRole.additionalRolesReview'),'attr') ?>" name="extra_intent" value="clear"> <?= esc(lang('UserRole.clearExtras')) ?></label>
+    <p class="form-help"><?= esc(lang('UserRole.doctorLimit')) ?></p>
+    <p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
+</fieldset>
+<?php endif ?>
 <p><?= esc(lang('Studio.platformAccountConfirmHelp')) ?></p>
 <button class="button primary" type="submit" <?= !$available?'disabled':'' ?>>
 <?= esc(lang('Studio.platformUpdateMembershipRole')) ?>

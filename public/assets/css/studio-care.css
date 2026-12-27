@@ -98,6 +98,13 @@ form:has(.booking-resource-grid) .form-actions .button{white-space:normal;overfl
 }
 .visit-board .visit-lane,.visit-agenda .visit-card,.visit-registry { overflow-wrap:anywhere; }
 .visit-card-foot small bdi { display:inline-block; max-inline-size:100%; vertical-align:top; text-wrap:pretty; }
+.visit-board .visit-lane:has(.visit-empty) { align-self:start; }
+@media (min-width:1351px) {
+    .visit-board:has(.visit-card) { display:flex; }
+    .visit-lane { flex:1 1 0; }
+    .visit-lane:has(.visit-empty) { flex:0 0 min(11rem, 17%); }
+    .visit-lane > header > h2 { flex:1; }
+}
 .visit-board .visit-lane>header { flex-wrap:wrap; }
 .visit-agenda .records-note,.visit-registry .records-note { margin-top:0; }
 .studio .visit-registry .studio-grid .button.visit-rebook { align-self:start; white-space:normal; text-align:start; }
@@ -110,3 +117,5 @@ form:has(.booking-resource-grid) .form-actions .button{white-space:normal;overfl
     .visit-registry .directory-record-link .visit-rebook-context { display:block; color:var(--color-ink); }
     .visit-registry table:has(.visit-rebook) { --grid-row-height:10rem; }
 }
+
+#booking-preferred-room{flex-wrap:wrap;white-space:normal;max-width:100%;overflow-wrap:anywhere;min-height:44px}

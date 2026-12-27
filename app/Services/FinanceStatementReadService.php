@@ -10,8 +10,11 @@ final class FinanceStatementReadService
 {
     public const PAGE_SIZE = 100;
 
-    public function __construct(private BaseConnection $db)
-    {
+    public function __construct(
+        private BaseConnection $db,
+        private bool $viewSupplierSalaries = true,
+        private bool $editSupplierSalaries = true,
+    ) {
     }
 
     /** Keep exact legacy payee bytes private, including for low-entropy names.
@@ -47,7 +50,7 @@ final class FinanceStatementReadService
             $projection = (new FinanceObligationReadService($this->db))->projection($clinic, $date, false);
             $sources[] = "SELECT id, counterparty_name name, " . $this->db->escape($date) . " cutoff
                 FROM ({$projection}) historical
-                WHERE expense_category='salaries' AND supplier_id IS NULL AND {$unlinked}"
+                WHERE LOWER(TRIM(expense_category))='salaries' AND supplier_id IS NULL AND {$unlinked}"
                 . ($id === null ? '' : " AND historical.id={$id}");
         }
         $sql = implode(' UNION ALL ', $sources);
@@ -105,7 +108,7 @@ final class FinanceStatementReadService
             }
             $employees = new FinanceEmployeePayees($this->db);
             $builder = $this->db->table('finances')->where('clinic_id', $clinic)->where('transaction_type', 'expense')
-                ->where('expense_category', 'salaries')->where('supplier_id', null)
+                ->where("LOWER(TRIM(expense_category))='salaries'", null, false)->where('supplier_id', null)
                 ->where($employees->scope($clinic, 'finances.id', null), null, false)
                 ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
             if ($id !== null) {
@@ -169,15 +172,26 @@ final class FinanceStatementReadService
         $employees = new FinanceEmployeePayees($this->db);
         $value = $this->db->escape($account);
         $condition = match ($kind) {
-            'employee' => "expense_category='salaries' AND " . $employees->scope($clinic, 'positions.id', (int) $account),
-            'salary' => "expense_category='salaries' AND supplier_id IS NULL AND BINARY counterparty_name = BINARY {$value} AND "
+            'employee' => "LOWER(TRIM(expense_category))='salaries' AND " . $employees->scope($clinic, 'positions.id', (int) $account),
+            'salary' => "LOWER(TRIM(expense_category))='salaries' AND supplier_id IS NULL AND BINARY counterparty_name = BINARY {$value} AND "
                 . $employees->scope($clinic, 'positions.id', null),
             default => "{$scope}={$value}",
         };
+        if ($kind === 'supplier' && !$this->viewSupplierSalaries) {
+            // Check both dated terms and the document that would open from the statement.
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+            $condition .= ' AND ' . FinanceObligationReadService::NON_SALARY_POSITION
+                . " AND EXISTS (SELECT 1 FROM {$table} f WHERE f.clinic_id={$clinic} AND f.id=positions.id AND "
+                . FinanceObligationReadService::NON_SALARY . ')';
+        }
+        // Closing correction credit comes from the same dated position as gross debt.
+        $credit = $kind === 'patient' ? ", CASE WHEN payment_status='cancelled' THEN 0
+            WHEN history_unknown OR payment_count<>all_payment_count THEN NULL ELSE patient_credit END invoice_credit,
+            IF(payment_status='cancelled',0,1) active_invoice" : '';
         $rows = "SELECT id, id finance_id, transaction_id,
                 COALESCE(transaction_date,DATE(created_at)) document_date,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining,
-                history_unknown, booked_currency currency
+                history_unknown, booked_currency currency{$credit}
             FROM ({$sql}) positions WHERE {$condition}";
         return [$rows, $gap];
     }
@@ -187,7 +201,7 @@ final class FinanceStatementReadService
      * Use the dated projection so receipts, corrections and links count exactly once.
      * The payment writer rechecks the chosen invoice and currency under lock.
      */
-    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1): array
+    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1, bool $oldestFirst = false, ?int $target = null): array
     {
         if ($clinic <= 0 || $patient <= 0) {
             throw new \InvalidArgumentException('Missing receipt scope.');
@@ -217,14 +231,21 @@ final class FinanceStatementReadService
                 IF(NOT uncertain AND due>0 AND BINARY booked_currency={$base},1,0) eligible,
                 IF(NOT uncertain AND due>0 AND BINARY booked_currency<>{$base},1,0) incompatible
             FROM ({$positions}) positions";
+        // Receipt allocation starts with the oldest dated debt. Keep statement navigation unchanged.
+        $order = $oldestFirst ? 'document_date IS NULL, document_date ASC, id ASC' : 'document_date DESC, id DESC';
         // Retain one summary row for a patient with only uncertain or incompatible invoices.
-        $sql = "SELECT * FROM (
-                SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
+        // Find the requested invoice in the same ranked snapshot, even beyond page one.
+        $pageIndex = "LEAST({$index},FLOOR((eligible_count-1)/{$size}))";
+        $ranked = "SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, {$order}) seq,
                     SUM(eligible) OVER () eligible_count,
                     SUM(IF(eligible,due,0)) OVER () eligible_total,
                     MAX(uncertain) OVER () has_uncertain, MAX(incompatible) OVER () has_incompatible
-                FROM ({$classified}) c
-            ) ranked WHERE (eligible AND FLOOR((seq-1)/{$size})=LEAST({$index},FLOOR((eligible_count-1)/{$size})))
+                FROM ({$classified}) c";
+        if ($target !== null) {
+            $ranked = "SELECT r.*, MAX(IF(eligible AND id={$target},seq,NULL)) OVER () target_seq FROM ({$ranked}) r";
+            $pageIndex = "FLOOR((target_seq-1)/{$size})";
+        }
+        $sql = "SELECT * FROM ({$ranked}) ranked WHERE (eligible AND FLOOR((seq-1)/{$size})={$pageIndex})
                 OR (eligible_count=0 AND seq=1) ORDER BY seq LIMIT {$size}";
         $batch = $this->db->query($sql)->getResultArray();
         if (!$batch) {
@@ -233,13 +254,17 @@ final class FinanceStatementReadService
         $summary = $batch[0];
         $count = (int) $summary['eligible_count'];
         $pages = max(1, (int) ceil($count / $size));
-        $page = min($pages, $index + 1);
+        $page = 1 + intdiv((int)$summary['seq'] - 1, $size);
         $rows = [];
         foreach ($batch as $row) {
             if ($row['eligible']) {
                 $rows[] = ['id' => (int) $row['id'], 'number' => (string) ($row['transaction_id'] ?: '#' . $row['id']),
                     'date' => $row['document_date'], 'due' => (string) $row['due']];
             }
+        }
+        $affected = (new MoneyTrailService($this->db))->affectedIds($clinic, array_column($rows, 'id'));
+        foreach ($rows as $key=>$row) {
+            if (isset($affected[$row['id']])) $rows[$key]['source_review'] = true;
         }
         return compact('rows', 'count', 'page', 'pages') + [
             'currency' => $unit, 'total' => (string) $summary['eligible_total'],
@@ -270,10 +295,10 @@ final class FinanceStatementReadService
     /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
     public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
         string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit,
-        ?string $salaryTag = null, bool $receive = false): array
+        ?string $salaryTag = null, bool $receive = false, bool $distribute = false, bool $explicitEnd = false): array
     {
         return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $salaryTag, $start, $end, $withSettlements,
-            $page, $eventPage, $currency, $emit, $receive) {
+            $page, $eventPage, $currency, $emit, $receive, $distribute, $explicitEnd) {
             $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
             if (!$account || ($kind === 'salary' && $salaryTag !== null
                 && !hash_equals(self::salaryTag($clinic, $account['name']), $salaryTag))) {
@@ -283,13 +308,36 @@ final class FinanceStatementReadService
             if ($receive && $kind === 'patient' && $withSettlements && $page !== null && !$emit
                 && $start === '' && $end === '9999-12-31') {
                 $base = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
-                $open = $this->openInvoices($clinic, $scope, $base, $page);
+                $distribute = $distribute && ReceiptAllocation::correctionsAvailable($this->db);
+                $open = $this->openInvoices($clinic, $scope, $base, $page, $distribute);
+                if ($distribute) {
+                    $open = (new ReceiptAllocation($this->db))->annotateChoices($clinic, $scope, $base,
+                        ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate(), $open);
+                }
                 $statement = ['open_invoices' => $open, 'rows_count' => $open['count'], 'rows_page' => $open['page']];
                 return compact('account', 'scope', 'base', 'statement');
             }
-            $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
+            $currentPatient = $kind === 'patient' && !$explicitEnd && $end === '9999-12-31';
+            $base = $currentPatient
+                ? ((new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN')
+                : ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
             $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
-                $withSettlements, $page, $eventPage, $currency, $emit);
+                $withSettlements, $page, $eventPage, $currency, $emit, $currentPatient);
+            if ($kind === 'patient') {
+                // An explicit cutoff, even the sentinel date, cannot use today's free funds.
+                $current = null;
+                if ($currentPatient) {
+                    $trail = new MoneyTrailService($this->db, false);
+                    $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+                    $refunds = ReceiptAllocation::legacyRefundQuery($this->db, $clinic, [$scope])
+                        ->orderBy('source_entity_id')->getCompiledSelect();
+                    $evidence = new StatementRefundEvidence($clinic, $scope, $this->stream($refunds, self::PAGE_SIZE));
+                    $current = FinanceDocumentSummary::statementAccount($statement, $base,
+                        $trail->statementReceipts($clinic, $scope, $base, $today, $evidence));
+                }
+                $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement, $current);
+                unset($statement['invoice_credit'], $statement['invoice_complete'], $statement['empty_projection']);
+            }
             return compact('account', 'scope', 'base', 'statement');
         });
     }
@@ -316,12 +364,12 @@ final class FinanceStatementReadService
     }
 
     private function readStatement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency, bool $withSettlements = false,
-        ?int $page = null, int $eventPage = 1, string $currency = '', ?callable $emit = null): array
+        ?int $page = null, int $eventPage = 1, string $currency = '', ?callable $emit = null, bool $currentPatient = false): array
     {
         if ($emit && $page !== null) {
             throw new \InvalidArgumentException('Export requires complete statement scope.');
         }
-        $cash = new FinanceCashReadService($this->db);
+        $cash = new FinanceCashReadService($this->db, viewSupplierSalaries: $this->viewSupplierSalaries);
         $scope = [$kind, $account];
         $start = $start ?: '1000-01-01';
         $keys = $cash->statementKeys($clinic, $start, $end, $scope);
@@ -339,8 +387,12 @@ final class FinanceStatementReadService
         $unit = FinanceBookedCurrency::normalizedUnit('currency');
         $before = $openingGap ? 'NULL' : "IF(currency='UNKNOWN' OR opening_unknown, NULL, opening_amount)";
         $after = $closingGap ? 'NULL' : "IF(currency='UNKNOWN' OR closing_unknown, NULL, closing_amount)";
+        $creditColumn = $currentPatient ? ', invoice_credit, active_invoice' : '';
+        $closingCredit = $currentPatient ? ', MAX(IF(final_position, invoice_credit, NULL)) invoice_credit, MAX(IF(final_position,active_invoice,0)) active_invoice' : '';
+        $creditTotal = $currentPatient ? 'IF(COUNT(invoice_credit) OVER bucket=COUNT(*) OVER bucket,
+            SUM(invoice_credit) OVER bucket,NULL) total_credit, SUM(active_invoice) OVER () active_count,' : '';
         $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
-                {$before} opening, {$after} closing FROM (
+                {$before} opening, {$after} closing{$creditColumn} FROM (
             SELECT id, MAX(finance_id) finance_id,
                 IF(MAX(final_position),MAX(IF(final_position,transaction_id,NULL)),MAX(transaction_id)) transaction_id,
                 IF(MAX(final_position),MAX(IF(final_position,document_date,NULL)),MAX(document_date)) document_date,
@@ -348,16 +400,16 @@ final class FinanceStatementReadService
                 MAX(IF(final_position,0,history_unknown)) opening_unknown,
                 MAX(IF(final_position,history_unknown,0)) closing_unknown,
                 SUM(IF(final_position,0,ROUND(COALESCE(remaining,0),2))) opening_amount,
-                SUM(IF(final_position,ROUND(COALESCE(remaining,0),2),0)) closing_amount
+                SUM(IF(final_position,ROUND(COALESCE(remaining,0),2),0)) closing_amount{$closingCredit}
             FROM ({$positions}) dated GROUP BY id) paired";
         // With no opening cutoff each ID occurs once. Keep the expensive
         // evidence expressions behind a non-mergeable derived table.
         if ($start === '1000-01-01') {
             $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
-                    {$before} opening, {$after} closing FROM (
+                    {$before} opening, {$after} closing{$creditColumn} FROM (
                 SELECT id, finance_id, transaction_id, document_date, {$unit} currency,
                     0 opening_unknown, history_unknown closing_unknown, 0 opening_amount,
-                    ROUND(COALESCE(remaining,0),2) closing_amount
+                    ROUND(COALESCE(remaining,0),2) closing_amount{$creditColumn}
                 FROM ({$closing}) dated LIMIT 18446744073709551615) unpaired";
         }
         $visible = '1';
@@ -377,6 +429,7 @@ final class FinanceStatementReadService
             SELECT scoped.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, document_date DESC, id DESC) seq,
                 SUM(eligible) OVER () eligible_count,
                 ROW_NUMBER() OVER bucket currency_row,
+                {$creditTotal}
                 IF(COUNT(opening) OVER bucket=COUNT(*) OVER bucket,SUM(opening) OVER bucket,NULL) total_opening,
                 IF(COUNT(closing) OVER bucket=COUNT(*) OVER bucket,SUM(closing) OVER bucket,NULL) total_closing,
                 IF(COUNT(movement) OVER bucket=COUNT(*) OVER bucket,SUM(movement) OVER bucket,NULL) total_movement
@@ -384,12 +437,18 @@ final class FinanceStatementReadService
                 FROM ({$balances}) balances) scoped WINDOW bucket AS (PARTITION BY currency)
             ) ranked WHERE currency_row=1 OR ({$range}) ORDER BY seq";
         $totals = $rows = [];
+        $invoiceCredit = [];
+        $activeCount = 0;
         $count = $delivered = 0;
         foreach ($this->stream($documents, $page === null ? 150 : $size) as $batch) {
             $detail = [];
             foreach ($batch as $row) {
                 $count = (int) $row['eligible_count'];
                 if ($row['currency_row'] == 1) {
+                    if ($currentPatient) {
+                        $invoiceCredit[$row['currency']] = $row['total_credit'];
+                        $activeCount = (int)$row['active_count'];
+                    }
                     $totals[$row['currency']] = self::amounts([
                         'opening' => $row['total_opening'], 'movement' => $row['total_movement'], 'closing' => $row['total_closing'],
                     ]);
@@ -433,6 +492,19 @@ final class FinanceStatementReadService
             . ($currency === '' ? '' : " AND {$unit}=" . $this->db->escape($currency))
             . ' ORDER BY event_date DESC, source_rank ASC, id DESC';
         $result = compact('totals', 'currencies');
+        if ($currentPatient) {
+            // A legacy invoice can lack both issuance and creation dates. Never infer a date or alter
+            // the dated rows. Compare aggregate coverage, including authoritative transfer dates.
+            $sourceCount = $this->db->table('finances')
+                ->where(['clinic_id'=>$clinic, 'patient_id'=>$account, 'transaction_type'=>'invoice'])
+                ->groupStart()->where('payment_status', null)->orWhere('payment_status !=', 'cancelled')->groupEnd()
+                ->countAllResults();
+            $result['invoice_credit'] = $invoiceCredit;
+            $result['invoice_complete'] = $sourceCount === $activeCount;
+            // Use unfiltered counts. An empty page or currency selection proves nothing about the account.
+            $result['empty_projection'] = $sourceCount === 0 && $activeCount === 0 && !$invoiceCredit
+                && !$openingGap && !$closingGap && !$eventCounts && $count === 0;
+        }
         $result['undated_expense_cash'] = $cash->hasUndatedExpenseCash($clinic, $scope);
         $result += ['rows' => $rows, 'rows_count' => $count, 'rows_page' => $number, 'events' => []];
         $count = $currency === '' ? array_sum($eventCounts) : ($eventCounts[$currency] ?? 0);
@@ -472,7 +544,9 @@ final class FinanceStatementReadService
             $result['current_settlements'] = self::settlementAmounts($current, $kind, $baseCurrency);
         }
         if ($result['current_settlements'] && !in_array($kind, ['provider', 'patient'], true)) {
-            $actions = (new FinanceObligationReadService($this->db))->payableActions($clinic, array_keys($result['current_settlements']));
+            $actions = (new FinanceObligationReadService($this->db))->payableActions(
+                $clinic, array_keys($result['current_settlements']), $kind !== 'supplier' || $this->editSupplierSalaries
+            );
             $result['current_settlements'] = array_intersect_key($result['current_settlements'], array_filter($actions));
         }
         return $result;

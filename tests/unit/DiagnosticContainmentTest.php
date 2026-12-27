@@ -6,15 +6,17 @@ namespace Tests\Unit;
 
 use CodeIgniter\Test\CIUnitTestCase;
 use Config\Routing;
-use ReflectionMethod;
+use CodeIgniter\Exceptions\PageNotFoundException;
+use CodeIgniter\HTTP\Request;
+use CodeIgniter\Router\Router;
 
 final class DiagnosticContainmentTest extends CIUnitTestCase
 {
-    public function testDiagnosticsStayUnroutedAndGuardedBeforeSideEffects(): void
+    public function testRetiredDiagnosticsAreAbsentAndUnroutable(): void
     {
         self::assertFalse(config(Routing::class)->autoRoute);
         $routes = file_get_contents(APPPATH . 'Config/Routes.php');
-        foreach ([
+        $retired = [
             'DebugController' => ['__construct', 'rbac', 'rolePermissions'],
             'TestAuth' => ['index'],
             'DashboardTest' => ['index'],
@@ -22,21 +24,61 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
             'SessionTest' => ['index', 'check'],
             'PrescriptionTest' => ['index'],
             'UsersTest' => ['index'],
+        ];
+        $removed = [
             'Patient' => ['testSimple', 'testAjax', 'testDataTables', 'testEndpoint', 'testDatabase'],
             'Finance' => ['testFinancesData'],
             'Dashboard' => ['testChartData'],
             'Examination' => ['testDataTables', 'debugDataTables', 'createSampleData'],
             'Reports' => ['test'],
-        ] as $controller => $methods) {
-            foreach ($methods as $method) {
-                self::assertDoesNotMatchRegularExpression("/\b{$controller}::{$method}\b/i", $routes);
-                $ref = new ReflectionMethod('App\\Controllers\\' . $controller, $method);
-                $source = array_slice(file($ref->getFileName()), $ref->getStartLine() - 1, 3);
-                self::assertSame('\App\Libraries\DiagnosticAccess::requireTestProcess();', trim($source[2]));
+        ];
+        $collection = clone service('routes');
+        self::assertFalse($collection->shouldAutoRoute());
+        $paths = ['debug/rbac' => true];
+        foreach ($retired + $removed as $controller => $methods) {
+            $class = 'App\\Controllers\\' . $controller;
+            if (isset($retired[$controller])) {
+                self::assertFileDoesNotExist(APPPATH . "Controllers/$controller.php");
+                self::assertFalse(class_exists($class), $class);
+            } else {
+                self::assertTrue(class_exists($class), $class);
+                foreach ($methods as $method) {
+                    self::assertFalse(method_exists($class, $method), "$class::$method");
+                }
+            }
+            $actions = isset($retired[$controller]) ? '\w+' : '(?:' . implode('|', $methods) . ')';
+            self::assertDoesNotMatchRegularExpression("~\\b$controller::$actions\\b~i", $routes);
+            foreach (self::spellings($controller) as $prefix) {
+                if (isset($retired[$controller])) {
+                    $paths[$prefix] = true;
+                }
+                foreach ($methods as $method) {
+                    foreach (self::spellings($method) as $action) {
+                        $paths["$prefix/$action"] = true;
+                    }
+                }
+            }
+        }
+        foreach (Router::HTTP_METHODS as $verb) {
+            $request = (new Request())->withMethod($verb);
+            foreach (array_keys($paths) as $path) {
+                $router = new Router($collection, $request);
+                try {
+                    $router->handle($path);
+                    self::fail("Unexpected route $verb $path");
+                } catch (PageNotFoundException $e) {
+                    self::assertSame(404, $e->getCode(), "$verb $path");
+                }
             }
         }
         self::assertStringContainsString('Dashboard::getChartData', $routes);
         self::assertStringContainsString('Settings::testWhatsAppChannel', $routes);
+    }
+
+    private static function spellings(string $name): array
+    {
+        $dashed = preg_replace('/(?<!^)[A-Z]/', '-$0', $name);
+        return array_unique([$name, strtolower($name), strtolower($dashed)]);
     }
 
     public function testDiagnosticGuardExecutesInIsolatedCliProcesses(): void
@@ -101,14 +143,20 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
                 };
                 $response->marker = $marker;
                 $dashboard = new class($models, $response) extends \App\Controllers\Dashboard {
+                    protected function getCurrentUser() { return (object)['id'=>42]; }
+                    protected function hasFinanceReportPlan(int $clinicId): bool { return true; }
                     public function __construct($models, $response)
                     {
+                        $this->permissionService = new class {
+                            public function hasPermission($actor, $module, $action) { return true; }
+                        };
                         $this->financeModel = $this->treatmentModel = $models;
                         $this->response = $response;
                     }
                 };
                 $result = $dashboard->getChartData();
-                self::assertSame(200, $result->getStatusCode());
+                self::assertSame(503, $result->getStatusCode());
+                self::assertStringContainsString('no-store', $result->getHeaderLine('Cache-Control'));
                 self::assertStringNotContainsString($marker, $result->getBody());
                 self::assertSame([
                     'error'=>lang('Studio.dashboardChartUnavailable', [], $locale),
@@ -130,14 +178,14 @@ final class DiagnosticContainmentTest extends CIUnitTestCase
     public function testRoutineFailureLogsUseFixedEvents(): void
     {
         foreach ([
-            'ActivityLog' => ['ACTIVITY_FETCH_FAILED', 'ACTIVITY_COUNT_FAILED', 'ACTIVITY_FILTERS_FAILED'],
-            'ControlPlane/ActivityLog' => ['CP_ACTIVITY_FETCH_FAILED'],
+            'ActivityLog' => ['ACTIVITY_FETCH_FAILED', 'ACTIVITY_FILTERS_FAILED'],
+            'ControlPlane/ActivityLog' => ['PLATFORM_ACTIVITY_FETCH_FAILED', 'PLATFORM_ACTIVITY_FILTERS_FAILED'],
             'BaseController' => ['NAVIGATION_TRACK_FAILED', 'NAVIGATION_COMPLETION_FAILED', 'TIMEZONE_INIT_FAILED'],
         ] as $controller => $events) {
             $source = file_get_contents(APPPATH . 'Controllers/' . $controller . '.php');
             self::assertDoesNotMatchRegularExpression('/log_message\([^;]*getMessage\(/', $source);
             foreach ($events as $event) {
-                self::assertStringContainsString("event={$event}');", $source);
+                self::assertMatchesRegularExpression("~log_message\('error', '(?:[^']*event=)?{$event}'\);~", $source);
             }
         }
     }

@@ -4,8 +4,11 @@ namespace Config {
     class Database { static function connect() { return null; } }
 }
 namespace App\Services {
+    class PermissionService {
+        function readPermissions($actor, $checks, bool $patientFinance = false) { return array_map(fn($check) => has_permission(...$check), $checks); }
+    }
     class PatientWorkspaceHistoryService {
-        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance'];
+        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance','finance_payment','provider_payout','inventory_usage'];
         public static array $events = [], $calls = [];
         function keys($clinic, $patient, $limit, $before, $contracts, $attachments, $categories, $type) {
             if ($clinic !== 1 || $patient !== 101 || $limit !== 100) throw new \Error('History scope');
@@ -51,7 +54,6 @@ namespace App\Services {
     }
     class ClinicSchedulingSettings { static function validDate($date) { return (bool) strtotime($date); } function timezone() { return 'UTC'; } }
     class ClinicTemporalPolicyService { static function now() { return new \DateTimeImmutable('2026-12-18'); } }
-    class MoneyTrailService { static function patientFinanceRows() { return []; } }
     class ChartEvidence { const COLORS = [], SHAPES = []; static function valid() { return true; } }
     class TreatmentStock { static function selected() { return []; } }
 }
@@ -72,6 +74,10 @@ namespace {
     require APPPATH.'Services/NavigationService.php';
     require_once APPPATH.'Libraries/AppointmentLabels.php';
     require APPPATH.'Services/PatientWorkspaceTimelinePresenter.php';
+    require_once APPPATH.'Services/MoneyTrailService.php';
+    require_once APPPATH.'Services/StandaloneReceiptProjection.php';
+    require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
+    $translations['ReceiptLink'] = require APPPATH.'Language/'.$locale.'/ReceiptLink.php';
     require APPPATH.'Services/PrescriptionMedicines.php';
     require_once APPPATH.'Services/ContractPresentation.php';
 
@@ -120,6 +126,7 @@ namespace {
         }
     }
     class DocumentController extends App\Controllers\Patient {
+        protected function getCurrentUser() { return (object)['id'=>1]; }
         private array $data;
         protected function view(string $name, array $data = [], array $options = []): string {
             $this->data = $data;
@@ -195,6 +202,27 @@ namespace {
                 || App\Services\PatientWorkspaceTimelinePresenter::displayStatus($page['items'][0]) !== $word) {
                 throw new Error('Cancelled invoice missing from localized timeline search');
             }
+            // A fresh workspace after a void has no legacy finance label callbacks.
+            $trail = [
+                'payment_rows'=>[['id'=>6,'finance_id'=>5,'transaction_type'=>'payment','type'=>'void',
+                    'payment_date'=>'2026-01-02','payment_method'=>'cash','amount'=>10,'booked_unit'=>'ILS']],
+                'provider_payouts'=>[['id'=>7,'finance_id'=>5,'status'=>'paid','created_at'=>'2026-01-01','currency'=>'ILS']],
+            ];
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page([
+                'moneyTrailForPatient'=>$trail, 'providerPayoutName'=>static fn()=> 'Synthetic',
+            ] + $data, [
+                ['event_type'=>'finance_payment','source_rank'=>7,'id'=>6] + $keys[0],
+                ['event_type'=>'provider_payout','source_rank'=>8,'id'=>7] + $keys[0],
+            ], null);
+            if (array_column($page['items'],'status_label') !== [lang('Finance.void'),lang('Finance.paid')]
+                || $page['items'][0]['meta'][2]['text'] !== lang('Finance.cash')
+                || !str_ends_with($page['items'][0]['url'],'#receipt-links')) throw new Error('Fresh void timeline');
+            $receipt = ['id'=>5,'transaction_type'=>'payment','created_at'=>'2026-01-01','payment_status'=>'paid',
+                'total_amount'=>'10.00','booked_currency'=>'ILS','standalone_receipt'=>[
+                    'currency'=>'ILS','void_base'=>'10.00','net_base'=>'0.00','refund_base'=>'0.00',
+                ]];
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page(['finances'=>[$receipt]] + $data, $keys, null);
+            if ($page['items'][0]['status_label'] !== lang('ReceiptLink.voided')) throw new Error('Original receipt status');
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [

@@ -164,6 +164,37 @@ abstract class PhaseBFixture extends CIUnitTestCase
         $this->db->table('clinics')->insert(['name'=>$this->prefix.$suffix,'slug'=>$this->prefix.$suffix,'uuid'=>bin2hex(random_bytes(16)),'status'=>'active']);
         return (int)$this->db->insertID();
     }
+    protected function openPlatformVisit(int $admin): void
+    {
+        $email = $this->db->table('users')->where('id', $admin)->get()->getRow('email');
+        session()->set(['user_id' => $admin, 'identity' => $email, 'global_mode' => true]);
+        session()->remove(['active_clinic_id', 'active_clinic_membership_id', 'active_clinic_role_id']);
+        $security = config('Security');
+        $hash = service('security')->getHash();
+        $this->withSession(session()->get())->withHeaders([
+            'Cookie' => $security->cookieName . '=' . $hash, 'X-CSRF-TOKEN' => $hash,
+        ])->post('controlplane/impersonate', [
+            'clinic_id' => (string) $this->clinic, 'rendered_context' => \App\Libraries\StudioContext::marker(),
+            $security->tokenName => $hash,
+        ])->assertRedirectTo(site_url('dashboard'));
+        self::assertSame($this->clinic, session('active_clinic_id'));
+        self::assertTrue(\App\Libraries\ImpersonationVisit::allowsClinicWork(true));
+        self::assertSame(1, $this->db->table('control_plane_audits')->where([
+            'actor_user_id' => $admin, 'event_type' => 'clinic_impersonate',
+        ])->countAllResults());
+    }
+
+    protected function platformOperator(): int
+    {
+        $admin = $this->newUser('Platform');
+        $role = (new \App\Services\PermissionService($this->db))->getSuperAdminRoleId();
+        self::assertNotNull($role);
+        $this->db->table('user_roles')->insert([
+            'user_id' => $admin, 'role_id' => $role, 'assigned_by' => $this->actor, 'is_active' => 1,
+        ]);
+        return $admin;
+    }
+
     protected function newUser(string $name): int
     {
         $email=$this->prefix.'_'.count($this->users).'@example.test';
@@ -174,6 +205,19 @@ abstract class PhaseBFixture extends CIUnitTestCase
     {
         $this->db->table('clinic_users')->insert(['user_id'=>$user,'clinic_id'=>$clinic,'role_id'=>$role,'status'=>'active']);
     }
+    protected function grantReceiptExtension(): array
+    {
+        $key = ['module'=>'finance', 'action'=>'correct_receipts'];
+        $permission = $this->db->table('permissions')->where($key)->get()->getRow('id');
+        if (!$permission) {
+            $this->db->table('permissions')->insert($key + ['name'=>'Correct earlier and other staff receipts']);
+            $permission = $this->db->insertID();
+        }
+        $grant = ['role_id'=>$this->role, 'permission_id'=>$permission, 'granted'=>1];
+        self::assertTrue($this->db->table('role_permissions')->insert($grant));
+        return $grant;
+    }
+
     protected function setting(string $key,$value): void
     {
         $this->db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>$key])->delete();
@@ -181,6 +225,26 @@ abstract class PhaseBFixture extends CIUnitTestCase
         $serialized=is_array($value)?json_encode($value):(is_bool($value)?($value?'1':'0'):(string)$value);
         $this->db->table('settings')->insert(['clinic_id'=>$this->clinic,'setting_key'=>$key,'setting_value'=>$serialized,'setting_type'=>$type]);
     }
+    protected function assertArchivedDownload(array $file): void
+    {
+        $download = $this->withSession()->get('/file/download/'.$file['id']);
+        $download->assertStatus(200);
+        ob_start();
+        $download->response()->sendBody();
+        $bytes = ob_get_clean();
+        self::assertNotEmpty($bytes);
+        self::assertSame(file_get_contents(WRITEPATH.'uploads/'.$file['file_path']), $bytes);
+    }
+
+    protected function expireClinic(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            self::markTestSkipped('Requires subscription grace schema.');
+        }
+        $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)
+            ->update(['end_at'=>gmdate('Y-m-d H:i:s', time() - 86400), 'grace_days'=>0]);
+    }
+
     protected function login(string $locale='en'): void
     {
         ApiRuntimeContext::clear();

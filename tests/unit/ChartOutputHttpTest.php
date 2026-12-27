@@ -45,7 +45,7 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
                 $path = WRITEPATH . 'uploads/clinic_' . $this->clinic . '/' . basename($file['file_name']);
                 if (is_file($path)) unlink($path);
             }
-            foreach (['file_attachments','patient_odontogram_snapshots','odontograms','examination_note_addenda','examination_note_signatures','examinations',
+            foreach (['file_attachments','treatments','patient_odontogram_snapshots','odontograms','examination_note_addenda','examination_note_signatures','examinations',
                 'plan_audits','plan_usage'] as $table) {
                 $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
             }
@@ -200,6 +200,231 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
             $this->db->table('file_attachments')->where('id',$id)->update($invalid);
             $this->missing(fn() => $this->get("/file/download/$id"));
         }
+    }
+
+    private function signVisit(): array
+    {
+        $notes = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $exam = $this->db->table('examinations')->where(['clinic_id'=>$this->clinic,'id'=>$this->id])->get()->getRowArray();
+        return $notes->sign($this->clinic,$this->id,$this->actor,'Signer',$notes::revision($exam));
+    }
+
+    private function correctSignedVisit(array $signed): void
+    {
+        $notes = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $review = \App\Services\ExaminationError::review($this->db,$this->clinic,$this->id,$signed['signature']['content_hash']);
+        $after = $notes->markEnteredInError($this->clinic,$this->id,$this->actor,'Signer',$review['revision']);
+        self::assertSame($signed['signature'],$after['signature']);
+        self::assertTrue(\App\Services\ExaminationError::marked($after['addenda']));
+    }
+
+    private function assertPublicationDenied(array $file, string $bytes): void
+    {
+        try {
+            (new \App\Services\StorageService())->storeExport($bytes, $file['original_name'], 'text/html',
+                $this->clinic, $file['entity_type'], $file['entity_id'], $file['purpose']);
+            self::fail('Published after correction');
+        } catch (\RuntimeException $error) {
+            self::assertSame('Examination no longer printable.', $error->getMessage());
+        }
+    }
+
+    public function testCorrectionWinsBeforeChartAdmission(): void
+    {
+        $this->checkCorrectionWins(false);
+    }
+
+    public function testCorrectionWinsBeforeChartReplay(): void
+    {
+        $this->checkCorrectionWins(true);
+    }
+
+    private function checkCorrectionWins(bool $replay): void
+    {
+        $signed = $this->signVisit();
+        $other = \Config\Database::connect('tests', false);
+        try {
+            self::assertSame([], \Scripts\TestDatabasePreflight::validateLiveConnection($other));
+            self::assertTrue(\Scripts\TestDatabasePreflight::verifyOwnershipForReset($other)['allowed']);
+            $identity = static fn($db) => $db->query(
+                'SELECT DATABASE() db_name, @@datadir data_dir, CONNECTION_ID() cid, VERSION() version'
+            )->getRowArray();
+            $a = $identity($this->db);
+            $b = $identity($other);
+            self::assertStringContainsString('MariaDB', $b['version']);
+            self::assertNotSame($a['cid'], $b['cid']);
+            unset($a['cid'], $b['cid']);
+            self::assertSame($a, $b);
+            $other->query('SET SESSION innodb_lock_wait_timeout = 3');
+            $usage = fn() => (int) $other->table('plan_usage')
+                ->where(['clinic_id'=>$this->clinic, 'metric_key'=>'exports'])
+                ->selectSum('metric_value')->get()->getRow('metric_value');
+            $archive = new \App\Services\ClinicalHtmlArchive(new \App\Services\StorageService($this->db));
+            $purpose = 'odontogram_pdf_download';
+            $name = $purpose . "_{$this->patient}_visit_{$this->id}.html";
+            $deliver = fn($key, $render) => $archive->deliver($key, $this->clinic, $this->actor,
+                'patient', $this->patient, $purpose, $name, ['examination_id'=>$this->id], $render);
+            $key = bin2hex(random_bytes(16));
+            $html = '<p>Synthetic signed chart</p>';
+            $before = $usage();
+            $valid = $deliver($key, static fn() => $html);
+            self::assertSame($html, $valid['html']);
+            self::assertSame($before + 1, $usage());
+            $never = static function () { self::fail('Replay rendered again'); };
+            self::assertSame($valid, $deliver($key, $never));
+            self::assertSame($before + 1, $usage());
+            $rows = $this->files();
+            self::assertCount(1, $rows);
+            self::assertSame($valid['id'], (int) $rows[0]['id']);
+            $path = WRITEPATH . 'uploads/' . $rows[0]['file_path'];
+            self::assertSame($html, file_get_contents($path));
+            $entries = scandir(dirname($path));
+            self::assertIsArray($entries);
+
+            $review = \App\Services\ExaminationError::review($other, $this->clinic, $this->id,
+                $signed['signature']['content_hash']);
+            $committed = false;
+            $correct = function () use ($other, $review, &$committed, $html) {
+                // Never wait on a clinic lock held by the paused exporter.
+                self::assertSame(0, $this->db->transDepth);
+                $after = (new \App\Services\ExaminationNoteGovernanceService($other))
+                    ->markEnteredInError($this->clinic, $this->id, $this->actor, 'Signer', $review['revision']);
+                self::assertSame(0, $other->transDepth);
+                self::assertTrue(\App\Services\ExaminationError::marked($after['addenda']));
+                $committed = true;
+                return $html;
+            };
+            if ($replay) {
+                $correct();
+            }
+            try {
+                // Fresh delivery pauses inside render, after feature admission and before storage.
+                $deliver($replay ? $key : bin2hex(random_bytes(16)), $replay ? $never : $correct);
+                self::fail('Corrected chart returned bytes');
+            } catch (\RuntimeException $denial) {
+                self::assertSame('Examination no longer printable.', $denial->getMessage());
+            }
+            self::assertTrue($committed);
+            self::assertSame(0, $this->db->transDepth);
+            self::assertSame($before + 1, $usage());
+            self::assertSame($rows, $this->files());
+            self::assertSame($entries, scandir(dirname($path)));
+            self::assertSame($html, file_get_contents($path));
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testTerminalVisitRetainsEvidenceButCannotRepublishItsChart(): void
+    {
+        $this->tooth(5,'healthy',$this->id);
+        $base = "/odontogram/$this->patient";
+        $visit = ['examination_id'=>(string)$this->id];
+        $signed = $this->signVisit();
+        $key = bin2hex(random_bytes(16));
+        $download = $this->submit("$base/download-pdf",$key,$visit);
+        $files = $this->files();
+        self::assertCount(1,$files);
+        $this->assertArchivedDownload($files[0]);
+        $path = WRITEPATH.'uploads/'.$files[0]['file_path'];
+        $bytes = file_get_contents($path);
+        self::assertNotEmpty($bytes);
+        $this->attachment($download,$files[0],$bytes);
+        $this->correctSignedVisit($signed);
+        $this->assertPublicationDenied($files[0], $bytes);
+        $detail = $this->withSession()->get("/examination/$this->id");
+        $detail->assertOK();
+        $detail->assertSee('Signer');
+        $detail->assertSee(lang('ClinicalReview.enteredError'));
+        $detail->assertDontSee("$base?examination_id=");
+        $this->get("$base?examination_id=$this->id")->assertStatus(409);
+        $this->get("$base/data?examination_id=$this->id")->assertStatus(409);
+        foreach (['print','export','pdf','download-pdf'] as $action) {
+            $url = "$base/$action";
+            $this->get("$url?examination_id=$this->id")->assertStatus(409);
+            $this->submit($url,bin2hex(random_bytes(16)),$visit)->assertStatus(409);
+        }
+        $this->submit("$base/download-pdf",$key,$visit)->assertStatus(409);
+        $this->missing(fn() => $this->get('/file/download/'.$files[0]['id']));
+        self::assertSame($files,$this->files());
+        self::assertSame($bytes,file_get_contents($path));
+        $this->get("$base/data")->assertOK();
+    }
+
+    public function testTerminalVisitInvalidatesTreatmentCommandsAndArchiveReplay(): void
+    {
+        foreach (['view','edit'] as $action) {
+            $id = $this->db->table('permissions')->where(['module'=>'treatments','action'=>$action])->get()->getRow('id');
+            self::assertTrue($this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$id,'granted'=>1]));
+        }
+        $this->login();
+        self::assertTrue($this->db->table('treatments')->insert([
+            'clinic_id'=>$this->clinic,'patient_id'=>$this->patient,'examination_id'=>$this->id,
+            'treatment_id'=>$this->prefix,'treatment_type'=>'filling','treatment_name'=>'Historical care',
+            'start_date'=>'2026-01-01','status'=>'active','created_by'=>$this->actor,
+        ]));
+        $id = (int)$this->db->insertID();
+        $row = fn() => $this->db->table('treatments')->where(['clinic_id'=>$this->clinic,'id'=>$id])->get()->getRowArray();
+        $original = $row();
+        $page = $this->withSession()->get("/treatment/$id");
+        $page->assertOK();
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML($page->getBody(),LIBXML_NONET | LIBXML_NOERROR));
+        $revision = (new \DOMXPath($doc))->evaluate('string(//form[@id="treatment-complete-form"]/@data-revision)');
+        self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D',$revision);
+        $signed = $this->signVisit();
+        $key = bin2hex(random_bytes(16));
+        $this->submit("/treatment/$id/print",$key)->assertOK();
+        $files = $this->files();
+        self::assertCount(1,$files);
+        $this->assertArchivedDownload($files[0]);
+        $path = WRITEPATH.'uploads/'.$files[0]['file_path'];
+        $bytes = file_get_contents($path);
+        self::assertNotEmpty($bytes);
+        $this->correctSignedVisit($signed);
+        $this->assertPublicationDenied($files[0], $bytes);
+        $this->get("/treatment/$id")->assertSee(lang('ClinicalReview.wrongVisitTreatment'));
+        $this->get("/treatment/$id/edit")->assertRedirect();
+        foreach (['treatment','treatments'] as $alias) {
+            $url = "/$alias/$id/print";
+            $this->get($url)->assertStatus(409);
+            foreach ([$key,bin2hex(random_bytes(16))] as $request) {
+                $result = $this->submit($url,$request);
+                $result->assertStatus(409);
+                self::assertStringNotContainsString('Historical care',$result->getBody());
+            }
+        }
+        $this->missing(fn() => $this->get('/file/download/'.$files[0]['id']));
+        self::assertSame($files,$this->files());
+        self::assertSame($bytes,file_get_contents($path));
+        $hash = csrf_hash();
+        $config = config('Security');
+        $this->withSession()->withHeaders(['Cookie'=>$config->cookieName.'='.$hash,
+            'X-Requested-With'=>'XMLHttpRequest','X-Record-Revision'=>$revision])
+            ->post("/treatment/$id/complete",[$config->tokenName=>$hash])->assertStatus(409);
+        self::assertSame($original,$row());
+    }
+
+    public function testExpiredClinicCanStillReadAndExportVisitChart(): void
+    {
+        $this->tooth(5, 'healthy', $this->id);
+        $this->expireClinic();
+        $base = "/odontogram/$this->patient";
+        $page = $this->withSession()->get("$base?examination_id=$this->id");
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertSee(lang('Examination.chart_view_only'));
+        $visit = ['examination_id'=>(string)$this->id];
+        $key = bin2hex(random_bytes(16));
+        $download = $this->submit("$base/download-pdf", $key, $visit);
+        $replay = $this->submit("$base/download-pdf", $key, $visit);
+        self::assertCount(1, $this->files());
+        $file = $this->files()[0];
+        $bytes = file_get_contents(WRITEPATH.'uploads/'.$file['file_path']);
+        $this->attachment($download, $file, $bytes);
+        $this->attachment($replay, $file, $bytes);
+        $this->assertArchivedDownload($file);
+        $this->missing(fn() => $this->submit('/odontogram/update-tooth', bin2hex(random_bytes(16)), $visit));
     }
 
     public function testChartReplayRechecksVisitPermissionAndPlan(): void

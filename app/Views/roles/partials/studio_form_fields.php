@@ -1,4 +1,5 @@
 <?php
+$clinicCreate = !$roleEditing && ($rolesRoute ?? '') === 'roles';
 $categories = \App\Config\Permissions::getCategories();
 $actionDescriptions = \App\Config\Permissions::getActionDescriptions();
 $actionLabels = \App\Config\Permissions::getActionLabels();
@@ -12,11 +13,29 @@ foreach ($permissions as $module => $items) {
 ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-role-permissions.css') ?>?v=<?= esc(asset_version('assets/css/studio-role-permissions.css')) ?>">
 <section class="form-section">
-<header>
-<h2>
-<?= esc(lang('UserRole.roleInformation')) ?>
-</h2>
-</header>
+<header><h2><?= esc(lang('UserRole.roleInformation')) ?></h2></header>
+<?php if ($clinicCreate && $permissions && !$selectedPermissions): ?>
+<fieldset data-duties hidden data-team="<?= esc(lang('UserRole.teamRole'), 'attr') ?>">
+    <legend><?= esc(lang('UserRole.combineDuties')) ?></legend>
+    <div class="permission-grid">
+    <?php foreach (\App\Config\Permissions::clinicDuties() as $key=>$modules):
+        $ids = [];
+        foreach ($modules as $module=>$actions) {
+            foreach ($permissions[$module] ?? [] as $item) {
+                if (in_array($item['action'], $actions, true)) $ids[] = (int)$item['id'];
+            }
+        }
+        if (!$ids) continue;
+    ?>
+        <label class="permission-choice">
+            <input type="checkbox" value="<?= esc($key) ?>" data-grants="<?= implode(',', $ids) ?>">
+            <span><?= esc(lang('UserRole.'.$key)) ?></span>
+        </label>
+    <?php endforeach ?>
+    </div>
+    <p data-manager-note hidden><?= esc(lang('UserRole.managerScope')) ?></p>
+</fieldset>
+<?php endif ?>
 <div class="role-identity">
 <div class="form-field">
 <label for="name">
@@ -24,6 +43,14 @@ foreach ($permissions as $module => $items) {
 </label>
 <input type="text" id="name" name="name" maxlength="100" dir="auto" value="<?= esc(old('name',$role['name']??'',false),'attr') ?>" required>
 </div>
+<?php if (($rolesRoute ?? '') === 'roles' && empty($role['is_system'])): ?>
+<label class="permission-choice">
+    <input type="checkbox" name="is_doctor" <?= !empty($role['is_doctor']) ? 'checked disabled' : '' ?> value="1" <?= old('is_doctor') === '1' ? 'checked' : '' ?>>
+    <span><?= esc(lang('UserRole.doctorBooking')) ?></span>
+</label>
+
+<?php endif ?>
+<?php if (!$clinicCreate || old('slug')): ?>
 <div class="form-field">
 <label for="slug">
 <?= esc(lang('UserRole.roleSlug')) ?>
@@ -34,6 +61,7 @@ foreach ($permissions as $module => $items) {
 <?= esc(lang($roleEditing ? 'Studio.roleIdRetained' : 'Studio.roleSlugHelp')) ?>
 </small>
 </div>
+<?php endif ?>
 </div>
 <div class="form-field role-description">
 <label for="description">
@@ -124,6 +152,9 @@ foreach ($permissions as $module => $items) {
 <button type="button" class="button secondary" data-category-edit hidden
         aria-label="<?= esc(lang('UserRole.edit').' '.$moduleLabels[$module], 'attr') ?>"><?= esc(lang('UserRole.edit')) ?></button>
 </header>
+<?php if ($module === 'finance'): ?>
+<p class="form-help"><?= esc(lang('UserRole.doctorFinanceHelp')) ?></p>
+<?php endif ?>
 <p data-category-review hidden></p>
 <div class="permission-grid">
 <?php foreach($modulePermissions as $permission): ?>

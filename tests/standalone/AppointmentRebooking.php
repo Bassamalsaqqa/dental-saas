@@ -39,7 +39,7 @@ function formatTime($value) { return substr($value, 0, 5); }
 function formatDate($value) { return $value; }
 function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
 function has_permission($module, $action) {
-    return $module === 'appointments' && ($action === 'view' || ($action === 'create' && $GLOBALS['canCreate']));
+    return $module === 'appointments' && ($action === 'view' || ($action === 'edit' && !empty($GLOBALS['walkIn'])) || ($action === 'create' && $GLOBALS['canCreate']));
 }
 
 $original = ['id'=>17, 'appointment_id'=>'A17', 'clinic_id'=>8, 'patient_id'=>35, 'status'=>'cancelled',
@@ -78,10 +78,14 @@ $renderer = new class {
     function section() {}
     function endSection() {}
     function render(string $page, array $appointment, array $draft, ?array $replacement_visit = null): string {
-        $rebook_source = $appointment;
+        if (!empty($GLOBALS['walkIn'])) {
+            $booking_retry = ['draft'=>['walk_in'=>'1'], 'message'=>'Studio.walkInHours', 'errors'=>['walk_in'=>true]];
+        } else {
+            $rebook_source = $appointment;
+        }
         $next_booking = ['id'=>22, 'appointment_date'=>'2027-05-12','appointment_time'=>'12:15'];
         $return_to = 'dashboard';
-        $booking_context = ['providers'=>[['user_id'=>2,'name'=>'Test']], 'rooms'=>[['id'=>31,'name'=>'Room']]];
+        $booking_context = ['queue_ready'=>!empty($GLOBALS['queueReady']), 'providers'=>[['user_id'=>2,'name'=>'Test']], 'rooms'=>[['id'=>31,'name'=>'Room']]];
         $selected_patient = ['id'=>35,'first_name'=>'Synthetic','last_name'=>'Patient','patient_id'=>'P35','phone'=>'123'];
         $clinic_today = '2027-05-08';
         $requested_date = $draft['appointment_date'];
@@ -129,9 +133,37 @@ foreach (['en','ar'] as $locale) {
     $html = $renderer->render('create', $source, $draft);
     foreach (['name="rebook_from" value="17"', $draft['rebook_revision'], 'name="patient_id" value="35"', 'P35',
         'Dr &lt;Test&gt;', 'href="/appointment/22"', '"requiresUpcoming":true', '"selectedTime":"11:15"',
-        'value="45" selected', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
+        'value="45" list="duration-presets"', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
         check(str_contains($html, $needle), "Missing $locale $needle");
     }
+    $refresh = static function (string $visitDestination): string {
+        $walk_in_resources = ['state'=>'busy', 'providers'=>[], 'rooms'=>[], 'free'=>['providers'=>0,'rooms'=>0]];
+        ob_start();
+        include APPPATH.'Views/appointment/partials/walk_in_chair.php';
+        $html = html_entity_decode(ob_get_clean());
+        check(str_contains($html, 'id="assign-chair" tabindex="-1"'), 'Refresh destination receives focus');
+        check(preg_match('~href="([^"]+#assign-chair)"~', $html, $match) === 1, 'Refresh GET link');
+        return $match[1];
+    };
+    foreach (['appointment/17','appointment/17?return_to=dashboard'] as $destination) {
+        $url = $refresh($destination);
+        check($url !== $refresh($destination), 'Every refresh needs a fresh visit URL');
+        parse_str(parse_url($url, PHP_URL_QUERY), $parameters);
+        check(parse_url($url, PHP_URL_PATH) === '/appointment/17' && isset($parameters['availability']), 'Same visit');
+        unset($parameters['availability']);
+        check($parameters === (str_contains($destination,'?') ? ['return_to'=>'dashboard'] : []), 'Keep only the return context');
+    }
+    check(lang('Studio.walkInSaved') !== lang('Studio.walkInArrived'), 'Direct arrival differs from queue entry');
+    $walkIn = true;
+    $arrival = $renderer->render('create', $source, $draft);
+    $queueReady = true;
+    $queued = $renderer->render('create', $source, $draft);
+    $queueReady = $walkIn = false;
+    check(str_contains($arrival, 'data-save="'.lang('Studio.recordArrival').'"')
+        && str_contains($queued, 'data-save="'.lang('Studio.queueNow').'"'), "Queue-specific save action $locale");
+    check(str_contains($arrival, lang('Studio.walkInHours')) && str_contains($arrival, 'id="bookingWalkIn"')
+        && str_contains($arrival, 'href="#bookingWalkIn">'.lang('Studio.walkIn').'</a>')
+        && !str_contains($arrival, 'href="#appointmentTime"'), "Walk-in recovery $locale");
     check(!str_contains($html, 'private text') && !str_contains($html, 'data-studio-patient-picker'), 'Fixed patient and no notes transfer');
 }
 echo "Guided rebooking policy and EN/AR views passed.\n";

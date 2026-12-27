@@ -4,6 +4,8 @@ if (PHP_SAPI !== 'cli') exit(2);
 $argv[2] = 'recovery';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 require __DIR__ . '/TreatmentRecovery.php';
+require_once APPPATH.'Helpers/settings_helper.php';
+require_once APPPATH.'Services/MoneyTrailService.php';
 require APPPATH . 'Services/ClinicalProcedureLifecycleService.php';
 foreach (['ClinicalReview', 'Inventory'] as $group) {
     $translations[$group] = require APPPATH . "Language/$locale/$group.php";
@@ -69,26 +71,27 @@ $fullData = [
 // 1. Authorized full viewer sees stock, invoice 91, paid shares, and permitted links — never unrelated invoice 81 payout inside review panel.
 $permissionMode = 'all';
 $xp = $parse(view('treatment/show', $fullData));
-$reviewHtml = $xp->evaluate('string(//aside/details[@class="record-panel"])');
+$check(!$xp->evaluate('boolean(//aside//details//a)'), 'Review links must remain visible');
+$reviewHtml = $xp->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $check(str_contains($reviewHtml, lang('ClinicalReview.completedLocked')), 'Missing completed locked notice');
 $check(str_contains($reviewHtml, lang('ClinicalReview.stockPreserved')), 'Missing stock preserved notice');
 $check(str_contains($reviewHtml, lang('ClinicalReview.paymentsPreserved')), 'Missing payment preserved notice');
 $check(str_contains($reviewHtml, lang('ClinicalReview.paidSharesPreserved')), 'Missing paid share preserved notice');
 $check(str_contains($reviewHtml, 'INV-091') && str_contains($reviewHtml, '20.00 ILS'), 'Missing linked invoice/payout details');
 $check(!str_contains($reviewHtml, '999.00') && !str_contains($reviewHtml, 'INV-081'), 'Unrelated exam invoice leaked into treatment impact panel');
-$check($xp->evaluate('boolean(//aside/details//a[contains(@href,"inventory/movements")])'), 'Missing inventory link');
-$check($xp->evaluate('boolean(//aside/details//a[contains(@href,"appointment/23")])'), 'Missing linked visit link');
-$check($xp->evaluate('boolean(//aside/details//a[contains(@href,"examination/17")])'), 'Missing linked exam link');
+$check($xp->evaluate('boolean(//aside/section[@aria-labelledby="treatment-review"]//a[contains(@href,"inventory/movements")])'), 'Missing inventory link');
+$check($xp->evaluate('boolean(//aside/section[@aria-labelledby="treatment-review"]//a[contains(@href,"appointment/23")])'), 'Missing linked visit link');
+$check($xp->evaluate('count(//aside//a[contains(@href,"examination/17")])') === 1.0, 'Expected one exam link');
 
 // 2. Non-finance clinical viewer: hides all money, edit, and inventory links while keeping safe clinical guidance.
 $permissionMode = 'history-view';
 $xp = $parse(view('treatment/show', $fullData));
-$reviewHtml = $xp->evaluate('string(//aside/details[@class="record-panel"])');
+$reviewHtml = $xp->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $check(str_contains($reviewHtml, lang('ClinicalReview.completedLocked')), 'Missing completed locked notice for non-finance');
 $check(str_contains($reviewHtml, lang('ClinicalReview.stockPreserved')), 'Missing stock notice for non-finance');
 $check(!str_contains($reviewHtml, '150.00') && !str_contains($reviewHtml, '50.00') && !str_contains($reviewHtml, '20.00') && !str_contains($reviewHtml, 'INV-091'), 'Money leaked to non-finance user');
 $check(!str_contains($reviewHtml, lang('ClinicalReview.paidSharesPreserved')) && !str_contains($reviewHtml, lang('ClinicalReview.paymentsPreserved')), 'Financial preservation hints leaked to non-finance user');
-$check(!$xp->evaluate('boolean(//aside/details//a[contains(@href,"finance/") or contains(@href,"/edit") or contains(@href,"inventory/")])'), 'Unauthorized link rendered');
+$check(!$xp->evaluate('boolean(//aside/section[@aria-labelledby="treatment-review"]//a[contains(@href,"finance/") or contains(@href,"/edit") or contains(@href,"inventory/")])'), 'Unauthorized link rendered');
 
 // 3. Cancelled treatment + procedure reason opens impact panel automatically.
 $permissionMode = 'all';
@@ -102,10 +105,18 @@ $cancelledData = [
     'procedure_lifecycle' => ['id' => 4, 'status' => 'cancelled', 'status_reason' => 'Patient declined root canal', 'procedure_name' => 'Molar root canal', 'tooth_numbers' => '36'],
     'money_trail' => [],
 ];
+foreach ([null, []] as $history) {
+    $review = $parse(view('treatment/show', ['usage_records'=>$history] + $cancelledData))
+        ->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
+    $check(str_contains($review, lang('ClinicalReview.effectsWithoutMaterials')), 'Missing cancellation guidance');
+    foreach (['stock', 'stockPreserved', 'effects'] as $key) {
+        $check(!str_contains($review, lang('ClinicalReview.'.$key)), 'Unverified material guidance');
+    }
+}
 $xp = $parse(view('treatment/show', $cancelledData));
-$check($xp->evaluate('boolean(//aside/details[@class="record-panel" and @open])'), 'Cancelled impact panel should open');
-$check(str_contains($xp->evaluate('string(//aside/details[@class="record-panel"])'), lang('ClinicalReview.closedLocked')), 'Missing closed locked notice');
-$check(str_contains($xp->evaluate('string(//aside/details[@class="record-panel"])'), lang('ClinicalReview.openChargeHint')), 'Missing open charge hint');
+$check($xp->evaluate('boolean(//aside/section[@aria-labelledby="treatment-review" and not(@hidden)]/header/h2[@id="treatment-review"])'), 'Cancelled impact panel should open');
+$check(str_contains($xp->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])'), lang('ClinicalReview.closedLocked')), 'Missing closed locked notice');
+$check(str_contains($xp->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])'), lang('ClinicalReview.openChargeHint')), 'Missing open charge hint');
 $check(str_contains($xp->evaluate('string(//aside)'), 'Patient declined root canal'), 'Missing recorded cancellation reason');
 
 // 4. Write-off only (adjustment with amount_paid=150.00) must NOT be presented as collected/paid money anywhere on the page.
@@ -146,7 +157,7 @@ $makeInvoiceCase = static function (string $amountPaid, string $balanceDue, stri
         ],
     ];
 };
-$hasPaidDt = static function (DOMXPath $xp, string $scope = '//aside/details[@class="record-panel"]'): bool {
+$hasPaidDt = static function (DOMXPath $xp, string $scope = '//aside/section[@aria-labelledby="treatment-review"]'): bool {
     $nodes = $xp->query($scope . '//dt');
     $label = lang('UI.moneyTrailPaid');
     foreach ($nodes ?: [] as $node) {
@@ -159,7 +170,7 @@ $permissionMode = 'all';
 $writeOff = $parse(view('treatment/show', $makeInvoiceCase('150.00', '0.00', 'paid', [
     ['id' => 20, 'finance_id' => 91, 'type' => 'adjustment', 'amount' => '150.00'],
 ])));
-$writeOffReview = $writeOff->evaluate('string(//aside/details[@class="record-panel"])');
+$writeOffReview = $writeOff->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $writeOffTrail = $trailText($writeOff);
 $check(str_contains($writeOffReview, lang('ClinicalReview.adjustmentRecorded')), 'Write-off should show adjustment notice');
 $check(str_contains($writeOffReview, lang('ClinicalReview.recordedSettled')), 'Write-off should not use Paid label');
@@ -177,7 +188,7 @@ foreach ([
     [['id' => 33, 'finance_id' => 91, 'type' => 'unknown_type', 'amount' => '50.00']],
 ] as $idx => $badRows) {
     $bad = $parse(view('treatment/show', $makeInvoiceCase('150.00', '0.00', 'paid', $badRows)));
-    $badReview = $bad->evaluate('string(//aside/details[@class="record-panel"])');
+    $badReview = $bad->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
     $badTrail = $trailText($bad);
     $check(!$hasPaidDt($bad), "Case $idx must not show Paid in review panel");
     $check(!$hasPaidDt($bad, '//section[contains(@class,"clinical-money-trail")]'), "Case $idx must not show Paid in money trail");
@@ -192,7 +203,7 @@ $voidPayout = $parse(view('treatment/show', $makeInvoiceCase('0.00', '150.00', '
     'provider_share_amount' => '70.00', 'provider_paid_amount' => '0.00', 'provider_balance_due' => '70.00',
     'status' => 'void',
 ]])));
-$voidReview = $voidPayout->evaluate('string(//aside/details[@class="record-panel"])');
+$voidReview = $voidPayout->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $voidTrail = $trailText($voidPayout);
 $check(str_contains($voidReview, lang('UI.moneyTrailProviderRemaining') . ' 0.00 ILS'), 'Review panel must zero void provider debt');
 $check(!str_contains($voidReview, lang('UI.moneyTrailProviderRemaining') . ' 70.00 ILS'), 'Review panel must not show raw voided provider debt');
@@ -205,7 +216,7 @@ foreach (['void', 'refund'] as $reversalType) {
         ['id' => 21, 'finance_id' => 91, 'type' => 'payment', 'amount' => '50.00'],
         ['id' => 22, 'finance_id' => 91, 'type' => $reversalType, 'amount' => '50.00'],
     ], ['paid' => 50.0, 'refunded' => 50.0])));
-    $revReview = $reversed->evaluate('string(//aside/details[@class="record-panel"])');
+    $revReview = $reversed->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
     $revTrail = $trailText($reversed);
     $check(str_contains($revReview, lang('ClinicalReview.paymentHistoryReview')), "Fully $reversalType should require Finance verification");
     $check(!str_contains($revReview, lang('ClinicalReview.paymentsPreserved')), "Fully $reversalType must not claim payments preserved");
@@ -220,7 +231,7 @@ $partialRefund = $parse(view('treatment/show', $makeInvoiceCase('70.00', '80.00'
     ['id' => 23, 'finance_id' => 91, 'type' => 'payment', 'amount' => '100.00'],
     ['id' => 24, 'finance_id' => 91, 'type' => 'refund', 'amount' => '30.00'],
 ], ['paid' => 100.0, 'refunded' => 30.0])));
-$partialReview = $partialRefund->evaluate('string(//aside/details[@class="record-panel"])');
+$partialReview = $partialRefund->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $check(str_contains($partialReview, lang('ClinicalReview.recordedSettled')) && str_contains($partialReview, '70.00 ILS'), 'Partial refund should show server amount with settled label');
 $check(str_contains($partialReview, lang('ClinicalReview.paymentHistoryReview')), 'Partial refund should advise verifying in Finance');
 $check(!$hasPaidDt($partialRefund), 'Partial refund must not label amount_paid as Paid');
@@ -232,14 +243,14 @@ $mixed = $parse(view('treatment/show', $makeInvoiceCase('150.00', '0.00', 'paid'
     ['id' => 25, 'finance_id' => 91, 'type' => 'payment', 'amount' => '50.00'],
     ['id' => 26, 'finance_id' => 91, 'type' => 'adjustment', 'amount' => '100.00'],
 ])));
-$mixedReview = $mixed->evaluate('string(//aside/details[@class="record-panel"])');
+$mixedReview = $mixed->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $check(str_contains($mixedReview, lang('ClinicalReview.adjustmentRecorded')) && str_contains($mixedReview, lang('ClinicalReview.paymentHistoryReview')), 'Mixed payment+adjustment should show both notices');
 $check(str_contains($mixedReview, lang('ClinicalReview.recordedSettled')) && !$hasPaidDt($mixed), 'Mixed payment+adjustment must not use Paid label');
 $check(!$hasPaidDt($mixed, '//section[contains(@class,"clinical-money-trail")]'), 'Mixed payment+adjustment money trail must not use Paid label');
 
 // 10. Legacy amount_paid without itemized payment_rows must not claim collected payments preserved.
 $legacy = $parse(view('treatment/show', $makeInvoiceCase('80.00', '70.00', 'partial', [])));
-$legacyReview = $legacy->evaluate('string(//aside/details[@class="record-panel"])');
+$legacyReview = $legacy->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 $check(str_contains($legacyReview, lang('ClinicalReview.legacyAmountReview')) && str_contains($legacyReview, lang('ClinicalReview.recordedSettled')), 'Legacy amount should use neutral review notice');
 $check(!str_contains($legacyReview, lang('ClinicalReview.paymentsPreserved')) && !$hasPaidDt($legacy), 'Legacy amount must not claim collected payments');
 $check(!$hasPaidDt($legacy, '//section[contains(@class,"clinical-money-trail")]'), 'Legacy money trail must not claim Paid');
@@ -249,11 +260,44 @@ $permissionMode = 'history-view';
 $hiddenWriteOff = $parse(view('treatment/show', $makeInvoiceCase('150.00', '0.00', 'paid', [
     ['id' => 20, 'finance_id' => 91, 'type' => 'adjustment', 'amount' => '150.00'],
 ])));
-$hiddenReview = $hiddenWriteOff->evaluate('string(//aside/details[@class="record-panel"])');
+$hiddenReview = $hiddenWriteOff->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
 foreach (['recordedSettled', 'adjustmentRecorded', 'paymentHistoryReview', 'legacyAmountReview'] as $key) {
     $check(!str_contains($hiddenReview, lang('ClinicalReview.' . $key)), "Leaked ClinicalReview.$key to non-finance viewer");
 }
 $check(!$hiddenWriteOff->evaluate('boolean(//section[contains(@class,"clinical-money-trail")])'), 'Leaked money trail to non-finance viewer');
 $check(!str_contains($hiddenReview, '150.00') && !str_contains($hiddenReview, 'INV-091'), 'Leaked money to non-finance viewer on write-off case');
+
+$own = $parse(view('treatment/show', ['ownPrice'=>'347.25 ILS'] + $fullData));
+$check($own->evaluate('count(//aside//bdi[@dir="ltr" and text()="347.25 ILS"])') === 1.0, 'Show one isolated agreed price');
+$check(str_contains($own->evaluate('string(//aside)'), lang('Treatment.agreed_price')), 'Missing local price label');
+$check(!$own->evaluate('boolean(//aside//a[contains(@href,"finance/")])'), 'Price must not grant billing actions');
+$check(!str_contains($own->evaluate('string(//aside)'), 'INV-091'), 'Price must not include invoice history');
+
+$permissionMode = 'all';
+foreach (['150.00 ILS', '115.00 ILS'] as $price) {
+    $cashier = $parse(view('treatment/show', ['ownPrice'=>$price] + $fullData));
+    $aside = $cashier->evaluate('string(//aside)');
+    $check(substr_count($aside, '150.00 ILS') === 1, 'Show the original amount only once');
+    $check(str_contains($aside, lang('Treatment.original_charge')) === ($price !== '150.00 ILS'), 'Distinguish a corrected price');
+    $check($cashier->evaluate('string(//aside//dt[text()="'.lang('Treatment.agreed_price').'"]/following-sibling::dd)') === $price,
+        'Treating cashier needs the agreed price independent of invoice balance');
+}
+
+require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
+$open = ['charge_line'=>['id'=>3, 'status'=>'completed', 'currency'=>'ILS', 'net_production_amount'=>'150.00',
+    'finance_id'=>null], 'charge_protected'=>false, 'money_trail'=>[], 'ownPrice'=>'150.00 ILS'] + $fullData;
+foreach (['all', 'history-view'] as $permissionMode) {
+    foreach ([false, true] as $enteredInError) {
+        $page = $parse(view('treatment/show', compact('enteredInError') + $open));
+        $aside = $page->evaluate('string(//aside)');
+        $check(str_contains($aside, lang('Treatment.agreed_price')) === !$enteredInError, 'Current price only for valid work');
+        if ($enteredInError) {
+            $check(str_contains($aside, lang('Treatment.original_charge')) === ($permissionMode === 'all'), 'Authorized original only');
+            $check(str_contains($aside, '150.00 ILS') === ($permissionMode === 'all'), 'No restricted historical price');
+            $check(!str_contains($aside, lang('ClinicalReview.openChargeHint')), 'No editing hint on wrong-file charges');
+            $check(!$page->evaluate('boolean(//a[contains(@href,"finance/create")])'), 'No invoice action for wrong-file work');
+        }
+    }
+}
 
 echo "$locale treatment cancellation impact review checks passed.\n";

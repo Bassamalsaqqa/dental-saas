@@ -15,6 +15,7 @@ $detailsError = is_string($detailsError) && $detailsError !== '' ? $detailsError
     <?php if (empty($patientWorkspaceErrorShown) && $detailsError !== null): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc($detailsError) ?></p>
     <?php endif ?>
+    <p class="medical-assessment-note" role="note"><?= esc(lang('Studio.medicalAssessmentNotice')) ?></p>
     <div class="patient-details-layout">
         <div class="patient-details-main">
             <?php if ($hasStructuredMedicalAlerts || ($patient['medical_history'] ?? '') !== ''

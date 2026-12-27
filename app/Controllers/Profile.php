@@ -18,14 +18,37 @@ class Profile extends BaseController
 
         $clinic = (int) session('active_clinic_id');
         $role = null;
+        $names = $access = [];
         if (!session('is_impersonating')) {
             $this->initPermissionService();
-            $id = $this->permissionService->getTenantRoleId((int) session('user_id'), $clinic);
-            if ($id) {
-                $role = (new RoleModel())->findReadableRole($id, $clinic);
+            $access = $this->permissionService->tenantAccess((int)session('user_id'), $clinic);
+            if ($access) {
+                $model = new RoleModel();
+                $role = $model->findReadableRole($access['id'], $clinic);
+                $labels = $model->staffRoleDirectory($clinic)['names'];
+                foreach ($access['slugs'] as $id=>$slug) {
+                    if (isset($labels[$id])) $names[] = $labels[$id];
+                }
             }
         }
 
+        $earnings = null;
+        if (!empty($role['is_active']) && \App\Services\ProviderDirectoryService::isDoctorRole(
+            $role['slug'], (int)($role['is_doctor'] ?? 0)
+        )) {
+            $this->response->noCache();
+            $earnings = (new \App\Models\ProviderPayoutModel())->personalEarnings($clinic, (int) session('user_id'));
+        }
+        if (\App\Filters\SubscriptionFilter::readOnly()) {
+            if ($earnings === null || !\App\Filters\SubscriptionFilter::readOnly($clinic)) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            return $this->view('profile/index', [
+                'title' => lang('Finance.myEarnings'),
+                'earnings' => $earnings,
+                'archiveEarningsOnly' => true,
+            ]);
+        }
         $revision = UserModel::contactRevision($clinic, $this->getUserDataForView()['user']);
         $retry = FormRetry::take(session(), 'profile', $this->request->getGet('retry'),
             review: static function (array $result) use ($revision): array {
@@ -40,7 +63,9 @@ class Profile extends BaseController
         $data = [
             'title' => lang('Studio.profile'),
             'contactRevision' => $revision,
-            'clinicRole' => !empty($role['is_active']) ? $role['name'] : null,
+            'earnings' => $earnings,
+            'clinicRole' => implode(' · ', $names),
+            'effectiveAccess'=>\App\Services\MembershipReview::labels($access['grants'] ?? [], $access['teamFinance'] ?? []),
             'languageRetry' => $retry['languageRetry'] ?? null,
         ];
         return FormRetry::render(session(), $retry, fn() => $this->view('profile/index', $data));

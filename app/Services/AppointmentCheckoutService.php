@@ -62,10 +62,12 @@ final class AppointmentCheckoutService
         }
 
         $examinationCandidates = $this->db->table('examinations e')
+            ->select(ExaminationError::predicate($this->db, 'e.clinic_id', 'e.id') . ' AS entered_in_error', false)
             ->select('e.*, u.first_name AS doctor_first_name, u.last_name AS doctor_last_name')
             ->join('users u', 'u.id = e.created_by', 'left')
             ->where('e.clinic_id', $clinicId)
             ->where('e.patient_id', $patientId)
+            ->where('e.deleted_at', null)
             ->groupStart()
             ->where('e.appointment_id', $appointmentId)
             ->orWhere('DATE(e.examination_date)', $appointmentDate)
@@ -78,6 +80,8 @@ final class AppointmentCheckoutService
         $hasProcedureTable = $this->db->tableExists('clinical_procedures');
         $explicitProcedures = $hasProcedureTable
             ? $this->db->table('clinical_procedures')
+                ->select('clinical_procedures.*')
+                ->select(ExaminationError::predicate($this->db, 'clinical_procedures.clinic_id', 'clinical_procedures.examination_id') . ' AS entered_in_error', false)
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_id', $appointmentId)
@@ -101,12 +105,18 @@ final class AppointmentCheckoutService
             ))
             : $examinationCandidates;
         $examinationIds = $this->ids($examinations);
+        // Keep links to historical work for billing, but only open a current exam.
+        $examinations = array_values(array_filter($examinations, static fn(array $row): bool =>
+            empty($row['entered_in_error']) && in_array($row['status'], \App\Models\ExaminationModel::VISIT_STATUSES, true)
+        ));
         $explicitTreatmentIds = array_values(array_unique(array_filter(array_map(
             static fn(array $row): int => (int) ($row['treatment_id'] ?? 0),
             $explicitProcedures
         ))));
 
         $treatmentBuilder = $this->db->table('treatments')
+            ->select('treatments.*')
+            ->select(ExaminationError::predicate($this->db, 'treatments.clinic_id', 'treatments.examination_id') . ' AS entered_in_error', false)
             ->where('clinic_id', $clinicId)
             ->where('patient_id', $patientId);
         if ($examinationIds !== [] || $explicitTreatmentIds !== []) {
@@ -135,6 +145,8 @@ final class AppointmentCheckoutService
         $procedures = $explicitProcedures;
         if ($hasProcedureTable && $treatmentIds !== []) {
             $procedureRows = $this->db->table('clinical_procedures')
+                ->select('clinical_procedures.*')
+                ->select(ExaminationError::predicate($this->db, 'clinical_procedures.clinic_id', 'clinical_procedures.examination_id') . ' AS entered_in_error', false)
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
                 ->whereIn('treatment_id', $treatmentIds)
@@ -144,9 +156,16 @@ final class AppointmentCheckoutService
             $procedures = $this->uniqueRows(array_merge($procedures, $procedureRows));
         }
 
+        // Keep all historical IDs for settlement, including work on the corrected exam.
+        $inactive = array_column(array_filter($treatments, static fn($t) => !empty($t['entered_in_error']) || !empty($t['deleted_at'])), 'id', 'id');
+        $treatments = array_values(array_filter($treatments, static fn($t) => !isset($inactive[$t['id']])));
+        $procedures = array_values(array_filter($procedures, static fn($p) =>
+            empty($p['entered_in_error']) && !isset($inactive[$p['treatment_id'] ?? 0])
+        ));
+
         $chargeLineIds = [];
         if ($this->db->tableExists('clinical_charge_lines')) {
-            $chargeBuilder = $this->db->table('clinical_charge_lines')
+            $chargeBuilder = $this->db->table('clinical_charge_lines c')
                 ->select('id')
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
@@ -154,6 +173,7 @@ final class AppointmentCheckoutService
                 ->where('appointment_id', $appointmentId);
             if ($examinationIds !== []) {
                 $chargeBuilder->orWhereIn('examination_id', $examinationIds);
+                ExaminationError::orExamSource($chargeBuilder, $examinationIds);
             }
             if ($treatmentIds !== []) {
                 $chargeBuilder->orWhereIn('treatment_id', $treatmentIds);
@@ -164,10 +184,10 @@ final class AppointmentCheckoutService
             );
         }
 
-        $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout');
+        $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout', $patientId);
         $invoiceableChargeLines = array_values(array_filter(
             $trail['charge_lines'] ?? [],
-            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isOpen($row)
+            static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isInvoiceable($row)
         ));
         $invoiceCurrency = ClinicalChargeLineService::invoiceCurrency($invoiceableChargeLines);
 
@@ -181,7 +201,22 @@ final class AppointmentCheckoutService
             static fn(array $row): bool => (string) ($row['status'] ?? '') !== 'completed'
         ));
         $summary = $trail['summary'] ?? [];
-        $openChargeCount = (int) ($summary['open_charge_lines'] ?? 0);
+        $billing = 'not_captured';
+        foreach ($trail['charge_lines'] ?? [] as $line) {
+            if (!empty($line['entered_in_error']) && empty($line['finance_id']) && $line['status'] !== 'invoiced') {
+                continue;
+            }
+            if (!empty($line['charge_conflict']) || (!empty($line['finance_id']) && empty($line['matched_invoice']))
+                || (($line['status'] ?? '') === 'invoiced' && empty($line['finance_id']))) {
+                $billing = 'needs_review';
+                break;
+            }
+            if (\App\Models\ClinicalChargeLineModel::isOpen($line)) {
+                $billing = 'captured';
+            } elseif ($billing === 'not_captured' && !empty($line['finance_id'])) {
+                $billing = 'invoiced';
+            }
+        }
         $settlementState = self::settlementState($summary);
 
         return [
@@ -199,9 +234,7 @@ final class AppointmentCheckoutService
             'clinical_state' => $procedures === [] && $treatments === []
                 ? 'not_recorded'
                 : (($openProcedureCount > 0 || ($procedures === [] && $legacyOpenTreatmentCount > 0)) ? 'needs_review' : 'reviewed'),
-            'billing_state' => $chargeLineIds === []
-                ? 'not_captured'
-                : ($openChargeCount > 0 ? 'ready_to_invoice' : 'invoiced'),
+            'billing_state' => $invoiceableChargeLines && $billing !== 'needs_review' ? 'ready_to_invoice' : $billing,
             'settlement_state' => $settlementState,
             'open_procedure_count' => $openProcedureCount,
             'legacy_open_treatment_count' => $legacyOpenTreatmentCount,

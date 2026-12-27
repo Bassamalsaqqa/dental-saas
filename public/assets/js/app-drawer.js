@@ -47,7 +47,6 @@
 
         window.initAppSelects?.(drawer);
         window.initializeClinicDateInputs?.(drawer);
-        window.initializeClinicTimeInputs?.(drawer);
         window.initContextualAppointmentForms?.(drawer);
         window.initContextualTreatmentForms?.(drawer);
         window.initContextualExaminationForms?.(drawer);

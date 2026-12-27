@@ -33,7 +33,22 @@ class FinancePaymentModel extends TenantAwareModel
     protected $createdField = 'created_at';
     protected $updatedField = 'updated_at';
 
-    protected $beforeInsert = ['setClinicId'];
+    protected $beforeInsert = ['setClinicId', 'checkPeriod'];
+
+    protected function checkPeriod(array $event): array
+    {
+        $row = $event['data'];
+        \App\Services\FinancePeriod::requireOpen($this->db, (int)$row['clinic_id'], $row['payment_date'] ?? null);
+        return $event;
+    }
+
+    /** The three receipt fields were installed together. Partial schemas use the base amount. */
+    public static function supportsExchangeFields(\CodeIgniter\Database\BaseConnection $db): bool
+    {
+        return $db->fieldExists('currency', 'finance_payments')
+            && $db->fieldExists('amount_original', 'finance_payments')
+            && $db->fieldExists('exchange_rate', 'finance_payments');
+    }
 
     public function getSettlementEntries(int $clinicId, int $financeId): array
     {
@@ -122,6 +137,11 @@ class FinancePaymentModel extends TenantAwareModel
         if (!$requiresExchangeFields) {
             return null;
         }
+        return self::exchangeEvidenceIssue($payment, $bookedCurrency, $allowedCurrencies);
+    }
+
+    public static function exchangeEvidenceIssue(array $payment, string $bookedCurrency, ?array $allowedCurrencies = null): ?string
+    {
         $currency = $payment['currency'] ?? null;
         $normalized = \App\Services\ProviderCurrencySummary::currency(is_string($currency) ? $currency : null);
         if ($normalized === 'UNKNOWN' || ($allowedCurrencies && !in_array($normalized, $allowedCurrencies, true))) {

@@ -66,6 +66,7 @@ namespace {
     const APPPATH = __DIR__.'/../../app/';
     require_once APPPATH.'Libraries/StudioContext.php';
     require APPPATH.'Services/InventoryItemReview.php';
+    require APPPATH.'Services/InventoryMovementService.php';
     require APPPATH.'Services/InventoryCorrection.php';
     require APPPATH.'Libraries/RecordRevision.php';
     require APPPATH.'Libraries/FormRetry.php';
@@ -105,6 +106,7 @@ namespace {
     }
 
     final class Workflow extends App\Controllers\Inventory {
+        protected function clinicToday(int $clinicId): string { if ($clinicId !== 7) throw new Error("Clinic scope"); return "2026-12-20"; }
         protected $validator;
         public array $flash = [], $input = [], $saved = ['Existing'], $line = [];
         public string $url = '', $name = '';

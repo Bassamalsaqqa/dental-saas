@@ -3,8 +3,6 @@
 declare(strict_types=1);
 namespace App\Services;
 
-use App\Libraries\ApiRuntimeContext;
-use App\Libraries\IonAuth;
 use App\Models\ControlPlaneAuditModel;
 use CodeIgniter\Database\BaseConnection;
 use RuntimeException;
@@ -121,14 +119,6 @@ final class ScheduleImpactAuditStore
 
     private function authorizedActor(int $clinicId): ?int
     {
-        if ($clinicId <= 0 || (int)session('active_clinic_id') !== $clinicId || session('global_mode') === true
-            || session('is_impersonating') === true || (int)session('impersonated_clinic_id') > 0
-            || ApiRuntimeContext::getUserId() !== null || ApiRuntimeContext::getClinicId() !== null) return null;
-        $auth = new IonAuth();
-        $actor = (int)$auth->getUserId();
-        if (!$auth->loggedIn() || $actor <= 0) return null;
-        $permissions = new PermissionService($this->db);
-        if ($permissions->getTenantRoleId($actor, $clinicId) === null) return null;
-        return $permissions->hasPermission($actor, 'settings', 'view') || $permissions->hasPermission($actor, 'settings', 'edit') ? $actor : null;
+        return (new PermissionService($this->db))->schedulingActor($clinicId);
     }
 }

@@ -124,7 +124,7 @@ final class TreatmentProcedureIntegrationService
         return $this->verifyChanges($clinicId, $procedure, $changes);
     }
 
-    public function syncTreatment(int $clinicId, array $treatment, int $actorId): ?array
+    public function syncTreatment(int $clinicId, array $treatment, int $actorId, ?array $amended = null): ?array
     {
         $this->assertTreatmentContext($clinicId, $treatment, $actorId);
         $treatmentId = (int) ($treatment['id'] ?? 0);
@@ -145,6 +145,12 @@ final class TreatmentProcedureIntegrationService
             'updated_by' => $actorId,
             'updated_at' => date('Y-m-d H:i:s'),
         ];
+        if ($amended !== null) {
+            // Never overwrite a historical procedure field the clinician did not change.
+            unset($changes['examination_id']);
+            if (!isset($amended['treatment_name'])) unset($changes['procedure_name']);
+            if (!array_key_exists('tooth_number', $amended)) unset($changes['tooth_numbers']);
+        }
         $ok = $this->db->table('clinical_procedures')
             ->where('clinic_id', $clinicId)
             ->where('id', (int) $procedure['id'])
@@ -262,6 +268,10 @@ final class TreatmentProcedureIntegrationService
             ->getRowArray();
         if (!$procedure || (string) ($procedure['status'] ?? '') !== 'accepted') {
             throw new DomainException('Accepted treatment work was not found for this patient.');
+        }
+        if (ExaminationError::blocked($this->db, $clinicId, (int)($procedure['examination_id'] ?? 0))
+            || (!empty($procedure['treatment_id']) && ExaminationError::treatmentBlocked($this->db, $clinicId, (int)$procedure['treatment_id'], true))) {
+            throw new DomainException(lang('Studio.recordNeedsReview'));
         }
         if (!empty($procedure['scheduled_appointment_id'])) {
             throw new DomainException('This treatment work already has a scheduled appointment.');

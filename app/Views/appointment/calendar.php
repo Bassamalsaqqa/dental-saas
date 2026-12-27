@@ -157,7 +157,7 @@ $quickBooking = !$showGrid || (!empty($bookingContext['providers']) && !empty($b
                     <label for="calendarStatusFilter"><?= esc(lang('UI.appointmentStatusLabel')) ?></label>
                     <select id="calendarStatusFilter" name="status">
                         <option value=""><?= esc(lang('UI.appointmentAllStatuses')) ?></option>
-                        <?php foreach (\App\Libraries\AppointmentLabels::stages() as $status => $label): ?>
+                        <?php foreach (\App\Libraries\AppointmentLabels::filters(\App\Libraries\AppointmentLabels::deskStages(), $calendarFilters['status']) as $status => $label): ?>
                             <option value="<?= $status ?>" <?= $calendarFilters['status'] === $status ? 'selected' : '' ?>><?= esc($label) ?></option>
                         <?php endforeach ?>
                     </select>

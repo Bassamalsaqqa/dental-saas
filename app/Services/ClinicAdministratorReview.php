@@ -60,6 +60,7 @@ final class ClinicAdministratorReview
             foreach ($clinicMembers as $member) $members[] = $member;
         }
         $events = MembershipReview::latest(array_column($members, 'id'), $db);
+        $links = MembershipReview::links(array_column($members, 'id'), $db, $db->transDepth > 0);
         // The clinic lock serializes both streams. Either a transfer away and back or a
         // suspension followed by reactivation advances the latest committed event.
         $changes = $db->query("SELECT JSON_EXTRACT(metadata_json, '$.clinic_id') AS clinic, MAX(id) AS event_id
@@ -69,9 +70,9 @@ final class ClinicAdministratorReview
               AND JSON_VALID(metadata_json) AND JSON_EXTRACT(metadata_json, '$.clinic_id') IN ?
             GROUP BY clinic", [array_keys($candidates)])->getResultArray();
         $clinicEvents = array_column($changes, 'event_id', 'clinic');
-        $membership = static function (int $clinic, int $user, ?array $row) use ($roles, $events): array {
+        $membership = static function (int $clinic, int $user, ?array $row) use ($roles, $events, $links): array {
             if (!$row) return [MembershipReview::absent($clinic, $user)];
-            return [MembershipReview::of($row, $events[$row['id']] ?? 0), $roles[$row['role_id']] ?? null];
+            return [MembershipReview::of($row, $events[$row['id']] ?? 0, $links[$row['id']] ?? []), $roles[$row['role_id']] ?? null];
         };
         $reviews = [];
         foreach ($candidates as $clinic => $choices) {

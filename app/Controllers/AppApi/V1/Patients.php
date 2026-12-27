@@ -202,7 +202,7 @@ class Patients extends Controller
             // Session-backed replay only protects same-session retries (bounded to the
             // latest 64 keys shared across clinics/actors in the session). Cross-session,
             // eviction, or post-crash durability requires schema storage.
-            $contextMarker = StudioContext::marker();
+            $contextMarker = StudioContext::registrationReplayMarker();
             $keyScope = hash('sha256', $idempotencyKey);
             try {
                 $fingerprint = $this->registrationFingerprint($contextMarker, $payload);

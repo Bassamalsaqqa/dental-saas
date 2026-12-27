@@ -1,6 +1,7 @@
 /* Keep clinic, account and term identity visible at the point of review. */
 .clinic-heading, .clinic-main, .clinic-dialog { overflow-wrap: anywhere; }
 .clinic-heading > div, .clinic-main > section, .clinic-operation-form { min-width: 0; }
+.clinic-heading summary { width: fit-content; cursor: pointer; padding-block: 10px; color: var(--color-action); }
 .clinic-heading .clinic-back { display: inline-flex; align-items: center; min-height: 36px; color: var(--color-action); font-weight: 650; }
 .clinic-heading p, .clinic-note { font-size: var(--studio-font-16); color: var(--color-ink-muted); margin-block: 6px 0; }
 .clinic-heading .clinic-operation-form { max-width: 25rem; align-items: start; }
@@ -55,7 +56,7 @@
     margin-block-end: 4px;
 }
 .clinic-authority-facts dd, .clinic-subscription-facts dd { margin: 0; font-weight: 700; }
-.clinic-actions { margin-block-start: 16px; }
+:not(header) > .clinic-actions { margin-block-start: 16px; }
 .clinic-operation-form h3 { font-size: var(--studio-font-18); line-height: 1.5; margin: 0; }
 .clinic-operation-form footer, .clinic-dialog footer {
     display: flex;

@@ -122,3 +122,6 @@
     font-size: var(--studio-font-17,17px);
     color: var(--color-ink);
 }
+
+.reason-choices:not([hidden]){display:flex;flex-wrap:wrap;gap:8px;margin-block-end:8px}
+.reason-choices .button{white-space:normal;overflow-wrap:anywhere;min-height:44px;max-width:100%}

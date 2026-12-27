@@ -204,7 +204,8 @@ kbd{font:var(--studio-font-14,14px) var(--font);background:var(--color-surface);
     :root { --page-pad:clamp(12px,3.3vw,22px); --bar-height:var(--ui-toolbar-mobile,64px) }
     .toolbar { gap:0 6px; justify-content:space-between; align-content:center }
     .brand-row { flex:1 1 auto; min-inline-size:min-content; flex-direction:column; align-items:flex-start; gap:0 }
-    .brand { font-size:1.5rem; min-height:40px; gap:6px }
+    .brand { font-size:1.5rem; min-height:max(44px,1.3em); gap:6px }
+    .studio .toolbar .language-switch { min-height:max(44px,2.4em) }
     .brand-symbol { width:32px; height:32px; border-radius:10px }
     .brand-symbol .si { width:26px; height:26px }
     .toolbar-actions { gap:2px }

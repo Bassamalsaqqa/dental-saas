@@ -7,6 +7,7 @@ use CodeIgniter\Exceptions\PageNotFoundException;
 /** Keep rejected forms in this operator's session. Never mix two tabs' posted fields. */
 class FormRetry
 {
+    public const TTL = 180;
     protected const SCOPE = 'form_retry';
 
     protected static function prefix(object $session): string
@@ -30,7 +31,7 @@ class FormRetry
         return $draft;
     }
 
-    public static function issue(object $session, string $path, array $data): string
+    public static function issue(object $session, string $path, array $data, ?int $deadline = null): string
     {
         $prefix = static::prefix($session);
         $keys = array_filter($session->getTempKeys(), static fn($key) => str_starts_with($key, $prefix));
@@ -38,7 +39,10 @@ class FormRetry
             $session->removeTempdata($key);
         }
         $token = bin2hex(random_bytes(16));
-        $session->setTempdata($prefix . $token, ['path'=>$path, 'until'=>time() + 180] + $data, 180);
+        $now = time();
+        $until = min($deadline ?? PHP_INT_MAX, $now + self::TTL);
+        if ($until <= $now) throw new PageNotFoundException();
+        $session->setTempdata($prefix . $token, ['path'=>$path, 'until'=>$until] + $data, $until - $now);
         return $token;
     }
 

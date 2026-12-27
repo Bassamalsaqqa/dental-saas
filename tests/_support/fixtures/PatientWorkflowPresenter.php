@@ -4,9 +4,15 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
 require_once APPPATH.'Libraries/PatientAttachmentCatalog.php';
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/ApiRuntimeContext.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/ImpersonationVisit.php';
+require_once APPPATH.'Services/PatientLedgerActions.php';
+require_once APPPATH.'Services/ReceiptAllocation.php';
+require_once APPPATH.'Libraries/FormRetry.php';
+require_once APPPATH.'Services/ReceiptDraft.php';
 require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
@@ -15,7 +21,7 @@ $permissionMode = $argv[3] ?? 'all';
 $moneyVariant = $argv[4] ?? 'missing';
 
 $translations = [];
-foreach (['Finance', 'Studio', 'AppointmentRebooking', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
+foreach (['Finance', 'ReceiptLink', 'Studio', 'AppointmentRebooking', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
     $translations[$group] = require APPPATH . 'Language/' . $locale . '/' . $group . '.php';
 }
 
@@ -29,11 +35,12 @@ function lang($key, $args = []) {
     foreach ($args as $k => $v) $value = str_replace('{' . $k . '}', (string) $v, $value);
     return $value;
 }
+function site_url($path = '') { return base_url($path); }
 function base_url($path = '') {
     return 'http://127.0.0.1:57526/' . ltrim($path, '/');
 }
 function workflow_context_url($path, $returnTo = null) {
-    if (defined('PATIENT_HISTORY_FIXTURE') || str_starts_with($GLOBALS['pageType'], 'visit')) {
+    if (defined('PATIENT_HISTORY_FIXTURE') || str_starts_with($GLOBALS['pageType'], 'visit') || str_contains($path, '?versions=')) {
         if ($returnTo === null && $GLOBALS['pageType'] === 'visit-detail') $returnTo = 'appointment/301';
         return (new \App\Services\NavigationService())->withReturnTo($path, $returnTo);
     }
@@ -43,7 +50,7 @@ function workflow_cancel($fallback, $returnTo = null) {
     return base_url($fallback);
 }
 function workflow_back($fallback, $returnTo = null) {
-    if (defined('PATIENT_HISTORY_FIXTURE')) {
+    if (defined('PATIENT_HISTORY_FIXTURE') || ($GLOBALS['moneyVariant'] ?? '') === 'visit-return') {
         return (new \App\Services\NavigationService())->previousSafe($fallback, $returnTo);
     }
     return base_url($fallback);
@@ -55,7 +62,9 @@ function has_permission($module, $action) {
     return match ($GLOBALS['permissionMode']) {
         'none' => false,
         'history-view' => $action === 'view' && in_array($module, ['patients', 'examinations', 'appointments', 'treatments'], true),
+        'finance-editor' => $module === 'finance' && in_array($action, ['view', 'edit', 'create'], true),
         'finance-view' => $module === 'finance' && $action === 'view',
+        'create-only' => $module === 'appointments' && $action === 'create',
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
         'treatment-only' => $module === 'treatments' && $action === 'create',
@@ -254,6 +263,9 @@ if (str_starts_with($pageType, 'visit')) {
     }
     function uri_string() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'appointments'; }
     function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
+    require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';
+    require_once APPPATH.'Services/MoneyTrailService.php';
+    require_once APPPATH.'Libraries/TreatmentCatalog.php';
     require_once APPPATH.'Services/ClinicalEncounterActionResolver.php';
     $visit = [
         'clinic_id'=>1,
@@ -261,6 +273,7 @@ if (str_starts_with($pageType, 'visit')) {
         'status'=>in_array($moneyVariant, ['no_show', 'cancelled', 'completed'], true) ? $moneyVariant : 'confirmed', 'appointment_date'=>'2026-12-18', 'appointment_time'=>'09:00',
         'appointment_type'=>'consultation', 'duration'=>30, 'chair_name'=>'Room 1',
     ];
+    if ($moneyVariant === 'visit-return') $visit['id'] = 305;
     $visitExam = ['clinic_id'=>1, 'appointment_id'=>301] + $examination;
     $contextual = ['id'=>203,'examination_id'=>'EXAM-203','appointment_id'=>302] + $visitExam;
     $candidates = match ($moneyVariant) {
@@ -286,7 +299,8 @@ if (str_starts_with($pageType, 'visit')) {
             'clinical_procedure_id'=>$moneyVariant === 'procedure' ? 43 : null,
         ]],
         'visit-detail'=>['appointment/show', ['appointment'=>$visit,
-            'return_to'=>$moneyVariant === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : null,
+            'return_to'=>$moneyVariant === 'visit-return' ? $argv[5]
+                : ($moneyVariant === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : null),
             'encounter_action'=>(new \App\Services\ClinicalEncounterActionResolver())->resolve(
                 1, $visit, $candidates, has_permission('examinations','view'), has_permission('examinations','create'),
                 'appointment/301', has_permission('patients','view')
@@ -297,7 +311,7 @@ if (str_starts_with($pageType, 'visit')) {
         ]],
         'visit-exam'=>['examination/show', ['examination'=>$examination, 'treatments'=>[$treatment]]],
         default=>[$pageType === 'visit-calendar' ? 'appointment/calendar' : 'appointment/index', [
-            'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
+            'booking_context'=>['queue_ready'=>$moneyVariant === 'queue', 'providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
             'view_mode'=>$pageType === 'visit-all' ? 'all' : '',
             'selected_date'=>$visit['appointment_date'], 'selected_status'=>'confirmed',
             'search_term'=>$locale === 'ar' ? 'بحث تجريبي' : 'Demo One', 'search_ref'=>str_repeat('e', 32),

@@ -10,6 +10,8 @@ use CodeIgniter\HTTP\ResponseInterface;
 
 class AppApiPermission implements FilterInterface
 {
+    use AppApiFilterResponse;
+
     public function before(RequestInterface $request, $arguments = null)
     {
         $arguments = $arguments ?? [];
@@ -41,34 +43,8 @@ class AppApiPermission implements FilterInterface
         return $this->forbidden();
     }
 
-    public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
-    {
-        return null;
-    }
-
     private function forbidden(): ResponseInterface
     {
         return $this->error('forbidden', 'You do not have permission to access this resource.', 403);
-    }
-
-    private function error(string $code, string $message, int $status): ResponseInterface
-    {
-        return service('response')
-            ->setStatusCode($status)
-            ->setJSON([
-                'error' => [
-                    'code' => $code,
-                    'message' => $message,
-                    'details' => [],
-                ],
-                'meta' => [
-                    'request_id' => $this->requestId(),
-                ],
-            ]);
-    }
-
-    private function requestId(): string
-    {
-        return 'req_' . bin2hex(random_bytes(8));
     }
 }

@@ -143,7 +143,13 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
 
     public function testSubscriptionInvoiceReceipts(): void
     {
-        $new = $this->screen(self::ROOT . '/create');
+        $selection = "string(//select[@id='clinic_id']/option[@selected]/@value)";
+        foreach (['', '?clinic_id=1x', '?clinic_id=2147483647'] as $query) {
+            self::assertSame('', $this->screen(self::ROOT . '/create' . $query)->evaluate($selection));
+        }
+        $new = $this->screen(self::ROOT . '/create?clinic_id=' . $this->clinic);
+        self::assertSame((string) $this->clinic, $new->evaluate($selection));
+        self::assertStringEndsWith(self::ROOT . '?clinic_id=' . $this->clinic, $new->evaluate('string(//a[@data-form-cancel]/@href)'));
         $form = $new->evaluate("string(//*[@name='invoice_form_key']/@value)");
         self::assertSame(32, strlen($form));
         $body = ['invoice_form_key'=>$form] + $this->terms();
@@ -154,11 +160,14 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
         self::assertSame(1, $this->connection->table('control_plane_invoices')->where('created_by', $this->actor)->countAllResults());
 
         $path = self::ROOT . '/' . $id;
-        $screen = $this->screen($path);
+        $screen = $this->follow($location);
+        $filtered = '?clinic_id=' . $this->clinic;
+        $paymentAction = $screen->evaluate('string(//form[@data-billing-payment]/@action)');
+        self::assertStringEndsWith($path . '/mark-paid' . $filtered, $paymentAction);
         $data = ['invoice_review'=>$screen->evaluate("string(//*[@name='invoice_review']/@value)"),
             'payment_request'=>$screen->evaluate("string(//*[@name='payment_request']/@value)")] + $this->payment('٦٠٫٠٠');
         self::assertSame(32, strlen($data['payment_request']));
-        $receipt = $this->submit($path . '/mark-paid', $data);
+        $receipt = $this->submit(parse_url($paymentAction, PHP_URL_PATH) . '?' . parse_url($paymentAction, PHP_URL_QUERY), $data);
         [$invoice, $payments, $events, $next] = $this->read($id);
         self::assertCount(1, $payments);
         self::assertStringEndsWith('#platform-payment-' . $payments[0]['id'], $receipt);
@@ -171,7 +180,9 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
         self::assertNotSame($receipt, $again);
         self::assertSame(parse_url($receipt, PHP_URL_FRAGMENT), parse_url($again, PHP_URL_FRAGMENT));
         $this->assertResult($again, 'AlreadyRecorded');
-        $this->assertResult($receipt, 'PartRecorded');
+        $paidPage = $this->assertResult($receipt, 'PartRecorded');
+        $back = $paidPage->evaluate('string(//nav[@class="platform-billing-actions"]/a[1]/@href)');
+        self::assertStringEndsWith(self::ROOT . $filtered, $back);
         foreach (['payment_request'=>bin2hex(random_bytes(16)), 'payment_amount'=>'30', 'payment_method'=>'card',
                   'transaction_reference'=>'Changed', 'payment_notes'=>'Other'] as $key=>$value) {
             $url = $this->submit($path . '/mark-paid', [$key=>$value] + $data);
@@ -179,7 +190,8 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
             $this->assertResult($url, 'Stale', 'alert');
         }
         self::assertSame([$invoice,$payments,$events,$next], $this->read($id));
-        $report = $this->screen(self::ROOT . '?clinic_id=' . $this->clinic);
+        $report = $this->screen(parse_url($back, PHP_URL_PATH) . '?' . parse_url($back, PHP_URL_QUERY));
+        self::assertSame((string) $this->clinic, $report->evaluate($selection));
         $line = $report->evaluate("string(//tr[@data-billing-record][contains(.,'{$invoice['invoice_number']}')])");
         self::assertStringContainsString('ILS 60.00', $line);
         self::assertStringContainsString('ILS 40.00', $line);
@@ -203,12 +215,13 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
         return $this->screen(parse_url($location, PHP_URL_PATH) . '?' . http_build_query($query));
     }
 
-    private function assertResult(string $location, string $message, string $role = 'status'): void
+    private function assertResult(string $location, string $message, string $role = 'status'): DOMXPath
     {
         $page = $this->follow($location);
         $node = $role === 'status' ? "//*[@id='".parse_url($location, PHP_URL_FRAGMENT)."']//*[@role='status']"
             : "//*[@role='alert']";
         self::assertStringContainsString(lang('Studio.platform'.$message), $page->evaluate('string('.$node.')'));
+        return $page;
     }
 
     public function testSubscriptionInvoiceTabIsolation(): void

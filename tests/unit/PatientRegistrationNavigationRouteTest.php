@@ -51,6 +51,7 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
     {
         if ($this->db) {
             if ($this->createdUsers !== []) {
+                $this->db->table('api_tokens')->whereIn('user_id', $this->createdUsers)->delete();
                 $this->db->table('activity_logs')->whereIn('user_id', $this->createdUsers)->delete();
             }
             // A failed assertion may precede recording the newly inserted patient ID.
@@ -386,6 +387,42 @@ final class PatientRegistrationNavigationRouteTest extends CIUnitTestCase
             ->where('patient_id', $created['id'])->countAllResults());
         $this->assertSame(1, $this->db->table('patients')->where('clinic_id', $clinicId)
             ->where('id', $created['id'])->where('email', $validPayload['email'])->countAllResults());
+    }
+
+    public function testDirectoryRetainsInactivePatientsAndBothPickersPageOnlyActiveMatches(): void
+    {
+        [$user, $clinic] = $this->createTenantFixture();
+        foreach (['A','B','C','D'] as $name) {
+            self::assertTrue($this->db->table('patients')->insert([
+                'clinic_id'=>$clinic, 'patient_id'=>$name.$clinic, 'first_name'=>$name, 'last_name'=>'Family',
+                'phone'=>'059-123-4567', 'date_of_birth'=>'1990-05-15', 'gender'=>'female', 'created_by'=>$user['id'],
+                'status'=>$name === 'C' ? 'inactive' : 'active', 'deleted_at'=>$name === 'D' ? date('Y-m-d H:i:s') : null,
+            ]));
+            $ids[] = (int)$this->db->insertID();
+        }
+        $ajax = ['X-Requested-With'=>'XMLHttpRequest'];
+        $token = (new \App\Models\ApiTokenModel())->generateToken($user['id'], 'picker');
+        foreach (['0591234567','٠٥٩١٢٣٤٥٦٧'] as $q) {
+            $this->withLoggedInSession($user, ['active_clinic_id'=>$clinic]);
+            $response = $this->postWithCsrf('/patient/get-data', [
+                'search'=>['value'=>$q], 'start'=>0, 'length'=>1,
+            ], $ajax);
+            $response->assertOK();
+            $page = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+            self::assertSame([3,3], [$page['recordsTotal'],$page['recordsFiltered']]);
+            self::assertSame([$ids[2]], array_map('intval', array_column($page['data'],'id')));
+            foreach (['/api/search'=>$ajax, '/api/v1/search'=>['Authorization'=>'Bearer '.$token,'X-Clinic-Id'=>(string)$clinic]] as $path=>$headers) {
+                if ($path === '/api/v1/search') $this->withGuestSession();
+                foreach ([1,2,3] as $number) {
+                    $response = $this->withHeaders($headers)->get($path.'/patients?q='.urlencode($q).'&limit=1&page='.$number);
+                    $response->assertOK();
+                    $page = json_decode($response->getJSON(), true, 512, JSON_THROW_ON_ERROR);
+                    self::assertSame(2, $page['total']);
+                    self::assertSame($number === 1, $page['pagination']['more']);
+                    self::assertSame($number === 3 ? [] : [$ids[$number-1]], array_map('intval',array_column($page['results'],'id')));
+                }
+            }
+        }
     }
 
     public function testSharedPhoneNeedsReviewOnlyForAuthorizedIntake(): void

@@ -7,6 +7,13 @@ namespace App\Libraries;
 /** Only display text is translated. The original event codes and audit descriptions stay intact. */
 final class ActivityPresentation
 {
+    public const FINANCE_REFERENCES = [
+        'receipt_id'=>'receipt', 'approval_id'=>'approval',
+        'correction_id'=>'correction', 'target_finance_id'=>'target', 'application_id'=>'application',
+        'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
+        'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
+    ];
+
     // A financial document can be unpaid or an expense. Only a payment event records a payment.
     private const EVENTS = [
         'patient.create' => ['UI.notificationTitlePatientCreate', 'user-plus', 'green'],
@@ -177,7 +184,7 @@ final class ActivityPresentation
     }
 
     /** Never pass the general audit payload, request path or stored prose to the client. */
-    public static function present(array $row, bool $platform, bool $canInspect = false, array $clinics = []): array
+    public static function present(array $row, bool $platform, bool $canInspect = false, array $clinics = [], ?\DateTimeZone $clinicZone = null): array
     {
         $meta = self::metadata($row);
         $type = self::code((string) ($platform ? $row['event_type'] : $row['entity_type']));
@@ -209,6 +216,9 @@ final class ActivityPresentation
         } else {
             $record = ($type === 'inventory' && $action === 'usage' ? lang('ActivityLog.usageRecord') : self::entity($type))
                 . ($id ? ' #' . $id : '');
+            if ($type === 'finance' && $action === 'receipt_classify' && ($meta['origin'] ?? '') === 'creation') {
+                $config['title'] = lang('ActivityLog.advanceRecorded');
+            }
             if ($type === 'finance' && $action === 'payment' && self::id($meta['provider_payout_id'] ?? null)) {
                 $config['title'] = lang('ActivityLog.providerPayment');
             }
@@ -255,14 +265,25 @@ final class ActivityPresentation
         };
         $stamp = $row['created_at'] ?? '';
         $zoned = $context['at'] ?? '';
-        $offset = is_string($zoned) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/D', $zoned)
-            && str_replace('T', ' ', substr($zoned, 0, 19)) === $stamp ? 'UTC' . substr($zoned, -6) : '';
+        $formatted = $stamp;
+        $offset = '';
+        // The SQL timestamp has no zone. Only a matching, valid audit instant proves one.
+        if (!$platform && is_string($zoned)
+            && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/D', $zoned)
+            && str_replace('T', ' ', substr($zoned, 0, 19)) === $stamp) {
+            $instant = \DateTimeImmutable::createFromFormat(DATE_ATOM, $zoned);
+            if ($instant && $instant->format(DATE_ATOM) === $zoned) {
+                $local = $clinicZone ? $instant->setTimezone($clinicZone) : $instant;
+                $formatted = $local->format('Y-m-d H:i:s');
+                $offset = 'UTC'.$local->format('P');
+            }
+        }
         return $config + [
             'id'=>$row['id'], 'user_name'=>$actor, 'user_email'=>'', 'entity_id'=>$id, 'entity_type'=>$type,
             'action'=>$action, 'description'=>$config['title'], 'record'=>$record, 'result'=>$result,
             'ip_address'=>$ip, 'user_agent'=>'', 'metadata'=>null, 'details'=>$details,
             'channel'=>lang('ActivityLog.' . $channel), 'created_at'=>$stamp, 'zone'=>$offset,
-            'formatted_time'=>$stamp,
+            'formatted_time'=>$formatted,
         ];
     }
 
@@ -278,6 +299,31 @@ final class ActivityPresentation
         if ($details) $record .= ' · ' . array_key_first($details) . ' #' . reset($details);
         if ($event === 'clinic_member_role_update' || $event === 'membership_role_update') {
             self::references($details, $meta, ['previous_role_id'=>'before', 'new_role_id'=>'after']);
+        }
+        if ($event === 'subscription_grace') {
+            foreach (['before','after'] as $key) {
+                if (is_int($meta[$key] ?? null)) $details[lang('ActivityLog.'.$key)] = (string)$meta[$key];
+            }
+        }
+        if ($event === 'subscription_dates_update') {
+            foreach (['previous_start_at'=>'startBefore', 'previous_end_at'=>'endBefore',
+                'start_at'=>'startAfter', 'end_at'=>'endAfter'] as $key=>$label) {
+                if (!array_key_exists($key, $meta)) continue;
+                $stamp = $meta[$key];
+                if ($stamp === null) {
+                    $details[lang('ActivityLog.'.$label)] = lang('ActivityLog.dateUnset');
+                } elseif (is_string($stamp) && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $stamp)) {
+                    $details[lang('ActivityLog.'.$label)] = $stamp.' UTC';
+                }
+            }
+        }
+        if ($event === 'subscription_extend') {
+            foreach (['previous_end_at'=>'before','new_end_at'=>'after'] as $key=>$label) {
+                $stamp = $meta[$key] ?? null;
+                if (is_string($stamp) && preg_match('/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/D', $stamp)) {
+                    $details[lang('ActivityLog.'.$label)] = $stamp;
+                }
+            }
         }
         if ($event === 'clinic_admin_replaced') {
             self::references($details, $meta, ['previous_user_id'=>'before', 'new_user_id'=>'after']);
@@ -329,6 +375,48 @@ final class ActivityPresentation
     private static function clinicDetails(array &$details, string $type, string $action, array $meta): void
     {
         $accounts = ['safe_cash', 'bank', 'undeposited_checks'];
+        if ($type === 'finance' && $action === 'commission_difference') {
+            if (in_array($meta['choice'] ?? null, ['deduct', 'defer', 'absorb', 'cash', 'bank_transfer'], true)) {
+                $details[lang('ActivityLog.action')] = lang('Finance.difference_' . $meta['choice']);
+                self::amount($details, $meta['amount'] ?? null, $meta['currency'] ?? null);
+                self::amount($details, $meta['difference_before'] ?? null, $meta['currency'] ?? null, 'differenceBefore');
+                self::amount($details, $meta['difference_after'] ?? null, $meta['currency'] ?? null, 'differenceAfter');
+                if ($meta['choice'] === 'deduct') {
+                    self::amount($details, $meta['earnings_before'] ?? null, $meta['currency'] ?? null, 'earningsBefore');
+                    self::amount($details, $meta['earnings_after'] ?? null, $meta['currency'] ?? null, 'earningsAfter');
+                }
+            }
+            return;
+        }
+        if ($type === 'user' && $action === 'commission_basis') {
+            foreach (['before','after'] as $key) {
+                if (in_array($meta[$key] ?? null,['collected','completed'],true)) {
+                    $details[lang('ActivityLog.'.$key)] = lang('Finance.'.$meta[$key]);
+                }
+            }
+            return;
+        }
+        if ($type === 'finance_period' && in_array($action, ['close','reopen'], true)) {
+            foreach (['before','after'] as $key) {
+                if (!array_key_exists($key, $meta)) continue;
+                if ($meta[$key] === null) $details[lang('ActivityLog.'.$key)] = lang('ActivityLog.allOpen');
+                else self::date($details, $meta[$key], $key);
+            }
+            if ($action === 'reopen' && is_string($meta['reason'] ?? null)) {
+                $details[lang('ActivityLog.reason')] = $meta['reason'];
+            }
+            return;
+        }
+        if ($type === 'cash_drawer' && $action === 'count') {
+            $details[lang('FinanceDay.count')] = !array_key_exists('drawer', $meta) ? lang('FinanceDay.shared')
+                : (is_int($meta['drawer']) && $meta['drawer'] > 0 ? lang('FinanceDay.individual') : lang('Finance.unknown'));
+            foreach (['opening','expected','counted','difference'] as $key) {
+                if (is_numeric($meta[$key] ?? null) && preg_match('/^[A-Z]{3}$/D', $meta['currency'] ?? '')) {
+                    $details[lang('FinanceDay.'.$key)] = \App\Services\FinanceWebMoney::amount($meta[$key]).' '.$meta['currency'];
+                }
+            }
+            return;
+        }
         if ($type === 'finance_transfer') {
             if ($action === 'transfer_reverse') {
                 self::references($details, $meta, [
@@ -351,15 +439,50 @@ final class ActivityPresentation
             return;
         }
         if ($type === 'finance') {
-            self::references($details, $meta, [
-                'receipt_id'=>'receipt', 'approval_id'=>'approval',
-                'correction_id'=>'correction', 'target_finance_id'=>'target', 'application_id'=>'application',
-                'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
-                'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
-            ]);
+            self::references($details, $meta, self::FINANCE_REFERENCES);
             $amount = $meta['amount_base'] ?? $meta['amount']
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if (in_array($action, ['invoice_credit_applied','invoice_credit_application_returned'], true)) {
+                $reference = $meta['target_reference'] ?? null;
+                if (is_string($reference) && trim($reference) !== '') {
+                    $details[lang('ActivityLog.linkedReference')] = $reference;
+                }
+                self::amount($details, $meta['due_before'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueBefore');
+                self::amount($details, $meta['due_after'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueAfter');
+                if ($action === 'invoice_credit_application_returned' && is_string($meta['reason'] ?? null) && trim($meta['reason']) !== '') {
+                    $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+                }
+            }
+            if ($action === 'invoice_correction_issued') {
+                foreach (['before','after'] as $side) {
+                    self::amount($details, $meta['price_' . $side] ?? null, $meta['booked_currency'] ?? null, $side);
+                }
+                if (is_string($meta['reason'] ?? null)) $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+            }
+            if ($action === 'create' && is_array($meta['invoice_prices'] ?? null)) {
+                foreach ($meta['invoice_prices'] as $id => $change) {
+                    if (!self::id($id) || !is_array($change)) continue;
+                    $prices = [];
+                    foreach (['before', 'after'] as $side) {
+                        self::amount($prices, $change[$side] ?? null, $meta['invoice_currency'] ?? null, $side);
+                    }
+                    if (count($prices) === 2) {
+                        $details[lang('Finance.invoicePrice') . ' #' . $id] = implode(' · ', array_map(
+                            static fn($label, $value) => $label . ' ' . $value, array_keys($prices), $prices
+                        ));
+                    }
+                }
+            }
+            if ($action === 'create' && \App\Services\FinanceWebMoney::valid($meta['invoice_discount_amount'] ?? null)
+                && (float) $meta['invoice_discount_amount'] > 0) {
+                self::amount($details, $meta['invoice_discount_amount'], $meta['booked_currency'] ?? null, 'invoiceDiscount');
+                $rate = $meta['invoice_discount_percent'] ?? null;
+                if (isset($details[lang('ActivityLog.invoiceDiscount')]) && \App\Services\FinanceWebMoney::valid($rate)
+                    && (float) $rate > 0 && (float) $rate <= 100) {
+                    $details[lang('ActivityLog.invoiceDiscount')] .= ' (' . \App\Services\FinanceWebMoney::amount($rate) . '%)';
+                }
+            }
             if (in_array($action, ['receipt_apply','receipt_move','receipt_release','void','refund'], true) && is_array($meta['balances'] ?? null)) {
                 foreach ($meta['balances'] as $id=>$balance) {
                     if (!self::id($id) || !is_array($balance)) continue;
@@ -499,7 +622,7 @@ final class ActivityPresentation
                 $details[] = $label . ': ' . $value;
             }
         }
-        self::csv($handle, [$event['id'], $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
+        self::csv($handle, [$event['id'], $event['formatted_time'] ?? $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
             $event['user_name'], $event['title'], $event['record'], $event['result'],
             $event['ip_address'] ?: lang('ActivityLog.notAvailable'), $event['channel'],
             implode(' | ', $details)]);

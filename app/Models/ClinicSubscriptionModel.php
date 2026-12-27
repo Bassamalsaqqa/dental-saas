@@ -19,6 +19,7 @@ class ClinicSubscriptionModel extends TenantAwareModel
         'start_at',
         'end_at',
         'canceled_at',
+        'grace_days',
         'canceled_reason',
         'paused_at',
         'paused_reason',
@@ -52,7 +53,7 @@ class ClinicSubscriptionModel extends TenantAwareModel
         $winner = 'clinic_subscriptions.id = (SELECT candidate.id FROM clinic_subscriptions candidate'
             . ' WHERE candidate.clinic_id = clinic_subscriptions.clinic_id ORDER BY '
             . self::CURRENT_END . ' DESC, candidate.id DESC LIMIT 1)';
-        $rows = $this->select('id,clinic_id,plan_id,status,start_at,end_at')
+        $rows = $this->select('clinic_subscriptions.*')
             ->whereIn('clinic_id', $clinicIds)->where($winner, null, false)->findAll();
         $current = [];
         foreach ($rows as $row) {
@@ -93,9 +94,12 @@ class ClinicSubscriptionModel extends TenantAwareModel
         return $this->markExpiredIfNeeded($sub);
     }
 
-    /**
-     * Return the current instant formatted as canonical UTC DATETIME.
-     */
+    public static function canReadExpired(?array $sub, array $standing): bool
+    {
+        // An elapsed active term is distinct from a manual status change or an invalid term.
+        return isset($sub['grace_days']) && ($sub['status'] ?? '') === 'active' && $standing['reason'] === 'EXPIRED';
+    }
+
     public static function nowUtc(): string
     {
         return gmdate('Y-m-d H:i:s');
@@ -251,6 +255,11 @@ class ClinicSubscriptionModel extends TenantAwareModel
             return ['is_valid' => false, 'reason' => 'MALFORMED_END_AT'];
         }
         if ($endTs !== null && $endTs <= $now) {
+            if ($startTs !== null && $endTs <= $startTs) return ['is_valid'=>false, 'reason'=>'INVALID_TERM'];
+            $days = filter_var($sub['grace_days'] ?? 0, FILTER_VALIDATE_INT, ['options'=>['min_range'=>0,'max_range'=>65535]]);
+            if ($days === false) return ['is_valid'=>false, 'reason'=>'INVALID_GRACE'];
+            $until = $endTs + $days * 86400;
+            if ($now < $until) return ['is_valid'=>true, 'reason'=>'GRACE', 'until'=>$until];
             return ['is_valid' => false, 'reason' => 'EXPIRED'];
         }
 
@@ -274,8 +283,7 @@ class ClinicSubscriptionModel extends TenantAwareModel
             return $subscription;
         }
 
-        $endTs = self::parseUtcTimestamp($subscription['end_at']);
-        if ($endTs !== false && $endTs !== null && $endTs <= time()) {
+        if (self::evaluateStanding($subscription)['reason'] === 'EXPIRED') {
             $subscription['status'] = 'expired';
         }
 

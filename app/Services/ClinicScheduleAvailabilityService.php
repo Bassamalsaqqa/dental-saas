@@ -20,19 +20,34 @@ final class ClinicScheduleAvailabilityService
     public static function conflicts(array $visits, string $date, string $time, int $duration,
         DateTimeZone $zone, int $doctor, int $room, int $capacity): bool
     {
-        if ($capacity < 1 || self::validateAppointmentInterval($date, $time, $duration, $zone)) return true;
+        return self::conflictsForChoices($visits, $date, $time, $duration, $zone, [$doctor=>true], [$room=>true], $capacity);
+    }
+
+    /** Candidate maps are keyed by eligible ID. The same pair must be free throughout. */
+    public static function conflictsForChoices(array $visits, string $date, string $time, int $duration,
+        DateTimeZone $zone, array $doctors, array $rooms, int $capacity): bool
+    {
+        return self::availableChoices($visits, $date, $time, $duration, $zone, $doctors, $rooms, $capacity) === null;
+    }
+
+    /** Return only IDs from the authorized directory, never reservation details. */
+    public static function availableChoices(array $visits, string $date, string $time, int $duration,
+        DateTimeZone $zone, array $doctors, array $rooms, int $capacity): ?array
+    {
+        if (!$doctors || !$rooms || $capacity < 1 || self::validateAppointmentInterval($date, $time, $duration, $zone)) return null;
         $start = (int) substr($time, 0, 2) * 60 + (int) substr($time, 3, 2);
         $changes = [];
         foreach ($visits as $visit) {
             $raw = $visit['appointment_time'] ?? '';
             $length = ClinicSchedulingSettings::positiveInt($visit['duration'] ?? null, 480);
-            if (!$length || !is_string($raw) || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/D', $raw)) return true;
+            if (!$length || !is_string($raw) || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)?$/D', $raw)) return null;
             $from = (int) substr($raw, 0, 2) * 60 + (int) substr($raw, 3, 2);
             $until = $from + $length;
-            if ($until >= 1440) return true;
+            if ($until >= 1440) return null;
             if ($from >= $start + $duration || $until <= $start) continue;
-            if (self::validateAppointmentInterval($date, substr($raw, 0, 5), $length, $zone)
-                || (int) $visit['provider_user_id'] === $doctor || (int) $visit['room_id'] === $room) return true;
+            if (self::validateAppointmentInterval($date, substr($raw, 0, 5), $length, $zone)) return null;
+            unset($doctors[(int) $visit['provider_user_id']], $rooms[(int) $visit['room_id']]);
+            if (!$doctors || !$rooms) return null;
             $changes[$from] = ($changes[$from] ?? 0) + 1;
             $changes[$until] = ($changes[$until] ?? 0) - 1;
         }
@@ -40,9 +55,9 @@ final class ClinicScheduleAvailabilityService
         $occupied = 0;
         foreach ($changes as $delta) {
             $occupied += $delta;
-            if ($occupied >= $capacity) return true;
+            if ($occupied >= $capacity) return null;
         }
-        return false;
+        return ['available_provider_ids'=>array_keys($doctors), 'available_room_ids'=>array_keys($rooms)];
     }
 
     public static function resolveClinicOnlyWindows(string $date, array $clinicHours, ?array $profile, bool $eligible): array

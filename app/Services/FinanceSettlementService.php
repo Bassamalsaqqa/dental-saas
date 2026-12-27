@@ -27,48 +27,7 @@ class FinanceSettlementService
             && in_array($row['payment_status'] ?? 'pending', ['pending', 'overdue', 'unpaid'], true);
     }
 
-    private function table(string $name): string
-    {
-        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
-    }
-
-    private function begin(): void
-    {
-        if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false || !$this->db->transBegin()) {
-            throw new \RuntimeException('Unable to start finance transaction.');
-        }
-    }
-
-    private function commit(): void
-    {
-        if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-            throw new \RuntimeException('Unable to commit finance transaction.');
-        }
-    }
-
-    protected function audit(int $clinicId, int $actorId, string $action, int $financeId, string $description, array $metadata): void
-    {
-        if ($actorId <= 0 || !$this->db->table('activity_logs')->insert([
-            'clinic_id' => $clinicId,
-            'user_id' => $actorId,
-            'action' => $action,
-            'entity_type' => 'finance',
-            'entity_id' => $financeId,
-            'description' => $description,
-            'metadata' => json_encode($metadata, JSON_THROW_ON_ERROR),
-            'created_at' => date('Y-m-d H:i:s'),
-        ])) {
-            throw new \RuntimeException('Unable to record finance audit.');
-        }
-    }
-
-    public function lockFinance(int $clinicId, int $financeId): ?array
-    {
-        return $this->db->query(
-            'SELECT * FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
-            [$clinicId, $financeId]
-        )->getRowArray();
-    }
+    use FinanceWriteTransaction;
 
     /**
      * Current locking read of ledger entries (never a stale repeatable-read snapshot).
@@ -106,9 +65,7 @@ class FinanceSettlementService
      */
     public function supportsFinancePaymentExchangeFields(): bool
     {
-        return $this->db->fieldExists('currency', 'finance_payments')
-            && $this->db->fieldExists('amount_original', 'finance_payments')
-            && $this->db->fieldExists('exchange_rate', 'finance_payments');
+        return \App\Models\FinancePaymentModel::supportsExchangeFields($this->db);
     }
 
     /**
@@ -127,6 +84,7 @@ class FinanceSettlementService
         // correction projection performs current reads without acquiring another
         // invoice parent, preserving ascending multi-invoice lock ordering.
         if (($row['transaction_type'] ?? '') === 'invoice') {
+            FinanceWebMoney::requireConsistentInvoiceTotal($row);
             $corrections = new InvoiceCorrectionService($this->db);
             if ($corrections->hasEffects($clinicId, $id, true)) {
                 return $corrections->position($clinicId, $id, true);
@@ -303,7 +261,7 @@ class FinanceSettlementService
             }
         }
 
-        $paymentDate = date('Y-m-d');
+        $paymentDate = null;
         if (array_key_exists('payment_date', $overrides) && $overrides['payment_date'] !== null && $overrides['payment_date'] !== '') {
             if (!is_string($overrides['payment_date'])) {
                 throw new \DomainException('Invalid payment date.');
@@ -328,9 +286,11 @@ class FinanceSettlementService
 
         $this->begin();
         try {
+            (new FinanceCreationGuard($this->db))->lockParents($clinicId);
             $requests=$this->requests;
             $claim=$requests->claim($clinicId,$actorId,$requestOperation,$sanitizedIds,$requestIdentity,$overrides);
             if($claim['replayed']){ $this->db->transRollback();return array_merge($claim['result']['outcome'],['request_replayed'=>true,'settlement_result'=>$claim['result']]); }
+            $paymentDate ??= ClinicWorkflowFormatter::forClinic($this->db, $clinicId)->currentDate();
             if ($fxOverride !== null && !FinanceWebMoney::valid($overrides['exchange_rate'])) {
                 throw new \DomainException(lang('Finance.invalidDocumentRate'));
             }
@@ -464,6 +424,7 @@ class FinanceSettlementService
                     $paymentPayload['exchange_rate'] = $rate;
                 }
 
+                FinancePeriod::requireOpen($this->db, $clinicId, $paymentDate);
                 if (!$this->db->table('finance_payments')->insert($paymentPayload) || $this->db->affectedRows() !== 1) {
                     throw new \RuntimeException('Failed to record settlement payment for transaction #' . $id . '.');
                 }
@@ -490,6 +451,10 @@ class FinanceSettlementService
 
                 if (!$this->db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)->update($parentUpdate)) {
                     throw new \RuntimeException('Failed to update settlement status for transaction #' . $id . '.');
+                }
+
+                if ($row['transaction_type'] === 'invoice') {
+                    (new ProviderEarnings($this->db))->refresh($clinicId, $id);
                 }
 
                 // Record checked audit entry with honest rounding delta

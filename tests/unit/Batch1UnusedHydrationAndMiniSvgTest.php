@@ -103,6 +103,10 @@ final class TestableBatch1AppointmentController extends Appointment
 
 final class TestableBatch1DashboardController extends Dashboard
 {
+    public bool $financePlan = true;
+    public array $allowed = ['patients:view','appointments:view','examinations:view','treatments:view','finance:reports'];
+    protected function hasFinanceReportPlan(int $clinicId): bool { return $clinicId === 7 && $this->financePlan; }
+    protected function getCurrentUser() { return (object)['id'=>42]; }
     public array $capturedView = [];
 
     public function __construct(
@@ -118,6 +122,13 @@ final class TestableBatch1DashboardController extends Dashboard
         $this->examinationModel = $examinationModel;
         $this->appointmentModel = $appointmentModel;
         $this->financeModel = $financeModel;
+        $this->permissionService = new class($this) {
+            public function __construct(private TestableBatch1DashboardController $controller) {}
+            public function hasPermission($actor, $module, $action): bool
+            {
+                return $actor === 42 && in_array("$module:$action", $this->controller->allowed, true);
+            }
+        };
         $this->treatmentModel = $treatmentModel;
         $this->todayRoutingService = $todayRoutingService;
         $this->request = $request;
@@ -272,12 +283,22 @@ PHP;
             $html = view('settings/partials/hours', [
                 'provider_settings' => ['schema_ready' => true, 'has_bookable_doctors' => true,
                     'members' => [['user_id' => 17, 'name' => 'Doctor <A>']]],
-                'settings' => [], 'settingsEdit' => $canEdit,
-                'room_settings' => ['ready' => true, 'rooms' => []],
+                'settings' => ['doctor_room_preferences'=>[17=>31]], 'settingsEdit' => $canEdit,
+                'renderedClinicId' => 7,
+                'room_settings' => ['ready' => true, 'rooms' => [
+                    ['id'=>31,'name'=>'Room <West>', 'is_active'=>1],
+                    ['id'=>32,'name'=>'Retired', 'is_active'=>0],
+                ]],
             ], ['saveData' => false]);
             self::assertStringContainsString('Doctor &lt;A&gt;', $html);
             self::assertStringContainsString('id="treatment-rooms"', $html);
             self::assertSame($canEdit, str_contains($html, 'id="setting-room-name-new"'));
+            self::assertSame($canEdit, str_contains($html, 'id="doctor-room-17"'));
+            if ($canEdit) {
+                self::assertStringContainsString('<option value="31" selected>Room &lt;West&gt; · #31</option>', $html);
+                self::assertStringNotContainsString('<option value="32"', $html);
+                self::assertStringContainsString('name="room_action" value="preference"', $html);
+            }
             self::assertStringNotContainsString('weekly_hours', $html);
             self::assertStringNotContainsString('is_bookable', $html);
         }
@@ -486,6 +507,19 @@ PHP;
             new TodayRoutingService(),
             $this->makeGetRequest('dashboard')
         );
+
+        $all = $controller->allowed;
+        foreach ([[['dashboard:view'], true], [['finance:reports'], false], [['finance:view'], true]] as [$allowed, $plan]) {
+            $controller->allowed = $allowed;
+            $controller->financePlan = $plan;
+            $hidden = json_decode((string)$controller->getStats()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertCount(11, $hidden);
+            self::assertSame([], array_filter($hidden, static fn($v) => $v !== null));
+            $charts = json_decode((string)$controller->getChartData()->getBody(), true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(['monthly_revenue'=>[], 'treatment_types'=>[], 'success'=>true], $charts);
+        }
+        $controller->allowed = $all;
+        $controller->financePlan = true;
 
         $statsJson = json_decode((string) $controller->getStats()->getBody(), true);
         $this->assertSame(14, $statsJson['total_patients']);

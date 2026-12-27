@@ -74,7 +74,7 @@ class TreatmentContracts extends BaseController
 
         $examinationId = $this->request->getGet('examination_id');
         $examinationId = is_numeric($examinationId) ? (int) $examinationId : null;
-        $exam = $this->resolveExamContext($clinicId, (int) $patientId, $examinationId);
+        $exam = $this->resolveExamContext($clinicId, (int) $patientId, $examinationId, true);
         $returnTo = $this->resolveContractReturnTo(
             $this->request->getGet('return_to'),
             (int) $patientId,
@@ -124,7 +124,7 @@ class TreatmentContracts extends BaseController
         $post = $this->request->getPost();
         $examinationId = $this->request->getPost('examination_id');
         $examinationId = is_numeric($examinationId) ? (int) $examinationId : null;
-        $exam = $this->resolveExamContext($clinicId, (int) $patientId, $examinationId);
+        $exam = $this->resolveExamContext($clinicId, (int) $patientId, $examinationId, true);
         $returnTo = $this->resolveContractReturnTo(
             $this->request->getPost('return_to'),
             (int) $patientId,
@@ -274,14 +274,15 @@ class TreatmentContracts extends BaseController
         return $this->contractModel->hasContractPdf($contract['clinic_id'], $contract['id']);
     }
 
-    private function resolveExamContext(int $clinicId, int $patientId, ?int $examinationId): ?array
+    private function resolveExamContext(int $clinicId, int $patientId, ?int $examinationId, bool $creating = false): ?array
     {
         if (!$examinationId) {
             return null;
         }
 
         $exam = $this->examinationModel->where('clinic_id', $clinicId)->find($examinationId);
-        if (!$exam || (int) ($exam['patient_id'] ?? 0) !== $patientId) {
+        if (!$exam || (int) ($exam['patient_id'] ?? 0) !== $patientId
+            || ($creating && \App\Services\ExaminationError::blocked($this->examinationModel->db, $clinicId, $examinationId, false))) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
         }
 

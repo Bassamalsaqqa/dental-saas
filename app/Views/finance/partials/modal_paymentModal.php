@@ -22,13 +22,19 @@ if ($receiptMismatch) {
                             <span><?= esc($ui['paymentKicker']) ?></span>
                         </span>
                         <h4 id="paymentModalTitle" ><?= esc($ui['recordPayment']) ?></h4>
-                        <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?></p>
+                        <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?>
+                            <?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
+                                <strong class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></strong>
+                            <?php endif ?>
+                        </p>
                     </div>
                     <button type="button"  data-finance-close="paymentModal">
                         <?= esc(lang('Studio.close')) ?>
                     </button>
                 </div>
                 <form id="invoicePaymentForm" class="finance-inline-modal-form" data-invoice-record="<?= (int) $finance['id'] ?>" data-booking-currency="<?= esc($baseCurrency, 'attr') ?>"
+                      <?php if ($isInvoice && !empty($currentInvoice['eligible']) && !isset($receiptDraft) && empty($creditOffer)
+                          && empty($settlementReview) && empty($settlementNotice) && empty($reviewPayments)): ?>data-suggest-due="1"<?php endif ?>
                       <?php if ($isInvoice && !empty($receiptDraft['invoice_version'])): ?>
                           data-receipt-version="<?= esc($receiptDraft['invoice_version'], 'attr') ?>"
                       <?php endif ?>>
@@ -37,6 +43,9 @@ if ($receiptMismatch) {
                         <input type="hidden" name="salary_group" value="<?= esc($salaryGroup, 'attr') ?>">
                     <?php endif; ?>
 <div class="finance-task-body"><?php $financeTaskKind='payment';include APPPATH.'Views/finance/partials/settlement_context.php'; ?>
+<?php if (!empty($creditOffer)): ?>
+    <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['modal'=>true]]) ?>
+<?php endif ?>
 <div class="finance-task-feedback" role="status" aria-live="polite" hidden><p></p><a class="button secondary" data-finance-reconcile href="<?= esc(workflow_context_url('finance/'.(int)$finance['id'].'?review=payments', $return_to ?? '').'#payment-history','attr') ?>" hidden><?= esc(lang('Studio.financeCheckHistory')) ?></a></div>
                     <?php if (!empty($receiptDraft['expired'])): ?>
                         <p class="money-warning" role="alert"><?= esc(lang('ReceiptHandoff.expired')) ?></p>
@@ -172,7 +181,7 @@ if ($receiptMismatch) {
                             <span><?= esc(lang('Finance.cancel')) ?></span>
                         </button>
                         <button type="submit" class="button primary">
-                            <?= esc($ui['savePayment']) ?>
+                            <?= esc($isInvoice ? lang('ReceiptLink.confirmPayment') : $ui['savePayment']) ?>
                         </button>
                     </div>
                 </form>

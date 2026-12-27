@@ -1,4 +1,6 @@
 <?php
+$commission_review = !empty($commission_review);
+$canAllocateProvider = !empty($canAllocateProvider);
 $contextual = !empty($contextual);
 $selectedPatient = $selected_patient ?? (!empty($patients[0]) ? $patients[0] : null);
 $transactionTypePreset = (string) ($transaction_type_preset ?? '');
@@ -37,13 +39,14 @@ $previous = static function ($key, $default = null) use ($picker, $financeRetry)
     }
     return $financeRetry['draft'][$key] ?? $default;
 };
-$showOptionalDetails = $previous('examination_id') !== null
+$advance = $lockTransactionType && $transactionTypePreset === 'payment';
+$showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examination_id') !== null
     || trim((string) $previous('service_details', '')) !== ''
     || trim((string) $previous('description', '')) !== ''
     || trim((string) $previous('notes', '')) !== '';
 ?>
 <div class="contextual-fields context-money-fields" data-finance-calc data-provider-split data-base-currency="<?= esc($baseCurrency) ?>">
-    <?php if ($transactionTypePreset === 'payment'): ?>
+    <?php if (in_array($transactionTypePreset, ['payment', 'invoice'], true)): ?>
         <input type="hidden" name="creation_identity" value="1">
         <input type="hidden" name="request_key" value="<?= esc($previous('request_key', bin2hex(random_bytes(24))), 'attr') ?>">
     <?php endif; ?>
@@ -97,11 +100,6 @@ $showOptionalDetails = $previous('examination_id') !== null
                     <?php foreach (['payment', 'invoice', 'refund', 'adjustment'] as $type): ?><option value="<?= esc($type) ?>" <?= $transactionTypePreset === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
                 </select>
             </div>
-        <?php else: ?>
-            <div class="context-fixed-type">
-                <p><?= esc(lang('Finance.transactionTypeRequired')) ?></p>
-                <p><?= esc(lang('Finance.' . $transactionTypePreset)) ?></p>
-            </div>
         <?php endif; ?>
 
         <div>
@@ -132,7 +130,7 @@ $showOptionalDetails = $previous('examination_id') !== null
         </div>
         <?php if ($showLiquidityAccount): ?>
             <div>
-                <label ><?= lang('Finance.paidFromAccount') ?></label>
+                <label ><?= lang('Finance.liquidityAccount') ?></label>
                 <select name="liquidity_account" id="<?= esc($fieldId('liquidityAccount')) ?>" data-force-select2 class="<?= esc($selectClass) ?>">
                     <option value=""><?= lang('Finance.select') !== 'Finance.select' ? lang('Finance.select') : '-' ?></option>
                     <?php foreach (($liquidity_account_options ?? []) as $key => $label): ?><option value="<?= esc($key) ?>" <?= $previous('liquidity_account') === $key ? 'selected' : '' ?>><?= esc($label) ?></option><?php endforeach; ?>
@@ -176,11 +174,11 @@ $showOptionalDetails = $previous('examination_id') !== null
         </div>
     </div>
 
-    <div >
+    <div <?= $advance ? 'data-finance-optional' : '' ?> class="<?= $advance && !$showOptionalDetails ? 'hidden' : '' ?>">
         <label ><?= lang('Finance.serviceTypeRequired') ?></label>
         <select name="service_type" data-force-select2 data-allow-clear="false" class="<?= esc($selectClass) ?>" required>
             <option value=""><?= lang('Finance.selectServiceType') ?></option>
-            <?php foreach (['consultation', 'treatment', 'medication', 'procedure', 'other'] as $type): ?><option value="<?= esc($type) ?>" <?= $previous('service_type') === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
+            <?php foreach (['consultation', 'treatment', 'medication', 'procedure', 'other'] as $type): ?><option value="<?= esc($type) ?>" <?= $previous('service_type', $advance ? 'other' : '') === $type ? 'selected' : '' ?>><?= lang('Finance.' . $type) ?></option><?php endforeach; ?>
         </select>
     </div>
     <div class="<?= $showOptionalDetails ? '' : 'hidden' ?>" data-finance-optional>
@@ -188,7 +186,7 @@ $showOptionalDetails = $previous('examination_id') !== null
         <textarea name="service_details" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Finance.serviceDetailsPlaceholder')) ?>"><?= esc($previous('service_details')) ?></textarea>
     </div>
 
-    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $isRtlPartial, $idPrefix, $financeRetry): string {
+    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $canAllocateProvider, $commission_review, $isRtlPartial, $idPrefix, $financeRetry): string {
         ob_start();
         ?>
         <div class="context-field-stack">
@@ -199,8 +197,9 @@ $showOptionalDetails = $previous('examination_id') !== null
             </div>
             <div class="context-field-grid">
                 <div>
-                    <label ><?= lang('Finance.discountAmount') ?></label>
-                    <input type="number" name="discount_amount" id="<?= esc($fieldId('discountAmount')) ?>" value="<?= esc($previous('discount_amount', 0)) ?>" step="0.01" min="0" class="<?= esc($inputClass) ?>" placeholder="0.00">
+                    <label for="<?= esc($fieldId('discountAmount')) ?>"><?= esc(lang('Finance.discount')) ?></label>
+                    <?= view('finance/partials/discount_mode', ['invoice'=>$picker['type'] === 'invoice', 'unit'=>$baseCurrency, 'mode'=>$previous('discount_mode')]) ?>
+                    <input type="number" name="discount_amount" <?= $previous('discount_mode') === 'percent' ? 'max="100"' : '' ?> id="<?= esc($fieldId('discountAmount')) ?>" value="<?= esc($previous('discount_amount', 0)) ?>" step="0.01" min="0" class="<?= esc($inputClass) ?>" placeholder="0.00">
                 </div>
                 <div>
                     <label ><?= lang('Finance.taxPercentage') ?></label>
@@ -211,13 +210,16 @@ $showOptionalDetails = $previous('examination_id') !== null
                     <input type="text" id="<?= esc($fieldId('totalAmountLive')) ?>" data-finance-total readonly class="<?= esc($inputClass) ?>" value="0.00">
                 </div>
             </div>
+            <?php if ($canAllocateProvider): ?>
             <?= view('finance/partials/provider_split_section', [
+                'commission_review' => $commission_review,
                 'clinic_providers' => $clinic_providers ?? [],
                 'provider_payouts' => [],
                 'providerDraft' => \App\Services\ProviderAllocationInput::restoredCreateDraft($picker, $financeRetry),
                 'is_rtl' => $isRtlPartial,
                 'id_prefix' => $idPrefix,
             ]) ?>
+            <?php endif ?>
         </div>
         <?php
         return (string) ob_get_clean();
@@ -228,7 +230,7 @@ $showOptionalDetails = $previous('examination_id') !== null
             <?= $advancedDetailsBody() ?>
         </div>
     <?php else: ?>
-        <section class="context-advanced">
+        <section <?= $advance ? 'data-finance-optional' : '' ?> class="context-advanced <?= $advance && !$showOptionalDetails ? 'hidden' : '' ?>">
             <h3 class="section-heading"><?= esc(lang('UI.advancedDetails')) ?></h3>
             <div >
                 <?= $advancedDetailsBody() ?>

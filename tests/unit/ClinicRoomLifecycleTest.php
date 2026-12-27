@@ -52,6 +52,26 @@ final class ClinicRoomLifecycleTest extends CIUnitTestCase
         return [$service, $events, $db];
     }
 
+    public function testRoomSuggestionBindsOnlyTheReviewedDoctorAndActiveRoomList(): void
+    {
+        $rooms = [['id'=>31,'name'=>'One'], ['id'=>32,'name'=>'Two']];
+        $version = ClinicSettingsReview::roomPreference(7, 17, [17=>31], $rooms);
+        self::assertSame($version, ClinicSettingsReview::roomPreference(7, 17, [17=>31,18=>32], array_reverse($rooms)));
+        self::assertNotSame($version, ClinicSettingsReview::roomPreference(7, 17, [17=>32], $rooms));
+        self::assertNotSame($version, ClinicSettingsReview::roomPreference(7, 17, [17=>31], [$rooms[0]]));
+        self::assertNotSame($version, ClinicSettingsReview::roomPreference(7, 18, [18=>31], $rooms));
+        self::assertNotSame($version, ClinicSettingsReview::roomPreference(8, 17, [17=>31], $rooms));
+        [$service, $events] = $this->harness();
+        $service->allowed = false;
+        try {
+            $service->prefer(7, 11, '17', '31', $version);
+            self::fail('Missing settings access');
+        } catch (DomainException $error) {
+            self::assertSame('forbidden', $error->getMessage());
+            self::assertSame(['begin', ['lock'=>[7,11]], 'authorize', 'rollback'], $events->getArrayCopy());
+        }
+    }
+
     public function testCreateUsesCanonicalLockBeforeAuthorityAndAuditsBeforeCommit(): void
     {
         [$s, $events] = $this->harness();

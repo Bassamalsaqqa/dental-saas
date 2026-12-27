@@ -97,7 +97,16 @@ class InventoryUsageModel extends TenantAwareModel
     public function historyRecord(int $clinic, int $id, bool $finance): ?array
     {
         $row = $this->historyQuery($clinic)->where('inventory_usage.id', $id)->get()->getRowArray();
-        return $row ? $this->historyEvidence($clinic, [$row], $finance)[0] : null;
+        if (!$row) return null;
+        // Request evidence belongs to the immutable usage, never to its public item list.
+        $items = json_decode((string)$row['items_used'], true);
+        if (is_array($items)) {
+            foreach ($items as &$item) {
+                if (is_array($item)) unset($item['usage_request']);
+            }
+            $row['items_used'] = json_encode($items, JSON_THROW_ON_ERROR);
+        }
+        return $this->historyEvidence($clinic, [$row], $finance)[0];
     }
 
     /**
@@ -173,70 +182,4 @@ class InventoryUsageModel extends TenantAwareModel
         return $rows;
     }
 
-    // Custom methods
-    public function getUsageByTreatment($treatmentId)
-    {
-        return $this->where('treatment_id', $treatmentId)
-            ->orderBy('usage_date', 'DESC')
-            ->findAll();
-    }
-
-    public function getUsageByDateRange($startDate, $endDate)
-    {
-        return $this->where('usage_date >=', $startDate)
-            ->where('usage_date <=', $endDate)
-            ->orderBy('usage_date', 'DESC')
-            ->findAll();
-    }
-
-    public function getUsageByItem($itemId)
-    {
-        return $this->where('JSON_CONTAINS(items_used, \'{"item_id":' . $itemId . '}\')')
-            ->orderBy('usage_date', 'DESC')
-            ->findAll();
-    }
-
-    public function getTotalUsageCost($startDate = null, $endDate = null)
-    {
-        $query = $this->selectSum('total_cost');
-        
-        if ($startDate) {
-            $query->where('usage_date >=', $startDate);
-        }
-        
-        if ($endDate) {
-            $query->where('usage_date <=', $endDate);
-        }
-        
-        $result = $query->first();
-        return $result['total_cost'] ?? 0;
-    }
-
-    public function getMostUsedItems($limit = 10)
-    {
-        // This would require a more complex query to parse JSON
-        // For now, return recent usage records
-        return $this->orderBy('total_cost', 'DESC')
-            ->limit($limit)
-            ->findAll();
-    }
-
-    public function getUsageStats($startDate = null, $endDate = null)
-    {
-        $query = $this;
-        
-        if ($startDate) {
-            $query->where('usage_date >=', $startDate);
-        }
-        
-        if ($endDate) {
-            $query->where('usage_date <=', $endDate);
-        }
-        
-        return [
-            'total_records' => $query->countAllResults(false),
-            'total_cost' => $query->selectSum('total_cost')->first()['total_cost'] ?? 0,
-            'average_cost' => $query->selectAvg('total_cost')->first()['total_cost'] ?? 0
-        ];
-    }
 }

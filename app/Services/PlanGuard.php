@@ -54,6 +54,16 @@ class PlanGuard
         return !is_null(\App\Libraries\ApiRuntimeContext::getUserId());
     }
 
+    /** Web routes and API entry points enforce standing in their filters. */
+    private function checkJobStanding(int $clinicId, ?string $metric = null): void
+    {
+        if ($this->isWebRequest() || $this->isApiScope()) return;
+        // Routed CLI requests can still read records and produce permission-checked exports.
+        if (in_array($metric, [null, 'storage_gb', 'exports'], true)
+            && \App\Filters\SubscriptionFilter::readOnly($clinicId)) return;
+        $this->assertSubscriptionActive($clinicId);
+    }
+
     private function resolveActorUserId(): int
     {
         $apiUserId = \App\Libraries\ApiRuntimeContext::getUserId();
@@ -113,12 +123,7 @@ class PlanGuard
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Access Denied: Context missing.");
         }
 
-        // 2. Standing check ONLY for non-web entrypoints (CLI/Jobs)
-        // For API, the AuthFilter handles the standing check, but we can re-assert if cheap?
-        // Actually, API calls assertSubscriptionActive in the filter.
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId);
         
         $plan = $this->getClinicPlan($clinicId);
         if (!$plan && $this->isApiScope()) {
@@ -155,10 +160,7 @@ class PlanGuard
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound("Access Denied: Context missing.");
         }
 
-        // 2. Standing check ONLY for non-web entrypoints
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId, $metricKey);
         
         $plan = $this->getClinicPlan($clinicId);
         if (!$plan && $this->isApiScope()) {
@@ -276,6 +278,9 @@ class PlanGuard
         }
         if ($canonicalKey === 'exports' && (!$written || $this->db->affectedRows() !== 1)) {
             throw new \RuntimeException('Export usage charge unconfirmed.');
+        }
+        if ($canonicalKey === 'exports') {
+            return ['allowed'=>true, 'usage_id'=>(int)($usage['id'] ?? $written), 'period_start'=>$periodStart];
         }
         
         return ['allowed' => true];
@@ -486,12 +491,8 @@ class PlanGuard
 
     public function canAccessFinanceReports(int $clinicId, bool $requireExplicit = false): bool
     {
-        $features = $this->planFeatures($clinicId) ?? [];
-        if ($requireExplicit) {
-            return $this->explicitReportGrant($features);
-        }
-        return $this->featureEnabled($features, 'finance_reports.enabled')
-            || $this->featureEnabled($features, 'reports');
+        // Retain the optional argument for existing callers. All finance report paths require a boolean grant.
+        return $this->reportGrants($clinicId)['finance'];
     }
 
     private function explicitReportGrant(array $features): bool
@@ -502,20 +503,17 @@ class PlanGuard
     /** Both decisions must come from the same plan. Only JSON boolean true is a grant. */
     public function reportGrants(int $clinicId): array
     {
-        $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
-        return [
-            'finance' => $this->explicitReportGrant($features),
-            'export' => ($features['exports']['enabled'] ?? null) === true,
-        ];
+        $grants = $this->financePageGrants($clinicId);
+        return ['finance' => $grants['finance'], 'export' => $grants['export']];
     }
 
-    /** Keep legacy report visibility and the strict export grant independent on money pages. */
+    /** Report and export grants remain independent on money pages. */
     public function financePageGrants(int $clinicId): array
     {
         $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
         return [
-            'finance' => $this->featureEnabled($features, 'finance_reports.enabled')
-                || $this->featureEnabled($features, 'reports'),
+            'attachments' => in_array($features['attachments']['enabled'] ?? null, [true, 1, '1'], true),
+            'finance' => $this->explicitReportGrant($features),
             'export' => ($features['exports']['enabled'] ?? null) === true,
         ];
     }
@@ -530,9 +528,7 @@ class PlanGuard
         if ($clinicId <= 0) {
             return false;
         }
-        if (!$this->isWebRequest() && !$this->isApiScope()) {
-            $this->assertSubscriptionActive($clinicId);
-        }
+        $this->checkJobStanding($clinicId);
 
         $grants = $this->reportGrants($clinicId);
         if ($includesFinance && !$grants['finance']) {

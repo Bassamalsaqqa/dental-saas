@@ -142,6 +142,8 @@ class Onboarding extends BaseController
 
             // Surface a user-safe message; never expose raw stack traces
             $key = match ($reasonCode) {
+                'BOOTSTRAP_MISSING' => 'UI.onboardingMissingRole',
+                'DEFAULTS_INVALID' => 'UI.onboardingInvalidDefaults',
                 'PLAN_CHANGED' => 'Studio.planChanged',
                 'INVALID_PLAN' => 'UI.onboardingInvalidPlan',
                 'SUPERADMIN_FORBIDDEN' => 'UI.onboardingSuperadminForbidden',
@@ -153,7 +155,7 @@ class Onboarding extends BaseController
             return $this->retryCreate(problem: $key);
         }
 
-        return PlatformAccountResult::redirect("controlplane/clinics/$clinicId", true, 'UI.onboardingCreated', [$clinicId]);
+        return PlatformAccountResult::redirect("controlplane/clinics/$clinicId", true, 'UI.onboardingCreated');
     }
 
     private function retryCreate(array $errors = [], ?string $problem = null)

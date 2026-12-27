@@ -1,8 +1,17 @@
 <?php
 // php -n tests/standalone/StandaloneReceiptProjection.php. In-memory fixtures only.
 namespace CodeIgniter\Database {
-    final class BaseConnection
+    class BaseBuilder {}
+    final class BaseConnection extends BaseBuilder
     {
+        public int $transDepth = 1;
+        public bool $review = false;
+        public bool $documentLocked = false;
+        public function fieldExists($field, $table) { return false; }
+        public function getRowArray() {
+            if ($this->table !== 'finances f') throw new \RuntimeException('Unexpected document');
+            return ['entered_in_error'=>$this->review];
+        }
         public bool $installed = false;
         public array $links = [];
         public array $payments = [];
@@ -12,11 +21,14 @@ namespace CodeIgniter\Database {
         public function prefixTable($name) { return $name; }
         public function escapeIdentifiers($name) { return $name; }
         public function table($table) {
-            if (!$this->tableExists($table)) throw new \RuntimeException('Unexpected table');
+            if ($table !== 'finances f' && !$this->tableExists($table)) throw new \RuntimeException('Unexpected table');
             $this->table = $table;
             return $this;
         }
-        public function where($key, $value) {
+        public function where($key, $value = null) {
+            if ($this->table === 'finances f' && (($key['f.clinic_id'] ?? null) !== 7 || !in_array($key['f.id'] ?? null, [3,8], true))) {
+                throw new \RuntimeException('Wrong document scope');
+            }
             if ($key === 'clinic_id' && $value !== 7) throw new \RuntimeException('Wrong clinic');
             return $this;
         }
@@ -25,7 +37,12 @@ namespace CodeIgniter\Database {
             return $this;
         }
         public function getCompiledSelect() { return 'fixture'; }
-        public function query($sql) { $this->locked = str_ends_with($sql, ' FOR UPDATE'); return $this; }
+        public function query($sql) {
+            $lock = str_ends_with($sql, ' FOR UPDATE');
+            if ($this->table === 'finances f') $this->documentLocked = $lock;
+            else $this->locked = $lock;
+            return $this;
+        }
         public function getResultArray() { return $this->table === 'finance_payments' ? $this->payments : $this->links; }
         public function __call($name, $args) { return $this; }
     }
@@ -52,7 +69,7 @@ namespace {
     function check($ok, $why) { if (!$ok) throw new RuntimeException($why); }
     $app = dirname(__DIR__, 2) . '/app/';
     foreach (['InvoiceCorrectionMoney','ReceiptAllocation','StandaloneReceiptProjection','FinanceBookedCurrency',
-        'ProviderCurrencySummary','FinanceDocumentSummary','FinanceStatementReadService'] as $name) {
+        'MoneyTrailService','ExaminationError','FinanceWebMoney','ProviderCurrencySummary','FinanceDocumentSummary','FinanceStatementReadService'] as $name) {
         require $app . "Services/$name.php";
     }
     require $app . 'Libraries/RecordRevision.php';
@@ -75,6 +92,9 @@ namespace {
     $project = fn() => $read->invoke($api, $rows, 7);
     check($project() === $rows, 'Optional schema absent');
     $old = $tag->invoke($api, $receipt, $receipt);
+    $db->review = true;
+    check($tag->invoke($api, $receipt, $receipt, true) !== $old && $db->documentLocked, 'Locked source review changes ETag');
+    $db->review = false;
     $db->installed = true;
     check($project() === $rows && $tag->invoke($api, $receipt, $receipt) === $old, 'No historical credit or ETag churn');
 
@@ -95,6 +115,8 @@ namespace {
     $db->links[] = ['id'=>4,'operation'=>'move','amount_base'=>'-20.01'] + $leg;
     $db->links[] = ['id'=>5,'operation'=>'move','amount_base'=>'20.01','invoice_id'=>9] + $leg;
     check($project()[0]['standalone_receipt'] === $balance, 'Move conserved funds');
+    $ledger = StandaloneReceiptProjection::position($receipt, $db->links, true);
+    check($ledger['allocated_invoices'] === [8,9], 'Ledger uses both funded sources without exposing them in API');
     $db->links[] = ['id'=>6,'operation'=>'release','amount_base'=>'-20.01'] + $leg;
     check($project()[0]['standalone_receipt'] === ['currency'=>'ILS','original_base'=>'200.00','void_base'=>'0.00',
         'refund_base'=>'0.00','net_base'=>'200.00','allocated_base'=>'100.00','available_base'=>'100.00',
