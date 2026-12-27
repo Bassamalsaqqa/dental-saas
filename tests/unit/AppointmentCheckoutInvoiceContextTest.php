@@ -10,6 +10,7 @@ use App\Models\ClinicUserModel;
 use App\Models\PatientModel;
 use App\Services\ClinicalChargeLineService;
 use App\Services\PermissionService;
+use CodeIgniter\Database\BaseConnection;
 use CodeIgniter\HTTP\IncomingRequest;
 use CodeIgniter\HTTP\SiteURI;
 use CodeIgniter\HTTP\UserAgent;
@@ -22,12 +23,14 @@ final class TestableFinanceCheckoutContextController extends Finance
     public array $capturedView = [];
 
     public function __construct(
+        BaseConnection $db,
         PatientModel $patientModel,
         AppointmentModel $appointmentModel,
         ClinicUserModel $clinicUserModel,
         ClinicalChargeLineService $chargeLineService,
         PermissionService $permissionService
     ) {
+        $this->db = $db;
         $this->patientModel = $patientModel;
         $this->appointmentModel = $appointmentModel;
         $this->clinicUserModel = $clinicUserModel;
@@ -130,7 +133,7 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
 
         $permissionService = $this->getMockBuilder(PermissionService::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['hasPermission'])
+            ->onlyMethods(['hasPermission', 'maySeeTeamEarnings'])
             ->getMock();
         $permissionService->method('hasPermission')->willReturn(true);
 
@@ -145,7 +148,11 @@ final class AppointmentCheckoutInvoiceContextTest extends CIUnitTestCase
         session()->set('active_clinic_id', $clinicId);
         session()->set('user_id', 77);
 
+        $db = $this->createMock(BaseConnection::class);
+        $db->method('fieldExists')->willReturn(false);
+        $db->method('tableExists')->willReturn(false);
         return new TestableFinanceCheckoutContextController(
+            $db,
             $patientModel,
             $appointmentModel,
             $clinicUserModel,

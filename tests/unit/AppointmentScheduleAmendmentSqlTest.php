@@ -96,7 +96,10 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         foreach (['patient_id', 'appointment_type', 'amendment_key', 'amendment_revision', 'appointment_date', 'appointment_time'] as $name) {
             $fields[$name] = $xpath->evaluate("string($form//input[@name='$name' and not(@disabled)]/@value)");
         }
-        foreach (['provider_user_id', 'room_id', 'duration'] as $name) {
+        $duration = "$form//input[@type='number' and @name='duration' and not(@disabled)]";
+        self::assertSame(1, $xpath->query($duration)->length);
+        $fields['duration'] = $xpath->evaluate("string($duration/@value)");
+        foreach (['provider_user_id', 'room_id'] as $name) {
             $fields[$name] = $xpath->evaluate("string($form//select[@name='$name' and not(@disabled)]/option[@selected]/@value)");
         }
         return $fields;
@@ -165,7 +168,7 @@ final class AppointmentScheduleAmendmentSqlTest extends ScheduleImpactFixture
         self::assertSame($change['appointment_time'], $current['appointment_time']);
         $details = $this->withSession()->withHeaders([])->get("/$path");
         $details->assertStatus(200);
-        $details->assertSee($initial['appointment_id'] . ' · ' . lang('UI.appointmentStage' . ucfirst($status)), 'p');
+        $details->assertSee($initial['appointment_id'] . ' · ' . lang($status === 'scheduled' ? 'UI.appointmentStageBooked' : 'UI.appointmentStageCompleted'), 'p');
         $details->assertSee($change['amendment_reason'], 'dd');
         foreach ([$initial, $change] as $schedule) {
             $details->assertSee(formatDate($schedule['appointment_date']) . ' · ' . formatTime($schedule['appointment_time']), 'bdi');
