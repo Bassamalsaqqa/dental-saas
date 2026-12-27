@@ -68,7 +68,6 @@ class Inventory extends BaseController
                 'suppliers' => $this->getSuppliers(),
                 'supplier_directory' => $this->supplierModel->getActiveOptionsByClinic((int) $clinicId),
                 'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
-                'loadSelect2' => true,
             ];
 
             // Check if inventory table exists first
@@ -106,7 +105,6 @@ class Inventory extends BaseController
                 'suppliers' => $this->getSuppliers(),
                 'supplier_directory' => [],
                 'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
-                'loadSelect2' => true,
                 'error' => 'Unable to load inventory data. Please check the database connection.'
             ];
         }
@@ -271,7 +269,6 @@ class Inventory extends BaseController
             'suppliers' => $this->getSuppliers(),
             'supplier_directory' => $clinicId ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [],
             'currencies' => ['ILS', 'USD', 'EUR', 'GBP', 'JOD'],
-            'loadSelect2' => true,
         ];
 
         return $this->creationPage('create', $data);

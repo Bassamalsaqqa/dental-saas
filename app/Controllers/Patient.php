@@ -394,7 +394,6 @@ class Patient extends BaseController
             'languageRetry' => $retry['languageRetry'] ?? null,
             'languageRetryPath' => 'patient/create',
             'return_to' => $returnTo,
-            'loadSelect2' => true,
         ]);
     }
 
@@ -1334,7 +1333,6 @@ class Patient extends BaseController
                 $this->request->getGet('return_to'),
                 ['patient', 'patients', 'dashboard', 'appointment', 'appointments', 'examination', 'examinations']
             ),
-            'loadSelect2' => true,
         ];
 
         $data['workspace_history'] += PatientHistoryReturn::remember(session(), (int) $id, $historyQuery) + [

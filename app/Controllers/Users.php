@@ -161,7 +161,6 @@ class Users extends BaseController
                 'roles' => self::roleOptions($roles, $names),
                 'departments' => $this->getDepartments(),
                 'current_user' => $this->getCurrentUser(),
-                'loadSelect2' => true,
             ];
 
         } catch (\Exception $e) {
@@ -340,7 +339,6 @@ class Users extends BaseController
             'multipleRoles'=>!$doctorOnly && db_connect()->tableExists('clinic_membership_roles'),
             'roles' => $roles,
             'departments' => $this->getDepartments(),
-            'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),
         ];
 
@@ -589,7 +587,6 @@ class Users extends BaseController
             'provider_finance_summary' => $canViewFinance ? $this->providerPayoutModel->getSummaryByProviderUserId((int) $clinicId, (int) $id) : [],
             'provider_payout_rows' => $canViewFinance ? $this->providerPayoutModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
             'provider_payment_rows' => $canViewFinance ? $this->providerPayoutPaymentModel->getRowsByProviderUserId((int) $clinicId, (int) $id) : [],
-            'loadSelect2' => true,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users', 'finance']),
         ];
         

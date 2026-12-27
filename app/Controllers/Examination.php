@@ -74,7 +74,6 @@ class Examination extends BaseController
             'patients' => $patient ? [$patient] : [],
             'languageRetry' => $retry['languageRetry'] ?? null,
             'title' => 'Examination Management',
-            'loadSelect2' => true,
             'documentation_filter' => $documentationFilter,
             'documentation_queue' => $clinicId > 0
                 ? (new ClinicalDocumentationQueueService($this->db))->summary($clinicId)
@@ -168,7 +167,6 @@ class Examination extends BaseController
             'visit' => $appointmentContext ?? null,
             'selected_appointment_id' => $appointmentContext['id'] ?? null,
             'validation' => \Config\Services::validation(),
-            'loadSelect2' => true,
             'return_to' => $returnTo
         ];
 
@@ -538,7 +536,6 @@ class Examination extends BaseController
             'selected_patient_id' => $patient['id'] ?? null,
             'selected_patient' => $patient,
             'validation' => \Config\Services::validation(),
-            'loadSelect2' => true,
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($returnTo, 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $returnTo, (int) ($examination['appointment_id'] ?? 0))
         ];

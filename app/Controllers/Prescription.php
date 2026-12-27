@@ -50,7 +50,6 @@ class Prescription extends BaseController
                 'total_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->countAllResults(),
                 'active_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->where('status', 'active')->countAllResults(),
                 'expired_prescriptions' => $this->prescriptionModel->where('clinic_id', $clinicId)->where('status', 'expired')->countAllResults(),
-                'loadSelect2' => true  // Load Select2 for patient selection dropdowns
             ];
         } catch (\Exception $e) {
             log_message('error', 'Prescription index load failed: event=PRESCRIPTION_INDEX_LOAD_FAILED exception={exception}', [
@@ -65,7 +64,6 @@ class Prescription extends BaseController
                 'active_prescriptions' => 0,
                 'expired_prescriptions' => 0,
                 'error' => 'Unable to load prescription data. Please check the database connection.',
-                'loadSelect2' => true  // Load Select2 for patient selection dropdowns
             ];
         }
         $data['retryPatient'] = $retryPatient;
@@ -225,7 +223,6 @@ class Prescription extends BaseController
             'title' => 'Create New Prescription',
             'patients' => [], // S4-02f: No bulk preload
             'medications' => $this->getMedications(),
-            'loadSelect2' => true,  // Load Select2 for patient selection dropdowns
             'selected_patient' => $selectedPatient,
             'return_to' => $returnTo
         ];
@@ -565,7 +562,6 @@ class Prescription extends BaseController
             'unmatchedPatient' => $unmatchedPatient ?? null,
             'patients' => $patient ? [$patient] : [],
             'medications' => $this->getMedications(),
-            'loadSelect2' => true,
             'return_to' => $this->editDestination((int) $id, (int) ($prescription['patient_id'] ?? 0), $returnTo)
         ];
 
