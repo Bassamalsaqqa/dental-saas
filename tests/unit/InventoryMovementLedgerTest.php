@@ -593,7 +593,7 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString('Test supplies 6', $selected->getBody());
 
         $snapshot = $this->inventorySnapshot();
-        $payload = ['request_key'=>bin2hex(random_bytes(24)), 'usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
+        $payload = ['request_key'=>'00000000'.bin2hex(random_bytes(20)), 'usage_date'=>date('Y-m-d'), 'treatment_id'=>$linked, 'items'=>[
             ['item_id'=>$ids[0], 'quantity'=>'3'], ['item_id'=>$ids[0], 'quantity'=>'4'],
         ]];
         foreach (['First notes', 'Second notes'] as $notes) {

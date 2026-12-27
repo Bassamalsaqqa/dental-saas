@@ -51,7 +51,7 @@ final class InventoryUsageOptions
     }
 
     /** Read all selected lots together, before withdrawal can deplete the last dated batch. */
-    public static function warnings(int $clinic, array $items, InventoryBatchModel $batches, string $today): array
+    public static function alerts(int $clinic, array $items, InventoryBatchModel $batches, string $today): array
     {
         $lots = $batches->expiryByItem($clinic, array_column($items, 'id'));
         $results = [];
@@ -60,21 +60,30 @@ final class InventoryUsageOptions
             $summary = $lots[$id] ?? [];
             $warnings = [];
             if ($summary && (int) $summary['recorded_qty'] !== (int) $item['quantity']) {
-                $warnings[] = lang('Inventory.batchStockChanged');
+                $warnings['batchStockChanged'] = null;
             } else {
                 $row = $item + $summary;
                 foreach (InventoryBatchModel::expiryAlerts($row, $today) as $date => $message) {
-                    $warnings[] = lang('Inventory.'.$message).' '."\u{2066}".$row[$date]."\u{2069}";
+                    $warnings[$message] = $row[$date];
                 }
             }
-            if ($warnings) $results[$id] = implode(' · ', $warnings);
+            if ($warnings) $results[$id] = $warnings;
         }
         return $results;
     }
 
+    public static function warningText(array $alerts): string
+    {
+        $messages = [];
+        foreach ($alerts as $key=>$date) {
+            $messages[] = lang('Inventory.'.$key).($date ? " \u{2066}".$date."\u{2069}" : '');
+        }
+        return implode(' · ', $messages);
+    }
+
     private function stockLabels(array $items): array
     {
-        $warnings = self::warnings($this->clinicId, $items, $this->batches, $this->today);
+        $warnings = self::alerts($this->clinicId, $items, $this->batches, $this->today);
         $results = [];
         foreach ($items as $item) {
             $id = (int)$item['id'];
@@ -87,7 +96,7 @@ final class InventoryUsageOptions
                 'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".$quantity.' '.$unitLabel,
                 'quantity' => $quantity,
                 'price' => $item['unit_price'],
-                'warning' => $warnings[$id] ?? '',
+                'warning' => self::warningText($warnings[$id] ?? []),
             ];
         }
         return $results;

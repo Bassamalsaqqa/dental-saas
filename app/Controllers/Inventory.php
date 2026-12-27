@@ -1412,6 +1412,7 @@ class Inventory extends BaseController
             : null;
         return $this->view('inventory/usage', [
             'title' => lang('Inventory.inventoryUsage'),
+            'requestKey' => $draft['request_key'] ?? $this->usageService->requestKey($clinicId),
             'usageRows' => $rows,
             'draft' => $draft,
             'usageDate' => $draft['usage_date'] ?? $today,
@@ -1490,10 +1491,10 @@ class Inventory extends BaseController
             return $this->retryUsage($result['message'] ?? lang('Inventory.stockOperationFailed'));
         }
         if (!empty($result['replayed'])) {
-            return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Inventory.usageAlreadySaved'));
+            return redirect()->to(base_url('inventory/usage-history'))->with('success', lang('Inventory.usageAlreadySaved').$result['warning']);
         }
         return redirect()->to(base_url('inventory/usage-history'))->with('success',
-            lang('Studio.noticeUsageSaved') . ($result['shortage'] ? ' ' . lang('Inventory.usageShortage') : ''));
+            lang('Studio.noticeUsageSaved').$result['warning']);
     }
 
     private function logUsage(array $result): bool

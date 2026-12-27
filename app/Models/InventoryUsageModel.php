@@ -20,8 +20,6 @@ class InventoryUsageModel extends TenantAwareModel
         'total_cost',
         'notes',
         'recorded_by',
-        'request_key',
-        'request_hash',
         'created_at',
         'updated_at'
     ];
@@ -99,7 +97,16 @@ class InventoryUsageModel extends TenantAwareModel
     public function historyRecord(int $clinic, int $id, bool $finance): ?array
     {
         $row = $this->historyQuery($clinic)->where('inventory_usage.id', $id)->get()->getRowArray();
-        return $row ? $this->historyEvidence($clinic, [$row], $finance)[0] : null;
+        if (!$row) return null;
+        // Request evidence belongs to the immutable usage, never to its public item list.
+        $items = json_decode((string)$row['items_used'], true);
+        if (is_array($items)) {
+            foreach ($items as &$item) {
+                if (is_array($item)) unset($item['usage_request']);
+            }
+            $row['items_used'] = json_encode($items, JSON_THROW_ON_ERROR);
+        }
+        return $this->historyEvidence($clinic, [$row], $finance)[0];
     }
 
     /**

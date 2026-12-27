@@ -20,6 +20,50 @@ class InventoryUsageService
         $this->financeLedgerService = new FinanceLedgerService($this->db);
     }
 
+    /** The lower bound is part of the key. A changed bound is a different operation. */
+    public function requestKey(int $clinic): string
+    {
+        $last = $this->db->table('inventory_usage')->select('id')->where('clinic_id', $clinic)
+            ->orderBy('id', 'DESC')->limit(1)->get()->getRow('id');
+        return sprintf('%08x', (int)$last).bin2hex(random_bytes(20));
+    }
+
+    /** Called under the clinic write lock. Use a current read even in an outer repeatable-read transaction. */
+    private function replay(int $clinic, mixed $key, string $hash): ?array
+    {
+        $conflict = ['success'=>false, 'conflict'=>true];
+        if (!is_string($key) || !preg_match('/^[a-f0-9]{48}$/D', $key)) return $conflict;
+        $after = hexdec(substr($key, 0, 8));
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
+        if ($after && !$this->db->query("SELECT id FROM $table WHERE clinic_id = ? AND id = ? FOR UPDATE",
+            [$clinic,$after])->getRowArray()) return $conflict;
+
+        // Match any line, including after reordering. A malformed legacy list cannot own a form key.
+        $prior = $this->db->query("SELECT id, items_used FROM $table WHERE clinic_id = ? AND id > ?
+            AND JSON_CONTAINS(IF(JSON_VALID(items_used), items_used, '[]'), ?)
+            LIMIT 1 FOR UPDATE", [$clinic,$after,json_encode(['usage_request'=>['key'=>$key]], JSON_THROW_ON_ERROR)])->getRowArray();
+        if (!$prior) return null;
+        $items = json_decode($prior['items_used'], true, 512, JSON_THROW_ON_ERROR);
+        foreach ($items as $line) {
+            $request = $line['usage_request'] ?? null;
+            if (($request['key'] ?? null) !== $key) continue;
+            if (!hash_equals((string)$request['hash'], $hash)) return $conflict;
+            return ['success'=>true, 'replayed'=>true, 'usage_id'=>(int)$prior['id'],
+                'shortage'=>$request['shortage'], 'warning'=>self::warning($items, $request)];
+        }
+        return $conflict;
+    }
+
+    private static function warning(array $items, array $evidence): string
+    {
+        $warning = $evidence['shortage'] ? ' '.lang('Inventory.usageShortage') : '';
+        foreach ($items as $item) {
+            $alerts = $evidence['alerts'][$item['item_id']] ?? [];
+            if ($alerts) $warning .= ' '.$item['item_name'].' · '.InventoryUsageOptions::warningText($alerts);
+        }
+        return $warning;
+    }
+
     public function record(int $clinicId, array $payload, ?int $actorUserId, array $options = [], ?callable $audit = null): array
     {
         try {
@@ -37,27 +81,11 @@ class InventoryUsageService
             $items = $this->normalizeItems($payload['items'] ?? []);
             $stock = new InventoryStockService($this->db);
             return $stock->transaction($clinicId, function () use ($clinicId,$date,$notes,$treatmentId,$items,$actorUserId,$options,$stock,$audit) {
-                $identity = [];
                 if (array_key_exists('request_key', $options)) {
                     $key = $options['request_key'];
-                    if (!is_string($key) || !preg_match('/^[a-f0-9]{48}$/D', $key)) {
-                        return ['success'=>false, 'conflict'=>true];
-                    }
-                    if (!$this->db->fieldExists('request_key', 'inventory_usage')
-                        || !$this->db->fieldExists('request_hash', 'inventory_usage')) {
-                        throw new \DomainException(lang('Inventory.usageUnavailable'));
-                    }
                     $hash = hash('sha256', json_encode([$actorUserId,$date,$notes,$treatmentId,$items], JSON_THROW_ON_ERROR));
-                    // A current read after the clinic lock also sees a concurrent winner under repeatable read.
-                    $table = $this->db->escapeIdentifiers($this->db->prefixTable('inventory_usage'));
-                    $prior = $this->db->query("SELECT id, request_hash FROM $table WHERE clinic_id = ? AND request_key = ? FOR UPDATE",
-                        [$clinicId,$key])->getRowArray();
-                    if ($prior) {
-                        return hash_equals((string)$prior['request_hash'], $hash)
-                            ? ['success'=>true, 'replayed'=>true, 'usage_id'=>(int)$prior['id']]
-                            : ['success'=>false, 'conflict'=>true];
-                    }
-                    $identity = ['request_key'=>$key, 'request_hash'=>$hash];
+                    $prior = $this->replay($clinicId, $key, $hash);
+                    if ($prior) return $prior;
                 }
                 $patientId = null;
                 $patientName = null;
@@ -104,16 +132,18 @@ class InventoryUsageService
                     $usageData[] = ['item_id'=>$id,'item_name'=>(string)$row['item_name'],'quantity_used'=>$quantity,'unit_cost'=>(float)$row['unit_price'],'total_cost'=>$lineCost];
                     $totalCost += $lineCost;
                 }
-                $warning = $shortage ? ' '.lang('Inventory.usageShortage') : '';
-                if ($treatmentId !== null) {
-                    $alerts = InventoryUsageOptions::warnings($clinicId, $rows,
-                        new \App\Models\InventoryBatchModel($this->db), date('Y-m-d'));
-                    foreach ($alerts as $id=>$alert) {
-                        $warning .= ' '.$rows[$id]['item_name'].' · '.$alert;
-                    }
+                $evidence = ['shortage'=>$shortage, 'alerts'=>InventoryUsageOptions::alerts($clinicId, $rows,
+                    new \App\Models\InventoryBatchModel($this->db), date('Y-m-d'))];
+                $warning = self::warning($usageData, $evidence);
+                $stored = $usageData;
+                if (isset($key)) {
+                    // Keep the original list shape, without adding a phantom stock line or changing notes.
+                    $stored[0]['usage_request'] = ['key'=>$key, 'hash'=>$hash] + $evidence;
                 }
+                $json = json_encode($stored, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                if (strlen($json) > 65535) throw new \DomainException(lang('Inventory.checkUsage'));
                 $totalCost = round($totalCost,2);
-                $usage = $identity + ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
+                $usage = ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>$json,'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
                 if ($this->usageModel->db !== $this->db || !$this->usageModel->insert($usage) || $this->db->affectedRows() !== 1) {
                     $rawErrors = $this->usageModel->errors();
                     $errorFields = is_array($rawErrors) ? array_keys($rawErrors) : [];
