@@ -27,6 +27,30 @@ final class StaffDirectoryTest extends \Tests\Support\PhaseBFixture
         $this->db->transBegin();
     }
 
+    public function testAdministratorChoicesAndStaffSearchShareCanonicalLabels(): void
+    {
+        $service = new \App\Services\ClinicAdminLifecycleService();
+        $staff = new UserModel($this->db);
+        $this->membership($this->actor, $this->otherClinic, $this->role);
+        $language = service('language');
+        $locale = $language->getLocale();
+        try {
+            foreach (['en','ar'] as $languageCode) {
+                $language->setLocale($languageCode);
+                $label = lang('UserRole.builtIn_doctor');
+                $titles = fn($clinic) => array_column($service->getEligibleUsersForClinic($clinic), 'clinic_role_title', 'id');
+                $choices = $titles($this->clinic);
+                self::assertSame($label, $choices[$this->providers[0]]);
+                self::assertSame($this->prefix, $choices[$this->actor]);
+                self::assertSame(lang('UserRole.teamRole'), $titles($this->otherClinic)[$this->actor]);
+                $page = $staff->staffPage($this->clinic, ['search'=>"  $label  ", 'role'=>0, 'status'=>''], 1);
+                self::assertEqualsCanonicalizing($this->providers, array_map('intval', array_column($page['users'], 'id')));
+            }
+        } finally {
+            $language->setLocale($locale);
+        }
+    }
+
     public function testClinicPagesLiteralSearchAndEligibility(): void
     {
         $doctor = (int) $this->db->table('roles')->where('slug', 'doctor')->get()->getRow('id');
