@@ -49,6 +49,18 @@ $chunks = (static function () use ($account, $receipt) {
     }
 })();
 $fold = static fn($scope, $batches) => FinanceDocumentSummary::statementAccount($scope, 'ILS', $batches);
+// No detail rows alone cannot prove that the entire current account is empty.
+$zero = ['opening'=>0.0, 'movement'=>0.0, 'closing'=>0.0];
+$empty = ['empty_projection'=>true, 'invoice_credit'=>[], 'totals'=>['ILS'=>$zero]] + $statement;
+check($summary($fold($empty, []), $empty) === ['unit'=>'ILS', 'label'=>'Finance.noNetBalance',
+    'net'=>'0.00', 'gross'=>'0.00', 'credit'=>'0.00']);
+check(isset($summary([], $empty)['notice']));
+check($fold($empty, [[[], ['ILS'], false]]) === []);
+foreach ([['empty_projection'=>false], ['invoice_complete'=>false], ['currencies'=>['UNKNOWN']],
+    ['totals'=>[]], ['totals'=>['ILS'=>['opening'=>null] + $zero]],
+    ['totals'=>['ILS'=>['closing'=>1.0] + $zero]]] as $invalid) {
+    check($fold($invalid + $empty, []) === []);
+}
 $folded = $fold($positionTotals, $chunks);
 check($folded === ['unit'=>'ILS','net_cents'=>691000,'available_cents'=>169000]);
 $verified = [$account([$receipt], [], [1=>89000]), ['ILS'], true];

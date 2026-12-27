@@ -56,7 +56,11 @@ namespace App\Services {
             }
             if ($id === 44) {
                 check([$kind,$start,$end,$currency] === ['patient','','9999-12-31',''], 'all history default');
-                $statement = ['totals'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                $statement = ['totals'=>['ILS'=>['opening'=>0.0,'movement'=>0.0,'closing'=>0.0]], 'currencies'=>['ILS'],
+                    'invoice_complete'=>true, 'empty_projection'=>true, 'invoice_credit'=>[],
+                    'rows'=>[], 'events'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement,
+                    FinanceDocumentSummary::statementAccount($statement, $base, []));
                 return compact('account','scope','base','statement');
             }
             check([$kind,$start,$end,$currency] === ['provider','2026-01-01','2026-01-31','USD'], 'selection');
@@ -221,6 +225,10 @@ namespace {
     $fixture->eventsOnly = false;
     $fixture->query = ['account'=>'44'];
     $empty = $controller->printStatement()->body;
+    foreach ([$controller->statements(), $empty] as $html) {
+        check(str_contains($html, lang('Finance.noNetBalance')) && str_contains($html, '0.00 ILS')
+            && !str_contains($html, lang('Finance.reviewAccount')), 'verified empty balance');
+    }
     foreach (['allHistory','statementEmpty','statementNoEvents'] as $key) {
         check(str_contains($empty, lang('Finance.' . $key)), $key);
     }
@@ -285,6 +293,10 @@ namespace {
             lang('Finance.bookedCurrency'),lang('Finance.statementOriginalAmount'),lang('Finance.currency'),lang('Finance.method')],
         ['PAY-A','2026-01-04',lang('Finance.providerPayout'),'-18.00','ILS','5.00','USD',lang('Finance.cash')],
     ], 'localized statement CSV');
+    $fixture->query = ['account'=>'44'];
+    $emptyCsv = $controller->exportStatement()->body;
+    check(str_contains($emptyCsv, lang('Finance.noNetBalance')) && str_contains($emptyCsv, 'ILS,0.00,0.00,0.00')
+        && !str_contains($emptyCsv, lang('Finance.reviewAccount')), 'verified empty CSV');
     $fixture->query = ['account'=>'45', 'page'=>'2'];
     $patientCsv = $controller->exportStatement()->body;
     $summary = array_map(static fn($line)=>str_getcsv($line, ',', '"', ''), explode("\n", $patientCsv));

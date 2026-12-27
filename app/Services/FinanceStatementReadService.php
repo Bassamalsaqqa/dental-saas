@@ -334,7 +334,7 @@ final class FinanceStatementReadService
                         $trail->statementReceipts($clinic, $scope, $base, $today, $evidence));
                 }
                 $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement, $current);
-                unset($statement['invoice_credit'], $statement['invoice_complete']);
+                unset($statement['invoice_credit'], $statement['invoice_complete'], $statement['empty_projection']);
             }
             return compact('account', 'scope', 'base', 'statement');
         });
@@ -499,6 +499,9 @@ final class FinanceStatementReadService
                 ->countAllResults();
             $result['invoice_credit'] = $invoiceCredit;
             $result['invoice_complete'] = $sourceCount === $activeCount;
+            // Use unfiltered counts. An empty page or currency selection proves nothing about the account.
+            $result['empty_projection'] = $sourceCount === 0 && $activeCount === 0 && !$invoiceCredit
+                && !$openingGap && !$closingGap && !$eventCounts && $count === 0;
         }
         $result['undated_expense_cash'] = $cash->hasUndatedExpenseCash($clinic, $scope);
         $result += ['rows' => $rows, 'rows_count' => $count, 'rows_page' => $number, 'events' => []];

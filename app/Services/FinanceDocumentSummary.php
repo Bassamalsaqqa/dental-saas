@@ -298,10 +298,13 @@ final class FinanceDocumentSummary
         $valid = $statement['invoice_complete'] && $statement['currencies'] === [$unit] && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
         $invoice = $statement['invoice_credit'];
         $hasEvidence = (bool)$invoice;
+        $empty = ($statement['empty_projection'] ?? false) && !$invoice && $unit === $base
+            && $statement['totals'] === [$base=>['opening'=>0.0, 'movement'=>0.0, 'closing'=>0.0]];
         if (($invoice && !isset($invoice[$unit])) || !isset($statement['totals'][$unit]['closing'])) $valid = false;
         $free = $verified = 0;
         try {
             foreach ($batches as [$batch, $units, $hasPayments]) {
+                $empty = false; // Even a refund-only batch rules out an empty history.
                 foreach ($units as $booked) {
                     if ($booked !== $unit) $valid = false;
                 }
@@ -313,7 +316,7 @@ final class FinanceDocumentSummary
                 $verified = InvoiceCorrectionMoney::sum($verified, $batch['unit'] === $base ? ($amount ?? 0)
                     : InvoiceCorrectionMoney::nonNegative($batch['verified_receipts'][$base] ?? 0));
             }
-            if (!$valid || !$hasEvidence) {
+            if (!$valid || (!$hasEvidence && !$empty)) {
                 return $verified ? ['verified_receipts'=>[$base=>InvoiceCorrectionMoney::decimal($verified)]] : [];
             }
             $available = InvoiceCorrectionMoney::sum($free, $invoice ? InvoiceCorrectionMoney::nonNegative($invoice[$unit]) : 0);
