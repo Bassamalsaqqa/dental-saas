@@ -81,7 +81,9 @@ if (!empty($scanId)) {
 if (trim((string)($finance['description'] ?? '')) !== '') $details['Finance.description'] = $finance['description'];
 [$notes, $items] = \App\Services\FinanceDocumentSummary::clinicalDetails($finance, $billed_clinical_charge_lines ?? []);
 if ($notes !== '') $details['Finance.printDetails'] = $notes;
-if ($isInvoice && $items === '' && !empty($finance['service_type'])) {
+if ($isInvoice && !empty($sourceReviewRequired)) {
+    $details['Finance.source'] = lang('Finance.sourceReviewRequired');
+} elseif ($isInvoice && $items === '' && !empty($finance['service_type'])) {
     $details['Finance.serviceTypeLabel'] = $labelFor($finance['service_type']);
 }
 $sections[] = [lang('Finance.transactionDetails'), $details];

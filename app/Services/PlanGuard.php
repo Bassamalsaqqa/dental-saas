@@ -279,6 +279,9 @@ class PlanGuard
         if ($canonicalKey === 'exports' && (!$written || $this->db->affectedRows() !== 1)) {
             throw new \RuntimeException('Export usage charge unconfirmed.');
         }
+        if ($canonicalKey === 'exports') {
+            return ['allowed'=>true, 'usage_id'=>(int)($usage['id'] ?? $written), 'period_start'=>$periodStart];
+        }
         
         return ['allowed' => true];
     }

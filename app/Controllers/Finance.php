@@ -4842,8 +4842,9 @@ class Finance extends BaseController
             }
         }
         $billedClinicalChargeLines = $this->chargeLineService->getRowsForFinance((int) $clinicId, (int) $finance['id']);
-        $this->reviewInvoiceSource($finance, $examination, $billedClinicalChargeLines);
+        $sourceReviewRequired = $this->reviewInvoiceSource($finance, $examination, $billedClinicalChargeLines);
         $data = [
+            'sourceReviewRequired' => $sourceReviewRequired,
             'receipt_links' => $receiptLinks,
             'standalone_receipt' => $standaloneReceipt,
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,

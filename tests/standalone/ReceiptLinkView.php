@@ -759,11 +759,26 @@ foreach (['en', 'ar'] as $locale) {
             ],
         ];
         extract($overrides, EXTR_OVERWRITE);
+        if (!empty($sourceReviewRequired)) {
+            $finance['transaction_type'] = 'invoice';
+            $finance['service_type'] = 'private service';
+            $payments = $receipt_links = [];
+        }
         ob_start();
         require $root . '/app/Views/finance/invoice.php';
         return (string) ob_get_clean();
     };
 
+    foreach ([[], [
+        ['entered_in_error'=>1,'procedure_name'=>'private procedure','invoice_price'=>'15.00','currency'=>'ILS'],
+        ['procedure_name'=>'unaffected service','invoice_price'=>'35.00','currency'=>'ILS'],
+    ]] as $lines) {
+        $copy = json_decode($renderPaymentPrint(['sourceReviewRequired'=>true,'billed_clinical_charge_lines'=>$lines]), true);
+        $fields = $copy['data']['sections'][0][1];
+        assertOk(($fields['Finance.source'] ?? '') === lang('Finance.sourceReviewRequired')
+            && !str_contains(json_encode($copy), 'private ')
+            && (!$lines || str_contains(json_encode($copy), 'unaffected service')), "Reviewed invoice warning and redaction ($locale)");
+    }
     $paymentPrintOut = $renderPaymentPrint();
     $decoded = json_decode($paymentPrintOut, true, 512, JSON_THROW_ON_ERROR);
     $sections = $decoded['data']['sections'] ?? [];
