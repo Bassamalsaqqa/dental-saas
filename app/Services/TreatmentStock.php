@@ -12,7 +12,8 @@ final class TreatmentStock
 {
     public static function usageError(string $message, bool $canViewCost): string
     {
-        $allowed = [lang('Inventory.stockItemMissing'), lang('Inventory.usageQuantityHint')];
+        $allowed = [lang('Inventory.stockItemMissing'), lang('Inventory.usageQuantityHint'),
+            lang('Treatment.materialDateRequired'), lang('Treatment.materialItemRequired')];
         if ($canViewCost) {
             $allowed[] = lang('Inventory.usagePriceInvalid');
             $allowed[] = lang('Inventory.usageCostLimit');

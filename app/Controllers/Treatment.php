@@ -476,7 +476,7 @@ class Treatment extends BaseController
         try {
             $appointmentContext = $this->appointmentContextService->resolve((int) $clinicId, $patientId, $context['appointment_id'] ?? null);
         } catch (DomainException $e) {
-            return redirect()->to('/treatment')->with('error', $e->getMessage());
+            return redirect()->to('/treatment')->with('error', lang('DoctorScheduleSettings.changedVisit'));
         }
 
         if ($appointmentContext && !$examinationId) {
@@ -533,7 +533,7 @@ class Treatment extends BaseController
                 }
                 $usageResult = $this->recordInventoryUsage($clinicId, $treatmentId);
                 if ($usageResult && !$usageResult['success']) {
-                    throw new RuntimeException((string) $usageResult['message']);
+                    throw new RuntimeException('Materials were not recorded.');
                 }
 
                 $treatmentForCharge = array_merge($treatmentData, [
@@ -563,9 +563,10 @@ class Treatment extends BaseController
             }, true);
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_CREATE_FAILED');
+            $error = $this->writeFailure($e, $usageResult ?? null);
 
             if ($quickCreate) {
-                return $this->retryQuickTreatment($modalReturnTo, $e->getMessage());
+                return $this->retryQuickTreatment($modalReturnTo, $error);
             }
 
             // Preserve both the explicit encounter and the examination's link, including an absent link.
@@ -576,7 +577,7 @@ class Treatment extends BaseController
             $retry = ClinicalFormRetry::issue(session(), 'treatment/create', [
                 'context' => array_filter($context, 'is_scalar'),
                 'draft' => $this->validationDraft(),
-                'error' => $e->getMessage(),
+                'error' => $error,
             ]);
             return redirect()->to(base_url('treatment/create?retry=' . $retry));
         }
@@ -1074,7 +1075,7 @@ class Treatment extends BaseController
 
                 $usageResult = $this->recordInventoryUsage($clinicId, $id);
                 if ($usageResult && !$usageResult['success']) {
-                    throw new RuntimeException((string) $usageResult['message']);
+                    throw new RuntimeException('Materials were not recorded.');
                 }
 
                 $treatmentForCharge = $supplementOnly ? $lockedTreatment : array_merge($lockedTreatment, $treatmentData,
@@ -1112,7 +1113,7 @@ class Treatment extends BaseController
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_UPDATE_FAILED');
             $path = 'treatment/' . (int) $id . '/edit';
-            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['amending'=>$amend, 'error' => $e->getMessage()]));
+            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['amending'=>$amend, 'error' => $this->writeFailure($e, $usageResult ?? null)]));
             return redirect()->to(base_url($path . '?retry=' . $token));
         }
 
@@ -1283,8 +1284,7 @@ class Treatment extends BaseController
                 (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $locked, $currentUserId, $saved);
                 $usage = $this->recordInventoryUsage((int)$clinicId, (int)$id, $updateData['end_date']);
                 if ($usage && !$usage['success']) {
-                    $materialError = TreatmentStock::usageError($usage['message'] ?? '',
-                        has_permission('inventory', 'view') || has_permission('finance', 'view'));
+                    $materialError = $this->materialFailure($usage);
                     throw new RuntimeException('Materials were not recorded.');
                 }
                 if ($usage && $this->request->getPost('remember_materials') === '1') {
@@ -1350,6 +1350,32 @@ class Treatment extends BaseController
             'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);
     }
 
+    private function materialFailure(array $usage): string
+    {
+        return TreatmentStock::usageError($usage['message'] ?? '',
+            has_permission('inventory', 'view') || has_permission('finance', 'view'));
+    }
+
+    private function writeFailure(Throwable $error, ?array $usage): string
+    {
+        if ($error instanceof \App\Services\PatientWriteUnconfirmed) {
+            return lang('ClinicalReview.updateFailed');
+        }
+        if ($usage && !$usage['success']) {
+            return $this->materialFailure($usage);
+        }
+
+        // Only known clinical and charge guidance can enter a retry draft.
+        foreach (['DoctorScheduleSettings.reviewExam', 'DoctorScheduleSettings.changedVisit',
+            'DoctorScheduleSettings.invalidDoctor', 'DoctorScheduleSettings.changedDoctor',
+            'DoctorScheduleSettings.billedDoctor', 'Treatment.historyUnknown', 'Treatment.patientLinked',
+            'ClinicalReview.linked', 'ClinicalReview.enteredError', 'ClinicalReview.updateFailed',
+            'Treatment.chargeInvoiced', 'Finance.guestProviderPlaceholder', 'Finance.checkoutInvalid'] as $key) {
+            if ($error->getMessage() === lang($key)) return lang($key);
+        }
+        return lang('DoctorScheduleSettings.clinicalFailure');
+    }
+
     private function recordInventoryUsage(int $clinicId, int $treatmentId, ?string $date = null): ?array
     {
         $enabled = $this->request->getPost('usage_enabled');
@@ -1366,11 +1392,11 @@ class Treatment extends BaseController
         $items = is_array($items) ? $items : [];
 
         if (!$usageDate) {
-            return ['success' => false, 'message' => 'Usage date is required when recording inventory usage.'];
+            return ['success' => false, 'message' => lang('Treatment.materialDateRequired')];
         }
 
         if (empty($items)) {
-            return ['success' => false, 'message' => 'Please select at least one inventory item to record usage.'];
+            return ['success' => false, 'message' => lang('Treatment.materialItemRequired')];
         }
 
         return (new InventoryUsageService($this->db))->record(

@@ -2,6 +2,9 @@
 
 return [
     'materialShortage' => 'ستصبح كمية المخزون سالبة. يمكنك إتمام العلاج.',
+    'materialDateRequired' => 'أدخل تاريخ استخدام المواد.',
+    'materialItemRequired' => 'اختر مادة واحدة على الأقل لتسجيل الاستخدام.',
+    'chargeInvoiced' => 'صدرت فاتورة لهذا العلاج. راجع قسم المالية لإجراء أي تعديل.',
     'checkMaterials' => 'راجع المواد والكميات. لم تُحفظ التغييرات.',
     'recordMaterials' => 'تسجيل المواد المستخدمة',
     'additionalMaterials' => 'تسجيل مواد إضافية فقط',

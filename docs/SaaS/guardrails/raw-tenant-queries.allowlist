@@ -6,7 +6,7 @@
 
 # Owned invoice creation transaction; authenticated runtime actor/clinic and clinic-id-bound new-row update/audit.
 app/Controllers/Api/Finance.php:293:                if (!$db->table('finances')->where('clinic_id', $clinicId)->where('id', $id)
-app/Controllers/Api/Finance.php:304:            if (!$db->table('activity_logs')->insert([
+app/Controllers/Api/Finance.php:305:            if (!$db->table('activity_logs')->insert([
 
 # Authenticated global identity plus canonical tenant role, scoped attachment/entity/finance/patient/settings, entity permissions and path confinement.
 app/Controllers/FileController.php:249:        $userRow = $db->table('users')->where('id', $userId)->where('active', 1)->get()->getRowArray();
@@ -35,5 +35,5 @@ app/Controllers/Examination.php:609:            if ($this->db->query("SELECT id 
 app/Controllers/Patient.php:1847:            $last = $this->patientModel->db->table('activity_logs')->select('description')
 app/Controllers/Patient.php:1898:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:459:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
-app/Controllers/Treatment.php:803:        return $this->db->query(
-app/Controllers/Treatment.php:812:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"
+app/Controllers/Treatment.php:804:        return $this->db->query(
+app/Controllers/Treatment.php:813:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

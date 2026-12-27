@@ -312,7 +312,9 @@ $timeline = [
                     <header><h2 id="treatment-review"><?= esc(lang('ClinicalReview.review')) ?></h2></header>
                     <dl class="settings-summary">
                         <div><dt><?= esc(lang('DoctorScheduleSettings.treating')) ?></dt><dd><bdi><?= esc($doctorName ?: '—') ?></bdi></dd></div>
-                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?? '—' ?></bdi></dd></div>
+                        <?php if ($usageCount > 0): ?>
+                            <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?></bdi></dd></div>
+                        <?php endif ?>
                         <?php if ($canViewFinance): ?>
                             <div><dt><?= esc($tr('billing_state')) ?></dt><dd><?= esc($billingStateLabel) ?></dd></div>
                             <?php if (!empty($chargeLine['provider_name_snapshot'])): ?>
@@ -376,7 +378,7 @@ $timeline = [
                             <p><?= esc(lang('ClinicalReview.paidSharesPreserved')) ?></p>
                         <?php endif ?>
                     <?php endif ?>
-                    <p><?= esc(lang('ClinicalReview.effects')) ?></p>
+                    <p><?= esc(lang($usageCount > 0 ? 'ClinicalReview.effects' : 'ClinicalReview.effectsWithoutMaterials')) ?></p>
                     <?php
                     $reviewActions = [];
                     if ($linkedAppointmentTarget !== null) {

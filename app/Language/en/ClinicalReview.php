@@ -35,6 +35,7 @@ return [
     'supplement' => 'Review materials and charge',
     'saveSupplement' => 'Save materials and charge',
     'review' => 'Review cancellation or reopening',
+    'effectsWithoutMaterials' => 'Check the procedure, tooth and doctor with the responsible clinician. Ask the cashier to check charges and provider payments. You cannot cancel or reopen treatment here.',
     'effects' => 'Check the procedure, tooth, doctor and materials with the responsible clinician. Ask the cashier to check charges and provider payments. Nothing is cancelled, reopened or returned here.',
     'stock' => 'Recorded material entries',
     'complete' => 'Billing is separate.',

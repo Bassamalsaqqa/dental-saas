@@ -389,7 +389,7 @@ class ClinicalChargeLineService
 
         if ($state['charge_protected'] || ($existing && !ClinicalChargeLineModel::isOpen($existing))) {
             return $enabled
-                ? ['success' => false, 'message' => 'This treatment charge is already invoiced. Use the finance workflow for adjustments.']
+                ? ['success' => false, 'message' => lang('Treatment.chargeInvoiced')]
                 : ['success' => true, 'line' => null];
         }
         $scope = [
@@ -463,7 +463,7 @@ class ClinicalChargeLineService
             }
             $providerSnapshot = null;
         } elseif ($providerType === 'guest' && $providerSnapshot === '') {
-            return ['success' => false, 'message' => 'Outside provider name is required when outside provider is selected.'];
+            return ['success' => false, 'message' => lang('Finance.guestProviderPlaceholder')];
         } elseif ($providerType === 'none') {
             $providerSnapshot = null;
         }

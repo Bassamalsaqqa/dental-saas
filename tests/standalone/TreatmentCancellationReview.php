@@ -105,6 +105,14 @@ $cancelledData = [
     'procedure_lifecycle' => ['id' => 4, 'status' => 'cancelled', 'status_reason' => 'Patient declined root canal', 'procedure_name' => 'Molar root canal', 'tooth_numbers' => '36'],
     'money_trail' => [],
 ];
+foreach ([null, []] as $history) {
+    $review = $parse(view('treatment/show', ['usage_records'=>$history] + $cancelledData))
+        ->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])');
+    $check(str_contains($review, lang('ClinicalReview.effectsWithoutMaterials')), 'Missing cancellation guidance');
+    foreach (['stock', 'stockPreserved', 'effects'] as $key) {
+        $check(!str_contains($review, lang('ClinicalReview.'.$key)), 'Unverified material guidance');
+    }
+}
 $xp = $parse(view('treatment/show', $cancelledData));
 $check($xp->evaluate('boolean(//aside/section[@aria-labelledby="treatment-review" and not(@hidden)]/header/h2[@id="treatment-review"])'), 'Cancelled impact panel should open');
 $check(str_contains($xp->evaluate('string(//aside/section[@aria-labelledby="treatment-review"])'), lang('ClinicalReview.closedLocked')), 'Missing closed locked notice');

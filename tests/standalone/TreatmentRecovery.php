@@ -40,6 +40,12 @@ namespace App\Services {
             return !empty($GLOBALS['exams'][$exam]['entered_in_error']);
         }
     }
+    class InventoryUsageService {
+        public function record($clinic, $input, $actor, $options) {
+            if ($clinic !== 1 || $input['treatment_id'] !== 301) throw new \Exception('Unexpected usage context');
+            return ['success'=>false, 'message'=>$GLOBALS['usageFailure']];
+        }
+    }
     class RecoveryContext extends ClinicalAppointmentContextService {
         public function __construct() { parent::__construct(new \CodeIgniter\Database\BaseConnection()); }
         public function billed(...$args): bool { return $GLOBALS['locked']; }
@@ -125,7 +131,7 @@ namespace App\Controllers {
         return new \CodeIgniter\Validation\Validation();
     }
     function log_message($level, $message) {
-        if (!in_array($message, ['TREATMENT_CREATE_FAILED','TREATMENT_DOCTOR_LIST_FAILED'], true)) throw new \Exception('Unexpected log');
+        if (!in_array($message, ['TREATMENT_CREATE_FAILED','TREATMENT_UPDATE_FAILED','TREATMENT_DOCTOR_LIST_FAILED'], true)) throw new \Exception('Unexpected log');
     }
     function redirect() {
         return new class {
@@ -176,7 +182,7 @@ namespace {
     require APPPATH.'Controllers/Treatment.php';
     require APPPATH.'Services/ClinicalActionRevision.php';
     require_once APPPATH.'Libraries/TreatmentTimeline.php';
-    foreach (['DoctorScheduleSettings', 'DoctorScheduling'] as $group) {
+    foreach (['DoctorScheduleSettings', 'DoctorScheduling', 'Inventory', 'ClinicalReview'] as $group) {
         $translations[$group] = require APPPATH."Language/$locale/$group.php";
     }
     foreach (['usagePriceInvalid', 'usageCostLimit', 'stockItemMissing', 'usageQuantityHint'] as $key) {
@@ -236,7 +242,8 @@ namespace {
             $this->patientModel = new App\Models\PatientModel();
             $this->db = $this->treatmentProcedureService = $this->chargeLineService = $this->inventoryModel = $this->treatmentModel = $this;
         }
-        public function insert($row) { ++$GLOBALS['inserts']; return false; }
+        public function insert($row) { ++$GLOBALS['inserts']; return isset($GLOBALS['usageFailure']); }
+        public function getInsertID() { return 301; }
         public function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
         public function getPost($key = null) {
             if (is_array($key)) return array_replace(array_fill_keys($key, null), array_intersect_key($this->post, array_flip($key)));
@@ -676,6 +683,29 @@ namespace {
     $check('//textarea[@name="charge_notes" and text()="Preserved charge"]');
     $check('//select[@class="item-select"]/option[@selected and @value="4"]');
     $check('//*[@data-stock-unavailable]');
+
+    $case = 'rejected material usage';
+    foreach (['clinical', 'finance-view', 'all'] as $permissionMode) {
+        foreach (['usagePriceInvalid', 'usageCostLimit', 'usageQuantityHint', 'private'] as $key) {
+            $usageFailure = $key === 'private' ? 'PRIVATE query details' : lang("Inventory.$key");
+            $expected = $key === 'private' || ($permissionMode === 'clinical' && $key !== 'usageQuantityHint')
+                ? lang('Treatment.checkMaterials') : $usageFailure;
+            $query = $retry(['treating_user_id'=>'8', 'usage_enabled'=>'1', 'usage_date'=>'2026-12-18',
+                'usage_items'=>[['item_id'=>'4','quantity'=>'2']]] + $linked);
+            $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/create', $query['retry']);
+            if (($draft['error'] ?? '') !== $expected) throw new Exception("Unexpected retry disclosure for $permissionMode and $key");
+
+            $supplement = new RecoveryController(['record_patient_id'=>'101', 'patient_id'=>'101', 'supplement_only'=>'1',
+                'usage_enabled'=>'1', 'usage_date'=>'2026-12-18', 'usage_items'=>[['item_id'=>'4','quantity'=>'2']]], true);
+            $supplement->status = 'completed';
+            $supplement->review();
+            $response = $supplement->update(301);
+            parse_str(parse_url($response->url, PHP_URL_QUERY), $query);
+            $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/301/edit', $query['retry']);
+            if (($draft['error'] ?? '') !== $expected) throw new Exception("Unexpected edit disclosure for $permissionMode and $key");
+        }
+    }
+    unset($usageFailure);
 
     $case = 'roster';
     $roster = $doctors;
