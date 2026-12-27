@@ -32,6 +32,7 @@
             const title = field.dataset.reviewLabel || field.labels?.[0]?.textContent.trim() || labels[field.name] || field.name;
             let value;
             if (field.type === 'password' || field.autocomplete === 'new-password') value = config.hidden;
+            else if (field.type === 'radio' && field.name === 'extra_intent') value = field.labels[0].textContent.trim();
             else if (field.type === 'checkbox') value = field.checked
                 ? field.dataset.reviewOn || config.yes : field.dataset.reviewOff || config.no;
             else if (field.tagName === 'SELECT') value = field.selectedOptions[0]?.textContent.trim() || field.value;

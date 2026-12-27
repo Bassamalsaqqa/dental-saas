@@ -184,12 +184,24 @@ final class RoleBoundaryTest extends CIUnitTestCase
         $this->sqlite->query("INSERT INTO clinic_users VALUES (10,10,7,1,'active',NULL)");
         $this->sqlite->query('INSERT INTO clinic_membership_roles VALUES (1,10,2)');
         $roles = $this->deletionModel();
+        $this->sqlite->query('ALTER TABLE users ADD active INTEGER DEFAULT 1');
+        $this->sqlite->query('ALTER TABLE permissions ADD module TEXT');
+        $this->sqlite->query('ALTER TABLE permissions ADD action TEXT');
         $directory = fn()=>array_column($roles->directory(10,false)['rows'],null,'id')[2];
         self::assertSame(1,$directory()['user_count']);
         self::assertTrue($roles->hasSupplementalAssignments(2));
         self::assertSame(1,$roles->getUserCount(2,10));
         self::assertCount(1,$roles->getUsers(2,10));
         self::assertSame(0,$roles->getUserCount(2,20));
+        foreach (["is_active=0","slug='practice_manager'"] as $change) {
+            $this->sqlite->transBegin();
+            $this->sqlite->query("UPDATE roles SET $change WHERE id=2");
+            self::assertSame(0,$roles->getUserCount(2,10));
+            self::assertCount(0,$roles->getUsers(2,10));
+            self::assertSame(0,$directory()['user_count']);
+            self::assertFalse($directory()['can_delete']);
+            $this->sqlite->transRollback();
+        }
         $this->sqlite->query("UPDATE clinic_users SET status='inactive'");
         self::assertSame(0,$roles->getUserCount(2,10));
         self::assertFalse($directory()['can_delete']);

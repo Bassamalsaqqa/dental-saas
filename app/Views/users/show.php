@@ -92,6 +92,7 @@ if ($facts = array_filter($facts)): ?>
 </h2>
 </header>
 <p><strong><?= esc(lang('UserRole.effectiveAccess')) ?></strong> · <?= esc($effectiveAccess ? implode(' • ', $effectiveAccess) : lang('UserRole.noAccess')) ?></p>
+<p class="form-help"><?= esc(lang('UserRole.accessLimits')) ?></p>
 <div class="staff-profile-tools">
 <?php if($canEditUsers): ?>
 <?php if(!$isSelf): ?>

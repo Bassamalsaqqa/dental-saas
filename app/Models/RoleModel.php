@@ -648,16 +648,42 @@ class RoleModel extends Model
         return $result ? true : false;
     }
 
+    /** Discovery ignores unavailable duties. Deletion still checks every link. */
+    public function extraRoleIds(array $roles, ?array $grants = null): array
+    {
+        if (!$roles) return [];
+        $grants ??= $this->db->table('role_permissions rp')->join('permissions p', 'p.id=rp.permission_id')
+            ->select('rp.role_id, rp.granted, p.module, p.action')->where('rp.granted', 1)
+            ->whereIn('rp.role_id', array_column($roles, 'id'))->get()->getResultArray();
+        $raw = $eligible = [];
+        foreach ($grants as $row) {
+            if ((int)$row['granted'] === 1 && isset($row['module'])) {
+                $raw[$row['role_id']][$row['module']][$row['action']] = true;
+            }
+        }
+        foreach ($roles as $role) {
+            if (PermissionService::supplementary($role, $raw[$role['id']] ?? [])) $eligible[] = (int)$role['id'];
+        }
+        return $eligible;
+    }
+
     /** Match a clinic assignment without multiplying users in counts or paged lists. */
-    public function assignmentCondition(string $alias, int $role): string
+    public function assignmentCondition(string $alias, int $role, int $clinic): string
     {
         if (!in_array($alias, ['m','cu','clinic_users'], true)) throw new \InvalidArgumentException('Unknown membership alias.');
+        $row = $this->findReadableRole($role, $clinic);
+        if (!$row) return '1=0';
         $primary = "$alias.role_id = $role";
         if (!$this->db->tableExists('clinic_membership_roles')) return $primary;
+        if (!$this->extraRoleIds([$row])) return $primary;
         $links = $this->db->prefixTable('clinic_membership_roles');
         $roles = $this->db->prefixTable('roles');
+        $users = $this->db->prefixTable('users');
         return "($primary OR EXISTS (SELECT 1 FROM $links x JOIN $roles xr ON xr.id=x.role_id
-            WHERE x.membership_id=$alias.id AND x.role_id=$role AND xr.slug <> 'super_admin'
+            WHERE x.membership_id=$alias.id AND $alias.status='active' AND x.role_id=$role AND xr.is_active=1 AND xr.slug <> 'super_admin'
+            AND EXISTS (SELECT 1 FROM $users account WHERE account.id=$alias.user_id AND account.active=1)
+            AND EXISTS (SELECT 1 FROM $roles pr WHERE pr.id=$alias.role_id AND pr.is_active=1 AND pr.slug <> 'super_admin'
+                AND (pr.clinic_id IS NULL OR pr.clinic_id=$alias.clinic_id))
             AND (xr.clinic_id IS NULL OR xr.clinic_id=$alias.clinic_id)))";
     }
 
@@ -680,7 +706,7 @@ class RoleModel extends Model
             return $this->db->table('clinic_users cu')
                 ->select('u.*, cu.created_at AS assigned_at, cu.status AS membership_status')
                 ->join('users u', 'u.id = cu.user_id')
-                ->where('cu.clinic_id', $clinicId)->where($this->assignmentCondition('cu', (int)$roleId), null, false)
+                ->where('cu.clinic_id', $clinicId)->where($this->assignmentCondition('cu', (int)$roleId, (int)$clinicId), null, false)
                 ->where('cu.status', 'active')->get()->getResultArray();
         }
         return $this->db->table('user_roles ur')
@@ -731,13 +757,18 @@ class RoleModel extends Model
                 : $this->db->table('clinic_users')->where('clinic_id', $clinic)->where('status', 'active');
             $assigned = $members->select('role_id, COUNT(*) AS n', false)->whereIn('role_id', $ids)
                 ->groupBy('role_id')->get()->getResultArray();
+            $multi = !$platform && $this->db->tableExists('clinic_membership_roles');
             $grants = $this->db->table('role_permissions rp')->join('permissions p', 'p.id = rp.permission_id', 'left')
-                ->select('rp.role_id, rp.permission_id, rp.granted, p.id AS permission_exists')->whereIn('rp.role_id', $ids)
+                ->select('rp.role_id, rp.permission_id, rp.granted, p.id AS permission_exists'.($multi ? ', p.module, p.action' : ''))->whereIn('rp.role_id', $ids)
                 ->get()->getResultArray();
             $users = array_column($assigned, 'n', 'role_id');
-            if (!$platform && $this->db->tableExists('clinic_membership_roles')) {
+            $eligible = $multi ? $this->extraRoleIds($roles, $grants) : [];
+            if ($eligible) {
                 $extra = $this->db->table('clinic_membership_roles x')->join('clinic_users m','m.id = x.membership_id')
-                    ->select('x.role_id, COUNT(*) AS n', false)->whereIn('x.role_id', $ids)
+                    ->join('users account', 'account.id=m.user_id')->where('account.active',1)
+                    ->join('roles pr', 'pr.id=m.role_id')->where('pr.is_active',1)->where('pr.slug !=','super_admin')
+                    ->where('(pr.clinic_id IS NULL OR pr.clinic_id=m.clinic_id)', null, false)
+                    ->select('x.role_id, COUNT(*) AS n', false)->whereIn('x.role_id', $eligible)
                     ->where(['m.clinic_id'=>$clinic,'m.status'=>'active'])->where('m.role_id <> x.role_id', null, false)
                     ->groupBy('x.role_id')->get()->getResultArray();
                 foreach ($extra as $row) $users[$row['role_id']] = ($users[$row['role_id']] ?? 0) + $row['n'];
@@ -789,7 +820,7 @@ class RoleModel extends Model
                 return 0;
             }
             return $this->db->table('clinic_users cu')->where('clinic_id', $clinicId)
-                ->where($this->assignmentCondition('cu', (int)$roleId), null, false)->where('status', 'active')->countAllResults();
+                ->where($this->assignmentCondition('cu', (int)$roleId, (int)$clinicId), null, false)->where('status', 'active')->countAllResults();
         }
         return $this->db->table('user_roles')->where('role_id', $roleId)
             ->where('is_active', 1)->countAllResults();
@@ -905,15 +936,16 @@ class RoleModel extends Model
     public function hasSupplementalAssignments(int $id, bool $lock = false): bool
     {
         if (!$this->db->tableExists('clinic_membership_roles')) return false;
-        $suffix = $lock ? ' FOR UPDATE' : '';
+        $suffix = $lock ? ' LOCK IN SHARE MODE' : '';
         return (bool)$this->db->query('SELECT id FROM clinic_membership_roles WHERE role_id=? LIMIT 1'.$suffix, [$id])->getRowArray();
     }
 
-    public function updateWithPermissions($id, $roleData, $permissions, array $expected, string $revision)
+    public function updateWithPermissions($id, $roleData, $permissions, array $expected, string $revision, ?bool &$restricted = null)
     {
+        $restricted = false;
         $clinic = $expected['clinic_id'];
         $slug = $roleData['slug'] ?? $expected['slug'];
-        return $this->withRoleWrite($clinic, $slug, function ($target) use ($id, $roleData, $permissions, $expected, $clinic, $revision) {
+        return $this->withRoleWrite($clinic, $slug, function ($target) use ($id, $roleData, $permissions, $expected, $clinic, $revision, &$restricted) {
             $current = $clinic === null
                 ? $this->lockedGlobalRole($expected['slug'])
                 : $this->db->query('SELECT * FROM roles WHERE clinic_id = ? AND id = ? FOR UPDATE', [$clinic, $id])->getRowArray();
@@ -927,11 +959,14 @@ class RoleModel extends Model
                 $ids = $permissions ?: array_keys(array_filter($this->decisions((int)$id, true)));
                 $grants = [];
                 if ($ids) {
-                    $rows = $this->db->query('SELECT module, action FROM permissions WHERE id IN ? ORDER BY id FOR UPDATE',
+                    $rows = $this->db->query('SELECT module, action FROM permissions WHERE id IN ? ORDER BY id LOCK IN SHARE MODE',
                         [array_values($ids)])->getResultArray();
                     foreach ($rows as $row) $grants[$row['module']][$row['action']] = true;
                 }
-                if (!PermissionService::supplementary($roleData + $current, $grants)) return false;
+                if (!PermissionService::supplementary($roleData + $current, $grants)) {
+                    $restricted = true;
+                    return false;
+                }
             }
             // Edit forms keep the current grants when no boxes are selected.
             return $this->update($id, $roleData) && (!$permissions || $this->assignPermissions($id, $permissions));

@@ -106,8 +106,7 @@ class Search extends Controller
 
         if ($roleId) {
             $role = filter_var($roleId, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-            $builder->where($role && $this->roleModel->findReadableRole($role, $clinicId)
-                ? $this->roleModel->assignmentCondition('clinic_users', $role) : '1=0', null, false);
+            $builder->where($role ? $this->roleModel->assignmentCondition('clinic_users', $role, $clinicId) : '1=0', null, false);
         }
 
         if (!empty($query) && strlen($query) >= 1) {

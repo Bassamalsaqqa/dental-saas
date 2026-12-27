@@ -388,7 +388,8 @@ class ClinicMembershipService
             if (!$db->table('users')->where('id', $user)->update($values + ['updated_at'=>time()])
                 || !$this->auditService->logEvent('doctor_'.$action, [
                     'actor_user_id'=>$actor, 'route'=>"/users/$user/doctor", 'method'=>'POST',
-                    'metadata'=>['clinic_id'=>$clinic, 'target_user_id'=>$user, 'status_audit_version'=>1, 'revoked_additional_role_ids'=>$removed],
+                    'metadata'=>['clinic_id'=>$clinic, 'target_user_id'=>$user, 'status_audit_version'=>1]
+                        + ($action === 'details' ? [] : ['previous_additional_role_ids'=>$removed, 'additional_role_ids'=>[]]),
                 ], true)) return $denied;
             return ['success'=>true, 'message'=>lang('DoctorScheduleSettings.doctorSaved')];
         });
@@ -585,7 +586,7 @@ class ClinicMembershipService
             }
 
             // Revalidate role under lock
-            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? LOCK IN SHARE MODE', [$roleId])->getRowArray();
             if (!$lockedRole || (($withoutLogin || !empty($userData['doctor_only'])) && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
                 || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin') {
                 return [
@@ -695,6 +696,7 @@ class ClinicMembershipService
                     'target_user_id' => $newUserId,
                     'clinic_id' => $clinicId,
                     'role_id' => $roleId,
+                    'previous_additional_role_ids' => [],
                     'additional_role_ids' => array_keys($extras),
                     'role_slug' => $lockedRole['slug'] ?? null,
                 ],
@@ -716,8 +718,6 @@ class ClinicMembershipService
         });
     }
 
-    /** The same person can have unrelated assignments at several clinics. */
-    /** Caller has locked and scoped the full role row on this transaction connection. */
     /** Lock definitions in ID order and compare exactly the grants offered with each checkbox. */
     private function reviewedExtras(int $clinic, int $primary, array $extras): bool
     {
@@ -727,7 +727,7 @@ class ClinicMembershipService
             if (!is_int($id) || $id <= 0 || !is_string($revision)) return false;
         }
         $roles = $this->db->query('SELECT * FROM roles WHERE id IN ? AND (clinic_id IS NULL OR clinic_id = ?)
-            ORDER BY id FOR UPDATE', [array_keys($extras), $clinic])->getResultArray();
+            ORDER BY id LOCK IN SHARE MODE', [array_keys($extras), $clinic])->getResultArray();
         if (count($roles) !== count($extras)) return false;
         $choices = [];
         $current = MembershipReview::roles($roles, $this->db, choices: $choices, lock: true);
@@ -748,7 +748,7 @@ class ClinicMembershipService
 
     private function lockedRoleRevision(array $role): string
     {
-        return RoleModel::revision($role, $this->roleModel->decisions((int) $role['id'], true));
+        return MembershipReview::roles([$role], $this->db, lock: true)[$role['id']];
     }
 
     private static function changed(): array
@@ -761,15 +761,15 @@ class ClinicMembershipService
      * Protects last active clinic manager and designated administrator (SEC03).
      * Never mutates global user_roles.
      */
-    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null): array
+    public function replaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null, bool $keepExtras = false): array
     {
         if ($this->db->transDepth !== 0) {
             return $this->localizeResult(['success' => false, 'code' => 'nested_transaction_rejected']);
         }
-        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId, $revision, $roleRevision, $extras));
+        return $this->localizeResult($this->performReplaceRole($clinicId, $targetUserId, $newRoleId, $actorUserId, $revision, $roleRevision, $extras, $keepExtras));
     }
 
-    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null): array
+    protected function performReplaceRole(int $clinicId, int $targetUserId, int $newRoleId, int $actorUserId, string $revision, string $roleRevision, ?array $extras = null, bool $keepExtras = false): array
     {
         // 1. Authorize actor
         $auth = $this->authorizeActor($clinicId, $actorUserId, 'edit');
@@ -800,7 +800,7 @@ class ClinicMembershipService
             ];
         }
 
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision, $extras) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinicId, $targetUserId, $newRoleId, $actorUserId, $auth, $revision, $roleRevision, $extras, $keepExtras) {
             $access = $this->lockMembershipContext($db, $clinicId, $actorUserId, $auth['mode'], 'edit');
             if (!$access['success']) {
                 return $access;
@@ -811,7 +811,7 @@ class ClinicMembershipService
             }
 
             // Revalidate new role under lock
-            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$newRoleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? LOCK IN SHARE MODE', [$newRoleId])->getRowArray();
             $target = $db->query('SELECT email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
             if (!$target || !$lockedRole || ($target['email'] === null && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
                 || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
@@ -842,22 +842,27 @@ class ClinicMembershipService
             }
 
             $currentRoleId = (int) ($membership['role_id'] ?? 0);
-            if ($targetUserId === $actorUserId) {
-                // Compare the locked value so a stale form cannot restore revoked access.
-                return $currentRoleId === $newRoleId && !$extras
-                    ? ['success' => true, 'code' => 'role_unchanged']
-                    : ['success' => false, 'code' => 'cannot_change_own_role'];
-            }
-
             if (!MembershipReview::matches($db, $membership, $revision, links: $before)
                 || !RecordRevision::matches($roleRevision, $this->lockedRoleRevision($lockedRole))) {
                 return self::changed();
             }
 
             $mid = (int)$membership['id'];
+            if ($keepExtras) {
+                if ($auth['mode'] !== 'control_plane' || $extras !== null) return self::changed();
+                // The reviewed, locked set is the only source for a Control Plane carry-forward.
+                $extras = $before;
+                unset($extras[$newRoleId]);
+            }
             if (($before && $extras === null) || ($extras && empty($target['email']))
                 || !$this->reviewedExtras($clinicId, $newRoleId, $extras ?? [])) return self::changed();
             $extras ??= [];
+            if ($targetUserId === $actorUserId) {
+                // Reordering checkboxes is harmless. Clearing an existing set is a change.
+                return $currentRoleId === $newRoleId && count($extras) === count($before) && !array_diff_key($before, $extras)
+                    ? ['success' => true, 'code' => 'role_unchanged']
+                    : ['success' => false, 'code' => 'cannot_change_own_role'];
+            }
             $isCurrentManager = $this->isManagerRole($currentRoleId);
             $isNewManager = $this->isManagerRole($newRoleId);
 
@@ -1060,7 +1065,7 @@ class ClinicMembershipService
                     ];
                 }
 
-                $targetRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [(int) $membership['role_id']])->getRowArray();
+                $targetRole = $db->query('SELECT * FROM roles WHERE id = ? LOCK IN SHARE MODE', [(int) $membership['role_id']])->getRowArray();
                 if (!$targetRole || ($targetUser['email'] === null && !ProviderDirectoryService::isDoctorRole($targetRole['slug'], (int) $targetRole['is_doctor']))
                     || (int) $targetRole['is_active'] !== 1 || $targetRole['slug'] === 'super_admin'
                     || ($targetRole['clinic_id'] !== null && (int) $targetRole['clinic_id'] !== $clinicId)) {
@@ -1206,7 +1211,7 @@ class ClinicMembershipService
             }
 
             // Lock role
-            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? FOR UPDATE', [$roleId])->getRowArray();
+            $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? LOCK IN SHARE MODE', [$roleId])->getRowArray();
             if (!$lockedRole || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
                 || ($lockedRole['clinic_id'] !== null && (int) $lockedRole['clinic_id'] !== $clinicId)) {
                 return [

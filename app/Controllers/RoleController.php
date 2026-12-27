@@ -312,7 +312,7 @@ class RoleController extends BaseController
             $values = array_intersect_key($draft, $fields) + ['description'=>null, 'is_medical'=>0, 'is_active'=>1];
             try {
                 $saved = $id
-                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision)
+                    ? $this->roleModel->updateWithPermissions($id, $values, $draft['permissions'], $role, $revision, $restricted)
                     : $this->roleModel->createWithPermissions($values + [
                         'is_system'=>0, 'clinic_id'=>$clinicId, 'created_by'=>$this->getCurrentUser()->id,
                     ], $draft['permissions']);
@@ -325,7 +325,7 @@ class RoleController extends BaseController
                 $saved = false;
                 $errors = $this->roleModel->identityErrors($draft, $clinicId, $id);
             }
-            if (!$saved && !$errors && $revision && $id && $this->roleModel->hasSupplementalAssignments((int)$id)) {
+            if (!empty($restricted)) {
                 $errors['role-categories'] = 'additionalRestricted';
             }
             if ($saved) {

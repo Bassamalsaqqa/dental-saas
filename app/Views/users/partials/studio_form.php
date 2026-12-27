@@ -123,7 +123,7 @@ $selectedRole = $userValue('role', $currentRoleId);
 <?= view('users/partials/role_access', [
     'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
     'choices'=>$roleChoices, 'names'=>array_is_list($roles) ? array_column($roles,'name','id') : $roles,
-    'selected'=>$selectedRole, 'checked'=>old('additional_roles', $editedUser->additional_roles ?? [], false),
+    'saved'=>$editedUser->additional_roles ?? [], 'selected'=>$selectedRole, 'checked'=>old('additional_roles', $editedUser->additional_roles ?? [], false),
     'multipleRoles'=>$multipleRoles && (!$userEditing || !empty($editedUser->email)),
 ]) ?>
 <?php endif ?>

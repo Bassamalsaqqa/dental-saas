@@ -150,8 +150,7 @@ class UserModel extends Model
         $members->join('roles r', "r.id = m.role_id AND (r.clinic_id IS NULL OR r.clinic_id = m.clinic_id) AND r.slug != 'super_admin'", 'left');
         if ($filters['role']) {
             $role = (int)$filters['role'];
-            $valid = (new RoleModel($this->db))->findReadableRole($role, $clinicId);
-            $members->where($valid ? (new RoleModel($this->db))->assignmentCondition('m', $role) : '1=0', null, false);
+            $members->where((new RoleModel($this->db))->assignmentCondition('m', $role, $clinicId), null, false);
         }
         if ($filters['status'] !== '') {
             $members->where('m.status', $filters['status']);
@@ -167,9 +166,14 @@ class UserModel extends Model
                     ->orWhere("LOCATE($needle, u.phone) > 0", null, false)
                     ->orWhere("LOCATE($needle, r.name) > 0", null, false);
                 if ($this->db->tableExists('clinic_membership_roles')) {
-                    $members->orWhere("EXISTS (SELECT 1 FROM clinic_membership_roles x JOIN roles xr ON xr.id=x.role_id
-                        WHERE x.membership_id=m.id AND xr.slug <> 'super_admin' AND (xr.clinic_id IS NULL OR xr.clinic_id=m.clinic_id)
-                        AND LOCATE($needle, xr.name)>0)", null, false);
+                    $roles = new RoleModel($this->db);
+                    $matches = $roles->where("LOCATE($needle, name)>0", null, false)
+                        ->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinicId)->groupEnd()->findAll();
+                    $ids = implode(',', array_map('intval', $roles->extraRoleIds($matches)));
+                    if ($ids !== '') {
+                        $members->orWhere("(m.status='active' AND u.active=1 AND r.is_active=1 AND EXISTS (
+                            SELECT 1 FROM clinic_membership_roles x WHERE x.membership_id=m.id AND x.role_id IN ($ids)))", null, false);
+                    }
                 }
                 if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
                     $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();

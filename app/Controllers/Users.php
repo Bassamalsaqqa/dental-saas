@@ -134,6 +134,7 @@ class Users extends BaseController
             ['roles' => $roles, 'names' => $names] = $this->roleModel->staffRoleDirectory((int) $clinicId);
             $roleChoices = $doctorDuties = [];
             $roleReviews = MembershipReview::roles($roles, null, $doctorDuties, $roleChoices);
+            $eligible = array_filter($roleChoices, static fn($choice) => $choice['extra']);
             $links = MembershipReview::links(array_column($data['users'], 'membership_id'));
             $events = MembershipReview::latest(array_column($data['users'], 'membership_id'));
             foreach ($data['users'] as $user) {
@@ -145,8 +146,11 @@ class Users extends BaseController
                 $user->activation_revision = MembershipReview::activation(
                     $user->membership_revision, $roleReviews[$user->assigned_role_id] ?? ''
                 );
+                $extras = $user->active && $user->membership_status === 'active' && isset($roleChoices[$user->role_id])
+                    ? array_intersect_key($names, $links[$user->membership_id] ?? [], $eligible) : [];
+                unset($extras[$user->role_id]);
                 $user->role_name = implode(' · ', array_filter([
-                    $names[$user->role_id] ?? $user->role_name, ...array_intersect_key($names, $links[$user->membership_id] ?? []),
+                    $names[$user->role_id] ?? $user->role_name, ...$extras,
                 ]));
             }
             $data += [
@@ -186,7 +190,28 @@ class Users extends BaseController
                 if ($view === 'edit' && !RecordRevision::matches($result['reviewed'] ?? null, $data['edited_user']->membership_revision)) {
                     $result['draft'] = [];
                     $result['errors'] = [];
+                    $result['roleChanged'] = true;
                     $result['error'] = lang('UserRole.membershipChanged');
+                }
+                if ($view === 'edit' && isset($result['reviewedRole'])) {
+                    $role = $result['draft']['role'] ?? '';
+                    $offers = $data['roleReviews'] ?? [];
+                    if (isset($result['errors']['role'])) {
+                        $result['draft']['role'] = '';
+                    } elseif (!RecordRevision::matches($result['reviewedRole'], $offers[$role] ?? '')) {
+                        $result['roleChanged'] = true;
+                    }
+                    foreach ($result['extraReviews'] ?? [] as $id=>$revision) {
+                        if (empty($data['roleChoices'][$id]['extra']) || !RecordRevision::matches($revision, $offers[$id] ?? '')) {
+                            $result['roleChanged'] = true;
+                        }
+                    }
+                    if (!empty($result['roleChanged'])) {
+                        $result['draft'] = [];
+                        $result['error'] = lang('UserRole.membershipChanged');
+                    } elseif (isset($result['extraReviews'])) {
+                        $result['draft']['additional_roles'] = array_keys($result['extraReviews']);
+                    }
                 }
                 if ($view === 'show' && ($result['doctorAction'] ?? null) !== 'grant'
                     && !RecordRevision::matches($result['reviewed'] ?? null, $data['viewed_user']->contact_revision)) {
@@ -242,7 +267,7 @@ class Users extends BaseController
         $retry = compact('draft', 'errors', 'error', 'return_to');
         if ($reviewedRole !== null) {
             $retry['reviewedRole'] = $reviewedRole;
-            $retry['extraReviews'] = $this->reviewedExtras() ?? [];
+            $retry['extraReviews'] = $this->reviewedExtras();
         }
         if ($doctorAction === 'details' || str_ends_with($path, '/edit')) {
             $retry['reviewed'] = $this->reviewedRecordRevision();
@@ -481,12 +506,17 @@ class Users extends BaseController
         $userRole = $this->membershipRole($membership, (int) $clinicId);
         $currentRoleId = (int) ($userRole['id'] ?? 0);
         ['roles' => $assignableRoles, 'names' => $names] = $this->roleModel->staffRoleDirectory((int) $clinicId);
+        $access = $this->permissionService->tenantAccess((int)$id, (int)$clinicId);
         $user->display_roles = $userRole ? self::roleOptions([$userRole], $names) : [];
-        foreach (array_intersect_key($names, $links) as $extra=>$name) {
-            $user->display_roles[] = ['id'=>$extra,'name'=>$name];
-        }
         $roleChoices = $doctorDuties = [];
         $roleReviews = MembershipReview::roles($assignableRoles, null, $doctorDuties, $roleChoices);
+        if ($access) {
+            foreach (array_intersect_key($names, $links, $access['slugs']) as $extra=>$name) {
+                if ($extra !== $currentRoleId && !empty($roleChoices[$extra]['extra'])) {
+                    $user->display_roles[] = ['id'=>$extra, 'name'=>$name];
+                }
+            }
+        }
         $user->activation_revision = MembershipReview::activation($user->membership_revision, $roleReviews[$currentRoleId] ?? '');
 
         $currentUserData = $this->getUserDataForView();
@@ -531,7 +561,7 @@ class Users extends BaseController
             'schedule_provider' => $scheduleProvider,
             'title' => 'User Details',
             'viewed_user' => $user,
-            'effectiveAccess'=>MembershipReview::labels($this->permissionService->tenantGrants((int)$id, (int)$clinicId)),
+            'effectiveAccess'=>MembershipReview::labels($access['grants'] ?? [], $access['teamFinance'] ?? []),
             'viewed_user_roles' => $user->display_roles,
             'assignable_roles' => self::roleOptions($assignableRoles, $names),
             'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties, 'roleChoices'=>$roleChoices,
@@ -706,7 +736,7 @@ class Users extends BaseController
             }
         }
         if (!$this->validate(['role' => 'required|is_natural_no_zero'])) {
-            return $this->retryStaff($edit, ['role'], $this->validator->getErrors());
+            return $this->retryStaff($edit, ['role'], $this->validator->getErrors(), reviewedRole: '');
         }
         $membershipService = new ClinicMembershipService();
         $roleId = (int) $this->request->getPost('role');
@@ -716,7 +746,9 @@ class Users extends BaseController
         );
         if (!$result['success']) {
             $errors = ($result['code'] ?? '') === 'invalid_role' ? ['role'=>$result['message']] : [];
-            return $this->retryStaff($edit, !empty($result['requires_review']) ? [] : ['role'], $errors, $errors ? null : $result['message']);
+            $review = !empty($result['requires_review']);
+            return $this->retryStaff($edit, $review ? [] : ['role'], $errors, $errors ? null : $result['message'],
+                $review ? null : $this->reviewedRole($roleId));
         }
         // The detail and list routes require a separate view grant.
         if (!has_permission('users', 'view')) {
