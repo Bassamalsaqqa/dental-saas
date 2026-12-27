@@ -125,7 +125,7 @@ namespace {
     check(array_column($read('ready_to_sign')['data'], 'id') === [12], 'Ready to sign filter');
     check(array_column($read('overdue_draft')['data'], 'id') === [13], 'Overdue drafts');
     check(array_column($read('', '%')['data'], 'id') === [11], 'Literal percent on marked history');
-    check(array_column($read('', '_')['data'], 'id') === [12], 'Literal underscore');
+    check(array_column($read('', '_')['data'], 'id') === [14, 12], 'Literal underscore in in_progress and a_b');
     check(array_column($read('ready_to_sign', 'Inactive File')['data'], 'id') === [12], 'Inactive file');
     check($read('signed', 'Inactive File')['data'] === [], 'Search intersects documentation state');
     $stats = $controller->getExaminationStats();
