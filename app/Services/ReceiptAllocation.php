@@ -264,7 +264,8 @@ final class ReceiptAllocation
      * together with the rows projected by withBalances() from that same history.
      * Returns [financeId => reasonCode] for restricted payment rows; omits rows with no advisory restriction.
      */
-    public function batchLedgerRestrictions(int $clinic, array $finances, string $today, ?array $paymentsByFinance = null): array
+    public function batchLedgerRestrictions(int $clinic, array $finances, string $today, ?array $paymentsByFinance = null,
+        ?StatementRefundEvidence $refunds = null): array
     {
         if ($paymentsByFinance === null) {
             $projection = new StandaloneReceiptProjection($this->db);
@@ -352,7 +353,9 @@ final class ReceiptAllocation
         }
         $candidates = array_diff_key($candidates, $reasons);
         if (!$candidates) return $reasons;
-        foreach ($this->refundBatches($clinic, array_keys($patientIds)) as $refundsByPatient) {
+        $batches = $refunds ? [$refunds->forCandidates($clinic, $candidates, $reasons)]
+            : $this->refundBatches($clinic, array_keys($patientIds));
+        foreach ($batches as $refundsByPatient) {
             foreach ($candidates as $fid => $receipt) {
                 $pid = (int) ($receipt['patient_id'] ?? 0);
                 if (empty($refundsByPatient[$pid])) {
@@ -466,16 +469,18 @@ final class ReceiptAllocation
         return $credits;
     }
 
-    public function patientCreditState(int $clinic, array $documents, string $today, array $payments): array
+    public function patientCreditState(int $clinic, array $documents, string $today, array $payments,
+        ?StatementRefundEvidence $refunds = null): array
     {
         $grouped = [];
         foreach ($payments as $row) $grouped[$row['finance_id']][] = $row;
-        return $this->projectedCreditState($clinic, $documents, $today, $grouped);
+        return $this->projectedCreditState($clinic, $documents, $today, $grouped, $refunds);
     }
 
-    private function projectedCreditState(int $clinic, array $documents, string $today, array $grouped): array
+    private function projectedCreditState(int $clinic, array $documents, string $today, array $grouped,
+        ?StatementRefundEvidence $refunds = null): array
     {
-        $restrictions = $this->batchLedgerRestrictions($clinic, $documents, $today, $grouped);
+        $restrictions = $this->batchLedgerRestrictions($clinic, $documents, $today, $grouped, $refunds);
         return [$this->patientCredits($clinic, $documents, $today, $restrictions), $restrictions, $grouped];
     }
 

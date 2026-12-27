@@ -186,7 +186,8 @@ final class FinanceStatementReadService
         }
         // Closing correction credit comes from the same dated position as gross debt.
         $credit = $kind === 'patient' ? ", CASE WHEN payment_status='cancelled' THEN 0
-            WHEN history_unknown OR payment_count<>all_payment_count THEN NULL ELSE patient_credit END invoice_credit" : '';
+            WHEN history_unknown OR payment_count<>all_payment_count THEN NULL ELSE patient_credit END invoice_credit,
+            IF(payment_status='cancelled',0,1) active_invoice" : '';
         $rows = "SELECT id, id finance_id, transaction_id,
                 COALESCE(transaction_date,DATE(created_at)) document_date,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining,
@@ -317,18 +318,25 @@ final class FinanceStatementReadService
                 return compact('account', 'scope', 'base', 'statement');
             }
             $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
+            $currentPatient = $kind === 'patient' && !$explicitEnd && $end === '9999-12-31';
             $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
-                $withSettlements, $page, $eventPage, $currency, $emit);
+                $withSettlements, $page, $eventPage, $currency, $emit, $currentPatient);
             if ($kind === 'patient') {
                 // An explicit cutoff, even the sentinel date, cannot use today's free funds.
                 $current = null;
-                if (!$explicitEnd && $end === '9999-12-31') {
+                if ($currentPatient) {
                     $trail = new MoneyTrailService($this->db, false);
                     $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+                    $refunds = $this->db->table('finances')
+                        ->select('id, source_entity_type, source_entity_id, paid_date, transaction_date, created_at')
+                        ->where(['clinic_id'=>$clinic, 'patient_id'=>$scope, 'transaction_type'=>'refund'])
+                        ->where('payment_status !=', 'cancelled')->orderBy('source_entity_id')->getCompiledSelect();
+                    $evidence = new StatementRefundEvidence($clinic, $scope, $this->stream($refunds, self::PAGE_SIZE));
                     $current = FinanceDocumentSummary::statementAccount($statement, $base,
-                        $trail->statementReceipts($clinic, $scope, $base, $today));
+                        $trail->statementReceipts($clinic, $scope, $base, $today, $evidence));
                 }
                 $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement, $current);
+                unset($statement['invoice_credit'], $statement['invoice_complete']);
             }
             return compact('account', 'scope', 'base', 'statement');
         });
@@ -356,7 +364,7 @@ final class FinanceStatementReadService
     }
 
     private function readStatement(int $clinic, string $kind, int|string $account, string $start, string $end, string $baseCurrency, bool $withSettlements = false,
-        ?int $page = null, int $eventPage = 1, string $currency = '', ?callable $emit = null): array
+        ?int $page = null, int $eventPage = 1, string $currency = '', ?callable $emit = null, bool $currentPatient = false): array
     {
         if ($emit && $page !== null) {
             throw new \InvalidArgumentException('Export requires complete statement scope.');
@@ -379,11 +387,10 @@ final class FinanceStatementReadService
         $unit = FinanceBookedCurrency::normalizedUnit('currency');
         $before = $openingGap ? 'NULL' : "IF(currency='UNKNOWN' OR opening_unknown, NULL, opening_amount)";
         $after = $closingGap ? 'NULL' : "IF(currency='UNKNOWN' OR closing_unknown, NULL, closing_amount)";
-        $patient = $kind === 'patient' && $end === '9999-12-31';
-        $creditColumn = $patient ? ', invoice_credit' : '';
-        $closingCredit = $patient ? ', MAX(IF(final_position, invoice_credit, NULL)) invoice_credit' : '';
-        $creditTotal = $patient ? 'IF(COUNT(invoice_credit) OVER bucket=COUNT(*) OVER bucket,
-            SUM(invoice_credit) OVER bucket,NULL) total_credit,' : '';
+        $creditColumn = $currentPatient ? ', invoice_credit, active_invoice' : '';
+        $closingCredit = $currentPatient ? ', MAX(IF(final_position, invoice_credit, NULL)) invoice_credit, MAX(IF(final_position,active_invoice,0)) active_invoice' : '';
+        $creditTotal = $currentPatient ? 'IF(COUNT(invoice_credit) OVER bucket=COUNT(*) OVER bucket,
+            SUM(invoice_credit) OVER bucket,NULL) total_credit, SUM(active_invoice) OVER () active_count,' : '';
         $balances = "SELECT id, finance_id, transaction_id, document_date, currency,
                 {$before} opening, {$after} closing{$creditColumn} FROM (
             SELECT id, MAX(finance_id) finance_id,
@@ -431,13 +438,17 @@ final class FinanceStatementReadService
             ) ranked WHERE currency_row=1 OR ({$range}) ORDER BY seq";
         $totals = $rows = [];
         $invoiceCredit = [];
+        $activeCount = 0;
         $count = $delivered = 0;
         foreach ($this->stream($documents, $page === null ? 150 : $size) as $batch) {
             $detail = [];
             foreach ($batch as $row) {
                 $count = (int) $row['eligible_count'];
                 if ($row['currency_row'] == 1) {
-                    if ($patient) $invoiceCredit[$row['currency']] = $row['total_credit'];
+                    if ($currentPatient) {
+                        $invoiceCredit[$row['currency']] = $row['total_credit'];
+                        $activeCount = (int)$row['active_count'];
+                    }
                     $totals[$row['currency']] = self::amounts([
                         'opening' => $row['total_opening'], 'movement' => $row['total_movement'], 'closing' => $row['total_closing'],
                     ]);
@@ -481,7 +492,16 @@ final class FinanceStatementReadService
             . ($currency === '' ? '' : " AND {$unit}=" . $this->db->escape($currency))
             . ' ORDER BY event_date DESC, source_rank ASC, id DESC';
         $result = compact('totals', 'currencies');
-        if ($patient) $result['invoice_credit'] = $invoiceCredit;
+        if ($currentPatient) {
+            // A legacy invoice can lack both issuance and creation dates. Never infer a date or alter
+            // the dated rows. Compare aggregate coverage, including authoritative transfer dates.
+            $sourceCount = $this->db->table('finances')
+                ->where(['clinic_id'=>$clinic, 'patient_id'=>$account, 'transaction_type'=>'invoice'])
+                ->groupStart()->where('payment_status', null)->orWhere('payment_status !=', 'cancelled')->groupEnd()
+                ->countAllResults();
+            $result['invoice_credit'] = $invoiceCredit;
+            $result['invoice_complete'] = $sourceCount === $activeCount;
+        }
         $result['undated_expense_cash'] = $cash->hasUndatedExpenseCash($clinic, $scope);
         $result += ['rows' => $rows, 'rows_count' => $count, 'rows_page' => $number, 'events' => []];
         $count = $currency === '' ? array_sum($eventCounts) : ($eventCounts[$currency] ?? 0);

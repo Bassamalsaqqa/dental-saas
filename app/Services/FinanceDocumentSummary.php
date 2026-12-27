@@ -295,7 +295,7 @@ final class FinanceDocumentSummary
     public static function statementAccount(array $statement, string $base, iterable $batches): array
     {
         $unit = array_key_first($statement['totals']);
-        $valid = $statement['currencies'] === [$unit] && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
+        $valid = $statement['invoice_complete'] && $statement['currencies'] === [$unit] && ProviderCurrencySummary::currency($unit) !== 'UNKNOWN';
         $invoice = $statement['invoice_credit'];
         $hasEvidence = (bool)$invoice;
         if (($invoice && !isset($invoice[$unit])) || !isset($statement['totals'][$unit]['closing'])) $valid = false;

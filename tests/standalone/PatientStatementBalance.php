@@ -11,7 +11,7 @@ function check(bool $ok): void { if (!$ok) throw new RuntimeException('Patient s
 $invoice = ['id'=>4, 'transaction_type'=>'invoice','total_amount'=>'8600.00','booked_currency'=>'ILS'];
 $receipt = ['id'=>1,'transaction_type'=>'payment','total_amount'=>'890.00','booked_currency'=>'ILS'];
 $position = ['id'=>4,'currency'=>'ILS','remaining'=>'8600.00','history_unknown'=>0,'payment_count'=>0];
-$statement = ['currencies'=>['ILS'],'totals'=>['ILS'=>['closing'=>'8600.00']],'rows'=>[]];
+$statement = ['invoice_complete'=>true, 'currencies'=>['ILS'],'totals'=>['ILS'=>['closing'=>'8600.00']],'rows'=>[]];
 $account = static fn($docs, $positions, $credits) => FinanceDocumentSummary::patientAccount(
     $docs, [], $positions, 'ILS', '2026-12-26', $credits
 );
@@ -59,4 +59,9 @@ foreach ([[$verified,$unknown],[$unknown,$verified],[$verified,[[],['USD'],false
 check($fold(['invoice_credit'=>['ILS'=>null]] + $statement, [$verified]) === ['verified_receipts'=>['ILS'=>'890.00']]);
 check($fold(['invoice_credit'=>[],'totals'=>['ILS'=>['closing'=>0]]] + $statement, [$verified])['net_cents'] === -89000);
 check($fold($positionTotals, [])['net_cents'] === 780000);
+// A second undated 8,600 invoice is absent from the dated projection. Never present 6,910 as complete.
+$gap = ['invoice_complete'=>false, 'invoice_credit'=>['ILS'=>'0.00']] + $statement;
+$recovered = [$account([$advance], [], [2=>80000]), ['ILS'], true];
+$unknownNet = $summary($fold($gap, [$verified, $recovered]));
+check(isset($unknownNet['notice']) && !isset($unknownNet['net']) && $unknownNet['verified_receipts'] === ['ILS'=>'1690.00']);
 echo "Patient statement balances passed\n";

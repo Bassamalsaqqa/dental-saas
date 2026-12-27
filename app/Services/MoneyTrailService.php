@@ -104,7 +104,7 @@ class MoneyTrailService
     }
 
     /** Current statement credit needs complete children per receipt but no invoice or clinical trail. */
-    public function statementReceipts(int $clinic, int $patient, string $base, string $today): \Generator
+    public function statementReceipts(int $clinic, int $patient, string $base, string $today, StatementRefundEvidence $refunds): \Generator
     {
         $booking = (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at');
         $projection = new StandaloneReceiptProjection($this->db);
@@ -125,20 +125,21 @@ class MoneyTrailService
                 foreach ($group as $child) $payments[] = $child + ['transaction_type'=>'payment'];
             }
             $batch = $this->patientLedgerAccount($clinic, $patient, $base, $today,
-                ['finance_rows'=>$documents, 'payment_rows'=>$payments])['patientAccount'];
+                ['finance_rows'=>$documents, 'payment_rows'=>$payments], $refunds)['patientAccount'];
             // A batch of refunds alone has no balance. Its units still constrain the account.
             yield [$batch, array_unique(array_column($rows, 'booked_currency')), in_array('payment', array_column($rows, 'transaction_type'), true)];
         } while (count($rows) === FinanceStatementReadService::PAGE_SIZE);
     }
 
     /** Complete ledger or balance-only trail. Never pass a timeline page. */
-    public function patientLedgerAccount(int $clinic, int $patient, string $base, string $today, array $trail): array
+    public function patientLedgerAccount(int $clinic, int $patient, string $base, string $today, array $trail,
+        ?StatementRefundEvidence $refunds = null): array
     {
         [$finances, $invoiceIds, $financeSettlements] = self::patientLedgerRows($trail);
         $positions = $invoiceIds
             ? (new FinanceObligationReadService($this->db))->patientPositions($clinic, $patient, array_keys($invoiceIds)) : [];
         [$receiptCredits, $receiptRestrictions, $paymentsByFinance] = (new ReceiptAllocation($this->db))
-            ->patientCreditState($clinic, $finances, $today, $trail['payment_rows'] ?? []);
+            ->patientCreditState($clinic, $finances, $today, $trail['payment_rows'] ?? [], $refunds);
         $patientAccount = FinanceDocumentSummary::patientAccount(
             $finances, $financeSettlements, $positions, $base, $today, $receiptCredits
         );
