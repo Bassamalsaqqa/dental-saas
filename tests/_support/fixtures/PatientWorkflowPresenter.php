@@ -50,7 +50,7 @@ function workflow_cancel($fallback, $returnTo = null) {
     return base_url($fallback);
 }
 function workflow_back($fallback, $returnTo = null) {
-    if (defined('PATIENT_HISTORY_FIXTURE')) {
+    if (defined('PATIENT_HISTORY_FIXTURE') || ($GLOBALS['moneyVariant'] ?? '') === 'visit-return') {
         return (new \App\Services\NavigationService())->previousSafe($fallback, $returnTo);
     }
     return base_url($fallback);
@@ -273,6 +273,7 @@ if (str_starts_with($pageType, 'visit')) {
         'status'=>in_array($moneyVariant, ['no_show', 'cancelled', 'completed'], true) ? $moneyVariant : 'confirmed', 'appointment_date'=>'2026-12-18', 'appointment_time'=>'09:00',
         'appointment_type'=>'consultation', 'duration'=>30, 'chair_name'=>'Room 1',
     ];
+    if ($moneyVariant === 'visit-return') $visit['id'] = 305;
     $visitExam = ['clinic_id'=>1, 'appointment_id'=>301] + $examination;
     $contextual = ['id'=>203,'examination_id'=>'EXAM-203','appointment_id'=>302] + $visitExam;
     $candidates = match ($moneyVariant) {
@@ -298,7 +299,8 @@ if (str_starts_with($pageType, 'visit')) {
             'clinical_procedure_id'=>$moneyVariant === 'procedure' ? 43 : null,
         ]],
         'visit-detail'=>['appointment/show', ['appointment'=>$visit,
-            'return_to'=>$moneyVariant === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : null,
+            'return_to'=>$moneyVariant === 'visit-return' ? $argv[5]
+                : ($moneyVariant === 'no_show' ? 'appointments?view=all&status=recent_missed&page=2' : null),
             'encounter_action'=>(new \App\Services\ClinicalEncounterActionResolver())->resolve(
                 1, $visit, $candidates, has_permission('examinations','view'), has_permission('examinations','create'),
                 'appointment/301', has_permission('patients','view')

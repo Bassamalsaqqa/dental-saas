@@ -71,6 +71,11 @@ async function check(browser, locale, javaScriptEnabled) {
             return route.fulfill({contentType:'text/html', body:'', headers:{Refresh:'0; url=/appointments?'+filters}});
         }
         if (url.origin !== origin || request.method() !== 'GET') return route.abort();
+        if (url.pathname === '/appointment/305') {
+            const body = execFileSync('php', ['tests/_support/fixtures/PatientWorkflowPresenter.php',
+                locale, 'visit-detail', role, 'visit-return', url.searchParams.get('return_to')], {encoding:'utf8'});
+            return route.fulfill({body, contentType:'text/html;charset=utf-8'});
+        }
         if (url.pathname === '/appointments') {
             const query = {view:'', date:today, status:'', page:1, empty:false, ...Object.fromEntries(url.searchParams)};
             query.search = query.search_ref === searchRef ? submissions.at(-1)?.search ?? '' : '';
@@ -204,7 +209,15 @@ async function check(browser, locale, javaScriptEnabled) {
     if (javaScriptEnabled) {
         for (const [width, view, selector] of [[390,'','.visit-agenda'],[820,'','.visit-board'],[390,'all','.visit-registry']]) {
             await page.setViewportSize({width,height:844});
-            await page.goto(origin+'/appointments?view='+view+'&date='+(width===820?date:today)+'&search_ref='+searchRef+'&page=2#visit-305');
+            const params = {view, date, search_ref:searchRef, status:'booked', ...(view ? {page:'2'} : {})};
+            await page.goto(origin+'/appointments?'+new URLSearchParams(params));
+            await page.locator(selector+' a[href*="/appointment/305?"]').press('Enter');
+            await page.waitForURL(url => url.pathname === '/appointment/305');
+            assert(!decodeURIComponent(page.url()).includes(search));
+            await page.locator('nav.care-actions a[href*="/appointments?"]').press('Enter');
+            await page.waitForURL(url => url.pathname === '/appointments' && url.hash === '#visit-305');
+            assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), params);
+            assert.equal(await page.locator('#visit-search').inputValue(),search);
             const target = page.locator(selector+' a[href*="/appointment/305?"]:focus');
             await target.waitFor();
             assert(await target.evaluate(link => {
