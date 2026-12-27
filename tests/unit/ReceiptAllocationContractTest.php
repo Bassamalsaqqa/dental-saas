@@ -1323,7 +1323,7 @@ SQL;
         };
 
         $makeDb = function (array $fixtures) use ($makeResult): array {
-            $queries = [];
+            $queries = new \ArrayObject();
             $tablesPresent = $fixtures['tables'] ?? [
                 'provider_payouts',
                 'invoice_corrections',
@@ -1332,7 +1332,7 @@ SQL;
             ];
             $tableData = $fixtures['data'] ?? [];
 
-            $makeBuilder = function (string $table) use (&$queries, $tableData, $makeResult): object {
+            $makeBuilder = function (string $table) use ($queries, $tableData, $makeResult): object {
                 return new class($table, $queries, $tableData, $makeResult) {
                     private array $where = [];
                     private array $whereIn = [];
@@ -1340,7 +1340,7 @@ SQL;
                     private bool $inGroup = false;
                     public function __construct(
                         private string $table,
-                        private array &$queries,
+                        private \ArrayObject $queries,
                         private array $tableData,
                         private \Closure $makeResult,
                     ) {}
@@ -1406,11 +1406,11 @@ SQL;
             $db->method('fieldExists')->willReturn(true);
             $db->method('escapeIdentifiers')->willReturnCallback(static fn(string $id): string => $id);
             $db->method('table')->willReturnCallback(static fn(string $t): object => $makeBuilder($t));
-            $db->method('query')->willReturnCallback(static function (string $sql) use (&$queries, $tableData, $makeResult): object {
+            $db->method('query')->willReturnCallback(static function (string $sql) use ($queries, $tableData, $makeResult): object {
                 $queries[] = ['sql' => $sql];
                 return ($makeResult)($tableData['__projection'] ?? []);
             });
-            return [$db, &$queries];
+            return [$db, $queries];
         };
 
         $today = '2026-12-22';
@@ -1520,12 +1520,28 @@ SQL;
         self::assertFalse($byId[112]['eligible']);
         self::assertSame('destRestricted', $byId[112]['ineligible_reason']);
 
+        $assertReads = static function (int $projections) use ($matrixQueries): void {
+            $reads = $matrixQueries->exchangeArray([]);
+            self::assertCount(7 + $projections, $reads);
+            self::assertCount($projections, array_column($reads, 'sql'));
+            foreach ($reads as $q) {
+                if (isset($q['table'])) {
+                    self::assertSame(7, $q['where']['clinic_id'] ?? null, "Table {$q['table']} query must be clinic-scoped.");
+                } else {
+                    self::assertStringContainsString('f.clinic_id=7', $q['sql']);
+                    self::assertStringContainsString('f.patient_id=11', $q['sql']);
+                }
+            }
+        };
+        $assertReads(1);
+
         // Reusing the patient projection skips SQL only. Destination restrictions still apply.
         $matrixDb->expects(self::never())->method('query');
         $positions = array_column(array_map($makeProj, $matrixIds), null, 'id');
         $positions[111]['cached_balance'] = '140.00';
         $service = new ReceiptAllocation($matrixDb);
         self::assertSame($annotated, $service->annotateChoices(7, 11, 'ILS', $today, $choices, $positions));
+        $assertReads(0);
         foreach ([
             [], [101=>$makeProj(101, ['invalid'=>1, 'history_unknown'=>0])],
             [101=>$makeProj(101, ['patient_id'=>12])], [101=>$makeProj(101, ['currency'=>'USD'])],
@@ -1535,14 +1551,7 @@ SQL;
         ] as $stale) {
             $result = $service->annotateChoices(7, 11, 'ILS', $today, ['rows'=>[['id'=>101]]], $stale);
             self::assertFalse($result['rows'][0]['eligible']);
-        }
-
-        // Constant batched query count and clinic scoping on every table query.
-        self::assertLessThanOrEqual(8, count($matrixQueries), 'annotateChoices must stay batched (O(1) queries per page).');
-        foreach ($matrixQueries as $q) {
-            if (isset($q['table'])) {
-                self::assertSame(7, $q['where']['clinic_id'] ?? null, "Table {$q['table']} query must be clinic-scoped.");
-            }
+            $assertReads(0);
         }
     }
 
