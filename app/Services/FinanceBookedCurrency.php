@@ -259,17 +259,19 @@ final class FinanceBookedCurrency
         $raw = "JSON_EXTRACT({$json}, '$.receipt_id')";
         $recorded = self::recorded('booking');
         $units = implode("','", self::UNITS);
+        $actions = implode("','", self::BOOKING_EVENTS);
+        // Filter before materialization. Keep the column collation so the binary check below sees malformed variants.
         $events = "(SELECT booking.clinic_id, booking.entity_id, booking.action,
                     booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' malformed,
                     {$raw} receipt_json, {$recorded} recorded_unit,
                     IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL) verified_unit,
                     JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency')) unit_type
-                FROM {$audit} booking WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance')";
+                FROM {$audit} booking WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance'
+                    AND booking.action IN ('{$actions}'))";
         $raw = 'booking.receipt_json';
         $proved = "JSON_UNQUOTE({$raw})";
         $absent = "COALESCE(JSON_TYPE({$raw}), 'NULL')='NULL'";
         $recorded = 'booking.recorded_unit';
-        $actions = implode("','", self::BOOKING_EVENTS);
         $settings = $this->db->escapeIdentifiers($this->db->prefixTable('settings'));
         $matches = [];
         foreach (self::SETTLEMENT_TYPES as $event=>$types) {
@@ -279,7 +281,6 @@ final class FinanceBookedCurrency
         $expense = "BINARY doc.transaction_type='expense'";
         $emptyEdit = "BINARY booking.action='update' AND JSON_TYPE({$raw})='NULL'
             AND booking.unit_type='NULL' AND {$expense}";
-        // Keep the collation-aware join so malformed variants cannot disappear into dated fallback.
         $invalid = "CASE
             WHEN booking.action IS NOT NULL AND BINARY booking.action NOT IN ('{$actions}') THEN 1
             WHEN booking.malformed THEN 1
@@ -326,7 +327,7 @@ final class FinanceBookedCurrency
                 HAVING COUNT(*)=1 AND BINARY MAX(setting_value) IN ('{$units}')
                     AND MAX(COALESCE(updated_at,created_at))>'0000-00-00 00:00:00') pref ON 1=1
             LEFT JOIN {$events} booking ON booking.clinic_id=doc.clinic_id
-                AND booking.entity_id=doc.id AND booking.action IN ('{$actions}')
+                AND booking.entity_id=doc.id
             LEFT JOIN {$payments} paid ON paid.clinic_id=doc.clinic_id AND paid.finance_id=doc.id
                 AND paid.id=CAST(IF({$proved} REGEXP '^[1-9][0-9]{0,18}$', {$proved}, NULL) AS UNSIGNED)
                 AND paid.id BETWEEN 1 AND ".PHP_INT_MAX." AND BINARY {$proved}=CAST(paid.id AS CHAR)
