@@ -19,6 +19,6 @@ $href = site_url('patient/'.$offer['patient'].'/credit').($query ? '?'.$query : 
     <?php if (!empty($offer['modal'])): ?></button><?php else: ?></a><?php endif ?>
 <?php else: ?>
     <span data-credit-offer tabindex="-1"><?= esc(lang('ReceiptLink.availableCredit')) ?>
-        <bdi dir="ltr"><?= esc($offer['available'] === null ? lang('Finance.providerCurrencyUnavailable') : $offer['available'].' '.$offer['unit']) ?></bdi>
+        <bdi dir="ltr"><?= esc($offer['available'] === null ? lang('Finance.currentBalanceUnavailable') : $offer['available'].' '.$offer['unit']) ?></bdi>
         · <?= esc(lang('ReceiptLink.creditAccess')) ?></span>
 <?php endif ?>

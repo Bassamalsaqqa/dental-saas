@@ -594,6 +594,18 @@ test('unavailable, uncertain, incompatible and zero are distinct and offer recov
     }
 });
 
+for (const locale of ['en', 'ar']) test(locale + ' scoped credit links and finance-only focus', () => {
+    const render = mode => execFileSync('php', [join(root, 'tests/_support/fixtures/FinanceReceiptPresenter.php'), locale, mode], {encoding:'utf8'});
+    assert.match(render('visit-credit'), /patient\/42\/credit\?invoice=17"/);
+    const allowed = render('receive-credit');
+    assert.match(allowed, /aria-describedby="receive-patient receive-invoice-17"\s+data-credit-offer[^>]*autofocus/);
+    const restricted = render('receive-restricted');
+    assert.doesNotMatch(restricted, /patient\/42\/credit|currency mismatch|اختلاف العملات/);
+    assert.match(restricted, locale === 'en' ? /Current balance unavailable/ : /الرصيد الحالي غير متاح/);
+    assert.match(restricted, /class="button primary"[^>]*#record-payment" autofocus/);
+    assert.equal(restricted.match(/autofocus/g).length, 1);
+});
+
 for (const locale of ['en', 'ar']) test(locale + ' existing payment form receives only the compatible draft', () => {
     const html = execFileSync('php', [join(root, 'tests/_support/fixtures/FinanceReceiptPresenter.php'), locale, 'receipt-draft'],
         {encoding:'utf8'}).split('<form id="invoicePaymentForm"')[1].split('</form>')[0];

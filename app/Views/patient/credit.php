@@ -4,8 +4,8 @@ use App\Services\ProviderCurrencySummary;
 
 helper('asset');
 $t = static fn(string $key): string => esc(lang('ReceiptLink.'.$key));
-$money = static fn(int $cents): string => esc(ProviderCurrencySummary::native(
-    $cents <= Money::MAX_CENTS ? Money::decimal($cents) : null, $unit));
+$money = static fn(int $cents): string => esc($cents <= Money::MAX_CENTS
+    ? ProviderCurrencySummary::native(Money::decimal($cents), $unit) : lang('Finance.currentBalanceUnavailable'));
 $path = 'patient/'.(int)$patient['id'].'/credit';
 $back = site_url($return).'#account-credit';
 $retry = !empty($retry);

@@ -19,7 +19,13 @@ function lang($key, $params = []) {
     foreach ($params as $field => $value) $message = str_replace('{' . $field . '}', $value, $message);
     return $message;
 }
-function view($name, $data = []) { return ''; }
+function view($name, $data = []) {
+    if ($name !== 'finance/partials/credit_offer') return '';
+    $offer = $data['offer'];
+    ob_start();
+    include APPPATH.'Views/finance/partials/credit_offer.php';
+    return ob_get_clean();
+}
 function config($name) { return (object) ['enabled' => false]; }
 function asset_version($path) { return 'fixture'; }
 function csrf_field() { return '<input type="hidden" name="csrf" value="synthetic">'; }
@@ -103,6 +109,15 @@ class ReceiptView
             }
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
+        }
+        if (in_array($mode, ['receive-credit','receive-restricted','visit-credit'], true)) {
+            $creditOffer = ['patient'=>42, 'targets'=>[17, 29], 'canApply'=>$mode !== 'receive-restricted',
+                'unit'=>'ILS', 'available'=>null];
+            if ($mode === 'visit-credit') {
+                echo view('finance/partials/credit_offer', ['offer'=>$creditOffer]);
+                return;
+            }
+            $mode = 'receive';
         }
         if (in_array($mode, ['receive', 'patient', 'provider', 'print'], true)) {
             $kind = $mode === 'provider' ? 'provider' : 'patient';
