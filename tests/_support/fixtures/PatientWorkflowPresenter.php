@@ -40,7 +40,7 @@ function base_url($path = '') {
     return 'http://127.0.0.1:57526/' . ltrim($path, '/');
 }
 function workflow_context_url($path, $returnTo = null) {
-    if (defined('PATIENT_HISTORY_FIXTURE') || str_starts_with($GLOBALS['pageType'], 'visit')) {
+    if (defined('PATIENT_HISTORY_FIXTURE') || str_starts_with($GLOBALS['pageType'], 'visit') || str_contains($path, '?versions=')) {
         if ($returnTo === null && $GLOBALS['pageType'] === 'visit-detail') $returnTo = 'appointment/301';
         return (new \App\Services\NavigationService())->withReturnTo($path, $returnTo);
     }

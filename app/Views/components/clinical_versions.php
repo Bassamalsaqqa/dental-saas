@@ -1,5 +1,8 @@
 <?php
-$historyUrl = static fn(int $page) => esc($versions['path'].'?versions='.$page.'#versions', 'attr');
+$historyUrl = static function (int $page) use ($versions, $return_to) {
+    $path = $versions['path'].'?versions='.$page;
+    return esc(($return_to ? workflow_context_url($path, $return_to) : $path).'#versions', 'attr');
+};
 $page = $versions['page'];
 $title = lang($versions['kind'] === 'examination' ? 'ClinicalReview.drafts' : 'ClinicalReview.versions');
 ?>

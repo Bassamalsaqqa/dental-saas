@@ -27,6 +27,25 @@ function clinicalHtml(string $html, array $checks): void
     }
     clinicalCheck(!str_contains($html, 'ClinicalReview.'), 'Missing translation');
 }
+require_once APPPATH.'Services/NavigationService.php';
+foreach (['prescription','treatment','examination'] as $kind) {
+    $path = site_url("$kind/301");
+    $return_to = 'appointments?date=2026-12-17&page=2';
+    foreach ([0=>[1], 2=>[1,3]] as $number=>$targets) {
+        $versions = compact('path','kind') + ['page'=>$number, 'entries'=>[], 'more'=>true];
+        ob_start();
+        require APPPATH.'Views/components/clinical_versions.php';
+        $links = html_entity_decode(ob_get_clean());
+        foreach ($targets as $target) {
+            $url = "$path?versions=$target&return_to=".rawurlencode($return_to).'#versions';
+            clinicalCheck(str_contains($links, 'href="'.$url.'"'), 'History keeps the calling list');
+            parse_str(parse_url($url, PHP_URL_QUERY), $query);
+            clinicalCheck((new \App\Services\NavigationService())->previousSafe($kind.'s', $query['return_to'])
+                === base_url($return_to), 'Back after pagination');
+        }
+    }
+}
+unset($return_to, $versions);
 $permissionMode = 'all';
 $locked = false;
 $session = new RecoverySession();
