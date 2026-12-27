@@ -3780,6 +3780,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             @$dom->loadHTML('<?xml encoding="UTF-8">' . $list->response()->getBody());
             $rows = new \DOMXPath($dom);
             $targetRow = '//tr[.//span[normalize-space(.)="' . $this->prefix . '-target@example.test"]]';
+            self::assertSame(1, $rows->query($targetRow . '//a[@class="staff-primary" and contains(@href,"/users/' . $this->target . '")]')->length,
+                'The directory must render the staff profile link, even when the error fallback also returns HTTP 200.');
             self::assertSame(lang('UserRole.inactiveMembership', [], $locale),
                 trim($rows->evaluate('string(' . $targetRow . '//span[@class="staff-badge inactive"])')));
             $config = $rows->query('//script[contains(@src,"/studio-email-check.js")]')->item(0);

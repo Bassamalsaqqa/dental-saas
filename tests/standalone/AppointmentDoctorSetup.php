@@ -111,6 +111,7 @@ namespace {
     define('APPPATH', dirname(__DIR__, 2).'/app/');
     require_once APPPATH.'Libraries/ApiRuntimeContext.php';
     require_once APPPATH.'Libraries/StudioContext.php';
+    require_once APPPATH.'Libraries/PersonNameSearch.php';
     require_once APPPATH.'Libraries/PatientRegistrationKey.php';
     function config($name) {
         if ($name !== 'Session') throw new RuntimeException('Unexpected config');

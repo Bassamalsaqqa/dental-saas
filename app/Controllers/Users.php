@@ -155,7 +155,7 @@ class Users extends BaseController
             }
             $data += [
                 'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties, 'roleChoices'=>$roleChoices,
-                'multipleRoles'=>!$doctorOnly && db_connect()->tableExists('clinic_membership_roles'),
+                'multipleRoles'=>db_connect()->tableExists('clinic_membership_roles'),
                 'title' => lang('UI.menuUserManagement'),
                 'bookable' => array_fill_keys($bookable, true),
                 'roles' => self::roleOptions($roles, $names),
@@ -337,7 +337,7 @@ class Users extends BaseController
             'languageRetry' => $doctorRetry['languageRetry'] ?? null,
             'defaultRole' => $defaultRole,
             'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties, 'roleChoices'=>$roleChoices,
-            'multipleRoles'=>db_connect()->tableExists('clinic_membership_roles'),
+            'multipleRoles'=>!$doctorOnly && db_connect()->tableExists('clinic_membership_roles'),
             'roles' => $roles,
             'departments' => $this->getDepartments(),
             'loadSelect2' => true,
