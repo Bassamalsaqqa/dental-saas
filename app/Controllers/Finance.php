@@ -2569,6 +2569,11 @@ class Finance extends BaseController
             'return_to' => $this->sanitizeInternalReturnTo(is_string($return) ? $return : null, ['patient', 'patients', 'finance'])
         ];
 
+        // Retry identity and note-only writes always use the original document.
+        if ($finance['transaction_type'] === 'invoice' && (new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance)) {
+            $data['finance'] = \App\Services\MoneyTrailService::concealDocument($finance);
+            $data['examinations'] = [];
+        }
         return FormRetry::render(session(), $retry, fn() => $this->view('finance/edit', $data));
     }
 

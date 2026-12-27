@@ -114,7 +114,14 @@ class Finance extends ResourceController
 
         $detail = $this->detail($row);
         $this->response->setHeader('ETag', $this->financeTag($row, $detail));
-        return $this->respond($detail);
+        return $this->respond($this->displayFinance((int)$clinicId, $detail));
+    }
+
+    /** Preserve the exact response fields and compute write preconditions from the original. */
+    private function displayFinance(int $clinic, array $row): array
+    {
+        $visible = (new \App\Services\MoneyTrailService($this->model->db))->displayDocuments($clinic, [$row])[0];
+        return array_intersect_key($visible, $row);
     }
 
     private function detail(array $row): array
@@ -252,7 +259,7 @@ class Finance extends ResourceController
                     throw new \RuntimeException('Unable to confirm prior transaction.');
                 }
                 $ownedTransaction = false;
-                return $this->respondCreated($creation['finance']);
+                return $this->respondCreated($this->displayFinance((int)$clinicId, $creation['finance']));
             }
             $base = (new \App\Services\FinanceBookedCurrency($db))->current($clinicId);
             $payload = \App\Services\FinanceApiMutationService::moneyFields($base, $payload) + $payload;
@@ -353,7 +360,7 @@ class Finance extends ResourceController
         try {
             $service = new \App\Services\FinanceApiMutationService($this->model->db, $this->model);
             $row = $service->updateFinance($clinicId, $id, $payload, $actorId, precondition: $this->precondition());
-            return $this->respond($row);
+            return $this->respond($this->displayFinance((int)$clinicId, $row));
         } catch (RecordChanged) {
             return $this->fail('Reload the finance entry before continuing.', 412, 'PRECONDITION_FAILED');
         } catch (\App\Services\FinanceNotFoundException $e) {

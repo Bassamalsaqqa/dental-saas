@@ -52,6 +52,20 @@ final class LegacyInvoiceSourceTest extends CIUnitTestCase
             self::assertSame($row['id'] > 5, $row['service_type'] === 'copied');
         }
         self::assertSame('copied', $rows[0]['description']);
+        foreach (['id','status','currency','net_production_amount'] as $field) {
+            $db->query("ALTER TABLE {$prefix}clinical_charge_lines ADD $field");
+        }
+        foreach (['payment_status','total_amount','amount_paid','balance_due','currency'] as $field) {
+            $db->query("ALTER TABLE {$prefix}finances ADD $field");
+        }
+        $db->query("UPDATE {$prefix}clinical_charge_lines SET id=rowid");
+        $db->query("CREATE TABLE {$prefix}finance_payments (id,clinic_id,finance_id)");
+        $db->resetDataCache();
+        $review = ExaminationError::review($db, 1, 9, 'tip');
+        self::assertSame([1,3], $review['charge_ids']);
+        self::assertSame([1,2,3,4,5], $review['document_ids']);
+        $db->query("INSERT INTO {$prefix}finance_payments VALUES (1,1,3)");
+        self::assertNotSame($review['revision'], ExaminationError::review($db, 1, 9, 'tip')['revision']);
         $db->close();
     }
 }

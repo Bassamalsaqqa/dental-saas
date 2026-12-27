@@ -89,14 +89,27 @@ final class ExaminationError
         if (!$patient) {
             throw new \DomainException('Missing examination patient.');
         }
+        // Include archived treatments. Both reviews read the same parents under the requested lock.
+        $treatments = array_column($read($db->table('treatments')->select('id')
+            ->where(['clinic_id'=>$clinic, 'patient_id'=>$patient, 'examination_id'=>$exam])->orderBy('id')), 'id');
         $charges = $db->table('clinical_charge_lines c')->select('c.id,c.status,c.finance_id,c.currency,c.net_production_amount,c.examination_id,c.treatment_id,c.source_entity_type,c.source_entity_id')
-            ->join('treatments t', 't.clinic_id=c.clinic_id AND t.id=c.treatment_id AND t.patient_id=c.patient_id', 'left')
-            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam);
+            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam);
+        if ($treatments) {
+            $charges->orWhereIn('c.treatment_id', $treatments)
+                ->orGroupStart()->where('c.source_entity_type', 'treatment')->whereIn('c.source_entity_id', $treatments)->groupEnd();
+        }
         self::orExamSource($charges, [$exam]);
         $charges = $read($charges->groupEnd()->orderBy('c.id'));
         $ids = array_filter(array_column($charges, 'finance_id'));
         $query = $db->table('finances')->select('id,payment_status,total_amount,amount_paid,balance_due,currency')
             ->where(['clinic_id'=>$clinic, 'patient_id'=>$patient])->groupStart()->where('examination_id', $exam);
+        if ($db->fieldExists('source_entity_type', 'finances') && $db->fieldExists('source_entity_id', 'finances')) {
+            $query->select('examination_id,source_entity_type,source_entity_id')
+                ->orGroupStart()->where('source_entity_type', 'examination')->where('source_entity_id', $exam)->groupEnd();
+            if ($treatments) {
+                $query->orGroupStart()->where('source_entity_type', 'treatment')->whereIn('source_entity_id', $treatments)->groupEnd();
+            }
+        }
         if ($ids) {
             $query->orWhereIn('id', $ids);
         }
