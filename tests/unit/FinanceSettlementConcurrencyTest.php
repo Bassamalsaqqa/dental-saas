@@ -223,21 +223,26 @@ final class FinanceSettlementConcurrencyTest extends PhaseBFixture
             }
             self::assertGreaterThan(0, min($ids));
             self::assertNotSame($ids[0], $ids[1]);
-            $statement = "SELECT * FROM `finances` WHERE clinic_id = {$this->clinic} AND id = $id FOR UPDATE";
+            $invoiceLock = "SELECT * FROM `finances` WHERE clinic_id = {$this->clinic} AND id = $id FOR UPDATE";
+            $clinicLock = "SELECT id FROM `clinics` WHERE id = {$this->clinic} FOR UPDATE";
             $deadline = hrtime(true) + 5_000_000_000;
             do {
-                $waiting = $observer->query('SELECT COUNT(DISTINCT r.trx_mysql_thread_id) AS n
-                    FROM information_schema.INNODB_LOCK_WAITS w
-                    JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id
-                    JOIN information_schema.INNODB_TRX b ON b.trx_id = w.blocking_trx_id
-                    WHERE r.trx_mysql_thread_id IN (?, ?) AND b.trx_mysql_thread_id = ? AND r.trx_query = ?',
-                    [...$ids, $blocker, $statement])->getRow('n');
-                if ((int) $waiting === 2) {
-                    break;
-                }
+                // Either worker can hold the clinic lock while waiting for the parent's invoice lock.
+                $chain = $observer->query('SELECT first_worker.trx_mysql_thread_id
+                    FROM information_schema.INNODB_LOCK_WAITS invoice_wait
+                    JOIN information_schema.INNODB_TRX parent_tx ON parent_tx.trx_id = invoice_wait.blocking_trx_id
+                    JOIN information_schema.INNODB_TRX first_worker ON first_worker.trx_id = invoice_wait.requesting_trx_id
+                    JOIN information_schema.INNODB_LOCK_WAITS clinic_wait ON clinic_wait.blocking_trx_id = first_worker.trx_id
+                    JOIN information_schema.INNODB_TRX second_worker ON second_worker.trx_id = clinic_wait.requesting_trx_id
+                    WHERE parent_tx.trx_mysql_thread_id = ?
+                      AND first_worker.trx_mysql_thread_id IN (?, ?) AND first_worker.trx_query = ?
+                      AND second_worker.trx_mysql_thread_id IN (?, ?) AND second_worker.trx_query = ?
+                      AND first_worker.trx_mysql_thread_id <> second_worker.trx_mysql_thread_id',
+                    [$blocker, ...$ids, $invoiceLock, ...$ids, $clinicLock])->getRowArray();
+                if ($chain) break;
                 usleep(150000);
             } while (hrtime(true) < $deadline);
-            self::assertSame(2, (int) $waiting, 'Both payment requests must wait on this invoice before release.');
+            self::assertNotEmpty($chain, 'Both workers must form the clinic-to-invoice wait chain before release.');
             self::assertTrue($this->db->transCommit());
             foreach ($workers as $i => $worker) {
                 $line = fgets($pipes[$i][1]);
