@@ -97,6 +97,12 @@ final class BookingCurrencyReviewTest extends TestCase
         $edit = ['action'=>'update','metadata'=>'{"booked_currency":null,"receipt_id":null}'] + $audit;
         self::assertSame('unresolved', $run([], [$setting], [$edit])['decision']);
         self::assertSame([], \App\Services\FinanceBookedCurrency::bookingProof([$edit], 'expense', []));
+        foreach ([$edit['metadata'], '{}', '{"receipt_id":null}', '{', null] as $metadata) {
+            self::assertNull(\App\Services\FinanceBookedCurrency::bookingProof([
+                ['action'=>'UPDATE','metadata'=>$metadata],
+            ], 'expense', []));
+        }
+        self::assertNull(\App\Services\FinanceBookedCurrency::bookingProof([[]], 'expense', []));
         foreach (['1x', true, 1.0, '01', '9999999999999999999999'] as $invalid) {
             try {
                 $run(['finance_id'=>$invalid]);
@@ -148,14 +154,21 @@ final class BookingCurrencyReviewTest extends TestCase
         $payment = ['finance_id'=>1,'type'=>'payment'] + $parent;
         $event = ['clinic_id'=>7,'entity_id'=>1,'entity_type'=>'finance','action'=>'currency_evidence'];
         $setting = ['clinic_id'=>7,'setting_key'=>'currency','setting_value'=>'ILS','created_at'=>'2026-09-19 00:00:00'];
-        $run = static fn(array $extra) => BookingCurrencyReview::group(7, [], $zone, $zone, $parent,
-            [$payment, ['id'=>2,'created_at'=>'2026-09-20 10:00:00'] + $payment], [$setting], [
+        $run = static fn(array $extra, ?array $settings = null) => BookingCurrencyReview::group(7, [], $zone, $zone, $parent,
+            [$payment, ['id'=>2,'created_at'=>'2026-09-20 10:00:00'] + $payment], $settings ?? [$setting], [
                 ['metadata'=>'{"booked_currency":"EUR"}'] + $event,
                 ['metadata'=>'{"booked_currency":"EUR","receipt_id":1}'] + $event, ...$extra]);
         foreach ([[], [['metadata'=>'{"booked_currency":"ILS","receipt_id":2}'] + $event]] as $extra) {
             $report = $run($extra);
             self::assertSame(['contradictory'=>3], $report['counts']);
             self::assertSame([], $report['totals_cents']);
+        }
+        foreach ([[], [$setting,$setting], [['setting_value'=>'XYZ'] + $setting]] as $settings) {
+            $report = $run([], $settings);
+            self::assertSame('unresolved', $report['decision']);
+            self::assertSame(['EUR','EUR',null], array_column($report['rows'], 'unit'));
+            self::assertSame(['document.invoice'=>['verified'=>['EUR'=>80000]],
+                'receipt.payment'=>['verified'=>['EUR'=>80000]]], $report['totals_cents']);
         }
         $recorded = $run([['metadata'=>'{"booked_currency":"EUR","receipt_id":2}'] + $event]);
         self::assertSame(['verified'=>3], $recorded['counts']);

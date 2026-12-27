@@ -8824,6 +8824,30 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         };
         $first = $add('2025-12-31','2026-01-01 00:00:00'); // Exactly the setting timestamp.
         $units = new \App\Services\FinanceBookedCurrency($db);
+        // Verify candidate selection against the actual action column collation.
+        foreach (['update','UPDATE'] as $action) {
+            foreach (['{"booked_currency":null,"receipt_id":null}'=>true, '{}'=>true,
+                '{"receipt_id":null}'=>true, '{"booked_currency":null}'=>false, '[]'=>false] as $metadata=>$valid) {
+                self::assertTrue($db->transBegin());
+                try {
+                    $db->table('finances')->insert(['transaction_id'=>'ST'.bin2hex(random_bytes(6)),
+                        'transaction_type'=>'expense','service_type'=>'other','payment_status'=>'pending',
+                        'total_amount'=>100,'amount_paid'=>0,'balance_due'=>100,
+                        'transaction_date'=>'2026-01-02','created_at'=>'2026-01-02 10:00:00'] + $common);
+                    $expense = (int)$db->insertID();
+                    $db->table('activity_logs')->insert(compact('action','metadata') + ['clinic_id'=>$this->clinic,
+                        'entity_type'=>'finance','entity_id'=>$expense,'user_id'=>$this->actor,'created_at'=>date('Y-m-d H:i:s')]);
+                    $candidate = $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+                        'id'=>$db->insertID(),'action'=>'update'])->countAllResults();
+                    $allowed = !$candidate || ($action === 'update' && $valid);
+                    $document = $db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$expense])->get()->getRowArray();
+                    self::assertSame($allowed ? 'ILS' : 'UNKNOWN', $units->documentUnit($this->clinic, $expense));
+                    self::assertSame([$expense=>$allowed], $units->compatibleActions($this->clinic, [$document], 'ILS'));
+                } finally {
+                    $db->transRollback();
+                }
+            }
+        }
         $record = function (string $unit, ?int $receipt = null) use ($db,$id): void {
             $db->table('activity_logs')->insert(['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,
                 'action'=>$receipt ? 'payment' : 'create','user_id'=>$this->actor,'created_at'=>date('Y-m-d H:i:s'),
@@ -8849,6 +8873,27 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $zone = new \DateTimeZone('UTC');
         $review = fn() => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id,
             [], $zone, $zone, previewOnly: true);
+        foreach ([['setting_value'=>'XYZ'], ['setting_key'=>'fixture_missing_currency']] as $change) {
+            self::assertTrue($db->transBegin());
+            try {
+                $db->table('settings')->where(['clinic_id'=>$this->clinic,'setting_key'=>'currency'])->update($change);
+                self::assertSame(['EUR','EUR'], $read());
+                self::assertNull($db->table('finance_payments fp')->select($units->receipt($this->clinic, 'fp').' AS unit', false)
+                    ->where(['fp.clinic_id'=>$this->clinic,'fp.id'=>$later])->get()->getRow('unit'));
+                self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$parent], 'EUR'));
+                foreach ([['2025-12-31',100,0,100], ['2026-01-02',100,1,200], ['2026-01-02',0,0,100]] as [$cutoff,$amount,$gap,$cash]) {
+                    $db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'id'=>$later])->update(['amount'=>$amount]);
+                    $sql = (new \App\Services\InvoiceCorrectionReadService($db))->datedReceivableProjection(
+                        $this->clinic, $cutoff, [$id]);
+                    $projected = $db->query($sql)->getRowArray();
+                    self::assertSame('EUR', $projected['booked_currency']);
+                    self::assertSame($gap, (int)$projected['currency_gap']);
+                    self::assertSame($cash, (int)$projected['cash']);
+                }
+            } finally {
+                $db->transRollback();
+            }
+        }
         foreach (['dated_setting','audit'] as $source) {
             if ($source === 'audit') $record('ILS',$later);
             self::assertSame(['UNKNOWN','UNKNOWN'], $read());

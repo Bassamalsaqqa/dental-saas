@@ -121,9 +121,10 @@ final class FinanceBookedCurrency
     {
         $proof = [];
         foreach ($events as $event) {
+            $action = $event['action'] ?? null;
+            if (!in_array($action, self::BOOKING_EVENTS, true)) return null;
             $raw = $event['metadata'] ?? null;
             $data = is_string($raw) ? json_decode($raw) : null;
-            $action = $event['action'];
             if ($raw !== null && !is_object($data)) return null;
             if (!$data || !property_exists($data, 'booked_currency')) {
                 if ($action === 'currency_evidence') return null;
@@ -268,9 +269,11 @@ final class FinanceBookedCurrency
         }
         $matches = implode(' OR ', $matches);
         $expense = "BINARY doc.transaction_type='expense'";
-        $emptyEdit = "booking.action='update' AND JSON_TYPE({$raw})='NULL'
+        $emptyEdit = "BINARY booking.action='update' AND JSON_TYPE({$raw})='NULL'
             AND JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency'))='NULL' AND {$expense}";
+        // Keep the collation-aware join so malformed variants cannot disappear into dated fallback.
         $invalid = "CASE
+            WHEN booking.action IS NOT NULL AND BINARY booking.action NOT IN ('{$actions}') THEN 1
             WHEN booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' THEN 1
             WHEN {$recorded} IS NULL THEN booking.action='currency_evidence'
             WHEN {$emptyEdit} THEN 0
