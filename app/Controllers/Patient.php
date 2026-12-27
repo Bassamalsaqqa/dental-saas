@@ -933,7 +933,7 @@ class Patient extends BaseController
                     return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $result['replayed'] ? 'creditReplayed' : 'creditSaved');
                 } catch (\App\Services\FinanceSettlementConflict $error) {
                     $message = $service::conflictMessageKey($error->reason);
-                    if (in_array($error->reason, ['CREDIT_PERIOD_CLOSED', 'CREDIT_REVIEW_REQUIRED'], true)) {
+                    if (in_array($error->reason, ['CREDIT_PERIOD_CLOSED', 'CREDIT_REVIEW_REQUIRED', 'CREDIT_ROLLED_BACK'], true)) {
                         unset($held['revision'], $held['retry']);
                         $held['display']['review'] = null;
                         session()->setTempdata($scope.$key, $held, 600);

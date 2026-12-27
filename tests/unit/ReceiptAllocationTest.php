@@ -2693,6 +2693,38 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $this->clinic, $invoice));
     }
 
+    public function testInterruptedCreditLookupPermitsOnlyExactRecovery(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(100);
+        $receipt = $this->record(50, true);
+        $path = "/patient/{$this->patient}/credit";
+        $html = $this->withSession()->get($path)->getBody();
+        self::assertSame(1, preg_match('/name="key" value="([a-f0-9]{32})"/', $html, $matches));
+        $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$receipt=>'50.00'], 'reason'=>lang('ReceiptLink.creditReason'),
+            'note'=>'', 'confirm'=>'1', 'key'=>$matches[1]];
+        $this->postFinance($path, $fields)->assertRedirect();
+        // Lose the acknowledgement and interrupt the first attempt to look up the prior result.
+        $interrupt = static function ($query) use ($fields) {
+            if (str_contains((string)$query, $fields['key']) && str_contains((string)$query, 'FOR UPDATE')) {
+                throw new \RuntimeException('Prior outcome unavailable');
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $interrupt);
+        try {
+            $retry = $this->postFinance($path, $fields)->getBody();
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $interrupt);
+        }
+        self::assertStringContainsString(lang('ReceiptLink.creditUncertain'), $retry);
+        $changed = ['amounts'=>[$receipt=>'49.00']] + $fields;
+        $denied = $this->postFinance($path, $changed)->getBody();
+        self::assertStringContainsString('value="50.00" readonly', $denied);
+        self::assertStringContainsString('name="key" value="'.$fields['key'].'"', $denied);
+        $this->postFinance($path, $fields)->assertRedirect();
+        self::assertCount(1, \App\Services\ReceiptAllocation::history($this->db, $this->clinic, $invoice));
+    }
+
     public function testCreditCannotCrossClinicDayOrActor(): void
     {
         $this->ensureLinkSchema();
@@ -2815,8 +2847,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             try {
                 $apply($revision);
                 self::fail('Expected rollback at '.$statement);
-            } catch (\RuntimeException $error) {
-                self::assertSame('Synthetic batch failure', $error->getMessage());
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame('CREDIT_ROLLED_BACK', $error->reason);
             } finally {
                 \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
             }

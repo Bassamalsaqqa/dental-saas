@@ -61,6 +61,7 @@ final class ReceiptAllocation
     public static function conflictMessageKey(string $reason): string
     {
         return match ($reason) {
+            'CREDIT_ROLLED_BACK' => 'creditRolledBack',
             'CREDIT_PERIOD_CLOSED' => 'creditPeriodClosed',
             'CREDIT_REVIEW_REQUIRED' => 'creditReviewRequired',
             'RECEIPT_LINKS_DISABLED' => 'writesDisabled',
@@ -2353,9 +2354,13 @@ final class ReceiptAllocation
             return ['replayed'=>false];
         } catch (FinanceSettlementConflict $error) {
             throw $error;
-        } catch (\DomainException $error) {
+        } catch (\Throwable $error) {
             if (!isset($rollbackReason) || !$this->db->transDepth || !$this->db->transRollback()) {
                 throw new \RuntimeException('Credit outcome unknown', 0, $error);
+            }
+            if (!$error instanceof \DomainException) {
+                log_message('warning', 'Patient credit rolled back: {type}', ['type'=>get_class($error)]);
+                $rollbackReason = 'CREDIT_ROLLED_BACK';
             }
             throw new FinanceSettlementConflict($rollbackReason);
         } finally {

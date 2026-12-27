@@ -8,6 +8,7 @@ return [
     'separatePayment' => 'Advance or separate payment',
     'creditReason' => 'Apply patient credit to the invoice',
     'creditSaved' => 'Credit applied. No new payment was recorded.',
+    'creditRolledBack' => 'No credit was applied. Review your amounts and try again.',
     'creditPeriodClosed' => 'No credit was applied. Today is in a closed period. Ask the clinic manager to review the period.',
     'creditReviewRequired' => 'No credit was applied. Check the invoice, receipt balances and currency with the clinic manager before reviewing again.',
     'creditUncertain' => 'We couldn’t confirm the result. Retry this exact request or check the account history before making any changes.',
