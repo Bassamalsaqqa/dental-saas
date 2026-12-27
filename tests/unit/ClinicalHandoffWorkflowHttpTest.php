@@ -462,7 +462,8 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
             $retryUrl = $rejected->response()->getHeaderLine('Location');
             self::assertStringStartsWith(base_url('examination/create') . '?retry=', $retryUrl);
             if (is_string($invalid)) {
-                $retryPage = $this->withSession(session()->get())->get('examination/create?' . parse_url($retryUrl, PHP_URL_QUERY));
+                service('superglobals')->setGlobalArray('post', []);
+                $retryPage = $this->withSession()->get('examination/create?' . parse_url($retryUrl, PHP_URL_QUERY));
                 $retryPage->assertStatus(200);
                 self::assertStringContainsString('>' . $invalid . '</textarea>', (string) $retryPage->response()->getBody());
             }
