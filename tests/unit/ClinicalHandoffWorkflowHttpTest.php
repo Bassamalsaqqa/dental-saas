@@ -669,6 +669,18 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
         $allowedPatientRes->assertStatus(200);
     }
 
+    public function testExaminationReturnLoadsPatientWithTreatmentCreation(): void
+    {
+        $this->grantPermission('patients', 'view');
+        $this->grantPermission('treatments', 'create');
+        foreach (['en', 'ar'] as $locale) {
+            $this->login($locale);
+            $response = $this->withSession(session()->get())->get("patient/$this->patient?tab=examinations");
+            $response->assertStatus(200);
+            self::assertStringContainsString('patientTreatmentDrawer', (string) $response->response()->getBody());
+        }
+    }
+
     public function testExaminationSaveCannotReturnToThePreviouslySelectedPatient(): void
     {
         $this->grantPermission('patients', 'view');

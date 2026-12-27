@@ -1310,7 +1310,7 @@ class Patient extends BaseController
             'patient_treatment_draft' => $drawerDraft,
             'financeRetry' => $financeRetry,
             'languageRetry' => $financeRetry['languageRetry'] ?? null,
-            'patient_command_inventory_items' => $canCreateTreatment && \App\Services\TreatmentStock::canRecord($this->db)
+            'patient_command_inventory_items' => $canCreateTreatment && \App\Services\TreatmentStock::canRecord($this->patientModel->db)
                 ? \App\Services\TreatmentStock::selected((int) $clinicId, $drawerDraft['usage_items'] ?? []) : null,
             'patient_command_clinic_providers' => ($canCreateTreatment || $canCreateFinance) ? (new ClinicUserModel())->getActiveUserDirectoryByClinic((int) $clinicId, $doctors) : [],
             'patient_command_clinical_charge_lines' => ($canViewFinance && $canCreateFinance) ? (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $id) : [],
