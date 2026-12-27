@@ -997,11 +997,16 @@ class Reports extends BaseController
         if ($clinicId <= 0) { return []; }
         $months = $this->getMonthlyBuckets($startDate, $endDate);
         if ($months === []) { return []; }
+        $lastDay = date('Y-m-t', strtotime($months[count($months) - 1]));
+        if ($model instanceof AppointmentModel) {
+            // Chart buckets include whole months, even for a partial-month report.
+            $model = $model->scheduleBuilder($clinicId, $months[0], $lastDay);
+        }
         $monthKey = "DATE_FORMAT({$dateColumn}, '%Y-%m')";
         $query = $model->select($monthKey . ' AS month_key, COUNT(*) AS count', false)
             ->where('clinic_id', $clinicId)
             ->where($dateColumn . ' >=', $months[0] . ($timestamp ? ' 00:00:00' : ''))
-            ->where($dateColumn . ' <=', date('Y-m-t', strtotime($months[count($months) - 1])) . ($timestamp ? ' 23:59:59' : ''));
+            ->where($dateColumn . ' <=', $lastDay . ($timestamp ? ' 23:59:59' : ''));
         foreach ($predicates as $column => $value) { $query->where($column, $value); }
         $counts = [];
         foreach ($query->groupBy($monthKey, false)->get()->getResultArray() as $row) { $counts[$row['month_key']] = (int) $row['count']; }
@@ -1169,7 +1174,7 @@ class Reports extends BaseController
 
     private function getMonthlyAppointmentsData(?string $startDate = null, ?string $endDate = null, array $filters = [])
     {
-        return $this->monthlyCounts($this->appointmentModel->scheduleBuilder(), 'appointment_date',
+        return $this->monthlyCounts($this->appointmentModel, 'appointment_date',
             $startDate, $endDate, $this->appointmentPredicates($filters));
     }
 

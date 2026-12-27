@@ -66,7 +66,7 @@ class ExaminationModel extends TenantAwareModel
                 ->where('clinic_id', $clinicId)
                 ->whereIn('appointment_id', $chunk)
                 ->where('deleted_at', null)
-                ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
+                ->where('NOT ' . $this->enteredInErrorPredicate(), null, false)
                 ->whereIn('status', self::VISIT_STATUSES)
                 ->orderBy('id', 'ASC');
 
@@ -199,11 +199,17 @@ class ExaminationModel extends TenantAwareModel
         return $data;
     }
 
+    private function enteredInErrorPredicate(): string
+    {
+        $table = $this->db->escapeIdentifiers($this->db->prefixTable($this->table));
+        return \App\Services\ExaminationError::predicate($this->db, "$table.clinic_id", "$table.id");
+    }
+
     public function searchExaminationsByClinic($clinicId, $searchTerm = null, $limit = 20, $status = 'completed', $patientId = null)
     {
         $builder = $this->visibleForClinic($clinicId)
             ->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id')
-            ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false);
+            ->where('NOT ' . $this->enteredInErrorPredicate(), null, false);
 
         if (!empty($status)) {
             $builder->where('examinations.status', $status);
@@ -233,7 +239,7 @@ class ExaminationModel extends TenantAwareModel
     {
         return $this->directory($clinicId, $search, $documentationFilter)
             ->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
-            ->select(\App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id') . ' AS entered_in_error', false)
+            ->select($this->enteredInErrorPredicate() . ' AS entered_in_error', false)
             ->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();
@@ -382,7 +388,7 @@ class ExaminationModel extends TenantAwareModel
         return $this->select('examinations.id, examinations.examination_id, examinations.patient_id, examinations.examination_date,
                 examinations.examination_type, examinations.status, patients.first_name, patients.last_name,
                 patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
-            ->select(\App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id') . ' AS entered_in_error', false)
+            ->select($this->enteredInErrorPredicate() . ' AS entered_in_error', false)
             ->join('patients', 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id')
             ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id
                 AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')

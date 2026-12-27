@@ -77,6 +77,49 @@ ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>$deletedI
 ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>7, 'deleted_at'=>'2026-02-01']), 'Deleted exam on visible file');
 ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>8]), 'Exam referencing another clinic’s patient');
 $examModel=new App\Models\ExaminationModel($testdb);$queries=0;$active=true;try{$counts=$examModel->countByPatientIdsForClinic(1,[7,8,99,$deletedId]);}finally{$active=false;}ck($counts===[7=>4,8=>0,99=>0,$deletedId=>0],'Actual patient-page aggregate count and tenant isolation');ck($queries===1,'Actual patient-page count single SQL');
+// Extend the synthetic tables only after checking the ordinary schema.
+ck(!config('ClinicOperations')->linkedScheduleAmendments, 'Amendment writes must remain disabled');
+$testdb->query("ALTER TABLE {$prefix}appointments MODIFY clinic_id INT UNSIGNED NOT NULL,
+    MODIFY appointment_date DATE NOT NULL, ADD appointment_time TIME NOT NULL DEFAULT '10:00:00',
+    ADD duration INT NOT NULL DEFAULT 30, ADD provider_user_id INT UNSIGNED, ADD chair_name VARCHAR(100),
+    ADD room_id INT UNSIGNED, ADD room_name_snapshot VARCHAR(100), ADD INDEX appointment_range (clinic_id, appointment_date)");
+require_once APPPATH . 'Database/StagedMigrations/2026-12-09-190001_CreateAppointmentScheduleAmendments.php';
+(new App\Database\Migrations\CreateAppointmentScheduleAmendments(Config\Database::forge($testdb)))->up();
+// Move into February, through February and out, and into March from April.
+foreach ([[1,1,1,'02-01'], [1,3,1,'02-02'], [1,3,2,'04-01'], [1,7,1,'03-03'], [2,2,1,'03-01']] as [$clinic,$id,$revision,$day]) {
+    $testdb->table('appointment_schedule_amendments')->insert([
+        'clinic_id'=>$clinic, 'appointment_id'=>$id, 'revision'=>$revision, 'previous_revision'=>$revision-1,
+        'actor_user_id'=>1, 'request_key'=>str_pad((string)$revision,32,'0'), 'request_fingerprint'=>str_repeat('a',64),
+        'recorded_at'=>'2025-01-01', 'reason'=>'fixture', 'prior_schedule'=>'{}', 'appointment_date'=>"2026-$day",
+        'appointment_time'=>'10:00:00', 'duration'=>30, 'timezone'=>'UTC',
+        'start_utc'=>"2026-$day 10:00:00", 'end_utc'=>"2026-$day 10:30:00",
+    ]);
+}
+[$chart] = runMethod($report, 'getMonthlyAppointmentsData', $window);
+ck(array_column($chart, 'count') === [0,1,2], 'Latest effective dates, whole months and tenant scope');
+$sql = str_replace('`', '', (string)$testdb->getLastQuery());
+foreach (['original', 'revision'] as $source) {
+    ck(str_contains($sql, "$source.appointment_date >= '2026-01-01'")
+        && str_contains($sql, "$source.appointment_date <= '2026-03-31'"), "Bound both endpoints on $source");
+}
+
+$testdb->query("ALTER TABLE {$prefix}patients ADD patient_id INT, ADD first_name TEXT, ADD last_name TEXT, ADD gender TEXT");
+$testdb->query("ALTER TABLE {$prefix}examinations ADD examination_id INT, ADD appointment_id INT,
+    ADD status VARCHAR(30), ADD created_at DATETIME");
+$testdb->query("INSERT INTO {$prefix}examinations (id,clinic_id,patient_id,examination_date,appointment_id,status) VALUES
+    (101,1,7,'2026-01-15',1,'completed'), (102,2,8,'2026-01-15',1,'completed'), (103,1,7,'2026-01-15',1,'completed')");
+$testdb->query("CREATE TABLE {$prefix}examination_note_signatures (id INT, clinic_id INT, examination_id INT)");
+$testdb->query("CREATE TABLE {$prefix}examination_note_addenda (clinic_id INT, examination_id INT, reason TEXT)");
+$testdb->query("INSERT INTO {$prefix}examination_note_addenda VALUES (1,101,?), (2,103,?)",
+    [App\Services\ExaminationError::REASON, App\Services\ExaminationError::REASON]);
+$testdb->resetDataCache();
+$associated = $examModel->getAssociatedByAppointmentIdsForClinic(1, [1]);
+ck(array_map('intval', array_column($associated[1], 'id')) === [103], 'Visit excludes only local error');
+ck(array_map('intval', array_column($examModel->searchExaminationsByClinic(1), 'id')) === [103], 'Search excludes only local error');
+foreach ([$examModel->getExaminationsByClinic(1), $examModel->getCalendarExaminationsByClinic(1,'2026-01-01','2026-01-31')] as $rows) {
+    $flags = array_column($rows, 'entered_in_error', 'id');
+    ck((int)($flags[101] ?? -1) === 1 && (int)($flags[103] ?? -1) === 0 && !isset($flags[102]), 'Local error flag and clinic scope');
+}
 session()->remove('active_clinic_id');[$v,$q]=runMethod($report,'getMonthlyPatientsData',['2026-01-01','2026-03-01']);ck($v===[]&&$q===0,'Missing tenant yields empty data without query');
 [$missing, $q] = runMethod($report, 'getAppointmentReports', $window);
 ck($missing['monthly_appointments'] === [] && $q === 0, 'Missing appointment tenant performs no query');
