@@ -5,7 +5,7 @@ namespace Config {
 }
 namespace App\Services {
     class PermissionService {
-        function readPermissions($actor, $checks) { return array_map(fn($check) => has_permission(...$check), $checks); }
+        function readPermissions($actor, $checks, bool $patientFinance = false) { return array_map(fn($check) => has_permission(...$check), $checks); }
     }
     class PatientWorkspaceHistoryService {
         const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance','finance_payment','provider_payout','inventory_usage'];
