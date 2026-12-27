@@ -477,7 +477,7 @@ class FinanceModel extends TenantAwareModel
         $taxPercent = round((float) $rawTax, 2);
 
         if ($discount > $amount) {
-            throw new \InvalidArgumentException('Discount amount cannot exceed amount.');
+            throw new \InvalidArgumentException(lang('Finance.discountExceedsAmount'));
         }
 
         if ($amount > 99999999.99) {

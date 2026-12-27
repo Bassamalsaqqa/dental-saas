@@ -38,9 +38,13 @@ function verify(bool $passed, string $message): void {
 }
 
 foreach (['en', 'ar'] as $locale) {
-    foreach (['Studio', 'UI', 'DoctorScheduling', 'DoctorScheduleSettings', 'ClinicRooms'] as $group) {
+    foreach (['Studio', 'UI', 'UserRole', 'DoctorScheduling', 'DoctorScheduleSettings', 'ClinicRooms'] as $group) {
         $translations[$group] = require APPPATH . "Language/$locale/$group.php";
     }
+
+    verify(App\Libraries\ProviderDisplayLabel::forUnassignedOption('') === lang('DoctorScheduling.unassignedDoctor'), 'no chair snapshot');
+    verify(App\Libraries\ProviderDisplayLabel::forInactiveOption(99, null) ===
+        ($locale === 'ar' ? 'طبيب' : 'Doctor') . ' - #99 (' . lang('DoctorScheduling.inactiveProviderLabel') . ')', 'unnamed inactive doctor');
 
     $visit = [
         'id'=>9, 'first_name'=>'Demo', 'appointment_time'=>'9:30 AM', 'appointment_type'=>'consultation',

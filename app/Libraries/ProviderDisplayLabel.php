@@ -47,7 +47,7 @@ final class ProviderDisplayLabel
         $id = (int) $userId;
         $name = trim((string) $storedName);
         if ($name === '') {
-            $name = 'Doctor';
+            $name = function_exists('lang') ? lang('UserRole.doctor') : 'Doctor';
         }
 
         $tag = trim((string) ($inactiveLabel ?? (function_exists('lang') ? lang('DoctorScheduling.inactiveProviderLabel') : 'Currently Inactive')));
@@ -76,6 +76,6 @@ final class ProviderDisplayLabel
             return $prefix . ' - ' . $chair . $suffix;
         }
 
-        return $prefix . $suffix;
+        return $prefix;
     }
 }

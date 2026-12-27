@@ -2,6 +2,8 @@
 // php -n tests/standalone/FinanceCreationRetry.php — memory only, no application bootstrap.
 declare(strict_types=1);
 
+namespace App\Models { class TenantAwareModel {} }
+
 namespace CodeIgniter\Exceptions {
     class PageNotFoundException extends \RuntimeException {}
 }
@@ -11,7 +13,7 @@ namespace {
     use App\Services\ProviderAllocationInput;
 
     if (PHP_SAPI !== 'cli') exit(2);
-    foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
+    foreach (['Models/FinanceModel', 'Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
         'Services/ReceiptAllocation', 'Services/FinanceSettlementRequestService', 'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
         require dirname(__DIR__, 2) . '/app/' . $file . '.php';
     }
@@ -50,6 +52,19 @@ namespace {
     expect($again['until'] === $draft['until'] && array_intersect_key($again, $transfer) === $transfer,
         'Reload and language switch retain destination, reason and original expiry');
     FormRetry::discard($fixture, $path);
+    function lang($key) { return $GLOBALS['financeLabels'][substr($key, 8)]; }
+    $fixture->post = ['expense_category'=>'rent', 'amount_original'=>'25', 'discount_amount'=>'30',
+        'tax_percentage'=>'5', 'service_details'=>'Studio rental'];
+    foreach (['en'=>'Discount amount cannot exceed amount.', 'ar'=>'لا يمكن أن يتجاوز الخصم المبلغ.'] as $locale=>$message) {
+        $financeLabels = require dirname(__DIR__, 2) . "/app/Language/$locale/Finance.php";
+        try {
+            (new App\Models\FinanceModel())->computeGuardedTotals('25', '30', '5');
+            throw new RuntimeException('Excess discount accepted');
+        } catch (InvalidArgumentException $error) {
+            expect($error->getMessage() === $message, 'localized discount error');
+            expect(FinanceCreateRetry::expense($fixture, null)['draft'] == $fixture->post, 'retain bill adjustments and service');
+        }
+    }
     $key = str_repeat('a', 32);
     $fixture->post = ['source_modal'=>'studio_finance_expense', 'quick_expense'=>'1', 'request_key'=>$key,
         'amount_original'=>'12.34', 'currency'=>'ILS', 'transaction_date'=>'2026-12-26', 'notes'=>'test'];

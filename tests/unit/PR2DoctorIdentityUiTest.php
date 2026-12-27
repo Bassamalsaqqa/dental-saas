@@ -58,7 +58,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
 
         $this->assertSame('Dr. Old - #99 (Currently Inactive)', ProviderDisplayLabel::forInactiveOption(99, 'Dr. Old', 'Currently Inactive'));
         $this->assertSame('Unassigned - Room A (Previously recorded chair)', ProviderDisplayLabel::forUnassignedOption('Room A', 'Previously recorded chair', 'Unassigned'));
-        $this->assertSame('Unassigned (Previously recorded chair)', ProviderDisplayLabel::forUnassignedOption('', 'Previously recorded chair', 'Unassigned'));
+        $this->assertSame('Unassigned', ProviderDisplayLabel::forUnassignedOption('', 'Previously recorded chair', 'Unassigned'));
     }
 
     public function testCreateViewRendersDistinctVisibleOptionTextsForDuplicateNamedDoctors(): void

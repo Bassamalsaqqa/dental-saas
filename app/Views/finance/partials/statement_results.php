@@ -1,5 +1,7 @@
 <?php
 $balance = $statement['patient_balance'] ?? null;
+$verifiedEmpty = $kind === 'patient' && !$start && !$end && !empty($balance['verified_empty']);
+$unverified = $kind === 'patient' && !$end && isset($balance['notice']);
 $columns = ['opening' => 'statementOpening', 'movement' => 'statementMovement', 'closing' => $balance ? 'statementInvoiceClosing' : 'statementClosing'];
 $amount = static fn(?float $value): string => $value === null
     ? lang('Finance.historicalBalanceUnavailable') : number_format($value, 2);
@@ -30,7 +32,7 @@ $fieldLabel = static function (string $key) use ($interactive): string {
         $money = static fn(string $amount): string => \App\Services\ProviderCurrencySummary::native($amount, $balance['unit']);
     ?>
         <h3><?= esc($balance['label']) ?> <bdi dir="ltr"><?= esc($money($balance['net'])) ?></bdi></h3>
-        <?php if ($interactive && $kind === 'patient' && !$start && !$end && !empty($balance['verified_empty'])): ?>
+        <?php if ($interactive && $verifiedEmpty): ?>
             <p><?= esc(lang('Finance.statementEmptyAllHistory')) ?></p>
         </section>
         <?php return; endif ?>
@@ -42,7 +44,7 @@ $fieldLabel = static function (string $key) use ($interactive): string {
     <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>
     <?php if ($statement['totals']): ?>
         <table data-stack-records class="studio-grid" role="table">
-            <caption><?= esc(lang('Finance.statementTotals')) ?></caption>
+            <caption><?= esc(lang($unverified ? 'Finance.statementPartialTotals' : 'Finance.statementTotals')) ?></caption>
             <thead role="rowgroup"><tr role="row">
                 <th scope="col" role="columnheader"><?= esc(lang('Finance.currency')) ?></th>
                 <?php foreach ($columns as $label): ?><th scope="col" role="columnheader"><?= esc(lang('Finance.' . $label)) ?></th><?php endforeach ?>
@@ -58,7 +60,7 @@ $fieldLabel = static function (string $key) use ($interactive): string {
         </table>
     <?php endif ?>
     <?php if (!$statement['rows_count'] && !$statement['events_count']): ?>
-        <p><?= esc(lang('Finance.statementEmpty')) ?></p>
+        <p><?= esc(lang($end ? 'Finance.statementEmpty' : ($verifiedEmpty ? 'Finance.statementEmptyAllHistory' : 'Finance.statementNoResults'))) ?></p>
     <?php elseif ($rows): ?>
         <div class="statement-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Finance.statementDocuments'), 'attr') ?>">
             <table data-stack-records class="studio-grid statement-documents" role="table">

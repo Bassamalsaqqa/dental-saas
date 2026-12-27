@@ -41,7 +41,7 @@ namespace App\Services {
         {
             session()->reads++;
             check($clinic === session()->clinic && !$edit && !$receive && !$distribute, 'session scope and read only');
-            $directory = [31 => [42 => 'Synthetic & تجربة', 44 => 'Empty', 45 => 'Patient'], 99 => [43 => 'Other clinic']];
+            $directory = [31 => [42 => 'Synthetic & تجربة', 46 => 'Undated', 47 => 'Partial', 44 => 'Empty', 45 => 'Patient'], 99 => [43 => 'Other clinic']];
             if (!isset($directory[$clinic][$id])) return [];
             $account = ['id'=>$id, 'name'=>$directory[$clinic][$id]];
             $scope = $id;
@@ -54,11 +54,12 @@ namespace App\Services {
                     $explicitEnd ? null : ['unit'=>'ILS','net_cents'=>691000,'available_cents'=>169000]);
                 return compact('account','scope','base','statement');
             }
-            if ($id === 44) {
+            if (in_array($id, [44,46,47], true)) {
                 check([$kind,$start,$end,$currency] === ['patient','','9999-12-31',''], 'all history default');
                 $statement = ['totals'=>['ILS'=>['opening'=>0.0,'movement'=>0.0,'closing'=>0.0]], 'currencies'=>['ILS'],
-                    'invoice_complete'=>true, 'empty_projection'=>true, 'invoice_credit'=>[],
+                    'invoice_complete'=>$id === 44, 'empty_projection'=>$id === 44, 'invoice_credit'=>[],
                     'rows'=>[], 'events'=>[], 'rows_count'=>0, 'events_count'=>0, 'undated_expense_cash'=>false];
+                if ($id === 47) $statement['totals']['ILS']['closing'] = 123.45;
                 $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement,
                     FinanceDocumentSummary::statementAccount($statement, $base, []));
                 return compact('account','scope','base','statement');
@@ -228,7 +229,7 @@ namespace {
     $interactiveEmpty = $controller->statements();
     check(substr_count($interactiveEmpty, lang('Finance.statementEmptyAllHistory')) === 1
         && !str_contains($interactiveEmpty, lang('Finance.statementEmpty'))
-        && !str_contains($empty, lang('Finance.statementEmptyAllHistory'))
+        && !str_contains($empty, lang('Finance.statementEmpty'))
         && !str_contains($interactiveEmpty, lang('Finance.statementNoEvents'))
         && !str_contains($interactiveEmpty, lang('Finance.statementMovementHelp'))
         && !str_contains($interactiveEmpty, lang('Finance.invoiceOutstanding'))
@@ -237,8 +238,20 @@ namespace {
         check(str_contains($html, lang('Finance.noNetBalance')) && str_contains($html, '0.00 ILS')
             && !str_contains($html, lang('Finance.reviewAccount')), 'verified empty balance');
     }
-    foreach (['allHistory','statementEmpty','statementNoEvents'] as $key) {
+    foreach (['allHistory','statementEmptyAllHistory','statementNoEvents','statementTotals','invoiceOutstanding','statementMovementHelp'] as $key) {
         check(str_contains($empty, lang('Finance.' . $key)), $key);
+    }
+    foreach ([46,47] as $id) {
+        $fixture->query = ['account'=>(string)$id];
+        foreach ([$controller->statements(), $controller->printStatement()->body] as $html) {
+            foreach (['reviewAccount','statementPartialTotals','statementNoResults'] as $key) {
+                check(str_contains($html, lang('Finance.' . $key)), $key);
+            }
+            foreach (['statementTotals','statementEmptyAllHistory','statementEmpty','noNetBalance'] as $key) {
+                check(!str_contains($html, lang('Finance.' . $key)), 'unverified ' . $key);
+            }
+            if ($id === 47) check(str_contains($html, '123.45'), 'retain known dated amount');
+        }
     }
     $fixture->query = $filters;
     $fixture->permission = '';
@@ -318,6 +331,9 @@ namespace {
         foreach ([lang('Finance.patientOwes'), '6,910.00 ILS', '8,600.00 ILS', '1,690.00 ILS', lang('Finance.statementInvoiceClosing')] as $value) {
             check(str_contains($html, $value), $value);
         }
+        check(str_contains($html, lang('Finance.statementNoResults'))
+            && !str_contains($html, lang('Finance.statementEmptyAllHistory'))
+            && !str_contains($html, lang('Finance.statementEmpty')), 'no end date without proof of empty history');
         check(strpos($html, '6,910.00 ILS') < strpos($html, lang('Finance.statementTotals')), 'net first');
     }
     foreach (['2026-01-31','9999-12-31'] as $end) {
@@ -326,6 +342,9 @@ namespace {
         $outputs = [$controller->statements(), $controller->printStatement()->body];
         $fixture->path = 'finance/statements/export';
         $fixture->permission = 'view,export';
+        foreach ($outputs as $html) {
+            check(str_contains($html, lang('Finance.statementEmpty')), 'explicit end date retained');
+        }
         $outputs[] = $controller->exportStatement()->body;
         foreach ($outputs as $output) {
             check(str_contains($output, lang('Finance.statementDatedCredit')) && !str_contains(str_replace(',', '', $output), '1690.00'), 'dated credit withheld');
