@@ -107,6 +107,10 @@ namespace {
             throw new RuntimeException('Amount rejection must retain status and explain how to edit');
         }
     }
+    [$status, , $body] = $conflict->invoke($controller, new App\Services\FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED'));
+    if ($status !== 409 || $body['success'] !== false || $body['message'] !== 'ReceiptLink.amountExceedsDue') {
+        throw new RuntimeException('Valid excess must explain the invoice limit');
+    }
     $fixture->token = str_repeat('a',32);
     App\Libraries\FinanceCreateRetry::trackCredit($fixture, $fixture->token, time()-1);
     foreach (['create','store'] as $method) {

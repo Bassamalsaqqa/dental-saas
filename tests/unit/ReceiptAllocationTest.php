@@ -630,8 +630,15 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame('299.99', $reviewed['preview']['due_after']);
         $save = $confirm($reviewed['wire']);
         self::assertFalse($post($path, ['new_amount'=>'101.00'] + $save)['success']);
-        self::assertFalse($post($path, ['stage'=>'review','new_amount'=>'450.01'] + $terms)['success']);
-        self::assertFalse($post($path, ['stage'=>'review','new_amount'=>'150.010'] + $terms)['success']);
+        foreach (['450.01'=>'RECEIPT_DUE_EXCEEDED', '150.010'=>'RECEIPT_INVALID_AMOUNT',
+            '0.00'=>'RECEIPT_INVALID_AMOUNT', '-1'=>'RECEIPT_INVALID_AMOUNT'] as $amount=>$code) {
+            $result = $post($path, ['stage'=>'review','new_amount'=>(string)$amount] + $terms);
+            self::assertFalse($result['success']);
+            self::assertSame($code, $result['error']);
+            self::assertSame(lang('ReceiptLink.'.($code === 'RECEIPT_DUE_EXCEEDED' ? 'amountExceedsDue' : 'invalidAmount')), $result['message']);
+        }
+        self::assertSame($before, $read());
+        self::assertSame('250.00', $due());
         $this->setReceiptLinksEnabled(false);
         self::assertFalse($post($path, $save)['success']);
         $this->setReceiptLinksEnabled(true);

@@ -27,7 +27,7 @@ final class InvoicePaymentCorrection
             $position['noncash_adjustments_cents'], $position['outgoing_allocations_cents'], $position['incoming_allocations_cents']
         );
         if ($after['patient_credit_cents'] > $position['patient_credit_cents'] || $after['noncash_surplus_cents'] > 0) {
-            throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT');
+            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED');
         }
         $impact = [];
         foreach ($payouts as $row) {
@@ -51,9 +51,11 @@ final class InvoicePaymentCorrection
         if (!ReceiptAllocation::writesEnabled()) throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
         (new ReceiptAllocation($db))->requireWriteSchema();
         if (!$patient || !self::eligible($payment, $void['amount'], $unit) || $payment['payment_date'] > $today
-            || !in_array($input['operation'] ?? null, ['replace','transfer'], true)
-            || ($input['operation'] === 'replace' && !FinanceWebMoney::valid($input['new_amount'] ?? null))) {
+            || !in_array($input['operation'] ?? null, ['replace','transfer'], true)) {
             throw new FinanceSettlementConflict('RECEIPT_RESTRICTED');
+        }
+        if ($input['operation'] === 'replace' && !FinanceWebMoney::valid($input['new_amount'] ?? null)) {
+            throw new FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT');
         }
         $terms = ReceiptReplacement::terms($input);
         $destination = $terms['patient_id'] ?? $patient;

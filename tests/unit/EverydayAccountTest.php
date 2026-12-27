@@ -139,6 +139,19 @@ final class EverydayAccountTest extends CIUnitTestCase
         self::assertTrue(ImpersonationVisit::allowsClinicWork(false));
     }
 
+    public function testReplacementAtAndAboveTheRemainingCapacity(): void
+    {
+        $position = \App\Services\InvoiceCorrectionPosition::calculate(50000, 0, 25000, 0);
+        $review = static fn(int $amount) => \App\Services\InvoicePaymentCorrection::balances($position, 20000, $amount);
+        self::assertSame('0.00', $review(45000)['due_after']);
+        try {
+            $review(45001);
+            self::fail('Excess accepted');
+        } catch (\App\Services\FinanceSettlementConflict $error) {
+            self::assertSame('RECEIPT_DUE_EXCEEDED', $error->reason);
+        }
+    }
+
     public function testReversalsUsePostedCashLessOutgoingCredit(): void
     {
         $entries = [['id'=>5, 'type'=>'payment', 'amount'=>'100.00', 'payment_date'=>'2026-12-26'],

@@ -548,3 +548,43 @@ for (const locale of ['en', 'ar']) {
         assert.doesNotMatch(expense, /data-receiving-account="/);
     });
 }
+
+test('correction errors retain the draft and focus the editable amount', async () => {
+    const nodes = new Map();
+    let focused;
+    const find = selector => {
+        if (!nodes.has(selector)) nodes.set(selector, Object.assign(control(), {
+            focus() { focused = this; }, removeAttribute(key) { delete this[key]; }, scrollIntoView() {},
+        }));
+        return nodes.get(selector);
+    };
+    const panel = find('invoice-correction'), form = find('form'), button = find('button');
+    panel.querySelector = find;
+    form.elements = {new_amount:find('amount'), new_date:control(), new_method:control(), notes:control()};
+    form.reset = () => {};
+    form.elements.new_method.options = [{value:'cash', text:'Cash'}];
+    button.dataset = {kind:'replace', amount:'200', method:'cash', correctPayment:'31'};
+    button.textContent = 'Correct';
+    find('linked-reasons').options = [{value:'Reason'}];
+    let error;
+    vm.runInNewContext(asset('studio-invoice-correction'), {
+        window:{StudioFinanceTask:{post:async () => ({response:{ok:false,status:409},result:{error,message:'Check amount'}})}},
+        document:{getElementById:find,querySelectorAll:()=>[button]}, financeBaseCurrency:'ILS', paymentReference:String,
+        FormData:class extends Map { constructor() { super(); } },
+    });
+    button.emit('click');
+    for (const [value, code] of [['150.010','RECEIPT_INVALID_AMOUNT'],['450.01','RECEIPT_DUE_EXCEEDED']]) {
+        error = code;
+        const amount = form.elements.new_amount;
+        amount.value = value;
+        form.emit('submit');
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(focused, amount);
+        assert.equal(amount.value, value);
+        assert.equal(form.elements.notes.value, 'Reason');
+        assert.equal(find('[data-inputs]').disabled, false);
+        assert.equal(amount['aria-invalid'], 'true');
+        amount.emit('input');
+        assert.equal(amount['aria-invalid'], undefined);
+    }
+});

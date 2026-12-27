@@ -141,7 +141,7 @@ class Finance extends BaseController
     {
         $message = match ($error->reason) {
             'SETTLEMENT_STALE' => 'Finance.staleBalance',
-            'RECEIPT_INVALID_AMOUNT' => 'ReceiptLink.invalidAmount',
+            'RECEIPT_INVALID_AMOUNT', 'RECEIPT_DUE_EXCEEDED' => 'ReceiptLink.' . \App\Services\ReceiptAllocation::conflictMessageKey($error->reason),
             default => 'Finance.settlementConflictHelp',
         };
         return $this->response->setHeader('Cache-Control','no-store, private')->setStatusCode($error->httpStatus)
