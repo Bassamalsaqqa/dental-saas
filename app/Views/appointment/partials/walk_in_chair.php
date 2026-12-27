@@ -1,4 +1,8 @@
 <?php
+// A fragment alone can leave the old availability on screen. Re-read only the visit and its validated return context.
+[$visitPath, $visitQuery] = array_pad(explode('?', $visitDestination, 2), 2, '');
+$refreshVisit = $visitPath . '?availability=' . bin2hex(random_bytes(8))
+    . ($visitQuery === 'return_to=dashboard' ? '&return_to=dashboard' : '');
 $state = $walk_in_resources['state'] ?? 'failed';
 $missingDoctor = !empty($walk_in_resources['doctor_missing']);
 $missingRoom = !empty($walk_in_resources['room_missing']);
@@ -11,7 +15,7 @@ $message = match ($state) {
     default => 'Failed',
 };
 ?>
-<fieldset id="assign-chair" class="form-section">
+<fieldset id="assign-chair" tabindex="-1" class="form-section">
     <legend><?= esc(lang('Studio.chooseChair')) ?></legend>
     <?php if ($message): ?>
         <p role="status"><?= esc(lang('Studio.walkIn'.$message)) ?> <?= esc(lang('Studio.walkInWaiting')) ?></p>
@@ -51,7 +55,7 @@ $message = match ($state) {
         <?php endforeach ?>
     <?php endif ?>
     <div class="booking-setup-actions">
-        <a class="button secondary" href="<?= esc(base_url($visitDestination).'#assign-chair', 'attr') ?>"><?= esc(lang('Studio.refreshAvailability')) ?></a>
+        <a class="button secondary" href="<?= esc(base_url($refreshVisit).'#assign-chair', 'attr') ?>"><?= esc(lang('Studio.refreshAvailability')) ?></a>
         <?php if ($message): ?><a class="button secondary" href="<?= esc(base_url('dashboard'), 'attr') ?>"><?= esc(lang('Studio.walkInQueue')) ?></a><?php endif ?>
     </div>
 </fieldset>

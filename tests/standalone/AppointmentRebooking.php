@@ -136,6 +136,24 @@ foreach (['en','ar'] as $locale) {
         'value="45" list="duration-presets"', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
         check(str_contains($html, $needle), "Missing $locale $needle");
     }
+    $refresh = static function (string $visitDestination): string {
+        $walk_in_resources = ['state'=>'busy', 'providers'=>[], 'rooms'=>[], 'free'=>['providers'=>0,'rooms'=>0]];
+        ob_start();
+        include APPPATH.'Views/appointment/partials/walk_in_chair.php';
+        $html = html_entity_decode(ob_get_clean());
+        check(str_contains($html, 'id="assign-chair" tabindex="-1"'), 'Refresh destination receives focus');
+        check(preg_match('~href="([^"]+#assign-chair)"~', $html, $match) === 1, 'Refresh GET link');
+        return $match[1];
+    };
+    foreach (['appointment/17','appointment/17?return_to=dashboard'] as $destination) {
+        $url = $refresh($destination);
+        check($url !== $refresh($destination), 'Every refresh needs a fresh visit URL');
+        parse_str(parse_url($url, PHP_URL_QUERY), $parameters);
+        check(parse_url($url, PHP_URL_PATH) === '/appointment/17' && isset($parameters['availability']), 'Same visit');
+        unset($parameters['availability']);
+        check($parameters === (str_contains($destination,'?') ? ['return_to'=>'dashboard'] : []), 'Keep only the return context');
+    }
+    check(lang('Studio.walkInSaved') !== lang('Studio.walkInArrived'), 'Direct arrival differs from queue entry');
     $walkIn = true;
     $arrival = $renderer->render('create', $source, $draft);
     $walkIn = false;

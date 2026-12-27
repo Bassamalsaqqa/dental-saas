@@ -534,17 +534,18 @@ class Appointment extends BaseController
         if ($key !== null) {
             session()->removeTempdata($key);
         }
+        $success = $enqueue ? 'Studio.walkInSaved' : ($walkIn ? 'Studio.walkInArrived' : 'Studio.noticeAppointmentBooked');
         if ($this->request->isAJAX()) {
             return $this->response->setJSON([
                 'success'     => true,
-                'message'     => lang($walkIn ? 'Studio.walkInSaved' : 'Studio.noticeAppointmentBooked'),
+                'message'     => lang($success),
                 'id'          => $result['id'] ?? null,
                 'appointment' => $result['appointment'] ?? null,
             ]);
         }
 
         if ($walkIn) {
-            return redirect()->to(base_url('dashboard'))->with('success', lang('Studio.walkInSaved'));
+            return redirect()->to(base_url('dashboard'))->with('success', lang($success));
         }
         $returnTo = $this->resolveCreateReturnTo((int) $appointmentData['patient_id'], $this->request->getPost('examination_id'), $this->request->getPost('return_to'));
         if ($rebookFrom !== null && !str_starts_with((string) $returnTo, 'appointments?')) {

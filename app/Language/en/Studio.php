@@ -477,6 +477,7 @@ return [
     'walkInHours' => 'Turn off “Walk-in now” to schedule a visit, or try again during working hours.',
     'walkIn' => 'Walk-in now',
     'queueNow' => 'Add to queue',
+    'walkInArrived' => 'Patient arrival recorded',
     'walkInSaved' => 'Patient added to the queue',
     'alreadyWaiting' => 'This patient is already waiting or with the doctor.',
     'noticeAppointmentBooked' => 'Appointment created successfully',
