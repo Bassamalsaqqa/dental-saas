@@ -8,19 +8,33 @@
     }
 
     const form = document.querySelector('#ic-transfer');
-    if (form) {
+    const forms = document.querySelectorAll('.ic-wrap form');
+    const review = document.querySelector('[data-correction-return]');
+    if (forms.length || review) {
         // A cached document may belong to a different operator, including its defaults.
         window.addEventListener('pagehide', () => { document.documentElement.hidden = true; });
         const traversing = performance.getEntriesByType('navigation')[0]?.type === 'back_forward';
-        if (traversing) form.hidden = true;
+        // Hidden inputs reflect value into the attribute, so reset() alone cannot undo a change.
+        const defaults = new Map();
+        if (traversing) {
+            for (const current of forms) {
+                current.hidden = true;
+                for (const field of current.querySelectorAll('input[type="hidden"]')) defaults.set(field, field.value);
+            }
+        }
         window.addEventListener('pageshow', event => {
             if (event.persisted) {
-                location.reload();
+                // A review may be the response to an approval POST. Never replay it.
+                if (review) location.replace(review.dataset.correctionReturn);
+                else location.reload();
             } else if (traversing) {
                 // Browser history restoration can run after pageshow. Reset also resyncs the picker.
                 setTimeout(() => {
-                    form.reset();
-                    setTimeout(() => { form.hidden = false; }, 0);
+                    for (const [field, value] of defaults) field.value = value;
+                    for (const current of forms) current.reset();
+                    setTimeout(() => {
+                        for (const current of forms) current.hidden = false;
+                    }, 0);
                 }, 0);
             }
         });

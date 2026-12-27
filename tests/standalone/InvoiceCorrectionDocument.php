@@ -142,6 +142,12 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     check(str_contains($draft, '<details class="ic-card" open>') && substr_count($draft, esc($reason)) === 1,
         'Keep transfer draft out of price corrections');
     $preview = $view->transferPreview($reason);
+    check(str_contains($preview, 'data-correction-return="/finance/23/corrections"'), 'Safe GET after cached review');
+    foreach ([$view->compose(true), $view->compose(true, canPrice:false), $move, $preview] as $page) {
+        check(substr_count($page, '<form ') === ($page === $move ? 2 : 1)
+            && substr_count($page, 'autocomplete="off"') === substr_count($page, '<form '),
+            'Disable native history completion on every correction form');
+    }
     check(str_contains($preview, '<bdi>'.esc($reason).'</bdi>') && str_contains($preview, 'name="reason" value="'.esc($reason).'"')
         && str_contains($preview, 'name="idempotency_key" value="same-key"'), 'Reviewed reason survives issue form');
     $compose = $view->compose(true);

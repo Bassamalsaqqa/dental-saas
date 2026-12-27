@@ -9,7 +9,7 @@ $requiresApproval = !empty($preview['requires_manager_approval']);
 $hasApproval = !empty($payload['approval_id']);
 ?>
 
-<div class="ic-wrap" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
+<div class="ic-wrap" data-correction-return="<?= esc(site_url('finance/'.$invoiceId.'/corrections'), 'attr') ?>" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
 <?php if (empty($preview['transfer'])): ?>
 <header class="ic-heading"><h1><?= esc($tr('preview')) ?></h1><a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId.'/corrections'),'attr') ?>"><?= esc($tr('returnCorrections')) ?></a></header><div class="ic-note ic-warning"><?= esc($tr('operationalNotice')) ?></div>
 <?php endif ?>
@@ -61,7 +61,7 @@ $hasApproval = !empty($payload['approval_id']);
 <p class="ic-note ic-warning"><?= esc($tr($hasApproval ? 'approvalGranted' : 'approvalRequired')) ?></p>
 </section><?php endif ?>
 <?php $isApproval = $requiresApproval && !$hasApproval; if (!$isApproval || $canApprove): ?>
-<form class="ic-card" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/' . ($isApproval ? 'approve' : 'issue')), 'attr') ?>">
+<form class="ic-card" autocomplete="off" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/' . ($isApproval ? 'approve' : 'issue')), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
 <?php if (!empty($payload['price_line'])): ?><input type="hidden" name="price_line" value="<?= esc($payload['price_line'], 'attr') ?>"><?php endif ?>
 <?php if (!empty($payload['increase'])): ?><input type="hidden" name="increase" value="1"><?php endif ?>

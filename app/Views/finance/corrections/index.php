@@ -60,7 +60,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button>
 </form></details>
 <?php endif ?>
-<form class="ic-card ic-correction-compose" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/preview'), 'attr') ?>">
+<form class="ic-card ic-correction-compose" autocomplete="off" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?><input type="hidden" name="idempotency_key" value="<?= esc($idempotencyKey, 'attr') ?>">
 <?php if (!empty($canPrice)): ?>
     <h2><?= esc($tr('editPrice')) ?></h2>

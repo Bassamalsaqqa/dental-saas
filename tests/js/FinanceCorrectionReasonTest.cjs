@@ -107,6 +107,7 @@ test('history resets restored values, cached pages reload hidden, language disca
         const reason = {value:'entered', defaultValue:'server'};
         const destination = {value:'9', querySelector:() => ({value:'2'})};
         form.elements = {reason, destination_patient:destination};
+        form.querySelectorAll = () => [];
         form.reset = () => { reason.value = reason.defaultValue; destination.value = '2'; };
         const documentElement = {}, calls = [], timers = [];
         const controls = {'#ic-transfer':form, 'a.language-switch':link, '[data-transfer-retry]':retry ? {dataset:{transferRetry:'next'}} : null};
@@ -116,7 +117,7 @@ test('history resets restored values, cached pages reload hidden, language disca
         vm.runInNewContext(script, {window, URL, history:{replaceState(){}},
             location:{href:'https://example.test/', reload:()=>calls.push('reload'), assign:url=>calls.push('assign'+url), replace:url=>calls.push('replace'+url)},
             performance:{getEntriesByType:()=>[{type:retry?'back_forward':'navigate'}]}, setTimeout:fn=>timers.push(fn),
-            document:{documentElement, querySelector:key=>controls[key], querySelectorAll:()=>[]}});
+            document:{documentElement, querySelector:key=>controls[key], querySelectorAll:key=>key === '.ic-wrap form' ? [form] : []}});
         window.dispatchEvent(new Event('pageshow'));
         while (timers.length) timers.shift()();
         assert.equal(reason.value, retry?'server':'entered');
@@ -143,4 +144,53 @@ test('history resets restored values, cached pages reload hidden, language disca
         assert(documentElement.hidden);
         assert.equal(calls.at(-1), 'reload');
     }
+});
+
+test('history restores server defaults before revealing corrections with or without transfer', () => {
+    const script = require('node:fs').readFileSync('public/assets/js/studio-corrections.js', 'utf8');
+    for (const count of [1, 2]) {
+        const window = new EventTarget(), timers = [], documentElement = {};
+        const forms = Array.from({length:count}, () => {
+            const key = {value:'current'};
+            return {
+                key, reason:'', amount:'', confirmed:false,
+                querySelectorAll:selector => selector === 'input[type="hidden"]' ? [key] : [],
+                reset() { this.reason = this.amount = ''; this.confirmed = false; },
+            };
+        });
+        let reloads = 0;
+        vm.runInNewContext(script, {window, setTimeout:fn=>timers.push(fn),
+            location:{reload:()=>reloads++}, performance:{getEntriesByType:()=>[{type:'back_forward'}]},
+            document:{documentElement, querySelector:()=>null, querySelectorAll:key=>key === '.ic-wrap form' ? forms : []}});
+        window.dispatchEvent(new Event('pageshow'));
+        for (const form of forms) {
+            assert(form.hidden);
+            Object.assign(form, {reason:'private', amount:'81.67', confirmed:true});
+            form.key.value = 'stale';
+        }
+        timers.shift()();
+        for (const form of forms) {
+            assert(form.hidden);
+            assert.deepEqual([form.reason, form.amount, form.confirmed, form.key.value], ['', '', false, 'current']);
+        }
+        timers.shift()();
+        assert(forms.every(form => !form.hidden));
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(Object.assign(new Event('pageshow'), {persisted:true}));
+        assert(documentElement.hidden);
+        assert.equal(reloads, 1);
+    }
+});
+
+test('a cached approval review returns hidden to a GET without replaying the POST', () => {
+    const script = require('node:fs').readFileSync('public/assets/js/studio-corrections.js', 'utf8');
+    const window = new EventTarget(), documentElement = {}, calls = [];
+    const review = {dataset:{correctionReturn:'/finance/23/corrections'}};
+    vm.runInNewContext(script, {window, location:{replace:url=>calls.push(url)},
+        performance:{getEntriesByType:()=>[{type:'navigate'}]},
+        document:{documentElement, querySelector:key=>key === '[data-correction-return]' ? review : null, querySelectorAll:()=>[]}});
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(Object.assign(new Event('pageshow'), {persisted:true}));
+    assert(documentElement.hidden);
+    assert.deepEqual(calls, ['/finance/23/corrections']);
 });
