@@ -103,6 +103,13 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 }
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' expense source review explains why editing is unavailable', () => {
+        const detail = render(locale, 'expense-review');
+        assert.ok(!detail.includes('/finance/17/edit'));
+        assert.ok(detail.includes(locale === 'ar' ? 'مراجعة مصدره' : 'source is reviewed'));
+        assert.ok(render(locale, 'expense').includes('/finance/17/edit'));
+    });
+
     test(locale + ' corrected earnings retain original gross and recorded clinic share', () => {
         const detail = text(render(locale, 'corrected-share'));
         assert.ok(detail.includes(locale === 'ar' ? 'المبلغ الإجمالي الأصلي' : 'Original gross amount'));

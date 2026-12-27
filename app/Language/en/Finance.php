@@ -785,6 +785,7 @@ return [
     'reviewCurrency' => 'Review currency',
     'currencyEvidenceHelp' => 'The booked currency is unknown. Compare the original document with the clinic’s currency records for that date. Ask finance to review any gaps or conflicts.',
     'recordedRate' => 'Recorded exchange rate',
+    'expenseSourceReview' => 'This expense cannot be edited until its source is reviewed. No changes were saved.',
     'sourceReviewRequired' => 'Review this charge before collecting payment. The account balance has not changed.',
     'clinicalChargeLine' => 'Clinical charge line',
     'originalTreatmentPrices' => 'Original treatment prices',

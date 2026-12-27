@@ -4,7 +4,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
 require APPPATH . 'Helpers/settings_helper.php';
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
-$expense = ($argv[2] ?? '') === 'expense';
+$expense = in_array($argv[2] ?? '', ['expense','expense-review'], true);
 $canEdit = ($argv[2] ?? '') !== 'viewer';
 foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink', 'PatientHistory', 'InvoiceCorrections'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
@@ -197,6 +197,7 @@ class ReceiptView
                 'draft'=>['payment_method'=>'card', 'currency'=>'USD', 'amount_original'=>'25.35',
                     'exchange_rate'=>'3.77', 'paid_date'=>'2026-12-11', 'notes'=>'<safe> & نور']];
         }
+        $sourceReviewRequired = $mode === 'expense-review';
         $base_currency = $booked_unit = 'ILS';
         $currency_options = ['ILS', 'USD', 'EUR'];
         $supports_payment_exchange_fields = $expense_payable = true;

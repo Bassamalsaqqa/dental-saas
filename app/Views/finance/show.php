@@ -446,7 +446,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($amountOriginal === null ? null : $exchangeRate)) ?></bdi>
     </section>
 <?php endif ?>
-<?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
+<?php if ($isExpense && !empty($sourceReviewRequired)): ?>
+    <p class="form-notice form-notice--error" role="status"><?= esc(lang('Finance.expenseSourceReview')) ?></p>
+<?php elseif ($isInvoice && !empty($sourceReviewRequired)): ?>
     <div class="form-notice form-notice--error" role="status">
         <?= esc(lang('Finance.sourceReviewRequired')) ?>
         <p><?= esc(lang('Finance.clinicalDebtReview')) ?></p>
@@ -938,7 +940,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
-<?php $canEditDocument = $canEditEntry && ($edit_mode ?? null) !== 'locked'
+<?php $canEditDocument = $canEditEntry && (!$isExpense || empty($sourceReviewRequired)) && ($edit_mode ?? null) !== 'locked'
     && ($isInvoice || empty($receipt_panel['history'])); ?>
 <?php if (in_array($finance['transaction_type'], ['refund', 'adjustment'], true)): ?>
     <p class="form-notice"><?= esc(lang($canEditDocument ? 'ReceiptLink.directHistoryLocked' : 'ReceiptLink.directHistoryHandoff')) ?></p>
