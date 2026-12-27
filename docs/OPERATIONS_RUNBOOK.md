@@ -17,6 +17,12 @@ php spark migrate:rollback
 cmd /c "\"C:\xampp\mysql\bin\mysqldump.exe\" -h 127.0.0.1 -P 3306 -u root --default-character-set=utf8mb4 --routines --triggers --events --single-transaction --skip-lock-tables --set-charset --no-create-db democa_dental_saas > democa_dental_saas_schema_superadmin.sql"
 ```
 
+### WalkInArrival release preflight
+
+[WalkInArrival](../app/Database/Proposals/WalkInArrival.php) remains outside discovery and requires separate approval. Queue support checks column presence only. Inspect the target appointments definition before release. Require nullable `provider_user_id`, `room_id`, `chair_name` and `room_name_snapshot`. The proposed `walk_in_arrived_at` must be exactly `DATETIME NULL DEFAULT NULL` with no automatic update. Reject incompatible existing definitions. An absent arrival column means legacy admission only until an approved rollout. Compare existing bookings before and after. Preserve all rows and resource assignments and leave legacy arrival values null.
+
+Before rollback, pause admissions and reconcile every clinic. Block queue-unaware code while any arrived walk-in has an arrival timestamp and both resource IDs null. Investigate partially assigned records. Resolve waiting visits with queue-aware workflows and retain original clinic-local arrivals through chair assignment and recovery. Keep the column and evidence. The proposal refuses destructive `down()`.
+
 ## Build and Verification
 
 ```powershell
