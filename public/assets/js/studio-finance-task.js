@@ -238,7 +238,8 @@
       if ([409,503].includes(response.status) && typeof result.error==='string' && result.error.startsWith('SETTLEMENT_')) {
         task.phase='conflict';feedback(form,'financeRequestFailed',true);form.querySelector('.finance-task-feedback p').textContent=result.message||window.StudioSettlement.labels.settlementConflictHelp;return;
       }
-      if (!response.ok || typeof result.success !== 'boolean') throw Error('Unconfirmed response');
+      const invalidAmount = [400,409].includes(response.status) && result.success === false && result.error === 'RECEIPT_INVALID_AMOUNT';
+      if ((!response.ok && !invalidAmount) || typeof result.success !== 'boolean') throw Error('Unconfirmed response');
       if (result.csrf_token) window.refreshCsrfToken?.(result.csrf_token);
       if (result.success) {
         task.phase = 'confirmed';

@@ -38,12 +38,20 @@ namespace {
         public string $token;
         public function get($key) { return $this->data[$key] ?? null; }
         public function set($key,$value) { $this->data[$key] = $value; }
-        public function getTempdata($key) { return null; }
+        public array $temp = [];
+        public function getTempdata($key) { return $this->temp[$key] ?? null; }
+        public function getTempKeys() { return array_keys($this->temp); }
+        public function setTempdata($key,$value,$ttl) { $this->temp[$key] = $value; }
+        public function removeTempdata($key) { unset($this->temp[$key]); }
+        public function getFile($key) { return $this; }
+        public function getError() { return UPLOAD_ERR_PARTIAL; }
+        public function isValid() { return false; }
         public function getUri() { return $this; }
         public function getRoutePath() { return 'finance/create'; }
         public function getGet($key) { return $key === 'retry' ? $this->token : null; }
         public function getPost($key) { return $key === 'credit_retry' ? $this->token : null; }
-        public function to($path,$status) {
+        public function to($path,$status=null) {
+            if ($status === null && preg_match('~^finance/create\?retry=([a-f0-9]{32})$~D', $path, $match)) return $match[1];
             if ($path !== 'finance' || $status !== 303) throw new RuntimeException('Unexpected destination');
             return $this;
         }
@@ -92,6 +100,13 @@ namespace {
         'error'=>'SETTLEMENT_CONTEXT_UNAVAILABLE','message'=>'Finance.settlementConflictHelp']) {
         throw new RuntimeException('Unexpected lookup must fail closed without exposing the error');
     }
+    $conflict = new ReflectionMethod($controller, 'settlementConflict');
+    foreach ([400, 409] as $code) {
+        [$status, $cache, $body] = $conflict->invoke($controller, new App\Services\FinanceSettlementConflict('RECEIPT_INVALID_AMOUNT', $code));
+        if ($status !== $code || $body['success'] !== false || $body['message'] !== 'ReceiptLink.invalidAmount') {
+            throw new RuntimeException('Amount rejection must retain status and explain how to edit');
+        }
+    }
     $fixture->token = str_repeat('a',32);
     App\Libraries\FinanceCreateRetry::trackCredit($fixture, $fixture->token, time()-1);
     foreach (['create','store'] as $method) {
@@ -103,6 +118,18 @@ namespace {
             $controller->$method();
             throw new RuntimeException('Invalid retry accepted');
         } catch (CodeIgniter\Exceptions\PageNotFoundException) {}
+    }
+    $claim = ['checkout_request_key'=>str_repeat('b',32), 'patient_id'=>'85', '_check_scan_sha256'=>null];
+    $return = 'patient/85?tab=finances';
+    $until = time() + 90;
+    $fixture->token = App\Libraries\FormRetry::issue($fixture, 'finance/create',
+        ['creditRequest'=>$claim, 'return_to'=>$return], $until);
+    App\Libraries\FinanceCreateRetry::trackCredit($fixture, $fixture->token, $until);
+    $next = $controller->store();
+    $retry = App\Libraries\FormRetry::take($fixture, 'finance/create', $next, false);
+    if (empty($retry['scanMismatch']) || $retry['until'] !== $until || $retry['creditRequest'] !== $claim
+        || $retry['return_to'] !== $return || $fixture->token === $next) {
+        throw new RuntimeException('Partial scan must retain the claim, separate return and original expiry');
     }
     echo "Checkout credit partial schema passed.\n";
 }

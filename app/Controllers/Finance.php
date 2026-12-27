@@ -139,7 +139,13 @@ class Finance extends BaseController
 
     private function settlementConflict(\App\Services\FinanceSettlementConflict $error)
     {
-        return $this->response->setHeader('Cache-Control','no-store, private')->setStatusCode($error->httpStatus)->setJSON(['success'=>false,'error'=>$error->reason,'message'=>lang($error->reason === 'SETTLEMENT_STALE' ? 'Finance.staleBalance' : 'Finance.settlementConflictHelp'),'csrf_token'=>csrf_hash()]);
+        $message = match ($error->reason) {
+            'SETTLEMENT_STALE' => 'Finance.staleBalance',
+            'RECEIPT_INVALID_AMOUNT' => 'ReceiptLink.invalidAmount',
+            default => 'Finance.settlementConflictHelp',
+        };
+        return $this->response->setHeader('Cache-Control','no-store, private')->setStatusCode($error->httpStatus)
+            ->setJSON(['success'=>false,'error'=>$error->reason,'message'=>lang($message),'csrf_token'=>csrf_hash()]);
     }
 
     public function settlementContext()
@@ -1720,13 +1726,12 @@ class Finance extends BaseController
             }
             $digest = FinanceCreateRetry::scanDigest($this->request->getFile('check_scan'));
             if ($digest === false || $digest !== $original['_check_scan_sha256']) {
-                return $this->rejectCreation(['path'=>'finance/create', 'creditRequest'=>$original,
-                    'until'=>$retry['until'], 'scanMismatch'=>true]);
+                return $this->rejectCreation(['scanMismatch'=>true] + $retry);
             }
             unset($original['_check_scan_sha256']);
             // The session owns all terms. Ignore extra browser fields and re-run store's normal guards.
             $this->retryingCredit = true;
-            $this->request->setGlobal('post', $original);
+            $this->request->setGlobal('post', $original + ['return_to'=>$retry['return_to'] ?? null]);
         }
         if (!$this->expenseAllowed($this->request->getPost('expense_category'), 'create')) {
             return $this->response->setStatusCode(403);
@@ -2136,6 +2141,7 @@ class Finance extends BaseController
                 }
                 // Preserve the exact claim, including consumed sources and now-billed charges.
                 $claim = FinanceCreateRetry::creditRequest($payload, $this->request->getPost('checkout_request_key'));
+                $claim['return_to'] = $this->transactionReturnOrNull((int) $clinicId, $patientId, $committedFinanceId);
                 if ($this->retryingCredit) $claim['until'] = $retry['until'];
                 return $this->rejectCreation($claim);
             }
@@ -2144,6 +2150,7 @@ class Finance extends BaseController
                 return redirect()->to(site_url('finance'))->with('error', lang('Finance.settlementConflictHelp'));
             }
             if ($e instanceof \App\Services\FinanceSettlementConflict) {
+                if ($e->reason === 'RECEIPT_INVALID_AMOUNT') return $this->retryCreate(lang('ReceiptLink.invalidAmount'));
                 if ($usingCredit) return $this->retryCreate(lang($e->reason === 'CREDIT_PERIOD_CLOSED'
                     ? 'ReceiptLink.creditPeriodClosed' : 'ReceiptLink.creditReviewRequired'));
                 return $this->retryCreate(lang($intent === 'distribute' && $e->reason === 'SETTLEMENT_STALE'
@@ -5595,11 +5602,10 @@ class Finance extends BaseController
         return 'finance/create';
     }
 
-    protected function redirectAfterFinanceStoreCommit(int $clinicId, int $financeId, ?int $patientId, string $successMessage)
+    private function transactionReturnOrNull(int $clinicId, ?int $patientId, ?int $financeId): ?string
     {
-        $returnTo = null;
         try {
-            $returnTo = $this->resolveTransactionReturnTo(
+            return $this->resolveTransactionReturnTo(
                 $this->request->getPost('return_to'),
                 $clinicId,
                 $patientId
@@ -5609,9 +5615,13 @@ class Finance extends BaseController
                 'finance_id' => $financeId,
                 'exception' => get_class($e),
             ]);
-            $returnTo = null;
+            return null;
         }
+    }
 
+    protected function redirectAfterFinanceStoreCommit(int $clinicId, int $financeId, ?int $patientId, string $successMessage)
+    {
+        $returnTo = $this->transactionReturnOrNull($clinicId, $patientId, $financeId);
         $destination = 'finance/create';
         try {
             $destination = $returnTo ?? $this->resolvePostCommitFinanceFallback($financeId, $patientId);
