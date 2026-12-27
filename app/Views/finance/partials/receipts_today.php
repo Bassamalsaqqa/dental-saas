@@ -182,8 +182,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
             <?php if ($summary['cash'] === null): ?>
                 <p class="money-warning"><?= $label('cashGap') ?></p>
             <?php else: ?>
-                <details<?= !empty($drawerMessage) && !in_array($drawerMessage, ['saved','alreadySaved'], true) ? ' open' : '' ?>>
-                    <summary class="button secondary"><?= $label($last ? 'recount' : 'startCount') ?></summary>
+                <h4><?= $label($last ? 'recount' : 'startCount') ?></h4>
                 <?php $figures(array_filter($summary['cash'], static fn ($amount) => $amount !== 0)); ?>
                 <noscript><?= $label('javascript') ?></noscript>
                 <?php if ($saveCount): ?>
@@ -214,7 +213,6 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                         <button form="save-cash-count" class="button primary" type="submit" disabled><?= $label('save') ?></button>
                     <?php endif ?>
                 </div>
-                </details>
             <?php endif ?>
         </section>
     <?php endif ?>

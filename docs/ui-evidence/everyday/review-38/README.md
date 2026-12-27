@@ -83,3 +83,11 @@ Private QA report `final-NTvjD86Q/QA.md` on synthetic data. All 11 invoice actio
 Sequential HTTP medians in ms over 30 measured requests per route after two warmups on a shared worker worsened against `beb41075`. Reports went from 60.14 to 72.00 (+19.7%), Daily from 52.80 to 62.40 (+18.2%) and Transactions from 31.82 to 39.18 (+23.1%). Run order and worker load limit attribution.
 
 [Arabic expense creation at 390×844](discount-ar.png) shows the error for discount 30 on amount 25. The run recorded retained inputs and open adjustment panels. The subsequent offline English and Arabic regression checks the model exception through the edit message handler and generic fallback. It does not exercise HTTP, API responses or persistence.
+
+### Daily cash count and routed checks at 6edb1a9f
+
+T3 Preview used injected synthetic identities on loopback. English desktop was 1440 × 900 and Arabic RTL phone was 390 × 844. The selected screenshots show [visits in English](6ed-en-visits.png) and [Arabic](6ed-ar-visits.png), and the unpaid bill form in [English](6ed-en-create.png) and [Arabic](6ed-ar-create.png). Both visit lists had three links, accepted focus and had no horizontal overflow. Two unpaid bills reopened after edits with zero paid and the full amounts outstanding. Paid posting and script-blocked submission were untested.
+
+Manager Daily failed “no concealed workflows” in both languages. The English diagnostic isolated Enter cash count. Restricted Daily passed in both languages and Reports rejected restricted XHR with 403. No Daily screenshot was captured.
+
+The follow-up replaces the closed control with a heading for both entry and recount. Offline PHP partial renders with stubbed framework helpers passed first count, recount, changed drawer, unavailable cash and comparison without save in both languages. The Node cash-count checks passed. These checks exclude routed browser interaction, physical touch, screen readers and database writes after the change.

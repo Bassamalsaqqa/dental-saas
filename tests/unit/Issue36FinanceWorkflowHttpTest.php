@@ -832,7 +832,11 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $doc = new \DOMDocument();
             @$doc->loadHTML($page->getBody());
             $values = [];
-            foreach ((new \DOMXPath($doc))->query("//form[@id='save-cash-count']//input") as $field) {
+            $xpath = new \DOMXPath($doc);
+            foreach (['day-opening', 'day-counted', 'day-confirm'] as $id) {
+                self::assertSame(1, $xpath->query("//section[@id='cash-count']//input[@id='$id' and not(ancestor::details)]")->length, $id);
+            }
+            foreach ($xpath->query("//form[@id='save-cash-count']//input") as $field) {
                 $values[$field->getAttribute('name')] = $field->getAttribute('value');
             }
             self::assertArrayHasKey('revision', $values);
