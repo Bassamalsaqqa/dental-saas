@@ -400,7 +400,12 @@ final class FinanceObligationReadService
         }
         // The maximum LIMIT prevents MariaDB from merging this projection, so buckets reuse computed balances.
         $billing = $receivable && $billedFrom !== null ? ', transaction_date, created_at, gross, credits' : '';
-        $sql = "SELECT history_unknown, payment_status, remaining, booked_currency, days{$billing}
+        $currency = 'booked_currency';
+        if ($receivable) {
+            $needed = $billedFrom === null ? 'remaining>0' : "remaining>0 OR {$issued}";
+            $currency = "CASE WHEN {$needed} THEN booked_currency END AS booked_currency";
+        }
+        $sql = "SELECT history_unknown, payment_status, remaining, {$currency}, days{$billing}
                 FROM ({$sql}) positions LIMIT 18446744073709551615";
         $row = $this->db->query('SELECT ' . implode(', ', $columns) . " FROM ({$sql}) balances")->getRowArray();
         if (isset($row['billing_gaps'])) {

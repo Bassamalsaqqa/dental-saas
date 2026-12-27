@@ -126,7 +126,9 @@ function fixture(locale,mode='partners',role='both',invalidFirst=false){
     next.disabled=get('[data-money-prev]').disabled=true;
     const context=vm.createContext({
         document,window:new Element(),URLSearchParams,AbortController,AbortSignal,DOMException,Blob,
-        URL:{createObjectURL:blob=>exports.push(blob)},FormData:class extends FormData {
+        location:{href:'https://clinic.test/finance'},
+        URL:class extends URL {static createObjectURL(blob){return exports.push(blob);}},
+        FormData:class extends FormData {
             constructor(form){
                 super();
                 assert.equal(form,get('#money-supplier-form'));
@@ -301,7 +303,7 @@ async function changedContext(locale){
 async function deletion(locale){
     for(const status of [403,503]){
         const {calls,get,body,L}=fixture(locale,'ledger');
-        calls[0].send({recordsFiltered:1,data:[{id:1,transaction_id:'A',transaction_type:'expense',amount:1}]});
+        calls[0].send({recordsFiltered:1,data:[{id:1,transaction_id:'A',transaction_type:'expense',payment_status:'pending',amount:1}]});
         await flush();
         body.fire('click',{button:0,target:{closest:()=>body.children[0]}});
         get('.money-record-actions').children.at(-1).click();

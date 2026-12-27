@@ -2,6 +2,23 @@
 
 These checks used synthetic records at the revisions shown.
 
+### Receivables and provider recovery
+
+On December 27, the saved experiment paired `9f1fe6f4` with the same source plus the receivables guard. The integrated service matches the candidate byte for byte. Positive balances still require currency evidence even on cancelled invoices. Period billing also checks settled invoices. Payables are unchanged.
+
+All 32 comparisons matched (16 variants with and without billing), including date boundaries, fallback dates, missing or conflicting evidence, cancellation, foreign currency and tenant separation. Large document evidence evaluations fell from 4,201 to 1,180. Payment evidence stayed at 4,201. The plan used one extra temporary table and the same single disk temporary table.
+
+Reports alone used alternating request order on 26 and 6,026 transactions. All 128 HTTP responses returned 200 with the expected query fingerprint and matching extracted ILS values within each size (91 small, 440 large). After two warmup pairs per size, 30 pairs per size gave these medians.
+
+| Fixture | Baseline | Guard | Change |
+| --- | ---: | ---: | ---: |
+| Small | 67.58 ms | 67.94 ms | +0.5% |
+| Large | 2,108.14 ms | 1,858.11 ms | −11.9% |
+
+Host I/O pressure was elevated at startup. These paired results do not establish production or concurrent performance. Integration reused saved SQL and HTTP evidence without reruns.
+
+The provider recovery fixture now models the signed-in actor and team earnings permission. Offline PHP and Node checks passed in EN and AR, including finance-only denial and inventory access without team figures. The fixture uses permission doubles and a print stub. Routed permissions and print output remain unverified here.
+
 ### Return to an edited appointment
 
 A manager filtered booked visits, edited a visit on page two, encountered a scheduling conflict, accepted a suggested time, saved and reloaded. At `132573fa` the filters survived but focus returned to the document. At `1d6f2829` the saved visit regained focus on return and reload.
