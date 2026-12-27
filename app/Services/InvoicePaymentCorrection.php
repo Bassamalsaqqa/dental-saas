@@ -22,6 +22,17 @@ final class InvoicePaymentCorrection
 
     public static function balances(array $position, int $original, int $applied, array $payouts = [], ?string $unit = null): array
     {
+        // Check capacity before adding the replacement to other payments. Even a valid
+        // individual amount can overflow the supported settlement range.
+        $maximum = min(Money::MAX_CENTS, $original + $position['outstanding_cents'],
+            Money::MAX_CENTS - $position['cash_net_cents'] - $position['noncash_adjustments_cents'] + $original);
+        if ($applied > $maximum) {
+            if ($position['noncash_surplus_cents'] > 0) {
+                throw new FinanceSettlementConflict('RECEIPT_NONCASH_SURPLUS');
+            }
+            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED', replacementMaximum:
+                $unit === null ? null : Money::decimal($maximum) . ' ' . $unit);
+        }
         $after = InvoiceCorrectionPosition::calculate(
             $position['gross_cents'], $position['credits_cents'], $position['cash_net_cents'] - $original + $applied,
             $position['noncash_adjustments_cents'], $position['outgoing_allocations_cents'], $position['incoming_allocations_cents']
@@ -30,9 +41,7 @@ final class InvoicePaymentCorrection
             throw new FinanceSettlementConflict('RECEIPT_NONCASH_SURPLUS');
         }
         if ($after['patient_credit_cents'] > $position['patient_credit_cents']) {
-            $maximum = Money::decimal($original + $position['outstanding_cents']);
-            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED', replacementMaximum:
-                $unit === null ? null : $maximum . ' ' . $unit);
+            throw new FinanceSettlementConflict('RECEIPT_DUE_EXCEEDED');
         }
         $impact = [];
         foreach ($payouts as $row) {

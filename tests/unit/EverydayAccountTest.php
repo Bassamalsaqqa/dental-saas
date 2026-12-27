@@ -182,6 +182,23 @@ final class EverydayAccountTest extends CIUnitTestCase
         }
     }
 
+    public function testExcessReplacementReportsTheLimitBeforeProjectionOverflow(): void
+    {
+        $max = \App\Services\InvoiceCorrectionMoney::MAX_CENTS;
+        foreach ([[50000, 25000, 0, 45000], [$max, 25000, 10000, $max - 5000]] as [$gross, $cash, $outgoing, $limit]) {
+            $position = \App\Services\InvoiceCorrectionPosition::calculate($gross, 0, $cash, 0, $outgoing);
+            $review = static fn(int $amount) => \App\Services\InvoicePaymentCorrection::balances($position, 20000, $amount, unit:'ILS');
+            self::assertSame('0.00', $review($limit)['credit_after']);
+            try {
+                $review($max);
+                self::fail('Excess accepted');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame('RECEIPT_DUE_EXCEEDED', $error->reason);
+                self::assertSame(\App\Services\InvoiceCorrectionMoney::decimal($limit).' ILS', $error->replacementMaximum);
+            }
+        }
+    }
+
     public function testReversalsUsePostedCashLessOutgoingCredit(): void
     {
         $entries = [['id'=>5, 'type'=>'payment', 'amount'=>'100.00', 'payment_date'=>'2026-12-26'],
