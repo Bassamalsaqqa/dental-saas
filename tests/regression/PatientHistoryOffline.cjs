@@ -98,7 +98,7 @@ function receiptChecks(locale) {
         if (role === 'receipt-viewer') {
             assert.doesNotMatch(ledger, /data-ledger-action="(?!view")|receipt_action=|correct=1/);
         } else {
-            for (const op of ['transfer', 'release']) {
+            for (const op of ['transfer', 'move', 'release']) {
                 const href = linkForAction(ledger, op);
                 assert.equal(href.pathname, '/finance/21');
                 assert.equal(href.searchParams.get('receipt_action'), op);
@@ -118,6 +118,36 @@ function linkForAction(ledger, op) {
     const links = [...ledger.matchAll(/<a\b[^>]*>/g)].filter(([tag]) => tag.includes('data-ledger-action="'+op+'"'));
     assert.equal(links.length, 1, op);
     return new URL(links[0][0].match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'));
+}
+
+async function disclosureChecks(browser, locale) {
+    const page = await browser.newPage({offline:true, serviceWorkers:'block', viewport:{width:1366,height:900}});
+    const audit = require('node:fs').readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8');
+    const html = execFileSync('php', ['tests/_support/fixtures/FinanceReceiptPresenter.php', locale, 'ledger-source'], {encoding:'utf8'});
+    const table = html.match(/<table[^>]*data-record-type="finances"[^>]*>[\s\S]*?<\/table>/)[0];
+    await page.route('**/*', route => route.fulfill({contentType:'text/html;charset=utf-8',
+        body:'<!doctype html><html lang="'+locale+'"><main><div class="patient-workspace"><div id="finances-content">'+table+'</div></div></main></html>'}));
+    await page.goto(origin+'/patient/42');
+    assert.equal(await page.locator('td.ledger-source').count(), 2);
+    const concealed = async () => (await page.evaluate(audit)).failures.includes('no concealed workflows');
+    assert.equal(await concealed(), false);
+    await page.addScriptTag({path:'public/assets/js/studio-grid.js'});
+    const panel = page.locator('td details').first();
+    await page.locator('td > div.grid-cell > details').first().waitFor({timeout:4000});
+    assert.equal(await concealed(), false);
+    await panel.evaluate(el => el.parentElement.className = 'different');
+    assert.equal(await concealed(), true);
+    await panel.evaluate(el => {
+        el.parentElement.className = 'grid-cell';
+        el.lastElementChild.setAttribute('data-ledger-action', 'move');
+    });
+    assert.equal(await concealed(), true);
+    await panel.evaluate(el => {
+        el.lastElementChild.removeAttribute('data-ledger-action');
+        el.lastElementChild.append(document.createElement('button'));
+    });
+    assert.equal(await concealed(), true);
+    await page.close();
 }
 
 async function check(browser, locale, width, javaScriptEnabled) {
@@ -242,7 +272,7 @@ async function check(browser, locale, width, javaScriptEnabled) {
         role = 'receipt-editor';
         await page.goto(origin+'/patient/101?tab=finances');
         await selected('finances');
-        for (const selector of ['[data-ledger-action=transfer]', '[data-ledger-action=release]', '.ledger-removed a', '.money-trail a']) {
+        for (const selector of ['[data-ledger-action=transfer]', '[data-ledger-action=move]', '[data-ledger-action=release]', '.ledger-removed a', '.money-trail a']) {
             const link = page.locator('#finances-content '+selector).first();
             assert(await link.isVisible(), selector);
             await link.focus();
@@ -284,6 +314,7 @@ async function check(browser, locale, width, javaScriptEnabled) {
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM,chromiumSandbox:true,args:['--host-resolver-rules=MAP * ~NOTFOUND']});
     try {
         for (const locale of ['en','ar']) {
+            await disclosureChecks(browser, locale);
             for (const width of [390,768,1366]) await check(browser,locale,width,true);
             await check(browser,locale,390,false);
         }

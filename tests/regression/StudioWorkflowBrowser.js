@@ -225,6 +225,7 @@
         }
         // Inactive tabs and filtered rows remain in the DOM. Check their content too.
         const finance = 'main .patient-workspace #finances-content ';
+        const settlementCell = 'table[data-record-type=finances] > tbody > tr[data-ledger-row^="settlement-"] > td';
         for (const panel of all(finance + 'details')) {
             const summary = panel.firstElementChild;
             if (!summary?.matches('summary') || summary.children.length || !summary.textContent.trim()
@@ -240,7 +241,7 @@
                 && Array.from(body.children).every(item => item.matches('div:has(> dt:first-child + dd:last-child > bdi:only-child)'))) {
                 secondary.add(panel);
             }
-            if (panel.matches('table[data-record-type=finances] > tbody > tr[data-ledger-row^="settlement-"] > td > [id^=ledger-ref-] + details')
+            if (panel.matches(':is(' + settlementCell + ',' + settlementCell + ' > div.grid-cell:only-child) > [id^=ledger-ref-] + details')
                 && summary.textContent.trim() === (locale === 'ar' ? 'التفاصيل الفنية' : 'Technical Details')
                 && body.matches('bdi[dir=ltr]') && !body.children.length && /^#[1-9]\d*$/.test(body.textContent)) {
                 secondary.add(panel);

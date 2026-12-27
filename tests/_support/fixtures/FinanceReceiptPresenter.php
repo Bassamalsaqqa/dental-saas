@@ -122,7 +122,7 @@ class ReceiptView
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
-        if (in_array($mode, ['ledger', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
+        if (in_array($mode, ['ledger', 'ledger-source', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';
             $patient = ['id'=>42];
@@ -138,7 +138,8 @@ class ReceiptView
                     'payment_id'=>$id, 'finance_id'=>17, 'timestamp'=>0,
                     'document_date'=>'2026-02-15', 'document_date_iso'=>'2026-02-15',
                     'record_label'=>lang($mode === 'ledger-refunds' ? 'Finance.refund' : 'Finance.payment'), 'record_note'=>'', 'reference'=>'SYN-17',
-                    'clinical_sources'=>[], 'provider_payouts'=>[], 'amount'=>$mode === 'ledger-amount' ? 132 - $id : 10, 'booked_unit'=>'ILS',
+                    'clinical_sources'=>$mode === 'ledger-source' ? [['label'=>'Source']] : [],
+                    'provider_payouts'=>[], 'amount'=>$mode === 'ledger-amount' ? 132 - $id : 10, 'booked_unit'=>'ILS',
                     'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
                     'can_correct_settlement'=>$mode !== 'ledger-refunds', 'can_void_settlement'=>$id === 31,
                 ];

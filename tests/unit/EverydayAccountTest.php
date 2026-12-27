@@ -87,6 +87,12 @@ final class EverydayAccountTest extends CIUnitTestCase
             $changes + ['transaction_type'=>'payment', 'standalone_receipt'=>$receipt, 'created_by'=>7,
                 'paid_date'=>$today, 'transaction_date'=>$today], 'paid', null, null, $free, []
         )['operations'];
+        foreach (['move', 'release'] as $operation) {
+            self::assertContains($operation, $ops(0, ['allocated_base'=>'10.00']));
+            self::assertContains($operation, $ops(1000, ['allocated_base'=>'5.00']));
+            self::assertNotContains($operation, $ops(1000, ['allocated_base'=>'0.00']));
+            self::assertNotContains($operation, $ops(1000));
+        }
         self::assertNotContains('replace', $ops(1000));
         foreach (['created_by'=>8, 'paid_date'=>'2026-12-26', 'transaction_date'=>'2026-12-26'] as $field=>$value) {
             self::assertNotContains('void', $ops(1000, [], [$field=>$value]));

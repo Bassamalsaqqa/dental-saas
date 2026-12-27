@@ -174,6 +174,7 @@ final class PatientLedgerActions
             'can_correct' => true,
             'operations' => array_keys(array_filter([
                 'apply' => $free > 0 && $invoices,
+                'move' => $allocated,
                 'release' => $allocated,
                 'refund' => $free > 0 || $allocated,
                 'replace' => $replace,
