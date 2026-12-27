@@ -92,7 +92,9 @@ final class ReceiptAllocationRace extends PhaseBFixture
             self::assertSame(0, $db->transDepth);
             self::assertTrue($db->transBegin());
             $blocker = (int) $db->query('SELECT CONNECTION_ID() id')->getRow('id');
-            $lock = 'SELECT id FROM clinics WHERE id=? FOR UPDATE';
+            $lock = $requests[0][0]['operation'] === 'account_apply'
+                ? 'SELECT id, status FROM clinics WHERE id = ? FOR UPDATE'
+                : 'SELECT id FROM clinics WHERE id=? FOR UPDATE';
             self::assertSame($clinic, (int) $db->query($lock, [$clinic])->getRow('id'));
             foreach ($requests as $i => $request) {
                 $workers[$i] = proc_open([PHP_BINARY, __FILE__, '--receipt-worker'],

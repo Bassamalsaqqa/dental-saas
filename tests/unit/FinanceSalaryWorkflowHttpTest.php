@@ -3680,9 +3680,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $export = $db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRow('id');
         $db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$export])->delete();
         $query = '?kind=supplier&account='.$supplier;
-        $this->withSession()->get('/finance/statements/export'.$query)->assertStatus(403);
-        self::assertStringNotContainsString('/finance/statements/export?', $this->withSession()->get('/finance/statements'.$query)->getBody());
-        foreach ([$restricted,$screen,$print,json_encode($csv, JSON_THROW_ON_ERROR)] as $output) {
+        $denied = $this->withSession()->get('/finance/statements/export'.$query);
+        $denied->assertStatus(302);
+        $denied->assertRedirectTo(base_url('/'));
+        $denied->assertSessionHas('error', 'You do not have permission to access this resource.');
+        $page = $this->withSession()->get('/finance/statements'.$query);
+        $page->assertOK();
+        self::assertStringNotContainsString('/finance/statements/export?', $page->getBody());
+        $this->withSession()->withHeaders(['Accept'=>'application/json'])->get('/finance/statements/export'.$query)->assertStatus(403);
+        foreach ([$restricted,$screen,$page->getBody(),$print,json_encode($csv, JSON_THROW_ON_ERROR)] as $output) {
             self::assertStringContainsString($bill['transaction_id'], $output);
             self::assertStringNotContainsString($salary['transaction_id'], $output);
         }
@@ -4638,10 +4644,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ];
         $db->table('finances')->insert(['transaction_id'=>'ST'.bin2hex(random_bytes(6)), 'paid_date'=>'2026-11-09'] + $base);
         $bill = (int) $db->insertID();
+        $nullable = $db->query("SHOW COLUMNS FROM finances WHERE Field = 'payment_status'")->getRow('Null');
+        self::assertContains($nullable, ['YES', 'NO']);
         $db->table('finances')->insert([
             'transaction_id'=>'ST'.bin2hex(random_bytes(6)), 'transaction_date'=>'2026-12-01',
             'amount'=>50,'total_amount'=>50,'amount_original'=>50,'exchange_rate'=>1,'currency'=>'ILS',
-            'payment_status'=>null,'amount_paid'=>0,'balance_due'=>50,
+            'payment_status'=>$nullable === 'YES' ? null : 'pending','amount_paid'=>0,'balance_due'=>50,
         ] + $base);
         self::assertSame(50.0, (new \App\Models\FinanceModel($db))->getAccountsPayableAgingSummaryByClinic($this->clinic, '2026-12-01')['total_balance_due']);
         $first = new \App\Services\FinanceStatementReadService($db);
@@ -4672,7 +4680,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringNotContainsString('#record-payment', (string) $screen->getBody(), 'The legacy bill is fully settled now.');
         $open = $this->withSession(session()->get())->get('/finance/statements?kind=supplier&account='.$supplier.'&start_date=2026-12-01&end_date=2026-12-10');
         $open->assertOK();
-        self::assertStringContainsString('#record-payment', (string) $open->getBody(), 'A NULL status with an open legacy balance remains payable.');
+        self::assertStringContainsString('#record-payment', (string) $open->getBody(), 'An open legacy balance remains payable.');
         $print = $this->withSession(session()->get())->get('/finance/statements/print'.$path);
         $print->assertStatus(200);
         self::assertStringContainsString('-300.00', $this->statementBody($print));
@@ -7046,7 +7054,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                     foreach ([[$close,503],[$reopen,403]] as [$request,$status]) {
                         $denied = $change($request);
                         $denied->assertStatus($status);
-                        self::assertSame(esc(lang('Finance.periodUnavailable', [], $locale)), $denied->getBody());
+                        self::assertSame(esc(lang('Finance.periodUnavailable', [], $locale)), $denied->response()->getBody());
                         self::assertSame(0, $db->transDepth);
                     }
                 }
@@ -8886,7 +8894,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 self::assertSame(['EUR','EUR'], $read());
                 self::assertNull($db->table('finance_payments fp')->select($units->receipt($this->clinic, 'fp').' AS unit', false)
                     ->where(['fp.clinic_id'=>$this->clinic,'fp.id'=>$later])->get()->getRow('unit'));
-                self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$parent], 'EUR'));
+                self::assertSame([], $units->compatibleActions($this->clinic, [$parent], 'EUR'));
+                try {
+                    $units->requireCompatible($this->clinic, $id, 'EUR');
+                    self::fail('Accepted a missing or invalid currency setting.');
+                } catch (\DomainException $error) {
+                    self::assertSame(lang('Finance.settlementConflictHelp'), $error->getMessage());
+                }
                 foreach ([['2025-12-31',100,0,100], ['2026-01-02',100,1,200], ['2026-01-02',0,0,100]] as [$cutoff,$amount,$gap,$cash]) {
                     $db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'id'=>$later])->update(['amount'=>$amount]);
                     $sql = (new \App\Services\InvoiceCorrectionReadService($db))->datedReceivableProjection(

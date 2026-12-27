@@ -2702,13 +2702,13 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding_cents'];
         foreach (['ar', 'en'] as $locale) {
             $this->login($locale);
-            $ledger = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->getBody();
+            $ledger = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->response()->getBody();
             self::assertStringContainsString('class="button primary" data-ledger-action="credit"', $ledger);
             self::assertStringContainsString('class="button secondary" data-ledger-action="collect"', $ledger);
             self::assertStringContainsString(lang('ReceiptLink.receiveNewPayment'), $ledger);
             self::assertStringContainsString(lang('ReceiptLink.separatePayment'), $ledger);
             self::assertStringContainsString('#record-payment', $ledger);
-            $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->getBody();
+            $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->response()->getBody();
             $token = $key($html);
             self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);
             self::assertStringContainsString('1,690.00 ILS', $html);
@@ -2723,7 +2723,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $second->assertOK();
         $edited['key'] = $key($second->getBody());
         self::assertNotSame($token, $edited['key']);
-        self::assertSame(1, substr_count($second->getBody(), lang('ReceiptLink.creditLeft')));
+        self::assertSame(1, substr_count($second->response()->getBody(), lang('ReceiptLink.creditLeft')));
         self::assertStringContainsString('6,910.01 ILS', $second->getBody());
         self::assertStringContainsString('0.01 ILS', $second->getBody());
         self::assertStringContainsString('799.99', $second->getBody());
@@ -2740,7 +2740,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->previewAndConfirm($service, $b, $this->linkRequest('release', ['from'=>$invoice,'amount'=>'500']));
         $this->previewAndConfirm($service, $b, $this->linkRequest('void'));
         $this->postFinance($path, $edited)->assertRedirect();
-        $account = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->getBody();
+        $account = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->response()->getBody();
         self::assertStringContainsString(lang('ReceiptLink.creditReplayed'), $account);
         self::assertSame(741001, $due());
     }
@@ -2807,7 +2807,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         \CodeIgniter\Events\Events::on('DBQuery', $interrupt);
         try {
             for ($attempt = 0; $attempt < 2; ++$attempt) {
-                $retry = $this->postFinance($path, $fields)->getBody();
+                $retry = $this->postFinance($path, $fields)->response()->getBody();
                 self::assertSame($deadline, session()->getTempdata($slot)['expires']);
             }
         } finally {
@@ -2998,20 +2998,42 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->ensureLinkSchema();
         require_once dirname(__DIR__).'/_support/ReceiptAllocationRace.php';
         $service = new \App\Services\ReceiptAllocation($this->db);
-        $invoice = $this->record(500);
-        $a = $this->record(100, true);
-        $b = $this->record(100, true);
+        $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))
+            ->dailyOwnerReceipts($this->clinic, $this->day())['day']['totals'];
         foreach ([true,false] as $same) {
+            // Both requests fit even after one wins. A different key must fail on the stale review.
+            $invoice = $this->record(500);
+            $a = $this->record(150, true);
+            $b = $this->record(150, true);
+            $before = $cash();
+            $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding_cents'];
+            self::assertSame(50000, $due());
             $prepare = function () use ($service, $invoice, $a, $b) {
                 $input = $this->creditInput($invoice, [$a=>50,$b=>50]);
                 return [$input, $service->applyCredit($this->clinic, $this->actor, $this->patient, $input)['current']];
             };
             $first = $prepare();
-            $results = \Tests\Support\ReceiptAllocationRace::race($this->db, $this->clinic, $this->actor, $a,
-                [$first, $same ? $first : $prepare()]);
-            self::assertCount(1, array_filter($results, static fn($row) => ($row['replayed'] ?? null) === false));
-            self::assertSame([true], array_values(array_filter(array_column($results, $same ? 'replayed' : 'rejected'))));
-            self::assertCount($same ? 2 : 4, $service::history($this->db, $this->clinic, $invoice));
+            $requests = [$first, $same ? $first : $prepare()];
+            self::assertSame($same, $requests[0][0]['key'] === $requests[1][0]['key']);
+            $results = \Tests\Support\ReceiptAllocationRace::race($this->db, $this->clinic, $this->actor, $a, $requests);
+            $writers = array_keys(array_filter($results, static fn($row) => $row === ['replayed'=>false]));
+            self::assertCount(1, $writers);
+            $winner = $writers[0];
+            self::assertSame($same ? ['replayed'=>true] : ['rejected'=>true, 'reason'=>'SETTLEMENT_STALE'], $results[1 - $winner]);
+            $key = $requests[$winner][0]['key'];
+            $links = $service::history($this->db, $this->clinic, $invoice);
+            self::assertSame([$a,$b], array_map('intval', array_column($links, 'receipt_id')));
+            self::assertSame([$key,$key], array_column($links, 'request_key'));
+            self::assertSame(['50.00','50.00'], array_column($links, 'amount_base'));
+            foreach ([$a,$b] as $source) {
+                self::assertSame(10000, $service::funds(15000, $service::history($this->db, $this->clinic, $source))['free']);
+                $audits = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic, 'entity_type'=>'finance',
+                    'entity_id'=>$source, 'action'=>'receipt_apply'])->get()->getResultArray();
+                self::assertCount(1, $audits);
+                self::assertSame($key, json_decode($audits[0]['metadata'], true, flags: JSON_THROW_ON_ERROR)['request_key']);
+            }
+            self::assertSame(40000, $due());
+            self::assertSame($before, $cash());
         }
     }
 
