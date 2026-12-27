@@ -106,6 +106,8 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     }
     $unavailable = $view->compose(true, 10000, '73:15.00', false);
     check(!str_contains($unavailable, 'name="amount_original"') && str_contains($unavailable, esc($labels['reviewTarget'])), 'No fallback amount form');
+    check(str_contains($unavailable, 'href="/finance/23/corrections">'.esc($labels['reviewInvoice']).'</a>')
+        && !str_contains($unavailable, 'name="price_line"'), 'Explicit invoice review without a replacement target');
     $compose = $view->compose(true);
     foreach (['name="new_total"', 'name="rendered_context"', 'name="reviewed_total" value="100.00"', esc($labels['editPrice'])] as $control) {
         check(str_contains($compose, $control), "Missing $control");

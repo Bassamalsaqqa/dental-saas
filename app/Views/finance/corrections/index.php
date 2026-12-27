@@ -30,6 +30,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <?php endif ?>
 <?php if ($requested && !$canPrice): ?>
     <p class="ic-note ic-warning"><?= esc($tr('reviewTarget')) ?></p>
+    <a class="button secondary" href="<?= esc(site_url('finance/'.$invoiceId.'/corrections'), 'attr') ?>"><?= esc($tr('reviewInvoice')) ?></a>
 <?php elseif ($canWrite && ($canPrice || $position['corrected_charge_cents'] > 0) && $invoice['payment_status'] !== 'cancelled'): ?>
 <?php if (!empty($sources)): ?>
 <section class="ic-card">

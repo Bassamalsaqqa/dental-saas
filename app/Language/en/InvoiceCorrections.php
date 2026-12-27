@@ -14,6 +14,7 @@ return [
     'priceTarget' => 'Change price for',
     'newPrice' => 'New price',
     'discountTooLarge' => 'The new prices would be less than the invoice discount. Check the price or edit the whole invoice total.',
+    'reviewInvoice' => 'Review the whole invoice',
     'reviewTarget' => 'Prices changed. Choose again',
     'priceHelp' => 'Enter the revised invoice total or the new price of one treatment.',
     'newTotal' => 'New invoice total',
