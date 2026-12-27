@@ -170,7 +170,7 @@ final class FinanceObligationReadService
         foreach (array_chunk($ids, 500) as $batch) {
             $positions = $this->payableProjection($clinic, "'9999-12-31'", true, $batch);
             $scope = $allowSalary ? '' : ' WHERE ' . self::NON_SALARY;
-            $rows = $this->db->query("SELECT id, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
+            $rows = $this->db->query("SELECT id, 'expense' AS transaction_type, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
                 FROM ({$positions}) f{$scope}")->getResultArray();
             $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions(
                 $clinic, $rows, (string) settings()->get('currency', 'ILS')

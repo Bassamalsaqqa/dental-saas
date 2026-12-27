@@ -86,6 +86,17 @@ final class BookingCurrencyReviewTest extends TestCase
         self::assertSame('unresolved', $run([], [], [
             ['action'=>'payment','metadata'=>'{"booked_currency":"ILS"}'] + $audit,
         ])['decision']);
+        foreach (['1.0','true','"01"','"1 "','9223372036854775808','"9223372036854775808"'] as $invalid) {
+            $event = ['metadata'=>'{"booked_currency":"ILS","receipt_id":'.$invalid.'}'] + $audit;
+            self::assertSame('unresolved', $run([], [$setting], [$event])['decision']);
+        }
+        $created = ['action'=>'create','metadata'=>'{"booked_currency":"ILS","receipt_id":1}'] + $audit;
+        self::assertSame('unresolved', $run([], [$setting], [$created])['decision']);
+        self::assertSame([0=>['ILS'],1=>['ILS']], \App\Services\FinanceBookedCurrency::bookingProof([$created], 'expense'));
+        self::assertSame('unresolved', $run([], [$setting], [['metadata'=>'{"booked_currency":null}'] + $audit])['decision']);
+        self::assertSame('verified', $run([], [$setting], [
+            ['action'=>'update','metadata'=>'{"booked_currency":null,"receipt_id":null}'] + $audit,
+        ])['decision']);
         foreach (['1x', true, 1.0, '01', '9999999999999999999999'] as $invalid) {
             try {
                 $run(['finance_id'=>$invalid]);

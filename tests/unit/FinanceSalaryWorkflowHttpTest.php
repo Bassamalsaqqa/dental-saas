@@ -8764,6 +8764,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($before, $originals());
         $event = ['clinic_id'=>$this->clinic,'entity_type'=>'finance','entity_id'=>$id,'action'=>'currency_evidence'];
         self::assertSame(2, $db->table('activity_logs')->where($event)->countAllResults());
+        $paymentUnit = fn() => $db->table('finance_payments fp')->select($units->receipt($this->clinic, 'fp').' AS unit', false)
+            ->where(['fp.clinic_id'=>$this->clinic,'fp.id'=>$receipt])->get()->getRow('unit');
+        self::assertSame('ILS', $paymentUnit());
+        foreach ([
+            ['payment', '{"booked_currency":"ILS","receipt_id":"'.$receipt.' "}'],
+            ['payment', '{"booked_currency":"ILS","receipt_id":9223372036854775808}'],
+            ['create', '{"booked_currency":"ILS","receipt_id":'.$receipt.'}'],
+            ['currency_evidence', '{"booked_currency":null}'],
+        ] as [$action,$metadata]) {
+            $db->table('activity_logs')->insert(compact('action','metadata') + $event +
+                ['user_id'=>$this->actor,'created_at'=>date('Y-m-d H:i:s')]);
+            $bad = $db->insertID();
+            self::assertSame('UNKNOWN', $units->documentUnit($this->clinic, $id));
+            self::assertSame('UNKNOWN', $paymentUnit());
+            self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));
+            self::assertSame('unresolved', $preview($range)['decision']);
+            $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'id'=>$bad])->delete();
+        }
         $db->table('activity_logs')->insert($event+['user_id'=>$this->actor,'metadata'=>'{"booked_currency":"EUR","receipt_id":null}','created_at'=>date('Y-m-d H:i:s')]);
         self::assertSame('UNKNOWN', $units->documentUnit($this->clinic, $id));
         self::assertSame([$id=>false], $units->compatibleActions($this->clinic, [$before[0]], 'ILS'));

@@ -110,22 +110,38 @@ final class FinanceBookedCurrency
 
     public const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update', 'currency_evidence'];
 
-    /** Scoped booking events, keyed by receipt ID with zero reserved for the parent. */
-    public static function bookingProof(array $events): array
+    /** Zero identifies the document. Null means the group contains unattributable evidence. */
+    public static function bookingProof(array $events, ?string $documentType = null): ?array
     {
         $proof = [];
         foreach ($events as $event) {
-            $data = json_decode($event['metadata'] ?? '', true);
-            if (!is_array($data) || !array_key_exists('booked_currency', $data)) {
+            $raw = $event['metadata'] ?? null;
+            $data = is_string($raw) ? json_decode($raw) : null;
+            $action = $event['action'];
+            if ($raw !== null && !is_object($data)) return null;
+            if (!$data || !property_exists($data, 'booked_currency')) {
+                if ($action === 'currency_evidence') return null;
                 continue;
             }
-            if ($event['action'] === 'create' || ($event['action'] === 'currency_evidence' && !isset($data['receipt_id']))) {
-                $proof[0][] = $data['booked_currency'];
+            $unit = $data->booked_currency;
+            $id = $data->receipt_id ?? null;
+            // An expense edit without a new payment writes two nulls.
+            if ($action === 'update' && property_exists($data, 'receipt_id') && $id === null && $unit === null) continue;
+            if (!in_array($unit, self::UNITS, true)) return null;
+            if ($id === null) {
+                if (!in_array($action, ['create', 'currency_evidence'], true)) return null;
+                $proof[0][] = $unit;
+                continue;
             }
-            if (isset($data['receipt_id']) && (is_int($data['receipt_id']) || is_string($data['receipt_id']))
-                && preg_match('/^[1-9][0-9]*$/D', (string) $data['receipt_id'])) {
-                $proof[(string) $data['receipt_id']][] = $data['booked_currency'];
+            $id = ClinicSchedulingSettings::positiveInt($id, PHP_INT_MAX);
+            if (!$id) return null;
+            // Expense creation books the document and its initial payment in one event,
+            // including historic entries predating the initial_expense_payment detail.
+            if ($action === 'create') {
+                if ($documentType !== 'expense') return null;
+                $proof[0][] = $unit;
             }
+            $proof[$id][] = $unit;
         }
         return $proof;
     }
@@ -134,7 +150,10 @@ final class FinanceBookedCurrency
     {
         $unit = $setting['setting_value'];
         $since = $setting['updated_at'] ?? $setting['created_at'] ?? null;
-        $proof = self::bookingProof($events);
+        $proof = self::bookingProof($events, $parent['transaction_type'] ?? null);
+        if ($proof === null || array_diff_key($proof, [0=>true] + array_column($payments, null, 'id'))) {
+            throw new \DomainException(lang('Finance.settlementConflictHelp'));
+        }
         foreach (array_merge([$parent], $payments) as $index => $entry) {
             $recorded = $proof[$index === 0 ? 0 : $entry['id']] ?? [];
             $dated = $since && $since > '0000-00-00 00:00:00' && $since < ($entry['created_at'] ?? '');
@@ -219,17 +238,37 @@ final class FinanceBookedCurrency
     private function evidence(int $clinic, string $id, string $bookedAt, ?string $receipt): string
     {
         $audit = $this->db->escapeIdentifiers($this->db->prefixTable('activity_logs'));
+        $payments = $this->db->escapeIdentifiers($this->db->prefixTable('finance_payments'));
+        $documents = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+        $json = "IF(JSON_VALID(booking.metadata), booking.metadata, NULL)";
+        $raw = "JSON_EXTRACT({$json}, '$.receipt_id')";
+        $proved = "JSON_UNQUOTE({$raw})";
+        $absent = "COALESCE(JSON_TYPE({$raw}), 'NULL')='NULL'";
         $recorded = self::recorded('booking');
-        $proved = "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))";
         $actions = implode("','", self::BOOKING_EVENTS);
+        $units = implode("','", self::UNITS);
+        // Match bookingProof. Compare canonical text before any numeric conversion.
+        $invalid = "CASE
+            WHEN booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' THEN 1
+            WHEN {$recorded} IS NULL THEN booking.action='currency_evidence'
+            WHEN booking.action='update' AND JSON_TYPE({$raw})='NULL' AND JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency'))='NULL' THEN 0
+            WHEN BINARY {$recorded} NOT IN ('{$units}') THEN 1
+            WHEN {$absent} THEN booking.action NOT IN ('create','currency_evidence')
+            WHEN JSON_TYPE({$raw}) NOT IN ('INTEGER','STRING') THEN 1
+            WHEN booking.action='create' AND NOT EXISTS (SELECT 1 FROM {$documents} doc
+                WHERE doc.clinic_id=booking.clinic_id AND doc.id=booking.entity_id AND doc.transaction_type='expense') THEN 1
+            ELSE NOT EXISTS (SELECT 1 FROM {$payments} paid
+                WHERE paid.clinic_id=booking.clinic_id AND paid.finance_id=booking.entity_id
+                    AND paid.id BETWEEN 1 AND ".PHP_INT_MAX." AND BINARY {$proved}=CAST(paid.id AS CHAR)) END";
         $scope = $receipt === null
-            ? "(booking.action='create' OR (booking.action='currency_evidence' AND ({$proved} IS NULL OR JSON_TYPE(JSON_EXTRACT(IF(JSON_VALID(booking.metadata), booking.metadata, NULL), '$.receipt_id'))='NULL')))"
-            : "booking.action IN ('{$actions}') AND {$proved}=CAST({$receipt} AS CHAR)";
+            ? "(booking.action='create' OR (booking.action='currency_evidence' AND {$absent}))"
+            : "BINARY {$proved}=CAST({$receipt} AS CHAR)";
+        $value = "IF({$scope}, {$recorded}, NULL)";
         $at = $this->at($clinic, $bookedAt);
-        return "COALESCE((SELECT CASE WHEN COUNT(DISTINCT BINARY {$recorded})=1
-                AND BINARY MAX({$recorded}) REGEXP '^[A-Z]{3}$' THEN MAX({$recorded}) ELSE 'UNKNOWN' END
+        return "COALESCE((SELECT CASE WHEN MAX({$invalid})=1 THEN 'UNKNOWN'
+                WHEN COUNT(DISTINCT BINARY {$value})>1 THEN 'UNKNOWN' ELSE MAX({$value}) END
             FROM {$audit} booking
             WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance' AND booking.entity_id={$id}
-                AND {$scope} AND {$recorded} IS NOT NULL HAVING COUNT(*)>0), {$at})";
+                AND booking.action IN ('{$actions}')), {$at})";
     }
 }

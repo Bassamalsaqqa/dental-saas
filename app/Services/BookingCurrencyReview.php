@@ -168,26 +168,15 @@ final class BookingCurrencyReview
                 throw new \InvalidArgumentException('Wrong currency setting scope.');
             }
         }
-        $malformed = false;
         foreach ($events as $event) {
             if (self::id($event['clinic_id'] ?? null) !== $clinic || $event['entity_type'] !== 'finance'
                 || self::id($event['entity_id'] ?? null) !== $id || !in_array($event['action'], FinanceBookedCurrency::BOOKING_EVENTS, true)) {
                 throw new \InvalidArgumentException('Wrong booking event scope.');
             }
-            $raw = $event['metadata'] ?? null;
-            $metadata = is_string($raw) ? json_decode($raw) : null;
-            if ($raw !== null && !is_object($metadata)) {
-                $malformed = true;
-                continue;
-            }
-            if (($event['action'] === 'currency_evidence' && !isset($metadata->booked_currency))
-                || (isset($metadata->booked_currency) && (isset($metadata->receipt_id)
-                    ? !ClinicSchedulingSettings::positiveInt($metadata->receipt_id, PHP_INT_MAX)
-                    : !in_array($event['action'], ['create', 'currency_evidence'], true)))) {
-                $malformed = true;
-            }
         }
-        $proof = $malformed ? [] : FinanceBookedCurrency::bookingProof($events);
+        $proof = FinanceBookedCurrency::bookingProof($events, $parent['transaction_type'] ?? null);
+        $malformed = $proof === null;
+        $proof ??= [];
         $setting = $settings[0] ?? [];
         $since = self::timestamp($setting['updated_at'] ?? $setting['created_at'] ?? null, $storedZone);
         $records = $details = $seen = $units = [];
