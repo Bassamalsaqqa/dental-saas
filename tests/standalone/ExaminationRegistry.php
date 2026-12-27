@@ -7,9 +7,15 @@ namespace CodeIgniter\Events {
     final class Events
     {
         public static int $queries = 0;
+        public static int $discoveries = 0;
         public static function trigger($event, $query): void
         {
             if ($event !== 'DBQuery') throw new \LogicException($event);
+            // ExaminationError checks the schema once per connection, even for a cold first page.
+            if (str_starts_with($query->getQuery(), 'SELECT "NAME" FROM "SQLITE_MASTER" WHERE "TYPE" = ')) {
+                self::$discoveries++;
+                return;
+            }
             self::$queries++;
         }
     }
@@ -103,6 +109,7 @@ namespace {
         Events::$queries = 0;
         $page = $controller->getExaminationsData();
         $expected = $filter === '' && $search === '' ? 2 : 3;
+        check(Events::$discoveries <= 1, 'Repeated schema discovery on the same connection');
         check(Events::$queries === $expected, "Expected $expected registry queries for [$filter][$search]");
         check((int) $page['recordsTotal'] === 4 && (int) $page['recordsFiltered'] === count($page['data']), 'Clinic counts');
         return $page;
