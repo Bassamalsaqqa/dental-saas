@@ -26,7 +26,7 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
     await page.route('**/*', async route => {
         const req = route.request(), url = new URL(req.url());
         if (url.origin !== origin) return route.abort();
-        if (url.pathname === '/') return route.fulfill({contentType:'text/html',body:html});
+        if (url.pathname === '/dashboard') return route.fulfill({contentType:'text/html',body:html});
         if (/^\/assets\/(css|js)\/studio[-\w]*\.(css|js)$/.test(url.pathname))
             return route.fulfill({path:'public' + url.pathname});
         if (req.method() === 'POST') {
@@ -54,7 +54,7 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
         errors.push(url.pathname);
         return route.abort();
     });
-    await page.goto(origin);
+    await page.goto(origin + '/dashboard');
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => getComputedStyle(document.body).direction), dir);
     if (role === 'no_appointments') {
@@ -153,6 +153,20 @@ async function check(browser, locale, width, scenario, role, status, supersede) 
         assert.equal(await pane.locator('[data-file-link]:visible').count(), restricted ? 0 : 1);
         assert.equal(await sheet.isVisible(), width < 992);
         assert(await form.evaluate(node => node.closest('[data-visit-pane]') !== null));
+        if (role === 'full_exam' && status === 200 && !supersede) {
+            const checker = require('node:fs').readFileSync('tests/regression/StudioWorkflowBrowser.js', 'utf8');
+            const rejected = async () => (await page.evaluate(checker)).failures.includes('dashboard visit actions and secondary links');
+            const dismiss = pane.locator('[data-dismiss-visit]');
+            const name = await dismiss.getAttribute('aria-label');
+            assert.equal(await rejected(), false);
+            await dismiss.evaluate(node => node.removeAttribute('aria-label'));
+            assert.equal(await rejected(), true);
+            await dismiss.evaluate((node, label) => node.setAttribute('aria-label', label), name);
+            await dismiss.evaluate(node => node.style.display = node.closest('dialog') ? 'none' : 'inline-flex');
+            assert.equal(await rejected(), true);
+            await dismiss.evaluate(node => node.style.removeProperty('display'));
+            assert.equal(await rejected(), false);
+        }
         const more = pane.locator('[data-visit-more] summary');
         assert(await pane.locator('[data-details-link]').isHidden());
         await more.press('Enter');

@@ -296,6 +296,8 @@
             const details = more?.querySelector(':scope > a[data-details-link]');
             const edit = more?.querySelector(':scope > a[data-edit-link]');
             const links = [details, edit].filter(Boolean);
+            const dismiss = pane.querySelector(':scope > header > button[type=button][data-dismiss-visit]');
+            const sheet = pane.parentElement.matches('dialog#visit-sheet');
             const tools = pane.querySelector(':scope > [data-visit-tools]');
             const routine = tools && all('button,a,input:not([type=hidden]),select,textarea',tools);
             const visitUrl = entry => location.origin + '/appointment/' + entry.dataset.visitId;
@@ -316,7 +318,8 @@
                 && (reviewed ? bound && usable(summary) && (!more.open || links.every(usable))
                     : active ? more.hidden && cleared : !more.open && (bound || cleared))) secondary.add(more);
             check(more && secondary.has(more) && selected.length === Number(active)
-                && (active ? exposed(pane) && direct(pane.querySelector('[data-dismiss-visit]'))
+                && dismiss?.getAttribute('aria-label')?.trim() && all('[data-dismiss-visit]', pane).length === 1
+                && (active ? exposed(pane) && (sheet ? direct(dismiss) : !visible(dismiss))
                     && tools?.querySelector(':scope > .visit-action')
                     && routine.every(control => direct(control) || (reviewed && control.hidden
                         && control.matches('.visit-action-group > a:not(.encounter-btn):not([data-assign-chair])')
