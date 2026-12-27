@@ -106,9 +106,10 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $other['phone'] = (string)random_int(100000000,999999999);
         self::assertTrue($this->db->table('patients')->insert($other));
         $second = $this->patientIds[] = (int)$this->db->insertID();
+        $treatments = $lines = [];
         foreach ([$patient,$second] as $owner) {
-            $treatment = $this->createTreatment($clinic,$owner,$exam);
-            $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'25.00','ILS');
+            $treatment = $treatments[$owner] = $this->createTreatment($clinic,$owner,$exam);
+            $lines[$owner] = $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'25.00','ILS');
             self::assertTrue($this->db->table('inventory_usage')->insert([
                 'clinic_id'=>$clinic,'treatment_id'=>$treatment,'usage_date'=>'2026-07-30','items_used'=>'[]',
                 'recorded_by'=>1,'notes'=>$owner === $patient ? 'included' : 'private',
@@ -118,13 +119,24 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         }
         $service = new \App\Services\MoneyTrailService($this->db,false);
         foreach ([$service->forExamination($clinic,$exam),
+            $service->forTreatment($clinic,$treatments[$patient]),
             (new AppointmentCheckoutService($this->db))->review($clinic,$visit)['money_trail']] as $trail) {
             self::assertSame(['included'],array_column($trail['inventory_usage_rows'],'notes'));
             self::assertSame(3.0,(float)$trail['inventory_usage_rows'][0]['total_cost']);
         }
+        // A stale treatment ID must still match the patient at the final inventory read.
+        $inventory = new \ReflectionMethod($service, 'inventoryUsage');
+        self::assertSame([], $inventory->invoke($service,$clinic,$patient,[$treatments[$second]]));
         self::assertSame([], $service->forExamination($clinic,$exam,[
             'patient_id'=>0,'document_ids'=>[],'charge_ids'=>[],
         ])['inventory_usage_rows']);
+        self::assertSame([], $service->forChargeLines($clinic,array_values($lines),'appointment_checkout',0)['inventory_usage_rows']);
+
+        // With two individually valid owners, checkout cannot infer one patient from the lines.
+        self::assertTrue($this->db->table('clinical_charge_lines')->where('id',$lines[$second])->update(['patient_id'=>$second]));
+        $mixed = $service->forChargeLines($clinic,array_values($lines),'appointment_checkout');
+        self::assertCount(2,$mixed['charge_lines']);
+        self::assertSame([], $mixed['inventory_usage_rows']);
     }
 
     public function testCorrectedWorkLeavesClinicalQueueButKeepsIndirectInvoiceAndReceipt(): void
