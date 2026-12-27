@@ -246,7 +246,7 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['results' => []]);
         }
 
-        $options = new \App\Services\InventoryUsageOptions($clinicId, date('Y-m-d'), $this->inventoryModel,
+        $options = new \App\Services\InventoryUsageOptions($clinicId, (new \App\Services\ClinicSchedulingSettings($this->db))->today($clinicId), $this->inventoryModel,
             new \App\Models\InventoryBatchModel($this->db));
         return $this->response->setCache(['no-store', 'private'])->setJSON($options->page('stock', $query, $page));
     }

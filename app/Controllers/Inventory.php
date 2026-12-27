@@ -436,7 +436,7 @@ class Inventory extends BaseController
                 $reorder['record_revision'] = $this->draftReview((int) $clinicId, $item, $reorder, $draft);
             }
         }
-        $today = $this->clinicToday();
+        $today = $this->clinicToday((int)$clinicId);
         $links = $this->supplierLinkModel->getByInventory((int) $clinicId, (int) $id);
         $revision = InventoryItemReview::revision($item, $links);
         $retry = has_permission('inventory', 'edit')
@@ -786,10 +786,9 @@ class Inventory extends BaseController
         return $this->view('inventory/low_stock', $data);
     }
 
-    private function clinicToday(): string
+    private function clinicToday(int $clinicId): string
     {
-        // BaseController already applied the current clinic's validated timezone.
-        return \CodeIgniter\I18n\Time::now(date_default_timezone_get())->format('Y-m-d');
+        return (new \App\Services\ClinicSchedulingSettings($this->db))->today($clinicId);
     }
 
     public function expired()
@@ -799,7 +798,7 @@ class Inventory extends BaseController
             return redirect()->to('/clinic/select');
         }
 
-        $today = $this->clinicToday();
+        $today = $this->clinicToday((int)$clinicId);
         $titles = ['expired'=>'expiredItems', 'review'=>'expiryReview', 'history'=>'expiryHistory'];
         $scope = $this->request->getGet('scope');
         if (!is_string($scope) || !isset($titles[$scope])) {
@@ -845,7 +844,7 @@ class Inventory extends BaseController
         foreach (['total_items', 'active_items', 'low_stock_items', 'out_of_stock_items'] as $count) {
             $stats[$count] = (int) $stats[$count];
         }
-        $stats += $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday(), true);
+        $stats += $this->batchModel->expiryReview((int) $clinicId, $this->clinicToday((int)$clinicId), true);
 
         return $this->response->setJSON($stats);
     }
@@ -1388,7 +1387,7 @@ class Inventory extends BaseController
                 : $this->response->setStatusCode(403)->setJSON(['results' => []]);
         }
 
-        $today = $this->clinicToday();
+        $today = $this->clinicToday((int)$clinicId);
         $options = new InventoryUsageOptions($clinicId, $today, $this->inventoryModel, $this->batchModel);
         if ($lookup !== null) {
             $query = $this->request->getGet('q') ?? '';
@@ -1613,7 +1612,7 @@ class Inventory extends BaseController
             if ($totalRecords == 0) {
                 return $this->response->setJSON([
                     'draw' => $draw,
-                    'clinic_today' => $this->clinicToday(),
+                    'clinic_today' => $this->clinicToday((int)$clinicId),
                     'recordsTotal' => 0,
                     'recordsFiltered' => 0,
                     'data' => [],
@@ -1628,7 +1627,7 @@ class Inventory extends BaseController
             // Get data with ordering and pagination
             $items = $this->inventoryModel->getInventoryByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
             $batchDates = $this->batchModel->expiryByItem((int) $clinicId, array_column($items, 'id'));
-            $today = $this->clinicToday();
+            $today = $this->clinicToday((int)$clinicId);
             $expiryAlerts = [];
             
             // Format data for DataTables (array format)

@@ -106,9 +106,11 @@ final class TreatmentStock
         if (!$ids) {
             return [];
         }
-        $items = self::available($clinicId, $model ?? new InventoryModel())->whereIn('id', array_values($ids))->findAll(count($ids));
+        $model ??= new InventoryModel();
+        $items = self::available($clinicId, $model)->whereIn('id', array_values($ids))->findAll(count($ids));
         if (!$raw && $items) {
-            $warnings = InventoryUsageOptions::alerts($clinicId, $items, new InventoryBatchModel(), date('Y-m-d'));
+            $warnings = InventoryUsageOptions::alerts($clinicId, $items, new InventoryBatchModel($model->db),
+                (new ClinicSchedulingSettings($model->db))->today($clinicId));
             foreach ($items as &$item) $item['warning'] = InventoryUsageOptions::warningText($warnings[$item['id']] ?? []);
         }
         return array_column($items, null, 'id');

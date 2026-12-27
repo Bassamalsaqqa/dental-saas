@@ -133,7 +133,7 @@ class InventoryUsageService
                     $totalCost += $lineCost;
                 }
                 $evidence = ['shortage'=>$shortage, 'alerts'=>InventoryUsageOptions::alerts($clinicId, $rows,
-                    new \App\Models\InventoryBatchModel($this->db), date('Y-m-d'))];
+                    new \App\Models\InventoryBatchModel($this->db), (new ClinicSchedulingSettings($this->db))->today($clinicId))];
                 $warning = self::warning($usageData, $evidence);
                 $stored = $usageData;
                 if (isset($key)) {

@@ -663,6 +663,42 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testUsageWarningsFollowClinicMidnightAndKeepReplayEvidence(): void
+    {
+        $this->setting('timezone', 'Asia/Tokyo');
+        $this->login();
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Midnight',
+            'category'=>'supplies', 'quantity'=>4, 'unit_price'=>0, 'status'=>'active', 'expiry_date'=>'2030-01-07']);
+        $id = (int)$this->db->insertID();
+        $service = new InventoryUsageService($this->db);
+        $payload = ['usage_date'=>'2030-01-06', 'items'=>[['item_id'=>$id, 'quantity'=>1]]];
+        $options = ['request_key'=>$service->requestKey($this->clinic)];
+        try {
+            \CodeIgniter\I18n\Time::setTestNow('2030-01-07 14:59:59', 'UTC');
+            $selected = fn()=>\App\Services\TreatmentStock::selected($this->clinic, $payload['items'])[$id]['warning'];
+            self::assertSame('', $selected());
+            $before = $service->record($this->clinic, $payload, $this->actor, $options);
+            self::assertTrue($before['success']);
+            self::assertSame('', $before['warning']);
+            \CodeIgniter\I18n\Time::setTestNow('2030-01-07 15:00:00', 'UTC');
+            self::assertStringContainsString('2030-01-07', $selected());
+            $replay = $service->record($this->clinic, $payload, $this->actor, $options);
+            self::assertTrue($replay['replayed']);
+            self::assertSame($before['usage_id'], $replay['usage_id']);
+            self::assertSame('', $replay['warning']);
+            $fresh = ['request_key'=>$service->requestKey($this->clinic)];
+            $after = $service->record($this->clinic, $payload, $this->actor, $fresh);
+            self::assertTrue($after['success']);
+            self::assertStringContainsString('2030-01-07', $after['warning']);
+            $this->setting('timezone', 'UTC');
+            self::assertSame('', $selected());
+            self::assertSame($after['warning'], $service->record($this->clinic, $payload, $this->actor, $fresh)['warning']);
+            self::assertSame(2, (int)$this->db->table('inventory')->where('id', $id)->get()->getRow('quantity'));
+        } finally {
+            \CodeIgniter\I18n\Time::setTestNow();
+        }
+    }
+
     public function testExpiryChangesAtClinicMidnight(): void
     {
         $this->grantInventory('view');
