@@ -29,6 +29,7 @@ final class PatientWorkspaceTimelinePresenter
             'contract' => match ($status) {
                 'draft' => 'Studio.crDraft', 'signed' => 'Studio.crSigned', default => null,
             },
+            'provider_payout' => in_array($status, ['pending','partial','paid','void'], true) ? 'Finance.' . $status : null,
             'finance' => match ($status) {
                 'paid', 'pending', 'partial', 'unpaid', 'overdue' => 'Finance.' . $status,
                 'cancelled' => 'Studio.cancelled',
@@ -384,7 +385,7 @@ final class PatientWorkspaceTimelinePresenter
             if ($paymentType !== 'adjustment' && !empty($paymentRow['payment_method'])) {
                 $paymentMeta[] = [
                     'icon' => 'fas fa-wallet',
-                    'text' => $financeMethodLabel((string) $paymentRow['payment_method']),
+                    'text' => FinanceDocumentSummary::method((string) $paymentRow['payment_method']),
                 ];
             }
             foreach (($clinicalSourcesByFinanceId[$paymentFinanceId] ?? []) as $clinicalSource) {
@@ -445,7 +446,7 @@ final class PatientWorkspaceTimelinePresenter
                 'title' => lang('Finance.providerPayout') . ' - ' . $providerName,
                 'description' => trim((string) ($providerRow['notes'] ?? '')) !== '' ? (string) $providerRow['notes'] : (string) ($providerRow['transaction_id'] ?? lang('Finance.providerShare')),
                 'status' => $providerRow['status'] ?? null,
-                'status_label' => $financeStatusLabel($providerRow['status'] ?? null),
+                'status_label' => self::displayStatus(['type'=>'provider_payout', 'status'=>$providerRow['status'] ?? '']),
                 'id' => $providerRow['id'] ?? null,
                 'icon' => 'fas fa-user-doctor',
                 'color' => $providerBalance > 0.009 ? 'purple' : 'green',

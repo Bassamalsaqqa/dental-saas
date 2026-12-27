@@ -8,7 +8,7 @@ namespace App\Services {
         function readPermissions($actor, $checks) { return array_map(fn($check) => has_permission(...$check), $checks); }
     }
     class PatientWorkspaceHistoryService {
-        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance'];
+        const TYPES = ['examination','appointment','treatment','prescription','contract','imaging','finance','finance_payment','provider_payout','inventory_usage'];
         public static array $events = [], $calls = [];
         function keys($clinic, $patient, $limit, $before, $contracts, $attachments, $categories, $type) {
             if ($clinic !== 1 || $patient !== 101 || $limit !== 100) throw new \Error('History scope');
@@ -199,6 +199,21 @@ namespace {
                 || App\Services\PatientWorkspaceTimelinePresenter::displayStatus($page['items'][0]) !== $word) {
                 throw new Error('Cancelled invoice missing from localized timeline search');
             }
+            // A fresh workspace after a void has no legacy finance label callbacks.
+            $trail = [
+                'payment_rows'=>[['id'=>6,'finance_id'=>5,'transaction_type'=>'payment','type'=>'void',
+                    'payment_date'=>'2026-01-02','payment_method'=>'cash','amount'=>10,'booked_unit'=>'ILS']],
+                'provider_payouts'=>[['id'=>7,'finance_id'=>5,'status'=>'paid','created_at'=>'2026-01-01','currency'=>'ILS']],
+            ];
+            $page = App\Services\PatientWorkspaceTimelinePresenter::page([
+                'moneyTrailForPatient'=>$trail, 'providerPayoutName'=>static fn()=> 'Synthetic',
+            ] + $data, [
+                ['event_type'=>'finance_payment','source_rank'=>7,'id'=>6] + $keys[0],
+                ['event_type'=>'provider_payout','source_rank'=>8,'id'=>7] + $keys[0],
+            ], null);
+            if (array_column($page['items'],'status_label') !== [lang('Finance.void'),lang('Finance.paid')]
+                || $page['items'][0]['meta'][2]['text'] !== lang('Finance.cash')
+                || !str_ends_with($page['items'][0]['url'],'#receipt-links')) throw new Error('Fresh void timeline');
         }
         $html = $case === 'disabled' ? '' : view('patient/partials/workspace_attachments',$data).view('patient/partials/workspace_contracts',$data);
         $expectedFiles = $case === 'disabled' ? [] : [
