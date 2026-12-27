@@ -76,6 +76,7 @@ require $root . '/app/Libraries/PatientHistoryReturn.php';
 require $root . '/app/Services/InvoiceCorrectionMoney.php';
 require $root . '/app/Services/StandaloneReceiptProjection.php';
 require $root . '/app/Services/FinanceTreasuryService.php';
+require $root . '/app/Services/ClinicSchedulingSettings.php';
 require $root . '/app/Services/FinanceWebMoney.php';
 require $root . '/app/Services/ProviderCurrencySummary.php';
 require $root . '/app/Services/FinanceDocumentSummary.php';
@@ -758,6 +759,7 @@ foreach (['en', 'ar'] as $locale) {
                 'payment_method' => 'cash', 'payment_date' => '2026-12-22', 'notes' => 'Other receipt note',
             ],
         ];
+        $finance = ($overrides['dates'] ?? []) + $finance;
         extract($overrides, EXTR_OVERWRITE);
         if (!empty($sourceReviewRequired)) {
             $finance['transaction_type'] = 'invoice';
@@ -778,6 +780,20 @@ foreach (['en', 'ar'] as $locale) {
         assertOk(($fields['Finance.source'] ?? '') === lang('Finance.sourceReviewRequired')
             && !str_contains(json_encode($copy), 'private ')
             && (!$lines || str_contains(json_encode($copy), 'unaffected service')), "Reviewed invoice warning and redaction ($locale)");
+    }
+    foreach ([
+        ['2026-09-19', ['Finance.collectedOn'=>'2026-09-19', 'Finance.postedOn'=>'2026-09-20']],
+        ['2026-09-20', ['Finance.collectedAndPostedOn'=>'2026-09-20']],
+        [null, ['Finance.collectedOn'=>lang('Finance.unknown'), 'Finance.postedOn'=>'2026-09-20']],
+        ['2026-02-30', ['Finance.collectedOn'=>lang('Finance.unknown'), 'Finance.postedOn'=>'2026-09-20']],
+    ] as [$paid, $expected]) {
+        $dates = ['paid_date'=>$paid, 'transaction_date'=>'2026-09-20', 'created_at'=>'2026-09-20 09:15:00'];
+        $copy = json_decode($renderPaymentPrint(compact('dates')), true, 512, JSON_THROW_ON_ERROR);
+        $fields = $copy['data']['sections'][0][1];
+        $expected['Finance.recordedAt'] = $dates['created_at'];
+        $keys = ['Finance.collectedOn','Finance.postedOn','Finance.collectedAndPostedOn','Finance.recordedAt',
+            'Finance.transactionDate','Finance.printCreatedAt'];
+        assertOk(array_intersect_key($fields, array_flip($keys)) === $expected, "Payment dates ($locale, $paid)");
     }
     $paymentPrintOut = $renderPaymentPrint();
     $decoded = json_decode($paymentPrintOut, true, 512, JSON_THROW_ON_ERROR);
@@ -843,7 +859,8 @@ foreach (['en', 'ar'] as $locale) {
         }
     }
     assertOk(($voidDetails['Finance.status'] ?? null) === lang('ReceiptLink.voided') && lang('ReceiptLink.voided') !== 'ReceiptLink.voided', "Proven voided receipt shows ReceiptLink.voided status ($locale)");
-    assertOk(($voidDetails['Finance.transactionDate'] ?? null) === '2026-12-20'
+    assertOk(($voidDetails['Finance.postedOn'] ?? null) === '2026-12-20'
+        && ($voidDetails['Finance.collectedOn'] ?? null) === lang('Finance.unknown')
         && ($voidDetails['Finance.paymentMethodLabel'] ?? null) === lang('Finance.cash')
         && ($voidDetails['Finance.currency'] ?? null) === 'ILS'
         && ($voidDetails['Finance.description'] ?? null) === 'Patient advance', "Voided receipt retains original historical details ($locale)");
@@ -876,7 +893,7 @@ foreach (['en', 'ar'] as $locale) {
             if ($secTitle === lang('Finance.transactionDetails')) $failClosedDetails = $secFields;
         }
         assertOk(($failClosedDetails['Finance.status'] ?? null) === lang('Finance.historicalBalanceUnavailable'), "Fails closed on $caseLabel ($locale)");
-        assertOk(($failClosedDetails['Finance.transactionDate'] ?? null) === '2026-12-20' && ($failClosedDetails['Finance.currency'] ?? null) === 'ILS', "Retains original historical details on $caseLabel ($locale)");
+        assertOk(($failClosedDetails['Finance.postedOn'] ?? null) === '2026-12-20' && ($failClosedDetails['Finance.currency'] ?? null) === 'ILS', "Retains original historical details on $caseLabel ($locale)");
     }
 
     // Reverse-order equal same-day refunds match exclusively by void_payment_id === id (never by amount/date/order).

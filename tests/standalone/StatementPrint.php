@@ -63,6 +63,11 @@ namespace App\Services {
                 'finance_id'=>1, 'provider_payout_id'=>1, 'payment_method'=>'cash']];
             $statement = ['totals'=>['USD'=>['opening'=>15, 'movement'=>-2.75, 'closing'=>12.25]],
                 'rows_count'=>2, 'events_count'=>1, 'undated_expense_cash'=>false];
+            if (session()->eventsOnly) {
+                $rows = [];
+                $statement['rows_count'] = 0;
+                $statement['totals'] = [];
+            }
             if ($emit) {
                 check($page === null, 'unpaged output');
                 foreach ($rows as $row) $emit('rows', [$row]);
@@ -105,6 +110,7 @@ namespace {
         public int $actor = 7, $clinic = 31, $reads = 0;
         public string $permission = 'view', $path = 'finance/statements/print';
         public mixed $enabled = false;
+        public bool $eventsOnly = false;
         public int $downloads = 0;
         public function setStatusCode($code) { check($code === 403, 'forbidden'); return $this; }
         public function download($path, $data) {
@@ -198,6 +204,12 @@ namespace {
             '2026-01-01','2026-01-31',lang('Finance.statementTotals')] as $value) check(str_contains($html,$value), $value);
     }
     check(!preg_match('~<(a |form|button|script)~', $print), 'read-only print');
+    $fixture->eventsOnly = true;
+    foreach ([$controller->statements(), $controller->printStatement()->body] as $activity) {
+        check(str_contains($activity, 'PAY-A') && !str_contains($activity, lang('Finance.statementEmpty'))
+            && !str_contains($activity, lang('Finance.statementDocuments')), 'events without documents');
+    }
+    $fixture->eventsOnly = false;
     $fixture->query = ['account'=>'44'];
     $empty = $controller->printStatement()->body;
     foreach (['allHistory','statementEmpty','statementNoEvents'] as $key) {

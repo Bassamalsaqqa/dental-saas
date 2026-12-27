@@ -48,10 +48,22 @@ $statusText = $srStatus['effective']
     : $labelFor((string) ($currentInvoice['status'] ?? $finance['payment_status']));
 
 $sections = [];
-$details = [
-    'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
-    'Finance.printCreatedAt' => !empty($finance['created_at']) ? formatDateTime($finance['created_at']) : null,
-];
+if ($isPayment) {
+    $collected = $finance['paid_date'] ?? null;
+    $posted = $finance['transaction_date'] ?? null;
+    $day = static fn($date) => \App\Services\ClinicSchedulingSettings::validDate($date)
+        ? formatDate($date) : lang('Finance.unknown');
+    $details = $collected === $posted && \App\Services\ClinicSchedulingSettings::validDate($collected)
+        ? ['Finance.collectedAndPostedOn' => formatDate($collected)]
+        : ['Finance.collectedOn' => $day($collected), 'Finance.postedOn' => $day($posted)];
+    $details['Finance.recordedAt'] = !empty($finance['created_at'])
+        ? formatDateTime($finance['created_at']) : lang('Finance.unknown');
+} else {
+    $details = [
+        'Finance.transactionDate' => !empty($finance['transaction_date']) ? formatDate($finance['transaction_date']) : null,
+        'Finance.printCreatedAt' => !empty($finance['created_at']) ? formatDateTime($finance['created_at']) : null,
+    ];
+}
 if (!empty($finance['due_date'])) {
     $details['Finance.dueDate'] = formatDate($finance['due_date']);
 }

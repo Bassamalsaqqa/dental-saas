@@ -40,9 +40,9 @@ $fieldLabel = static function (string $key) use ($interactive): string {
             </tbody>
         </table>
     <?php endif ?>
-    <?php if (!$rows): ?>
+    <?php if (!$statement['rows_count'] && !$statement['events_count']): ?>
         <p><?= esc(lang('Finance.statementEmpty')) ?></p>
-    <?php else: ?>
+    <?php elseif ($rows): ?>
         <div class="statement-scroll" role="region" tabindex="0" aria-label="<?= esc(lang('Finance.statementDocuments'), 'attr') ?>">
             <table data-stack-records class="studio-grid statement-documents" role="table">
                 <caption><?= esc(lang('Finance.statementDocuments')) ?></caption>

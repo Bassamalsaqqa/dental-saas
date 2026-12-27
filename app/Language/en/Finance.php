@@ -621,6 +621,7 @@ return [
     'administrativeNotes' => 'Administrative Notes',
     'amountRequired' => 'Amount *',
     'collectedOn' => 'Collected on',
+    'collectedAndPostedOn' => 'Collected and posted on',
     'postedOn' => 'Posted on',
     'noNetBalance' => 'Net balance',
     'morePaymentActions' => 'More actions',

@@ -621,6 +621,7 @@ return [
     'administrativeNotes' => 'ملاحظات إدارية',
     'amountRequired' => 'المبلغ *',
     'collectedOn' => 'تاريخ التحصيل',
+    'collectedAndPostedOn' => 'تاريخ التحصيل والقيد',
     'postedOn' => 'تاريخ القيد',
     'noNetBalance' => 'صافي الرصيد',
     'morePaymentActions' => 'إجراءات أخرى',
