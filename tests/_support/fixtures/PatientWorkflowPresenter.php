@@ -64,6 +64,7 @@ function has_permission($module, $action) {
         'history-view' => $action === 'view' && in_array($module, ['patients', 'examinations', 'appointments', 'treatments'], true),
         'finance-editor' => $module === 'finance' && in_array($action, ['view', 'edit', 'create'], true),
         'finance-view' => $module === 'finance' && $action === 'view',
+        'create-only' => $module === 'appointments' && $action === 'create',
         'book-only' => $module === 'appointments',
         'no-treatment-create' => !($module === 'treatments' && $action === 'create'),
         'treatment-only' => $module === 'treatments' && $action === 'create',
@@ -262,6 +263,9 @@ if (str_starts_with($pageType, 'visit')) {
     }
     function uri_string() { return $GLOBALS['pageType'] === 'visit-calendar' ? 'appointment/calendar' : 'appointments'; }
     function current_url($object) { return new class { public function __toString() { return base_url('appointments'); } }; }
+    require_once APPPATH.'Services/AppointmentEffectiveSchedule.php';
+    require_once APPPATH.'Services/MoneyTrailService.php';
+    require_once APPPATH.'Libraries/TreatmentCatalog.php';
     require_once APPPATH.'Services/ClinicalEncounterActionResolver.php';
     $visit = [
         'clinic_id'=>1,
@@ -305,7 +309,7 @@ if (str_starts_with($pageType, 'visit')) {
         ]],
         'visit-exam'=>['examination/show', ['examination'=>$examination, 'treatments'=>[$treatment]]],
         default=>[$pageType === 'visit-calendar' ? 'appointment/calendar' : 'appointment/index', [
-            'booking_context'=>['providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
+            'booking_context'=>['queue_ready'=>$moneyVariant === 'queue', 'providers'=>[['user_id'=>7,'name'=>'Demo Doctor']], 'rooms'=>[['id'=>3,'name'=>'Room 3']]],
             'view_mode'=>$pageType === 'visit-all' ? 'all' : '',
             'selected_date'=>$visit['appointment_date'], 'selected_status'=>'confirmed',
             'search_term'=>$locale === 'ar' ? 'بحث تجريبي' : 'Demo One', 'search_ref'=>str_repeat('e', 32),

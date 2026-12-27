@@ -1,7 +1,11 @@
 // Evaluate in a signed-in, populated synthetic Studio page after requests settle.
 // Read-only. Return fixed rule names and aggregate measurements, never field or record data.
 // To catch redirects to a different signed-in page, pass the requested path and query in the final ().
-((expectedPath) => {
+// For visit details pass synthetic fixture state as argument two, e.g. {stage:'arrived',chair_state:'busy'}.
+// Omit chair_state for a visit without assignment. Include can_skip_reception, requires_examination and
+// requires_override from the independent completion assessment for in_chair and checkout.
+// Never infer permission to skip reception from the action being tested.
+((expectedPath, completion) => {
     if (!['127.0.0.1', 'localhost'].includes(location.hostname)) throw Error('Synthetic loopback only');
     const all = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const failures = [];
@@ -243,6 +247,51 @@
             }
         }
     }
+    if (location.pathname === '/dashboard') {
+        const selector = 'main aside.dashboard-rail-panel > :is([data-visit-dock],dialog#visit-sheet) > section.visit-focus[data-visit-pane]';
+        const pane = document.querySelector(selector);
+        check(!document.querySelector('main .visit-entry') || pane, 'dashboard visit pane');
+        if (pane) {
+            const selected = all('main .visit-entry[data-selected]');
+            const row = selected[0];
+            const active = !pane.hidden;
+            const reviewed = active && row?.dataset.reviewRequired !== 'true';
+            const more = pane.querySelector(':scope > .visit-focus-links > details[data-visit-more]');
+            const summary = more?.firstElementChild;
+            const details = more?.querySelector(':scope > a[data-details-link]');
+            const edit = more?.querySelector(':scope > a[data-edit-link]');
+            const links = [details, edit].filter(Boolean);
+            const tools = pane.querySelector(':scope > [data-visit-tools]');
+            const routine = tools && all('button,a,input:not([type=hidden]),select,textarea',tools);
+            const visitUrl = entry => location.origin + '/appointment/' + entry.dataset.visitId;
+            // Release closes the panel but leaves the previous row's URLs on its hidden pane.
+            const owner = active ? row : all('main .visit-entry').find(entry =>
+                details?.href === visitUrl(entry) + '?return_to=dashboard');
+            const bound = owner && /^[1-9]\d*$/.test(owner.dataset.visitId)
+                && details?.href === visitUrl(owner) + '?return_to=dashboard'
+                && !details.hidden && (!!edit === !!owner.dataset.editHref)
+                && (!edit || (!edit.hidden && edit.href === visitUrl(owner) + '/edit?return_to=dashboard'));
+            const cleared = links.every(link => link.hidden && !link.hasAttribute('href'));
+            if (more && details && summary?.matches('summary') && summary.textContent.trim()
+                && all('summary',more).length === 1 && details !== edit
+                && !more.matches('[onclick],[tabindex],[role]') && !summary.matches('[role],[aria-label],[aria-labelledby]')
+                && !more.querySelector('[required],[form],[formaction],[onclick],[aria-invalid=true],[popovertarget]')
+                && all(interactive,more).every(node => node === summary || links.includes(node))
+                && links.every(link => link.textContent.trim() && !link.matches('[target],[download],[role],[tabindex],[contenteditable]'))
+                && (reviewed ? bound && usable(summary) && (!more.open || links.every(usable))
+                    : active ? more.hidden && cleared : !more.open && (bound || cleared))) secondary.add(more);
+            check(more && secondary.has(more) && selected.length === Number(active)
+                && (active ? exposed(pane) && direct(pane.querySelector('[data-dismiss-visit]'))
+                    && tools?.querySelector(':scope > .visit-action')
+                    && routine.every(control => direct(control) || (reviewed && control.hidden
+                        && control.matches('.visit-action-group > a:not(.encounter-btn):not([data-assign-chair])')
+                        && control.href === details.href))
+                    && all('.visit-focus-links > a[href]',pane).every(direct)
+                    && (reviewed || direct(tools.querySelector('a[href]')))
+                    : !tools?.children.length && pane.parentElement.matches('[data-visit-dock]')),
+                'dashboard visit actions and secondary links');
+        }
+    }
     const calendar = ['/appointment/calendar', '/appointments/calendar'].includes(location.pathname);
     if (calendar) {
         allowPanel('main > .calendar-workspace > form.calendar-search > details#calendar-filter-panel', [
@@ -406,27 +455,117 @@
 
         // TodayRoutingService picks the routine next step. Never infer that a
         // transition is secondary from its button styling or position alone.
-        const next = new Map([['scheduled','arrived'], ['confirmed','arrived'], ['arrived','ready'],
+        const next = new Map([['scheduled','arrived'], ['confirmed','arrived'], ['arrived','in_chair'],
             ['ready','in_chair'], ['in_chair','checkout'], ['checkout','completed']]);
         const path = '/appointment/' + visit[1];
         const primary = document.querySelector(actions + ' > form:has(> button.primary[type=submit])');
-        const current = primary?.querySelector('input[type=hidden][name=expected_status]')?.value;
-        const target = form => form.querySelector('input[type=hidden][name=status]')?.value;
+        const current = completion?.stage;
+        const state = completion?.chair_state;
+        const waiting = ['available','busy','closed','short','failed','setup'].includes(state);
+        const blocked = waiting && state !== 'available';
+        const assigning = state === 'available' || state === 'busy';
+        const disabled = new Set();
+        const target = form => form?.querySelector('input[type=hidden][name=status]')?.value;
         const revision = form => form?.querySelector('input[type=hidden][name=record_revision]')?.value;
+        const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
+        const dashboard = params.getAll('return_to').length === 1 && params.get('return_to') === 'dashboard';
+        const destination = path.slice(1) + (dashboard ? '?return_to=dashboard' : '');
         const transition = form => form.method === 'post' && form.action === location.origin + path + '/transition'
+            && csrfName && form.querySelector('input[type=hidden][name="' + CSS.escape(csrfName) + '"]')?.value
+            && form.querySelector('input[type=hidden][name=expected_status]')?.value === current
+            && form.querySelector('input[type=hidden][name=return_to]')?.value === destination
             && /^[a-f0-9]{64}$/.test(revision(form)) && revision(form) === revision(primary);
-        const closed = document.querySelector(actions + ' > .booking-warning');
-        const editor = all(root + ' .record-heading a[href]').some(link => new URL(link.href).pathname === path + '/edit');
-        if (primary || document.querySelector(other + ' form') || (editor && !closed)) {
-            check(primary && next.has(current) && target(primary) === next.get(current)
-                && all(actions + ' > form').every(form => transition(form) && direct(form.querySelector(':scope > button[type=submit]'))),
-                'direct next visit stage');
+        const forms = all(actions + ' > form');
+        const chair = primary?.querySelector(':scope > fieldset#assign-chair');
+        const resources = ['assign_walk_in','provider_user_id','room_id'];
+        check((waiting || state == null) && all(root + ' #assign-chair').length === Number(waiting)
+            && resources.every(name => all(actions + ' [name="' + name + '"]').length === Number(assigning)),
+            'chair fields only for assignable walk-ins');
+        if (waiting) {
+            check(['arrived','ready'].includes(current) && target(primary) === 'in_chair'
+                && exposed(chair) && chair.getAttribute('tabindex') === '-1', 'walk-in chair assignment');
+        }
+        if (chair && waiting) {
+            const recovery = all(':scope > .booking-setup-actions > a[href]',chair);
+            const refresh = recovery[0];
+            const nonce = new URLSearchParams(refresh?.search).get('availability');
+            check(direct(refresh) && /^[a-f0-9]{16}$/.test(nonce) && !params.getAll('availability').includes(nonce)
+                && refresh.href === location.origin + path + '?availability=' + nonce
+                    + (dashboard ? '&return_to=dashboard' : '') + '#assign-chair'
+                && recovery.length === (blocked ? 2 : 1)
+                && (!blocked || (direct(recovery[1]) && recovery[1].href === location.origin + '/dashboard')),
+                'fresh visit availability and queue return');
+            const status = chair.querySelector(':scope > p[role=status]');
+            const reasons = locale === 'ar' ? {
+                busy: 'لا يتوفر طبيب وغرفة معًا الآن.', closed: 'العيادة مغلقة الآن.',
+                short: 'الوقت المتبقي قبل الإغلاق لا يكفي لهذه الزيارة.',
+                failed: 'تعذّر التحقق من توفر الأطباء والغرف. حدّث التوفر.',
+                setup: ['لم تتم إضافة طبيب أو غرفة علاج بعد.', 'لم تتم إضافة طبيب بعد.', 'لم تتم إضافة غرفة علاج بعد.']
+            } : {
+                busy: 'No doctor and room are available together right now.', closed: 'The clinic is closed now.',
+                short: 'There is not enough time for this visit before closing.',
+                failed: 'Could not check doctors and rooms. Refresh availability.',
+                setup: ['No doctor and no treatment room are set up.', 'No doctor is set up.', 'No treatment room is set up.']
+            };
+            const stillWaiting = locale === 'ar' ? 'المريض ما زال في الانتظار.' : 'The patient is still waiting.';
+            check(blocked ? exposed(status) && [reasons[state]].flat().some(reason =>
+                status.innerText.trim() === reason + ' ' + stillWaiting) : !status, 'chair availability explanation');
+            if (state === 'setup') {
+                const manager = locale === 'ar' ? 'اطلب من مسؤول العيادة يكمّل الإعدادات.' : 'Ask the clinic manager to finish setup.';
+                const setup = all(':scope > a',chair);
+                check(setup.every(link => direct(link) && [location.origin + '/users/create?from=hours',
+                    location.origin + '/settings?tab=hours#setting-room-name-new'].includes(link.href))
+                    && (setup.length || all(':scope > p',chair).some(p => exposed(p) && p.innerText.trim() === manager)),
+                    'chair setup recovery');
+            }
+            if (assigning) {
+                check(chair.querySelector('input[type=hidden][name=assign_walk_in][value="1"]:enabled'), 'assignment marker');
+                for (const name of resources.slice(1)) {
+                    const field = chair.querySelector('select[name="' + name + '"]');
+                    const choices = field ? all('option:not([value=""])', field) : [];
+                    const busy = choices.length > 0 && choices.every(option => option.disabled);
+                    if (busy) disabled.add(field);
+                    check(field?.required && choices.length && exposed(field)
+                        && (busy ? field.disabled && !field.value : direct(field)), 'required chair resources');
+                }
+                check((disabled.size > 0) === blocked, 'chair resources agree with availability');
+            }
+        }
+        if (current === 'in_chair' || current === 'checkout') {
+            const warning = document.querySelector(actions + ' > .booking-warning');
+            const examRequired = locale === 'ar' ? 'احفظ فحصًا لهذه الزيارة قبل إنهائها.' : 'Save an examination for this visit before finishing it.';
+            const skip = completion?.can_skip_reception === true;
+            if (current === 'in_chair' && skip) next.set(current,'completed');
+            const finish = forms.find(form => target(form) === 'completed');
+            const overrides = all('[name=checkout_override],[name=checkout_override_reason]',workspace);
+            check(typeof completion?.can_skip_reception === 'boolean'
+                && typeof completion.requires_examination === 'boolean' && typeof completion.requires_override === 'boolean'
+                && (!skip || (!completion.requires_examination && !completion.requires_override))
+                && (completion.requires_examination ? !finish && exposed(warning) && warning.innerText.trim() === examRequired : !!finish)
+                && (completion.requires_override ? overrides.length === 2
+                    && direct(finish?.querySelector('input[type=checkbox][name=checkout_override][value="1"][required]'))
+                    && direct(finish?.querySelector('textarea[name=checkout_override_reason][required][minlength="10"][maxlength="500"]'))
+                    : !overrides.length), 'visit completion assessment');
+        }
+        const examBlocked = current === 'checkout' && completion?.requires_examination;
+        check(next.has(current) || ['completed','cancelled','no_show'].includes(current), 'independent visit stage');
+        if (examBlocked) {
+            check(!forms.length && !document.querySelector(other + ' form'), 'exam required before checkout completion');
+        } else if (next.has(current) || forms.length) {
+            const stages = [next.get(current)];
+            if (current === 'in_chair' && !completion?.can_skip_reception && !completion?.requires_examination) stages.push('completed');
+            check(primary && next.has(current) && target(primary) === stages[0]
+                && forms.length === stages.length && stages.every(stage => forms.some(form => target(form) === stage))
+                && forms.every(form => {
+                    const button = form.querySelector(':scope > button[type=submit]');
+                    return form.querySelectorAll('button[type=submit],input[type=submit]').length === 1
+                        && transition(form) && (blocked && form === primary ? exposed(button) && button.disabled : direct(button));
+                }), 'direct next visit stage');
         }
         check(all(root + ' .record-next-actions :is([required],[name=checkout_override],[name=checkout_override_reason])')
-            .every(direct), 'direct visit completion review');
+            .every(field => disabled.has(field) || direct(field)), 'direct visit completion review');
         if (document.querySelector(other)) {
             const controls = [':scope > summary.button.secondary'];
-            const csrfName = document.querySelector('meta[name=csrf-name]')?.content;
             const seen = new Set();
             for (const [index, form] of all(other + ' > form').entries()) {
                 const stage = target(form);
