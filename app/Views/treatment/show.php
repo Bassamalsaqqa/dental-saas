@@ -126,7 +126,8 @@ if ($canViewFinance && $linkedInvoice) {
         }
     }
 }
-$usageCount = count($usage_records ?? []);
+$usageCount = isset($usage_records) ? count($usage_records) : null;
+$showUsageCost = $v4Can('inventory', 'view') || $v4Can('finance', 'view');
 $linkedAppointmentTarget = !empty($appointment_target) && $v4Can('appointments', 'view') ? $appointment_target : null;
 $identity = [$patientName, $treatment['patient_number'] ?? '', $treatment['treatment_id'] ?? ''];
 $editUrl = $canEdit ? workflow_context_url($treatmentReturnTarget.'/edit', $return_to ?? null) : '';
@@ -216,9 +217,9 @@ $timeline = [
             <?php if (!empty($usage_records)): ?>
                 <section class="record-panel">
                     <header><h2><?= esc($tr('inventory_usage')) ?></h2></header>
-                    <table data-stack-records class="studio-grid" data-grid-widths="18,40,17,25">
+                    <table data-stack-records class="studio-grid" data-grid-widths="<?= $showUsageCost ? '18,40,17,25' : '20,50,30' ?>">
                         <thead><tr>
-                            <?php foreach (['date', 'items_used', 'cost', 'notes'] as $key): ?>
+                            <?php foreach (($showUsageCost ? ['date', 'items_used', 'cost', 'notes'] : ['date', 'items_used', 'notes']) as $key): ?>
                                 <th scope="col"><?= esc($tr($key)) ?></th>
                             <?php endforeach ?>
                         </tr></thead>
@@ -235,7 +236,7 @@ $timeline = [
                             <tr>
                                 <td><bdi><?= !empty($usage['usage_date']) ? esc(formatDate($usage['usage_date'])) : '—' ?></bdi></td>
                                 <td><bdi><?= esc(implode(', ', $parts) ?: '—') ?></bdi></td>
-                                <td><bdi><?= is_numeric($usage['total_cost'] ?? null) ? esc(formatCurrency((float) $usage['total_cost'])) : '—' ?></bdi></td>
+                                <?php if ($showUsageCost): ?><td><bdi><?= is_numeric($usage['total_cost'] ?? null) ? esc(formatCurrency((float) $usage['total_cost'])) : '—' ?></bdi></td><?php endif ?>
                                 <td dir="auto"><?= esc($usage['notes'] ?? '') ?></td>
                             </tr>
                         <?php endforeach ?>
@@ -311,7 +312,7 @@ $timeline = [
                     <header><h2 id="treatment-review"><?= esc(lang('ClinicalReview.review')) ?></h2></header>
                     <dl class="settings-summary">
                         <div><dt><?= esc(lang('DoctorScheduleSettings.treating')) ?></dt><dd><bdi><?= esc($doctorName ?: '—') ?></bdi></dd></div>
-                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?></bdi></dd></div>
+                        <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?? '—' ?></bdi></dd></div>
                         <?php if ($canViewFinance): ?>
                             <div><dt><?= esc($tr('billing_state')) ?></dt><dd><?= esc($billingStateLabel) ?></dd></div>
                             <?php if (!empty($chargeLine['provider_name_snapshot'])): ?>

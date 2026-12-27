@@ -495,6 +495,7 @@ class MoneyTrailService
         if ($clinicId <= 0 || $patientId <= 0 || $treatments === [] || ($examination !== null && $examination <= 0)) {
             return [];
         }
+        if (!TreatmentStock::historyAvailable($this->db)) return [];
         $query = $this->db->table('inventory_usage iu')
             ->select(ExaminationError::predicate($this->db, 't.clinic_id', 't.examination_id').' AS entered_in_error', false)
             ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, e.id AS examination_id, e.examination_id AS examination_number')

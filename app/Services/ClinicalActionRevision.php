@@ -14,24 +14,24 @@ final class ClinicalActionRevision
     ];
 
     public static function forRecord(
-        string $kind, array $record, ?array $procedure = null, array $usage = []
+        string $kind, array $record, ?array $procedure = null, ?array $usage = []
     ): string {
         $record = array_diff_key($record, array_flip(self::JOINED));
         ksort($record, SORT_STRING);
         if ($procedure !== null) ksort($procedure, SORT_STRING);
         // Usage can be recorded independently. Its display order is not an edit.
         $materials = [];
-        foreach ($usage as $row) {
+        foreach ($usage ?? [] as $row) {
             ksort($row, SORT_STRING);
             $materials[(string) $row['id']] = $row;
         }
         ksort($materials, SORT_STRING);
         // updated_at alone misses concurrent edits in the same second.
-        return hash('sha256', serialize([$kind, $record, $procedure, $materials]));
+        return hash('sha256', serialize([$kind, $record, $procedure, $usage === null ? null : $materials]));
     }
 
     public static function check(
-        mixed $expected, string $kind, array $locked, ?array $procedure = null, array $usage = []
+        mixed $expected, string $kind, array $locked, ?array $procedure = null, ?array $usage = []
     ): void {
         if (!is_string($expected) || !hash_equals(self::forRecord($kind, $locked, $procedure, $usage), $expected)) {
             throw new ClinicalRecordChanged();

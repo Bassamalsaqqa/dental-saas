@@ -251,6 +251,8 @@ namespace {
                 public function getRowArray() { return ['setting_type'=>'string','setting_value'=>'UTC']; }
             };
         }
+        public array $missing = [];
+        public function tableExists($table) { return !in_array($table, $this->missing, true); }
         public function select($fields) {
             $this->filters = [];
             if ($fields !== 'id, item_name, quantity, unit, unit_price, status, expiry_date') throw new Error('Stock projection');
@@ -376,6 +378,7 @@ namespace {
             unset($redirectDraft['usage_enabled']);
             $restored = view('treatment/edit', [
                 'treatment'=>$controller->find(301),
+                'inventory_items'=>[],
                 'patients'=>[(new App\Models\PatientModel())->find(101)],
                 'charge_line'=>['status'=>'planned','currency'=>'ILS','finance_id'=>null],
                 'treatment_types'=>[], 'clinic_providers'=>[], 'treatingDoctors'=>[],
@@ -417,6 +420,31 @@ namespace {
         $xpath = new DOMXPath($doc);
     };
     $render = static fn(array $query) => $readForm((new RecoveryController([], false, $query))->create());
+    $case = 'optional inventory';
+    foreach (['inventory_usage', 'inventory_stock_movements', 'inventory', 'inventory_batches'] as $table) {
+        $controller = new RecoveryController([], false, []);
+        $controller->missing = [$table];
+        $readForm($controller->create());
+        $check('not(//*[@name="usage_enabled" or @data-treatment-stock])');
+        $check('//*[@data-charge-toggle]');
+    }
+    $unknown = App\Services\ClinicalActionRevision::forRecord('treatment', ['id'=>301], null, null);
+    try {
+        App\Services\ClinicalActionRevision::check($unknown, 'treatment', ['id'=>301], null, []);
+        throw new Exception('Unknown usage accepted as empty');
+    } catch (App\Services\ClinicalRecordChanged) {}
+    $permissionMode = 'clinical';
+    $readForm(view('treatment/edit', [
+        'treatment'=>$controller->find(301), 'patients'=>[$patients[101]],
+        'inventory_items'=>[4=>['id'=>4,'item_name'=>'Demo','quantity'=>9,'unit'=>'box','unit_price'=>'3.50']],
+        'treatmentDraft'=>['usage_enabled'=>'1','usage_items'=>[['item_id'=>4,'quantity'=>2]]],
+        'treatment_types'=>[], 'clinic_providers'=>[], 'treatingDoctors'=>[],
+    ]));
+    $check('//select[@data-treatment-stock]/option[@selected and @value="4" and text()="Demo · box" and not(@data-price or @data-quantity)]');
+    $check('//input[@class="quantity-input" and @value="2"]');
+    $check('not(//*[@id="usageGrandTotal" or @class="unit-cost" or @class="total-cost"])');
+    $permissionMode = 'all';
+    echo "$locale optional inventory and clinical disclosure passed\n";
     $case = 'stale doctor on a failed edit';
     $edit = ['patient_id'=>'101', 'description'=>$short, 'treatment_type'=>'adult_prophylaxis'];
     $expectDoctor = static function (string $current, string $selected, bool $changed) use ($check, $short) {

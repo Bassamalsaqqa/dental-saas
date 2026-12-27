@@ -102,6 +102,7 @@ class ClinicalAppointmentContextService
     public function assertTreatmentPatientChange(int $clinic, int $id): void
     {
         if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
+            || !TreatmentStock::historyAvailable($this->db)
             || $this->db->query('SELECT id FROM '.$this->table('inventory_usage').' WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
                 [$clinic, $id])->getRowArray()) {
             throw new DomainException(lang('Treatment.patientLinked'));

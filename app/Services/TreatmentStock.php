@@ -10,6 +10,17 @@ use App\Libraries\TreatmentCatalog;
 
 final class TreatmentStock
 {
+    public static function historyAvailable($db): bool
+    {
+        return $db->tableExists('inventory_usage');
+    }
+
+    public static function canRecord($db): bool
+    {
+        return self::historyAvailable($db) && $db->tableExists('inventory')
+            && $db->tableExists('inventory_stock_movements') && $db->tableExists('inventory_batches');
+    }
+
     private static function presetKey(int $actor, string $type): string
     {
         return "treatment_materials_{$actor}_{$type}";

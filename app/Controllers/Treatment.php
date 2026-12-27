@@ -5,7 +5,7 @@ namespace App\Controllers;
 use App\Models\TreatmentModel;
 use App\Models\PatientModel;
 use App\Models\InventoryModel;
-use App\Models\InventoryUsageModel;
+use App\Services\TreatmentStock;
 use App\Models\ClinicUserModel;
 use App\Libraries\TreatmentCatalog;
 use App\Libraries\ClinicalFormRetry;
@@ -233,9 +233,10 @@ class Treatment extends BaseController
         }
     }
 
-    private function selectedStock(int $clinicId, $rows): array
+    private function selectedStock(int $clinicId, $rows): ?array
     {
-        return \App\Services\TreatmentStock::selected($clinicId, $rows, $this->inventoryModel);
+        if (!TreatmentStock::canRecord($this->db)) return null;
+        return TreatmentStock::selected($clinicId, $rows, $this->inventoryModel);
     }
 
     private function stockOptions(int $clinicId)
@@ -246,8 +247,11 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['results' => []]);
         }
 
+        if (!TreatmentStock::canRecord($this->db)) {
+            return $this->response->setStatusCode(422)->setJSON(['results' => []]);
+        }
         $options = new \App\Services\InventoryUsageOptions($clinicId, (new \App\Services\ClinicSchedulingSettings($this->db))->today($clinicId), $this->inventoryModel,
-            new \App\Models\InventoryBatchModel($this->db));
+            new \App\Models\InventoryBatchModel($this->db), has_permission('inventory', 'view'));
         return $this->response->setCache(['no-store', 'private'])->setJSON($options->page('stock', $query, $page));
     }
 
@@ -611,11 +615,10 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
 
-        $usageModel = new InventoryUsageModel();
-        $usageRecords = $usageModel->where('clinic_id', $clinicId)
-            ->where('treatment_id', $id)
-            ->orderBy('usage_date', 'DESC')
-            ->findAll();
+        $usageRecords = $this->treatmentModel->reviewedUsage((int)$clinicId, (int)$id, false);
+        if ($usageRecords) {
+            usort($usageRecords, static fn($a, $b) => $b['usage_date'] <=> $a['usage_date']);
+        }
 
         $canViewFinance = has_permission('finance', 'view');
         $patientId = (int) $treatment['patient_id'];
@@ -652,7 +655,7 @@ class Treatment extends BaseController
             'appointment_target' => $appointmentTarget,
             'treatment' => $treatment,
             'usage_records' => $usageRecords,
-            'completionStock' => $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
+            'completionStock' => TreatmentStock::canRecord($this->db) && $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
                 ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
             'enteredInError' => \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, $examId, false),
             'ownPrice' => (new \App\Services\TreatingDoctorPrice($this->db))
@@ -784,9 +787,9 @@ class Treatment extends BaseController
     }
 
     /** A legacy row may have manual or voided charges outside the editable charge selection. */
-    private function removable(array $treatment, ?array $procedure, array $usage, bool $lock): bool
+    private function removable(array $treatment, ?array $procedure, ?array $usage, bool $lock): bool
     {
-        if ($procedure || $usage || $this->careMode($treatment, $procedure) !== 'edit'
+        if ($procedure || $usage !== [] || $this->careMode($treatment, $procedure) !== 'edit'
             || !empty($treatment['materials_used']) || (float) ($treatment['cost'] ?? 0) != 0
             || !empty($treatment['examination_id']) || !empty($treatment['appointment_id'])) {
             return false;
@@ -820,7 +823,7 @@ class Treatment extends BaseController
         $billed = $this->appointmentContextService->billed($clinicId, 'treatment', $id, $lock);
         // An unchecked charge toggle explicitly voids an open line. Absence is a reviewed value too.
         $revision = RecordRevision::of('treatment-edit', $treatment, $procedure ?? [], $charge['charge_line'] ?? [],
-            ['protected'=>$charge['charge_protected'], 'billed'=>$billed], ...$usage);
+            ['protected'=>$charge['charge_protected'], 'billed'=>$billed], ...($usage ?? [['historyUnavailable'=>true]]));
         $careMode = $this->careMode($treatment, $procedure);
         $teeth = trim((string)($procedure['tooth_numbers'] ?? ''));
         return ['procedureBefore'=>$procedure, 'canEditTooth'=>$teeth === '' || $teeth === (string)($treatment['tooth_number'] ?? ''),
@@ -1183,7 +1186,7 @@ class Treatment extends BaseController
     }
 
     /** Called while the same clinic, treatment and procedure locks as the usage writer are held. */
-    private function verifyTreatmentReview(string $revision, array $locked, ?array $procedure): array
+    private function verifyTreatmentReview(string $revision, array $locked, ?array $procedure): ?array
     {
         $usage = $this->treatmentModel->reviewedUsage((int) $locked['clinic_id'], (int) $locked['id'], true);
         ClinicalActionRevision::check($revision, 'treatment', $locked, $procedure, $usage);
@@ -1352,6 +1355,9 @@ class Treatment extends BaseController
             return null;
         }
 
+        if (!TreatmentStock::canRecord($this->db)) {
+            return ['success'=>false, 'message'=>lang('Treatment.checkMaterials')];
+        }
         $usageDate = $date ?? $this->request->getPost('usage_date');
         $notes = $this->request->getPost('usage_notes');
         $items = $this->request->getPost('usage_items');
@@ -1376,6 +1382,7 @@ class Treatment extends BaseController
             (int) (session()->get('user_id') ?? 0),
             [
                 'movement_note' => 'Treatment-linked inventory usage',
+                'show_balances' => has_permission('inventory', 'view'),
             ]
         );
     }

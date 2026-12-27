@@ -14,7 +14,8 @@ final class InventoryUsageOptions
         private int $clinicId,
         private string $today,
         private InventoryModel $stock,
-        private InventoryBatchModel $batches
+        private InventoryBatchModel $batches,
+        private bool $showStock = true
     ) {
     }
 
@@ -93,9 +94,8 @@ final class InventoryUsageOptions
             $unitLabel = $unit !== '' && lang($key) !== $key ? lang($key) : $unit;
             $results[] = [
                 'id' => $id,
-                'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".$quantity.' '.$unitLabel,
-                'quantity' => $quantity,
-                'price' => $item['unit_price'],
+                'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".($this->showStock ? $quantity.' ' : '').$unitLabel,
+                ...($this->showStock ? ['quantity'=>$quantity, 'price'=>$item['unit_price']] : []),
                 'warning' => self::warningText($warnings[$id] ?? []),
             ];
         }

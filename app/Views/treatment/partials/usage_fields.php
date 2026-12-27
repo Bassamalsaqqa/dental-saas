@@ -1,4 +1,5 @@
 <?php
+$showStock = has_permission('inventory', 'view');
 if (!empty($atCompletion)) {
     $editing = true;
     $usageEnabled = false;
@@ -17,12 +18,12 @@ if (!empty($atCompletion)) {
 <div id="usageItemsContainer"><?php foreach(array_values($usageRows) as $index=>$usage): ?><div class="usage-item treatment-usage-row">
 <?php include APPPATH.'Views/treatment/partials/stock_picker.php'; ?>
 <div class="form-field"><label for="usage-quantity-<?= $index ?>"><?= esc($tr('quantity_required')) ?></label><input id="usage-quantity-<?= $index ?>" type="number" inputmode="numeric" min="1" name="usage_items[<?= $index ?>][quantity]" value="<?= esc($usage['quantity']??'','attr') ?>" class="quantity-input"></div>
-<?php if (empty($atCompletion)): ?>
+<?php if (empty($atCompletion) && $showStock): ?>
 <div class="form-field"><label for="usage-unit-<?= $index ?>"><?= esc($tr('unit_cost')) ?></label><input id="usage-unit-<?= $index ?>" class="unit-cost" readonly></div><div class="form-field"><label for="usage-total-<?= $index ?>"><?= esc($tr('total_cost')) ?></label><input id="usage-total-<?= $index ?>" class="total-cost" readonly></div>
 <?php endif ?>
 <button type="button" class="button destructive" data-remove-usage><?= esc($tr('remove')) ?></button></div><?php endforeach; ?></div>
 <div class="treatment-usage-footer"><button type="button" class="button secondary" id="addUsageItem"><?= esc($tr('add_item')) ?></button>
-<?php if (empty($atCompletion)): ?>
+<?php if (empty($atCompletion) && $showStock): ?>
 <div><span><?= esc($tr('total_cost')) ?></span><strong id="usageGrandTotal"></strong></div>
 <?php endif ?>
 </div>

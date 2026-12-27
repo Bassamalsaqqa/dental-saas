@@ -63,6 +63,7 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
         'id_prefix' => $id_prefix ?? 'treatment_quick_charge',
         'input_class' => $inputClass,
     ]) ?>
+    <?php if (isset($inventory_items)): $showStock = has_permission('inventory', 'view'); ?>
     <div >
         <div class="context-field-stack context-stock-usage">
             <label class="context-check">
@@ -80,8 +81,10 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
                         <?php include APPPATH.'Views/treatment/partials/stock_picker.php'; ?>
                         <div class="context-field-grid context-usage-columns">
 <label class="context-field"><span><?= esc(lang('Treatment.quantity_required')) ?></span><input type="number" name="usage_items[<?= $index ?>][quantity]" value="<?= esc($usage['quantity'] ?? '', 'attr') ?>" min="1" class="<?= esc($inputClass) ?> quantity-input" placeholder="<?= esc(lang('Treatment.quantity_required')) ?>"></label>
+<?php if ($showStock): ?>
 <label class="context-field"><span><?= esc(lang('Treatment.unit_cost')) ?></span><input type="text" class="<?= esc($inputClass) ?> unit-cost" readonly placeholder="<?= esc(lang('Treatment.unit_cost')) ?>"></label>
 <label class="context-field"><span><?= esc(lang('Treatment.total_cost')) ?></span><input type="text" class="<?= esc($inputClass) ?> total-cost" readonly placeholder="<?= esc(lang('Treatment.total_cost')) ?>"></label>
+<?php endif ?>
                         </div>
                         <div >
                             <button type="button" data-remove-usage >
@@ -93,10 +96,11 @@ $procedureIntent = (string) $input('procedure_intent', 'planned');
                 </div>
                 <div >
                     <button type="button" data-add-usage-item ><?= esc(lang('Treatment.add_item')) ?></button>
-                    <div ><?= esc(lang('Treatment.total')) ?>: <span data-usage-grand-total><?= formatCurrency(0) ?></span></div>
+                    <?php if ($showStock): ?><div ><?= esc(lang('Treatment.total')) ?>: <span data-usage-grand-total><?= formatCurrency(0) ?></span></div><?php endif ?>
                 </div>
 <label class="context-field"><span><?= esc(lang('Treatment.usage_notes')) ?></span><textarea name="usage_notes" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Treatment.optional_usage_notes_placeholder')) ?>"><?= esc($input('usage_notes')) ?></textarea></label>
             </div>
         </div>
     </div>
+    <?php endif ?>
 </div>

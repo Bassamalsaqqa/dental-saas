@@ -191,7 +191,7 @@ class InventoryUsageService
                         throw new \RuntimeException('Inventory expense was not recorded.');
                     }
                 }
-                $warning = self::warning($usageData, $evidence, $balances);
+                $warning = self::warning($usageData, $evidence, ($options['show_balances'] ?? true) ? $balances : []);
                 $result = ['success'=>true,'warning'=>$warning,'shortage'=>$shortage,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
                 if ($audit !== null && !$audit($result)) {
                     throw new \RuntimeException('Failed to record inventory usage activity.');

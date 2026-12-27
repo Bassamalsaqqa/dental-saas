@@ -369,7 +369,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'patient_command_base_currency' => $patient_command_base_currency ?? null,
             'patient_command_currency_options' => $patient_command_currency_options ?? [],
             'patient_treatment_draft' => $patient_treatment_draft ?? [],
-            'patient_command_inventory_items' => $patient_command_inventory_items ?? [],
+            'patient_command_inventory_items' => $patient_command_inventory_items ?? null,
             'treatingDoctors' => $treatingDoctors ?? [],
             'canAllocateProvider' => !empty($canAllocateProvider),
             'commission_review' => !empty($commission_review),

@@ -67,5 +67,5 @@ endif ?>
 <div class="form-field clinical-complaint"><label for="description"><?= esc($tr('treatment_description_required')) ?></label><textarea name="description" id="description" rows="4" required><?= esc($input('description',$record['treatment_description']??'')) ?></textarea></div><?php if($editing): ?><div class="form-field clinical-complaint"><label for="treatment_notes"><?= esc($tr('treatment_notes')) ?></label><textarea name="treatment_notes" id="treatment_notes" rows="3"><?= esc($value('treatment_notes')) ?></textarea></div><?php endif; ?></section>
 <?php endif ?>
 <section class="form-section"><?= view('treatment/partials/charge_line_fields',['treatmentDraft'=>$treatmentDraft??null,'validation'=>$validation??null,'clinic_providers'=>$clinic_providers??[],'charge_protected'=>$charge_protected??false,'charge_line'=>$charge_line??null,'id_prefix'=>$editing?'edit_treatment_charge':'create_treatment_charge','input_class'=>'']) ?></section>
-<?php include APPPATH.'Views/treatment/partials/usage_fields.php'; ?>
+<?php if (isset($inventory_items)) include APPPATH.'Views/treatment/partials/usage_fields.php'; ?>
 <?php if ($reviewDoctorDraft): ?></fieldset><?php endif ?>

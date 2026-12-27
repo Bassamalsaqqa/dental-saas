@@ -38,6 +38,7 @@ const add = form.querySelector('#addUsageItem,[data-add-usage-item]');
 const grandTotal = form.querySelector('#usageGrandTotal,[data-usage-grand-total]');
 const shortage = form.querySelector('[data-material-shortage]');
 const shortageMessage = shortage?.textContent;
+if (!usage || !container) return;
 let serial = container.children.length;
 function money(n) {
     const value = Number.isFinite(n) ? n.toFixed(2) : '0.00';
@@ -137,8 +138,9 @@ form.addEventListener('reset', () => {
     });
 });
 };
-(()=>{'use strict';const form=document.getElementById('treatment-form') || document.getElementById('treatment-complete-form');if(!form || !form.querySelector('#usageEnabled'))return;const toggle=form.querySelector('[data-charge-toggle]'),body=form.querySelector('[data-charge-body]'),provider=form.querySelector('[data-charge-provider-type]'),user=form.querySelector('[data-provider-user-wrap]'),guest=form.querySelector('[data-provider-guest-wrap]');function charge(){body.classList.toggle('hidden',!toggle.checked);}function providers(){for(const[wrap,type]of[[user,'user'],[guest,'guest']]){const on=provider.value===type;wrap.classList.toggle('hidden',!on);wrap.querySelectorAll('input,select,textarea').forEach(input=>{input.disabled=!on;if(!on)input.value='';});}}if(toggle&&body){toggle.addEventListener('change',charge);charge();}
+(()=>{'use strict';const form=document.getElementById('treatment-form') || document.getElementById('treatment-complete-form');if(!form)return;const toggle=form.querySelector('[data-charge-toggle]'),body=form.querySelector('[data-charge-body]'),provider=form.querySelector('[data-charge-provider-type]'),user=form.querySelector('[data-provider-user-wrap]'),guest=form.querySelector('[data-provider-guest-wrap]');function charge(){body.classList.toggle('hidden',!toggle.checked);}function providers(){for(const[wrap,type]of[[user,'user'],[guest,'guest']]){const on=provider.value===type;wrap.classList.toggle('hidden',!on);wrap.querySelectorAll('input,select,textarea').forEach(input=>{input.disabled=!on;if(!on)input.value='';});}}if(toggle&&body){toggle.addEventListener('change',charge);charge();}
 if(provider&&user&&guest){provider.addEventListener('change',providers);providers();}
+if (!form.querySelector('#usageEnabled')) return;
 const config = JSON.parse(document.getElementById('treatment-form-config').textContent);
 window.initTreatmentStock(form, config);
 })();

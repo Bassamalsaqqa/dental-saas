@@ -81,7 +81,7 @@ final class PatientWorkspaceHistoryService
                 $financeWhere = 'h.clinic_id=? AND f.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : '');
                 $definitions['finance_payment'] = [$table('finance_payments') . ' h' . $financeJoin, 'COALESCE(h.payment_date,h.created_at)', $financeWhere, []];
                 if ($this->includePayouts) $definitions['provider_payout'] = [$table('provider_payouts') . ' h' . $financeJoin, 'h.created_at', $financeWhere . ' AND h.patient_id=f.patient_id', []];
-                $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
+                if (TreatmentStock::historyAvailable($this->db)) $definitions['inventory_usage'] = [$table('inventory_usage') . ' h JOIN ' . $table('treatments') . ' t ON t.id=h.treatment_id AND t.clinic_id=h.clinic_id JOIN ' . $table('patients') . ' p ON p.id=t.patient_id AND p.clinic_id=t.clinic_id',
                     'COALESCE(h.usage_date,h.created_at)', 'h.clinic_id=? AND t.patient_id=?' . ($this->db->fieldExists('deleted_at', 'patients') ? ' AND p.deleted_at IS NULL' : ''), []];
             }
         }
