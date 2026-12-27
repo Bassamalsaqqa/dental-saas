@@ -104,6 +104,14 @@ class InventoryUsageService
                     $usageData[] = ['item_id'=>$id,'item_name'=>(string)$row['item_name'],'quantity_used'=>$quantity,'unit_cost'=>(float)$row['unit_price'],'total_cost'=>$lineCost];
                     $totalCost += $lineCost;
                 }
+                $warning = $shortage ? ' '.lang('Inventory.usageShortage') : '';
+                if ($treatmentId !== null) {
+                    $alerts = InventoryUsageOptions::warnings($clinicId, $rows,
+                        new \App\Models\InventoryBatchModel($this->db), date('Y-m-d'));
+                    foreach ($alerts as $id=>$alert) {
+                        $warning .= ' '.$rows[$id]['item_name'].' · '.$alert;
+                    }
+                }
                 $totalCost = round($totalCost,2);
                 $usage = $identity + ['clinic_id'=>$clinicId,'treatment_id'=>$treatmentId,'usage_date'=>$date,'items_used'=>json_encode($usageData,JSON_THROW_ON_ERROR),'total_cost'=>$totalCost,'notes'=>$notes!==''?$notes:null,'recorded_by'=>$actorUserId,'created_at'=>date('Y-m-d H:i:s')];
                 if ($this->usageModel->db !== $this->db || !$this->usageModel->insert($usage) || $this->db->affectedRows() !== 1) {
@@ -129,7 +137,7 @@ class InventoryUsageService
                         throw new \RuntimeException('Inventory expense was not recorded.');
                     }
                 }
-                $result = ['success'=>true,'shortage'=>$shortage,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
+                $result = ['success'=>true,'warning'=>$warning,'shortage'=>$shortage,'usage_id'=>$usageId,'usage_data'=>$usageData,'total_cost'=>$totalCost,'patient_name'=>$patientName,'treatment_label'=>$treatmentLabel,'message'=>'Inventory usage recorded.'];
                 if ($audit !== null && !$audit($result)) {
                     throw new \RuntimeException('Failed to record inventory usage activity.');
                 }

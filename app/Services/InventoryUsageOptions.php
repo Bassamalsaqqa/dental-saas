@@ -35,7 +35,7 @@ final class InventoryUsageOptions
             $rows = (new TreatmentModel())->usageOptions($this->clinicId, trim($term), $page);
             $options = array_map(self::treatmentLabel(...), array_slice($rows, 0, 5));
         } else {
-            $rows = TreatmentStock::page($this->clinicId, $this->stock, $term, $page, true);
+            $rows = TreatmentStock::page($this->clinicId, $this->stock, $term, $page);
             $options = $this->stockLabels(array_slice($rows, 0, 5));
         }
         return ['results' => $options, 'pagination' => ['more' => count($rows) > 5]];
@@ -50,9 +50,10 @@ final class InventoryUsageOptions
         ];
     }
 
-    private function stockLabels(array $items): array
+    /** Read all selected lots together, before withdrawal can deplete the last dated batch. */
+    public static function warnings(int $clinic, array $items, InventoryBatchModel $batches, string $today): array
     {
-        $lots = $this->batches->expiryByItem($this->clinicId, array_column($items, 'id'));
+        $lots = $batches->expiryByItem($clinic, array_column($items, 'id'));
         $results = [];
         foreach ($items as $item) {
             $id = (int) $item['id'];
@@ -62,10 +63,21 @@ final class InventoryUsageOptions
                 $warnings[] = lang('Inventory.batchStockChanged');
             } else {
                 $row = $item + $summary;
-                foreach (InventoryBatchModel::expiryAlerts($row, $this->today) as $date => $message) {
+                foreach (InventoryBatchModel::expiryAlerts($row, $today) as $date => $message) {
                     $warnings[] = lang('Inventory.'.$message).' '."\u{2066}".$row[$date]."\u{2069}";
                 }
             }
+            if ($warnings) $results[$id] = implode(' · ', $warnings);
+        }
+        return $results;
+    }
+
+    private function stockLabels(array $items): array
+    {
+        $warnings = self::warnings($this->clinicId, $items, $this->batches, $this->today);
+        $results = [];
+        foreach ($items as $item) {
+            $id = (int)$item['id'];
             $quantity = (int) $item['quantity'];
             $unit = (string) $item['unit'];
             $key = 'Inventory.unit'.ucfirst($unit);
@@ -75,7 +87,7 @@ final class InventoryUsageOptions
                 'text' => $item['item_name']." · \u{2066}#".$id."\u{2069} · ".$quantity.' '.$unitLabel,
                 'quantity' => $quantity,
                 'price' => $item['unit_price'],
-                'warning' => implode(' · ', $warnings),
+                'warning' => $warnings[$id] ?? '',
             ];
         }
         return $results;

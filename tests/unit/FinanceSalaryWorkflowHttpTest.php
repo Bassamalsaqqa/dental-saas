@@ -7357,13 +7357,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->setting('finance_auto_post_inventory_cogs', 1);
         $db = $this->db;
         $db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Synthetic material', 'category'=>'supplies',
-            'quantity'=>3, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>'8.12', 'status'=>'active', 'created_by'=>$this->actor]);
+            'expiry_date'=>'2025-02-28', 'quantity'=>3, 'unit'=>'pieces', 'min_quantity'=>1, 'unit_price'=>'8.12', 'status'=>'active', 'created_by'=>$this->actor]);
         $item = (int)$db->insertID();
         $count = fn() => (int)$db->table('inventory')->where('id', $item)->get()->getRow('quantity');
         $review = function (int $id, string $expected = '') {
             $page = $this->withSession(session()->get())->get("/treatment/$id");
             $page->assertOK();
             $dom = $this->htmlXPath($page->response()->getBody());
+            if ($expected !== '' && $dom->evaluate('string(//*[@id="usage-item-0"]/option[@selected]/@data-quantity)') > 0) {
+                self::assertStringContainsString('2025-02-28',$dom->evaluate('string(//*[@data-stock-warning])'));
+            }
             self::assertSame($expected, $dom->evaluate('string(//*[@id="usage-quantity-0"]/@value)'));
             self::assertSame(0, $dom->query('//*[@id="usageEnabled" and @checked]')->length);
             $token = $dom->evaluate('string(//input[@name="materials_revision"]/@value)');
@@ -7376,7 +7379,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $stale = $review($second);
         $path = "/treatment/$first/complete";
         $post = $review($first) + $fields(2) + ['remember_materials'=>'1'];
-        $this->postFinance($path, $post)->assertOK();
+        $completed = $this->postFinance($path, $post);
+        $completed->assertOK();
+        self::assertStringContainsString('2025-02-28',$completed->getJSON());
         self::assertSame(1, $count());
         $this->postFinance($path, $post)->assertStatus(409);
         self::assertSame(1, $count());

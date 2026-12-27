@@ -246,19 +246,9 @@ class Treatment extends BaseController
             return $this->response->setStatusCode(400)->setJSON(['results' => []]);
         }
 
-        $items = \App\Services\TreatmentStock::page($clinicId, $this->inventoryModel, $query, $page);
-        $results = [];
-        foreach (array_slice($items, 0, 5) as $item) {
-            $results[] = [
-                'id' => $item['id'],
-                'text' => $item['item_name'].' · '.$item['quantity'].' '.$item['unit'],
-                'price' => $item['unit_price'], 'quantity' => (int)$item['quantity'],
-            ];
-        }
-        return $this->response->setCache(['no-store', 'private'])->setJSON([
-            'results' => $results,
-            'pagination' => ['more' => count($items) > 5],
-        ]);
+        $options = new \App\Services\InventoryUsageOptions($clinicId, date('Y-m-d'), $this->inventoryModel,
+            new \App\Models\InventoryBatchModel($this->db));
+        return $this->response->setCache(['no-store', 'private'])->setJSON($options->page('stock', $query, $page));
     }
 
     public function create()
@@ -599,7 +589,7 @@ class Treatment extends BaseController
             (int) $treatmentData['patient_id'], $examinationId, $context['return_to'] ?? null, $appointmentContext['id'] ?? null
         ) ?? ($examinationId ? 'examination/' . $examinationId : 'treatment');
         return $this->redirectAfterWorkflow($returnTo, [], null, false)
-            ->with('success', lang('Treatment.created') . (!empty($usageResult['shortage']) ? ' ' . lang('Inventory.usageShortage') : ''));
+            ->with('success', lang('Treatment.created') . ($usageResult['warning'] ?? ''));
     }
 
     public function show($id)
@@ -1132,7 +1122,7 @@ class Treatment extends BaseController
         $target = $this->request->getPost('return_to');
         $returnTo = $this->editDestination((int) $id, (int) $treatmentData['patient_id'], $treatment, $target);
         return $this->redirectAfterClinicalSave((int) $treatmentData['patient_id'], 'treatment', $returnTo)
-            ->with('success', lang('Treatment.updated') . (!empty($usageResult['shortage']) ? ' ' . lang('Inventory.usageShortage') : ''));
+            ->with('success', lang('Treatment.updated') . ($usageResult['warning'] ?? ''));
     }
 
     public function delete($id)
@@ -1238,7 +1228,7 @@ class Treatment extends BaseController
         $materialError = null;
         try {
             $revision = $this->reviewedRecordRevision();
-            $shortage = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $revision, &$materialError) {
+            $warning = ClinicalWriteTransaction::run($this->db, function () use ($clinicId, $id, $currentUserId, $treatment, $revision, &$materialError) {
                 $locked = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatment['patient_id']);
                 $completed = $locked['status'] === 'completed';
                 if (!$completed && $locked['status'] !== 'active') {
@@ -1301,7 +1291,7 @@ class Treatment extends BaseController
                     "Treatment completed for {$patientName} - {$locked['treatment_type']}")) {
                     throw new RuntimeException('Treatment activity failed.');
                 }
-                return !empty($usage['shortage']);
+                return $usage['warning'] ?? '';
             }, true);
         } catch (ClinicalRecordChanged) {
             return $this->clinicalCommandFailure('treatment/'.(int) $id);
@@ -1314,8 +1304,8 @@ class Treatment extends BaseController
             ]);
         }
 
-        if ($shortage) session()->setFlashdata('treatment_stock_warning', (int)$id);
-        return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.successfully_completed')]);
+        if ($warning) session()->setFlashdata('treatment_stock_warning', [(int)$id=>$warning]);
+        return $this->response->setJSON(['success' => true, 'message' => lang('Treatment.successfully_completed').$warning]);
     }
 
     public function getTreatmentStats()

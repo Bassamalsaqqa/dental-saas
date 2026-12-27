@@ -6,9 +6,10 @@
     data-search-empty="<?= esc(lang('Studio.listSummaryEmpty'), 'attr') ?>">
     <option value=""><?= esc($tr('select_item')) ?></option>
     <?php $item = $inventory_items[(string)($usage['item_id'] ?? '')] ?? null; if ($item): ?>
-        <option selected data-quantity="<?= (int)$item['quantity'] ?>" value="<?= (int)$item['id'] ?>" data-price="<?= esc($item['unit_price'],'attr') ?>"><?= esc($item['item_name'].' · '.$item['quantity'].' '.$item['unit']) ?></option>
+        <option selected data-warning="<?= esc($item['warning'] ?? '', 'attr') ?>" data-quantity="<?= (int)$item['quantity'] ?>" value="<?= (int)$item['id'] ?>" data-price="<?= esc($item['unit_price'],'attr') ?>"><?= esc($item['item_name'].' · '.$item['quantity'].' '.$item['unit']) ?></option>
     <?php endif ?>
 </select>
+<p class="records-note" role="status" data-stock-warning><?= esc($item['warning'] ?? '') ?></p>
 <?php if (!$item && !empty($usage['item_id'])): ?>
     <p class="records-note" id="usage-unavailable-<?= $index ?>" data-stock-unavailable><?= esc($tr('stock_unavailable')) ?></p>
 <?php endif ?>

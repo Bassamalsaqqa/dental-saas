@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\InventoryModel;
+use App\Models\InventoryBatchModel;
 use App\Models\SettingsModel;
 use App\Libraries\RecordRevision;
 use App\Libraries\TreatmentCatalog;
@@ -76,24 +77,24 @@ final class TreatmentStock
         return $draft;
     }
 
-    private static function available(int $clinicId, $model, bool $withExpiry)
+    private static function available(int $clinicId, $model)
     {
-        return $model->select('id, item_name, quantity, unit, unit_price'.($withExpiry ? ', status, expiry_date' : ''))
+        return $model->select('id, item_name, quantity, unit, unit_price, status, expiry_date')
             ->where('clinic_id', $clinicId)
             ->where('status', 'active');
     }
 
     /** One extra row answers whether another page exists without counting the catalogue. */
-    public static function page(int $clinicId, $model, string $query, int $page, bool $withExpiry = false): array
+    public static function page(int $clinicId, $model, string $query, int $page): array
     {
-        $stock = self::available($clinicId, $model, $withExpiry);
+        $stock = self::available($clinicId, $model);
         if (trim($query) !== '') {
             $stock->like('item_name', trim($query));
         }
         return $stock->orderBy('item_name', 'ASC')->orderBy('id', 'ASC')->findAll(6, ($page - 1) * 5);
     }
 
-    public static function selected(int $clinicId, $rows, $model = null, bool $withExpiry = false): array
+    public static function selected(int $clinicId, $rows, $model = null, bool $raw = false): array
     {
         $ids = [];
         foreach ((array) $rows as $row) {
@@ -105,7 +106,11 @@ final class TreatmentStock
         if (!$ids) {
             return [];
         }
-        $items = self::available($clinicId, $model ?? new InventoryModel(), $withExpiry)->whereIn('id', array_values($ids))->findAll(count($ids));
+        $items = self::available($clinicId, $model ?? new InventoryModel())->whereIn('id', array_values($ids))->findAll(count($ids));
+        if (!$raw && $items) {
+            $warnings = InventoryUsageOptions::warnings($clinicId, $items, new InventoryBatchModel(), date('Y-m-d'));
+            foreach ($items as &$item) $item['warning'] = $warnings[$item['id']] ?? '';
+        }
         return array_column($items, null, 'id');
     }
 }

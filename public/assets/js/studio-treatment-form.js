@@ -68,7 +68,10 @@ function bind(row) {
     const select = row.querySelector('.item-select');
     const quantity = row.querySelector('.quantity-input');
     const warning = row.querySelector('[data-stock-unavailable]');
+    const expiry = row.querySelector('[data-stock-warning]');
     function update() {
+        const text = select.selectedOptions[0]?.dataset.warning || '';
+        if (expiry && expiry.textContent !== text) expiry.textContent = text;
         if (warning) {
             warning.hidden = !!select.value || !quantity.value;
             const picker = row.querySelector('[role="combobox"]');

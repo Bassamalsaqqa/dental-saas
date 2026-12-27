@@ -185,8 +185,8 @@ $timeline = [
     <?php if (session('error')): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc(session('error')) ?></p>
     <?php endif ?>
-    <?php if (session('treatment_stock_warning') === (int)$treatment['id']): ?>
-        <p class="form-notice" role="alert"><?= esc($tr('successfully_completed').' '.lang('Inventory.usageShortage')) ?></p>
+    <?php if ($stockWarning = session('treatment_stock_warning')[(int)$treatment['id']] ?? ''): ?>
+        <p class="form-notice" role="alert"><?= esc($tr('successfully_completed').$stockWarning) ?></p>
     <?php endif ?>
     <dl class="clinical-context-strip treatment-summary">
         <?php foreach ($context as [$label, $value]): if ($value === '—' || $value === '') continue; ?>
