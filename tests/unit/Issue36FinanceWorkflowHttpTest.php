@@ -1475,8 +1475,18 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $first->assertStatus(201);
         $original = json_decode($first->getJSON(), true, flags: JSON_THROW_ON_ERROR);
         $id = (int) $original['id'];
-        self::assertSame('192.0.2.38', $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
-            'entity_id'=>$id, 'entity_type'=>'finance', 'action'=>'create'])->get()->getRow('ip_address'));
+        $audit = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_id'=>$id, 'entity_type'=>'finance', 'action'=>'create'])->get()->getRowArray();
+        self::assertSame('192.0.2.38', $audit['ip_address']);
+        $metadata = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
+        self::assertSame('api', $metadata['audit_context']['channel']);
+        $at = $metadata['audit_context']['at'];
+        $instant = \DateTimeImmutable::createFromFormat(DATE_ATOM, $at);
+        self::assertNotFalse($instant);
+        self::assertSame($at, $instant->format(DATE_ATOM));
+        self::assertSame($audit['created_at'], $instant->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s'));
+        self::assertSame($original, $metadata['finance_after']);
+        self::assertNotEmpty($metadata['booked_currency']);
         $path = "api/v1/finances/$id";
         $etag = $this->withHeaders($headers)->get($path)->response()->getHeaderLine('ETag');
         $this->withHeaders(['If-Match' => $etag] + $headers)->withBodyFormat('json')
@@ -1491,6 +1501,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($original, json_decode($retry->getJSON(), true, flags: JSON_THROW_ON_ERROR));
         $post(['notes' => 'Later private note'] + $terms)->assertStatus(409);
         $request = $this->db->table('finance_settlement_requests')->where(['clinic_id' => $this->clinic, 'operation' => 'finance_create'])->get()->getRowArray();
+        self::assertSame((int) $audit['id'], json_decode($request['result_json'], true, flags: JSON_THROW_ON_ERROR)['api_audit_id']);
         self::assertStringNotContainsString('Original receipt', $request['result_json']);
         self::assertSame(['Later private note'], array_column($this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getResultArray(), 'notes'));
         self::assertSame(1, $this->db->table('activity_logs')->where(['clinic_id' => $this->clinic, 'entity_id' => $id,
