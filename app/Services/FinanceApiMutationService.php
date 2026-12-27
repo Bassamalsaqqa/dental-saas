@@ -105,7 +105,7 @@ class FinanceApiMutationService
     private BaseConnection $db;
     private FinanceModel $model;
     private FinanceTreasuryService $treasury;
-    private array $tableExistsCache = [];
+    use FinanceWriteTransaction { lockFinance as private; }
 
     public function __construct(
         ?BaseConnection $db = null,
@@ -122,52 +122,17 @@ class FinanceApiMutationService
         $this->treasury = $treasury ?? new FinanceTreasuryService();
     }
 
-    private function table(string $name): string
-    {
-        return $this->db->escapeIdentifiers($this->db->prefixTable($name));
-    }
-
-    private function hasTable(string $table): bool
-    {
-        return $this->tableExistsCache[$table] ??= $this->db->tableExists($table);
-    }
-
-    private function begin(): void
-    {
-        if ((int) $this->db->transDepth !== 0 || $this->db->transStatus() === false || !$this->db->transBegin()) {
-            throw new \RuntimeException('Unable to start finance transaction.');
-        }
-    }
-
-    private function commit(): void
-    {
-        if ($this->db->transStatus() === false || !$this->db->transCommit()) {
-            throw new \RuntimeException('Unable to commit finance transaction.');
-        }
-    }
-
     /** Override only in isolated fault-injection tests. */
     protected function recordAudit(int $clinicId, int $actorId, int $id, array $existing, array $finalRow): void
     {
-        $auditSuccess = $this->db->table('activity_logs')->insert([
-                'clinic_id'   => $clinicId,
-                'user_id'     => $actorId,
-                'action'      => 'update',
-                'entity_type' => 'finance',
-                'entity_id'   => $id,
-                'description' => $this->internalNote !== null ? 'Internal invoice note: ' . $this->internalNote : 'Finance record updated; history preserved.',
-                'metadata'    => json_encode([
-                    'internal_note' => $this->internalNote,
-                    'finance_before' => $existing,
-                    'finance_after'  => $finalRow,
-                ], JSON_THROW_ON_ERROR),
-                'created_at'  => date('Y-m-d H:i:s'),
-            ]);
-
-        if (!$auditSuccess) {
-                throw new \RuntimeException('Unable to record finance update audit log.');
-            }
-
+        $description = $this->internalNote !== null
+            ? 'Internal invoice note: ' . $this->internalNote
+            : 'Finance record updated; history preserved.';
+        $this->audit($clinicId, $actorId, 'update', $id, $description, [
+            'internal_note' => $this->internalNote,
+            'finance_before' => $existing,
+            'finance_after' => $finalRow,
+        ]);
     }
 
     /** Normalize the stored pair together, including partial API updates. */
@@ -245,10 +210,7 @@ class FinanceApiMutationService
         $this->begin();
         try {
             (new FinanceCreationGuard($this->db))->lockParents($clinicId);
-            $existing = $this->db->query(
-                'SELECT * FROM ' . $this->table('finances') . ' WHERE clinic_id = ? AND id = ? FOR UPDATE',
-                [$clinicId, $id]
-            )->getRowArray();
+            $existing = $this->lockFinance($clinicId, $id);
 
             $permissions = new PermissionService($this->db);
             if (!$existing || !$permissions->permitsExpense($actorId, $existing['expense_category'] ?? null)

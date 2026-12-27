@@ -237,8 +237,12 @@
         return {q: value('historySearch'), start: date('startDate'), end: date('endDate')};
     }
 
+    function validHistoryDates() {
+        return window.validateClinicDates?.([document.getElementById('startDate'), document.getElementById('endDate')]) !== false;
+    }
+
     function applyHistoryFilters() {
-        if (window.validateClinicDates?.([document.getElementById('startDate'), document.getElementById('endDate')]) === false) return;
+        if (!validHistoryDates()) return;
         document.dispatchEvent(new Event('studio:history-navigation'));
         if (currentTab !== 'finances' && !isBoundedHistoryTab(currentTab)) { filterHistory(); return; }
         const url = new URL(window.location.href);

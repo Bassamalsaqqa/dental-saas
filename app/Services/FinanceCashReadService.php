@@ -61,13 +61,6 @@ final class FinanceCashReadService
         }));
     }
 
-    private function supportsFinancePaymentExchangeFields(): bool
-    {
-        return $this->db->fieldExists('currency', 'finance_payments')
-            && $this->db->fieldExists('amount_original', 'finance_payments')
-            && $this->db->fieldExists('exchange_rate', 'finance_payments');
-    }
-
     public function accountEvents(int $clinicId, string $start, string $end, string $kind, int|string $accountId): array
     {
         $this->validateAccount($kind, $accountId);
@@ -219,7 +212,7 @@ final class FinanceCashReadService
         $financeRows = $kind === 'provider' ? null : $financeRowsBuilder
             ->where($directReportDateExpr . ' <= ' . $this->db->escape($endDate), null, false);
 
-        $paymentFxSelect = $this->supportsFinancePaymentExchangeFields()
+        $paymentFxSelect = \App\Models\FinancePaymentModel::supportsExchangeFields($this->db)
             ? "
                 fp.currency AS settlement_currency,
                 fp.amount_original AS settlement_amount_original,

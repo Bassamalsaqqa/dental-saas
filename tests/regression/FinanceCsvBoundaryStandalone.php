@@ -57,7 +57,12 @@ if (!is_string($current) || $current === '') {
 }
 // Re-review the complete controller diff before moving this pin, including changes outside export methods.
 // Keep both historical baselines above and the method-scoped structural assertions below.
-if ($blob($current) !== '9f446f304e32a983d2a91498a9aace9b2e4e1fc3') {
+$prior = 'f597aa4ade0c4984e4e50ed808154f2abdfffdd4';
+$source = shell_exec('git -C ' . escapeshellarg($root) . " show $prior:$path");
+if (!is_string($source) || $blob($source) !== '9f446f304e32a983d2a91498a9aace9b2e4e1fc3') {
+    throw new RuntimeException('Historical Finance boundary unavailable');
+}
+if ($blob($current) !== 'b10bf1440fe6ef4ec89ca06a3c3ea8cbaa0d33cb') {
     throw new RuntimeException('Live Finance controller differs from the reviewed CSV and settlement boundary');
 }
 
@@ -213,7 +218,7 @@ if (str_contains($reportGateBody, 'isFeatureEnabled')) {
 
 $exportBody = $requireMethod($methods, 'export');
 $requireInOrder($exportBody, 'export admission gates', [
-    'permission_check' => "if (!\$clinic || !\$actor || !\$this->hasActorPermission('finance', 'export')) {\n            return \$this->response->setStatusCode(403);\n        }",
+    'permission_check' => "if (!\$clinic || !\$actor || !\$this->teamEarningsAllowed() || !\$this->hasActorPermission('finance', 'export')) {\n            return \$this->response->setStatusCode(403);\n        }",
     'plan_export_gate' => "if (!\$this->planGuard->canExportFinanceCsv(\$clinic)) {\n            throw \\CodeIgniter\\Exceptions\\PageNotFoundException::forPageNotFound();\n        }",
     'reject_get_or_invalid' => "if (\$this->request->getGet() || !\$this->validExport(\$input)) {\n            return \$this->response->setStatusCode(400)->setBody(lang('Finance.exportFailed'));\n        }",
     'store_csv' => '$this->storageService->storeFinanceCsv($chunks, $name, $clinic, $purpose);',
@@ -362,13 +367,26 @@ if (!str_contains($normalizeBody, "'payment_date' => \$input !== null ? \$input[
     throw new RuntimeException('normalizeFinanceSettlementInput must preserve caller date or validate via settlementDate');
 }
 
-$payoutBody = $requireMethod($methods, 'addProviderPayoutPayment');
-$requireInOrder($payoutBody, 'addProviderPayoutPayment', [
-    'non_string_date_reject' => "if (\$rawDate !== null && !is_string(\$rawDate)) {\n                throw new \\DomainException(lang('Finance.invalidSettlementDate'));\n            }",
-    'write_date_guard' => 'dateValidForWrite: $rawDate === null || $this->strictDateOnly($rawDate) !== null',
+if (trim($requireMethod($methods, 'addProviderPayoutPayment')) !== 'return $this->payProvider($id, false);'
+    || trim($requireMethod($methods, 'markProviderPayoutPaid')) !== 'return $this->payProvider($id, true);') {
+    throw new RuntimeException('Provider payout endpoints lost their respective payment modes');
+}
+$requireInOrder($requireMethod($methods, 'payProvider'), 'payProvider', [
+    'non_string_date_reject' => "if (\$rawDate !== null && !is_string(\$rawDate)) {\n                    return \$this->settlementRejected('Finance.invalidSettlementDate');\n                }",
+    'omitted_date_only' => '$paidDate = $rawDate === null ? $this->dbClinicToday((int)$clinicId) : $this->strictDateOnly($rawDate);',
+    'strict_before_legacy' => '$dateValidForWrite = $paidDate !== null;',
+    'legacy_date' => '$paidDate = $this->strictDateOnly($parts[1])',
+    'reject_invalid' => "return \$this->settlementRejected('Finance.invalidSettlementDate');",
+    'call_writer' => '$this->financeMutationService->recordPayout(',
+    'write_date_guard' => 'dateValidForWrite: $dateValidForWrite',
+    'uncertain_result' => 'return $this->settlementFailure($e,',
 ]);
 
 $failureBody = $requireMethod($methods, 'settlementFailure');
+$requireInOrder($failureBody, 'settlementFailure', [
+    'unexpected' => 'if (!$error instanceof \DomainException)',
+    'unconfirmed' => 'setStatusCode(503)',
+]);
 if (!str_contains($failureBody, "foreach (['invalidPaymentAmount', 'invalidDocumentAmount', 'invalidDocumentRate', 'twoDecimalAmount', 'invalidSettlementDate'] as \$candidate)")) {
     throw new RuntimeException('settlementFailure missing localized invalidSettlementDate mapping');
 }

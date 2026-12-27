@@ -1050,7 +1050,7 @@ final class ReceiptAllocation
             'clinic_id' => (int) $receipt['clinic_id'], 'user_id' => $actor, 'action' => 'receipt_classify',
             'entity_type' => 'finance', 'entity_id' => (int) $receipt['id'], 'description' => 'receipt_classify',
             'metadata' => json_encode($meta, JSON_THROW_ON_ERROR),
-            'ip_address' => $this->requestIp(), 'created_at' => $now, 'updated_at' => $now,
+            'ip_address' => TreasuryWriteGuard::requestIp(), 'created_at' => $now, 'updated_at' => $now,
         ])) {
             throw new \RuntimeException('Unable to record payment purpose.');
         }
@@ -2040,7 +2040,7 @@ final class ReceiptAllocation
             }
 
             $now = date('Y-m-d H:i:s');
-            $ip = $this->requestIp();
+            $ip = TreasuryWriteGuard::requestIp();
 
             if ($needsClassify) {
                 $this->writeClassification($receipt, $actor, $unit, $date, $recordedAt, [
@@ -2065,9 +2065,7 @@ final class ReceiptAllocation
                     'created_at' => $now,
                     'updated_at' => $now,
                 ];
-                if ($this->db->fieldExists('currency', 'finance_payments')
-                    && $this->db->fieldExists('amount_original', 'finance_payments')
-                    && $this->db->fieldExists('exchange_rate', 'finance_payments')) {
+                if (\App\Models\FinancePaymentModel::supportsExchangeFields($this->db)) {
                     $payment['currency'] = $unit;
                     $payment['amount_original'] = Money::decimal($opAmountCents);
                     $payment['exchange_rate'] = $receipt['exchange_rate'];
@@ -2225,16 +2223,6 @@ final class ReceiptAllocation
     private function channel(): string
     {
         return \App\Libraries\ApiRuntimeContext::getUserId() !== null ? 'api' : 'web';
-    }
-
-    private function requestIp(): ?string
-    {
-        try {
-            $ip = service('request')->getIPAddress();
-            return (!is_string($ip) || $ip === '' || $ip === '0.0.0.0') ? null : $ip;
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     /** @return array{0: array<int,int>, 1: ?int, 2: int, 3: ?string, 4: ?string} */

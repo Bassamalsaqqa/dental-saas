@@ -159,6 +159,7 @@ async function followLedger(event, link, url, paging) {
  if (paging) {
   if (url.pathname !== new URL(financePanel.dataset.historyUrl,location.href).pathname) return;
  } else if (!ledgerOrigin(previous)) return;
+ if (!validHistoryDates()) { event.preventDefault(); return; }
  const action = link.dataset.ledgerAction;
  const filters = historyFilters();
  if (sameFilters(filters,applied)) {

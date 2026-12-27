@@ -350,9 +350,7 @@ class FinanceSettlementRequestService  {
                 $reversible = !empty($result['booking_conflict']) ? []
                     : \App\Models\FinancePaymentModel::reversibleReceipts($snapshot['state'][0]['payments'], $refundable);
                 if ($reversible) {
-                    $supportsFx = $this->db->fieldExists('currency', 'finance_payments')
-                        && $this->db->fieldExists('amount_original', 'finance_payments')
-                        && $this->db->fieldExists('exchange_rate', 'finance_payments');
+                    $supportsFx = \App\Models\FinancePaymentModel::supportsExchangeFields($this->db);
                     $treasury = new FinanceTreasuryService();
                     foreach ($snapshot['state'][0]['payments'] as $paymentRow) {
                         $pid = (int) ($paymentRow['id'] ?? 0);

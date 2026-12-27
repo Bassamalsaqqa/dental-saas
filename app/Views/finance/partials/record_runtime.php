@@ -266,7 +266,10 @@ for (const [id, suffix] of [['invoicePaymentForm','payments'],['invoiceRefundFor
         if (event.defaultPrevented) return;
         event.preventDefault();
         syncSettlementForm(form);
-        if (!form.reportValidity()) return;
+        if (!form.reportValidity()) {
+            window.StudioFinanceTask?.displayDates?.(form);
+            return;
+        }
         window.StudioFinanceTask?.submit(form, <?= json_encode(base_url('finance/'.(int)$finance['id'].'/'),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?> + suffix);
     });
 }

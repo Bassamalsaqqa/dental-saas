@@ -42,6 +42,14 @@ class FinancePaymentModel extends TenantAwareModel
         return $event;
     }
 
+    /** The three receipt fields were installed together. Partial schemas use the base amount. */
+    public static function supportsExchangeFields(\CodeIgniter\Database\BaseConnection $db): bool
+    {
+        return $db->fieldExists('currency', 'finance_payments')
+            && $db->fieldExists('amount_original', 'finance_payments')
+            && $db->fieldExists('exchange_rate', 'finance_payments');
+    }
+
     public function getSettlementEntries(int $clinicId, int $financeId): array
     {
         return $this->where('clinic_id', $clinicId)

@@ -353,5 +353,5 @@
   window.addEventListener('pageshow', event => {
     if (event.persisted && Array.from(document.querySelectorAll('dialog[data-finance-modal-root] form')).some(form => state(form).phase === 'confirmed')) location.reload();
   });
-  window.StudioFinanceTask = {open, requestClose, submit, post, feedback};
+  window.StudioFinanceTask = {open, requestClose, submit, post, feedback, displayDates};
 })();

@@ -2744,6 +2744,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $meta = json_decode($audit['metadata'], true, flags: JSON_THROW_ON_ERROR);
         self::assertSame('ILS', $meta['booked_currency']);
         self::assertSame((int) $payment['id'], $meta['receipt_id']);
+        // The same write runs on legacy receipts and on the full exchange schema.
+        $stored = $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,
+            'finance_id'=>$paid,'id'=>$payment['id']])->get()->getRowArray();
+        self::assertSame(1, $first['settled_count']);
+        self::assertSame('payment', $stored['type']);
+        self::assertSame('cash', $stored['payment_method']);
+        self::assertSame('safe_cash', $stored['liquidity_account']);
+        self::assertSame('safe_cash', $meta['liquidity_account']);
+        self::assertSame('ILS', $meta['currency']);
+        self::assertSame(1000.0, (float)$meta['amount_original']);
+        self::assertSame(1.0, (float)$meta['exchange_rate']);
+        if ($service->supportsFinancePaymentExchangeFields()) {
+            self::assertSame('ILS', $stored['currency']);
+            self::assertSame(1000.0, (float)$stored['amount_original']);
+            self::assertSame(1.0, (float)$stored['exchange_rate']);
+        } else {
+            foreach (['amount_original','currency','exchange_rate'] as $column) self::assertNull($stored[$column] ?? null);
+        }
         $this->changeBaseToUsd();
         $retry = $settle($paid, $wire);
         self::assertTrue($retry['request_replayed']);
@@ -3663,8 +3681,38 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
         }
         $path = '/finance/payouts/'.$id.'/payments';
-        $paid = json_decode($this->postFinance($path, $terms)->getJSON(), true);
-        self::assertTrue($paid['success']);
+        $previousIp = service('superglobals')->getServerArray()['REMOTE_ADDR'] ?? null;
+        service('superglobals')->setServer('REMOTE_ADDR','192.0.2.38');
+        try {
+            $trigger = 'payout_failure_' . bin2hex(random_bytes(5));
+            $this->db->query("CREATE TRIGGER $trigger BEFORE INSERT ON activity_logs FOR EACH ROW BEGIN
+                IF NEW.clinic_id = {$this->clinic} AND NEW.action = 'payment' THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic payout audit failure'; END IF; END");
+            try {
+                $uncertain = $this->postFinance($path, $terms);
+                $uncertain->assertStatus(503);
+                $uncertain->assertJSONFragment(['success'=>false,'message'=>lang('Studio.financeUnconfirmed')]);
+                $this->db->resetTransStatus();
+                self::assertSame(0, $this->db->table('provider_payout_payments')->where('provider_payout_id', $id)->countAllResults());
+                self::assertSame(0, $this->db->table('finance_settlement_requests')->where('request_key', $wire['request_key'])->countAllResults());
+            } finally {
+                $this->db->query("DROP TRIGGER $trigger");
+            }
+            $paid = json_decode($this->postFinance($path, $terms)->getJSON(), true);
+            self::assertTrue($paid['success']);
+            self::assertSame(lang('Finance.providerPayoutPaymentRecorded'), $paid['message']);
+            $audit = $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+                'entity_type'=>'finance','action'=>'payment','entity_id'=>$finance['id']])->orderBy('id','DESC')->get()->getRowArray();
+            self::assertSame('192.0.2.38', $audit['ip_address']);
+            self::assertSame($this->actor, (int)$audit['user_id']);
+        } finally {
+            if ($previousIp === null) service('superglobals')->unsetServer('REMOTE_ADDR');
+            else service('superglobals')->setServer('REMOTE_ADDR', $previousIp);
+        }
+        foreach (['', 'tomorrow', '2026-11-03 +0 days', '2026-11-03 24:00:00', '31/02/2026'] as $badDate) {
+            $this->postFinance($path, ['paid_date'=>$badDate] + $terms)
+                ->assertJSONFragment(['success'=>false,'message'=>lang('Finance.invalidSettlementDate')]);
+        }
         foreach ([$terms, $legacy] as $repeat) {
             $again = json_decode($this->postFinance($path, $repeat)->getJSON(), true);
             self::assertTrue($again['success']);

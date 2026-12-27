@@ -352,13 +352,6 @@ class Finance extends BaseController
         return $this->normalizeLiquidityAccountInput($paymentMethod, 'out', 'expense', 'liquidity_account');
     }
 
-    private function supportsFinancePaymentExchangeFields(): bool
-    {
-        return $this->db->fieldExists('currency', 'finance_payments')
-            && $this->db->fieldExists('amount_original', 'finance_payments')
-            && $this->db->fieldExists('exchange_rate', 'finance_payments');
-    }
-
     private function validateWebAmounts(): void
     {
         foreach (['amount_original', 'discount_amount', 'tax_percentage'] as $field) {
@@ -1455,7 +1448,7 @@ class Finance extends BaseController
                     'notes' => 'Initial expense settlement',
                     'created_by' => $this->resolveActorUserId(),
                 ];
-                if ($this->supportsFinancePaymentExchangeFields()) {
+                if (FinancePaymentModel::supportsExchangeFields($this->db)) {
                     $paymentData['currency'] = $financeData['currency'];
                     $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / (float) $financeData['exchange_rate'], 2);
                     $paymentData['exchange_rate'] = $financeData['exchange_rate'];
@@ -2240,7 +2233,7 @@ class Finance extends BaseController
             $compatible = (new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions(
                 (int) $clinicId, [$finance], (string) settings()->get('currency', 'ILS'), [(int) $finance['id'] => $payments]
             );
-            $supportsFx = $this->supportsFinancePaymentExchangeFields();
+            $supportsFx = FinancePaymentModel::supportsExchangeFields($this->db);
             $allowedCurrencies = $this->getFinanceCurrencyOptions();
             foreach ($payments as $pRow) {
                 $pid = (int) ($pRow['id'] ?? 0);
@@ -2302,7 +2295,7 @@ class Finance extends BaseController
             'currency_options' => $this->getFinanceCurrencyOptions(),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'check_outgoing_liquidity_options' => $this->getCheckOutgoingLiquidityOptions(),
-            'supports_payment_exchange_fields' => $this->supportsFinancePaymentExchangeFields(),
+            'supports_payment_exchange_fields' => FinancePaymentModel::supportsExchangeFields($this->db),
             'check_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient),
             'finance_attachment' => $this->documentAttachment((int) $clinicId, $finance, $patient, 'attachment'),
             'return_to' => $receiptPanel['patient_ledger_return'] ?? $returnTo
@@ -2830,7 +2823,7 @@ class Finance extends BaseController
                     'notes' => 'Initial expense settlement',
                     'created_by' => $this->resolveActorUserId(),
                 ];
-                if ($this->supportsFinancePaymentExchangeFields()) {
+                if (FinancePaymentModel::supportsExchangeFields($this->db)) {
                     $paymentData['currency'] = $update['currency'];
                     $paymentData['amount_original'] = round(((float) $expensePaymentState['amount_paid']) / (float) $update['exchange_rate'], 2);
                     $paymentData['exchange_rate'] = $update['exchange_rate'];
@@ -3675,78 +3668,15 @@ class Finance extends BaseController
 
     public function addProviderPayoutPayment($id)
     {
-        try {
-            $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed())) {
-                return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
-            }
-
-            $actorId = $this->resolveActorUserId();
-            if ($actorId <= 0) {
-                return $this->response->setStatusCode(401)->setJSON(['success' => false, 'message' => 'Authentication required.', 'csrf_token' => csrf_hash()]);
-            }
-
-            if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.', 'csrf_token' => csrf_hash()]);
-            }
-
-            $rawAmount = $this->request->getPost('amount');
-            if ($rawAmount === null || $rawAmount === '' || !is_numeric($rawAmount)) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Payment amount must be greater than 0.', 'csrf_token' => csrf_hash()]);
-            }
-            $amount = floatval($rawAmount);
-            if (!is_finite($amount) || $amount <= 0 || round($amount, 2) <= 0) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Payment amount must be greater than 0.', 'csrf_token' => csrf_hash()]);
-            }
-
-            $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
-            $account = (string) ($this->request->getPost('liquidity_account') ?? '');
-            // The provider request fingerprint uses the historically normalized ISO date.
-            $rawDate = $this->request->getPost('paid_date');
-            if ($rawDate !== null && !is_string($rawDate)) {
-                throw new \DomainException(lang('Finance.invalidSettlementDate'));
-            }
-            $paidDate = $this->normalizeDateOnly($rawDate) ?? $this->dbClinicToday((int) $clinicId);
-            $notes = trim((string) ($this->request->getPost('notes') ?? ''));
-
-            $result = $this->financeMutationService->recordPayout(
-                (int) $clinicId,
-                (int) $id,
-                $actorId,
-                $amount,
-                $method,
-                $account,
-                $paidDate,
-                $notes,
-                $this->settlementInput(),
-                dateValidForWrite: $rawDate === null || $this->strictDateOnly($rawDate) !== null
-            );
-
-            return $this->response->setJSON([
-                'success' => true,
-                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
-                'message' => 'Provider payout payment recorded successfully.',
-                'csrf_token' => csrf_hash(),
-            ]);
-        } catch (\App\Services\FinanceSettlementConflict $e) {
-            return $this->settlementConflict($e);
-        } catch (\DomainException $e) {
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => $e->getMessage(),
-                'csrf_token' => csrf_hash(),
-            ]);
-        } catch (\Throwable $e) {
-            log_message('error', 'PROVIDER_PAYOUT_PAYMENT_FAILED');
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'Unable to record provider payout payment. Please try again.',
-                'csrf_token' => csrf_hash(),
-            ]);
-        }
+        return $this->payProvider($id, false);
     }
 
     public function markProviderPayoutPaid($id)
+    {
+        return $this->payProvider($id, true);
+    }
+
+    private function payProvider($id, bool $full)
     {
         try {
             $clinicId = session()->get('active_clinic_id');
@@ -3760,64 +3690,63 @@ class Finance extends BaseController
             }
 
             if (!is_scalar($id) || !preg_match('/^[1-9][0-9]*$/D', (string) $id)) {
-                return $this->response->setJSON(['success' => false, 'message' => 'Provider payout not found.', 'csrf_token' => csrf_hash()]);
+                return $this->settlementRejected('Studio.recordUnavailable');
             }
-
-            // Existing settlement clients retain their original contract.
-            $attempt = $this->request->getPost('attempt');
-            if ($attempt !== null) {
-                $scope = $this->payoutReviewScope();
-                $entry = is_string($attempt) ? (session('payout_reviews')[$attempt] ?? null) : null;
-                if (!$scope || !$entry || $entry['scope'] !== $scope || $entry['record'] !== $this->payoutReviewRecord((int) $id)) {
-                    return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+            $amount = $rawDate = null;
+            if ($full) {
+                // Older clients have no review attempt. A supplied attempt must still match this visit.
+                $attempt = $this->request->getPost('attempt');
+                if ($attempt !== null) {
+                    $scope = $this->payoutReviewScope();
+                    $entry = is_string($attempt) ? (session('payout_reviews')[$attempt] ?? null) : null;
+                    if (!$scope || !$entry || $entry['scope'] !== $scope || $entry['record'] !== $this->payoutReviewRecord((int) $id)) {
+                        return $this->response->setStatusCode(404)->setJSON(['success' => false]);
+                    }
+                }
+            } else {
+                $rawAmount = $this->request->getPost('amount');
+                $amount = is_numeric($rawAmount) ? (float)$rawAmount : 0;
+                if (!is_finite($amount) || round($amount, 2) <= 0) {
+                    return $this->settlementRejected('Finance.invalidPaymentAmount');
+                }
+                $rawDate = $this->request->getPost('paid_date');
+                if ($rawDate !== null && !is_string($rawDate)) {
+                    return $this->settlementRejected('Finance.invalidSettlementDate');
                 }
             }
 
-            $method = (string) ($this->request->getPost('payment_method') ?? 'cash');
-            $account = (string) ($this->request->getPost('liquidity_account') ?? '');
-
+            // Only an omitted date defaults to today. Old timestamp requests may replay but never write.
+            $paidDate = $rawDate === null ? $this->dbClinicToday((int)$clinicId) : $this->strictDateOnly($rawDate);
+            $dateValidForWrite = $paidDate !== null;
+            if (!$dateValidForWrite) {
+                if (!preg_match('/^(\d{4}-\d{2}-\d{2}) (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/D', $rawDate, $parts)
+                    || !($paidDate = $this->strictDateOnly($parts[1]))) {
+                    return $this->settlementRejected('Finance.invalidSettlementDate');
+                }
+            }
             $result = $this->financeMutationService->recordPayout(
-                (int) $clinicId,
-                (int) $id,
-                $actorId,
-                null,
-                $method,
-                $account,
-                $this->dbClinicToday((int) $clinicId),
-                'Marked fully paid',
-                $this->settlementInput(), 'provider_mark_paid'
+                (int)$clinicId, (int)$id, $actorId, $amount,
+                (string)($this->request->getPost('payment_method') ?? 'cash'),
+                (string)($this->request->getPost('liquidity_account') ?? ''),
+                $paidDate, $full ? 'Marked fully paid' : trim((string)($this->request->getPost('notes') ?? '')),
+                $this->settlementInput(), $full ? 'provider_mark_paid' : 'provider_payment',
+                dateValidForWrite: $dateValidForWrite
             );
 
-            if ($result['already_paid']) {
-                return $this->response->setJSON([
-                    'success' => true,
-                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
-                    'message' => 'Provider payout is already fully paid.',
-                    'csrf_token' => csrf_hash(),
-                ]);
-            }
-
+            $notice = $full ? 'providerPayoutMarkedPaid' : 'providerPayoutPaymentRecorded';
             return $this->response->setJSON([
                 'success' => true,
-                    'request_replayed'=>$result['request_replayed']??false,'settlement_result'=>$result['settlement_result']??null,
-                'message' => 'Provider payout marked as paid.',
+                'request_replayed' => $result['request_replayed'] ?? false,
+                'settlement_result' => $result['settlement_result'] ?? null,
+                'message' => lang('Finance.'.(!empty($result['already_paid']) ? 'alreadyPaidNotice' : $notice)),
                 'csrf_token' => csrf_hash(),
             ]);
         } catch (\App\Services\FinanceSettlementConflict $e) {
             return $this->settlementConflict($e);
         } catch (\DomainException $e) {
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => $e->getMessage(),
-                'csrf_token' => csrf_hash(),
-            ]);
+            return $this->response->setJSON(['success'=>false, 'message'=>$e->getMessage(), 'csrf_token'=>csrf_hash()]);
         } catch (\Throwable $e) {
-            log_message('error', 'PROVIDER_PAYOUT_MARK_PAID_FAILED');
-            return $this->response->setJSON([
-                'success' => false,
-                'message' => 'Unable to record provider payout payment. Please try again.',
-                'csrf_token' => csrf_hash(),
-            ]);
+            return $this->settlementFailure($e, $full ? 'provider_mark_paid' : 'provider_payment');
         }
     }
 
@@ -3929,7 +3858,7 @@ class Finance extends BaseController
             'notes' => $settlement['notes'],
             'created_by' => $actorId,
         ];
-        if ($this->supportsFinancePaymentExchangeFields()) {
+        if (FinancePaymentModel::supportsExchangeFields($this->db)) {
             $paymentData['currency'] = $settlement['currency'];
             $paymentData['amount_original'] = $settlement['amount_original'];
             $paymentData['exchange_rate'] = $settlement['exchange_rate'];
@@ -4237,7 +4166,7 @@ class Finance extends BaseController
             ? 'reasonReversalEvidenceMissing'
             : FinancePaymentModel::reversalEvidenceIssue(
                 $selectedPaymentRow,
-                $this->supportsFinancePaymentExchangeFields(),
+                FinancePaymentModel::supportsExchangeFields($this->db),
                 $this->getFinanceCurrencyOptions(),
                 $this->financeTreasuryService,
                 $bookedCurrency
@@ -4282,7 +4211,7 @@ class Finance extends BaseController
             'related_payment_id' => $relatedPaymentId,
             'created_by' => $this->resolveActorUserId()
         ];
-        if ($this->supportsFinancePaymentExchangeFields()) {
+        if (FinancePaymentModel::supportsExchangeFields($this->db)) {
             $refundData['currency'] = $settlement['currency'];
             $refundData['amount_original'] = $settlement['amount_original'];
             $refundData['exchange_rate'] = $settlement['exchange_rate'];
@@ -4318,7 +4247,7 @@ class Finance extends BaseController
         }
 
         $bookedCurrency = $this->requireBookingCurrency($clinicId, (int) $finance['id'], (string) settings()->get('currency', 'ILS'));
-        $supportsFx = $this->supportsFinancePaymentExchangeFields();
+        $supportsFx = FinancePaymentModel::supportsExchangeFields($this->db);
         $allowedCurrencies = $this->getFinanceCurrencyOptions();
         $voidEvidenceIssue = FinancePaymentModel::reversalEvidenceIssue(
             $payment,
@@ -4337,7 +4266,7 @@ class Finance extends BaseController
             'type' => 'void',
             'payment_method' => $payment['payment_method'],
             'liquidity_account' => $payment['liquidity_account'],
-            'payment_date' => $this->clinicToday()->format('Y-m-d'),
+            'payment_date' => $this->dbClinicToday((int) $clinicId),
             'notes' => $reason,
             'related_payment_id' => (int) $paymentId,
             'created_by' => $this->resolveActorUserId()
@@ -4411,11 +4340,11 @@ class Finance extends BaseController
                 'type' => 'adjustment',
                 'payment_method' => $finance['payment_method'] ?? 'other',
                 'liquidity_account' => null,
-                'payment_date' => $this->clinicToday()->format('Y-m-d'),
+                'payment_date' => $this->dbClinicToday((int) $clinicId),
                 'notes' => $reason,
                 'created_by' => $this->resolveActorUserId(),
             ];
-            if ($this->supportsFinancePaymentExchangeFields()) {
+            if (FinancePaymentModel::supportsExchangeFields($this->db)) {
                 $adjustmentData['currency'] = settings()->get('currency', 'ILS');
                 $adjustmentData['amount_original'] = $remaining;
                 $adjustmentData['exchange_rate'] = 1;

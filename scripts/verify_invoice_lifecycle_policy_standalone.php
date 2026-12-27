@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/../app/Services/FinanceWriteTransaction.php';
 require_once __DIR__ . '/../app/Services/FinanceApiMutationService.php';
 require_once __DIR__ . '/../app/Services/InvoiceLifecyclePolicy.php';
 

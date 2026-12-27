@@ -150,6 +150,16 @@ test('return targets the second event and exact action even if the first is hidd
     }
 });
 
+test('an invalid clinic date keeps the user on the ledger before saving a return reference', async () => {
+    const page = ledger({send:()=>assert.fail('invalid dates must not be posted')});
+    page.window.validateClinicDates = () => false;
+    page.ids.startDate.value = '2026-02-30';
+    let prevented = false;
+    await page.click(0, {preventDefault(){ prevented = true; }});
+    assert.equal(prevented, true);
+    assert.deepEqual(page.navigated, []);
+});
+
 test('a live search and clinic dates travel only in the POST, even without Enter', async () => {
     const ref = 'b'.repeat(32), sent = [];
     const before = ledger({ref:'a'.repeat(32),send:async (url,method,body) => {

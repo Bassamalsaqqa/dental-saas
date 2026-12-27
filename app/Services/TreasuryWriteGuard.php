@@ -50,7 +50,7 @@ final class TreasuryWriteGuard
         }
     }
 
-    public function requestIp(): ?string
+    public static function requestIp(): ?string
     {
         try {
             $ip = service('request')->getIPAddress();
