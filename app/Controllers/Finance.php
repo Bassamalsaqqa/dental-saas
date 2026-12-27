@@ -201,11 +201,13 @@ class Finance extends BaseController
         return $this->planGuard->canAccessFinanceReports($clinicId);
     }
 
-    private function requireFinanceReportsFeature(int $clinicId): void
+    private function requireFinanceReportsFeature(int $clinicId): array
     {
-        if (!$this->canAccessFinanceReports($clinicId)) {
+        $grants = $this->planGuard->reportGrants($clinicId);
+        if (($grants['finance'] ?? null) !== true) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound('Access Denied: Finance reports are not available in the current plan.');
         }
+        return $grants;
     }
 
     private function resolveActorUserId(): int
@@ -222,11 +224,11 @@ class Finance extends BaseController
         return $this->clinicUserModel->getActiveUserDirectoryByClinic($clinicId);
     }
 
-    private function getExpenseCategoryOptions(string $action = 'view'): array
+    private function getExpenseCategoryOptions(bool $allowSalaries): array
     {
         $options = [];
         foreach (explode(',', FinanceModel::EXPENSE_CATEGORY_LIST) as $key) {
-            if ($key === 'salaries' && !$this->teamEarningsAllowed($action)) continue;
+            if ($key === 'salaries' && !$allowSalaries) continue;
             $options[$key] = lang('Finance.expenseCategory.' . $key);
         }
         return $options;
@@ -661,7 +663,7 @@ class Finance extends BaseController
         return null;
     }
 
-    private function expenseChoices(int $clinicId, ?array $finance = null): array
+    private function expenseChoices(int $clinicId, ?array $finance = null, ?bool $canCreateEarnings = null): array
     {
         $suppliers = $clinicId > 0 ? $this->supplierModel->getActiveOptionsByClinic($clinicId) : [];
         $existing = (int) ($finance['supplier_id'] ?? 0);
@@ -670,7 +672,9 @@ class Finance extends BaseController
         }
         return [
             'teamEarnings' => $this->teamEarningsAllowed(),
-            'expense_category_options' => $this->getExpenseCategoryOptions($finance ? 'edit' : 'create'),
+            'expense_category_options' => $this->getExpenseCategoryOptions(
+                $finance ? $this->teamEarningsAllowed('edit') : ($canCreateEarnings ?? $this->teamEarningsAllowed('create'))
+            ),
             'supplier_directory' => $suppliers,
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
         ];
@@ -1045,16 +1049,15 @@ class Finance extends BaseController
             }
         }
 
-        $data = $this->expenseChoices((int) $clinicId) + [
+        $canCreateEarnings = $this->teamEarningsAllowed('create');
+        $data = $this->expenseChoices((int) $clinicId, canCreateEarnings: $canCreateEarnings) + [
             'canAttachBill' => $grants['attachments'] ?? false,
             'title' => 'Finance Management',
             'ledger_return' => \App\Libraries\PatientHistoryReturn::restoreFinance(session(), $this->request->getGet('ledger_ref')),
             'clinic_today' => $this->clinicToday()->format('Y-m-d'),
             'overview_start' => $startDate,
             'overview_end' => $endDate,
-            'finances' => [], // Data will be loaded via AJAX
-            // Summary stats are loaded asynchronously via GET finance/stats.
-            'canAllocateProvider' => $this->teamEarningsAllowed('create'),
+            'canAllocateProvider' => $canCreateEarnings,
             'can_access_finance_reports' => $reports,
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
@@ -2516,7 +2519,7 @@ class Finance extends BaseController
             $data['creditOffer'] = (new \App\Services\ReceiptAllocation($this->db))->creditOffer(
                 (int)$clinicId, (int)$finance['patient_id'], [(int)$id]);
         }
-        $data['expense_category_options'] = $this->getExpenseCategoryOptions();
+        $data['expense_category_options'] = $this->getExpenseCategoryOptions($this->teamEarningsAllowed());
         return $this->view('finance/show', $data);
     }
 
@@ -3214,7 +3217,7 @@ class Finance extends BaseController
         if (!$clinicId) {
             return redirect()->to('/clinic/select');
         }
-        $this->requireFinanceReportsFeature((int) $clinicId);
+        $grants = $this->requireFinanceReportsFeature((int) $clinicId);
 
         [$startDate, $endDate] = $this->financeOverviewPeriod();
 
@@ -3222,7 +3225,6 @@ class Finance extends BaseController
         if (!is_string($detail) || ($detail !== '' && $detail !== 'billed' && !isset(FinanceCashReadService::DETAILS[$detail]))) {
             return $this->response->setStatusCode(400);
         }
-        $grants = $this->planGuard->reportGrants((int) $clinicId);
         $overview = (new \App\Services\FinanceAnalysis($this->db))->read((int)$clinicId, $startDate, $endDate);
         $ledger = $overview['ledger'];
         $stats = $overview['stats'];

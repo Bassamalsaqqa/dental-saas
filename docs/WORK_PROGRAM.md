@@ -4,6 +4,8 @@
 
 ## Everyday clinic work · December 26 · [draft PR 38](https://github.com/Bassamalsaqqa/dental-saas/pull/38) · issue 36
 
+**December 27 · local finance consolidation.** Reports reuse one strict plan decision and the Studio render permission checker with independent view and export checks. Daily reuses the create earnings decision for salary categories and provider allocation. Removed unused empty ledger data. Offline EN/AR FinanceReportDetails passed before and after, plus six strict grant cases and PHP lint. Next independently verify role parity and measure on isolated SQL. No speed claim, publication or deployment.
+
 **December 27 · local visit and bill controls.** Empty board lanes size to content. Unpaid bill creation and editable bills omit the method with JavaScript and retain the selection when switching back to payment. Existing server fallback preserves the saved method on edit. Offline create/edit controls and browser script syntax passed. Next verify rendered EN/AR layouts, unpaid submission, retry and no-JS behavior independently. No SQL, publication or deployment.
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.

@@ -2,9 +2,11 @@
 use App\Services\ProviderCurrencySummary;
 use App\Services\FinanceCashReadService;
 
+include APPPATH . 'Views/layouts/partials/view_permissions.php';
+
 $detail ??= '';
 $billing = $detail === 'billed';
-$canExport = ($can_export_finance ?? false) === true && has_permission('finance','export');
+$canExport = ($can_export_finance ?? false) === true && $v4Can('finance','export');
 $detailLabel = $billing ? 'billedThisPeriod' : (FinanceCashReadService::DETAILS[$detail] ?? 'externalCashEvents');
 $exportFilters = $billing ? ['include_all_events'=>'0'] : [
     'include_all_events'=>'1', 'event_q'=>$event_query ?? '', 'event_direction'=>$event_direction ?? '',
@@ -17,7 +19,7 @@ $detailUrl = static fn(string $key, ?string $month = null) => base_url('finance/
 ])) . '#analysis-events';
 
 helper('asset');
-$canViewFinance = has_permission('finance','view');
+$canViewFinance = $v4Can('finance','view');
 include APPPATH . 'Views/layouts/partials/studio_icons.php';
 $currencyCode = $reporting_currency ?? 'UNKNOWN';
 $money = static fn($amount) => $amount === null || $currencyCode === 'UNKNOWN'
