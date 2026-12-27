@@ -221,7 +221,11 @@ class ReceiptView
             'clinic_id'=>2, 'provider_type'=>'guest', 'provider_name_snapshot'=>'نور Example', 'status'=>'unpaid',
             'provider_share_amount' => 10, 'provider_paid_amount' => 0, 'provider_balance_due' => 10,
         ]];
-        $provider_payout_summary = \App\Services\ProviderCurrencySummary::summarize($provider_payouts);
+        if ($mode === 'corrected-share') {
+            $provider_payouts[0] = ['gross_amount'=>1000, 'earning_basis'=>'collected', 'provider_share_amount'=>240,
+                'provider_paid_amount'=>300, 'provider_balance_due'=>0, 'clinic_share_amount'=>560] + $provider_payouts[0];
+        }
+        $provider_payout_summary = \App\Services\ProviderCurrencySummary::summarize($provider_payouts, invoiceDetail:true);
         $finance = [
             'id' => 17, 'transaction_id' => 'SYN-17', 'transaction_date' => '2026-02-14',
             'transaction_type' => $expense ? 'expense' : 'invoice', 'currency' => 'ILS',

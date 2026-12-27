@@ -103,6 +103,14 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 }
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' corrected earnings retain original gross and recorded clinic share', () => {
+        const detail = text(render(locale, 'corrected-share'));
+        assert.ok(detail.includes(locale === 'ar' ? 'المبلغ الإجمالي الأصلي' : 'Original gross amount'));
+        for (const amount of ['1,000.00', '240.00', '300.00', '560.00']) assert.ok(detail.includes(amount + ' ILS'));
+        assert.ok(!detail.includes('760.00 ILS'));
+        assert.ok(text(render(locale)).includes('90.00 ILS'));
+    });
+
     const html = render(locale);
     test(locale + ' invalid credit stays editable with its limit, and review follows edit order', () => {
         const error = render(locale, 'credit-error');

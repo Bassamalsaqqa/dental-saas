@@ -2302,7 +2302,7 @@ class Finance extends BaseController
         $bookedUnit = $this->editBaseCurrency((int) $clinicId, $finance);
         $providerPayouts = $this->teamEarningsAllowed()
             ? $this->providerPayoutModel->getFinanceDetailRows((int)$clinicId, (int)$id) : [];
-        $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts);
+        $providerPayoutSummary = \App\Services\ProviderCurrencySummary::summarize($providerPayouts, invoiceDetail:true);
         $paymentsByPayout = [];
         if ($providerPayouts !== []) {
             $payoutPayments = $this->providerPayoutPaymentModel

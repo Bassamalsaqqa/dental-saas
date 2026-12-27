@@ -215,7 +215,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'sectionTitle' => 'دفعات مقدم الخدمة',
             'sectionStatusOpen' => 'يوجد مبلغ متبق',
             'sectionStatusClear' => 'مكتمل',
-            'collected' => 'المبلغ المحصل',
+            'originalGross' => 'المبلغ الإجمالي الأصلي',
             'doctorShare' => 'حصة مقدم الخدمة',
             'paid' => 'تم دفعه',
             'left' => 'المتبقي',
@@ -238,7 +238,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
             'sectionTitle' => 'Provider Pay',
             'sectionStatusOpen' => 'Amount left',
             'sectionStatusClear' => 'Done',
-            'collected' => 'Collected',
+            'originalGross' => 'Original gross amount',
             'doctorShare' => 'Provider Share',
             'paid' => 'Paid',
             'left' => 'Left to Pay',
@@ -735,7 +735,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                         <p ><?= esc(lang('Finance.providerVoidBalanceHelp')) ?></p>
                         <div class="fr-field-grid">
                             <div class="fr-provider-stat">
-                                <p ><?= esc($providerPayoutUi['collected']) ?></p>
+                                <p ><?= esc($providerPayoutUi['originalGross']) ?></p>
                                 <p ><?= esc(\App\Services\ProviderCurrencySummary::format($provider_payout_summary, 'gross_amount')) ?></p>
                             </div>
                             <div class="fr-provider-stat">
