@@ -1913,6 +1913,25 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
                 $this->postWithCsrf("/$alias/$id/print", ['print_request'=>$key])->assertStatus(409);
             }
         }
+        $this->grantPermission('patients','edit');
+        $this->db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"contracts":{"enabled":true}}']);
+        $this->login();
+        $contract = '/contracts/create/'.$this->patient;
+        foreach ([
+            fn() => $this->withSession()->get($contract.'?examination_id='.$id),
+            fn() => $this->postWithCsrf($contract, ['examination_id'=>$id,'rendered_context'=>\App\Libraries\StudioContext::marker()]),
+        ] as $request) {
+            try { $request()->assertStatus(404); }
+            catch (\CodeIgniter\Exceptions\PageNotFoundException $e) { self::assertSame(404,$e->getCode()); }
+        }
+        try {
+            (new \App\Services\ContractSigningService($this->db))->createDraftWithLock(
+                $this->clinic, $this->patient, $id, fn() => self::fail('Corrected context reached draft writer')
+            );
+            self::fail('Accepted stale contract');
+        } catch (\DomainException) {
+            self::assertSame(0, $this->db->transDepth);
+        }
     }
 
     public function testBearerPatientAndExaminationMutationBoundaries(): void

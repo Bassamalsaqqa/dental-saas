@@ -416,9 +416,9 @@ class ContractSigningService
     {
         return PatientWriteLock::run($this->db, $clinicId, $patientId,
             function () use ($clinicId, $patientId, $examId, $create) {
-                if ($examId !== null && !$this->row('SELECT id FROM examinations
-                    WHERE clinic_id = ? AND patient_id = ? AND id = ? FOR UPDATE',
-                    [$clinicId, $patientId, $examId])) {
+                if ($examId !== null && (!$this->row('SELECT id FROM examinations
+                    WHERE clinic_id = ? AND patient_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE',
+                    [$clinicId, $patientId, $examId]) || ExaminationError::blocked($this->db, $clinicId, $examId))) {
                     return false;
                 }
                 // Hold baseline rows through snapshot capture, including concurrent resets.

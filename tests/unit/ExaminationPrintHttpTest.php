@@ -210,6 +210,26 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         $service->addAddendum($this->clinic,$this->id,$this->actor,'Signer','Review','New correction');
     }
 
+    public function testCorrectionDuringRenderingPreventsArchivePublication(): void
+    {
+        $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $signed = $service->sign($this->clinic,$this->id,$this->actor,'Signer',$this->examRevision());
+        $review = \App\Services\ExaminationError::review($this->db,$this->clinic,$this->id,$signed['signature']['content_hash']);
+        $archive = new \App\Services\ExaminationPrintArchive(new \App\Services\StorageService($this->db));
+        try {
+            $archive->deliver(bin2hex(random_bytes(16)), $this->clinic, $this->actor,
+                ['id'=>$this->id,'patient_id'=>$this->patient], function () use ($service,$review) {
+                    $service->markEnteredInError($this->clinic,$this->id,$this->actor,'Signer',$review['revision']);
+                    return '<html>Rendered before correction</html>';
+                });
+            self::fail('Published an obsolete print.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Examination no longer printable.', $e->getMessage());
+        }
+        self::assertSame([], $this->files());
+        self::assertSame(0, $this->db->transDepth);
+    }
+
     public function testCorrectionBlocksPreviouslyUsablePrintKeyAndDownload(): void
     {
         $service = new \App\Services\ExaminationNoteGovernanceService($this->db);
@@ -225,6 +245,14 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
             $result->assertStatus(409);
             self::assertStringNotContainsString($this->prefix,$result->getBody());
             $this->submit(bin2hex(random_bytes(16)),$alias)->assertStatus(409);
+        }
+        foreach (['en','ar'] as $locale) {
+            $this->login($locale);
+            foreach (['getExaminationsData','calendar-events?start=2026-01-01&end=2026-01-02'] as $feed) {
+                $response = $this->withSession(session()->get())->get('/examination/'.$feed);
+                $response->assertOK();
+                $response->assertJSONFragment(['status'=>'entered_in_error']);
+            }
         }
         $this->missing(fn() => $this->withSession(session()->get())->get('/file/download/'.$files[0]['id']));
         self::assertSame($files,$this->files());

@@ -341,7 +341,7 @@ class ExaminationNoteGovernanceService
             $previousHash = (string) ($tip ?? $signature)['content_hash'];
             if ($revision !== null) {
                 ClinicalWriteTransaction::lockParents($this->db, $clinicId, $exam['patient_id'], $examinationId);
-                $review = ExaminationError::review($this->db, $clinicId, $examinationId, $previousHash);
+                $review = ExaminationError::review($this->db, $clinicId, $examinationId, $previousHash, true);
                 RecordRevision::check($revision, $review['revision']);
             }
             $createdAt = $this->appendTimestamp();

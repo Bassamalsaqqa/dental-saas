@@ -15,6 +15,7 @@ $labels = [
     'signed' => lang('Examination.note_signed_locked'), 'unsigned' => lang('Examination.note_unsigned'),
     'unknown' => lang('Examination.unknown'),
 ];
+$labels['statuses']['entered_in_error'] = lang('ClinicalReview.errorStatus');
 $statuses = ['completed','in_progress','pending','cancelled','scheduled'];
 foreach ($statuses as $value) $labels['statuses'][$value] = lang('Examination.status_'.$value);
 foreach (['initial','periodic','emergency','follow_up'] as $value) $labels['types'][$value] = lang('Examination.type_'.$value);

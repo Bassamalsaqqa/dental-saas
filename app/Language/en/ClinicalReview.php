@@ -4,6 +4,7 @@ return [
     'errorEffects' => 'The signed original and history stay here. This permanently stops printing, new addenda and new billing for this work. Review existing invoices, receipts, pay and stock separately. Nothing moves or reverses.',
     'confirmError' => 'I checked the file number. This examination belongs to someone else.',
     'markError' => 'Mark as entered in error',
+    'errorStatus' => 'Entered in error',
     'enteredError' => 'Entered in error on the wrong file. Keep for history only. Do not use for care.',
     'freshExam' => 'Start a blank examination for another patient',
     'reviewBilling' => 'Review billing',

@@ -218,6 +218,7 @@ class ExaminationModel extends TenantAwareModel
     public function getExaminationsByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $orderColumn = 'examinations.id', $orderDir = 'desc', string $documentationFilter = '')
     {
         $builder = $this->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
+            ->select(\App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id') . ' AS entered_in_error', false)
             ->join('patients', 'patients.id = examinations.patient_id')
             ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')
             ->where('examinations.clinic_id', $clinicId)
@@ -390,6 +391,7 @@ class ExaminationModel extends TenantAwareModel
         return $this->select('examinations.id, examinations.examination_id, examinations.patient_id, examinations.examination_date,
                 examinations.examination_type, examinations.status, patients.first_name, patients.last_name,
                 patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
+            ->select(\App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id') . ' AS entered_in_error', false)
             ->join('patients', 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id')
             ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id
                 AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')

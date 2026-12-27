@@ -340,6 +340,30 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $normalPost->getRedirectUrl();
     }
 
+    public function testReleasingBackToTheSameBalanceInvalidatesExamReview(): void
+    {
+        $this->ensureLinkSchema();
+        $this->db->table('examinations')->insert([
+            'clinic_id'=>$this->clinic, 'patient_id'=>$this->patient, 'examination_id'=>$this->prefix,
+            'examination_date'=>$this->day(), 'examination_type'=>'initial', 'status'=>'completed',
+            'chief_complaint'=>'Synthetic', 'treating_name_snapshot'=>'Treating',
+        ]);
+        $id = (int)$this->db->insertID();
+        $invoice = $this->record(500, false, null, ['examination_id'=>$id]);
+        $receipt = $this->record(200,true);
+        $exam = $this->db->table('examinations')->where('id',$id)->get()->getRowArray();
+        $notes = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $tip = $notes->sign($this->clinic,$id,$this->actor,'Signer',$notes::revision($exam))['signature']['content_hash'];
+        $review = fn() => \App\Services\ExaminationError::review($this->db,$this->clinic,$id,$tip)['revision'];
+        $original = $review();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $this->previewAndConfirm($service,$receipt,$this->linkRequest('apply',['target'=>(string)$invoice,'amount'=>'50.00']));
+        $this->previewAndConfirm($service,$receipt,$this->linkRequest('release',['from'=>(string)$invoice,'amount'=>'50.00']));
+        self::assertNotSame($original,$review());
+        $this->expectException(\App\Libraries\RecordChanged::class);
+        $notes->markEnteredInError($this->clinic,$id,$this->actor,'Signer',$original);
+    }
+
     public function testMethodCorrectionRetainsSplitAndRollsBackIfReapplicationFails(): void
     {
         $this->ensureLinkSchema();
@@ -2711,7 +2735,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $this->originalReceiptLinksEnabled = null;
         }
         if (isset($this->clinic)) {
-            foreach (['finance_receipt_links','finance_payments','provider_payouts','finances'] as $table) {
+            foreach (['finance_receipt_links','finance_payments','provider_payouts','finances','examination_note_addenda','examination_note_signatures','examinations'] as $table) {
                 if ($this->db->tableExists($table)) $this->db->table($table)->where('clinic_id',$this->clinic)->delete();
             }
         }

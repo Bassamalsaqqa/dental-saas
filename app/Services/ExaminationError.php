@@ -55,29 +55,64 @@ final class ExaminationError
     }
 
     /** Review both direct documents and charges linked only through treatment. */
-    public static function review(BaseConnection $db, int $clinic, int $exam, string $tip): array
+    public static function review(BaseConnection $db, int $clinic, int $exam, string $tip, bool $lock = false): array
     {
-        $patient = (int)$db->table('examinations')->where(['clinic_id'=>$clinic, 'id'=>$exam])->get()->getRow('patient_id');
+        $read = static function ($query) use ($db, $lock): array {
+            return $db->query($query->getCompiledSelect() . ($lock ? ' FOR UPDATE' : ''))->getResultArray();
+        };
+        $patient = (int)($read($db->table('examinations')->select('patient_id')
+            ->where(['clinic_id'=>$clinic, 'id'=>$exam]))[0]['patient_id'] ?? 0);
         if (!$patient) {
             throw new \DomainException('Missing examination patient.');
         }
-        $charges = $db->table('clinical_charge_lines c')->select('c.id,c.status,c.finance_id,c.currency,c.net_production_amount')
+        $charges = $db->table('clinical_charge_lines c')->select('c.id,c.status,c.finance_id,c.currency,c.net_production_amount,c.examination_id,c.treatment_id,c.source_entity_type,c.source_entity_id')
             ->join('treatments t', 't.clinic_id=c.clinic_id AND t.id=c.treatment_id AND t.patient_id=c.patient_id', 'left')
             ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam);
         self::orExamSource($charges, [$exam]);
-        $charges = $charges->groupEnd()->orderBy('c.id')->get()->getResultArray();
+        $charges = $read($charges->groupEnd()->orderBy('c.id'));
         $ids = array_filter(array_column($charges, 'finance_id'));
         $query = $db->table('finances')->select('id,payment_status,total_amount,amount_paid,balance_due,currency')
             ->where(['clinic_id'=>$clinic, 'patient_id'=>$patient])->groupStart()->where('examination_id', $exam);
         if ($ids) {
             $query->orWhereIn('id', $ids);
         }
-        $documents = $query->groupEnd()->orderBy('id')->get()->getResultArray();
+        $documents = $read($query->groupEnd()->orderBy('id'));
         $documentIds = array_column($documents, 'id');
-        $receipts = $documentIds ? $db->table('finance_payments')->select('id,finance_id,type,amount,payment_date,payment_method')
-            ->where('clinic_id', $clinic)->whereIn('finance_id', $documentIds)->orderBy('id')->get()->getResultArray() : [];
+        // Hash the ledger rows only. No provider details or hidden receipts leave the review.
+        $evidence = [];
+        if ($documentIds) {
+            $evidence['payments'] = $read($db->table('finance_payments')->where('clinic_id', $clinic)
+                ->whereIn('finance_id', $documentIds)->orderBy('id'));
+            if ($db->tableExists(ReceiptAllocation::TABLE)) {
+                $evidence['links'] = $read($db->table(ReceiptAllocation::TABLE . ' l')->select('l.*')
+                    ->join('finances r', 'r.id=l.receipt_id AND r.clinic_id=l.clinic_id')
+                    ->where(['l.clinic_id'=>$clinic, 'r.patient_id'=>$patient])
+                    ->groupStart()->whereIn('l.invoice_id', $documentIds)->orWhereIn('l.receipt_id', $documentIds)
+                    ->groupEnd()->orderBy('l.id'));
+            }
+            foreach ([
+                'invoice_corrections'=>['finance_id'],
+                'invoice_credit_applications'=>['source_finance_id','target_finance_id'],
+                'invoice_replacement_links'=>['source_finance_id','target_finance_id'],
+                'provider_payouts'=>['finance_id'],
+            ] as $table=>$columns) {
+                if (!$db->tableExists($table)) continue;
+                $rows = $db->table($table)->where(['clinic_id'=>$clinic,'patient_id'=>$patient])
+                    ->groupStart()->whereIn($columns[0], $documentIds);
+                if (isset($columns[1])) $rows->orWhereIn($columns[1], $documentIds);
+                $evidence[$table] = $read($rows->groupEnd()->orderBy('id'));
+            }
+            foreach ([
+                'invoice_credit_application_reversals'=>['invoice_credit_applications','application_id'],
+                'provider_payout_payments'=>['provider_payouts','provider_payout_id'],
+            ] as $table=>[$parent,$column]) {
+                if (empty($evidence[$parent]) || !$db->tableExists($table)) continue;
+                $evidence[$table] = $read($db->table($table)->where('clinic_id', $clinic)
+                    ->whereIn($column, array_column($evidence[$parent], 'id'))->orderBy('id'));
+            }
+        }
         return [
-            'revision' => RecordRevision::of('exam-error', [$clinic, $exam, $patient, $tip], $charges, $documents, $receipts),
+            'revision' => RecordRevision::of('exam-error', [$clinic, $exam, $patient, $tip], $charges, $documents, $evidence),
             'patient_id' => $patient, 'charge_ids' => array_column($charges, 'id'), 'document_ids' => $documentIds,
             'charges' => count($charges), 'documents' => count($documents),
         ];

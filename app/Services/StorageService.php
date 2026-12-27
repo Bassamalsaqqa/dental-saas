@@ -224,6 +224,11 @@ class StorageService
         ]);
         $undo = null;
         try {
+            // Publication and wrong-file corrections serialize on the clinic row.
+            if ($entityType === 'examination' && $purpose === 'exam_print'
+                && ExaminationError::blocked($db, (int)$clinicId, (int)$entityId)) {
+                throw new \RuntimeException('Examination no longer printable.');
+            }
             $row = $this->writeExport($content, $fileName, $mimeType, $clinicId, $entityType, $entityId, $purpose, $clinical, $undo);
             if ($db->transDepth !== 1 || !$db->transStatus()) {
                 throw new \RuntimeException('Export publication unconfirmed.');
