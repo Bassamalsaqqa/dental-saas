@@ -199,8 +199,7 @@ class ClinicMembershipService
             return $deny('clinic_inactive');
         }
         if ($isImpersonating || $impersonatedClinicId > 0) {
-            if (!$isImpersonating || $impersonatedClinicId !== $clinicId
-                || !$this->permissionService->isSuperAdmin($actorUserId)) {
+            if (!$isImpersonating || !$this->permissionService->allowsClinicWork($actorUserId, $clinicId)) {
                 return $deny('impersonation_not_permitted');
             }
             return ['authorized' => true, 'mode' => 'web_impersonation'];
@@ -223,7 +222,10 @@ class ClinicMembershipService
         }
 
         if (in_array($mode, ['control_plane', 'web_impersonation'], true)) {
-            return $this->hasPlatformAssignmentUnderLock($db, $actorUserId);
+            return ($mode === 'control_plane' || ((int)session('active_clinic_id') === $clinicId
+                && (int)session('user_id') === $actorUserId && session('is_impersonating') === true
+                && \App\Libraries\ImpersonationVisit::allowsClinicWork(true)))
+                && $this->hasPlatformAssignmentUnderLock($db, $actorUserId);
         }
 
         // Tenant mode

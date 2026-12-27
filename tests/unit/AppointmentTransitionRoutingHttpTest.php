@@ -8,6 +8,7 @@ require_once dirname(__DIR__) . '/_support/PhaseBFixture.php';
 require_once dirname(__DIR__, 2) . '/scripts/TestDatabasePreflight.php';
 
 use App\Controllers\Appointment;
+use App\Libraries\BookingDraft;
 use App\Models\AppointmentModel;
 use App\Models\ActivityLogModel;
 use App\Services\ActivityLogger;
@@ -81,6 +82,30 @@ final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
         ];
         $this->db->table('appointments')->insert($data);
         return (int) $this->db->insertID();
+    }
+
+    public function testBookingSetupBelongsToOneAuthorizedSupportVisit(): void
+    {
+        $operator = $this->platformOperator();
+        try {
+            $this->openPlatformVisit($operator);
+            $members = new \App\Services\ClinicMembershipService();
+            self::assertTrue($members->authorizeActor($this->clinic, $operator, 'create')['authorized']);
+            $token = BookingDraft::issue(['step' => 'doctor'], $operator);
+            self::assertNotNull(BookingDraft::pendingKey($token, $operator, 'doctor'));
+            self::assertNull(BookingDraft::pendingKey($token, $this->actor));
+            $visit = session('impersonation_visit');
+            session()->set('impersonation_visit', ['id' => bin2hex(random_bytes(16))] + $visit);
+            self::assertNull(BookingDraft::pendingKey($token, $operator));
+            session()->remove('impersonation_visit');
+            self::assertFalse($members->authorizeActor($this->clinic, $operator, 'create')['authorized']);
+            self::assertNull(BookingDraft::issue(['step' => 'doctor'], $operator));
+            session()->set('impersonation_visit', $visit);
+            $this->db->table('user_roles')->where('user_id', $operator)->update(['is_active' => 0]);
+            self::assertNull(BookingDraft::pendingKey($token, $operator));
+        } finally {
+            $this->db->table('control_plane_audits')->where('actor_user_id', $operator)->delete();
+        }
     }
 
     public function testStaleAppointmentRemovalRequiresFreshConfirmation(): void

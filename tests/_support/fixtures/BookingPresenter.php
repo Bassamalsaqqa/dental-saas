@@ -27,7 +27,15 @@ function has_permission($module, $action) {
     if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
     if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;
     return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
-function session($key) { return null; }
+require APPPATH.'Libraries/BookingDraft.php';
+require APPPATH.'Libraries/StudioContext.php';
+function session($key = null) {
+    if ($key !== null) return ['user_id' => 5, 'active_clinic_id' => 8][$key] ?? null;
+    return new class {
+        public function getTempKeys() { return []; }
+        public function setTempdata($key, $value, $ttl) {}
+    };
+}
 function site_url($path) { return base_url($path); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function csrf_field() { return '<input type="hidden" name="csrf_test" value="synthetic">'; }

@@ -74,14 +74,13 @@ if($clinicToday===null){
 <?php $needsSetup = !$editing && $schemaReady && (!$providers || !$rooms);
 if ($needsSetup):
     $message = !$providers && !$rooms ? 'setupFirst' : (!$providers ? 'setupDoctor' : 'setupRoom');
-    $canResume = !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
-        && $v4Can('appointments', 'create');
+    $canResume = \App\Libraries\BookingDraft::canResume((int)session('user_id'));
     $canSetUp = $canResume && $v4Can('settings', 'view');
     $canDoctor = !$providers && $canSetUp && $v4Can('users', 'create');
     $canRoom = !$rooms && $canSetUp && $v4Can('settings', 'edit');
     $doctorPath = 'users/create?from=hours';
     $token = $resumed ? $resumed_booking : null;
-    if (!$resumed && $canResume && (int) session('user_id') > 0) {
+    if (!$resumed && $canResume) {
         $draft = [
             'patient_id' => $selectedPatient['id'] ?? null,
             'appointment_date' => $requested_date ?? $clinicToday,

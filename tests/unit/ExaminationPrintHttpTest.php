@@ -444,6 +444,41 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame([], $this->files());
     }
 
+    public function testExpiredClinicRetainsExamAndPrintWithoutEdit(): void
+    {
+        if (!$this->db->fieldExists('grace_days', 'clinic_subscriptions')) {
+            self::markTestSkipped('Requires subscription grace schema.');
+        }
+        $permission = $this->db->table('permissions')->where(['module'=>'examinations','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $this->login('ar');
+        $path = "/examination/$this->id";
+        $review = $this->examRevision();
+        $term = fn($end) => $this->db->table('clinic_subscriptions')->where('clinic_id', $this->clinic)->update(['end_at'=>$end]);
+        $this->withSession()->get("$path/edit")->assertOK();
+        $term(gmdate('Y-m-d H:i:s', time() - 86400));
+        $page = $this->withSession()->get($path);
+        $page->assertOK();
+        $page->assertSee(lang('UI.subscriptionReadOnly'));
+        $page->assertDontSee("$path/edit");
+        $page->assertSee('data-clinical-print');
+        $this->missing(fn() => $this->withSession()->get("$path/edit"));
+        $key = bin2hex(random_bytes(16));
+        $print = $this->submit($key);
+        $print->assertOK();
+        $print->assertSee('ألم');
+        $this->submit($key, 'examinations')->assertOK();
+        self::assertCount(1, $this->files());
+        $download = $this->withSession()->get('/file/download/'.$this->files()[0]['id']);
+        $download->assertStatus(200);
+        ob_start();
+        $download->response()->sendBody();
+        self::assertSame(str_replace('<script>window.print()</script>', '', $print->response()->getBody()), ob_get_clean());
+        self::assertSame($review, $this->examRevision());
+        $term(null);
+        $this->withSession()->get("$path/edit")->assertOK();
+    }
+
     public function testUnsignedAndReplayAuthority(): void
     {
         $key = bin2hex(random_bytes(16));

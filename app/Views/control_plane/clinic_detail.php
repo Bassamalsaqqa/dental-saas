@@ -26,11 +26,12 @@ echo '<footer>
     <div>
         <a class="clinic-back" href="<?= base_url('controlplane/clinics') ?>"><?= $cl('Clinics') ?></a>
         <h1><bdi><?= esc($clinic['name']) ?></bdi></h1>
-        <p>
+        <p><?= $clinicState($clinic['status'] ?? 'inactive') ?></p>
+        <details>
+            <summary><?= $cl('Identity') ?></summary>
             <bdi dir="ltr">#<?= (int) $clinic['id'] ?></bdi>
-            · <?= $clinicState($clinic['status'] ?? 'inactive') ?>
             <?php if (!empty($clinic['slug'])): ?> · <bdi dir="ltr"><?= esc($clinic['slug']) ?></bdi><?php endif ?>
-        </p>
+        </details>
     </div>
     <?php if (($can_impersonate ?? false) === true): ?>
         <?php $clinicForm('controlplane/impersonate', $cl('EnterClinic')); ?>
@@ -63,7 +64,7 @@ echo '<footer>
 <?= esc($adminStateLabel) ?>
 </span>
 </header>
-<?php if ($missingAdminAccount || !empty($admin_info['admin_user'])): ?>
+<?php if ($missingAdminAccount || (empty($admin_info['is_healthy']) && !empty($admin_info['admin_user']))): ?>
     <p class="clinic-note"><?= esc(lang($missingAdminAccount ? 'SettingsReview.missing' : 'SettingsReview.administrator')) ?></p>
 <?php endif ?>
 <?php if(!empty($admin_info['issues'])): ?>

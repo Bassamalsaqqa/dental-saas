@@ -106,7 +106,7 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
             $this->db->table('plans')->where('id', $this->plan)->delete();
         }
         session()->remove(['identity', 'email', 'user_id', 'last_check', 'active_clinic_id', 'active_clinic_role_id',
-            'active_clinic_membership_id', 'cp_ui_locale', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id']);
+            'active_clinic_membership_id', 'cp_ui_locale', 'ui_locale', 'global_mode', 'is_impersonating', 'impersonated_clinic_id', 'impersonation_visit']);
         parent::tearDown();
     }
 
@@ -811,6 +811,8 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         $this->assertFalse($this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole))['success']);
         $this->db->table('user_roles')->insert(['user_id' => $this->actor, 'role_id' => $this->systemRole('super_admin'), 'assigned_by' => $this->actor, 'is_active' => 1]);
         $this->db->table('clinic_users')->where('clinic_id', $this->clinicA)->where('user_id', $this->actor)->delete();
+        $this->assertFalse($this->service()->authorizeActor($this->clinicA, $this->actor, 'edit')['authorized']);
+        session()->set('impersonation_visit', \App\Libraries\ImpersonationVisit::create($this->actor, $this->clinicA));
         $result = $this->service()->replaceRole($this->clinicA, $this->target, $this->actorRole, $this->actor, $this->membershipRevision($this->clinicA, $this->target), $this->roleReview($this->actorRole));
         $this->assertTrue($result['success'], json_encode($result));
         $this->assertSame($this->actorRole, (int) $this->membership($this->clinicA, $this->target)['role_id']);

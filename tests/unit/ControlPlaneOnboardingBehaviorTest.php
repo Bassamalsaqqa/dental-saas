@@ -100,6 +100,35 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $this->assertNull(session()->get('active_clinic_id'));
     }
 
+    public function testClinicDefaultsKeepPlatformTypesAndRejectAmbiguousCurrency(): void
+    {
+        $service = new OnboardingService();
+        $model = $this->createMock(SettingsModel::class);
+        $invalid = [['default_currency'=>null], ['default_currency'=>['USD']], ['default_appointment_duration'=>false],
+            ['default_appointment_duration'=>'1.5'], ['default_working_days'=>'monday'], ['default_working_days'=>[['monday']]]];
+        $model->expects(self::exactly(count($invalid) + 1))->method('globalValues')->willReturnOnConsecutiveCalls(...array_merge($invalid, [
+            ['default_currency' => 'USD', 'default_appointment_duration' => 45.0, 'default_working_days' => ['sunday']]
+        ]));
+        (new \ReflectionProperty($service, 'settingsModel'))->setValue($service, $model);
+        $before = $this->counts();
+        foreach ($invalid as $_) {
+            try {
+                $service->createClinicWithAdmin($this->dto, (int) $this->operator['id']);
+                self::fail('Conflicting currency settings must prevent creation.');
+            } catch (\RuntimeException $e) {
+                self::assertStringStartsWith('DEFAULTS_INVALID:', $e->getMessage());
+            }
+            self::assertSame($before, $this->counts());
+        }
+        $id = $service->createClinicWithAdmin($this->dto, (int) $this->operator['id']);
+        $settings = array_column($this->db->table('settings')->where('clinic_id', $id)->get()->getResultArray(), null, 'setting_key');
+        foreach (['currency' => ['string', 'USD'], 'appointment_duration' => ['number', '45'],
+            'working_days' => ['json', '["sunday"]'], 'working_hours_start' => ['string', '09:00'],
+            'clinic_name' => ['string', $this->dto['clinic_name']]] as $key => $expected) {
+            self::assertSame($expected, [$settings[$key]['setting_type'], $settings[$key]['setting_value']]);
+        }
+    }
+
     public function testRequiredModelFailuresRollBackAllWrites(): void
     {
         foreach (['userRoleModel' => UserRoleModel::class, 'auditModel' => PlanAuditModel::class,
@@ -128,7 +157,7 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $before = $this->counts();
         $service = new OnboardingService();
         $mock = $this->createMock(SettingsModel::class);
-        $mock->method('getGlobalSetting')->willReturnCallback(function ($key, $default) {
+        $mock->method('globalValues')->willReturnCallback(function (array $keys) {
             $property = new \ReflectionProperty($this->db, 'DBDebug');
             $debug = $property->getValue($this->db);
             $property->setValue($this->db, false);
@@ -137,7 +166,7 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
             } finally {
                 $property->setValue($this->db, $debug);
             }
-            return $default;
+            return [];
         });
         (new \ReflectionProperty($service, 'settingsModel'))->setValue($service, $mock);
         try {
@@ -360,6 +389,27 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         return $dom;
     }
 
+    public function testAmbiguousPlatformCurrencyRestoresFormWithoutCreatingClinic(): void
+    {
+        $versions = $this->onboardingPage(self::CREATE)->evaluate('string(//input[@name="plan_versions"]/@value)');
+        $ids = [];
+        try {
+            foreach (['USD', 'ILS'] as $currency) {
+                $this->db->table('settings')->insert(['clinic_id'=>null, 'setting_key'=>'default_currency',
+                    'setting_value'=>$currency, 'setting_type'=>'string']);
+                $ids[] = $this->db->insertID();
+            }
+            $retry = $this->rejectedCreate(self::CREATE, ['reviewed_admin'=>'new', 'plan_versions'=>$versions]);
+            $form = $this->onboardingPage($retry);
+            self::assertSame(lang('UI.onboardingInvalidDefaults'), $form->evaluate('string(//*[@role="alert" and @autofocus]/p)'));
+            self::assertSame($this->dto['clinic_name'], $form->evaluate('string(//input[@name="clinic_name"]/@value)'));
+            self::assertSame(0, $this->db->table('clinics')->where('name', $this->dto['clinic_name'])->countAllResults());
+            self::assertSame(0, $this->db->table('users')->where('email', $this->dto['admin_email'])->countAllResults());
+        } finally {
+            if ($ids) $this->db->table('settings')->where('clinic_id', null)->whereIn('id', $ids)->delete();
+        }
+    }
+
     public function testAuthorizedCreatePostCommitsAndRedirects(): void
     {
         $retry = $this->rejectedCreate(self::ALIAS, ['reviewed_admin'=>'new']);
@@ -385,7 +435,7 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $result->assertSessionMissing('success');
         $detail = $this->withSession()->withHeaders([])->get('/' . $target);
         $detail->assertStatus(200);
-        $detail->assertSee(lang('UI.onboardingCreated', [(int) $clinic['id']]));
+        $detail->assertSee(lang('UI.onboardingCreated'));
         $this->assertTrue((new \App\Services\ClinicAdminLifecycleService())->getClinicAdministrator((int) $clinic['id'])['is_healthy']);
     }
 

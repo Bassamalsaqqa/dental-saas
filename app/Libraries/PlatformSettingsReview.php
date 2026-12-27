@@ -5,6 +5,19 @@ namespace App\Libraries;
 /** Each form reads, reviews and writes only its own fields. */
 final class PlatformSettingsReview
 {
+    public const CLINIC_RULES = [
+        'default_timezone' => 'required',
+        'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
+        'default_time_format' => 'required|in_list[24,12]',
+        'default_currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
+        'default_currency_position' => 'required|in_list[before,after]',
+        'default_appointment_duration' => 'required|integer|greater_than[0]|less_than[480]',
+        'default_working_hours_start' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
+        'default_working_hours_end' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
+    ];
+
+    public const WEEK = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
     public const DEFAULTS = [
         'Profile' => [
             'platform_name' => 'DentaCare Cloud',

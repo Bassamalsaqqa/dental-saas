@@ -504,17 +504,7 @@ class Settings extends BaseController
      */
     public function updateTenantDefaults()
     {
-        $rules = [
-            'default_timezone' => 'required',
-            'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
-            'default_time_format' => 'required|in_list[24,12]',
-            'default_currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
-            'default_currency_position' => 'required|in_list[before,after]',
-            'default_appointment_duration' => 'required|integer|greater_than[0]|less_than[480]',
-            'default_working_hours_start' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
-            'default_working_hours_end' => 'required|regex_match[/^([01]?[0-9]|2[0-3]):[0-5][0-9]$/]',
-        ];
-
+        $rules = Review::CLINIC_RULES;
         $tab = $this->request->getPost('redirect_tab');
         if (!in_array($tab, ['system-preferences', 'working-hours'], true)) {
             return $this->result('Defaults', ['problem'=>'changed']);
@@ -578,7 +568,7 @@ class Settings extends BaseController
         $values = PlatformFormResult::fields($this->request, array_keys($rules));
         if ($section === 'Hours') {
             $days = $this->request->getPost('default_working_days') ?? [];
-            $allowed = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+            $allowed = Review::WEEK;
             $values['default_working_days'] = is_array($days)
                 ? array_values(array_intersect(array_filter($days, 'is_string'), $allowed)) : [];
         }
