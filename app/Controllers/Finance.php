@@ -2528,6 +2528,10 @@ class Finance extends BaseController
         }
 
         $patient = !empty($finance['patient_id']) ? $this->patientModel->where('clinic_id', $clinicId)->find($finance['patient_id']) : null;
+        $needsReview = (new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance);
+        if ($needsReview && $finance['transaction_type'] !== 'invoice') {
+            return redirect()->to(base_url('finance/'.(int)$id))->with('error', lang('Finance.sourceReviewRequired'));
+        }
         if (($finance['transaction_type'] ?? '') === 'expense') {
             return $this->editExpense($finance, $patient);
         }
@@ -2570,10 +2574,7 @@ class Finance extends BaseController
         ];
 
         // Retry identity and note-only writes always use the original document.
-        if ((new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($finance)) {
-            if ($finance['transaction_type'] !== 'invoice') {
-                return redirect()->to(base_url('finance/'.(int)$id))->with('error', lang('Finance.sourceReviewRequired'));
-            }
+        if ($needsReview) {
             $data['finance'] = \App\Services\MoneyTrailService::concealDocument($finance);
             $data['examinations'] = [];
         }
@@ -2944,6 +2945,10 @@ class Finance extends BaseController
             $before = $this->lockOwnedFinanceRow($clinicId, $id);
             if (!$before || $before['transaction_type'] !== 'expense') {
                 throw new \RuntimeException('Expense is unavailable for update.');
+            }
+            if ((new \App\Services\MoneyTrailService($this->db))->documentNeedsReview($before, true)) {
+                $this->db->transRollback();
+                return redirect()->to(base_url('finance/'.$id))->with('error', lang('Finance.sourceReviewRequired'));
             }
             // Only retain a draft after the locked claim accepted this exact request.
             $attempt = [

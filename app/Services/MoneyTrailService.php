@@ -258,10 +258,12 @@ class MoneyTrailService
     /** An API client may send the display copy back. It never replaces the stored evidence. */
     public static function preserveConcealedDetails(array $payload): array
     {
-        $visible = self::concealDocument([]);
         foreach (ReceiptAllocation::EDITABLE_DETAILS as $field) {
             if (!array_key_exists($field, $payload)) continue;
-            if ($payload[$field] !== $visible[$field]) {
+            $placeholders = $field === 'description'
+                ? [lang('Finance.affectedCharge', [], 'en'), lang('Finance.affectedCharge', [], 'ar')]
+                : [''];
+            if (!in_array($payload[$field], $placeholders, true)) {
                 throw new \DomainException(lang('Finance.sourceReviewRequired'));
             }
             unset($payload[$field]);

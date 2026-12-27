@@ -8,6 +8,26 @@ use CodeIgniter\Test\CIUnitTestCase;
 
 final class LegacyInvoiceSourceTest extends CIUnitTestCase
 {
+    #[\PHPUnit\Framework\Attributes\TestWith(['en', 'ar'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['ar', 'en'])]
+    public function testDisplayCopySurvivesLocaleChange(string $read, string $write): void
+    {
+        $language = service('language');
+        $previous = $language->getLocale();
+        try {
+            $language->setLocale($read);
+            $copy = MoneyTrailService::concealDocument([]);
+            $language->setLocale($write);
+            self::assertNotSame($copy['description'], lang('Finance.affectedCharge'));
+            self::assertSame([], MoneyTrailService::preserveConcealedDetails($copy));
+            self::assertSame($write, $language->getLocale());
+            $this->expectException(\DomainException::class);
+            MoneyTrailService::preserveConcealedDetails(['description'=>$copy['description'].' ']);
+        } finally {
+            $language->setLocale($previous);
+        }
+    }
+
     public function testConcealedPaymentRoundTripCannotReplaceEvidence(): void
     {
         $original = ['description'=>'Private', 'notes'=>'Evidence', 'service_type'=>'treatment', 'service_details'=>'Source'];
