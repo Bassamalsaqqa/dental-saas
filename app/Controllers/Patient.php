@@ -287,10 +287,10 @@ class Patient extends BaseController
             $searchValue = trim($params['search']['value'] ?? '');
             $orderDir = strtolower($params['order'][0]['dir'] ?? '') === 'asc' ? 'asc' : 'desc';
 
-            $totalRecords = $this->patientModel->forClinic($clinicId)->countAllResults();
+            $page = $this->patientModel->forClinic($clinicId)->where('deleted_at', null);
+            $totalRecords = $page->countAllResults(false);
             log_message('debug', 'Patient getData - Total records (scoped): ' . $totalRecords);
 
-            $page = $this->patientModel->forClinic($clinicId);
             $filteredRecords = $totalRecords;
             if ($totalRecords > 0 && $searchValue !== '') {
                 $page->groupStart()
