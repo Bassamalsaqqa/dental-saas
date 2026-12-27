@@ -321,7 +321,8 @@ final class FinanceDocumentSummary
             }
             $available = InvoiceCorrectionMoney::sum($free, $invoice ? InvoiceCorrectionMoney::nonNegative($invoice[$unit]) : 0);
             $gross = InvoiceCorrectionMoney::nonNegative($statement['totals'][$unit]['closing']);
-            return ['unit'=>$unit, 'net_cents'=>$gross - $available, 'available_cents'=>$available];
+            return ['unit'=>$unit, 'net_cents'=>$gross - $available, 'available_cents'=>$available]
+                + ($empty ? ['verified_empty'=>true] : []);
         } catch (\DomainException) {
             return [];
         }
@@ -345,7 +346,7 @@ final class FinanceDocumentSummary
                 'net'=>InvoiceCorrectionMoney::decimal(abs($net)),
                 'gross'=>InvoiceCorrectionMoney::decimal($gross),
                 'credit'=>InvoiceCorrectionMoney::decimal($credit),
-            ];
+            ] + (!empty($account['verified_empty']) ? ['verified_empty'=>true] : []);
         } catch (\DomainException) {
             return $unavailable;
         }

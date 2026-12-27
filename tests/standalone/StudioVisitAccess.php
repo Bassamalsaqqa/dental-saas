@@ -47,7 +47,7 @@ foreach (['en', 'ar'] as $locale) {
         $card = renderPartial('components/workflows/appointment_record', [
             'visit'=>$visit, 'returnContext'=>'appointments', 'stageLabels'=>['scheduled'=>'Scheduled'],
         ]);
-        $expected = $providerId ? '#11 - سامي <old>'
+        $expected = $providerId ? 'سامي <old> - #11'
             : lang('DoctorScheduling.unassignedDoctor') . ' - سامي <old> (' . lang('DoctorScheduling.legacyStoredChairOption') . ')';
         verify($card->evaluate('string(//strong[@dir="ltr"])') === '9:30 AM', 'time direction');
         verify($card->evaluate('string(//small[1]/bdi)') === $expected, 'isolated doctor evidence');

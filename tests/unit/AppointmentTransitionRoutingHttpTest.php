@@ -1336,7 +1336,7 @@ PHP;
             'in_chair' => 'completed'] as $from => $to) {
             $dom = $this->reopenVisit($id, $locale, $from, $to);
             $context = $dom->evaluate('string(//dl[@class="record-visit-context"])');
-            self::assertStringContainsString('#' . $this->providers[0] . ' - Duplicate Doctor', $context);
+            self::assertStringContainsString('Duplicate Doctor - #' . $this->providers[0], $context);
             self::assertStringContainsString("#$room - Room A", $context);
             $input = ['record_revision' => $this->stageRevision($id, $dom), 'expected_status' => $from, 'status' => $to, 'return_to' => "appointment/$id"];
             $response = $this->postTransition($id, $input);

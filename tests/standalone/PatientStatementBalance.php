@@ -53,7 +53,7 @@ $fold = static fn($scope, $batches) => FinanceDocumentSummary::statementAccount(
 $zero = ['opening'=>0.0, 'movement'=>0.0, 'closing'=>0.0];
 $empty = ['empty_projection'=>true, 'invoice_credit'=>[], 'totals'=>['ILS'=>$zero]] + $statement;
 check($summary($fold($empty, []), $empty) === ['unit'=>'ILS', 'label'=>'Finance.noNetBalance',
-    'net'=>'0.00', 'gross'=>'0.00', 'credit'=>'0.00']);
+    'net'=>'0.00', 'gross'=>'0.00', 'credit'=>'0.00', 'verified_empty'=>true]);
 check(isset($summary([], $empty)['notice']));
 check($fold($empty, [[[], ['ILS'], false]]) === []);
 foreach ([['empty_projection'=>false], ['invoice_complete'=>false], ['currencies'=>['UNKNOWN']],

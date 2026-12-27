@@ -14,7 +14,7 @@ mobileRender('PR2DoctorIdentityUiTest', process.env.PR2_BROWSER_BINARY, async (p
         const select = page.locator('select[name=provider_user_id]').first();
         const options = await select.evaluate(s=>Array.from(s.options,o=>[o.value,o.text.trim()]).filter(([v])=>v));
         assert.deepEqual(options.map(([id])=>id),ids);
-        for (const [id,text] of options) assert(text.startsWith('#'+id+' - '));
+        for (const [id,text] of options) assert(text.endsWith(' - #'+id));
         const picker = page.locator('#providerSelect-search');
         assert.equal(await select.inputValue(),surface==='edit'?ids[1]:'');
         await picker.focus();
@@ -36,7 +36,7 @@ mobileRender('PR2DoctorIdentityUiTest', process.env.PR2_BROWSER_BINARY, async (p
     await track.focus();
     for (const id of ids) {
         const header = track.locator('[data-provider-user-id="'+id+'"] header');
-        assert((await header.locator('h3').innerText()).startsWith('#'+id+' - '));
+        assert((await header.locator('h3').innerText()).endsWith(' - #'+id));
         const book = header.locator('a');
         await book.focus();
         const query = new URL(await book.getAttribute('href')).searchParams;
@@ -86,7 +86,7 @@ async function book(page, open, surface) {
         assert.equal(await select.inputValue(), id);
         assert(await picker.isVisible());
         const label = quick ? await picker.inputValue() : await select.evaluate(el => el.selectedOptions[0].text);
-        assert(label.startsWith('#'+id+' - ') && label.includes('Duplicate Doctor'), label);
+        assert(label.endsWith(' - #'+id) && label.includes('Duplicate Doctor'), label);
         await form.locator('[name=appointment_time]').selectOption('10:00');
     }
     assert(await panel.evaluate(fits));

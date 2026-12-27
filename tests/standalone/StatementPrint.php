@@ -225,7 +225,13 @@ namespace {
     $fixture->eventsOnly = false;
     $fixture->query = ['account'=>'44'];
     $empty = $controller->printStatement()->body;
-    foreach ([$controller->statements(), $empty] as $html) {
+    $interactiveEmpty = $controller->statements();
+    check(substr_count($interactiveEmpty, lang('Finance.statementEmpty')) === 1
+        && !str_contains($interactiveEmpty, lang('Finance.statementNoEvents'))
+        && !str_contains($interactiveEmpty, lang('Finance.statementMovementHelp'))
+        && !str_contains($interactiveEmpty, lang('Finance.invoiceOutstanding'))
+        && !str_contains($interactiveEmpty, lang('Finance.statementTotals')), 'compact interactive empty account');
+    foreach ([$interactiveEmpty, $empty] as $html) {
         check(str_contains($html, lang('Finance.noNetBalance')) && str_contains($html, '0.00 ILS')
             && !str_contains($html, lang('Finance.reviewAccount')), 'verified empty balance');
     }

@@ -38,7 +38,7 @@ try {
     foreach (['en', 'ar'] as $locale) {
         service('language')->setLocale($locale);
         $labels = array_map(static fn(array $r): string => App\Libraries\ProviderDisplayLabel::forOption($r['user_id'], $r['name']), $context['providers']);
-        $check($labels[0] !== $labels[1] && str_starts_with($labels[0], '#1 - ') && str_starts_with($labels[1], '#2 - '), 'Duplicate names retain first-position identity in ' . $locale);
+        $check($labels[0] !== $labels[1] && str_ends_with($labels[0], ' - #1') && str_ends_with($labels[1], ' - #2'), 'Duplicate names retain stable identity in ' . $locale);
     }
     $check($directory->findBookable(2, 1) === null, 'Other clinic never borrows active resources');
     $write($db->table('users')->where('id', 2)->update(['active' => 0]));

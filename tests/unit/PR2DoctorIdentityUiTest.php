@@ -52,11 +52,11 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
         $this->assertSame('', ProviderDisplayLabel::formatReference(0));
         $this->assertSame('', ProviderDisplayLabel::formatReference(null));
 
-        $this->assertSame('#12 - Dr. Jane', ProviderDisplayLabel::forOption(12, 'Dr. Jane'));
+        $this->assertSame('Dr. Jane - #12', ProviderDisplayLabel::forOption(12, 'Dr. Jane'));
         $this->assertSame('#12', ProviderDisplayLabel::forOption(12, ''));
         $this->assertSame('Dr. Jane', ProviderDisplayLabel::forOption(0, 'Dr. Jane'));
 
-        $this->assertSame('#99 - Dr. Old (Currently Inactive)', ProviderDisplayLabel::forInactiveOption(99, 'Dr. Old', 'Currently Inactive'));
+        $this->assertSame('Dr. Old - #99 (Currently Inactive)', ProviderDisplayLabel::forInactiveOption(99, 'Dr. Old', 'Currently Inactive'));
         $this->assertSame('Unassigned - Room A (Previously recorded chair)', ProviderDisplayLabel::forUnassignedOption('Room A', 'Previously recorded chair', 'Unassigned'));
         $this->assertSame('Unassigned (Previously recorded chair)', ProviderDisplayLabel::forUnassignedOption('', 'Previously recorded chair', 'Unassigned'));
     }
@@ -102,7 +102,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 $values[] = $val;
                 $texts[] = $txt;
 
-                $this->assertStringStartsWith('#' . $val . ' - ', $txt, "Option text must start with stable #ID in {$locale}");
+                $this->assertStringEndsWith(' - #' . $val, $txt, "Option text must end with stable #ID in {$locale}");
                 $this->assertStringContainsString('Duplicate Doctor', $txt);
             }
 
@@ -181,7 +181,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 $txt = trim($opt->textContent);
                 $val = (int) $opt->getAttribute('value');
                 $texts[] = $txt;
-                $this->assertStringStartsWith('#' . $val . ' - ', $txt);
+                $this->assertStringEndsWith(' - #' . $val, $txt);
             }
             $this->assertCount(4, array_unique($texts));
 
@@ -207,7 +207,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             $this->assertSame(1, $inactiveOpt->length, "Must render inactive doctor option with numeric ID");
             $this->assertTrue($inactiveOpt->item(0)->hasAttribute('selected'));
             $inactiveText = trim($inactiveOpt->item(0)->textContent);
-            $this->assertStringStartsWith('#77777 - ', $inactiveText);
+            $this->assertStringStartsWith('Dr. Inactive Specialist - #77777', $inactiveText);
             $this->assertStringContainsString('Dr. Inactive Specialist', $inactiveText);
 
             // Test Legacy NULL: clearly unassigned, not fabricated (#0 or #null forbidden), retains snapshot
@@ -264,7 +264,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
             $ids = [];
             foreach ($xpath->query($path . '/option[@value!=""]') as $option) {
                 $id = (int) $option->getAttribute('value');
-                self::assertStringStartsWith("#$id - ", trim($option->textContent));
+                self::assertStringEndsWith(" - #$id", trim($option->textContent));
                 self::assertStringContainsString('Duplicate Doctor', $option->textContent);
                 $ids[] = $id;
             }
@@ -330,7 +330,7 @@ final class PR2DoctorIdentityUiTest extends PhaseBFixture
                 $h3 = $xpath->query('.//header/h3', $col->item(0));
                 $this->assertSame(1, $h3->length, "Doctor {$docId} column must have header h3 in {$locale}");
                 $headingText = trim($h3->item(0)->textContent);
-                $this->assertStringStartsWith('#' . $docId . ' - ', $headingText, "Heading must start with stable #ID in {$locale}");
+                $this->assertStringEndsWith(' - #' . $docId, $headingText, "Heading must end with stable #ID in {$locale}");
                 $this->assertStringContainsString('Duplicate Doctor', $headingText);
 
                 // Visible Book action link targets the exact provider_user_id and selected date

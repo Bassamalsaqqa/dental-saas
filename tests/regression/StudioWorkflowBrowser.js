@@ -341,15 +341,28 @@
                 const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel) : [];
                 const [, label, selectors] = invoicePanels(true)[1];
                 const matches = valid && panels.length === 1 && namedPanel(panel, label)
-                    && (panel.open || (expenseCreate && !expense.hasAttribute('data-recovered')))
+                    && (panel.open || !expense.hasAttribute('data-recovered'))
                     && directControls(expense, ['textarea#entry-description[name=description]', 'input#amountOriginal[name=amount_original]'])
                     && fields.length === selectors.length && fields.every((node, i) => node.form === expense
                         && node.tabIndex >= 0 && !node.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
-                        && (panel.open ? usable(node) : Number(node.value) === 0)
+                        && (panel.open ? usable(node) : /^0+(?:[.]0+)?$/.test(node.value))
                         && node.labels?.length === 1 && node.labels[0].textContent.trim() === (i === 0
                             ? arLabel('Discount Amount','قيمة الخصم') : arLabel('Tax Percentage','نسبة الضريبة'))
                         && node.matches(selectors[i] + '[min="0"][step="0.01"]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
                         && (i === 0 || node.max === '100'));
+                const services = all('.finance-entry-section--details > details.finance-entry-details', expense);
+                const service = services[0];
+                const controls = service ? all(interactive + ',[required],[aria-required=true]', service) : [];
+                const field = controls[0];
+                const serviceLabel = arLabel('Service Details', 'تفاصيل الخدمة');
+                const serviceMatches = valid && services.length === 1 && namedPanel(service, serviceLabel)
+                    && controls.length === 1 && field.form === expense
+                    && field.matches('textarea#entry-service_details[name=service_details]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
+                    && field.labels?.length === 1 && field.labels[0].textContent.trim() === serviceLabel
+                    && !field.closest(':disabled,[inert],[hidden],[aria-disabled=true],[aria-hidden=true]')
+                    && (service.open ? usable(field) : !field.value && !expense.hasAttribute('data-recovered'));
+                check(serviceMatches, 'optional expense service details');
+                if (serviceMatches) secondary.add(service);
                 check(matches, 'optional expense discount and tax');
                 if (matches) secondary.add(panel);
             }

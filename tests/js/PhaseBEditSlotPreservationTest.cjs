@@ -411,7 +411,7 @@ const flush = () => new Promise(r => setImmediate(r));
       const row = index => review.children[index].children.map(node => node.textContent);
       assert.equal(review.hidden, false); checks++;
       assert.deepEqual(row(0), [patient.options[0].text]); checks++;
-      assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', '#11 - Synthetic Doctor', 'Room one']); checks++;
+      assert.deepEqual(row(1), [locale === 'ar' ? 'علاج' : 'Treatment', 'Synthetic Doctor - #11', 'Room one']); checks++;
       assert.equal(row(2)[1], '11:00'); checks++;
       assert.equal(row(2)[2], locale === 'ar' ? '30 دقيقة' : '30 minutes'); checks++;
       type.value = 'follow_up';

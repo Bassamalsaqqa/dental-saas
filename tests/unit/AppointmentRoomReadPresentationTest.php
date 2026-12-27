@@ -59,7 +59,7 @@ final class AppointmentRoomReadPresentationTest extends TestCase
         foreach (['en','ar'] as $locale) {
             $xp=$this->render($locale,'room-record');
             $text=$xp->query('//a')->item(0)->textContent;
-            self::assertStringContainsString('#11 - Doctor snapshot',$text);
+            self::assertStringContainsString('Doctor snapshot - #11',$text);
             self::assertStringContainsString('#4 - Recorded <room>',$text);
             self::assertSame(0,$xp->query('//room')->length);
             self::assertSame(1,$xp->query('//a[contains(@href,"appointment/9")]')->length);

@@ -211,7 +211,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         patient_id: event.patient_id,
                         appointment_type: event.appointment_type || '',
                         duration: event.duration || '',
-                        doctor_name: Number(event.provider_user_id) > 0 ? '#' + Number(event.provider_user_id) + (event.doctor_name ? ' - ' + event.doctor_name : '') : (event.doctor_name || ''),
+                        doctor_name: Number(event.provider_user_id) > 0 ? (event.doctor_name ? event.doctor_name + ' - ' : '') + '#' + Number(event.provider_user_id) : (event.doctor_name || ''),
                         room_id: event.room_id ?? null,
                         room_name_snapshot: event.room_name_snapshot ?? null,
                         room_label: event.room_label || '',

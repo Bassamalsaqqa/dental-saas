@@ -937,9 +937,9 @@ final class ClinicalHandoffWorkflowHttpTest extends PhaseBFixture
                 $text = $xpath->evaluate("string(//*[@id='$tab-content'])");
                 self::assertStringNotContainsString('EnteredByClerk', $text);
                 self::assertStringNotContainsString('LaterRename', $text);
-                if ($tab !== 'treatments') self::assertStringContainsString('#'.$examiner.' - Original examiner', $text, $tab);
-                if ($tab !== 'examinations') self::assertStringContainsString('#'.$dentist.' - '.$treatment['treating_name_snapshot'], $text, $tab);
-                if ($tab === 'timeline') self::assertStringContainsString('#'.$dentist.' - Booked provider', $text);
+                if ($tab !== 'treatments') self::assertStringContainsString('Original examiner - #'.$examiner, $text, $tab);
+                if ($tab !== 'examinations') self::assertStringContainsString($treatment['treating_name_snapshot'].' - #'.$dentist, $text, $tab);
+                if ($tab === 'timeline') self::assertStringContainsString('Booked provider - #'.$dentist, $text);
             }
             self::assertStringContainsString(lang('UI.patientLastVisit', [], $locale), $doc->textContent);
         }
