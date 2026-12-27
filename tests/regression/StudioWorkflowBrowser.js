@@ -2,7 +2,8 @@
 // Read-only. Return fixed rule names and aggregate measurements, never field or record data.
 // To catch redirects to a different signed-in page, pass the requested path and query in the final ().
 // For visit details pass synthetic fixture state as argument two, e.g. {stage:'arrived',can_edit:true,chair_state:'busy'}.
-// Clinic details take {subscription_state:'active',renew_today:false} plus optional retry_operation and bounded.
+// Clinic details need independent stored_status, subscription_state, renew_today, bounded,
+// UTC start_at/end_at (SQL timestamps or null), grace_days, grace_until (UTC minute in grace), optional retry_operation.
 // Omit chair_state for a visit without assignment. Include can_skip_reception, requires_examination and
 // requires_override from the independent completion assessment for in_chair and checkout.
 // Never infer permission to skip reception from the action being tested.
@@ -785,29 +786,48 @@
             const sub = 'clinics/' + clinic[1] + '/subscription/';
             const term = key => find('#clinic-subscription > details.clinic-advanced:has(> form[action="' + base + sub + key + '"])');
             const expected = ['expected_subscription_id','expected_updated_at'];
-            check(exposed(find('#clinic-subscription header .clinic-state'))
-                && all('#clinic-subscription .clinic-subscription-facts dd').every(exposed), 'direct subscription status and dates');
-            const state = completion?.subscription_state;
-            const retry = completion?.retry_operation;
-            const renew = state === 'expired' || state === 'grace';
+            const {subscription_state:state, stored_status:stored, retry_operation:retry, bounded,
+                start_at:from, end_at:until, grace_days:days, grace_until:deadline} = completion ?? {};
+            const renew = stored === 'active' && (state === 'expired' || state === 'grace');
+            const arabic = locale === 'ar';
+            const labels = arabic
+                ? {active:'نشط',grace:'فترة السماح',expired:'منتهي الصلاحية',paused:'موقوف مؤقتًا',missing:'بلا اشتراك',canceled:'ملغى'}
+                : {active:'Active',grace:'Grace period',expired:'Expired',paused:'Paused',missing:'No subscription',canceled:'Canceled'};
+            const status = find('#clinic-subscription header .clinic-state');
+            const facts = all('#clinic-subscription > .clinic-subscription-facts dd');
+            const timestamp = value => /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value);
+            check(exposed(status) && status.innerText.trim() === labels[state] && (state === 'missing' ? !facts.length
+                : facts.length === 3 && facts.every(exposed) && facts[0].innerText.trim()
+                    && (from === null || timestamp(from)) && facts[1].innerText.trim() === (from ? from + ' UTC' : '—')
+                    && (bounded ? timestamp(until) : until === null)
+                    && facts[2].innerText.trim() === (bounded ? until + ' UTC' : arabic ? 'بلا تاريخ انتهاء' : 'No end date')),
+                'direct subscription status and dates');
+            const notice = find('#clinic-subscription > dl + p.form-notice');
+            check(state === 'grace' ? exposed(notice) && /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(deadline)
+                && notice.innerText.trim() === (arabic ? 'تنتهي فترة السماح في \u2066' + deadline + '\u2069 بالتوقيت العالمي.'
+                    : 'Grace period ends on ' + deadline + ' UTC.') : !notice, 'independent grace deadline');
             const editable = ['active','grace','paused'].includes(state);
             const extend = term('extend');
             const grace = term('grace');
             const dates = term('update-dates');
-            check(['active','grace','expired','paused','missing','cancelled'].includes(state)
-                && completion?.renew_today === renew && !!extend === (renew || state === 'active')
+            check(Object.hasOwn(labels, state) && (state === 'missing' ? stored === null : state === stored || renew)
+                && typeof bounded === 'boolean' && completion?.renew_today === renew && !!extend === (stored === 'active')
                 && !!dates === editable, 'independent subscription standing');
             if (extend) {
-                const marker = 'input[type=hidden][name=renew_today][value="1"]';
+                const marker = 'input[type=hidden][name=renew_today][value="1"]:enabled';
                 check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
                     ['.form-field > select#clinic-duration[name=duration][required]', ...(renew ? [marker] : [])]))
                     && extend.open === (retry === 'extend' || (renew && !retry)), 'only subscription extension');
             }
-            const bounded = extend && extend.querySelector(hidden('expected_end_at'))?.value !== '__NULL__';
-            check(!!grace === !!bounded && (!renew || bounded)
-                && (completion?.bounded === undefined || !!bounded === completion.bounded), 'bounded grace availability');
+            check(!!grace === (stored === 'active' && bounded) && (!renew || bounded)
+                && (!extend || extend.querySelector(hidden('expected_end_at'))?.value === (until ?? '__NULL__')),
+                'bounded grace availability');
             if (grace) check(platformPanel(grace, post(sub + 'grace', [...expected,'expected_end_at','expected_grace_days'],
                 ['.form-field > input#clinic-grace[type=number][name=grace_days][min="0"][max="65535"][required]']))
+                && Number.isInteger(days) && days >= 0 && days <= 65535
+                && grace.querySelector('#clinic-grace').value === String(days)
+                && grace.querySelector(hidden('expected_grace_days')).value === String(days)
+                && grace.querySelector(hidden('expected_end_at')).value === until
                 && grace.open === (retry === 'grace'), 'only bounded grace adjustment');
             const start = term('start');
             const plans = 'a.button.secondary[href="' + base + 'plans"]';
