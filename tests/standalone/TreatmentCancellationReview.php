@@ -275,4 +275,21 @@ foreach (['150.00 ILS', '115.00 ILS'] as $price) {
         'Treating cashier needs the agreed price independent of invoice balance');
 }
 
+require_once APPPATH.'Services/InvoiceCorrectionMoney.php';
+$open = ['charge_line'=>['id'=>3, 'status'=>'completed', 'currency'=>'ILS', 'net_production_amount'=>'150.00',
+    'finance_id'=>null], 'charge_protected'=>false, 'money_trail'=>[], 'ownPrice'=>'150.00 ILS'] + $fullData;
+foreach (['all', 'history-view'] as $permissionMode) {
+    foreach ([false, true] as $enteredInError) {
+        $page = $parse(view('treatment/show', compact('enteredInError') + $open));
+        $aside = $page->evaluate('string(//aside)');
+        $check(str_contains($aside, lang('Treatment.agreed_price')) === !$enteredInError, 'Current price only for valid work');
+        if ($enteredInError) {
+            $check(str_contains($aside, lang('Treatment.original_charge')) === ($permissionMode === 'all'), 'Authorized original only');
+            $check(str_contains($aside, '150.00 ILS') === ($permissionMode === 'all'), 'No restricted historical price');
+            $check(!str_contains($aside, lang('ClinicalReview.openChargeHint')), 'No editing hint on wrong-file charges');
+            $check(!$page->evaluate('boolean(//a[contains(@href,"finance/create")])'), 'No invoice action for wrong-file work');
+        }
+    }
+}
+
 echo "$locale treatment cancellation impact review checks passed.\n";

@@ -15,6 +15,9 @@ $statusLabel = TreatmentTimeline::status($statusRaw);
 $typeKey = (string) ($treatment['treatment_type'] ?? '');
 $typeLabel = \App\Libraries\TreatmentCatalog::displayName($typeKey);
 $chargeLine = $charge_line ?? null;
+if (!empty($enteredInError)) {
+    $ownPrice = null;
+}
 $chargeLineId = (int) ($chargeLine['id'] ?? 0);
 $chargeLineAmount = $chargeLine['net_production_amount'] ?? null;
 $chargeLineCurrency = (string) ($chargeLine['currency'] ?? '');
@@ -355,7 +358,7 @@ $timeline = [
                         <p><?= esc(lang('ClinicalReview.stockPreserved')) ?></p>
                     <?php endif ?>
                     <?php if ($canViewFinance): ?>
-                        <?php if ($chargeLineIsOpen): ?>
+                        <?php if ($chargeLineIsOpen && empty($enteredInError)): ?>
                             <p><?= esc(lang('ClinicalReview.openChargeHint')) ?></p>
                         <?php endif ?>
                         <?php if ($hasAdjustmentHistory): ?>
