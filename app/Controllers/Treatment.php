@@ -824,7 +824,9 @@ class Treatment extends BaseController
         $revision = RecordRevision::of('treatment-edit', $treatment, $procedure ?? [], $charge['charge_line'] ?? [],
             ['protected'=>$charge['charge_protected'], 'billed'=>$billed], ...$usage);
         $careMode = $this->careMode($treatment, $procedure);
-        return ['record_revision'=>$revision, 'doctorLocked'=>$billed || $careMode !== 'edit', 'careMode'=>$careMode] + $charge;
+        $teeth = trim((string)($procedure['tooth_numbers'] ?? ''));
+        return ['procedureBefore'=>$procedure, 'canEditTooth'=>$teeth === '' || $teeth === (string)($treatment['tooth_number'] ?? ''),
+            'record_revision'=>$revision, 'doctorLocked'=>$billed || $careMode !== 'edit', 'careMode'=>$careMode] + $charge;
     }
 
     private function editForm(int $clinicId, array $treatment, ?array $retry)
@@ -839,12 +841,19 @@ class Treatment extends BaseController
         $state = $this->editState($clinicId, $treatment, false);
         $amending = $state['careMode'] === 'supplement' && ($this->request->getGet('amend') === '1'
             || !empty($retry['amending'])) && $this->db->tableExists('clinical_versions');
+        $doctors = (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId);
         $reviewRequired = $retry && !RecordRevision::matches($retry['record_revision'] ?? null, $state['record_revision']);
         $languageRetry = $retry['languageRetry'] ?? null;
         if ($reviewRequired) {
             // Keep only the comparison text. Do not replay materials, charges or a doctor selection.
             $conflict = ($retry['patient_id'] ?? null) === $patientId
                 ? array_intersect_key($retry['draft'], array_flip(['description', 'treatment_notes', 'tooth_number'])) : [];
+            if ($amending && $retry['patient_id'] === $patientId) {
+                $type = $retry['draft']['treatment_type'] ?? '';
+                if (isset(TreatmentCatalog::all()[$type])) $conflict['procedure'] = TreatmentCatalog::displayName($type);
+                $doctor = $retry['draft']['treating_user_id'] ?? '';
+                $conflict['doctor'] = array_column($doctors, 'name', 'user_id')[$doctor] ?? '';
+            }
             $languageRetry ??= ClinicalFormRetry::issue(session(), $path, [
                 'record_patient_id' => $patientId, 'patient_id' => $patientId, 'return_to' => $returnTo, 'draft' => $conflict, 'amending'=>$amending,
             ]);
@@ -867,14 +876,17 @@ class Treatment extends BaseController
             return redirect()->to(base_url($target))->with('error', lang('ClinicalReview.locked'));
         }
         $data = [
-            'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId),
+            'treatingDoctors' => $doctors,
             'amending' => $amending,
+            'chargeEffect' => $amending && has_permission('finance','view')
+                ? $this->chargeEffect($treatment, $state['charge_line'], $state['charge_protected']) : null,
             'reviewRequired' => $reviewRequired,
             'conflictDraft' => $patient ? ($conflict ?? []) : [],
             'title' => 'Edit Treatment',
             'treatment' => $treatment,
             'patients' => $patient ? [$patient] : [],
-            'treatment_types' => $this->getTreatmentTypes($treatment['treatment_type'] ?? null),
+            'treatment_types' => $this->getTreatmentTypes($amending && !isset(TreatmentCatalog::all()[$treatment['treatment_type'] ?? ''])
+                ? '' : ($treatment['treatment_type'] ?? null)),
             'validation' => $this->formErrors($retry),
             'treatmentDraft' => $retry['draft'] ?? null,
             'languageRetryPath' => $path,
@@ -886,6 +898,66 @@ class Treatment extends BaseController
             'return_to' => $this->editDestination($id, (int) $treatment['patient_id'], $treatment, $returnTo),
         ];
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
+    }
+
+    private function chargeEffect(array $treatment, ?array $line, bool $protected): array
+    {
+        if (!$line || (int)$line['patient_id'] !== (int)$treatment['patient_id']
+            || ($protected && empty($line['finance_id']))) {
+            return [lang('Treatment.'.($protected || $line ? 'charge_history_locked' : 'no_charge_captured'))];
+        }
+        $effect = [lang('Treatment.'.($line['finance_id'] ? 'already_billed' : 'not_billed_yet')),
+            $line['procedure_name'], $line['tooth_numbers'] ?? '', $line['provider_name_snapshot'] ?? ''];
+        if (!$line['finance_id']) {
+            $effect[] = \App\Services\ProviderCurrencySummary::native($line['net_production_amount'], $line['currency']);
+        } else {
+            $team = (new \App\Services\PermissionService($this->db))->maySeeTeamEarnings((int)session('user_id'));
+            $trail = (new MoneyTrailService($this->db, $team))->forChargeLines((int)$treatment['clinic_id'], [(int)$line['id']]);
+            $invoice = $trail['finance_rows'][0] ?? [];
+            if ((int)($invoice['id'] ?? 0) === (int)$line['finance_id'] && ($invoice['transaction_type'] ?? '') === 'invoice'
+                && (int)$invoice['patient_id'] === (int)$treatment['patient_id']) {
+                $effect[] = lang('Finance.invoice').' · '.lang('Finance.balanceDue').' '.($trail['summary']['balance_due_display'] ?? '—');
+                if ($team && ($trail['summary']['provider_paid'] ?? 0) > 0) $effect[] = lang('ClinicalReview.paidSharesPreserved');
+            }
+        }
+        return array_filter($effect);
+    }
+
+    /** Called after checking the version of the locked treatment, procedure, charges and stock. */
+    private function amendCompleted(array $locked, array $state, int $actor): void
+    {
+        $post = $this->request->getPost();
+        $clinic = (int)$locked['clinic_id'];
+        $id = (int)$locked['id'];
+        if (!$this->db->tableExists('clinical_versions') || !is_string($post['treatment_notes'] ?? null)
+            || (int)$locked['patient_id'] !== (int)$post['patient_id']
+            || array_intersect_key($post, array_flip(['start_date','estimated_duration','procedure_intent','appointment_id','examination_id']))
+            || preg_grep('/^(charge_|usage_)/', array_keys($post))) {
+            throw new RecordChanged();
+        }
+        $changes = $this->appointmentContextService->correction($clinic, 'treatment', $id, $locked, $post, completedAmendment:true);
+        $type = $post['treatment_type'] ?? null;
+        if ($type !== null && $type !== TreatmentCatalog::KEEP_UNKNOWN && $type !== $locked['treatment_type']) {
+            $changes['treatment_type'] = $type;
+            $changes['treatment_name'] = TreatmentCatalog::nameFor($type);
+        }
+        if (isset($post['tooth_number']) && $post['tooth_number'] !== (string)$locked['tooth_number']) {
+            if (!$state['canEditTooth']) throw new RecordChanged();
+            $changes['tooth_number'] = $post['tooth_number'] === '' ? null : $post['tooth_number'];
+        }
+        if ($post['description'] !== $locked['treatment_description']) $changes['treatment_description'] = $post['description'];
+        if ($post['treatment_notes'] !== (string)$locked['treatment_notes']) {
+            $changes['treatment_notes'] = $post['treatment_notes'] === '' ? null : $post['treatment_notes'];
+        }
+        if (!$changes) return;
+        if (!$this->treatmentModel->update($id, $changes)
+            || !$this->activityLogger->logTreatmentActivity('update', $id, 'Completed treatment corrected')) {
+            throw new RuntimeException(lang('ClinicalReview.updateFailed'));
+        }
+        if (isset($changes['treatment_name']) || array_key_exists('tooth_number', $changes)) {
+            $this->treatmentProcedureService->syncTreatment($clinic, $changes + $locked, $actor, $changes);
+        }
+        (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $locked, $actor, procedure:$state['procedureBefore']);
     }
 
     public function update($id, string $action = 'update')
@@ -905,7 +977,8 @@ class Treatment extends BaseController
 
         $amend = $action === 'amend';
         $supplementOnly = $amend || $this->request->getPost('supplement_only') === '1';
-        $keepUnknown = ($treatment['treatment_type'] ?? null) === ''
+        $keepUnknown = (($treatment['treatment_type'] ?? null) === ''
+                || ($amend && !isset(TreatmentCatalog::all()[$treatment['treatment_type'] ?? ''])))
             && $this->request->getPost('treatment_type') === TreatmentCatalog::KEEP_UNKNOWN;
 
         $rules = [
@@ -917,8 +990,12 @@ class Treatment extends BaseController
             'estimated_duration' => 'required|integer|greater_than[0]',
         ];
         if ($supplementOnly) {
+            $clinicalRules = $rules;
             $rules = ['patient_id' => 'required|integer'];
             if ($amend) {
+                foreach (['treatment_type','tooth_number'] as $key) {
+                    if ($this->request->getPost($key) !== null) $rules[$key] = $clinicalRules[$key];
+                }
                 $rules['description'] = 'required|string|min_length[10]|max_length[16000]';
                 $rules['treatment_notes'] = 'permit_empty|string|max_length[16000]';
             }
@@ -965,21 +1042,7 @@ class Treatment extends BaseController
                     throw new RecordChanged();
                 }
                 if ($amend) {
-                    $notes = $this->request->getPost('treatment_notes');
-                    if (!$this->db->tableExists('clinical_versions') || !is_string($notes)
-                        || (int)$lockedTreatment['patient_id'] !== (int)$treatmentData['patient_id']
-                        || array_intersect_key($this->request->getPost(), array_flip([
-                            'treatment_type','tooth_number','treating_user_id','start_date','estimated_duration','charge_enabled','usage_enabled',
-                        ]))) throw new RecordChanged();
-                    $description = $this->request->getPost('description');
-                    if ($description === $lockedTreatment['treatment_description'] && $notes === (string)$lockedTreatment['treatment_notes']) return;
-                    if (!$this->treatmentModel->update($id, [
-                        'treatment_description'=>$description,
-                        'treatment_notes'=>$notes === '' ? null : $notes,
-                    ]) || !$this->activityLogger->logTreatmentActivity('update', $id, 'Treatment notes corrected')) {
-                        throw new RuntimeException(lang('ClinicalReview.updateFailed'));
-                    }
-                    (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $lockedTreatment, $currentUserId);
+                    $this->amendCompleted($lockedTreatment, $state, $currentUserId);
                     return;
                 }
                 if ($supplementOnly) {

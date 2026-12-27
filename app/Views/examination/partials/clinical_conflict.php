@@ -14,6 +14,8 @@ $labels = match ($kind) {
         'examination_notes'=>'Examination.examination_notes',
     ],
     'treatment' => [
+        'doctor'=>'ClinicalReview.doctor',
+        'procedure'=>'Treatment.treatment_type',
         'tooth_number'=>'Treatment.tooth_number',
         'description'=>'Treatment.treatment_description',
         'treatment_notes'=>'Treatment.treatment_notes',

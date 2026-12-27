@@ -64,6 +64,10 @@ try {
     if ($input['operation'] === 'hours') {
         $result = (new \App\Services\ClinicSchedulingConfigurationService($db))->configureHours($input['clinic'], $input['payload'], $input['actor']);
     } else {
+        if (isset($input['intake'])) {
+            $ref = \App\Libraries\BookingPatient::stage($input['intake'], false);
+            $input['payload']['patient_id'] = \App\Libraries\BookingPatient::fromSession($ref);
+        }
         $result = (new \App\Services\AppointmentSchedulingService($db))->createForClinic($input['clinic'], $input['payload'], $input['actor']);
     }
     echo json_encode($result, JSON_THROW_ON_ERROR);

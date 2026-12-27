@@ -459,6 +459,8 @@ class ClinicalChargeLineService
             return ['success' => false, 'message' => $e->getMessage()];
         }
 
+        // Do not mix amended clinical data into a captured charge on a later materials edit.
+        $captured = ($treatment['status'] ?? null) === 'completed' ? $existing : null;
         $data = [
             'clinic_id' => $clinicId,
             'patient_id' => (int) ($treatment['patient_id'] ?? 0),
@@ -470,8 +472,8 @@ class ClinicalChargeLineService
             'provider_type' => $providerType,
             'provider_user_id' => $providerUserId,
             'provider_name_snapshot' => $providerSnapshot,
-            'procedure_name' => trim((string) ($payload['charge_procedure_name'] ?? '')) ?: (string) ($treatment['treatment_name'] ?? 'Treatment charge'),
-            'tooth_numbers' => !empty($treatment['tooth_number']) ? (string) $treatment['tooth_number'] : null,
+            'procedure_name' => trim((string) ($payload['charge_procedure_name'] ?? '')) ?: (string) ($captured['procedure_name'] ?? $treatment['treatment_name'] ?? 'Treatment charge'),
+            'tooth_numbers' => $captured ? $captured['tooth_numbers'] : ($treatment['tooth_number'] ?? null),
             'quantity' => $this->decimal($payload['charge_quantity'] ?? $existing['quantity'] ?? 1, 1),
             'unit_price' => $this->decimal($payload['charge_unit_price'] ?? $existing['unit_price'] ?? 0, 0),
             'discount_amount' => $this->decimal($payload['charge_discount_amount'] ?? $existing['discount_amount'] ?? 0, 0),

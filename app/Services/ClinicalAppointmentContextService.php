@@ -90,7 +90,7 @@ class ClinicalAppointmentContextService
     }
 
     /** Parent record is locked by its normal update writer. Preserve unknown and retired clinicians. */
-    public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array
+    public function correction(int $clinic, string $kind, int $id, array $locked, array $input, bool $completedAmendment = false): array
     {
         // Re-check the identity displayed on the form after acquiring the writer lock.
         // A legacy form without that evidence can still update its existing patient.
@@ -103,7 +103,13 @@ class ClinicalAppointmentContextService
         }
         if (ClinicalFormRetry::keepsDoctor($locked, $input)) return [];
         $old = (int) ($locked['treating_user_id'] ?? 0);
-        if ($this->billed($clinic, $kind, $id, true)) throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        // Only the versioned completed-care writer may correct clinical attribution after billing.
+        // Charge and payout snapshots continue to identify the original financial agreement.
+        if ($this->billed($clinic, $kind, $id, true)
+            && !($completedAmendment && $kind === 'treatment' && $locked['status'] === 'completed'
+                && $this->db->tableExists('clinical_versions'))) {
+            throw new DomainException(lang('DoctorScheduleSettings.billedDoctor'));
+        }
         $change = $this->attribution($clinic, (int) $locked['patient_id'], null, $input);
         unset($change['source_schedule_revision']);
         $new = $change['treating_user_id'];

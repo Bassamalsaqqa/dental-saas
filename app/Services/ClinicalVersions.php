@@ -19,7 +19,7 @@ final class ClinicalVersions
     public function __construct(private BaseConnection $db) {}
 
     /** Caller holds the row lock through commit. Read back the actual saved fields. */
-    public function retain(string $kind, array $prior, int $actor, ?array $saved = null): void
+    public function retain(string $kind, array $prior, int $actor, ?array $saved = null, ?array $procedure = null): void
     {
         if (!$this->db->tableExists('clinical_versions')) return;
         if ($actor < 1 || $this->db->transDepth !== 1 || !isset(self::FIELDS[$kind])) {
@@ -31,6 +31,11 @@ final class ClinicalVersions
         $fields = array_flip([...self::FIELDS[$kind], 'status', 'treating_name_snapshot', 'treating_user_id', 'patient_id']);
         $before = array_intersect_key($prior, $fields);
         if ($before === array_intersect_key($saved, $fields)) return;
+        if ($procedure !== null) {
+            $before['procedure'] = array_intersect_key($procedure, array_flip([
+                'id','procedure_name','procedure_code','tooth_numbers','provider_type','provider_user_id','provider_name_snapshot',
+            ]));
+        }
         if (!$this->db->table('clinical_versions')->insert([
             'clinic_id'=>$prior['clinic_id'], 'record_kind'=>$kind, 'record_id'=>$prior['id'],
             'patient_id'=>$prior['patient_id'], 'changed_by'=>$actor, 'changed_at'=>gmdate('Y-m-d H:i:s'),

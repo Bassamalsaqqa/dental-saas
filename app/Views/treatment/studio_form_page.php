@@ -44,6 +44,26 @@ if ($reselectPatient) {
     <input type="hidden" name="patient_id" value="<?= (int)$treatment['patient_id'] ?>">
     <section class="form-section">
         <h2><bdi><?= esc(trim(($patients[0]['first_name'] ?? '').' '.($patients[0]['last_name'] ?? ''))) ?></bdi> · <?= esc(\App\Libraries\TreatmentCatalog::recordName($treatment)) ?></h2>
+        <?= view('components/treating_doctor', [
+            'doctors'=>$treatingDoctors, 'existing'=>$treatment,
+            'recoveredTreatingUserId'=>$treatmentDraft['treating_user_id'] ?? (int)($treatment['treating_user_id'] ?? 0),
+        ]) ?>
+        <div class="form-field">
+            <?php
+            $selectedType = $treatmentDraft['treatment_type'] ?? $treatment['treatment_type'];
+            if (!isset($treatment_types[$selectedType])) $selectedType = \App\Libraries\TreatmentCatalog::KEEP_UNKNOWN;
+            include __DIR__.'/partials/treatment_catalog.php';
+            ?>
+            <?php if (isset($treatment_types[\App\Libraries\TreatmentCatalog::KEEP_UNKNOWN])): ?>
+                <p><?= esc($tr('historical_unknown_help')) ?></p>
+            <?php endif ?>
+        </div>
+        <?php if ($canEditTooth): ?>
+        <div class="form-field">
+            <label for="tooth_number"><?= esc($tr('tooth_number')) ?></label>
+            <input id="tooth_number" name="tooth_number" maxlength="10" value="<?= esc($treatmentDraft['tooth_number'] ?? $treatment['tooth_number'] ?? '', 'attr') ?>">
+        </div>
+        <?php endif ?>
         <div class="form-field">
             <label for="description"><?= esc($tr('treatment_description_required')) ?></label>
             <textarea id="description" dir="auto" name="description" rows="4" required minlength="10" maxlength="16000"><?= esc($treatmentDraft['description'] ?? $treatment['treatment_description'] ?? '') ?></textarea>
@@ -52,6 +72,9 @@ if ($reselectPatient) {
             <label for="treatment_notes"><?= esc($tr('treatment_notes')) ?></label>
             <textarea id="treatment_notes" dir="auto" name="treatment_notes" rows="3" maxlength="16000"><?= esc($treatmentDraft['treatment_notes'] ?? $treatment['treatment_notes'] ?? '') ?></textarea>
         </div>
+        <?php if (!empty($chargeEffect)): ?>
+            <p><strong><?= esc($tr('captured_charge')) ?></strong> · <bdi><?= esc(implode(' · ', $chargeEffect)) ?></bdi></p>
+        <?php endif ?>
         <p><?= esc(lang('ClinicalReview.textEffect')) ?></p>
     </section>
 <?php else: ?>

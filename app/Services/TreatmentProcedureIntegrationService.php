@@ -124,7 +124,7 @@ final class TreatmentProcedureIntegrationService
         return $this->verifyChanges($clinicId, $procedure, $changes);
     }
 
-    public function syncTreatment(int $clinicId, array $treatment, int $actorId): ?array
+    public function syncTreatment(int $clinicId, array $treatment, int $actorId, ?array $amended = null): ?array
     {
         $this->assertTreatmentContext($clinicId, $treatment, $actorId);
         $treatmentId = (int) ($treatment['id'] ?? 0);
@@ -145,6 +145,12 @@ final class TreatmentProcedureIntegrationService
             'updated_by' => $actorId,
             'updated_at' => date('Y-m-d H:i:s'),
         ];
+        if ($amended !== null) {
+            // Never overwrite a historical procedure field the clinician did not change.
+            unset($changes['examination_id']);
+            if (!isset($amended['treatment_name'])) unset($changes['procedure_name']);
+            if (!array_key_exists('tooth_number', $amended)) unset($changes['tooth_numbers']);
+        }
         $ok = $this->db->table('clinical_procedures')
             ->where('clinic_id', $clinicId)
             ->where('id', (int) $procedure['id'])

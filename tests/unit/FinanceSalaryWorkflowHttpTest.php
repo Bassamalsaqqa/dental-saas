@@ -6027,6 +6027,24 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $probe->close();
     }
 
+    public function testSavingCompletedChargeDoesNotAdoptAmendedClinicalFields(): void
+    {
+        [$id,$line] = $this->chargeFixture('completed',null,true);
+        $db = $this->db;
+        $db->table('clinical_charge_lines')->where('id',$line)->update(['tooth_numbers'=>'11,12']);
+        $db->table('treatments')->where('id',$id)->update([
+            'status'=>'completed','treatment_name'=>'Corrected clinical procedure','tooth_number'=>'21',
+        ]);
+        $record = $db->table('treatments')->where('id',$id)->get()->getRowArray();
+        $save = (new \App\Services\ClinicalChargeLineService())->syncTreatmentChargeLine($this->clinic,$record,[
+            'charge_enabled'=>'1','charge_quantity'=>'1','charge_unit_price'=>'98.50','charge_currency'=>'ILS',
+            'charge_provider_type'=>'none','charge_status'=>'completed','charge_procedure_name'=>'',
+        ],$this->actor);
+        self::assertTrue($save['success'], $save['message'] ?? '');
+        $saved = $db->table('clinical_charge_lines')->where('id',$line)->get()->getRowArray();
+        self::assertSame(['Synthetic charge','11,12','98.50'],[$saved['procedure_name'],$saved['tooth_numbers'],$saved['unit_price']]);
+    }
+
     public function testOpenTreatmentChargeEditRepeatAndVoid(): void
     {
         $this->grantClinicalEdit();
@@ -7492,6 +7510,51 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($paymentDate, $providerReceipt['paid_date']);
         self::assertSame('cash', $providerReceipt['payment_method']);
         self::assertSame(20.0, (float) $providerReceipt['amount']);
+        if ($db->tableExists('clinical_versions')) {
+            $replacement = $this->visitStaff('Dentist', [], isDoctor:true);
+            if ($handoff) $db->table('clinical_procedures')->where(['clinic_id'=>$clinic,'treatment_id'=>$treatment['id']])
+                ->update(['tooth_numbers'=>'21,22']);
+            $loginAs($treatmentAuthor);
+            $form = $this->withSession(session()->get())->get($path.'/edit?amend=1');
+            $form->assertOK();
+            $form->assertSee(lang('ClinicalReview.textEffect'));
+            if ($handoff) {
+                $form->assertDontSee(lang('ClinicalReview.paidSharesPreserved'));
+                self::assertStringNotContainsString('name="tooth_number"', $form->response()->getBody());
+            } else {
+                $form->assertSee(lang('Treatment.already_billed'));
+                $form->assertSee(lang('ClinicalReview.paidSharesPreserved'));
+            }
+            self::assertSame(1, preg_match('~<form[^>]+action="[^"]+/amend".*?name="record_revision" value="([a-f0-9]{64})"~s',
+                html_entity_decode($form->response()->getBody()), $version));
+            $clinical = ['record_revision'=>$version[1], 'original_patient_id'=>(string)$patient,
+                'original_treating_user_id'=>(string)$doctor, 'treating_user_id'=>(string)$replacement,
+                'treatment_type'=>'adult_prophylaxis','tooth_number'=>'21'] + $amend;
+            $linked = fn()=>[$evidence(),$row('provider_payouts'),$row('provider_payout_payments'),$row('finance_payments'),$row('appointments')];
+            $paidEvidence = $linked();
+            if ($handoff) {
+                $this->postFinance($path.'/amend', $clinical)->assertStatus(409);
+                self::assertSame($doctor, (int)$row('clinical_procedures')['provider_user_id']);
+                unset($clinical['tooth_number']);
+            }
+            $this->postFinance($path.'/amend', ['treating_user_id'=>'99999999'] + $clinical)->assertRedirect();
+            self::assertSame($doctor, (int)$row('clinical_procedures')['provider_user_id']);
+            $this->postFinance($path.'/amend', $clinical)->assertRedirect();
+            self::assertSame($replacement, (int)$row('treatments')['treating_user_id'], (string)session()->getFlashdata('error'));
+            $procedureAfter = $row('clinical_procedures');
+            self::assertSame($replacement, (int)$procedureAfter['provider_user_id']);
+            self::assertSame($handoff ? '21,22' : '21', $procedureAfter['tooth_numbers']);
+            self::assertSame(\App\Libraries\TreatmentCatalog::nameFor('adult_prophylaxis'), $procedureAfter['procedure_name']);
+            $prior = $db->table('clinical_versions')->where(['clinic_id'=>$clinic,'record_kind'=>'treatment',
+                'record_id'=>$treatment['id'],'changed_by'=>$treatmentAuthor])->orderBy('id','DESC')->get()->getRow('previous_json');
+            $prior = json_decode($prior,true,512,JSON_THROW_ON_ERROR);
+            self::assertSame($doctor,(int)$prior['treating_user_id']);
+            self::assertSame($doctor,(int)$prior['procedure']['provider_user_id']);
+            if ($handoff) self::assertSame('21,22',$prior['procedure']['tooth_numbers']);
+            self::assertSame($treatment['treatment_type'],$prior['treatment_type']);
+            self::assertSame($paidEvidence, $linked());
+            $loginAs($cashier);
+        }
         if ($handoff) {
             // The original operator cases cover corrections and payroll for a doctor without a login.
             return;
