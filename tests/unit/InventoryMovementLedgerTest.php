@@ -702,9 +702,9 @@ final class InventoryMovementLedgerTest extends \Tests\Support\PhaseBFixture
     public function testLegacyTimezoneUsageDatesAndExpense(): void
     {
         $this->grantInventory('view', 'edit');
-        $this->setting('timezone', 'US/Eastern');
+        $this->setting('timezone', 'Etc/GMT+5');
         $this->login();
-        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Eastern',
+        $this->db->table('inventory')->insert(['clinic_id'=>$this->clinic, 'item_name'=>'Clinic midnight',
             'category'=>'supplies', 'quantity'=>4, 'unit_price'=>5, 'status'=>'active', 'expiry_date'=>'2030-01-07']);
         $id = (int)$this->db->insertID();
         $service = new InventoryUsageService($this->db);
