@@ -2342,6 +2342,9 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         service('language')->setLocale($locale);
         $data = ['first_name'=>'Synthetic','last_name'=>'Patient','phone'=>'0598765432',
             'gender'=>'male','date_of_birth'=>'1990-01-01'];
+        $patient = (new \App\Models\PatientModel($this->db))->findByClinic($this->clinic, $this->patient);
+        $data['record_revision'] = \App\Libraries\PatientProfileReview::revision($patient);
+        $data['rendered_context'] = \App\Libraries\StudioContext::marker();
         $request = $this->createMock(\CodeIgniter\HTTP\IncomingRequest::class);
         $request->method('getPost')->willReturnCallback(fn($field=null) => $field === null ? $data : ($data[$field] ?? null));
         $controller = new \App\Controllers\Patient();
@@ -2379,7 +2382,11 @@ final class PatientWorkflowRoutingHttpTest extends PhaseBFixture
         $second = clone $file;
         $request->method('getFileMultiple')->willReturn([$file], [$file,$second], [$file,$second], [$file], [$file], [$file], [$file]);
         $request->method('isAJAX')->willReturn(true);
-        $request->method('getPost')->willReturnCallback(fn($field) => $field === 'category' ? 'Consent or External Record' : '');
+        $request->method('getPost')->willReturnCallback(fn($field) => match ($field) {
+            'category' => 'Consent or External Record',
+            'rendered_context' => \App\Libraries\StudioContext::marker(),
+            default => null,
+        });
         $controller = new \App\Controllers\Patient();
         (new \ReflectionProperty($controller, 'request'))->setValue($controller, $request);
         (new \ReflectionProperty($controller, 'response'))->setValue($controller, \Config\Services::response(null, false));
