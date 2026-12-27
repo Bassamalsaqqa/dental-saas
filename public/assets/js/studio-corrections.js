@@ -5,6 +5,13 @@
     const url = new URL(location.href);
     url.searchParams.set('retry', next);
     history.replaceState(history.state, '', url);
+    // The switch consumes this page's reload token. Do not leave a spent entry behind.
+    const language = document.querySelector('a.language-switch[data-retry-language]');
+    language?.addEventListener('click', event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        event.preventDefault();
+        location.replace(language.href);
+    });
 })();
 
 /* Native correction-document links; no new financial action. */

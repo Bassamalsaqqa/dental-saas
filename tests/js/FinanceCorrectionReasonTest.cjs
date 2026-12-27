@@ -71,3 +71,29 @@ test('required correction reasons reject blank input, preserve details and reset
     await Promise.resolve();
     assert.equal(refund.error, 'مطلوب');
 });
+
+test('transfer language switches replace the spent entry, keeping Back and Forward safe', () => {
+    const script = require('node:fs').readFileSync('public/assets/js/studio-corrections.js', 'utf8');
+    const invoice = 'https://example.test/finance/42';
+    const entries = [invoice, invoice + '/corrections'];
+    const history = {replaceState: (_, title, url) => { entries[1] = url.href; }};
+    const location = {get href() { return entries[1]; }, replace(url) { entries[1] = new URL(url).searchParams.get('return_to'); }};
+    const open = token => {
+        const link = new Control();
+        link.href = invoice + '/language?return_to=' + encodeURIComponent(invoice + '/corrections?retry=' + token);
+        vm.runInNewContext(script, {history, location, URL, document: {
+            querySelector: selector => selector.startsWith('a.') ? link : token && {dataset:{transferRetry:token}},
+            querySelectorAll: () => [],
+        }});
+        return link;
+    };
+    const click = (link, ctrlKey = false) => link.dispatchEvent(Object.assign(new Event('click', {cancelable:true}), {button:0, ctrlKey}));
+    assert(click(open(null)));
+    for (const key of ['a','b']) {
+        const link = open(key.repeat(32));
+        assert(click(link, true));
+        assert(!click(link));
+    }
+    open('c'.repeat(32));
+    assert.deepEqual(entries, [invoice, invoice + '/corrections?retry=' + 'c'.repeat(32)]);
+});
