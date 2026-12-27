@@ -23,8 +23,9 @@ final class SchedulingAuthorityLocks
             $bindings = array_merge($bindings, $userIds);
         }
         // Current clinic-owned reads do not establish an RR snapshot before global locks.
-        // Membership writers share the clinic mutex; no joined global-table locks here.
-        $members = $db->query($sql . ' ORDER BY user_id FOR UPDATE', $bindings)->getResultArray();
+        // Assignment readers share locks with global role checks, which start at
+        // the role. Revocation still needs an exclusive lock and must wait.
+        $members = $db->query($sql . ' ORDER BY user_id LOCK IN SHARE MODE', $bindings)->getResultArray();
         $users = self::ids(array_merge($userIds ?? array_column($members, 'user_id'), $extraUsers));
         foreach ($users as $id) {
             $db->query('SELECT id FROM users WHERE id = ? FOR UPDATE', [$id])->getRowArray();
@@ -32,12 +33,12 @@ final class SchedulingAuthorityLocks
         $roles = array_column($members, 'role_id');
         if ($members && $db->tableExists('clinic_membership_roles')) {
             $extra = $db->query('SELECT role_id FROM clinic_membership_roles WHERE membership_id IN ?
-                ORDER BY membership_id, role_id FOR UPDATE', [array_column($members, 'id')])->getResultArray();
+                ORDER BY membership_id, role_id LOCK IN SHARE MODE', [array_column($members, 'id')])->getResultArray();
             $roles = array_merge($roles, array_column($extra, 'role_id'));
         }
         if ($platform) {
             foreach ($users as $id) {
-                $assignments = $db->query('SELECT id, role_id FROM user_roles WHERE user_id = ? ORDER BY id FOR UPDATE', [$id])->getResultArray();
+                $assignments = $db->query('SELECT id, role_id FROM user_roles WHERE user_id = ? ORDER BY id LOCK IN SHARE MODE', [$id])->getResultArray();
                 $roles = array_merge($roles, array_column($assignments, 'role_id'));
             }
         }

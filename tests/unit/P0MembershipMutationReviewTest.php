@@ -3398,6 +3398,41 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         }
     }
 
+    public function testSchedulingSharesGlobalRoleReferenceChecksButBlocksRevocation(): void
+    {
+        $this->installMembershipRoles();
+        $role = $this->customRole('shared', null);
+        $member = $this->membership($this->clinicA, $this->target)['id'];
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$member,'role_id'=>$role]);
+        $peer = Database::connect('tests', false);
+        try {
+            $peer->transBegin();
+            $model = new \App\Models\RoleModel($peer);
+            self::assertTrue($model->hasSupplementalAssignments($role, true));
+            $this->db->query('SET SESSION innodb_lock_wait_timeout=2');
+            $this->db->transBegin();
+            $this->db->query('SELECT id FROM clinics WHERE id=? FOR UPDATE', [$this->clinicA]);
+            \App\Services\SchedulingAuthorityLocks::acquire($this->db, $this->clinicA, [$this->target]);
+            $peer->transRollback();
+            $peer->transBegin();
+            self::assertTrue($model->hasSupplementalAssignments($role, true));
+            $peer->transRollback();
+            try {
+                $peer->query('SELECT id FROM clinic_membership_roles WHERE membership_id=? AND role_id=? FOR UPDATE NOWAIT', [$member,$role]);
+                self::fail('Revocation must wait for scheduling');
+            } catch (\CodeIgniter\Database\Exceptions\DatabaseException $error) {
+                self::assertSame(1205, $error->getCode());
+            }
+            $this->db->transRollback();
+            self::assertTrue($peer->table('clinic_membership_roles')->where('role_id',$role)->delete());
+        } finally {
+            if ($peer->transDepth) $peer->transRollback();
+            if ($this->db->transDepth) $this->db->transRollback();
+            $this->db->query('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+            $peer->close();
+        }
+    }
+
     public function testConcurrentMembershipReadersSharePermissionDefinitions(): void
     {
         $this->installMembershipRoles();

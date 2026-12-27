@@ -863,8 +863,9 @@ class RoleModel extends Model
                 return false;
             }
             $this->verifyGrants($locked, $revision);
-            // Locking reads see the latest committed references after the role lock is acquired.
-            $suffix = $this->db->DBDriver === 'MySQLi' ? ' FOR UPDATE' : '';
+            // Never wait for a membership writer that may itself need this role.
+            // Shared current reads protect even empty reference ranges until deletion.
+            $suffix = $this->db->DBDriver === 'MySQLi' ? ' LOCK IN SHARE MODE NOWAIT' : '';
             foreach ($this->assignmentTables() as $table) {
                 if ($this->db->query('SELECT id FROM ' . $table . ' WHERE role_id = ?' . $suffix, [$id])->getRowArray()) {
                     $this->db->transRollback();

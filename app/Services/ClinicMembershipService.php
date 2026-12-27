@@ -339,10 +339,10 @@ class ClinicMembershipService
             $target = $db->query('SELECT id, first_name, last_name, phone, email, password, active, activation_code, activation_selector
                 FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
             $membership = $this->soleDoctorMembership($clinic, $user, 'active', true);
-            if (!$target || !$membership || !(new ProviderDirectoryService($db))->findBookable($clinic, $user, true)) return $denied;
+            if (!$target || !$membership || !(new ProviderDirectoryService($db))->bookableForAccountChange($clinic, $user)) return $denied;
             if ($action === 'grant' || $action === 'resume'
                 || ($action === 'disable' && MembershipReview::links([(int)$membership['id']], $db, true))) {
-                $role = $db->query('SELECT * FROM roles WHERE id=? AND is_active=1 AND (clinic_id IS NULL OR clinic_id=?) FOR UPDATE',
+                $role = $db->query('SELECT * FROM roles WHERE id=? AND is_active=1 AND (clinic_id IS NULL OR clinic_id=?) LOCK IN SHARE MODE',
                     [$membership['role_id'], $clinic])->getRowArray();
                 $revision = $input['record_revision'] ?? null;
                 if (!$role || !is_string($revision) || !MembershipReview::matches($db, $membership, $revision,

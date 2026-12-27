@@ -66,7 +66,14 @@ class ProviderDirectoryService
             && $this->fetchProvidersForClinic($clinicId, true, $forUpdate, $userId, 'inactive') !== [];
     }
 
-    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null, string $membershipStatus = 'active'): array
+    /** The account and membership are already locked. Avoid upgrading a shared actor role. */
+    public function bookableForAccountChange(int $clinicId, int $userId): bool
+    {
+        return $this->isSchemaReady()
+            && $this->fetchProvidersForClinic($clinicId, true, true, $userId, shared: true) !== [];
+    }
+
+    private function fetchProvidersForClinic(int $clinicId, bool $schemaReady, bool $forUpdate = false, int|array|null $onlyUserId = null, string $membershipStatus = 'active', bool $shared = false): array
     {
         // A locking lookup keeps the existing lock set and order. Ordinary reads check standing in the roster query.
         if ($forUpdate && !$this->db->table('clinics')->select('id')->where('id', $clinicId)
@@ -119,7 +126,7 @@ class ProviderDirectoryService
             ->orderBy('users.last_name', 'ASC')
             ->orderBy('users.id', 'ASC');
 
-        $rows = $forUpdate ? $this->db->query($builder->getCompiledSelect() . ' FOR UPDATE')->getResultArray() : $builder->get()->getResultArray();
+        $rows = $forUpdate ? $this->db->query($builder->getCompiledSelect() . ($shared ? ' LOCK IN SHARE MODE' : ' FOR UPDATE'))->getResultArray() : $builder->get()->getResultArray();
         $providers = [];
 
         foreach ($rows as $row) {
