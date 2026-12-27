@@ -754,9 +754,12 @@ final class ReceiptAllocation
                 AND l.amount_base=fp.amount AND BINARY l.currency=BINARY fp.currency)", null, false)->groupEnd();
     }
 
-    public static function history(BaseConnection $db, int $clinic, int $id, bool $lock = false): array
+    public static function history(BaseConnection $db, int $clinic, int $id, bool $lock = false, bool $required = false): array
     {
-        if (!$db->tableExists(self::TABLE)) return [];
+        if (!$db->tableExists(self::TABLE)) {
+            if ($required) throw new FinanceSettlementConflict('RECEIPT_LINKS_SCHEMA_REQUIRED', 503);
+            return [];
+        }
         $sql = $db->table(self::TABLE)->where('clinic_id', $clinic)
             ->groupStart()->where('receipt_id', $id)->orWhere('invoice_id', $id)->groupEnd()
             ->orderBy('id')->getCompiledSelect();
@@ -1700,7 +1703,7 @@ final class ReceiptAllocation
             if (!$person || !empty($person['deleted_at'])) {
                 throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
             }
-            $history = self::history($this->db, $clinic, $source, true);
+            $history = self::lockedHistory($snapshot, $source);
             if ($history !== []) {
                 throw new FinanceSettlementConflict('RECEIPT_CLASSIFICATION_LOCKED', 409);
             }
@@ -1887,7 +1890,6 @@ final class ReceiptAllocation
                 }
             }
             $snapshot = (new FinanceSettlementRequestService($this->db))->receiptSnapshot($clinic, $snapshotIds);
-            foreach ($snapshot['state'] as $entry) $snapshot['entries'][(int)$entry['parent']['id']] = $entry;
 
             if ($operation === 'refund') {
                 self::verifyRefundEvidence($input, $snapshot['parents'][$source], $refundAmount);
@@ -2348,7 +2350,6 @@ final class ReceiptAllocation
             if (!self::writesEnabled()) throw new FinanceSettlementConflict('RECEIPT_LINKS_DISABLED', 403);
             (new FinanceBookedCurrency($this->db))->current($clinic, $unit);
             $date = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
-            foreach ($snapshot['state'] as $entry) $snapshot['entries'][(int)$entry['parent']['id']] = $entry;
             foreach ($legs as $source=>$amount) {
                 $row = $snapshot['parents'][$source];
                 if ((int)$row['patient_id'] !== $patient || self::receiptBaseIneligibility($row, $date) !== null) {
@@ -2433,10 +2434,17 @@ final class ReceiptAllocation
         }
     }
 
+    private static function lockedHistory(array $snapshot, int $source): array
+    {
+        $history = $snapshot['entries'][$source]['corrections']['receipt_links'] ?? null;
+        if (!is_array($history)) throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
+        return $history;
+    }
+
     private function lockedReceipt(int $clinic, int $source, string $unit, array $snapshot, int $total): array
     {
         $receipt = $snapshot['parents'][$source];
-        $history = $snapshot['entries'][$source]['corrections']['receipt_links'] ?? [];
+        $history = self::lockedHistory($snapshot, $source);
         $state = self::funds($total, $history);
         if ($state['void']) {
             throw new FinanceSettlementConflict('RECEIPT_ALREADY_VOIDED', 409);

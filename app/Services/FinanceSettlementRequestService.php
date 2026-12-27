@@ -143,10 +143,10 @@ class FinanceSettlementRequestService  {
     public function receiptSnapshot(int $clinic, array $ids): array
     {
         $this->requireSchema();
-        return $this->snapshot($clinic, 'payment', $this->ids($ids));
+        return $this->snapshot($clinic, 'payment', $this->ids($ids), requireReceiptHistory: true);
     }
 
-    private function snapshot(int $clinic,string $operation,array $targets, ?int $actor = null):array  {
+    private function snapshot(int $clinic,string $operation,array $targets, ?int $actor = null, bool $requireReceiptHistory = false):array  {
         $this->owned();
         $ids=$targets;
         $provider=str_starts_with($operation,'provider_');
@@ -161,6 +161,7 @@ class FinanceSettlementRequestService  {
         }
         $parents=[];
         $state=[];
+        $entries=[];
         $receiptIds=['finance'=>[],'provider'=>[]];
         foreach($ids as $id) {
             $r=$this->db->query('SELECT * FROM '.$this->table('finances').' WHERE clinic_id=? AND id=? FOR UPDATE',[$clinic,$id])->getRowArray();
@@ -182,10 +183,8 @@ class FinanceSettlementRequestService  {
                 $providerPayments=array_merge($providerPayments,$pp);
             }
             $correction=[];
-            if ($this->db->tableExists('finance_receipt_links')) {
-                $links = ReceiptAllocation::history($this->db, $clinic, $id, true);
-                if ($links) $correction['receipt_links'] = $links;
-            }
+            $links = ReceiptAllocation::history($this->db, $clinic, $id, true, $requireReceiptHistory);
+            if ($links) $correction['receipt_links'] = $links;
             foreach([['invoice_corrections','finance_id'],['invoice_credit_applications','source_finance_id'],['invoice_credit_applications','target_finance_id']] as [$table,$column])if($this->db->tableExists($table))$correction[$table.'.'.$column]=$this->db->query('SELECT * FROM '.$this->table($table).' WHERE clinic_id=? AND '.$column.'=? ORDER BY id FOR UPDATE',[$clinic,$id])->getResultArray();
             if($this->db->tableExists('invoice_credit_application_reversals')) {
                 $applications=[];
@@ -193,7 +192,13 @@ class FinanceSettlementRequestService  {
                 ksort($applications,SORT_NUMERIC);
                 foreach(array_keys($applications) as $applicationId)$correction['reversals.'.$applicationId]=$this->db->query('SELECT * FROM '.$this->table('invoice_credit_application_reversals').' WHERE clinic_id=? AND application_id=? ORDER BY id FOR UPDATE',[$clinic,$applicationId])->getResultArray();
             }
-            $state[]=['parent'=>$parent,'payments'=>$payments,'payouts'=>$payouts,'provider_payments'=>$providerPayments,'corrections'=>$correction];
+            $entry=['parent'=>$parent,'payments'=>$payments,'payouts'=>$payouts,'provider_payments'=>$providerPayments,'corrections'=>$correction];
+            // Keep empty histories out of the historical revision hash, but explicit for receipt writers.
+            $state[] = $entry;
+            if ($requireReceiptHistory) {
+                $entry['corrections']['receipt_links'] = $links;
+                $entries[$id] = $entry;
+            }
             $receiptIds['finance']=array_merge($receiptIds['finance'],array_map('intval',array_column($payments,'id')));
             $receiptIds['provider']=array_merge($receiptIds['provider'],array_map('intval',array_column($providerPayments,'id')));
         }
@@ -203,7 +208,9 @@ class FinanceSettlementRequestService  {
             sort($found);
             if($found!==$targets)throw new FinanceSettlementConflict('SETTLEMENT_NOT_FOUND',404);
         }
-        return ['revision'=>hash('sha256',$this->json(['state'=>$state,'base_currency'=>(string)settings()->get('currency','ILS')])),'parents'=>$parents,'state'=>$state,'receipt_ids'=>$receiptIds];
+        $snapshot = ['revision'=>hash('sha256',$this->json(['state'=>$state,'base_currency'=>(string)settings()->get('currency','ILS')])),'parents'=>$parents,'state'=>$state,'receipt_ids'=>$receiptIds];
+        if ($requireReceiptHistory) $snapshot['entries'] = $entries;
+        return $snapshot;
     }
     /**
      * Compare the allocation the operator saw with the locked row before opening a payment.

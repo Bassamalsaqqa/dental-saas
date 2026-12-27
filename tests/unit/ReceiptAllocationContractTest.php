@@ -696,11 +696,104 @@ SQL;
         self::assertStringContainsString('ReceiptAllocation::changesClassifiedTerms', $apiMutation);
         self::assertStringContainsString('ReceiptAllocation::latestClassificationId', $apiController);
         self::assertStringNotContainsString("['corrections']['receipt_links'] ?? []", $serviceSource);
-        self::assertSame(
-            2,
-            substr_count($serviceSource, '$history = self::history($this->db, $clinic, $source, true);'),
-            'Both classify() and execute() must retain the authoritative locked history() read rather than treating an omitted snapshot key as empty.'
-        );
+        $lines = file(APPPATH . 'Services/ReceiptAllocation.php');
+        foreach (['classify'=>'self::lockedHistory', 'lockedReceipt'=>'self::lockedHistory',
+            'execute'=>'$this->run', 'run'=>'$this->lockedReceipt', 'applyCredit'=>'$this->lockedReceipt'] as $method=>$read) {
+            $reflection = new \ReflectionMethod(ReceiptAllocation::class, $method);
+            $body = implode('', array_slice($lines, $reflection->getStartLine() - 1,
+                $reflection->getEndLine() - $reflection->getStartLine() + 1));
+            self::assertStringContainsString($read.'(', $body, "$method must use the locked receipt history");
+        }
+    }
+
+    public function testReceiptSnapshotRequiresCompleteLockedHistoryWithoutChangingRevision(): void
+    {
+        $db = $this->createMock(\CodeIgniter\Database\BaseConnection::class);
+        $db->method('__get')->with('transDepth')->willReturn(1);
+        $db->method('transStatus')->willReturn(true);
+        $db->method('prefixTable')->willReturnArgument(0);
+        $db->method('escapeIdentifiers')->willReturnArgument(0);
+        $mode = 'available';
+        $db->method('tableExists')->willReturnCallback(static function ($table) use (&$mode) {
+            return $table === ReceiptAllocation::TABLE && $mode !== 'missing';
+        });
+        $db->method('table')->with(ReceiptAllocation::TABLE)->willReturnCallback(function () {
+            $builder = $this->createMock(\CodeIgniter\Database\BaseBuilder::class);
+            $id = null;
+            $builder->method('where')->willReturnCallback(static function ($field, $value) use (&$id, $builder) {
+                if ($field === 'clinic_id') self::assertSame(7, $value);
+                else {
+                    self::assertSame('receipt_id', $field);
+                    $id = $value;
+                }
+                return $builder;
+            });
+            $builder->method('orWhere')->willReturnCallback(static function ($field, $value) use (&$id, $builder) {
+                self::assertSame(['invoice_id',$id], [$field,$value]);
+                return $builder;
+            });
+            foreach (['groupStart','groupEnd','orderBy'] as $method) $builder->method($method)->willReturnSelf();
+            $builder->method('getCompiledSelect')->willReturnCallback(static function () use (&$id) { return "history $id"; });
+            return $builder;
+        });
+        $links = [['id'=>31, 'receipt_id'=>12, 'amount_base'=>'25.00']];
+        $locked = [];
+        $db->method('query')->willReturnCallback(function ($sql, $binds = null) use (&$locked, &$mode, $links) {
+            self::assertStringEndsWith(' FOR UPDATE', $sql);
+            $result = $this->createStub(\CodeIgniter\Database\BaseResult::class);
+            if (str_starts_with($sql, 'history ')) {
+                self::assertSame([11,12], $locked);
+                self::assertContains($sql, ['history 11 FOR UPDATE', 'history 12 FOR UPDATE']);
+                if ($mode === 'failed' && $sql === 'history 12 FOR UPDATE') throw new \RuntimeException('History read failed');
+                $result->method('getResultArray')->willReturn($sql === 'history 11 FOR UPDATE' ? [] : $links);
+            } elseif (str_contains($sql, 'FROM finances ')) {
+                self::assertSame(7, $binds[0]);
+                $locked[] = $binds[1];
+                $result->method('getRowArray')->willReturn(['id'=>$binds[1], 'clinic_id'=>7]);
+            } else {
+                self::assertMatchesRegularExpression('/FROM (finance_payments|provider_payouts) /', $sql);
+                $result->method('getResultArray')->willReturn([]);
+            }
+            return $result;
+        });
+        $service = new \App\Services\FinanceSettlementRequestService($db);
+        (new \ReflectionProperty($service, 'schemaChecked'))->setValue($service, true);
+        helper('settings');
+        $settings = $this->createStub(\App\Services\SettingsService::class);
+        $settings->method('get')->willReturn('ILS');
+        \Config\Services::injectMock('settings', $settings);
+        try {
+            $snapshot = $service->receiptSnapshot(7, [12,11]);
+            $read = new \ReflectionMethod(ReceiptAllocation::class, 'lockedHistory');
+            self::assertSame([], $read->invoke(null, $snapshot, 11));
+            self::assertSame($links, $read->invoke(null, $snapshot, 12));
+            self::assertSame([], $snapshot['state'][0]['corrections']);
+            self::assertSame(['receipt_links'=>$links], $snapshot['state'][1]['corrections']);
+            self::assertSame(hash('sha256', json_encode(['state'=>$snapshot['state'],'base_currency'=>'ILS'], JSON_THROW_ON_ERROR)),
+                $snapshot['revision']);
+            unset($snapshot['entries'][11]['corrections']['receipt_links']);
+            try {
+                $read->invoke(null, $snapshot, 11);
+                self::fail('Unread history treated as empty');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame('RECEIPT_RESTRICTED', $error->reason);
+            }
+            foreach (['missing','failed'] as $mode) {
+                $locked = [];
+                try {
+                    $service->receiptSnapshot(7, [12,11]);
+                    self::fail('Incomplete snapshot returned');
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    self::assertSame('missing', $mode);
+                    self::assertSame('RECEIPT_LINKS_SCHEMA_REQUIRED', $error->reason);
+                } catch (\RuntimeException $error) {
+                    self::assertSame('failed', $mode);
+                    self::assertSame('History read failed', $error->getMessage());
+                }
+            }
+        } finally {
+            \Config\Services::resetSingle('settings');
+        }
     }
 
     public function testClassificationTermsHashDetectsMaterialChangesAndAllowsNotesOnly(): void
