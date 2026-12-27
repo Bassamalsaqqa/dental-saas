@@ -143,7 +143,10 @@ final class FinanceAnalysis
         $stats['provider_currency_unavailable'] = (bool) $unconverted;
         if ($unconverted) $stats['provider_paid_cash_total'] = null;
         if ($undated || $unknown) $stats['expenses_paid'] = null;
-        if ($unknown) $stats['gross_collections'] = $stats['voided_receipts'] = $stats['refunds_total'] = $stats['supplier_refunds'] = null;
+        if ($unknown) {
+            $stats['gross_collections'] = $stats['refunds_total'] = $stats['supplier_refunds'] = null;
+            if (isset($summary['void'])) $stats['voided_receipts'] = null;
+        }
         if ($unknown || $unconverted || $undated) {
             foreach (['net_clinic_cash','safe_cash_in','safe_cash_out','safe_cash_net','average_transaction'] as $key) {
                 $stats[$key] = null;
