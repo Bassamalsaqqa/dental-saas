@@ -175,6 +175,16 @@ for (const locale of ['en', 'ar']) {
   assert.ok(parseFloat(panel.style.left) + parseFloat(panel.style.width) <= 348);
   assert.ok(parseFloat(panel.style.top) < 430, 'Mobile picker opens above the input when space is limited');
 
+  const staleOption = list.children[Number(replacementId) - 1];
+  select.options[Number(replacementId)].disabled = true;
+  select.fire('studio:choices');
+  assert.ok(!list.children.some(entry => entry.textContent === replacementName));
+  staleOption.fire('click');
+  assert.equal(select.value, initialId);
+  select.options[Number(replacementId)].disabled = false;
+  select.fire('studio:choices');
+  assert.equal(list.children.length, variants.length);
+
   // Typing to browse keeps committed doctor ID and fires zero change events
   search.value = locale === 'ar' ? 'امل عَلي' : 'AMAL ALI';
   search.fire('input');

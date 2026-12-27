@@ -1076,17 +1076,14 @@ class AppointmentSchedulingService
                     continue;
                 }
 
-                // Skip DST gap invalid intervals
-                if ($this->validateDateTimeDurationDst($validClinicId, $date, $slotTime, $validDuration) !== null) {
-                    continue;
-                }
-
-                $hasOverlap = ClinicScheduleAvailabilityService::conflictsForChoices(
+                // The same whole-interval DST check uses this request's clinic timezone.
+                $choices = ClinicScheduleAvailabilityService::availableChoices(
                     $appointments, $date, $slotTime, $validDuration, $tz, $doctorChoices, $roomChoices, $capacity
                 );
 
-                if (!$hasOverlap) {
+                if ($choices !== null) {
                     $timeSlots[] = [
+                        ...($partialAdvice ? $choices : []),
                         'value'              => $slotTime,
                         'display'            => function_exists('formatTime') ? formatTime($slotTime) : $slotTime,
                         'remaining_capacity' => 1,

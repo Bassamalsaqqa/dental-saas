@@ -18,6 +18,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
     private array $queries;
     private array $writes;
     private array $settings;
+    private int $timezoneReads = 0;
     private bool $commitFails = false;
     private bool $eligible = true;
     private bool $failReservations = false;
@@ -100,6 +101,7 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
                 if ($table==='appointments' && $this->failReservations) throw new \RuntimeException('Unavailable');
                 if ($table==='settings') {
                     $key=$filters['setting_key'];
+                    if ($key === 'timezone') ++$this->timezoneReads;
                     if (!array_key_exists($key,$this->settings)) return $this->rowsResult([]);
                     $value=$this->settings[$key];
                     return $this->rowsResult([['setting_value'=>is_array($value)?json_encode($value):$value,'setting_type'=>is_array($value)?'json':'string']]);
@@ -320,6 +322,23 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         self::assertSame(0,$this->memoryDb->transDepth);
     }
 
+    public function testAdviceReadsTimezoneOncePerDayAndRejectsGapsFoldsAndCrossings(): void
+    {
+        $service = $this->service();
+        $this->settings['working_hours_start'] = '00:00';
+        $this->settings['working_days'] = ['friday', 'sunday'];
+        $day = fn($date) => array_column($service->availableSlots(7, $date, 30, partialAdvice:true), 'value');
+        self::assertContains('02:15', $day('2026-03-27'));
+        self::assertSame(1, $this->timezoneReads);
+        $this->settings['timezone'] = 'Asia/Jerusalem';
+        foreach (['2026-03-27'=>['01:45','02:15'], '2026-10-25'=>['00:45','01:15']] as $date=>$invalid) {
+            $times = $day($date);
+            self::assertContains('04:00', $times);
+            foreach ($invalid as $time) self::assertNotContains($time, $times);
+        }
+        self::assertSame(3, $this->timezoneReads);
+    }
+
     public function testPartialAdviceRequiresOneEligiblePairForTheWholeInterval(): void
     {
         $this->rooms[] = ['id'=>32,'clinic_id'=>7,'is_active'=>1,'name'=>'Room 2'];
@@ -331,6 +350,14 @@ final class ClinicOnlyBookingTest extends CIUnitTestCase
         $free = $slots()['10:00'];
         self::assertNull($free['provider_user_id']);
         self::assertNull($free['room_id']);
+        self::assertSame([13], $free['available_provider_ids']);
+        self::assertSame([32], $free['available_room_ids']);
+        $this->rows = [$this->booked(['appointment_time'=>'10:15', 'duration'=>30])];
+        $later = $slots();
+        self::assertSame([13], $later['10:00']['available_provider_ids']);
+        self::assertSame([32], $later['10:00']['available_room_ids']);
+        self::assertSame([31,32], $later['10:45']['available_room_ids']);
+        $this->rows = [$this->booked(['duration'=>15])];
         self::assertArrayHasKey('10:00', $slots(13));
         self::assertArrayHasKey('10:00', $slots(null,32));
         self::assertArrayNotHasKey('10:00', $slots(11));

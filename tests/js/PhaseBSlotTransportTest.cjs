@@ -171,5 +171,31 @@ async function verify(dir) {
     assert.equal(new URL(requests.at(-1).url).searchParams.get('provider_user_id'),'42');
   }
 
+  // The patient drawer can start with time alone and keep it through either selection order.
+  document.getElementById = () => null;
+  context.Option = class { constructor(text,value,initial,selected) { Object.assign(this,{text,value,selected}); } };
+  vm.runInNewContext(fs.readFileSync('public/assets/js/studio-booking.js','utf8'),context);
+  const feedback = controls['[data-slot-feedback]'] = new Element();
+  wrap.dataset = {slotsUrl:'https://example.test/denta/appointment/available-time-slots',roomBusy:'Busy'};
+  resource.value = room.value = time.value = '';
+  room.options = [new Element('31'),new Element('32')];
+  resource.options = [new Element('41'),new Element('42')];
+  time.replaceChildren = function(...nodes) { this.options=nodes; this.value=nodes.find(n=>n.selected)?.value || ''; };
+  window.initContextualAppointmentForms({querySelectorAll:()=>[wrap]});
+  const day = requests.at(-1), count = requests.length;
+  assert.equal(new URL(day.url).searchParams.get('partial'),'1');
+  day.resolve({ok:true,json:async()=>[{value:'09:00',display:'09:00',available_provider_ids:[42],available_room_ids:[32]}]});
+  await new Promise(setImmediate);
+  time.value='09:00'; time.listeners.change();
+  assert.ok(room.options[0].disabled && resource.options[0].disabled);
+  assert.equal(room.value + resource.value,'');
+  for (const field of dir === 'rtl' ? [room, resource] : [resource, room]) {
+    field.value = field.options[1].value;
+    field.listeners.change({target:field});
+  }
+  assert.equal(time.value,'09:00');
+  assert.equal(requests.length,count);
+  assert.ok(feedback.hidden);
+
 }
 (async()=>{for(const dir of ['ltr','rtl']) await verify(dir); console.log('EN/AR doctor and room slot transport, stale responses, CSRF and recovery passed.');})().catch(e=>{console.error(e);process.exitCode=1;});

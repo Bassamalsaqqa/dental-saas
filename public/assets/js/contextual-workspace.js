@@ -102,6 +102,7 @@
 
             const dateInput = wrap.querySelector('[data-appointment-date]');
             const timeSelect = wrap.querySelector('[data-appointment-time]');
+            if (!timeSelect) return; // Create-only staff enter time manually.
             const durationSelect = wrap.querySelector('[data-appointment-duration]');
             const providerSelect = wrap.querySelector('[data-appointment-provider]');
             const roomSelect = wrap.querySelector('[data-appointment-room]');
@@ -115,6 +116,16 @@
                 prerequisites: document.documentElement.dir === 'rtl' ? 'اختر الطبيب والغرفة والتاريخ والمدة أولًا' : 'Select doctor, room, date and duration first',
                 failed: document.documentElement.dir === 'rtl' ? 'فشل تحميل الأوقات المتاحة' : 'Failed to load available times',
             };
+
+            const feedback = wrap.querySelector('[data-slot-feedback]');
+            const choices = feedback && window.bookingChoices(providerSelect, roomSelect, timeSelect, feedback, {
+                doctorBusy: wrap.dataset.doctorBusy, roomBusy: wrap.dataset.roomBusy,
+                select: labels.selectTime, empty: labels.none,
+            });
+            if (choices) timeSelect.addEventListener('change', () => {
+                wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                choices.sync();
+            });
 
             function clearSlotError() {
                 const existing = wrap.querySelector('.slot-load-error');
@@ -157,7 +168,11 @@
                 pastHintEl.hidden = !show;
             }
 
-            function loadSlots() {
+            function loadSlots(event) {
+                const key = dateInput.value + '/' + durationSelect.value;
+                if ((event?.target === providerSelect || event?.target === roomSelect) && choices?.reuse(key)) return;
+                if (choices && timeSelect.value) wrap.dataset.prefillAppointmentTime = timeSelect.value;
+                choices?.clear();
                 const requestId = ++currentSlotRequestId;
                 currentSlotAbort?.abort();
                 currentSlotAbort = typeof AbortController === 'function' ? new AbortController() : null;
@@ -167,7 +182,7 @@
                 const providerUserId = providerSelect ? (providerSelect.value || '').trim() : '';
                 clearSlotError();
 
-                if (!date || !duration || durationSelect.validity?.valid === false || !providerUserId || !roomSelect?.value || roomSelect.disabled) {
+                if (!date || !duration || durationSelect.validity?.valid === false || (!choices && (!providerUserId || !roomSelect?.value)) || roomSelect.disabled) {
                     setOptions(timeSelect, [{ value: '', label: labels.prerequisites }]);
                     applyPendingAppointmentTime(wrap, timeSelect);
                     return;
@@ -204,8 +219,11 @@
                     targetUrl.searchParams.set('edit_context', editContext);
                 }
 
-                targetUrl.searchParams.set('provider_user_id', providerUserId);
-                targetUrl.searchParams.set('room_id', roomSelect.value);
+                if (choices) targetUrl.searchParams.set('partial', '1');
+                else {
+                    targetUrl.searchParams.set('provider_user_id', providerUserId);
+                    targetUrl.searchParams.set('room_id', roomSelect.value);
+                }
 
                 const fetchOptions = {
                     credentials: 'same-origin',
@@ -251,7 +269,8 @@
                             showSlotError(payload.error);
                             return;
                         }
-                        const rawSlots = normalizeSlotsPayload(payload);
+                        let rawSlots = normalizeSlotsPayload(payload);
+                        if (choices) rawSlots = choices.filter(rawSlots, wrap.dataset.prefillAppointmentTime, key);
                         if (!rawSlots.length) {
                             setOptions(timeSelect, [{ value: '', label: labels.none }], false);
                             applyPendingAppointmentTime(wrap, timeSelect);
@@ -266,6 +285,7 @@
                             };
                         })), false);
                         applyPendingAppointmentTime(wrap, timeSelect);
+                        choices?.sync();
                     })
                     .catch((error) => {
                         if (error?.name === 'AbortError' || requestId !== currentSlotRequestId) {

@@ -29,6 +29,7 @@ class MockElement {
     this.listeners = {};
     this.form = attrs.form || null;
   }
+  removeAttribute(name) { delete this.attributes[name]; }
   hasAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attributes, name) && this.attributes[name] !== false && this.attributes[name] !== null; }
   getAttribute(name) { return this.hasAttribute(name) ? String(this.attributes[name]) : null; }
   addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
@@ -131,6 +132,7 @@ function mountStudioBooking(parsed, fetchImpl) {
     appointmentDate: parsed.dateEl,
     duration: parsed.durEl,
     appointmentTime: parsed.timeEl,
+    'booking-conflict': parsed.summary,
     'booking-slot-feedback': parsed.feedbackEl,
     'booking-slot-retry': parsed.retryEl,
     'booking-created-refresh': parsed.noticeEl,
@@ -428,7 +430,7 @@ const flush = () => new Promise(r => setImmediate(r));
       assert.match(row(2)[0], /8.*2026/); checks++;
       assert.equal(row(1)[0], locale === 'ar' ? 'متابعة' : 'Follow-up'); checks++;
       listeners['studio:refresh-slots']({type:'studio:refresh-slots'});
-      requests[2](available);
+      requests[2]({ok:true, json:async () => []});
       await flush();
       assert.equal(review.hidden, true); checks++;
       assert.equal(review.childElementCount, 0); checks++;
@@ -444,7 +446,7 @@ const flush = () => new Promise(r => setImmediate(r));
       const requests = [];
       mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url: new URL(url), resolve})));
       assert.deepEqual(Object.fromEntries(requests[0].url.searchParams),
-        {date:'2027-05-07', duration:'30', provider_user_id:'77', room_id:'31'}); checks++;
+        {date:'2027-05-07', duration:'30', partial:'1'}); checks++;
       requests[0].resolve({ok:true, json:async () => [{value:'11:00', display:'11:00'}]});
       await flush();
       assert.equal(parsed.timeEl.value, ''); checks++;
@@ -525,8 +527,8 @@ const flush = () => new Promise(r => setImmediate(r));
           field.dispatchEvent({type:'change'});
         }
         assert.equal(requests.length,3);
-        assert.equal(requests[1].url.searchParams.get(choices[0][2]),choices[0][1]);
-        assert.ok(!requests[1].url.searchParams.has(choices[1][2]));
+        assert.equal(requests[1].url.searchParams.get('partial'), '1');
+        assert.ok(choices.every(([, , key]) => !requests[1].url.searchParams.has(key)));
         assert.equal(requests[2].url.searchParams.get('duration'),'37'); checks+=4;
         requests[2].resolve(available); await flush();
         requests[1].resolve({ok:true,json:async()=>[]}); await flush();
@@ -548,6 +550,49 @@ const flush = () => new Promise(r => setImmediate(r));
           assert.equal(parsed.timeEl.options.some(o=>o.value==='10:00'),false);checks++;
         }
       }
+    }
+
+    // Whole-interval choices, including a rejected room after another operator books it.
+    {
+      const parsed = parseBookingHtml(renderScenario(locale, 'clinic-multiple'));
+      const warning = {};
+      parsed.summary = {querySelector:()=>warning};
+      const {resourceEl: doctor, roomEl: room, timeEl: time, feedbackEl: feedback} = parsed;
+      doctor.options = [new MockOption('Plain','11'), new MockOption('Extra','13')];
+      room.options = [new MockOption('A','31'), new MockOption('B','32')];
+      time.setCustomValidity = message => time.error = message;
+      const requests = [];
+      mountStudioBooking(parsed, url => new Promise(resolve => requests.push({url, resolve})));
+      const reply = (rooms, doctors = [11]) => ({ok:true, json:async()=>[
+        {value:'09:00',display:'09:00',available_provider_ids:doctors,available_room_ids:rooms},
+        {value:'11:00',display:'11:00',available_provider_ids:[11,13],available_room_ids:[31,32]},
+      ]});
+      requests[0].resolve(reply([32])); await flush();
+      time.value='09:00'; time.dispatchEvent({type:'change'});
+      assert.equal(doctor.value,''); assert.equal(room.value,'');
+      assert.ok(doctor.options[1].disabled && room.options[0].disabled);
+      const order = locale === 'ar' ? [room,doctor] : [doctor,room];
+      for (const field of order) {
+        field.value = field === room ? '32' : '11';
+        field.dispatchEvent({type:'change',target:field});
+      }
+      assert.equal(requests.length,1);
+      assert.equal(time.value,'09:00');
+      parsed.durEl.dispatchEvent({type:'input'});
+      requests[1].resolve(reply([31])); await flush();
+      assert.equal(time.value,'09:00'); assert.equal(doctor.value,'11'); assert.equal(room.value,'32');
+      assert.equal(feedback.textContent, 'B · ' + parsed.config.labels.roomBusy);
+      assert.ok(time.error && !feedback.hidden && !room.options[0].disabled);
+      assert.equal(warning.textContent, time.error); assert.equal(parsed.summary.hidden, false);
+      room.value='31'; room.dispatchEvent({type:'change',target:room});
+      assert.ok(!time.error && feedback.hidden && parsed.summary.hidden);
+      assert.equal(time.value,'09:00');
+      parsed.durEl.dispatchEvent({type:'input'});
+      requests[2].resolve(reply([31], [13])); await flush();
+      assert.equal(feedback.textContent, 'Plain · ' + parsed.config.labels.doctorBusy);
+      time.value='11:00'; time.dispatchEvent({type:'change'});
+      assert.ok(!time.error && feedback.hidden && !doctor.options[0].disabled && !room.options[1].disabled);
+      checks += 16;
     }
 
     // Failed availability leaves the saved slot usable for notes on the original schedule only.

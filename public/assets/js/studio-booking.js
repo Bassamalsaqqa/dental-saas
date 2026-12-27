@@ -1,5 +1,64 @@
 /* Availability is advisory. Existing locked server mutations remain authoritative. */
 (() => {
+// One day of advice serves both selection orders. Never choose a resource for the operator.
+window.bookingChoices = (doctor, room, time, feedback, labels, updated = () => {}) => {
+    let rows = [];
+    let dayKey;
+    const restricted = new Set();
+    const permits = (ids, field) => !field.value || ids.some(id => String(id) === field.value);
+    function restrict(field, ids) {
+        const available = new Set(ids?.map(String));
+        let changed = false;
+        for (const option of field.options || []) {
+            if (!option.value || option.hasAttribute?.('data-picker-retired')) continue;
+            const busy = ids && !available.has(option.value);
+            if (busy && !option.disabled) {
+                restricted.add(option);
+                option.disabled = true;
+                changed = true;
+            } else if (!busy && restricted.delete(option)) {
+                option.disabled = false;
+                changed = true;
+            }
+        }
+        if (changed) field.dispatchEvent(new Event('studio:choices'));
+    }
+    function sync() {
+        const slot = rows.find(row => row.value === time.value);
+        restrict(doctor, slot?.available_provider_ids);
+        restrict(room, slot?.available_room_ids);
+        const conflicts = [];
+        for (const [field, ids, message] of [[doctor, slot?.available_provider_ids, labels.doctorBusy],
+                [room, slot?.available_room_ids, labels.roomBusy]]) {
+            if (ids && !permits(ids, field)) {
+                conflicts.push(field.selectedOptions[0].textContent.trim() + ' · ' + message);
+            }
+        }
+        const message = conflicts.join(' ');
+        time.setCustomValidity?.(message);
+        if (slot || !rows.length || !time.value) {
+            feedback.hidden = !message;
+            feedback.textContent = message;
+        }
+        updated(slot, message);
+    }
+    function filter(slots, desired, key) {
+        rows = slots;
+        dayKey = key;
+        return rows.filter(row => row.value === desired || !row.available_provider_ids ||
+            (permits(row.available_provider_ids, doctor) && permits(row.available_room_ids, room)));
+    }
+    function reuse(key) {
+        if (dayKey !== key || !rows.length || !rows[0].available_provider_ids) return false;
+        const selected = time.value;
+        const visible = filter(rows, selected, key);
+        time.replaceChildren(new Option(visible.length ? labels.select : labels.empty, ''),
+            ...visible.map(row => new Option(row.display || row.label || row.value, row.value, false, row.value === selected)));
+        sync();
+        return true;
+    }
+    return {filter, sync, reuse, clear() { rows = []; dayKey = null; sync(); }};
+};
 const node=document.getElementById('booking-config');if(!node)return;
 const config=JSON.parse(node.textContent),date=document.getElementById('appointmentDate'),duration=document.getElementById('duration'),resource=document.querySelector('[data-appointment-provider]'),room=document.querySelector('[data-appointment-room]'),time=document.getElementById('appointmentTime'),feedback=document.getElementById('booking-slot-feedback'),retry=document.getElementById('booking-slot-retry'),pastHint=document.getElementById('booking-past-date-hint');
 let request=0,abort,initialized=false;
@@ -7,12 +66,13 @@ const booking = time.form;
 const walkIn = booking?.querySelector?.('[data-walk-in] input');
 const submit = walkIn && booking.querySelector('button[type="submit"]');
 const bookLabel = submit?.textContent;
+let offerRoom = () => {};
 const preferredRoom = document.getElementById('booking-preferred-room');
 if (preferredRoom && resource && room) {
-    const offerRoom = () => {
+    offerRoom = () => {
         const id = resource.selectedOptions[0]?.dataset.preferredRoom;
         const option = id && Array.from(room.options).find(o => o.value === id && !o.disabled && !o.hasAttribute('data-picker-retired'));
-        preferredRoom.hidden = !option || Boolean(room.value) || room.disabled || resource.disabled;
+        preferredRoom.hidden = !option || resource.selectedOptions[0]?.disabled || Boolean(room.value) || room.disabled || resource.disabled;
         preferredRoom.value = preferredRoom.hidden ? '' : id;
         preferredRoom.querySelector('bdi').textContent = preferredRoom.hidden ? '' : option.textContent;
     };
@@ -28,6 +88,15 @@ if (preferredRoom && resource && room) {
     booking?.addEventListener('reset', () => queueMicrotask(offerRoom));
     offerRoom();
 }
+const conflictSummary = document.getElementById('booking-conflict');
+const choices = !config.editing && !config.manualTime && resource && room
+    ? window.bookingChoices(resource, room, time, feedback, config.labels, (slot, message) => {
+        offerRoom();
+        if (!slot || !conflictSummary) return;
+        if (message) conflictSummary.querySelector('p').textContent = message;
+        conflictSummary.hidden = !message && Boolean(resource.value && room.value);
+        if (conflictSummary.hidden) time.removeAttribute('aria-invalid');
+    }) : null;
 const suggestion = document.getElementById('booking-slot-suggestion');
 suggestion?.addEventListener('click', () => {
     if (time.disabled || suggestion.hidden) return;
@@ -58,7 +127,7 @@ function describeBooking() {
     if (!now || walkIn.dataset.queueReady !== '1') visit.push(label(resource), label(room));
     const span = duration.value && duration.value + ' ' + duration.dataset.unit;
     const slot = now ? [span] : [config.manualTime ? time.value : label(time), span];
-    review.hidden = duration.validity?.valid === false || (!now && (time.disabled || !date.value)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
+    review.hidden = time.validity?.customError || duration.validity?.valid === false || (!now && (time.disabled || !date.value)) || !identity || !visit.every(Boolean) || !slot.every(Boolean);
     if (review.hidden) {
         review.replaceChildren();
         return;
@@ -86,6 +155,12 @@ function options(rows,selected=''){const normSelected=normalizeValidTime(selecte
 function syncPastDateHint(){if(!pastHint)return;const isPast=Boolean(!config.editing&&date?.value&&config.today&&date.value<config.today);if(!isPast){pastHint.textContent='';pastHint.hidden=true;return;}const msg=hasClinicalProcedure()?String(config.labels?.procedureRequiresUpcoming||''):String(config.labels?.pastHint||'');pastHint.textContent=msg;pastHint.hidden=msg==='';}
 async function load(event) {
  const owner=node.closest('dialog');if(owner&&!owner.open)return;
+ const key = date.value + '/' + duration.value;
+ if ((event?.target === resource || event?.target === room) && !walkIn?.checked && choices?.reuse(key)) {
+    if (suggestion) suggestion.hidden = true;
+    describeBooking();
+    return;
+ }
  if (walkIn && submit) {
     const available = !hasClinicalProcedure();
     walkIn.disabled = !available;
@@ -109,6 +184,7 @@ async function load(event) {
     if (now) {
         request++;
         abort?.abort();
+        choices?.clear();
         for (const block of [suggestion, pastHint, feedback, retry]) if (block) block.hidden = true;
         describeBooking();
         markReady();
@@ -128,7 +204,7 @@ async function load(event) {
     describeBooking();
     return;
  }
- if (checkingConflict) {
+ if (checkingConflict && !choices) {
     time.value = '';
     preferredTime = '';
  }
@@ -143,7 +219,7 @@ async function load(event) {
   time.disabled=!preserveSavedTime;feedback.textContent=message;feedback.hidden=false;retry.hidden=false;
   if(preserveSavedTime)markReady();
  }
- const partial = !config.editing && (!resource?.value || !room?.value);
+ choices?.clear();
  if(!date.value||date.validity?.valid===false||!duration.value||duration.validity?.valid===false||!resource||resource.disabled||!room||room.disabled||
     (config.editing && (!resource.value || !room.value))){
   if(unchangedContext){options([{value:'',label:config.labels.select},currentSlot],desiredTime||originalTime);time.disabled=false;markReady();return;}
@@ -152,9 +228,11 @@ async function load(event) {
  options([{value:'',label:config.labels.loading}]);time.disabled=true;
  try{
   const url=new URL(config.url,location.origin);url.searchParams.set('date',date.value);url.searchParams.set('duration',duration.value);
-  if(partial)url.searchParams.set('partial','1');
-  if(resource.value)url.searchParams.set('provider_user_id',resource.value);
-  if(room.value)url.searchParams.set('room_id',room.value);
+  if (choices) url.searchParams.set('partial','1');
+  else {
+    if(resource.value)url.searchParams.set('provider_user_id',resource.value);
+    if(room.value)url.searchParams.set('room_id',room.value);
+  }
   if(config.editing)url.searchParams.set('intent','edit');
   else if(hasClinicalProcedure()){url.searchParams.set('intent','upcoming');const procInput=(time.form||date?.form)?.querySelector?.('input[name="clinical_procedure_id"]');const procVal=String(procInput?.value??config.clinicalProcedureId??'').trim();if(/^[1-9]\d*$/.test(procVal))url.searchParams.set('clinical_procedure_id',procVal);}
   if(config.editing&&Number(config.id)>0&&typeof config.slotEditContext==='string'&&/^[a-f0-9]{64}$/.test(config.slotEditContext)){url.searchParams.set('exclude_id',String(config.id));url.searchParams.set('edit_context',config.slotEditContext);}
@@ -166,9 +244,10 @@ async function load(event) {
   if(data===null||typeof data!=='object')throw new Error('Invalid availability response');
   refreshCsrf(data);
   if(!response.ok||(data&&typeof data.error==='string'&&data.error!=='')){const msg=(data&&typeof data.error==='string'&&data.error)?data.error:config.labels.failed;showAvailabilityError(msg,data.code==='RESOURCE_UNAVAILABLE');return;}
-  const slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
+  let slots=extractSlots(data).map(row=>{const norm=normalizeValidTime(row.value);return norm?{...row,value:norm}:row;});
+  if (choices) slots = choices.filter(slots, desiredTime, key);
   if(unchangedContext&&!slots.some(row=>normalizeValidTime(row.value)===originalTime))slots.push(currentSlot);
-  options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;markReady();
+  options([{value:'',label:slots.length?config.labels.select:config.labels.empty},...slots],desiredTime);time.disabled=false;choices?.sync();markReady();
   if((checkingConflict || desiredTime) && !time.value){
    feedback.textContent=slots.length ? config.labels.timeUnavailable : config.labels.empty;
    feedback.hidden=false;
@@ -197,10 +276,12 @@ time.addEventListener('change',()=>{
  if(suggestion) suggestion.hidden=true;
  if(time.value)feedback.hidden=true;
  preferredTime=normalizeValidTime(time.value);
+ choices?.sync();
 });
 booking?.addEventListener?.('reset', () => {
  request++;
  abort?.abort();
+ choices?.clear();
  initialized = false;
  preferredTime = normalizeValidTime(config.selectedTime) || String(config.selectedTime || '');
 });

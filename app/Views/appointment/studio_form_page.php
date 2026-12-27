@@ -39,11 +39,13 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
     <a class="button primary"  href="<?= esc(site_url('appointment/' . (int) $appointment['id'] . '/edit') . '?' . http_build_query(['correct_schedule' => 1, 'return_to' => $return_to ?? '']), 'attr') ?>"><?= esc(lang('DoctorSchedulingOutcome.amendSchedule')) ?></a>
 <?php endif ?>
 <?php if ($errors || $error):
+    $slotConflict = !$editing && ($recovery['message'] ?? '') === 'DoctorSchedulingOutcome.clinicOnlyUnavailable'
+        && !array_diff_key($errors, ['appointment_time'=>true]);
     $fieldsVisible = $editing || (!empty($booking_context['providers']) && !empty($booking_context['rooms']));
     $fieldIds = ['walk_in'=>'bookingWalkIn', 'patient_id'=>'patientSelect', 'provider_user_id'=>'providerSelect', 'room_id'=>'roomSelect',
         'appointment_date'=>'appointmentDate', 'appointment_time'=>($recovery['draft']['walk_in'] ?? '') === '1' ? 'bookingWalkIn' : 'appointmentTime', 'duration'=>'duration',
         'appointment_type'=>'appointmentType', 'notes'=>'booking-notes', 'amendment_reason'=>'amendment-reason']; ?>
-    <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus<?= !empty($review_intake) && !array_diff_key($errors, ['patient_id'=>true]) ? ' data-intake-review-error' : '' ?>>
+    <section <?= $slotConflict ? 'id="booking-conflict"' : '' ?> class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus<?= !empty($review_intake) && !array_diff_key($errors, ['patient_id'=>true]) ? ' data-intake-review-error' : '' ?>>
         <h2><?= esc(lang($editing ? 'AppointmentEdit.notSaved' : 'Studio.checkFields')) ?></h2>
         <?php if ($error): ?><p><?= esc($error) ?></p><?php endif ?>
         <?php if ($canReconcile): ?>

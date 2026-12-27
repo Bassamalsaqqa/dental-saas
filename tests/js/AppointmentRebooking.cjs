@@ -41,7 +41,7 @@ class Option {
         await new Promise(resolve => setImmediate(resolve));
     }
     assert.deepEqual(Object.fromEntries(requests[0].url.searchParams), {
-        date: date.value, duration: '45', provider_user_id: '2', room_id: '31', intent: 'upcoming'
+        date: date.value, duration: '45', partial: '1', intent: 'upcoming'
     });
     await slots(0, '11:15', '11:45');
     assert.equal(time.value, '11:15');

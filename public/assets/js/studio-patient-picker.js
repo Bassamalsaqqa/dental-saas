@@ -91,6 +91,7 @@ function show(){if(select.disabled||!select.isConnected)return;if(activePicker?.
 function validate(){search.setCustomValidity((select.required || previousPatient !== null)&&!select.value?(select.options[0]?.textContent||search.placeholder||search.getAttribute('aria-label')):'');}
 function sync(){syncSelection();clear.disabled=select.disabled;search.required=select.required;search.value=select.value?select.selectedOptions[0]?.textContent?.trim()||'':'';search.title=search.value;wrapper.classList.toggle('has-selection',!!select.value);search.disabled=select.disabled;validate();}
 function choose(record) {
+    if (local && !localOptions.includes(record)) return;
     reviewPatient(record, () => commitChoice(record));
 }
 function commitChoice(record){const id=String(record.id);let option=Array.from(select.options).find(e=>e.value===id);if(!option){option=new Option(String(record.text||''),id);select.append(option);}if (treatmentStock) {
@@ -172,6 +173,11 @@ choices=data.results.filter(r=>(Number.isSafeInteger(Number(r.id))&&Number(r.id)
     (select.hasAttribute('data-picker-salary-keys') && /^salary-\d{4}-\d{2}-\d{2}-[1-9]\d*(?:-[a-f0-9]{64})?$/.test(r.id)));
 if(!treatmentStock&&select.value&&!searchTerm&&!choices.some(r=>String(r.id)===select.value)){const current=select.selectedOptions[0];if(current)choices.unshift({id:select.value,text:current.textContent});}prev.hidden=page===1;next.hidden=!data.pagination?.more;renderChoices(choices.map(pickerResult), openingKey);
 }catch(error){if(error.name==='AbortError'||request!==version)return;denied = failureStatus === 403;status.textContent=window.searchRecovery(failureStatus);retry.hidden=failureStatus===403;position();}}
+if (local) select.addEventListener('studio:choices', () => {
+    localOptions = readOptions();
+    if (expanded) load();
+    else sync();
+});
 if (local && typeof MutationObserver !== 'undefined') {
     new MutationObserver(changes => {
         // Item entry can append a newly created supplier. Ordinary searches reuse the same snapshot.

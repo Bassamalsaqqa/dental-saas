@@ -11,6 +11,8 @@ return [
     'amendmentScheduleOnly' => 'A schedule correction can only change the date, time, duration or assigned resources.',
     'amendmentConflict' => 'The schedule correction conflicts with a saved revision. Reload the appointment before trying again.',
     'resourceUnavailable' => 'The selected doctor or room is unavailable. Select an available doctor and, if required, a room.',
+    'doctorBusy' => 'This doctor is busy during the visit. Choose another doctor.',
+    'roomBusy' => 'This room is busy during the visit. Choose another room.',
     'roomUnavailable' => 'The selected room is unavailable. Please choose another room.',
     'clinicOnlyUnavailable' => 'The selected doctor or room is unavailable at this time. Please choose another time or resource.',
     'created' => 'Appointment created successfully.',

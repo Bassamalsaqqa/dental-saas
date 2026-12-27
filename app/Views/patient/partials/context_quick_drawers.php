@@ -146,6 +146,7 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
     $canBookVisit = !empty($bookingContext['providers']) && !empty($bookingContext['rooms'])
         && empty($bookingContext['unavailable']) && ($bookingContext['schema_ready'] ?? true);
     $body = view('appointment/partials/form_fields', [
+        'manualTime' => !$v4Can('appointments', 'view'),
         'inPatientDrawer' => true,
         'contextual' => true,
         'booking_context' => $bookingContext,
