@@ -2707,11 +2707,16 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString('class="button secondary" data-ledger-action="collect"', $ledger);
             self::assertStringContainsString(lang('ReceiptLink.receiveNewPayment'), $ledger);
             self::assertStringContainsString(lang('ReceiptLink.separatePayment'), $ledger);
-            self::assertSame(1, preg_match('/href="([^"]+)" data-ledger-action="pay"/', $ledger, $link));
-            $href = html_entity_decode($link[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            self::assertSame(esc($href, 'attr'), $link[1]);
-            self::assertSame(parse_url(base_url("finance/$invoice"), PHP_URL_PATH), parse_url($href, PHP_URL_PATH));
-            self::assertSame('record-payment', parse_url($href, PHP_URL_FRAGMENT));
+            $back = "patient/{$this->patient}?tab=finances";
+            foreach ([
+                'credit'=>site_url(ltrim($path, '/')).'?'.http_build_query(['invoice'=>$invoice, 'return_to'=>$back]),
+                'collect'=>workflow_context_url("finance/$invoice", $back).'#record-payment',
+            ] as $action=>$expected) {
+                self::assertSame(1, preg_match('/data-ledger-action="'.$action.'"[^>]*href="([^"]+)"/', $ledger, $link));
+                self::assertSame(esc($expected, 'attr'), $link[1]);
+                self::assertSame($expected, html_entity_decode($link[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            }
+            self::assertStringContainsString('data-app-drawer-open="patientPaymentDrawer"', $ledger);
             $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->response()->getBody();
             $token = $key($html);
             self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);
