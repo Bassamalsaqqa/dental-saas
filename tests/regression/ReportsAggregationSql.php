@@ -34,6 +34,13 @@ $expected=array_fill_keys(['0-18','19-35','36-50','51-65','65+'],0);foreach($fix
 $beforeRows=[];$queries=0;$active=true;$start=hrtime(true);
 try{for($month=1;$month<=12;$month++){$day=sprintf('2026-%02d-01',$month);$count=(new App\Models\PatientModel($testdb))->where('clinic_id',1)->where('created_at >=',$day.' 00:00:00')->where('created_at <=',date('Y-m-t',strtotime($day)).' 23:59:59')->countAllResults();$beforeRows[]=['month_key'=>substr($day,0,7),'month'=>date('M Y',strtotime($day)),'count'=>$count];}}finally{$active=false;}
 $before=['queries'=>$queries,'milliseconds'=>round((hrtime(true)-$start)/1e6,3)];$start=hrtime(true);[$afterRows,$q]=runMethod($report,'getMonthlyPatientsData',['2026-01-01','2026-12-31']);$after=['queries'=>$q,'milliseconds'=>round((hrtime(true)-$start)/1e6,3)];ck($beforeRows===$afterRows,'Actual twelve-query baseline matches grouped result');ck($before['queries']===12&&$after['queries']===1,'Actual monthly query reduction12to1');
-$examModel=new App\Models\ExaminationModel($testdb);$queries=0;$active=true;try{$counts=$examModel->countByPatientIdsForClinic(1,[7,99]);}finally{$active=false;}ck($counts===[7=>4,99=>0],'Actual patient-page aggregate count and tenant isolation');ck($queries===1,'Actual patient-page count single SQL');
+// Add hidden rows after the report comparisons to isolate page visibility.
+$hiddenExam = ['clinic_id'=>1, 'examination_date'=>'2026-01-01', 'examination_type'=>'routine'];
+ck($testdb->table('patients')->insert(['clinic_id'=>1, 'deleted_at'=>'2026-02-01']), 'Deleted patient fixture');
+$deletedId = (int) $testdb->insertID();
+ck($deletedId > 0, 'Deleted patient ID');
+ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>$deletedId]), 'Exam on deleted file');
+ck($testdb->table('examinations')->insert($hiddenExam + ['patient_id'=>7, 'deleted_at'=>'2026-02-01']), 'Deleted exam on visible file');
+$examModel=new App\Models\ExaminationModel($testdb);$queries=0;$active=true;try{$counts=$examModel->countByPatientIdsForClinic(1,[7,99,$deletedId]);}finally{$active=false;}ck($counts===[7=>4,99=>0,$deletedId=>0],'Actual patient-page aggregate count and tenant isolation');ck($queries===1,'Actual patient-page count single SQL');
 session()->remove('active_clinic_id');[$v,$q]=runMethod($report,'getMonthlyPatientsData',['2026-01-01','2026-03-01']);ck($v===[]&&$q===0,'Missing tenant yields empty data without query');
 echo json_encode(['status'=>'PASS','checks'=>$n,'actual_mariadb'=>true,'fixture_prefix'=>$prefix,'fixtures_retained'=>true,'patients'=>count($fixtures),'distinct_clinic_dob'=>$distinct,'monthly_queries_before_per_chart'=>3,'monthly_queries_after_per_chart'=>1,'dob_bound'=>'Distinct DOBs, not constant bucket-only SQL; existing PHP age semantics retained','monthly_before'=>$before,'monthly_after'=>$after,'production_capacity_claim'=>false],JSON_PRETTY_PRINT),PHP_EOL;

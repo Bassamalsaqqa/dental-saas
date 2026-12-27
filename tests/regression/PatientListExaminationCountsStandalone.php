@@ -34,10 +34,21 @@ final class CountBuilder extends CodeIgniter\Database\BaseBuilder {
     public function groupBy(string$key):self {if($key!=='examinations.patient_id')throw new RuntimeException('Grouping required');return$this;}
     public function get():object {
         if (!$this->clinic || count($this->scope) !== 3) throw new RuntimeException('Missing visibility scope');
-        $this->db->queries[]=['clinic'=>$this->clinic,'ids'=>$this->ids];$counts=[];foreach($this->db->fixtures as$row)if($row['clinic_id']===$this->clinic&&in_array($row['patient_id'],$this->ids,true))$counts[$row['patient_id']]=($counts[$row['patient_id']]??0)+1;$rows=[];foreach($counts as$id=>$n)$rows[]=['patient_id'=>$id,'examination_count'=>(string)$n];return new class($rows){public function __construct(private array$rows){}public function getResultArray():array{return$this->rows;}};}
+        $this->db->queries[]=['clinic'=>$this->clinic,'ids'=>$this->ids];$counts=[];
+        foreach ($this->db->fixtures as $row) {
+            if ($row['clinic_id'] !== $this->clinic || !in_array($row['patient_id'], $this->ids, true)) continue;
+            foreach (['patients.deleted_at', 'examinations.deleted_at'] as $field) {
+                if (isset($this->scope[$field], $row[$field])) continue 2;
+            }
+            $counts[$row['patient_id']] = ($counts[$row['patient_id']] ?? 0) + 1;
+        }
+        $rows=[];foreach($counts as$id=>$n)$rows[]=['patient_id'=>$id,'examination_count'=>(string)$n];return new class($rows){public function __construct(private array$rows){}public function getResultArray():array{return$this->rows;}};}
 }
 $n=0;function ok(bool$condition,string$message):void{global$n;if(!$condition)throw new RuntimeException($message);$n++;}
-$db=new CountDatabase([['clinic_id'=>1,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>2],['clinic_id'=>2,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>99]]);$model=new App\Models\ExaminationModel($db);
+$db=new CountDatabase([['clinic_id'=>1,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>2],['clinic_id'=>2,'patient_id'=>1],['clinic_id'=>1,'patient_id'=>99],
+    ['clinic_id'=>1,'patient_id'=>1,'examinations.deleted_at'=>'2026-02-01'],
+    ['clinic_id'=>1,'patient_id'=>3,'patients.deleted_at'=>'2026-02-01'],
+]);$model=new App\Models\ExaminationModel($db);
 ok($model->countByPatientIdsForClinic(1,[1,2,3])===[1=>2,2=>1,3=>0],'Independent per-patient counts including zero');ok(count($db->queries)===1,'One query for page');ok($db->queries[0]['clinic']===1&&$db->queries[0]['ids']===[1,2,3],'Clinic and page constrained');
 ok($model->countByPatientIdsForClinic(2,[1])===[1=>1],'Foreign-clinic counts excluded');ok($model->countByPatientIdsForClinic(1,[2])===[2=>1],'Repeated calls retain no previous patient predicate');
 $before=count($db->queries);ok($model->countByPatientIdsForClinic(1,[])===[]&&count($db->queries)===$before,'Empty page does not query');ok($model->countByPatientIdsForClinic(1,[0,-3,'2',2])===[2=>1],'Deduplicated positive IDs');

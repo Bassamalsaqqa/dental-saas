@@ -1112,8 +1112,8 @@ class Examination extends BaseController
             
             return $this->response->setJSON([
                 'draw' => $draw,
-                'recordsTotal' => $totalRecords,
-                'recordsFiltered' => $filteredRecords,
+                'recordsTotal' => (string) $totalRecords,
+                'recordsFiltered' => (string) $filteredRecords,
                 'data' => $data
             ]);
             

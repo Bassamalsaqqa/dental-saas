@@ -43,15 +43,20 @@ namespace {
     }
     function log_message($level, $message): void
     {
-        if ($level === 'error') throw new RuntimeException($message);
+        if ($level === 'error' && empty($GLOBALS['http']->failRead)) throw new RuntimeException($message);
     }
+    function lang($key) { return $key; }
     function formatDate($value) { return $value; }
     function session($key = null) { return $key === null ? $GLOBALS['http'] : $GLOBALS['http']->get($key); }
     $http = new class {
+        public int $clinic = 7;
+        public bool $failRead = false;
         public string $search = '';
         public string $filter = '';
-        public function get($key) { return $key === 'active_clinic_id' ? 7 : null; }
-        public function getPost($key) { return $key === 'documentation_filter' ? $this->filter : ($key === 'search' ? ['value' => $this->search] : null); }
+        public function get($key) { return $key === 'active_clinic_id' ? $this->clinic : null; }
+        public function getPost($key) {
+            if ($this->failRead) throw new RuntimeException('Synthetic read failure');
+            return $key === 'documentation_filter' ? $this->filter : ($key === 'search' ? ['value' => $this->search] : null); }
         public function setJSON($data) { return $data; }
     };
 
@@ -111,7 +116,7 @@ namespace {
         $expected = $filter === '' && $search === '' ? 2 : 3;
         check(Events::$discoveries <= 1, 'Repeated schema discovery on the same connection');
         check(Events::$queries === $expected, "Expected $expected registry queries for [$filter][$search]");
-        check((int) $page['recordsTotal'] === 4 && (int) $page['recordsFiltered'] === count($page['data']), 'Clinic counts');
+        check($page['recordsTotal'] === '4' && $page['recordsFiltered'] === (string) count($page['data']), 'Clinic counts');
         return $page;
     };
     $page = $read('');
@@ -143,5 +148,10 @@ namespace {
             }
         }
     }
+    $http->clinic = 9;
+    $empty = ['draw' => 1, 'recordsTotal' => 0, 'recordsFiltered' => 0, 'data' => []];
+    check($controller->getExaminationsData() === $empty, 'Empty clinic uses integer zeros');
+    $http->failRead = true;
+    check($controller->getExaminationsData() === $empty + ['error' => 'Examination.error_loading_data'], 'Error uses integer zeros');
     echo ($argv[1] ?? '') === '--json' ? $json : "Examination registry reads passed.\n";
 }
