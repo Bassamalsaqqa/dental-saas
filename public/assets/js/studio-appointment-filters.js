@@ -3,6 +3,8 @@
     const visit = location.hash.match(/^#visit-([1-9]\d*)$/);
     if (visit) window.addEventListener('pageshow', async () => {
         await document.fonts.ready;
+        // StudioGrid stacks table rows in its first animation frame.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         if (location.hash !== visit[0] || document.activeElement !== document.body || document.querySelector('[autofocus]')) return;
         // Day cards occur in both the agenda and the board. Only one has a layout box.
         const links = document.querySelectorAll('main a:is(.visit-card,[data-record-link])');
