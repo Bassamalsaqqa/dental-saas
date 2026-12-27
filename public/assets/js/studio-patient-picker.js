@@ -95,10 +95,10 @@ function choose(record) {
 }
 function commitChoice(record){const id=String(record.id);let option=Array.from(select.options).find(e=>e.value===id);if(!option){option=new Option(String(record.text||''),id);select.append(option);}if (treatmentStock) {
     option.textContent = record.text;
-    option.dataset.price = record.price ?? '';
-    if (record.quantity !== undefined) {
-        option.dataset.quantity = record.quantity;
-        option.dataset.warning = record.warning || '';
+    option.dataset.warning = record.warning || '';
+    for (const key of ['price', 'quantity']) {
+        if (record[key] === undefined) delete option.dataset[key];
+        else option.dataset[key] = record[key];
     }
 }
 if(showCode && record.patient_code)option.textContent=record.text;if(record.gender)option.dataset.gender=record.gender;const changed=!local||select.value!==id;select.value=id;if(changed)select.dispatchEvent(new Event('change',{bubbles:true}));sync();close();
