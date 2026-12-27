@@ -103,6 +103,12 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 }
 
 for (const locale of ['en', 'ar']) {
+    test(locale + ' affected invoice warning remains visible inside payment dialog', () => {
+        const dialog = mode => render(locale, mode).match(/<dialog id="paymentModal"[^]*?<\/dialog>/)[0];
+        assert.match(dialog('review-source'), /id="paymentModalDescription"[^]*?<strong class="money-warning">[^<]+<\/strong>/);
+        assert.doesNotMatch(dialog('ordinary-source'), /class="money-warning"/);
+    });
+
     test(locale + ' expense source review explains why editing is unavailable', () => {
         const detail = render(locale, 'expense-review');
         assert.ok(!detail.includes('/finance/17/edit'));

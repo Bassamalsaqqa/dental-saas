@@ -22,7 +22,11 @@ if ($receiptMismatch) {
                             <span><?= esc($ui['paymentKicker']) ?></span>
                         </span>
                         <h4 id="paymentModalTitle" ><?= esc($ui['recordPayment']) ?></h4>
-                        <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?></p>
+                        <p id="paymentModalDescription"><?= esc(lang($isInvoice ? 'Finance.checkReceiptMethod' : 'Studio.financePaymentHelp')) ?>
+                            <?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
+                                <strong class="money-warning"><?= esc(lang('Finance.sourceReviewRequired')) ?></strong>
+                            <?php endif ?>
+                        </p>
                     </div>
                     <button type="button"  data-finance-close="paymentModal">
                         <?= esc(lang('Studio.close')) ?>
