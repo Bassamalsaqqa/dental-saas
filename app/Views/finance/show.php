@@ -88,7 +88,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     if ($serviceTypeLabel === 'Finance.' . $serviceTypeKey) {
         $serviceTypeLabel = ucfirst(str_replace('_', ' ', $serviceTypeKey));
     }
-    $expenseCategoryKey = $finance['expense_category'] ?? 'miscellaneous';
+    $expenseCategoryKey = strtolower(trim((string) ($finance['expense_category'] ?? 'miscellaneous')));
     $expenseCategoryLabel = $expense_category_options[$expenseCategoryKey] ?? ucfirst(str_replace('_', ' ', $expenseCategoryKey));
     $paidSoFar = floatval($finance['amount_paid'] ?? 0);
     $balanceDue = floatval($finance['correction_position']['remaining_base'] ?? $finance['balance_due'] ?? max(0, $totalAmount - $paidSoFar));
@@ -287,7 +287,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $entryRows = array_column($payments ?? [], null, 'id');
     $selectedReceiptId = $isInvoice ? (int) ($selected_receipt_id ?? 0) : 0;
     $selectedReceipt = $entryRows[$selectedReceiptId] ?? null;
-    $canReverseSelected = $selectedReceipt && $showFinanceForms && isset($reversible[$selectedReceiptId]);
+    $priorRefund = $settlementReview['refund'] ?? null;
+    $refundAvailable = !empty($can_reverse) && ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
+    $canReverseSelected = $selectedReceipt && $showFinanceForms && !empty($can_reverse)
+        && isset($reversible[$selectedReceiptId]) && (isset($voidable[$selectedReceiptId]) || $refundAvailable);
     $selectedVoid = false;
     if ($showFinanceForms && ($selectedReceipt['type'] ?? '') === 'payment' && !empty($fully_voided_receipts[$selectedReceiptId])
         && !isset($reversal_issues[$selectedReceiptId]) && isset($refundable_cash)) {
@@ -346,7 +349,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     };
     $entryActions = [
         'payment' => [$canRecordPayment, 'paymentModal', 'recordPayment', 'anotherPayment'],
-        'refund' => [$showFinanceForms && $isInvoice && !empty($reversible) && ($refundable_cash ?? 0) > 0, 'refundModal', 'recordRefund', 'anotherRefund'],
+        'refund' => [$showFinanceForms && $isInvoice && !empty($reversible) && !empty($can_reverse) && ($refundable_cash ?? 0) > 0, 'refundModal', 'recordRefund', 'anotherRefund'],
     ];
     $settlementReview ??= [];
     $renderEntryAction = static function (string $operation) use (
@@ -1053,17 +1056,13 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                             </div>
                         <?php endif ?>
                         <?php if ($canReverseSelected): ?>
-                            <?php
-                            $priorRefund = $settlementReview['refund'] ?? null;
-                            $canRefundSelected = ($refundable_cash ?? 0) > 0 && (!$priorRefund || isset($priorRefund['token']));
-                            ?>
                             <div class="rl-actions">
                                 <?php if (isset($voidable[$selectedReceiptId])): ?>
                                     <button type="button" class="button secondary" data-finance-void-payment="<?= $selectedReceiptId ?>">
                                         <?= esc(lang('ReceiptLink.enteredByMistake')) ?>
                                     </button>
                                 <?php endif ?>
-                                <?php if ($canRefundSelected): ?>
+                                <?php if ($refundAvailable): ?>
                                     <button type="button" class="button secondary" data-finance-open="refundModal" data-preselect-receipt="<?= $selectedReceiptId ?>"
                                         <?php if ($priorRefund): ?>data-settlement-review="<?= esc($priorRefund['token'], 'attr') ?>"<?php endif ?>>
                                         <span><?= esc(lang($priorRefund ? 'Finance.anotherRefund' : 'ReceiptLink.returnMoneyToPatient')) ?> <bdi dir="ltr">#<?= $selectedReceiptId ?></bdi></span>
@@ -1071,8 +1070,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 <?php endif ?>
                             </div>
                             <p class="rl-meta">
-                                <?php if (isset($voidable[$selectedReceiptId])): ?><?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?><?php endif ?>
-                                <?php if ($canRefundSelected): ?>
+                                <?php if (isset($voidable[$selectedReceiptId])): ?><?= esc(lang('ReceiptLink.enteredByMistakeHelp')) ?><?php else: ?><?= esc(lang('ReceiptLink.ownDayOnly')) ?><?php endif ?>
+                                <?php if ($refundAvailable): ?>
                                     <?= esc(lang('ReceiptLink.returnMoneyToPatientHelp')) ?>
                                 <?php endif ?>
                             </p>
@@ -1100,7 +1099,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <?php
                             $historyWidths = [13, 8, 8, 10, 10, 11, 11];
                             if ($isInvoice) $historyWidths[] = 11;
-                            $showVoidActions = ($showFinanceForms && !empty($reversible)) || !empty($reversal_issues);
+                            $showVoidActions = ($showFinanceForms && !empty($can_reverse) && ($refundAvailable || !empty($voidable))) || !empty($reversal_issues);
                             $historyWidths[] = 20 - ($isInvoice ? 11 : 0) + ($showVoidActions ? 0 : 9);
                             if ($showVoidActions) $historyWidths[] = 9;
                         ?>
@@ -1185,11 +1184,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                 </td>
                                 <?php if ($showVoidActions): ?>
                                 <td >
-                                    <?php if ($showFinanceForms && isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
-                                        <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
+                                    <?php if ($showFinanceForms && !empty($can_reverse) && isset($reversible[$payment['id']]) && (int) $payment['id'] !== $selectedReceiptId): ?>
+                                        <?php if ($isInvoice && $refundAvailable): ?>
                                             <?php $receiptId = (int) $payment['id']; ?>
                                             <a class="button secondary receipt-copy" href="<?= esc(workflow_context_url('finance/' . (int) $finance['id'] . '?correct_receipt=' . $receiptId, $return_to ?? null) . '#receipt-' . $receiptId, 'attr') ?>">
-                                                <?= esc(lang('ReceiptLink.correct')) ?> <bdi dir="ltr">#<?= $receiptId ?></bdi>
+                                                <?= esc(lang(isset($voidable[$receiptId]) ? 'ReceiptLink.correct' : 'ReceiptLink.returnMoneyToPatient')) ?> <bdi dir="ltr">#<?= $receiptId ?></bdi>
                                             </a>
                                         <?php elseif (isset($voidable[$payment['id']])): ?>
                                             <button type="button" data-finance-void-payment="<?= (int) $payment['id'] ?>"><?= esc(lang('Finance.voidPayment')) ?></button>
@@ -1214,7 +1213,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php if ($showFinanceForms): ?>
     <?php if ($canRecordPayment) include APPPATH.'Views/finance/partials/modal_paymentModal.php'; ?>
 
-    <?php if ($isInvoice && ($refundable_cash ?? 0) > 0): ?>
+    <?php if ($isInvoice && $refundAvailable): ?>
     <?php include APPPATH.'Views/finance/partials/modal_refundModal.php'; ?>
     <?php endif; ?>
 <?php endif; ?>

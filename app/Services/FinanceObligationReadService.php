@@ -199,7 +199,7 @@ final class FinanceObligationReadService
     }
 
     /** Only the visible daily page. A receipt can have later reversals outside this day. */
-    public function invoiceReceiptActions(int $clinic, array $rows, string $unit): array
+    public function invoiceReceiptActions(int $clinic, array $rows, string $unit, int $actor = 0): array
     {
         $targets = [];
         foreach ($rows as $row) {
@@ -243,6 +243,11 @@ final class FinanceObligationReadService
                 };
                 $actions[$receipt] = ['can_correct' => $reason === null, 'reason' => $reason];
             }
+        }
+        $voidable = $actor > 0 ? ReceiptReplacement::voidablePayments($this->db, $clinic, $actor,
+            array_merge([], ...array_values($payments)), array_filter($actions, static fn($row) => $row['can_correct'])) : [];
+        foreach ($actions as $receipt => $action) {
+            $actions[$receipt]['can_void'] = isset($voidable[$receipt]);
         }
         return $actions;
     }
@@ -341,7 +346,7 @@ final class FinanceObligationReadService
                 continue;
             }
             if ($before && ($kind === 'supplier' && (int) ($before['supplier_id'] ?? 0) !== $account
-                || $kind === 'salary' && (($before['expense_category'] ?? '') !== 'salaries'
+                || $kind === 'salary' && (strtolower(trim((string) ($before['expense_category'] ?? ''))) !== 'salaries'
                     || !empty($before['supplier_id']) || ($before['counterparty_name'] ?? '') !== $account))) {
                 continue;
             }

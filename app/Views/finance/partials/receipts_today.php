@@ -82,12 +82,14 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             };
                         }
                         $correctTargetUrl = '';
+                        $correctLabel = lang('ReceiptLink.correct');
                         $reason = null;
                         if ($row['group'] === 'gross' && !empty($row['finance_id'])) {
                             if ($row['event_source'] === 'invoice_settlement' && !empty($row['id'])) {
                                 $paymentId = (int) $row['id'];
                                 $eligibility = $summary['invoice_receipts'][$paymentId] ?? [];
                                 if (($canCorrectInvoice ?? false) === true && ($eligibility['can_correct'] ?? false) === true) {
+                                    if (empty($eligibility['can_void'])) $correctLabel = lang('ReceiptLink.returnMoneyToPatient');
                                     $correctTargetUrl = workflow_context_url($url . '?correct_receipt=' . $paymentId, $dayReturnTo)
                                         . '#receipt-' . $paymentId;
                                 } else {
@@ -117,7 +119,7 @@ $figures = static function (array $values) use ($label, $money): void { ?>
                             <div class="finance-day-ref">
                                 <a href="<?= esc($recordTargetUrl, 'attr') ?>"><bdi dir="ltr"><?= esc($row['reference']) ?></bdi></a>
                                 <?php if ($correctTargetUrl !== ''): ?>
-                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc(lang('ReceiptLink.correct') . ' · ' . $row['reference'], 'attr') ?>"><?= esc(lang('ReceiptLink.correct')) ?></a>
+                                    <a class="finance-day-correct" href="<?= esc($correctTargetUrl, 'attr') ?>" aria-label="<?= esc($correctLabel . ' · ' . $row['reference'], 'attr') ?>"><?= esc($correctLabel) ?></a>
                                 <?php elseif ($reason): ?>
                                     <small><?= esc(lang($reason)) ?></small>
                                 <?php endif ?>

@@ -126,7 +126,7 @@ final class FinanceCashReadService
             if (!$this->viewSupplierSalaries) $query->where(FinanceObligationReadService::NON_SALARY, null, false);
             $query->where('f.supplier_id', $account[1]);
         } elseif (($account[0] ?? null) === 'salary') {
-            $query->where('f.expense_category', 'salaries')->where('f.supplier_id', null)
+            $query->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.supplier_id', null)
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($account[1]), null, false);
         }
         if (in_array($account[0] ?? null, ['salary', 'employee'], true)) {
@@ -196,7 +196,7 @@ final class FinanceCashReadService
             ->whereIn('f.transaction_type', ['payment', 'refund', 'expense']);
         if ($kind === 'salary') {
             $financeRowsBuilder->where('f.supplier_id', null)
-                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.transaction_type', 'expense')
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
         } elseif ($kind === 'patient') {
             $financeRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['payment', 'refund']);
@@ -256,7 +256,7 @@ final class FinanceCashReadService
             ->where('fp.clinic_id', $clinicId);
         if ($kind === 'salary') {
             $invoicePaymentRowsBuilder->where('f.supplier_id', null)
-                ->where('f.expense_category', 'salaries')->where('f.transaction_type', 'expense')
+                ->where("LOWER(TRIM(f.expense_category))='salaries'", null, false)->where('f.transaction_type', 'expense')
                 ->where('BINARY f.counterparty_name = BINARY ' . $this->db->escape($accountId), null, false);
         } elseif ($kind === 'patient') {
             $invoicePaymentRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['invoice', 'payment']);

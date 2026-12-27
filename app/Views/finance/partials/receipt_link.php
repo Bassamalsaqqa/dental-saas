@@ -546,6 +546,7 @@ $jsConfig = [
             <p class="rl-meta"><?= $t('restrictedNoRefund') ?></p>
         <?php endif ?>
 
+        <?php if (!empty($panel['own_day_only'])): ?><p class="rl-meta"><?= $t('ownDayOnly') ?></p><?php endif ?>
         <?php if ($isVoid && !empty($panel['replacement_id'])): ?>
             <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$panel['replacement_id']), 'attr') ?>"><?= $t('correctedPayment') ?></a>
         <?php elseif ($isVoid && $history && ($classificationInfo['reason_code'] ?? '') === 'already_voided'
@@ -580,7 +581,7 @@ $jsConfig = [
             <?php endif ?>
         <?php elseif (!$choices): ?>
             <div class="rl-actions">
-                <a class="button primary" href="<?= esc($linkUrl(['correct' => 1]), 'attr') ?>"><?= $t('correct') ?></a>
+                <a class="button primary" href="<?= esc($linkUrl(['correct' => 1]), 'attr') ?>"><?= $t($allowedOps === ['refund'] ? 'returnMoneyToPatient' : 'correct') ?></a>
             </div>
         <?php else:
             $onlySource = count($linkedMap) === 1 ? (int) array_key_first($linkedMap) : null;
@@ -668,7 +669,7 @@ $jsConfig = [
             $refundTreasury = new FinanceTreasuryService();
         ?>
             <h2 tabindex="-1" autofocus<?= $showChoices ? ' id="receipt-correction-heading"' : '' ?>>
-                <?= $t('correct') ?>
+                <?= $t($tasks === ['refund'] ? 'returnMoneyToPatient' : 'correct') ?>
                 <?php if ($showChoices): ?>
                     <bdi dir="ltr">#<?= esc($record['transaction_id'] ?? $recordId) ?></bdi>
                     <?php if ($totalCents > 0): ?>

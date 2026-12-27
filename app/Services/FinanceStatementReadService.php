@@ -50,7 +50,7 @@ final class FinanceStatementReadService
             $projection = (new FinanceObligationReadService($this->db))->projection($clinic, $date, false);
             $sources[] = "SELECT id, counterparty_name name, " . $this->db->escape($date) . " cutoff
                 FROM ({$projection}) historical
-                WHERE expense_category='salaries' AND supplier_id IS NULL AND {$unlinked}"
+                WHERE LOWER(TRIM(expense_category))='salaries' AND supplier_id IS NULL AND {$unlinked}"
                 . ($id === null ? '' : " AND historical.id={$id}");
         }
         $sql = implode(' UNION ALL ', $sources);
@@ -108,7 +108,7 @@ final class FinanceStatementReadService
             }
             $employees = new FinanceEmployeePayees($this->db);
             $builder = $this->db->table('finances')->where('clinic_id', $clinic)->where('transaction_type', 'expense')
-                ->where('expense_category', 'salaries')->where('supplier_id', null)
+                ->where("LOWER(TRIM(expense_category))='salaries'", null, false)->where('supplier_id', null)
                 ->where($employees->scope($clinic, 'finances.id', null), null, false)
                 ->where("TRIM(COALESCE(counterparty_name, '')) <> ''", null, false);
             if ($id !== null) {
@@ -172,8 +172,8 @@ final class FinanceStatementReadService
         $employees = new FinanceEmployeePayees($this->db);
         $value = $this->db->escape($account);
         $condition = match ($kind) {
-            'employee' => "expense_category='salaries' AND " . $employees->scope($clinic, 'positions.id', (int) $account),
-            'salary' => "expense_category='salaries' AND supplier_id IS NULL AND BINARY counterparty_name = BINARY {$value} AND "
+            'employee' => "LOWER(TRIM(expense_category))='salaries' AND " . $employees->scope($clinic, 'positions.id', (int) $account),
+            'salary' => "LOWER(TRIM(expense_category))='salaries' AND supplier_id IS NULL AND BINARY counterparty_name = BINARY {$value} AND "
                 . $employees->scope($clinic, 'positions.id', null),
             default => "{$scope}={$value}",
         };

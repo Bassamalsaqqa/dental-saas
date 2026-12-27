@@ -1750,6 +1750,31 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $this->previewAndConfirm($service, $other, $this->linkRequest('void'));
     }
 
+    public function testVoidRequiresBothOriginalDaysOpenEvenWithExtension(): void
+    {
+        if (!$this->db->tableExists('finance_periods')) self::markTestSkipped('Requires optional finance periods schema.');
+        $this->ensureLinkSchema();
+        $this->grantReceiptExtension();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $past = $this->shiftDay($this->day(), -1);
+        $this->db->table('finance_periods')->insert(['clinic_id'=>$this->clinic, 'through_day'=>$past]);
+        $period = $this->db->insertID();
+        try {
+            foreach (['transaction_date', 'paid_date'] as $field) {
+                $source = $this->record(40, true, null, [$field=>$past]);
+                try {
+                    $service->execute($this->clinic, $this->actor, $source, $this->linkRequest('void'));
+                    self::fail('Accepted closed original day.');
+                } catch (\DomainException $error) {
+                    self::assertSame(lang('Finance.periodClosed'), $error->getMessage());
+                }
+                self::assertSame([], $service::history($this->db, $this->clinic, $source));
+            }
+        } finally {
+            $this->db->table('finance_periods')->where(['clinic_id'=>$this->clinic, 'id'=>$period])->delete();
+        }
+    }
+
     public function testReleasedInvoiceNoLongerParticipatesInVoidAndRefundIsAtomic(): void
     {
         $this->ensureLinkSchema();

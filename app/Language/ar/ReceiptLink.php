@@ -213,6 +213,7 @@ return [
     'fullyRefunded' => 'رُدّ المبلغ بالكامل',
     'selectedReceipt' => 'الإيصال المحدّد',
     'enteredByMistake' => 'سُجّلت بالخطأ',
+    'ownDayOnly' => 'بتقدر تلغي بس الدفعات اللي سجّلتها اليوم حسب توقيت العيادة. لباقي الدفعات، راجع المدير.',
     'enteredByMistakeHelp' => 'يلغي هذا القيد الخاطئ دون ردّ أي مبلغ للمريض.',
     'returnMoneyToPatient' => 'ردّ مبلغ للمريض',
     'returnMoneyToPatientHelp' => 'يسجّل مبلغًا رُدّ فعلًا للمريض من هذا الإيصال.',

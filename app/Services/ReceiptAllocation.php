@@ -2062,7 +2062,8 @@ final class ReceiptAllocation
             // Reverse the mistaken collection on its original day. Audit time stays independent.
             $effectiveDate = $new ? $receipt['paid_date'] : $date;
             FinancePeriod::requireOpen($this->db, $clinic, $effectiveDate, $new['date'] ?? $date,
-                $operation === 'void' ? ($receipt['paid_date'] ?? null) : $date);
+                $operation === 'void' ? ($receipt['paid_date'] ?? null) : $date,
+                $operation === 'void' ? ($receipt['transaction_date'] ?? null) : $date);
             $preview = [
                 'replacement' => $new,
                 'identity' => $identity,

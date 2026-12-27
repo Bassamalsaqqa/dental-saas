@@ -213,6 +213,7 @@ return [
     'fullyRefunded' => 'Refunded in full',
     'selectedReceipt' => 'Selected receipt',
     'enteredByMistake' => 'Entered by mistake',
+    'ownDayOnly' => 'You can void only payments you recorded today at the clinic. Ask a manager about other payments.',
     'enteredByMistakeHelp' => 'Reverses this mistaken entry without returning money to the patient.',
     'returnMoneyToPatient' => 'Return money to patient',
     'returnMoneyToPatientHelp' => 'Records actual money returned to the patient from this receipt.',

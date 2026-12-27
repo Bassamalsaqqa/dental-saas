@@ -136,7 +136,7 @@ final class FinanceEmployeePayees
         return $this->db->query("SELECT {$unit} currency,
             IF({$unit}='UNKNOWN' OR MAX(history_unknown), NULL, SUM(settled_total)) paid,
             IF({$unit}='UNKNOWN' OR MAX(history_unknown), NULL, SUM(remaining)) outstanding
-            FROM ($positions) b WHERE expense_category='salaries' AND $scope
+            FROM ($positions) b WHERE LOWER(TRIM(expense_category))='salaries' AND $scope
             AND COALESCE(payment_status,'') <> 'cancelled'
             GROUP BY currency ORDER BY currency")->getResultArray();
     }

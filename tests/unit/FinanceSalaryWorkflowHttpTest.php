@@ -936,7 +936,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->providers[0]]);
         self::assertSame([], $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible']);
         self::assertArrayHasKey($payment, $requests->issue($this->clinic, $this->actor, 'refund', [$id])['reversible']);
-        $this->postFinance("$url/$payment/void", ['notes'=>'Other collector'] + $issue('void'))->assertJSONFragment(['success'=>false]);
+        $page = $this->withSession(session()->get())->get("/finance/$id?correct_receipt=$payment")->getBody();
+        self::assertStringContainsString(lang('ReceiptLink.ownDayOnly'), $page);
+        self::assertStringNotContainsString('data-finance-void-payment="'.$payment.'"', $page);
+        $this->postFinance("$url/$payment/void", ['notes'=>'Other collector'] + $issue('void'))
+            ->assertJSONFragment(['success'=>false, 'message'=>lang('ReceiptLink.ownDayOnly')]);
         self::assertSame(30000, $due());
         $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->actor]);
         $void = ['notes'=>'Entered twice'] + $issue('void');

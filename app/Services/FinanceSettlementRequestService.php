@@ -400,7 +400,7 @@ class FinanceSettlementRequestService  {
         // selection against the locked bill only after exact replay resolution.
         if ($operation === 'payment' && array_key_exists('salary_group', $input)) {
             $bill = $snapshot['parents'][$targets[0]];
-            if (!is_string($input['salary_group']) || ($bill['expense_category'] ?? '') !== 'salaries'
+            if (!is_string($input['salary_group']) || strtolower(trim((string) ($bill['expense_category'] ?? ''))) !== 'salaries'
                 || !hash_equals(FinanceStatementReadService::salaryTag($clinic, (string) $bill['counterparty_name']), $input['salary_group'])
                 || (new FinanceEmployeePayees($this->db))->bill($clinic, (int) $bill['id']) !== null) {
                 throw new FinanceSettlementConflict('SETTLEMENT_STALE');

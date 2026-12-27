@@ -1009,7 +1009,7 @@ class Finance extends BaseController
                 if (!empty($receipts['day']['rows']) && !session('global_mode')
                     && $this->hasActorPermission('finance', 'edit')) {
                     $receipts['day']['invoice_receipts'] = (new \App\Services\FinanceObligationReadService($this->db))
-                        ->invoiceReceiptActions((int) $clinicId, $receipts['day']['rows'], (string) $receipts['currency']);
+                        ->invoiceReceiptActions((int) $clinicId, $receipts['day']['rows'], (string) $receipts['currency'], $this->resolveActorUserId());
                 }
                 if ($ids = \App\Services\FinanceDaySummary::visibleDirectFinanceIds($receipts['day'] ?? [])) {
                     $recs = $this->financeModel->select('id,clinic_id,patient_id,transaction_type,payment_status,amount,total_amount,amount_original,amount_paid,balance_due,liquidity_account,currency,exchange_rate,discount_amount,tax_amount,payment_method,paid_date,transaction_date,examination_id,source_entity_type,source_entity_id,created_at')->select((new \App\Services\FinanceBookedCurrency($this->db))->document((int) $clinicId, 'finances.id', 'finances.created_at') . ' AS booked_currency', false)->where('clinic_id', (int) $clinicId)->whereIn('id', $ids)->findAll();
@@ -2151,7 +2151,7 @@ class Finance extends BaseController
         $finance = $this->visibleDocument((int)$clinicId, $id);
         $salaryTag = $this->request->getGet('salary_group');
         if ($salaryTag !== null && (!is_string($salaryTag)
-            || ($finance['expense_category'] ?? '') !== 'salaries'
+            || strtolower(trim((string) ($finance['expense_category'] ?? ''))) !== 'salaries'
             || !hash_equals(FinanceStatementReadService::salaryTag((int) $clinicId, (string) $finance['counterparty_name']), $salaryTag)
             || !(new FinanceStatementReadService($this->db))->accounts((int) $clinicId, 'salary', '', (int) $id))) {
             return $this->reselectSalary();
@@ -2309,6 +2309,7 @@ class Finance extends BaseController
             'examination' => $examination,
             'payments' => $payments,
             'refundable_cash' => $refundableCash,
+            'can_reverse' => $reversible && $this->clinicWorkAllowed() && $this->hasActorPermission('finance', 'edit'),
             'reversible' => $reversible,
             'voidable' => \App\Services\ReceiptReplacement::voidablePayments(
                 $this->db, (int) $clinicId, $this->resolveActorUserId(), $payments, $reversible),
@@ -4078,6 +4079,13 @@ class Finance extends BaseController
             }
             $transactionStarted = true;
             (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
+            $actor = $this->resolveActorUserId();
+            \App\Services\SchedulingAuthorityLocks::acquire($this->db, (int)$clinicId, [$actor],
+                platform: session('is_impersonating') === true);
+            if (!$this->clinicWorkAllowed() || !$this->hasActorPermission('finance', 'edit')) {
+                $this->db->transRollback();
+                return $this->settlementRejected('ReceiptLink.unauthorized')->setStatusCode(403);
+            }
             $finance = $this->lockOwnedFinanceRow((int) $clinicId, (int) $id);
 
             if (!$finance || ($finance['transaction_type'] ?? '') !== 'invoice') {
@@ -4280,10 +4288,12 @@ class Finance extends BaseController
         $actor = $this->resolveActorUserId();
         $today = $this->dbClinicToday($clinicId);
         $payment = array_column($payments, null, 'id')[$paymentId] ?? null;
-        if (!$payment || ($payment['type'] ?? 'payment') !== 'payment'
-            || (!\App\Services\ReceiptReplacement::ownsPaymentToday($payment, $actor, $today)
-                && !\App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor))) {
+        if (!$payment || ($payment['type'] ?? 'payment') !== 'payment') {
             return 'Finance.settlementConflictHelp';
+        }
+        if (!\App\Services\ReceiptReplacement::ownsPaymentToday($payment, $actor, $today)
+            && !\App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor)) {
+            return 'ReceiptLink.ownDayOnly';
         }
 
         $refunded = $this->financePaymentModel->getRelatedAdjustmentsTotal($clinicId, (int) $paymentId);
@@ -4769,7 +4779,7 @@ class Finance extends BaseController
                     'patient_number' => $finance['patient_number'] ?? '',
                     'gender' => $finance['gender'] ?? 'other',
                     'counterparty_name' => $finance['counterparty_name'] ?? '',
-                    'expense_category' => $finance['expense_category'] ?? '',
+                    'expense_category' => strtolower(trim((string) ($finance['expense_category'] ?? ''))),
                     'subject_type' => ($type === 'expense') ? 'counterparty' : 'patient',
                     'edit_mode' => !$salaryEdit && strtolower(trim((string) ($finance['expense_category'] ?? ''))) === 'salaries'
                         ? 'locked' : \App\Services\ReceiptAllocation::editMode($type, !empty($finance['standalone_receipt'])),
@@ -5722,6 +5732,7 @@ class Finance extends BaseController
             $canVoid = !$panel['void'] && $canEdit && $writesEnabled
                 && \App\Services\ReceiptReplacement::permitted($record, $actor, $today,
                     $panel['manager'] = \App\Services\ReceiptReplacement::mayCorrectOthers($this->permissionService, $actor));
+            $panel['own_day_only'] = !$canVoid && $canEdit && $writesEnabled && in_array('void', $info['operations'], true);
             $panel['can_replace'] = $canVoid && $this->hasActorPermission('patients', 'view')
                 && $this->hasActorPermission('finance', 'create');
             $panel['classification'] = [

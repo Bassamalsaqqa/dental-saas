@@ -39,7 +39,7 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?php if (!empty($receipt_day)): ?>
     <?= view('finance/partials/receipts_today', ['day' => $receipt_day, 'receipts' => $daily_receipts,
         'period' => ['start_date' => $overviewStart, 'end_date' => $overviewEnd], 'canCorrect' => $canCorrectReceipts,
-        'canCorrectInvoice' => $canCorrectInvoice, 'canCount' => $canRecord && !session('global_mode')
+        'canCorrectInvoice' => $canRefund, 'canCount' => $canRecord && !session('global_mode')
             && \App\Libraries\ImpersonationVisit::allowsClinicWork($studioImpersonating),
         'drawerMessage' => session('drawer_message')]) ?>
 <?php endif ?>
