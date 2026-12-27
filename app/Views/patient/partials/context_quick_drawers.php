@@ -89,10 +89,12 @@ $clinicalBody = static function (string $formId, string $kind, array $fields, bo
                     <span><?= esc(lang('UI.newAppointment')) ?></span>
                 </button>
             <?php endif; ?>
-            <?php if ($v4Can('finance', 'create')): ?>
-                <button type="button" class="<?= esc($buttonClass) ?>" data-quick-payment data-app-drawer-open="patientPaymentDrawer"><?= esc(lang('Finance.receiveInvoicePayment')) ?></button>
-            <?php elseif (!empty($patientPaymentUrl) && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
+            <?php if (!empty($patientPaymentUrl) && (!empty($singleInvoice) || !$v4Can('finance', 'create'))
+                && $v4Can('finance', 'view') && $v4Can('finance', 'edit')): ?>
                 <a class="<?= esc($buttonClass) ?>" data-quick-payment href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang('Finance.receiveInvoicePayment')) ?></a>
+            <?php endif ?>
+            <?php if ($v4Can('finance', 'create')): ?>
+                <button type="button" class="<?= esc($buttonClass) ?>" data-quick-payment data-app-drawer-open="patientPaymentDrawer"><?= esc(lang(!empty($singleInvoice) ? 'ReceiptLink.separatePayment' : 'Finance.receiveInvoicePayment')) ?></button>
             <?php endif ?>
             <?php if($v4Can('finance','create')||($attachmentsEnabled&&$v4Can('patients','edit'))): ?>
             <div class="workspace-action-menu patient-more-actions"><button type="button" class="button secondary" popovertarget="patient-more-actions-panel"><?= esc(lang('Studio.patientMoreActions')) ?></button><nav id="patient-more-actions-panel" popover="auto" data-studio-menu-panel aria-label="<?= esc(lang('Studio.patientMoreActions'),'attr') ?>">

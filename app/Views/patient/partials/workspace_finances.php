@@ -69,10 +69,16 @@ if (count($financialLedgerRows) > 100) {
             <a class="button primary" data-ledger-action="credit"
                href="<?= esc(workflow_context_url('patient/'.(int)$patient['id'].'/credit', $ledgerReturnTo), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
         <?php endif ?>
-        <?php if ($v4Can('finance', 'create')): ?>
-            <button class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc(lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?></button>
-        <?php elseif (!empty($patientPaymentUrl)): ?>
-            <a class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" href="<?= esc($patientPaymentUrl, 'attr') ?>"><?= esc(lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?></a>
+        <?php
+        $direct = !empty($singleInvoice);
+        $receive = lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment');
+        $canReceive = $v4Can('finance', 'create');
+        if ($direct || (!$canReceive && !empty($patientPaymentUrl))):
+            $destination = $direct ? workflow_context_url('finance/'.$openInvoiceId, $ledgerReturnTo).'#record-payment' : $patientPaymentUrl; ?>
+            <a class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" data-ledger-action="collect" href="<?= esc($destination, 'attr') ?>"><?= esc($receive) ?></a>
+        <?php endif ?>
+        <?php if ($canReceive): ?>
+            <button class="button <?= $offerCredit || $direct ? 'secondary' : 'primary' ?>" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc($direct ? lang('ReceiptLink.separatePayment') : $receive) ?></button>
         <?php endif ?>
         <?php if (!empty($patient['id']) && $v4Can('finance', 'view')): ?>
             <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=patient&account=' . (int) $patient['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>

@@ -252,6 +252,8 @@ if ($canEditFinance && $openInvoiceId > 0) {
         : site_url('finance/statements?kind=patient&account=' . (int) $patient['id'] . '&task=receive');
 }
 
+$singleInvoice = $openInvoicesCount === 1 && !empty($patientPaymentUrl) && empty($financeRetry);
+
 $patientFileFacts = [
     [lang('UI.patientDateOfBirth'), !empty($patient['date_of_birth']) ? formatDate($patient['date_of_birth']) : lang('UI.patientNotProvided')],
     [lang('UI.patientEmail'), $patientEmail],
@@ -383,6 +385,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
 
         <?= view('patient/partials/context_quick_drawers', [
             'patientPaymentUrl' => $patientPaymentUrl,
+            'singleInvoice' => $singleInvoice,
             'offerAllocation' => $ledgerActions->canAllocate(),
             'financeRetry' => $financeRetry ?? null,
             'patient' => $patient,

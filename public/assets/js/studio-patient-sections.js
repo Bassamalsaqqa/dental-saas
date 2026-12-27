@@ -52,7 +52,7 @@ function ledgerDocument(row) {
 function rememberLedger(row, action, target) {
  const source = financePanel.dataset.historyRef;
  const ref = target ? new URL(target, location.href).searchParams.get('history_ref') || '' : source;
- if (action === 'credit') {
+ if (['credit','collect'].includes(action)) {
   savePosition({patient:returnBase,action,ref,source});
   return;
  }
@@ -204,9 +204,9 @@ window.addEventListener('pageshow', event => {
   const traversal = event.persisted || window.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward';
   const ref = financePanel?.dataset.historyRef;
   const sameLedger = saved.patient === returnBase && (saved.ref === ref || (traversal && saved.source === ref));
-  if (tab === 'finances' && sameLedger && saved.action === 'credit') {
+  if (tab === 'finances' && sameLedger && ['credit','collect'].includes(saved.action)) {
    const section = document.getElementById('account-credit');
-   const target = document.getElementById('credit-status') || section?.querySelector('[data-ledger-action="credit"]') || section;
+   const target = document.getElementById('credit-status') || section?.querySelector('[data-ledger-action="' + saved.action + '"]') || section;
    if (!target?.getClientRects().length || ![document.body,section,target,document.getElementById('finances-tab')].includes(document.activeElement)) return;
    target.focus({preventScroll:true});
    window.scrollTo({top:saved.top,behavior:'instant'});
@@ -241,8 +241,9 @@ window.addEventListener('pageshow', event => {
 });
 function sync(){
  const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
- const quickPayment = root.querySelector('[data-quick-payment]');
- if (quickPayment) quickPayment.hidden = active.dataset.patientTab === 'finances' && !!financePanel?.querySelector('#account-credit');
+ for (const quickPayment of root.querySelectorAll('[data-quick-payment]')) {
+  quickPayment.hidden = active.dataset.patientTab === 'finances' && !!financePanel?.querySelector('#account-credit');
+ }
  rememberContext(active.dataset.patientTab);
 }
 root.addEventListener('click', event => {

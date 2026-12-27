@@ -2623,7 +2623,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         foreach (['ar', 'en'] as $locale) {
             $this->login($locale);
             $ledger = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->getBody();
-            self::assertStringContainsString('data-ledger-action="credit"', $ledger);
+            self::assertStringContainsString('class="button primary" data-ledger-action="credit"', $ledger);
+            self::assertStringContainsString('class="button secondary" data-ledger-action="collect"', $ledger);
+            self::assertStringContainsString(lang('ReceiptLink.receiveNewPayment'), $ledger);
+            self::assertStringContainsString(lang('ReceiptLink.separatePayment'), $ledger);
+            self::assertStringContainsString('#record-payment', $ledger);
             $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->getBody();
             $token = $key($html);
             self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);

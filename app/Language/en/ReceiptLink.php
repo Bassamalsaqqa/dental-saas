@@ -4,6 +4,8 @@ return [
     'applyCredit' => 'Apply existing credit',
     'receiveNewPayment' => 'Receive new payment',
     'confirmCredit' => 'Confirm use of credit',
+    'confirmPayment' => 'Confirm payment',
+    'separatePayment' => 'Advance or separate payment',
     'creditReason' => 'Apply patient credit to the invoice',
     'creditSaved' => 'Credit applied. No new payment was recorded.',
     'creditPeriodClosed' => 'No credit was applied. Today is in a closed period. Ask the clinic manager to review the period.',

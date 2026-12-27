@@ -172,7 +172,7 @@ if ($receiptMismatch) {
                             <span><?= esc(lang('Finance.cancel')) ?></span>
                         </button>
                         <button type="submit" class="button primary">
-                            <?= esc($ui['savePayment']) ?>
+                            <?= esc($isInvoice ? lang('ReceiptLink.confirmPayment') : $ui['savePayment']) ?>
                         </button>
                     </div>
                 </form>
