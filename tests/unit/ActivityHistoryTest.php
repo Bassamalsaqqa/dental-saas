@@ -74,6 +74,17 @@ final class ActivityHistoryTest extends CIUnitTestCase
             self::assertSame($before, serialize($row));
             $unknown = History::present(['metadata'=>'{"amount":200,"currency":"USD"}'] + $row, false, true);
             self::assertSame([], $unknown['details'], 'No invented booked unit');
+            foreach (['invoice_credit_applied','invoice_credit_application_returned'] as $event) {
+                $credit = ['action'=>$event] + $row;
+                self::assertSame([], History::present($credit, false)['details']);
+                $details = History::present($credit, false, true)['details'];
+                self::assertSame('0.00 ILS', $details[lang('ActivityLog.linkedDueBefore')]);
+                self::assertSame('50.00 ILS', $details[lang('ActivityLog.linkedDueAfter')]);
+                self::assertSame($event === 'invoice_credit_application_returned' ? $meta['reason'] : null,
+                    $details[lang('ActivityLog.enteredReason')] ?? null);
+                $old = ['metadata'=>'{"amount_base":"50.00","due_after":"0"}'] + $credit;
+                self::assertSame([], History::present($old, false, true)['details']);
+            }
             foreach (['receipt_apply','receipt_move'] as $event) {
                 $allocation = History::present(['action'=>$event, 'metadata'=>json_encode([
                     'source_finance_id'=>1042, 'booked_currency'=>'ILS', 'amount'=>'200',

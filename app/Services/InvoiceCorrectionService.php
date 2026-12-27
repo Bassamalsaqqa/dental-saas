@@ -705,6 +705,25 @@ class InvoiceCorrectionService
         if ((int) $source['clinic_id'] !== (int) $target['clinic_id'] || (int) $source['patient_id'] !== (int) $target['patient_id'] || ($source['currency'] ?? '') !== ($target['currency'] ?? '')) { throw new \DomainException('Replacement must belong to the same clinic, patient and currency.'); }
         if (self::rateFactor($this->rate($source)) !== self::rateFactor($this->rate($target))) { throw new \DomainException('Different historical exchange rates require a separately approved exchange workflow.'); }
     }
+    private function finishCredit(int $clinic, int $actor, int $source, int $target, int $id, array $before,
+        ?string $unit, int $amount, ?int $returnedApplication = null, ?string $reason = null): array
+    {
+        $position = $this->refreshPosition($clinic, $source);
+        $after = $this->refreshPosition($clinic, $target);
+        $action = $returnedApplication === null ? 'invoice_credit_applied' : 'invoice_credit_application_returned';
+        $metadata = [
+            'application_id' => $returnedApplication ?? $id, 'target_finance_id' => $target,
+            'amount_base' => InvoiceCorrectionMoney::decimal($amount), 'booked_currency' => $unit,
+            'due_before' => InvoiceCorrectionMoney::decimal($before['remaining_base_cents']),
+            'due_after' => InvoiceCorrectionMoney::decimal($after['remaining_base_cents']),
+        ];
+        if ($returnedApplication !== null) {
+            $metadata += ['reversal_id' => $id, 'reason' => trim($reason)];
+        }
+        $this->audit($clinic, $actor, $action, $source, $metadata);
+        return ['id'=>$id, 'position'=>$position, 'target_position'=>$after, 'idempotent'=>false];
+    }
+
     public function allocate(int $clinic, int $correctionId, int $actor, array $input): array
     {
         $this->assertEnabled(); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create');
@@ -722,7 +741,7 @@ class InvoiceCorrectionService
             $this->assertMutableInvoice($rows[$source]); $this->assertMutableInvoice($rows[$target]);
             $this->assertReminderIdle($clinic, [$source, $target]);
             $currency = new FinanceBookedCurrency($this->db);
-            $currency->requireCompatible($clinic, $target, $currency->requireCompatible($clinic, $source));
+            $unit = $currency->requireCompatible($clinic, $target, $currency->requireCompatible($clinic, $source));
             $sourceState = $this->state($clinic, $source, true);
             $correction = array_column($sourceState['position']['corrections'], null, 'id')[$correctionId] ?? null;
             if (!$correction || $correction['document_mode'] === 'operational_debit') {
@@ -738,8 +757,8 @@ class InvoiceCorrectionService
             if ($base > $sourceState['position']['refundable_base_cents']) { throw new \DomainException('Incoming credit funding must be explicitly returned before onward application.'); }
             if ($base > $sourceState['position']['patient_credit_base_cents'] || $base > $targetPosition['remaining_base_cents'] || $amount > InvoiceCorrectionMoney::cents($correction['amount_original']) - $this->sumRows($used, 'amount_original') || $base > InvoiceCorrectionMoney::cents($correction['amount_base']) - $this->sumRows($used, 'amount_base')) { throw new \DomainException('Application exceeds available cash-backed credit or replacement balance.'); }
             $id = $this->insert('invoice_credit_applications', ['clinic_id' => $clinic, 'correction_id' => $correctionId, 'source_finance_id' => $source, 'target_finance_id' => $target, 'patient_id' => $rows[$source]['patient_id'], 'currency' => $rows[$source]['currency'], 'amount_base' => InvoiceCorrectionMoney::decimal($base), 'amount_original' => InvoiceCorrectionMoney::decimal($amount), 'exchange_rate' => $this->rate($rows[$source]), 'idempotency_key' => $key, 'request_hash' => $hash, 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
-            $this->audit($clinic, $actor, 'invoice_credit_applied', $source, ['application_id' => $id, 'target_finance_id' => $target, 'amount_base' => InvoiceCorrectionMoney::decimal($base)]);
-            return ['id' => $id, 'position' => $this->refreshPosition($clinic, $source), 'target_position' => $this->refreshPosition($clinic, $target), 'idempotent' => false];
+            return $this->finishCredit($clinic, $actor, $source, $target, $id, $targetPosition,
+                $unit, $base);
         });
     }
     /** Immutable reversals affect application availability only from their recorded date. */
@@ -781,8 +800,8 @@ class InvoiceCorrectionService
             if ($amount > $targetPosition['incoming_base_cents']) { throw new \DomainException('Application funding is unavailable for explicit return.'); }
             // Full return reopens target AR; never changes clinical records or creates cash.
             $id = $this->insert('invoice_credit_application_reversals', ['clinic_id' => $clinic, 'application_id' => $applicationId, 'reason' => trim($reason), 'idempotency_key' => $key, 'request_hash' => $hash, 'created_by' => $actor, 'created_at' => $this->businessNow($clinic)->format('Y-m-d H:i:s')]);
-            $this->audit($clinic, $actor, 'invoice_credit_application_returned', $source, ['reversal_id' => $id, 'application_id' => $applicationId, 'target_finance_id' => $target, 'amount_base' => $application['amount_base']]);
-            return ['id' => $id, 'position' => $this->refreshPosition($clinic, $source), 'target_position' => $this->refreshPosition($clinic, $target), 'idempotent' => false];
+            return $this->finishCredit($clinic, $actor, $source, $target, $id, $targetPosition,
+                (new FinanceBookedCurrency($this->db))->documentUnit($clinic, $target), $amount, $applicationId, $reason);
         });
     }
 }

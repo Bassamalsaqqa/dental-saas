@@ -7,6 +7,13 @@ namespace App\Libraries;
 /** Only display text is translated. The original event codes and audit descriptions stay intact. */
 final class ActivityPresentation
 {
+    public const FINANCE_REFERENCES = [
+        'receipt_id'=>'receipt', 'approval_id'=>'approval',
+        'correction_id'=>'correction', 'target_finance_id'=>'target', 'application_id'=>'application',
+        'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
+        'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
+    ];
+
     // A financial document can be unpaid or an expense. Only a payment event records a payment.
     private const EVENTS = [
         'patient.create' => ['UI.notificationTitlePatientCreate', 'user-plus', 'green'],
@@ -409,15 +416,17 @@ final class ActivityPresentation
             return;
         }
         if ($type === 'finance') {
-            self::references($details, $meta, [
-                'receipt_id'=>'receipt', 'approval_id'=>'approval',
-                'correction_id'=>'correction', 'target_finance_id'=>'target', 'application_id'=>'application',
-                'reversal_id'=>'reversal', 'related_payment_id'=>'originalReceipt', 'settlement_request_id'=>'request',
-                'source_finance_id'=>'sourceReceipt', 'link_id'=>'receiptLink', 'replacement_link_id'=>'receiptLink',
-            ]);
+            self::references($details, $meta, self::FINANCE_REFERENCES);
             $amount = $meta['amount_base'] ?? $meta['amount']
                 ?? ($action === 'receipt_classify' ? ($meta['total_amount'] ?? null) : null);
             self::amount($details, $amount, $meta['booked_currency'] ?? null);
+            if (in_array($action, ['invoice_credit_applied','invoice_credit_application_returned'], true)) {
+                self::amount($details, $meta['due_before'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueBefore');
+                self::amount($details, $meta['due_after'] ?? null, $meta['booked_currency'] ?? null, 'linkedDueAfter');
+                if ($action === 'invoice_credit_application_returned' && is_string($meta['reason'] ?? null)) {
+                    $details[lang('ActivityLog.enteredReason')] = $meta['reason'];
+                }
+            }
             if ($action === 'invoice_correction_issued') {
                 foreach (['before','after'] as $side) {
                     self::amount($details, $meta['price_' . $side] ?? null, $meta['booked_currency'] ?? null, $side);

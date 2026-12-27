@@ -16,6 +16,9 @@ foreach (['event', 'activity', 'user', 'entity', 'time', 'ipAddress',
     'previousResults', 'unknownEvent', 'unknownFilter', 'zoneUnknown', 'zone', 'channel', 'result', 'technical', 'activityId'] as $key) {
     $words[$key] = lang('ActivityLog.' . $key);
 }
+$words['references'] = array_map(static fn ($key) => lang('ActivityLog.' . $key),
+    array_values(array_unique(ActivityPresentation::FINANCE_REFERENCES)));
+$words['amount'] = lang('ActivityLog.amount');
 $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{max}']);
 ?>
 <header class="page-title-row">
@@ -96,5 +99,9 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
             <form method="dialog"><button class="button secondary" autofocus><?= esc(lang('Studio.close')) ?></button></form>
         </header>
         <dl></dl>
+        <details>
+            <summary><?= esc(lang('ActivityLog.technicalDetails')) ?></summary>
+            <dl></dl>
+        </details>
     </dialog>
 </section>
