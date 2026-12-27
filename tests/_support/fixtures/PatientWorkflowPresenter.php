@@ -21,7 +21,7 @@ $permissionMode = $argv[3] ?? 'all';
 $moneyVariant = $argv[4] ?? 'missing';
 
 $translations = [];
-foreach (['Finance', 'Studio', 'AppointmentRebooking', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
+foreach (['Finance', 'ReceiptLink', 'Studio', 'AppointmentRebooking', 'UI', 'Examination', 'Treatment', 'PatientHistory', 'Odontogram'] as $group) {
     $translations[$group] = require APPPATH . 'Language/' . $locale . '/' . $group . '.php';
 }
 
