@@ -1054,7 +1054,12 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 foreach ([$first, $second] as $receipt) {
                     $link = "//a[contains(@href,'/finance/$invoice?') and contains(@href,'correct_receipt=$receipt')"
                         . " and contains(@href,'#receipt-$receipt')]";
-                    $expected[$path][$receipt] = 1;
+                    if ($path !== $day) {
+                        foreach (['refund','void'] as $op) {
+                            self::assertSame(1, $xpath->query($link."[@data-ledger-action='$op']")->length);
+                        }
+                    }
+                    $expected[$path][$receipt] = $path === $day ? 1 : 2;
                     $visible[$path][$receipt] = $xpath->query($link)->length;
                 }
             }

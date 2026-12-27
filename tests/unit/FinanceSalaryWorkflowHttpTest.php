@@ -2311,8 +2311,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $copy->assertOK();
             $html = $copy->response()->getBody();
             self::assertStringContainsString('lang="'.$locale.'" dir="'.$direction.'"', $html);
-            self::assertStringContainsString(lang('Finance.receiptNumber'), $html);
-            self::assertStringContainsString('#' . $receipts[0]['id'], $html);
+            self::assertStringNotContainsString(lang('Finance.receiptNumber'), $html);
+            self::assertStringContainsString($invoice['transaction_id'], $html);
             self::assertStringContainsString('37.89 ILS', $html);
             self::assertStringContainsString('78.78 ILS', $html);
             self::assertStringNotContainsString('54.32 ILS', $html);

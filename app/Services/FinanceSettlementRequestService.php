@@ -365,6 +365,8 @@ class FinanceSettlementRequestService  {
                             (string) ($result['currency'] ?? '')
                         ) !== null) {
                             unset($reversible[$pid]);
+                        } else {
+                            $reversible[$pid]['method'] = FinanceDocumentSummary::method($paymentRow['payment_method'] ?? null);
                         }
                     }
                 }

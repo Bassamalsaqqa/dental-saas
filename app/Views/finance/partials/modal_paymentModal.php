@@ -29,6 +29,8 @@ if ($receiptMismatch) {
                     </button>
                 </div>
                 <form id="invoicePaymentForm" class="finance-inline-modal-form" data-invoice-record="<?= (int) $finance['id'] ?>" data-booking-currency="<?= esc($baseCurrency, 'attr') ?>"
+                      <?php if ($isInvoice && !empty($currentInvoice['eligible']) && !isset($receiptDraft) && empty($creditOffer)
+                          && empty($settlementReview) && empty($settlementNotice) && empty($reviewPayments)): ?>data-suggest-due="1"<?php endif ?>
                       <?php if ($isInvoice && !empty($receiptDraft['invoice_version'])): ?>
                           data-receipt-version="<?= esc($receiptDraft['invoice_version'], 'attr') ?>"
                       <?php endif ?>>

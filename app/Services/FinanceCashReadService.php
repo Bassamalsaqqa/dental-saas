@@ -758,6 +758,9 @@ final class FinanceCashReadService
 
         foreach ($invoicePaymentRows as $row) {
             $event = self::settlementEvent($row);
+            if (($account[0] ?? null) === 'patient') {
+                $event['reference'] = $row['invoice_transaction_id'] ?: lang('Finance.unknown');
+            }
             if ($limit !== null) $event['operator'] = (int)($row['created_by'] ?? 0);
             if ($limit !== null && $row['type'] === 'void') {
                 // A void removes the original entry. Only actual refunds use the returning operator.

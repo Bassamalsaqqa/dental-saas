@@ -228,7 +228,7 @@ foreach ($receipt_links ?? [] as $link) {
 }
 
 $receiptBalances = $receipt_balances ?? [];
-$paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?string $overrideAmount = null) use ($isExpense, $isInvoice, $receiptBalances, $positiveInt): array {
+$paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?string $overrideAmount = null) use ($isExpense, $isInvoice, $receiptBalances): array {
     $type = (string) ($payment['type'] ?? 'payment');
     [$sign, $typeLabel] = \App\Services\FinanceDocumentSummary::receipt($type, $isExpense);
     $amountValid = isset($payment['amount']) && is_numeric($payment['amount']);
@@ -241,12 +241,7 @@ $paymentEntryFields = static function (array $payment, bool $isReceiptDoc, ?stri
     } else {
         $amountText = $sign . \App\Services\ProviderCurrencySummary::native($payment['amount'], $rawUnit);
     }
-    $fields = [];
-    if ($isReceiptDoc) {
-        $pid = $positiveInt($payment['id'] ?? null);
-        $fields['Finance.receiptNumber'] = $pid !== null ? '#' . $pid : lang('Finance.unknown');
-    }
-    $fields += [
+    $fields = [
         'Finance.date' => !empty($payment['payment_date']) ? formatDate($payment['payment_date']) : lang('Finance.unknown'),
         'Finance.type' => lang('Finance.' . $typeLabel),
         'Finance.method' => $type === 'adjustment' ? '—' : \App\Services\FinanceDocumentSummary::method($payment['payment_method'] ?? null),

@@ -82,7 +82,7 @@ final class PatientLedgerActions
                     'label_key'=>'Finance.historicalBalanceUnavailable'];
             }
             $base = [
-                'finance_id'=>$id, 'reference'=>$document['transaction_id'] ?? '#'.$id,
+                'finance_id'=>$id, 'reference'=>$document['transaction_id'] ?? lang('Finance.unknown'),
                 'clinical_sources'=>$sources[$id] ?? [], 'provider_payouts'=>$payouts[$id] ?? [],
             ];
             $date = MoneyTrailService::ledgerDate($document);

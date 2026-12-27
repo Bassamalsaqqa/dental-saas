@@ -6,7 +6,6 @@ $id = (int) $receipt['id'];
 $locale = service('request')->getLocale();
 $unit = $receipt['booked_unit'] ?? null;
 $fields = [
-    'Finance.receiptNumber' => '#' . $id,
     'Finance.date' => !empty($receipt['payment_date']) ? formatDate($receipt['payment_date']) : lang('Finance.unknown'),
     'Finance.method' => \App\Services\FinanceDocumentSummary::method($receipt['payment_method'] ?? null),
     'Finance.amountOriginal' => isset($receipt['amount_original'])
@@ -33,7 +32,8 @@ foreach ($payments as $entry) {
         && $unit === ($entry['booked_unit'] ?? null) && $receipt['amount'] === $entry['amount'];
     $key = $entry['type'] === 'refund' ? 'Finance.linkedRefund'
         : ($fullVoid ? 'Finance.receiptVoided' : 'Finance.linkedVoid');
-    $changes[$key][] = '#' . (int) $entry['id'] . ' · '
+    $changes[$key][] = (!empty($entry['payment_date']) ? formatDate($entry['payment_date']) : lang('Finance.unknown')) . ' · '
+        . \App\Services\FinanceDocumentSummary::method($entry['payment_method'] ?? null) . ' · '
         . ProviderCurrencySummary::native($entry['amount'], $entry['booked_unit'] ?? null);
 }
 foreach ($changes as $key => $lines) {

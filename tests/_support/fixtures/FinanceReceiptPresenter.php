@@ -59,7 +59,8 @@ class ReceiptView
     public function render(bool $expense): void
     {
         $mode = $GLOBALS['argv'][2] ?? '';
-        if ($mode === 'account') {
+        if (in_array($mode, ['account','covered'], true)) {
+            require APPPATH . 'Services/PatientLedgerActions.php';
             require APPPATH . 'Services/InvoiceCorrectionMoney.php';
             require APPPATH . 'Services/FinanceStatementReadService.php';
             $patientContextReturnTo = 'patient/42';
@@ -83,6 +84,14 @@ class ReceiptView
             $position = ['id'=>1,'currency'=>'ILS','payment_count'=>0,'history_unknown'=>0,'remaining'=>'8600.00'];
             $patient_account = \App\Services\FinanceDocumentSummary::patientAccount($finances, [], [1=>$position], 'ILS', $date, $credits);
             $eligibleInvoices = $patient_account['eligible'];
+            if ($mode === 'covered') {
+                $ledgerActions = new \App\Services\PatientLedgerActions(true, true, false, false);
+                $patient_account['net_cents'] = 0;
+                $patient_account['available_cents'] = 860000;
+                $patient_account['credit_offer'] = ['patient'=>42, 'targets'=>[1], 'unit'=>'ILS', 'available'=>'8600.00', 'canApply'=>true];
+                $singleInvoice = $coveredCredit = true;
+                $openInvoiceId = 1;
+            }
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
@@ -104,7 +113,7 @@ class ReceiptView
                     'record_label'=>lang($mode === 'ledger-refunds' ? 'Finance.refund' : 'Finance.payment'), 'record_note'=>'', 'reference'=>'SYN-17',
                     'clinical_sources'=>[], 'provider_payouts'=>[], 'amount'=>$mode === 'ledger-amount' ? 132 - $id : 10, 'booked_unit'=>'ILS',
                     'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
-                    'can_correct_settlement'=>$mode !== 'ledger-refunds',
+                    'can_correct_settlement'=>$mode !== 'ledger-refunds', 'can_void_settlement'=>$id === 31,
                 ];
             }
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
@@ -153,7 +162,10 @@ class ReceiptView
         $supports_payment_exchange_fields = $expense_payable = true;
         $refundable_cash = $net_cash = 15;
         $paid_total = 20;
+        $can_reverse = $canEditTeamFinance = $GLOBALS['canEdit'];
+        $voidable = [31=>true];
         $reversible = [31 => true];
+        if ($mode === 'invoice') $currentInvoice = ['due'=>80.00,'eligible'=>true];
         if (in_array($mode, ['selected', 'selected-review', 'selected-blocked'], true)) {
             $selected_receipt_id = 31;
             $reversible = [31 => ['amount' => '8.00'], 32 => ['amount' => '5.00']];

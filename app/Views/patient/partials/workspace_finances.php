@@ -72,12 +72,12 @@ if (count($financialLedgerRows) > 100) {
         $direct = !empty($singleInvoice);
         $receive = lang($offerCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment');
         $canReceive = $v4Can('finance', 'create');
-        if ($direct || (!$canReceive && !empty($patientPaymentUrl))):
+        if (empty($coveredCredit) && ($direct || (!$canReceive && !empty($patientPaymentUrl)))):
             $destination = $direct ? workflow_context_url('finance/'.$openInvoiceId, $ledgerReturnTo).'#record-payment' : $patientPaymentUrl; ?>
             <a class="button <?= $offerCredit ? 'secondary' : 'primary' ?>" data-ledger-action="collect" href="<?= esc($destination, 'attr') ?>"><?= esc($receive) ?></a>
         <?php endif ?>
         <?php if ($canReceive): ?>
-            <button class="button <?= $offerCredit || $direct ? 'secondary' : 'primary' ?>" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc($direct ? lang('ReceiptLink.separatePayment') : $receive) ?></button>
+            <button class="button <?= $offerCredit || $direct ? 'secondary' : 'primary' ?>" type="button" data-app-drawer-open="patientPaymentDrawer"><?= esc($direct || !empty($coveredCredit) ? lang('ReceiptLink.separatePayment') : $receive) ?></button>
         <?php endif ?>
         <?php if (!empty($patient['id']) && $v4Can('finance', 'view')): ?>
             <a class="button secondary" href="<?= esc(site_url('finance/statements?kind=patient&account=' . (int) $patient['id']), 'attr') ?>"><?= esc(lang('Finance.accountStatements')) ?></a>
@@ -177,7 +177,7 @@ if ($largeLedger) {
                                 : $baseRecordUrl;
                             ?>
                             <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>" data-ledger-row="<?= esc($ledgerRow['row_id'] ?? '', 'attr') ?>">
-                                <td >
+                                <td id="ledger-date-<?= esc($ledgerRow['row_id'], 'attr') ?>">
                                     <?php if (!empty($ledgerRow['collection_date']) && !empty($ledgerRow['posting_date'])
                                         && $ledgerRow['collection_date'] !== $ledgerRow['posting_date']): ?>
                                         <?= esc(lang('Finance.postedOn')) ?> <bdi dir="ltr"><?= esc(formatDate($ledgerRow['posting_date'])) ?></bdi>
@@ -196,8 +196,10 @@ if ($largeLedger) {
                                 </td>
                                 <td>
                                     <div class="patient-record-main">
-                                        <div class="patient-record-title"><?= esc($ledgerRow['reference']) ?></div>
-                                        <?php if ($settlementPaymentId > 0): ?><small><bdi dir="ltr">#<?= $settlementPaymentId ?></bdi></small><?php endif ?>
+                                        <div class="patient-record-title" id="ledger-ref-<?= esc($ledgerRow['row_id'], 'attr') ?>"><bdi><?= esc($ledgerRow['reference']) ?></bdi></div>
+                                        <?php if ($settlementPaymentId > 0): ?>
+                                            <details><summary><?= esc(lang('Finance.technicalDetails')) ?></summary><bdi dir="ltr">#<?= $settlementPaymentId ?></bdi></details>
+                                        <?php endif ?>
                                     </div>
                                 </td>
                                 <?php if ($showSources): ?>
@@ -218,7 +220,7 @@ if ($largeLedger) {
                                 </td>
                                 <?php endif ?>
                                 <td >
-                                    <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($rowAmount, $ledgerRow['booked_unit'] ?? null)) ?></bdi>
+                                    <bdi dir="ltr" id="ledger-amount-<?= esc($ledgerRow['row_id'], 'attr') ?>"><?= esc(\App\Services\ProviderCurrencySummary::native($rowAmount, $ledgerRow['booked_unit'] ?? null)) ?></bdi>
                                     <?php if (!empty($ledgerRow['receipt_status']['effective'])): $rs = $ledgerRow['receipt_status']; ?>
                                         <?php if (!empty($rs['unknown'])): ?>
                                             <small><?= esc(lang('Finance.historicalBalanceUnavailable')) ?></small>
@@ -237,9 +239,8 @@ if ($largeLedger) {
                                     </span>
                                 </td>
                                 <td >
-                                    <div class="patient-table-actions">
-                                        <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action" title="<?= esc(lang('UI.patientView')) ?>"
-                                            <?php if ($settlementPaymentId > 0): ?>aria-label="<?= esc(lang('UI.patientView'), 'attr') ?> #<?= $settlementPaymentId ?>"<?php endif ?>><?= esc(lang('UI.patientView')) ?></a>
+                                    <div class="patient-table-actions" role="group" aria-labelledby="<?= esc('ledger-ref-'.$ledgerRow['row_id'].' ledger-date-'.$ledgerRow['row_id'].' ledger-amount-'.$ledgerRow['row_id'], 'attr') ?>">
+                                        <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action"><?= esc(lang('UI.patientView')) ?></a>
                                         <?php if (!empty($ledgerRow['can_review_invoice'])): ?>
                                             <a class="patient-table-action" data-ledger-action="invoice-corrections"
                                                href="<?= esc(site_url('finance/' . (int) $ledgerRow['finance_id'] . '/corrections'), 'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a>
@@ -250,18 +251,22 @@ if ($largeLedger) {
                                                 <?= view('finance/partials/credit_offer', ['offer'=>$patient_account['credit_offer']
                                                     + ['target'=>(int)$ledgerRow['finance_id'], 'return'=>$ledgerReturnTo]]) ?>
                                             <?php endif ?>
-                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang($useCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.payInvoice')) ?></a>
+                                            <?php if (!$useCredit || empty($coveredCredit)): ?>
+                                                <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang($useCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.payInvoice')) ?></a>
+                                            <?php endif ?>
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
-                                            <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>
-                                            <?php $label = lang(!empty($ledgerRow['can_void_settlement']) ? 'ReceiptLink.correct' : 'ReceiptLink.returnMoneyToPatient'); ?>
-                                            <a href="<?= esc($settlementCorrectUrl, 'attr') ?>" data-ledger-action="correct" class="patient-table-action" aria-label="<?= esc($label, 'attr') ?> #<?= $settlementPaymentId ?>"><?= esc($label) ?></a>
+                                            <?php foreach (!empty($ledgerRow['can_void_settlement']) ? ['refund', 'void'] : ['refund'] as $op):
+                                                $url = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?')
+                                                    . 'receipt_action='.$op.'&correct_receipt='.$settlementPaymentId.'#receipt-'.$settlementPaymentId; ?>
+                                                <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= $op ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
+                                            <?php endforeach ?>
                                         <?php elseif (!empty($ledgerRow['can_correct']) && $v4Can('finance', 'edit')): ?>
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                                             $operations = $ledgerRow['operations'] ?? [];
-                                            $main = $operations === ['refund'] ? $operations : array_intersect(['apply', 'replace'], $operations);
-                                            $more = array_diff($operations, $main, ['void']);
+                                            $main = array_intersect(['apply', 'replace', 'refund', 'void'], $operations);
+                                            $more = array_diff($operations, $main);
                                             $action = static function (string $op) use ($correction): void {
                                                 $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>
                                                 <a href="<?= esc($url, 'attr') ?>" data-ledger-action="<?= esc($op) ?>" class="patient-table-action"><?= esc(lang('ReceiptLink.'.$op)) ?></a>
@@ -274,7 +279,6 @@ if ($largeLedger) {
                                                     <?php foreach ($more as $op) $action($op); ?>
                                                 </details>
                                             <?php endif ?>
-                                            <?php if (in_array('void', $operations, true)) $action('void'); ?>
                                         <?php endif; ?>
                                     </div>
                                     <?php if (!empty($ledgerRow['restriction_reason'])): ?>
@@ -301,9 +305,7 @@ if ($largeLedger) {
                     . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
                 <a class="patient-table-action" href="<?= esc($historyUrl, 'attr') ?>">
                     <bdi><?= esc($removed['reference']) ?></bdi>
-                    <?php if ($removed['payment_id']): ?>
-                        <?= esc(lang('Finance.receiptNumber')) ?> <bdi dir="ltr">#<?= (int)$removed['payment_id'] ?></bdi>
-                    <?php endif ?>
+                    <bdi><?= esc($removed['method_label'] ?? '') ?></bdi>
                     <?= esc($removed['status_label']) ?>
                     <bdi><?= esc($removed['document_date'] ? formatDate($removed['document_date']) : '') ?></bdi>
                     <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($removed['amount'], $removed['booked_unit'])) ?></bdi>

@@ -75,6 +75,7 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
         'input[data-clinic-date="1"]': date,
     };
     form.id = id;
+    if (body.includes('data-suggest-due')) form.dataset.suggestDue = '1';
     form.contains = () => false;
     form.querySelector = key => fields[key] || null;
     form.querySelectorAll = key => key.includes('clinic-date') ? [date] : [amount, currency, rate];
@@ -103,12 +104,43 @@ function fixture(html, locale, id = 'invoicePaymentForm', format = 'd/m/Y') {
 
 for (const locale of ['en', 'ar']) {
     const html = render(locale);
-    test(locale + ' distinguishes equal ledger payments without notes and filters by the visible number', () => {
+    test(locale + ' credit covers the balance and an advance remains available', () => {
+        const account = render(locale, 'covered');
+        assert.match(account, /data-credit-offer/);
+        assert.doesNotMatch(account, /#record-payment/);
+        assert.match(account, /class="button secondary"[^>]*data-app-drawer-open="patientPaymentDrawer"/);
+    });
+    test(locale + ' suggest only a verified invoice amount and preserve edits and drafts', () => {
+        const {form, amount, currency, sync} = fixture(html, locale);
+        const context = {currency:'ILS', facts:{due:'42.55'}};
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '');
+        form.dataset.verifiedLimit = '42.55';
+        sync(context);
+        assert.equal(amount.value, '42.55');
+        currency.value = 'USD';
+        currency.emit('change');
+        assert.equal(amount.value, '');
+        currency.value = 'ILS';
+        amount.value = '10.50';
+        amount.emit('input');
+        sync(context);
+        assert.equal(amount.value, '10.50');
+        currency.value = 'USD';
+        amount.value = '';
+        sync(context);
+        assert.equal(amount.value, '');
+        for (const mode of ['receipt-draft','expense','converted']) assert.doesNotMatch(render(locale, mode), /data-suggest-due/);
+    });
+    test(locale + ' keeps equal payments searchable by their collapsed references and limits cancellation', () => {
         const ledger = render(locale, 'ledger');
         for (const id of [31, 32]) {
             const row = ledger.split('#receipt-' + id + '" data-date=')[1].split('</tr>')[0];
             assert.match(row, new RegExp('<bdi dir="ltr">#' + id + '</bdi>'));
-            assert.equal(row.match(new RegExp('aria-label="[^"]*#' + id + '[^"]*"', 'g'))?.length, 2);
+            assert.match(row, /SYN-17[^]*<details><summary>[^]*<\/details>/);
+            assert.match(row, new RegExp('receipt_action=refund&amp;correct_receipt=' + id + '#receipt-' + id));
+            assert.equal(row.includes('receipt_action=void'), id === 31);
         }
         const filtered = render(locale, 'ledger-search');
         assert.match(filtered, /correct_receipt=31#receipt-31/);
@@ -117,7 +149,7 @@ for (const locale of ['en', 'ar']) {
     });
     test(locale + ' limits selected refunds to one entry, keeping prior review and sibling access', () => {
         const refundButtons = /<button\b[^>]*data-finance-open="refundModal"/g;
-        assert.equal(html.match(refundButtons)?.length, 1);
+        assert.equal(html.match(refundButtons)?.length, 2);
         for (const mode of ['selected', 'selected-review']) {
             const selected = render(locale, mode);
             assert.equal(selected.match(refundButtons)?.length, 1);
@@ -136,13 +168,13 @@ for (const locale of ['en', 'ar']) {
         form.dataset.verifiedLimit = '13.00';
         form.dataset.preselectReceipt = '31';
         const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
-            reversible:{31:{amount:'8.00', date:'2026-03-01'}, 32:{amount:'5.00', date:'2026-03-01'}}};
+            reversible:{31:{amount:'8.00', method:'Card', date:'2026-03-01'}, 32:{amount:'5.00', date:'2026-03-01'}}};
         const details = form.querySelector('#refundReceiptDetails');
         sync(context);
         assert.equal(receipt.value, '31');
         assert.equal(receipt.options.length, 1);
-        assert.match(receipt.options[0].text, /#31/);
-        assert.equal(details.textContent, '01/03/2026 · 8.00 ILS');
+        assert.equal(receipt.options[0].text, '01/03/2026');
+        assert.equal(details.textContent, 'Card · 8.00 ILS');
         assert.equal(details.hidden, false);
         delete context.reversible[31];
         sync(context);
@@ -249,15 +281,18 @@ for (const locale of ['en', 'ar']) {
         assert.match(body, /name="notes"[^>]*required/);
         form.dataset.verifiedLimit = '25.00';
         const context = {currency:'ILS', facts:{due:'30.00', patient_credit:'0.00'},
-            reversible:{31:{amount:'10.00', date:'2026-03-01'}}};
+            reversible:{31:{amount:'10.00', method:'Card', date:'2026-03-01'}}};
         sync(context);
         assert.equal(receipt.value, '31');
-        assert.match(receipt.options[0].text, /#31.*01\/03\/2026.*10.00 ILS/);
+        assert.match(receipt.options[0].text, /01\/03\/2026.*Card.*10.00 ILS/);
         assert.equal(left.textContent, '40.00 ILS');
         amount.value = '10.01';
         amount.emit('input');
         assert.ok(amount.message);
         assert.equal(left.textContent, '—');
+        context.reversible[32] = {...context.reversible[31]};
+        sync(context);
+        assert.notEqual(receipt.options[1].text, receipt.options[2].text);
         context.reversible[32] = {amount:'15.00', date:'2026-03-02'};
         sync(context);
         assert.equal(receipt.value, '');
@@ -423,14 +458,15 @@ for (const locale of ['en', 'ar']) {
         const unverified = render(locale, 'unverified');
         assert.doesNotMatch(unverified, /correct_receipt=|data-finance-void-payment="|id="void-task"|id="record-payment"|id="refundModal"/);
         assert.match(unverified, /Check the currency and payments|راجع عملة الفاتورة/);
-        assert.match(html, /href="\/finance\/17\?correct_receipt=31#receipt-31"/);
-        assert.doesNotMatch(html, /correct_receipt=(32|33)|data-finance-void-payment="/);
+        assert.match(html, /data-preselect-receipt="31"/);
+        assert.match(html, /data-finance-void-payment="31"/);
+        assert.doesNotMatch(html, /data-(preselect-receipt|finance-void-payment)="(32|33)"/);
         const selected = render(locale, 'selected');
         assert.equal(selected.match(/data-finance-void-payment="31"/g)?.length, 1);
         assert.equal(selected.match(/data-preselect-receipt="31"/g)?.length, 1);
         assert.doesNotMatch(selected, /correct_receipt=31/);
         const panel = selected.split('id="selected-receipt-actions"')[1].split('</section>')[0];
-        assert.match(text(panel), /#31.*10\.00 ILS.*8\.00 ILS/);
+        assert.match(text(panel), /SYN-17.*2026-02-15.*10\.00 ILS.*8\.00 ILS/);
         assert.match(panel, /data-finance-void-payment="31"/);
         assert.match(panel, /data-preselect-receipt="31"/);
         const viewer = render(locale, 'viewer');

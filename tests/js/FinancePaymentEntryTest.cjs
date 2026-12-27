@@ -77,6 +77,7 @@ function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus =
     scrollIntoView(options) { events.push(['scroll', name, options.block]); },
   });
   const row = target('row'), panel = target('actions'), result = target('settlement-result'), body = {};
+  panel.querySelector = selector => selector === '[data-finance-void-payment]' ? target('void') : target('refund');
   const document = {
     body, activeElement: {row, result, body}[initial],
     addEventListener() {}, querySelectorAll: () => [],
@@ -97,6 +98,13 @@ function landOnReceipt(search, { confirmed = false, initial = 'row', moveFocus =
   assert.equal(location.hash, followHistory ? '#receipt-32' : hash);
   return events;
 }
+test('receipt action focuses only the selected permitted control and never covers a posted result', () => {
+  for (const op of ['refund','void']) {
+    const query = '?receipt_action=' + op + '&correct_receipt=31';
+    assert.deepEqual(landOnReceipt(query)[0], ['focus',op]);
+    assert.deepEqual(landOnReceipt(query, {confirmed:true})[0], ['focus','settlement-result']);
+  }
+});
 test('standalone Correct brings the choice heading into view without stealing focus', () => {
   const query = '?correct=1&return_to=patient%2F3%3Ftab%3Dfinances';
   assert.deepEqual(landOnReceipt(query, {standalone:true}), [['focus','actions'], ['scroll','actions','start']]);

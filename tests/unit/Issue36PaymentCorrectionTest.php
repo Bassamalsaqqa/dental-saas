@@ -383,7 +383,8 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
             self::assertStringContainsString('finance/90?return_to=patient%2F12%3Ftab%3Dfinances#receipt-302', $decoded);
             self::assertStringContainsString('correct_receipt=301#receipt-301', $decoded);
             self::assertStringContainsString('correct_receipt=302#receipt-302', $decoded);
-            self::assertStringContainsString(lang('ReceiptLink.correct'), $html);
+            self::assertStringContainsString('receipt_action=refund&correct_receipt=301#receipt-301', $decoded);
+            self::assertStringNotContainsString('receipt_action=void&correct_receipt=301', $decoded);
             self::assertStringContainsString('finance/93?return_to=patient%2F12%3Ftab%3Dfinances&correct=1&receipt_action=apply#receipt-links', $decoded);
             self::assertStringContainsString(lang('Finance.patientOwes'), $html);
             foreach (['release','refund','void'] as $operation) {

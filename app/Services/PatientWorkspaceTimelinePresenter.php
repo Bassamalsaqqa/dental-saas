@@ -350,7 +350,7 @@ final class PatientWorkspaceTimelinePresenter
             $timeline[] = [
                 'type' => 'finance',
                 'date' => $finance['created_at'],
-                'title' => lang('Finance.' . ($finance['transaction_type'] ?? 'unknown')) . ' · ' . ($finance['transaction_id'] ?? '#' . $finance['id']),
+                'title' => lang('Finance.' . ($finance['transaction_type'] ?? 'unknown')) . ' · ' . ($finance['transaction_id'] ?? lang('Finance.unknown')),
                 'description' => $finance['description'] ?? lang('UI.patientNoDescription'),
                 'status' => $paymentStatus,
                 'status_label' => $financeStatus,
@@ -372,7 +372,7 @@ final class PatientWorkspaceTimelinePresenter
             $paymentType = strtolower((string) ($paymentRow['type'] ?? 'payment'));
             [$prefix, $paymentLabel] = FinanceDocumentSummary::receipt($paymentType, ($paymentRow['transaction_type'] ?? '') === 'expense');
             $paymentAmount = max(0, (float) ($paymentRow['amount'] ?? 0));
-            $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? ('#' . $paymentFinanceId)));
+            $paymentReference = trim((string) ($paymentRow['transaction_id'] ?? lang('Finance.unknown')));
             $paymentId = (int) ($paymentRow['id'] ?? 0);
             $paymentAnchor = match ($paymentRow['transaction_type'] ?? '') {
                 'payment' => '#receipt-links',
@@ -386,7 +386,7 @@ final class PatientWorkspaceTimelinePresenter
                 ],
                 [
                     'icon' => 'fas fa-file-invoice-dollar',
-                    'text' => $paymentReference . ($paymentId > 0 ? ' · #' . $paymentId : ''),
+                    'text' => $paymentReference,
                 ],
             ];
             if ($paymentType !== 'adjustment' && !empty($paymentRow['payment_method'])) {

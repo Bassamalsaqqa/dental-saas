@@ -252,6 +252,8 @@ if ($canEditFinance && $openInvoiceId > 0) {
         : site_url('finance/statements?kind=patient&account=' . (int) $patient['id'] . '&task=receive');
 }
 
+$coveredCredit = isset($patient_account['net_cents']) && $patient_account['net_cents'] <= 0
+    && !empty($patient_account['credit_offer']['canApply']) && $ledgerActions->canAllocate();
 $singleInvoice = $openInvoicesCount === 1 && !empty($patientPaymentUrl) && empty($financeRetry);
 
 $patientFileFacts = [
@@ -386,6 +388,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
         <?= view('patient/partials/context_quick_drawers', [
             'patientPaymentUrl' => $patientPaymentUrl,
             'singleInvoice' => $singleInvoice,
+            'coveredCredit' => $coveredCredit,
             'offerAllocation' => $ledgerActions->canAllocate(),
             'creditOffer' => $ledgerActions->canAllocate() ? ($patient_account['credit_offer'] ?? null) : null,
             'financeRetry' => $financeRetry ?? null,
