@@ -8,8 +8,12 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
     const type = form.elements.transaction_type;
     const separate = reminder.querySelector('[data-invoice-separate]');
     if (form.elements.after_payment && separate) {
+        const preview = form.elements.payment_preview;
+        const syncPreview = () => { preview.disabled = type.value !== 'payment'; };
+        syncPreview();
+        type.addEventListener('change', syncPreview);
         const fallback = () => {
-            separate.disabled = reminder.querySelector('[data-invoice-fallback]').hidden = type.value !== 'payment';
+            separate.disabled = reminder.querySelector('[data-invoice-fallback]').hidden = preview.disabled;
             if (separate.disabled) separate.checked = false;
         };
         fallback();

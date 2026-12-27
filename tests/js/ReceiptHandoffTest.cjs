@@ -11,7 +11,7 @@ const calculator = readFileSync(join(root, 'public/assets/js/finance-calc.js'), 
 const sections = readFileSync(join(root, 'public/assets/js/studio-patient-sections.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(returning = '', {drawer = false, allocation = false, draft, approvedReturn} = {}) {
+function setup(returning = '', {drawer = false, finance = false, allocation = false, draft, approvedReturn} = {}) {
     const requests = [], drafts = [], nodes = {};
     let focused, destination;
     const element = (value = '') => Object.assign(new EventTarget(), {
@@ -36,7 +36,7 @@ function setup(returning = '', {drawer = false, allocation = false, draft, appro
         patient_id:element(returning), amount_original:element('74.00'), exchange_rate:element(''), payment_method:element('card'),
         notes:element('private reference'), paid_date:element('2026-09-11')
     };
-    if (allocation) fields.after_payment = element('distribute');
+    if (allocation) Object.assign(fields, {after_payment:element('distribute'), payment_preview:element('1')});
     fields.amount_original.type = fields.exchange_rate.type = 'number';
     form.dataset.baseCurrency = 'ILS';
     form.isConnected = true;
@@ -58,7 +58,7 @@ function setup(returning = '', {drawer = false, allocation = false, draft, appro
     const app = {requests, drafts, form, fields, choose, focus:()=>focused, destination:()=>destination,
         node:key=>nodes['[data-invoice-' + key + ']'], first:()=>nodes.ul.querySelector('button'),
         pick(id) { fields.patient_id.value = id; fields.patient_id.dispatchEvent(new Event('change')); }};
-    if (!drawer) return {...app, handoff:sandbox.window.initReceiptHandoff(form, panel)};
+    if (!drawer && !finance) return {...app, handoff:sandbox.window.initReceiptHandoff(form, panel)};
 
     let sync, hidden = true;
     const loads = [];
@@ -76,6 +76,10 @@ function setup(returning = '', {drawer = false, allocation = false, draft, appro
         getElementById:id=>id === 'patientPaymentDrawer' ? container : null});
     sandbox.MutationObserver = class { constructor(fn) { sync = fn; } observe() {} };
     sandbox.loadModule = url => new Promise((resolve, reject) => loads.push({url, resolve, reject}));
+    if (finance) {
+        sandbox.window.loadReceiptHandoff(panel);
+        return {...app, loads};
+    }
     const workspace = readFileSync(join(root, 'public/assets/js/studio-patient-workspace.js'), 'utf8');
     vm.runInNewContext(workspace.replace('import(', 'loadModule('), sandbox);
     return {...app, loads, sandbox, toggle(show) {
@@ -204,8 +208,7 @@ for (const failure of ['offline','wrong patient','restored']) {
 }
 
 test('payment fallback requires consent and clears it across type changes before import and after failure', async () => {
-    const app = setup('', {drawer:true, allocation:true});
-    app.toggle(true);
+    const app = setup('', {finance:true, allocation:true});
     const submit = () => app.form.dispatchEvent(new Event('submit', {cancelable:true}));
     const type = app.fields.transaction_type;
     const separate = app.node('separate');
@@ -220,6 +223,7 @@ test('payment fallback requires consent and clears it across type changes before
         type.value = 'invoice';
         type.dispatchEvent(new Event('change'));
         assert.equal(separate.disabled, true);
+        assert.equal(app.fields.payment_preview.disabled, true);
         assert.equal(separate.checked, false);
         assert.equal(submit(), true);
         type.value = 'payment';
