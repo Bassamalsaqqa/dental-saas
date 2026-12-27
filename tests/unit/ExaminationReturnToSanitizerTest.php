@@ -39,6 +39,38 @@ final class ExaminationReturnToSanitizerTest extends CIUnitTestCase
         $this->controller = new TestableExaminationReturnSanitizer();
     }
 
+    public function testClinicalFieldsUseLocalizedGuidanceAtBothComplaintLimits(): void
+    {
+        $type = new \ReflectionClass(Examination::class);
+        $rules = $type->getConstant('NOTE_RULES');
+        $messages = $type->getConstant('NOTE_ERRORS');
+        $language = service('language');
+        $previous = $language->getLocale();
+        try {
+            foreach (['en','ar'] as $locale) {
+                $language->setLocale($locale);
+                foreach ([$rules, $rules + ['appointment_id'=>'permit_empty|integer']] as $fields) {
+                    $validator = service('validation')->reset()->setRules($fields, $messages);
+                    self::assertFalse($validator->run(array_fill_keys(array_keys($fields), 'invalid')));
+                    self::assertSame(array_keys($fields), array_keys($validator->getErrors()));
+                    foreach ($validator->getErrors() as $message) {
+                        self::assertMatchesRegularExpression($locale === 'ar' ? '/\p{Arabic}/u' : '/^[A-Z]/', $message);
+                        self::assertStringNotContainsString('_', $message);
+                    }
+                    foreach ([0,9,10,500,501] as $length) {
+                        $data = ['patient_id'=>'1','examination_type'=>'initial','examination_date'=>'2026-12-01',
+                            'chief_complaint'=>str_repeat('x', $length)];
+                        $valid = $validator->reset()->setRules($fields, $messages)->run($data);
+                        self::assertSame($length >= 10 && $length <= 500, $valid);
+                        if (!$valid) self::assertSame(['chief_complaint'=>lang('Examination.describe_complaint')], $validator->getErrors());
+                    }
+                }
+            }
+        } finally {
+            $language->setLocale($previous);
+        }
+    }
+
     public function testDashboardAndDashboardTabArePermitted(): void
     {
         $result1 = $this->controller->testSanitizeInternalReturnTo('dashboard', ['patient', 'patients', 'examination', 'examinations', 'dashboard']);

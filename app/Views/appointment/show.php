@@ -4,8 +4,7 @@
 <?= $this->section('content') ?>
 <?php
 $returnToContext = (string) ($return_to_context ?? ('appointment/' . (int) ($appointment['id'] ?? 0)));
-// Clinical actions accept the exact visit path. Only the visit's own
-// edit and stage submissions carry the additional return to Today.
+// Only examinations belonging to this visit can carry its return to Today.
 $visitDestination = $returnToContext . (($return_to ?? '') === 'dashboard' ? '?return_to=dashboard' : '');
 $linkedExaminations = is_array($appointment_linked_examinations ?? null) ? $appointment_linked_examinations : [];
 $linkedTreatments = is_array($appointment_linked_treatments ?? null) ? $appointment_linked_treatments : [];
@@ -257,7 +256,7 @@ $verifiedEncounter = ($encounter['state'] ?? null) === 'verified';
         <?php endif ?>
         <div class="care-item-list">
             <?php if ($canReviewExams): foreach ($linkedExaminations as $row): ?>
-                <a href="<?= esc(workflow_context_url('examination/'.(int)$row['id'], $returnToContext),'attr') ?>">
+                <a href="<?= esc(workflow_context_url('examination/'.(int)$row['id'], !empty($row['for_visit']) ? $visitDestination : $returnToContext),'attr') ?>">
                     <bdi><?= esc($row['examination_id'] ?? ('#'.$row['id'])) ?></bdi>
                     <?php $kind = $row['examination_type'] ?? ''; ?>
                     <small><?= esc(in_array($kind, ['initial','periodic','emergency','follow_up'], true) ? lang('Examination.type_' . $kind) : $kind) ?> · <bdi><?= esc(formatDate($row['examination_date'] ?? '')) ?></bdi></small>

@@ -36,6 +36,10 @@ $renderer = new class {
             'appointment_date' => '2027-05-03', 'appointment_time' => '10:15:00',
             'appointment_type' => 'cleaning', 'duration' => 45, 'status' => 'checkout'];
         $return_to = 'dashboard';
+        $appointment_linked_examinations = [
+            ['id'=>75,'for_visit'=>true,'examination_date'=>'2027-05-03'],
+            ['id'=>76,'for_visit'=>false,'examination_date'=>'2027-05-02'],
+        ];
         $appointment_money_summary = ['balance_due' => $due] + $summary;
         $appointment_checkout = ['invoiceable_charge_line_ids' => [17],
             'quote' => ['total' => '25.00', 'currency' => 'USD']];
@@ -51,11 +55,18 @@ foreach (['en', 'ar'] as $locale) {
     if ($payment === 'UI.checkoutRecordPayment' || $statement === 'Finance.receiveFullHistory') {
         throw new RuntimeException("Missing $locale action label");
     }
+    $permissions = ['examinations'=>['view'=>true]];
+    $care = $renderer->render(42, 0);
+    if (!str_contains($care, 'href="/examination/75?return_to=appointment%2F91%3Freturn_to%3Ddashboard"')
+        || !str_contains($care, 'href="/examination/76?return_to=appointment%2F91"')) {
+        throw new RuntimeException("Wrong clinical return ($locale)");
+    }
     $permissions = ['finance'=>['view'=>true]];
     $linked = $renderer->render(42, 0, [
         'charged_display'=>'300.00 ILS', 'balance_due_display'=>'0.00 ILS',
         'net_settled_display'=>'—', 'credit_applied_in_display'=>'300.00 ILS',
     ]);
+    if (str_contains($linked, 'href="/examination/')) throw new RuntimeException("Unauthorized examination ($locale)");
     if (!str_contains($linked, '<dt>' . lang('Finance.creditAppliedHere') . '</dt><dd><bdi dir="ltr">300.00 ILS</bdi></dd>')
         || str_contains($linked, '<dt>' . lang('Finance.totalSettled') . '</dt>')) {
         throw new RuntimeException("Missing linked visit settlement ($locale)");

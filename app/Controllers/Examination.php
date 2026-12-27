@@ -207,6 +207,22 @@ class Examination extends BaseController
         return redirect()->to(base_url($path . '?retry=' . $token));
     }
 
+    private const NOTE_RULES = [
+        'patient_id' => 'required|integer',
+        'examination_date' => 'required|valid_date',
+        'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
+        'chief_complaint' => 'required|min_length[10]|max_length[500]',
+    ];
+
+    private const NOTE_ERRORS = [
+        'patient_id' => ['required'=>'Examination.choose_patient', 'integer'=>'Examination.choose_patient'],
+        'examination_date' => ['required'=>'Examination.enter_date', 'valid_date'=>'Examination.enter_date'],
+        'examination_type' => ['required'=>'Examination.choose_type', 'in_list'=>'Examination.choose_type'],
+        'chief_complaint' => ['required'=>'Examination.describe_complaint', 'min_length'=>'Examination.describe_complaint',
+            'max_length'=>'Examination.describe_complaint'],
+        'appointment_id' => ['integer'=>'Examination.choose_visit'],
+    ];
+
     private function saveNewExamination(?int $copyFrom = null)
     {
         $clinicId = (int) session()->get('active_clinic_id');
@@ -214,15 +230,9 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $rules = [
-            'patient_id' => 'required|integer',
-            'examination_date' => 'required|valid_date',
-            'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
-            'chief_complaint' => 'required|min_length[10]|max_length[500]',
-            'appointment_id' => 'permit_empty|integer',
-        ];
+        $rules = self::NOTE_RULES + ['appointment_id' => 'permit_empty|integer'];
 
-        if (!$this->validate($rules)) {
+        if (!$this->validate($rules, self::NOTE_ERRORS)) {
             return $this->retryNewExamination($copyFrom, $this->validator->getErrors());
         }
 
@@ -622,13 +632,6 @@ class Examination extends BaseController
                 ->with('error', lang(!empty($examination['appointment_id']) ? 'DoctorScheduleSettings.linkedPatient' : 'Examination.history_patient_locked'));
         }
 
-        $rules = [
-            'patient_id' => 'required|integer',
-            'examination_date' => 'required|valid_date',
-            'examination_type' => 'required|in_list[initial,periodic,emergency,follow_up]',
-            'chief_complaint' => 'required|min_length[10]|max_length[500]'
-        ];
-
         // The session's previous URL and old input can belong to another open note.
         $reviewed = $this->reviewedRecordRevision();
         $retry = function (array $errors = [], ?string $error = null, bool $conflict = false) use ($path, $examination, $returnTo, $query, $reviewed) {
@@ -652,7 +655,7 @@ class Examination extends BaseController
             }
             return $this->clinicalCommandFailure($path . ($query ? '?' . http_build_query($query) : ''));
         };
-        if (!$this->validate($rules)) {
+        if (!$this->validate(self::NOTE_RULES, self::NOTE_ERRORS)) {
             if (!RecordRevision::matches($reviewed, ExaminationNoteGovernanceService::revision($examination))) {
                 return $conflict();
             }
