@@ -67,6 +67,12 @@ final class StaffMilestoneTest extends TestCase
             self::assertSame(1,$xp->query('//select[@name="role"]/option[@value="3" and @selected]')->length);
             self::assertStringContainsString($locale==='ar'?'يرجى اختيار دور صالح.':'Choose a valid role.',$html);
             self::assertStringContainsString('&lt;invalid name&gt;',$html);
+            self::assertSame(1,$xp->query('//select[@name="department"]/option[@value="dental" and @selected]')->length);
+            self::assertSame(2,$xp->query('//input[@type="password" and not(@value) and (@name="password" or @name="password_confirm")]')->length);
+            self::assertStringNotContainsString('never-redisplay', $html);
+            foreach (['last_name'=>'Second "name"', 'phone'=>'0123456789', 'email'=>'staff@synthetic.invalid', 'hire_date'=>'2026-01-02'] as $field=>$expected) {
+                self::assertSame($expected, $xp->evaluate('string(//input[@name="'.$field.'"]/@value)'));
+            }
             self::assertSame('Retained <name>',$xp->query('//input[@name="first_name"]')->item(0)->getAttribute('value'));
         }
     }

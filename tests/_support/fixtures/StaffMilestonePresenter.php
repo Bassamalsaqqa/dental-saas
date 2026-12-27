@@ -32,7 +32,15 @@ function session($key=null) {
     };
     return $key === null ? $store : $store->get($key);
 }
-function old($key,$default=null) { return ['role'=>'3','first_name'=>'Retained <name>'][$key]??$default; }
+function old($key, $default=null, $escape='html') {
+    $value = [
+    'role'=>'3', 'first_name'=>'Retained <name>', 'last_name'=>'Second "name"', 'department'=>'dental',
+    'phone'=>'0123456789', 'email'=>'staff@synthetic.invalid', 'hire_date'=>'2026-01-02',
+    'password'=>'never-redisplay', 'password_confirm'=>'never-redisplay',
+][$key] ?? null;
+    if ($value === null) return $default;
+    return $escape === false ? $value : esc($value, $escape);
+}
 function view($name,$data=[]) { extract($data); ob_start(); require APPPATH.'Views/'.$name.'.php'; return ob_get_clean(); }
 function base_url($path) { return 'http://synthetic.invalid/'.$path; }
 function redirect() { return $GLOBALS['redirect']; }
