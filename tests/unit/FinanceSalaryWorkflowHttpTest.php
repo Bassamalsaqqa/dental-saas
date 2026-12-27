@@ -3501,13 +3501,20 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertGreaterThan(0,$source);
         $links = new \App\Services\ReceiptAllocation($db);
         $fixed = $rows()[1]['updated_at'];
-        foreach (['apply'=>'150.00','release'=>'90.00'] as $operation=>$expected) {
-            $terms = ['operation'=>$operation,'key'=>bin2hex(random_bytes(16)),'reason'=>'Synthetic allocation',
-                'amount'=>'200.00',($operation==='apply' ? 'target':'from')=>$id];
-            $preview = $links->execute($this->clinic,$this->actor,$source,$terms);
-            $links->execute($this->clinic,$this->actor,$source,$terms,$preview['current']);
-            self::assertSame([$expected,'100.00'],$shares());
-            self::assertSame($fixed,$rows()[1]['updated_at']);
+        $checkout = config('FinanceCheckout');
+        $previousLinks = $checkout->receiptLinksEnabled;
+        try {
+            $checkout->receiptLinksEnabled = true;
+            foreach (['apply'=>'150.00','release'=>'90.00'] as $operation=>$expected) {
+                $terms = ['operation'=>$operation,'key'=>bin2hex(random_bytes(16)),'reason'=>'Synthetic allocation',
+                    'amount'=>'200.00',($operation==='apply' ? 'target':'from')=>$id];
+                $preview = $links->execute($this->clinic,$this->actor,$source,$terms);
+                $links->execute($this->clinic,$this->actor,$source,$terms,$preview['current']);
+                self::assertSame([$expected,'100.00'],$shares());
+                self::assertSame($fixed,$rows()[1]['updated_at']);
+            }
+        } finally {
+            $checkout->receiptLinksEnabled = $previousLinks;
         }
         $this->postFinance('/finance/store', ['provider_split_mode'=>['fixed','fixed'], 'commission_review'=>'1'] + $fields)->assertRedirect();
         self::assertSame(3, $invoiceCount());
@@ -3574,6 +3581,93 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame($atCompletion === 'collected' ? '0.00' : '300.00', $payouts()[0]['provider_share_amount']);
         $save([])->assertRedirect();
         self::assertCount(1, $payouts());
+        $invoice=(int)$payouts()[0]['finance_id'];
+        ($this->invoiceSettlement($invoice))('payment','400.00',['payment_date'=>date('Y-m-d')]);
+        self::assertSame($atCompletion==='collected'?'120.00':'300.00',$payouts()[0]['provider_share_amount']);
+        self::assertSame(['400.00'],array_column($db->table('finance_payments')->where('finance_id',$invoice)->get()->getResultArray(),'amount'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    public function testHistoricalChargePreservesLegacyPercentageOrFixedSplitAfterBasisMigration(bool $withSplit): void
+    {
+        $db = $this->db;
+        $enabled = $db->fieldExists('earning_basis', 'clinic_users');
+        $hasSnapshots = $db->fieldExists('earning_basis', 'provider_payouts');
+        $hasTerms = $db->tableExists('treatment_earning_terms');
+        self::assertTrue(!$enabled || $hasSnapshots, 'Payout snapshots must precede member defaults.');
+        self::assertTrue(!$hasTerms || $enabled, 'Completion terms require member defaults.');
+        self::assertSame($enabled, (new \App\Services\ProviderEarnings($db))->enabled());
+        [$id,$line] = $this->completedChargeFixture();
+        $doctor = $this->providers[0];
+        $db->table('treatments')->where('id',$id)->update(['treating_user_id'=>$doctor]);
+        $db->table('clinical_charge_lines')->where('id',$line)->update(['net_production_amount'=>1000,'unit_price'=>1000]);
+        $base = ['patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+            'transaction_date'=>date('Y-m-d'),'payment_method'=>'cash','service_type'=>'treatment','clinical_charge_line_ids'=>[$line]];
+        $split = ['provider_split_enabled'=>'1','provider_type'=>['user'],'provider_user_id'=>[$doctor],
+            'provider_split_mode'=>['percent'],'provider_split_value'=>['30'],'provider_mark_paid_now'=>['0']];
+        $save = fn($data) => $this->postFinance('/finance/store',$base+$data);
+        $rows = fn() => $db->table('provider_payouts')->where('clinic_id',$this->clinic)->get()->getResultArray();
+        $claim = fn() => $db->table('clinical_charge_lines')->where('id',$line)->get()->getRow('finance_id');
+        if ($enabled) {
+            $this->creationRejection($save($split+['provider_earning_basis'=>['collected']]),'/finance/create');
+            self::assertNull($claim());
+            self::assertSame([], $rows());
+        }
+        $agreement = $enabled ? ['provider_split_mode'=>['fixed']] + $split : $split;
+        $save($withSplit ? $agreement : [])->assertRedirect();
+        self::assertGreaterThan(0, (int) $claim());
+        $expected = $enabled ? '30.00' : '300.00';
+        self::assertSame($withSplit ? [$expected] : [], array_column($rows(), 'provider_share_amount'));
+        $before=$rows();
+        ($this->invoiceSettlement((int)$claim()))('payment','400.00',['payment_date'=>date('Y-m-d')]);
+        self::assertSame($before,$rows());
+        if ($hasTerms) self::assertSame(0,$db->table('treatment_earning_terms')->where('clinic_id',$this->clinic)->countAllResults());
+    }
+
+    public function testFullSchemaRejectsMixedCompletionBasesAndSettlesSeparateInvoices(): void
+    {
+        $db = $this->db;
+        self::assertTrue($db->fieldExists('earning_basis', 'provider_payouts'));
+        self::assertTrue($db->fieldExists('earning_basis', 'clinic_users'));
+        self::assertTrue($db->tableExists('treatment_earning_terms'));
+        $doctor = $this->providers[0];
+        $this->allowTreatmentActions(['view','edit']);
+        $service=new \App\Services\ClinicalChargeLineService(new \App\Models\ClinicalChargeLineModel($db));
+        $ids=[];
+        foreach (['collected','completed'] as $basis) {
+            $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$doctor])->update(['earning_basis'=>$basis]);
+            $id=$this->legacyTreatment();
+            $scope=['clinic_id'=>$this->clinic,'id'=>$id];
+            $db->table('treatments')->where($scope)->update(['treating_user_id'=>$doctor,'start_date'=>date('Y-m-d')]);
+            $path="/treatment/$id";
+            $this->postFinance($path.'/complete',['record_revision'=>$this->reviewedRevision($path,'treatment-complete')])
+                ->assertJSONFragment(['success'=>true]);
+            $read=$db->table('treatments')->where($scope)->get()->getRowArray();
+            self::assertTrue($service->syncTreatmentChargeLine($this->clinic,$read,[
+                'charge_enabled'=>'1','charge_unit_price'=>'1000.00','charge_quantity'=>'1',
+                'charge_currency'=>'ILS','charge_provider_type'=>'user','charge_provider_user_id'=>$doctor,
+            ],$this->actor)['success']);
+            $ids[]=$service->getActiveForTreatment($this->clinic,$id)['id'];
+        }
+        $save=fn($lines,$basis)=>$this->postFinance('/finance/store',[
+            'patient_id'=>$this->patient,'transaction_type'=>'invoice','currency'=>'ILS','exchange_rate'=>'1',
+            'transaction_date'=>date('Y-m-d'),'payment_method'=>'cash','service_type'=>'treatment',
+            'clinical_charge_line_ids'=>$lines,'provider_split_enabled'=>'1','provider_type'=>['user'],
+            'provider_user_id'=>[$doctor],'provider_split_mode'=>['percent'],'provider_split_value'=>['30'],
+            'provider_mark_paid_now'=>['0'],'provider_earning_basis'=>[$basis]]);
+        $rows=fn()=>$db->table('provider_payouts')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        self::assertSame(lang('Finance.reviewCommissionWork'),$this->creationRejection($save($ids,'collected'),'/finance/create')['error']);
+        self::assertSame(lang('Finance.basisChanged'),$this->creationRejection($save([$ids[0]],'completed'),'/finance/create')['error']);
+        self::assertSame([], $rows());
+        self::assertSame(0,$db->table('finances')->where('clinic_id',$this->clinic)->countAllResults());
+        self::assertSame([null,null],array_column($db->table('clinical_charge_lines')->whereIn('id',$ids)->get()->getResultArray(),'finance_id'));
+        $save([$ids[0]],'collected')->assertRedirect();
+        ($this->invoiceSettlement((int)$rows()[0]['finance_id']))('payment','400.00',['payment_date'=>date('Y-m-d')]);
+        $prior=$rows()[0];
+        $save([$ids[1]],'completed')->assertRedirect();
+        self::assertSame($prior,$rows()[0]);
+        self::assertSame(['120.00','300.00'],array_column($rows(),'provider_share_amount'));
     }
 
     public function testUnledgeredPaymentIsNotProofOfDatedSettlement(): void
