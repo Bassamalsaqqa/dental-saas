@@ -24,6 +24,8 @@ function render(partial, locale) {
         foreach ([41, 82] as $id) {
             $clinic_providers[] = ['id' => $id, 'first_name' => 'نور & Test', 'last_name' => 'Same'];
         }
+        $commission_review = true;
+        $clinic_providers[1]['earning_basis'] = 'completed';
         require 'app/Views/finance/partials/' . $argv[2] . '.php';
     `, locale, partial], {cwd: root, encoding: 'utf8'});
 }
@@ -114,8 +116,10 @@ for (const [name, drawer] of [['studio_provider_allocations', false], ['provider
     test(name + ' distinguishes duplicate payees in both locales', () => {
         for (const locale of ['en', 'ar']) {
             const html = render(name, locale);
+            assert.match(html, /name="commission_review" value="1"/);
+            assert.match(html, /name="provider_earning_basis\[\]"/);
             for (const id of [41, 82]) {
-                assert.ok(html.includes(`<option data-basis="" value="${id}">نور &amp; Test Same · #${id}</option>`));
+                assert.ok(html.includes(`<option data-basis="${id === 41 ? '' : 'completed'}" value="${id}">نور &amp; Test Same · #${id}</option>`));
             }
         }
     });

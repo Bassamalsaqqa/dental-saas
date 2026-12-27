@@ -62,7 +62,7 @@ $source = shell_exec('git -C ' . escapeshellarg($root) . " show $prior:$path");
 if (!is_string($source) || $blob($source) !== '9f446f304e32a983d2a91498a9aace9b2e4e1fc3') {
     throw new RuntimeException('Historical Finance boundary unavailable');
 }
-if ($blob($current) !== '6f17f204d027c932a7cdd92a8d0a97a38964e456') {
+if ($blob($current) !== '36962de11783d1b4bf33d9f032fcb0574c90059a') {
     throw new RuntimeException('Live Finance controller differs from the reviewed CSV and settlement boundary');
 }
 

@@ -3226,6 +3226,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 'deduct' => ['300.00','-60.00','60.00'],
                 default => ['300.00','-60.00'],
             }, array_column($entries,'amount'));
+            self::assertSame($original[0], $entries[0]);
+            foreach (array_slice($entries, 1) as $correction) self::assertSame($day, $correction['paid_date']);
             $audits = $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'commission_difference'])
                 ->orderBy('id')->get()->getResultArray();
             self::assertCount($choice === 'deduct' ? 3 : 1, $audits);
@@ -3301,7 +3303,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $create = fn($basis) => $this->postFinance('/finance/store', $fields+['provider_earning_basis'=>[$basis,'']]);
         $rows = fn() => $db->table('provider_payouts')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
         $shares = fn() => array_column($rows(),'provider_share_amount');
-        $create('completed');
+        $invoiceCount = fn() => $db->table('finances')->where(['clinic_id'=>$this->clinic,'transaction_type'=>'invoice'])->countAllResults();
+        foreach ([['commission_review'=>'1'], ['provider_earning_basis'=>[1=>'']], ['provider_earning_basis'=>['completed','']]] as $invalid) {
+            $this->creationRejection($this->postFinance('/finance/store', $fields + $invalid), '/finance/create');
+            self::assertSame(0, $invoiceCount());
+        }
         self::assertSame([], $rows());
         $create('collected');
         self::assertSame(['0.00','100.00'],$shares());
@@ -3328,6 +3334,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         }
         $rejected = $this->creationRejection($create('completed'), '/finance/create');
         self::assertSame(lang('Finance.reviewCommissionWork'), $rejected['error']);
+        self::assertSame(1, $invoiceCount());
         $manual = $this->postFinance('/finance/store', array_filter($fields,
             fn($key) => !str_starts_with($key, 'provider_'), ARRAY_FILTER_USE_KEY));
         $manual->assertRedirect();
@@ -3362,10 +3369,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame([$expected,'100.00'],$shares());
             self::assertSame($fixed,$rows()[1]['updated_at']);
         }
+        $this->postFinance('/finance/store', ['provider_split_mode'=>['fixed','fixed'], 'commission_review'=>'1'] + $fields)->assertRedirect();
+        self::assertSame(3, $invoiceCount());
+        self::assertSame(['90.00','100.00','30.00','100.00'], $shares());
+        self::assertNull($rows()[2]['earning_basis']);
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith(['completed','collected',false])]
     #[\PHPUnit\Framework\Attributes\TestWith(['collected','completed',true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['completed','collected',true])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['collected','completed',false])]
     public function testCompletionTermsSurviveDelayedBilling(string $atCompletion, string $now, bool $lateCharge): void
     {
         $db = $this->db;
@@ -3384,11 +3397,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'charge_currency'=>'ILS','charge_provider_type'=>'user','charge_provider_user_id'=>$doctor,
         ], $this->actor);
         if (!$lateCharge) self::assertTrue($charge()['success']);
-        \App\Services\ClinicalWriteTransaction::run($db, function () use ($db, $scope, $read, $service) {
-            $db->table('treatments')->where($scope)->update(['status'=>'completed',
-                'end_date'=>date('Y-m-d'),'completion_date'=>date('Y-m-d H:i:s')]);
-            $service->completeTreatmentCharge($read(), null);
-        });
+        $this->allowTreatmentActions(['view','edit']);
+        $path = "/treatment/$id";
+        $this->postFinance($path.'/complete', ['record_revision'=>$this->reviewedRevision($path, 'treatment-complete')])
+            ->assertJSONFragment(['success'=>true]);
+        self::assertSame('completed', $read()['status']);
         $configure($now);
         if ($lateCharge) self::assertTrue($charge()['success']);
         $line = $service->getActiveForTreatment($this->clinic, $id);
@@ -3418,7 +3431,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $save([])->assertRedirect();
         self::assertCount(1, $payouts());
         self::assertSame($atCompletion, $payouts()[0]['earning_basis']);
-        self::assertSame($lateCharge ? '0.00' : '300.00', $payouts()[0]['provider_share_amount']);
+        self::assertSame($atCompletion === 'collected' ? '0.00' : '300.00', $payouts()[0]['provider_share_amount']);
         $save([])->assertRedirect();
         self::assertCount(1, $payouts());
     }
@@ -7699,6 +7712,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertSame($treatment['status'], json_decode($prior, true, 512, JSON_THROW_ON_ERROR)['status']);
         }
         $loginAs($cashier);
+        if (!(new \App\Services\ProviderEarnings($db))->enabled()) {
+            unset($invoiceInput['provider_earning_basis']);
+        } elseif (!$db->tableExists('treatment_earning_terms')) {
+            $this->creationRejection($this->postFinance('/finance/store', $invoiceInput), '/finance/create');
+            self::assertSame(0, $db->table('finances')->where(['clinic_id'=>$clinic, 'transaction_type'=>'invoice'])->countAllResults());
+            self::assertNull($row('clinical_charge_lines')['finance_id']);
+            $invoiceInput['provider_split_mode'] = ['fixed'];
+        }
         $this->postFinance('/finance/store', $invoiceInput)->assertRedirect();
         $invoice = $row('finances', ['transaction_type'=>'invoice']);
         self::assertSame($cashier, (int) $invoice['created_by']);
@@ -7794,6 +7815,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $share = $row('provider_payouts', ['finance_id'=>$invoice['id']]);
         self::assertSame($cashier, (int) $share['created_by']);
         self::assertSame($doctor, (int) $share['provider_user_id']);
+        self::assertSame($invoiceInput['provider_split_mode'][0], $share['split_mode']);
         self::assertSame(20.0, (float) $share['provider_share_amount']);
         $payout = $settle('provider_payment', (int) $share['id'], '/finance/payouts/'.$share['id'].'/payments', '20.00', 'paid_date');
         self::assertSame(0.0, (float) $row('provider_payouts')['provider_balance_due']);

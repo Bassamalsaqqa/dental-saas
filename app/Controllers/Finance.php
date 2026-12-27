@@ -812,7 +812,11 @@ class Finance extends BaseController
                 $basis = $providerType === 'user'
                     ? $agreements::percentageBasis($providerUserId, $membership['earning_basis'], $charges)
                     : 'collected';
-                $reviewed = $this->requestArrayValue('provider_earning_basis', $index, $charges && $providerType === 'user' ? null : $basis);
+                // Earlier clients omitted the entire column for manual entries.
+                $legacy = !$charges && $this->request->getPost('commission_review') === null
+                    && $this->request->getPost('provider_earning_basis') === null;
+                $reviewed = $this->requestArrayValue('provider_earning_basis', $index,
+                    $legacy || $providerType !== 'user' ? $basis : null);
                 if ($reviewed !== $basis) {
                     throw new \DomainException(lang('Finance.basisChanged'));
                 }
@@ -1035,6 +1039,7 @@ class Finance extends BaseController
             'can_access_finance_reports' => $reports,
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
             'receipt_day' => $receiptDay,
+            'commission_review' => (new \App\Services\ProviderEarnings($this->db))->enabled(),
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'daily_receipts' => $receipts,
             // Studio handles current-page CSV and print in studio-money.js.
@@ -1103,6 +1108,7 @@ class Finance extends BaseController
         );
 
         $data = $choices + [
+            'commission_review' => (new \App\Services\ProviderEarnings($this->db))->enabled(),
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
             'incomeRoute' => $income,
             'title' => 'New Financial Transaction',

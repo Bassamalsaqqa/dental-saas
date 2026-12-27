@@ -74,4 +74,7 @@ foreach ($providerOptions as $index=>$option) {
         $providerOptions[$index]['label'] .= ' · #'.$option['id'];
     }
 }
-$showBasis = empty($provider_payouts) && !empty($providerOptions[0]['basis']);
+$showBasis = empty($provider_payouts) && !empty($commission_review);
+if ($showBasis): ?>
+<input type="hidden" name="commission_review" value="1">
+<?php endif;

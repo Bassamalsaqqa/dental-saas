@@ -1,4 +1,5 @@
 <?php
+$commission_review = !empty($commission_review);
 $contextual = !empty($contextual);
 $selectedPatient = $selected_patient ?? (!empty($patients[0]) ? $patients[0] : null);
 $transactionTypePreset = (string) ($transaction_type_preset ?? '');
@@ -184,7 +185,7 @@ $showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examina
         <textarea name="service_details" rows="3" class="<?= esc($inputClass) ?>" placeholder="<?= esc(lang('Finance.serviceDetailsPlaceholder')) ?>"><?= esc($previous('service_details')) ?></textarea>
     </div>
 
-    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $isRtlPartial, $idPrefix, $financeRetry): string {
+    <?php $advancedDetailsBody = static function () use ($picker, $previous, $fieldId, $inputClass, $baseCurrency, $clinic_providers, $commission_review, $isRtlPartial, $idPrefix, $financeRetry): string {
         ob_start();
         ?>
         <div class="context-field-stack">
@@ -209,6 +210,7 @@ $showOptionalDetails = ($advance && !empty($financeRetry)) || $previous('examina
                 </div>
             </div>
             <?= view('finance/partials/provider_split_section', [
+                'commission_review' => $commission_review,
                 'clinic_providers' => $clinic_providers ?? [],
                 'provider_payouts' => [],
                 'providerDraft' => \App\Services\ProviderAllocationInput::restoredCreateDraft($picker, $financeRetry),
