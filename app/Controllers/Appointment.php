@@ -834,6 +834,12 @@ class Appointment extends BaseController
             'return_to' => $returnTo
         ];
 
+        if ($canViewFinance && has_permission('finance', 'edit') && ($checkout['summary']['balance_due'] ?? 0) > 0) {
+            $invoices = array_filter($checkout['money_trail']['finance_rows'] ?? [],
+                static fn($row) => $row['transaction_type'] === 'invoice');
+            $data['creditOffer'] = (new \App\Services\ReceiptAllocation($this->db))->creditOffer(
+                (int)$clinicId, $patientId, array_column($invoices, 'id'));
+        }
         return $this->view('appointment/show', $data);
     }
 

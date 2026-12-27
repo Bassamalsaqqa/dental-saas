@@ -919,7 +919,7 @@ class Patient extends BaseController
                     static fn($value) => !is_string($value) || strlen($value) > 1000)) {
                 return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
             }
-            $exact = isset($held['revision']) && ($input['confirm'] ?? null) === '1'
+            $exact = !isset($input['suggest']) && isset($held['revision']) && ($input['confirm'] ?? null) === '1'
                 && $draft['amounts'] === $held['draft']['amounts'] && $draft['reason'] === $held['draft']['reason']
                 && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice'];
             if (!$exact && !empty($held['retry'])) {
@@ -952,31 +952,34 @@ class Patient extends BaseController
         if (!$unit || !$service::correctionsAvailable($db)) {
             return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $unit ? 'writesDisabled' : 'locked');
         }
-        $trail = (new MoneyTrailService($db, false))->forPatient($clinic, $id, true);
-        $documents = MoneyTrailService::patientFinanceRows($trail);
-        [$credits] = $service->patientCreditState($clinic, $documents, $today, $trail['payment_rows']);
-        $sources = $service::creditSources($documents, $credits, $unit);
+        $target = $draft['invoice'] ?? $this->request->getGet('invoice');
+        $invoiceId = \App\Services\ClinicSchedulingSettings::positiveInt($target);
+        if ($target !== null && !$invoiceId) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+        }
+        $sources = $service->availableSources($clinic, $id, $unit, $today);
+        $available = array_sum(array_column($sources, 'free'));
+        $limited = count($sources) > $service::MAX_LEG_COUNT;
+        $sources = array_slice($sources, 0, $service::MAX_LEG_COUNT, true);
         $choices = $service->annotateChoices($clinic, $id, $unit, $today,
-            (new \App\Services\FinanceStatementReadService($db))->openInvoices($clinic, $id, $unit, $page, true));
+            (new \App\Services\FinanceStatementReadService($db))->openInvoices($clinic, $id, $unit, $page, true, $invoiceId));
         $invoices = array_column(array_filter($choices['rows'], static fn($row) => $row['eligible']), null, 'id');
+        if ($invoiceId && !isset($invoices[$invoiceId])) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+        }
         $page = $choices['page'];
         $pages = $choices['pages'];
         $key = bin2hex(random_bytes(16));
         $terms = null;
         if ($sources && $invoices) {
-            $first = array_key_first($invoices);
-            $due = \App\Services\InvoiceCorrectionMoney::nonNegative($invoices[$first]['due']);
-            $ambiguous = count($sources) > 1 && array_sum(array_column($sources, 'free')) > $due;
-            $tooMany = count($sources) > $service::MAX_LEG_COUNT;
-            $sources = array_slice($sources, 0, $service::MAX_LEG_COUNT, true);
-            if (!$draft) {
-                $draft = ['invoice'=>(string)$first, 'reason'=>lang('ReceiptLink.creditReason'), 'note'=>'', 'amounts'=>[]];
-                foreach ($sources as $source=>$row) {
-                    $draft['amounts'][$source] = $ambiguous || $tooMany ? '' : \App\Services\InvoiceCorrectionMoney::decimal(min($row['free'], $due));
-                }
-                if ($ambiguous || $tooMany) $message = $tooMany ? 'creditLimit' : 'creditChoose';
-            } elseif (!isset($invoices[$draft['invoice']]) || array_diff_key($draft['amounts'], $sources)) {
+            $invoiceId ??= array_key_first($invoices);
+            $due = \App\Services\InvoiceCorrectionMoney::nonNegative($invoices[$invoiceId]['due']);
+            if ($draft && array_diff_key($draft['amounts'], $sources)) {
                 return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            }
+            if (!$draft || ($input['suggest'] ?? null) === '1') {
+                $draft ??= ['invoice'=>(string)$invoiceId, 'reason'=>lang('ReceiptLink.creditReason'), 'note'=>''];
+                $draft['amounts'] = $service::suggestedAmounts($sources, $due);
             }
             $draft['amounts'] = array_replace(array_fill_keys(array_keys($sources), ''), $draft['amounts']);
             $splits = [];
@@ -1010,7 +1013,7 @@ class Patient extends BaseController
             $message ??= 'noEligibleActions';
         }
         $title = lang('ReceiptLink.applyCredit');
-        $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages');
+        $display = compact('title', 'unit', 'sources', 'invoices', 'review', 'page', 'pages', 'available', 'limited');
         if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
             + ['revision'=>$review['current'] ?? null, 'expires'=>time() + 600], 600);
         return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
@@ -1258,12 +1261,6 @@ class Patient extends BaseController
             $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
                 $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $receiptCredits
             );
-            if ($ledgerLoaded && $access['edit'] && $patientAccount['eligible'] && array_filter($receiptCredits)
-                && $receipts::correctionsAvailable($historyDb)) {
-                $unit = (new \App\Services\FinanceBookedCurrency($historyDb))->reportingUnit((int)$clinicId);
-                $patientAccount['can_apply_credit'] = $unit && $receipts::creditSources($finances, $receiptCredits, $unit)
-                    && $receipts->hasCreditDestination((int)$clinicId, (int)$id, $unit, $clinicToday, $patientAccount['eligible']);
-            }
             if ($ledgerLoaded && $financeSettlements
                 && !session('global_mode') && $access['edit']) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>
@@ -1293,6 +1290,11 @@ class Patient extends BaseController
             $odontogram = [];
         }
         $whatsAppIdentity = $this->patientWhatsAppModel->findByPatient((int) $clinicId, (int) $id);
+        if ($canViewFinance && $access['edit'] && !empty($patientAccount['eligible']) && !$financeRetry) {
+            $receipts ??= new \App\Services\ReceiptAllocation($historyDb);
+            $patientAccount['credit_offer'] = $receipts->creditOffer((int)$clinicId, (int)$id,
+                array_keys($patientAccount['eligible']), $ledgerLoaded ? [$finances, $receiptCredits] : null);
+        }
         $data = [
             'title' => 'Patient Details - ' . $patient['first_name'] . ' ' . $patient['last_name'],
             'clinic_today' => $clinicToday,

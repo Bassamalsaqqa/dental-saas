@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../../public/assets/js/studio-finance-controls.js'), 'utf8');
 
 // Execute the production bindings: opening an existing dialog must never submit a payment.
-function openFromHash({ hash = '#record-payment', trigger = true, modal = true, disabled = false, ariaDisabled = null, confirmed = false, reviewing = false, pending = false } = {}) {
+function openFromHash({ credit = false, hash = '#record-payment', trigger = true, modal = true, disabled = false, ariaDisabled = null, confirmed = false, reviewing = false, pending = false } = {}) {
   const callbacks = new Map(), calls = [], replacements = [], focused = [];
   const body = {};
   const current = confirmed ? 'settlement-result' : reviewing ? 'payment-history' : null;
@@ -16,6 +16,8 @@ function openFromHash({ hash = '#record-payment', trigger = true, modal = true, 
   };
   const location = { hash, pathname: '/finance/17', search: '?return_to=patient%2F3%3Ftab%3Dfinances' };
   const button = trigger ? { disabled, getAttribute: () => ariaDisabled,
+    parentElement: {querySelector: selector => credit && selector === '[data-credit-offer]' ?
+      {focus() { focused.push('credit'); }} : null},
     dataset: pending ? { settlementReview: 'review-91' } : {},
     closest: () => ({ focus() { focused.push('earlier-receipt'); }, scrollIntoView() {} })
   } : null;
@@ -35,6 +37,16 @@ function openFromHash({ hash = '#record-payment', trigger = true, modal = true, 
   callbacks.get('pageshow')({ persisted: false });
   return { calls, button, replacements, focused };
 }
+test('credit precedes the cash modal while recovery keeps focus', () => {
+  const result = openFromHash({credit:true});
+  assert.deepEqual(result.calls, []);
+  assert.deepEqual(result.focused, ['credit']);
+  for (const state of ['pending', 'confirmed', 'reviewing']) {
+    const recovered = openFromHash({credit:true, [state]:true});
+    assert.deepEqual(recovered.calls, []);
+    assert.ok(recovered.focused.length && !recovered.focused.includes('credit'));
+  }
+});
 const retained = openFromHash({pending:true});
 assert.deepEqual(retained.calls, []);
 assert.deepEqual(retained.focused, ['earlier-receipt', 'earlier-receipt']);
@@ -114,3 +126,22 @@ for (const confirmed of [false, true]) {
   assert.deepEqual(landOnReceipt(selected, { confirmed, persisted: true }), [], 'Preserve a restored tab');
 }
 console.log('FinancePaymentEntryTest: permitted entry opens once; missing/disabled controls and unrelated fragments do not open.');
+
+test('editing a reviewed credit invalidates confirmation, exact recovery stays read-only', () => {
+  const script = fs.readFileSync(require('node:path').join(__dirname, '../../app/Views/patient/credit.php'), 'utf8')
+    .split('<script>')[1].split('</script>')[0];
+  for (const retry of [false, true]) {
+    const form = new EventTarget();
+    const preview = {closest: () => form, hidden:false};
+    const button = {value:'1', dataset:{reviewLabel:'review'}};
+    const changed = {hidden:true}, suggest = {hidden:true};
+    form.querySelector = key => ({'input[readonly]':retry, '[data-review-label]':button,
+      '[data-credit-changed]':changed, '[data-suggest]':suggest})[key];
+    vm.runInNewContext(script, {document:{querySelector: () => preview}});
+    form.dispatchEvent(new Event('input'));
+    assert.equal(button.value, retry ? '1' : '0');
+    assert.equal(preview.hidden, !retry);
+    assert.equal(changed.hidden, retry);
+    assert.equal(suggest.hidden, retry);
+  }
+});

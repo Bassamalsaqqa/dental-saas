@@ -387,6 +387,7 @@ include APPPATH.'Views/patient/partials/history_pages.php';
             'patientPaymentUrl' => $patientPaymentUrl,
             'singleInvoice' => $singleInvoice,
             'offerAllocation' => $ledgerActions->canAllocate(),
+            'creditOffer' => $ledgerActions->canAllocate() ? ($patient_account['credit_offer'] ?? null) : null,
             'financeRetry' => $financeRetry ?? null,
             'patient' => $patient,
             'is_rtl' => $isRtl,

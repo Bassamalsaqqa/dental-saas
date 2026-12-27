@@ -460,6 +460,11 @@ final class ReceiptAllocation
     {
         $grouped = [];
         foreach ($payments as $row) $grouped[$row['finance_id']][] = $row;
+        return $this->projectedCreditState($clinic, $documents, $today, $grouped);
+    }
+
+    private function projectedCreditState(int $clinic, array $documents, string $today, array $grouped): array
+    {
         $restrictions = $this->batchLedgerRestrictions($clinic, $documents, $today, $grouped);
         return [$this->patientCredits($clinic, $documents, $today, $restrictions), $restrictions, $grouped];
     }
@@ -476,14 +481,68 @@ final class ReceiptAllocation
         return $sources;
     }
 
-    public function hasCreditDestination(int $clinic, int $patient, string $unit, string $today, array $eligible): bool
+    /** Read only receipts and their evidence. No clinical trail, invoice ledger or payout history. */
+    public function availableSources(int $clinic, int $patient, string $unit, string $today): array
     {
-        foreach (array_chunk(array_keys($eligible), 100) as $ids) {
+        $projection = new StandaloneReceiptProjection($this->db);
+        $booking = (new FinanceBookedCurrency($this->db))->document($clinic, 'f.id', 'f.created_at');
+        $last = 0;
+        $sources = [];
+        do {
+            $rows = $this->db->table('finances f')->select('f.*')->select($booking.' AS booked_currency', false)
+                ->where(['f.clinic_id'=>$clinic, 'f.patient_id'=>$patient, 'f.transaction_type'=>'payment',
+                    'f.currency'=>$unit, 'f.payment_status'=>'paid', 'f.id >'=>$last])
+                ->groupStart()->where('f.expense_category', null)->orWhere('f.expense_category !=', 'inventory_cogs')->groupEnd()
+                ->orderBy('f.id')->limit(500)->get()->getResultArray();
+            if (!$rows) break;
+            $last = (int)end($rows)['id'];
+            $children = $projection->ledgerPayments($rows, $clinic);
+            $documents = $projection->withBalances($rows, $clinic, $children);
+            [$credits] = $this->projectedCreditState($clinic, $documents, $today, $children);
+            $sources += self::creditSources($documents, $credits, $unit);
+        } while (count($rows) === 500);
+        uksort($sources, static fn($a, $b) => [$sources[$a]['date'], $a] <=> [$sources[$b]['date'], $b]);
+        return $sources;
+    }
+
+    public static function suggestedAmounts(array $sources, int $due): array
+    {
+        $amounts = [];
+        foreach ($sources as $id=>$source) {
+            $use = min($due, $source['free']);
+            $amounts[$id] = $use ? Money::decimal($use) : '';
+            $due -= $use;
+        }
+        return $amounts;
+    }
+
+    /** Only finance viewers with edit authority reach these collection controls. */
+    public function creditOffer(int $clinic, int $patient, array $invoiceIds, ?array $ledger = null): ?array
+    {
+        if (!$invoiceIds || $patient <= 0 || !self::correctionsAvailable($this->db)) return null;
+        $access = new PermissionService($this->db);
+        $actor = (int)session('user_id');
+        if (!$access->allowsClinicWork($actor, $clinic)) return null;
+        $unit = (new FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+        if (!$unit) return null;
+        $today = ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate();
+        $sources = $ledger ? self::creditSources($ledger[0], $ledger[1], $unit)
+            : $this->availableSources($clinic, $patient, $unit, $today);
+        if (!$sources) return null;
+        $targets = [];
+        foreach (array_chunk($invoiceIds, 100) as $ids) {
             $rows = array_map(static fn($id) => ['id'=>$id], $ids);
             $choices = $this->annotateChoices($clinic, $patient, $unit, $today, compact('rows'));
-            if (in_array(true, array_column($choices['rows'], 'eligible'), true)) return true;
+            foreach ($choices['rows'] as $row) {
+                if ($row['eligible']) $targets[] = (int)$row['id'];
+            }
         }
-        return false;
+        if (!$targets) return null;
+        $available = array_sum(array_column($sources, 'free'));
+        return compact('patient', 'targets', 'unit') + [
+            'available'=>$available <= Money::MAX_CENTS ? Money::decimal($available) : null,
+            'canApply'=>$access->hasPermission($actor, 'patients', 'view'),
+        ];
     }
 
     /** Verify required engine, enum, unique keys and complete MariaDB CHECK clauses. */

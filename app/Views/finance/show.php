@@ -352,8 +352,10 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         'refund' => [$showFinanceForms && $isInvoice && !empty($reversible) && !empty($can_reverse) && ($refundable_cash ?? 0) > 0, 'refundModal', 'recordRefund', 'anotherRefund'],
     ];
     $settlementReview ??= [];
+    $creditOffer ??= null;
+    if ($creditOffer) $ui['recordPayment'] = lang('ReceiptLink.receiveNewPayment');
     $renderEntryAction = static function (string $operation) use (
-        $entryActions, $settlementReview, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui, $selectedReceiptId
+        $entryActions, $settlementReview, $creditOffer, $entryRows, $isInvoice, $receiptSummary, $relatedPartyValue, $patient, $ui, $selectedReceiptId
     ): void {
         [$enabled, $modalId, $usualLabel, $nextLabel] = $entryActions[$operation];
         if (!$enabled) return;
@@ -380,8 +382,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <?php endif ?>
         <?php endif ?>
         <?php if (($operation !== 'refund' || !$selectedReceiptId) && (!$review || isset($review['token']))): ?>
+            <?php if ($operation === 'payment' && $creditOffer): ?>
+                <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer]) ?>
+            <?php endif ?>
             <button type="button" <?= $operation === 'payment' ? 'id="record-payment"' : '' ?>
-                    class="button <?= $operation === 'payment' ? 'primary' : 'secondary' ?>" data-finance-open="<?= $modalId ?>"
+                    class="button <?= $operation === 'payment' && !$creditOffer ? 'primary' : 'secondary' ?>" data-finance-open="<?= $modalId ?>"
                     <?php if ($review): ?>data-settlement-review="<?= esc($review['token'], 'attr') ?>"<?php endif ?>>
                 <?= esc($previous ? lang('Finance.' . $nextLabel) : $ui[$usualLabel]) ?>
             </button>

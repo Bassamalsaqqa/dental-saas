@@ -629,6 +629,12 @@
       reviewEntry?.focus({preventScroll:true});
       return;
     }
+    const credit = !provider && trigger?.parentElement?.querySelector('[data-credit-offer]');
+    if (credit && !trigger.disabled) {
+      consumeFragment();
+      credit.focus();
+      return;
+    }
     if (trigger && !trigger.disabled && trigger.getAttribute('aria-disabled') !== 'true'
         && modal?.matches('[data-finance-modal-root]') && typeof window.openFinanceModal === 'function') {
       consumeFragment();
@@ -637,10 +643,10 @@
   });
 
   document.addEventListener('click', event => {
-    const back = event.target.closest('[data-receipt-back]');
+    const back = event.target.closest('[data-receipt-back], [data-credit-review]');
     if (back && !back.disabled) {
       const modal = back.closest('dialog');
-      const target = new URL(back.dataset.receiptBack, location.href);
+      const target = new URL(back.dataset.creditReview || back.dataset.receiptBack, location.href);
       if (target.origin !== location.origin || !modal?.open || !window.StudioFinanceTask) return;
       // Respect pending writes, reconciliation and confirmation for changed fields.
       window.StudioFinanceTask.requestClose(modal.id).then(() => {

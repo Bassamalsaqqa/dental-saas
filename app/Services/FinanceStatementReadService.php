@@ -197,7 +197,7 @@ final class FinanceStatementReadService
      * Use the dated projection so receipts, corrections and links count exactly once.
      * The payment writer rechecks the chosen invoice and currency under lock.
      */
-    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1, bool $oldestFirst = false): array
+    public function openInvoices(int $clinic, int $patient, string $unit, int $page = 1, bool $oldestFirst = false, ?int $target = null): array
     {
         if ($clinic <= 0 || $patient <= 0) {
             throw new \InvalidArgumentException('Missing receipt scope.');
@@ -230,13 +230,18 @@ final class FinanceStatementReadService
         // Receipt allocation starts with the oldest dated debt. Keep statement navigation unchanged.
         $order = $oldestFirst ? 'document_date IS NULL, document_date ASC, id ASC' : 'document_date DESC, id DESC';
         // Retain one summary row for a patient with only uncertain or incompatible invoices.
-        $sql = "SELECT * FROM (
-                SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, {$order}) seq,
+        // Find the requested invoice in the same ranked snapshot, even beyond page one.
+        $pageIndex = "LEAST({$index},FLOOR((eligible_count-1)/{$size}))";
+        $ranked = "SELECT c.*, ROW_NUMBER() OVER (ORDER BY eligible DESC, {$order}) seq,
                     SUM(eligible) OVER () eligible_count,
                     SUM(IF(eligible,due,0)) OVER () eligible_total,
                     MAX(uncertain) OVER () has_uncertain, MAX(incompatible) OVER () has_incompatible
-                FROM ({$classified}) c
-            ) ranked WHERE (eligible AND FLOOR((seq-1)/{$size})=LEAST({$index},FLOOR((eligible_count-1)/{$size})))
+                FROM ({$classified}) c";
+        if ($target !== null) {
+            $ranked = "SELECT r.*, MAX(IF(eligible AND id={$target},seq,NULL)) OVER () target_seq FROM ({$ranked}) r";
+            $pageIndex = "FLOOR((target_seq-1)/{$size})";
+        }
+        $sql = "SELECT * FROM ({$ranked}) ranked WHERE (eligible AND FLOOR((seq-1)/{$size})={$pageIndex})
                 OR (eligible_count=0 AND seq=1) ORDER BY seq LIMIT {$size}";
         $batch = $this->db->query($sql)->getResultArray();
         if (!$batch) {
@@ -245,7 +250,7 @@ final class FinanceStatementReadService
         $summary = $batch[0];
         $count = (int) $summary['eligible_count'];
         $pages = max(1, (int) ceil($count / $size));
-        $page = min($pages, $index + 1);
+        $page = 1 + intdiv((int)$summary['seq'] - 1, $size);
         $rows = [];
         foreach ($batch as $row) {
             if ($row['eligible']) {

@@ -4,10 +4,13 @@ use App\Services\ProviderCurrencySummary;
 
 helper('asset');
 $t = static fn(string $key): string => esc(lang('ReceiptLink.'.$key));
-$money = static fn(int $cents): string => esc(ProviderCurrencySummary::native(Money::decimal($cents), $unit));
+$money = static fn(int $cents): string => esc(ProviderCurrencySummary::native(
+    $cents <= Money::MAX_CENTS ? Money::decimal($cents) : null, $unit));
 $path = 'patient/'.(int)$patient['id'].'/credit';
 $back = site_url($return).'#account-credit';
 $retry = !empty($retry);
+$available ??= array_sum(array_column($sources, 'free'));
+$limited ??= count($sources) === \App\Services\ReceiptAllocation::MAX_LEG_COUNT;
 ?>
 <?= $this->extend('layouts/studio') ?>
 <?= $this->section('styles') ?>
@@ -49,44 +52,59 @@ $retry = !empty($retry);
                 <?php endforeach ?>
             </select>
         </div>
-        <?php if ($message !== 'creditChoose'): ?><p><?= $t('creditChoose') ?></p><?php endif ?>
-        <div class="form-grid">
-            <?php foreach ($sources as $id=>$source): ?>
-                <div class="form-field">
-                    <label for="credit-<?= (int)$id ?>"><?= $t('receipt') ?> <bdi><?= esc($source['number']) ?></bdi>
-                        · <bdi dir="ltr"><?= esc($source['date']) ?></bdi>
-                        · <?= $t('available') ?> <bdi dir="ltr"><?= $money($source['free']) ?></bdi>
-                    </label>
-                    <input type="text" dir="ltr" inputmode="decimal" maxlength="13" id="credit-<?= (int)$id ?>"
-                           name="amounts[<?= (int)$id ?>]" value="<?= esc($draft['amounts'][$id], 'attr') ?>" <?= $retry ? 'readonly' : '' ?>>
-                </div>
-            <?php endforeach ?>
-            <?php foreach (['reason'=>'creditWhy', 'note'=>'noteOptional'] as $field=>$label): ?>
-                <div class="form-field">
-                    <label for="credit-<?= $field ?>"><?= $t($label) ?></label>
-                    <input dir="auto" id="credit-<?= $field ?>" name="<?= $field ?>" value="<?= esc($draft[$field], 'attr') ?>"
-                           <?= $field === 'reason' ? 'required maxlength="240"' : 'maxlength="160"' ?> <?= $retry ? 'readonly' : '' ?>>
-                </div>
-            <?php endforeach ?>
-        </div>
+        <p><?= $t('availableCredit') ?> <strong><bdi dir="ltr"><?= $money($available) ?></bdi></strong></p>
+        <?php if ($limited): ?><p class="form-notice"><?= $t('creditLimit') ?></p><?php endif ?>
         <?php if ($review): ?>
-            <section tabindex="-1" aria-labelledby="credit-preview-title" <?= $message ? '' : 'autofocus' ?> data-credit-preview>
-                <h2 id="credit-preview-title"><?= $t('creditAfterTitle') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
-                <?php foreach ($review['sources'] as $receipt):
-                    $left = Money::cents($receipt['available_after']);
-                    $used = Money::cents($receipt['available_before']) - $left; ?>
-                    <p><?= $t('receipt') ?> <bdi><?= esc($receipt['number']) ?></bdi>
-                        · <?= $t('creditUsed') ?> <bdi dir="ltr"><?= $money($used) ?></bdi>
-                        · <?= $t('creditLeft') ?> <bdi dir="ltr"><?= $money($left) ?></bdi></p>
-                <?php endforeach ?>
-                <p><?= $t('invoice') ?> <bdi><?= esc($review['change']['number']) ?></bdi>
-                    · <?= $t('creditBefore') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['before'])) ?></bdi>
-                    · <?= $t('creditAfterValue') ?> <bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></p>
+            <section aria-labelledby="credit-preview-title" data-credit-preview>
+                <h2 id="credit-preview-title"><?= $t('creditProposal') ?> · <bdi dir="ltr"><?= $money($review['total']) ?></bdi></h2>
+                <p><?= $t('creditDue') ?> <strong><bdi dir="ltr"><?= $money(Money::cents($review['change']['after'])) ?></bdi></strong>
+                    · <?= $t('creditLeft') ?> <strong><bdi dir="ltr"><?= $money($available - $review['total']) ?></bdi></strong></p>
+                <?php if (count($sources) > 1 && $available > $review['total']): ?>
+                    <?php foreach (array_slice(array_intersect_key($sources, $review['sources']), 0, 3, true) as $id=>$source): ?>
+                        <p><?= $t('receipt') ?> <bdi><?= esc($source['number']) ?></bdi>
+                            · <?= $t('creditUsed') ?> <bdi dir="ltr"><?= $money($source['free'] - Money::cents($review['sources'][$id]['available_after'])) ?></bdi></p>
+                    <?php endforeach ?>
+                    <?php if (count($review['sources']) > 3): ?><p><?= $t('creditDistribution') ?> · <?= count($review['sources']) ?> <?= $t('receipt') ?></p><?php endif ?>
+                <?php endif ?>
+                <p><?= $t('creditNet') ?></p>
             </section>
+            <p hidden role="status" data-credit-changed><?= $t('creditChanged') ?></p>
         <?php endif ?>
+        <?php if (count($sources) > 1): ?><p><?= $t('creditOrder') ?></p><?php endif ?>
+        <details <?= !$review || $retry ? 'open' : '' ?>>
+            <summary><?= $t('creditDistribution') ?></summary>
+            <?php if (!$retry): ?><p><?= $t('creditChoose') ?></p><?php endif ?>
+            <div class="form-grid">
+                <?php foreach ($sources as $id=>$source): ?>
+                    <div class="form-field">
+                        <label for="credit-<?= (int)$id ?>"><?= $t('receipt') ?> <bdi><?= esc($source['number']) ?></bdi>
+                            · <bdi dir="ltr"><?= esc($source['date']) ?></bdi>
+                            · <?= $t('available') ?> <bdi dir="ltr"><?= $money($source['free']) ?></bdi>
+                        </label>
+                        <input type="text" dir="ltr" inputmode="decimal" maxlength="13" id="credit-<?= (int)$id ?>"
+                               name="amounts[<?= (int)$id ?>]" value="<?= esc($draft['amounts'][$id], 'attr') ?>" <?= $retry ? 'readonly' : '' ?>>
+                    </div>
+                <?php endforeach ?>
+            </div>
+        </details>
+        <details <?= !$review || $retry || $draft['note'] !== '' ? 'open' : '' ?>>
+            <summary><?= $t('creditDetails') ?></summary>
+            <div class="form-grid">
+                <?php foreach (['reason'=>'creditWhy', 'note'=>'noteOptional'] as $field=>$label): ?>
+                    <div class="form-field">
+                        <label for="credit-<?= $field ?>"><?= $t($label) ?></label>
+                        <input dir="auto" id="credit-<?= $field ?>" name="<?= $field ?>" value="<?= esc($draft[$field], 'attr') ?>"
+                               <?= $field === 'reason' ? 'required maxlength="240"' : 'maxlength="160"' ?> <?= $retry ? 'readonly' : '' ?>>
+                    </div>
+                <?php endforeach ?>
+            </div>
+        </details>
         <footer class="management-actions">
             <button class="button primary" type="submit" name="confirm" value="<?= $review ? '1' : '0' ?>"
                     data-review-label="<?= $t('creditReview') ?>"><?= $t($retry ? 'creditRetry' : ($review ? 'confirmCredit' : 'creditReview')) ?></button>
+            <?php if (!$retry): ?>
+                <button class="button secondary" type="submit" name="suggest" value="1" data-suggest <?= $review ? 'hidden' : '' ?>><?= $t('creditSuggest') ?></button>
+            <?php endif ?>
             <a class="button secondary" href="<?= esc($back, 'attr') ?>"><?= $t('cancel') ?></a>
         </footer>
     </form>
@@ -102,6 +120,8 @@ $retry = !empty($retry);
     const button = form.querySelector('[data-review-label]');
     form.addEventListener('input', () => {
         preview.hidden = true;
+        form.querySelector('[data-credit-changed]').hidden = false;
+        form.querySelector('[data-suggest]').hidden = false;
         button.value = '0';
         button.textContent = button.dataset.reviewLabel;
     }, {once: true});

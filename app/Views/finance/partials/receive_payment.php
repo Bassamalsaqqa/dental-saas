@@ -47,6 +47,7 @@
                     <?php
                     $from = 'finance/statements?' . http_build_query(['kind' => 'patient', 'task' => 'receive',
                         'account' => $filters['account'], 'page' => $page]);
+                    $offerHere = in_array((int)$row['id'], $creditOffer['targets'] ?? [], true);
                     $invoice = workflow_context_url('finance/' . $row['id'], $from);
                     ?>
                     <li>
@@ -56,8 +57,11 @@
                             </a>
                             <div><?= esc(lang('Finance.remainingNow')) ?> <strong><bdi dir="ltr"><?= esc($row['due'] . ' ' . $open['currency']) ?></bdi></strong></div>
                         </div>
-                        <a class="button primary" href="<?= esc($invoice . '#record-payment', 'attr') ?>" <?= $single ? 'autofocus' : '' ?> aria-describedby="receive-patient receive-invoice-<?= (int) $row['id'] ?>">
-                            <?= esc(lang('Finance.receiveInvoicePayment')) ?>
+                        <?php if ($offerHere): ?>
+                            <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['target'=>$row['id'], 'focus'=>$single]]) ?>
+                        <?php endif ?>
+                        <a class="button <?= $offerHere ? 'secondary' : 'primary' ?>" href="<?= esc($invoice . '#record-payment', 'attr') ?>" <?= $single && !$offerHere ? 'autofocus' : '' ?> aria-describedby="receive-patient receive-invoice-<?= (int) $row['id'] ?>">
+                            <?= esc(lang($offerHere ? 'ReceiptLink.receiveNewPayment' : 'Finance.receiveInvoicePayment')) ?>
                         </a>
                     </li>
                 <?php endforeach ?>

@@ -2652,6 +2652,39 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $this->linkRequest('account_apply', compact('invoice', 'splits') + ['unit'=>'ILS']);
     }
 
+    public function testTargetedCreditUsesOldestReceiptsAndNeverPostsTheSuggestion(): void
+    {
+        $this->ensureLinkSchema();
+        $first = $this->record(200);
+        for ($i = 1; $i < \App\Services\FinanceStatementReadService::PAGE_SIZE; ++$i) $this->record(200);
+        $invoice = $this->record(100);
+        $a = $this->record(40, true);
+        $path = "/patient/{$this->patient}/credit";
+        $target = $path.'?invoice='.$invoice;
+        $partial = $this->withSession()->get($target)->getBody();
+        self::assertStringContainsString('value="'.$invoice.'" selected', $partial);
+        self::assertStringContainsString('60.00 ILS', $partial);
+        $b = $this->record(90, true);
+        $full = $this->withSession()->get($target)->getBody();
+        self::assertStringContainsString('130.00 ILS', $full);
+        self::assertStringContainsString('30.00 ILS', $full);
+        self::assertStringContainsString('name="amounts['.$a.']" value="40.00"', $full);
+        self::assertStringContainsString('name="amounts['.$b.']" value="60.00"', $full);
+        self::assertSame(1, preg_match('/name="key" value="([a-f0-9]{32})"/', $full, $key));
+        $fields = ['key'=>$key[1], 'invoice'=>(string)$invoice, 'reason'=>lang('ReceiptLink.creditReason'),
+            'note'=>'', 'amounts'=>[$a=>'10.00',$b=>'90.00'], 'confirm'=>'1'];
+        $edited = $this->postFinance($path, $fields)->getBody();
+        self::assertStringContainsString('name="amounts['.$a.']" value="10.00"', $edited);
+        self::assertStringContainsString('value="'.$invoice.'" selected', $edited);
+        $this->withSession()->get($path.'?invoice='.$a)->assertRedirect();
+        foreach ([$a,$b,$first,$invoice] as $id) {
+            self::assertSame([], \App\Services\ReceiptAllocation::history($this->db, $this->clinic, $id));
+        }
+        $record = $this->withSession()->get('/finance/'.$invoice)->getBody();
+        self::assertStringContainsString('/credit?invoice='.$invoice, $record);
+        self::assertStringContainsString(lang('ReceiptLink.receiveNewPayment'), $record);
+    }
+
     public function testPatientCreditReviewRequiresConfirmationOfEditedAmounts(): void
     {
         $this->ensureLinkSchema();
@@ -2678,9 +2711,11 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->getBody();
             $token = $key($html);
             self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);
+            self::assertStringContainsString('1,690.00 ILS', $html);
+            self::assertStringContainsString('6,910.00 ILS', $html);
             self::assertSame(860000, $due());
         }
-        $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$c=>'390.00',$b=>'500.00',$a=>'800.00'],
+        $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$a=>'800.00',$b=>'500.00',$c=>'390.00'],
             'reason'=>lang('ReceiptLink.creditReason'), 'note'=>'', 'confirm'=>'1', 'key'=>$token];
         $edited = $fields;
         $edited['amounts'][$a] = '799.99';
@@ -2688,7 +2723,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $second->assertOK();
         $edited['key'] = $key($second->getBody());
         self::assertNotSame($token, $edited['key']);
-        self::assertSame(3, substr_count($second->getBody(), lang('ReceiptLink.creditLeft')));
+        self::assertSame(1, substr_count($second->getBody(), lang('ReceiptLink.creditLeft')));
+        self::assertStringContainsString('6,910.01 ILS', $second->getBody());
+        self::assertStringContainsString('0.01 ILS', $second->getBody());
         self::assertStringContainsString('799.99', $second->getBody());
         self::assertSame(860000, $due());
         // Independent money cannot invalidate a preview limited to the selected receipts and invoice.

@@ -343,8 +343,11 @@ if ($displayVisitMoney('credit_applied_in') !== '—') {
     $canReceive = $v4Can('finance', 'edit') && is_numeric($moneySummary['balance_due'] ?? null) && (float) $moneySummary['balance_due'] > 0.009;
     $statementPath = 'finance/statements?kind=patient&account=' . $accountId . ($canReceive ? '&task=receive' : '');
     ?>
+    <?php if ($canReceive && !empty($creditOffer)): ?>
+        <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer]) ?>
+    <?php endif ?>
     <a class="button secondary" href="<?= esc(workflow_context_url($statementPath, $returnToContext), 'attr') ?>">
-        <?= esc(lang($canReceive ? 'UI.checkoutRecordPayment' : 'Finance.receiveFullHistory')) ?>
+        <?= esc(lang($canReceive ? (!empty($creditOffer) ? 'ReceiptLink.receiveNewPayment' : 'UI.checkoutRecordPayment') : 'Finance.receiveFullHistory')) ?>
     </a>
 <?php endif ?>
 </div>

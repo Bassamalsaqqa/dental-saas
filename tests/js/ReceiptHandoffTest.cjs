@@ -19,9 +19,14 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
         focus() { focused = this; },
         setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         click() { this.dispatchEvent(Object.assign(new Event('click', {cancelable: true}), {button: 0})); },
+        closest() { return null; },
+        cloneNode() { return Object.assign(element(), {textContent:this.textContent}); },
+        prepend(child) { this.children.unshift(child); },
+        removeAttribute(name) { delete this[name]; },
         append(...children) { this.children.push(...children); },
         replaceChildren() { this.children = []; },
         querySelector(selector) {
+            if (selector === 'a[href]') return this.children.flatMap(item => item.children).find(node => node.href);
             if (selector === 'button') return this.children[0]?.children[0];
             return nodes[selector] ??= element();
         }
@@ -41,6 +46,9 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
     form.dataset.baseCurrency = 'ILS';
     form.isConnected = true;
     form.closest = () => null;
+    const offer = panel.querySelector('[data-invoice-offer]');
+    offer.append({children:[element()]});
+    offer.querySelector('a').dataset.creditBase = 'https://clinic.invalid/patient';
     const choose = panel.querySelector('[data-patient-statement]');
     choose.href = 'https://clinic.invalid/finance/statements?kind=patient&task=receive';
     const sandbox = {
@@ -91,6 +99,41 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
 
 const page = (patient, overrides = {}) => ({patient, count:101, page:1, pages:2, total:'350.01', currency:'ILS',
     uncertain:false, incompatible:false, rows:[{id:81, eligible:true, number:'INV-81', date:'2026-09-01', due:'15.50'}], ...overrides});
+
+test('existing credit precedes new money, clears on change and never links finance-only users', async () => {
+    const app = setup('', {allocation:true});
+    const offer = app.node('offer'), apply = offer.querySelector('a');
+    const creditOffer = {patient:7, targets:[81], unit:'ILS', available:'130.00', canApply:true};
+    app.pick('7');
+    app.requests[0].respond(page(7, {creditOffer}));
+    await settle();
+    assert.equal(app.form.children[0], offer);
+    assert.equal(offer.hidden, false);
+    assert.equal(apply.href, 'https://clinic.invalid/patient/7/credit?invoice=81');
+    assert.equal(offer.querySelector('bdi').textContent, '130.00 ILS');
+    offer.querySelector('button').click();
+    assert.equal(app.focus(), app.fields.amount_original);
+    assert.equal(app.fields.amount_original.value, '74.00');
+    app.choose.click();
+    assert.equal(app.focus().href, 'https://clinic.invalid/patient/7/credit?invoice=81');
+    app.node('next').click();
+    app.requests[1].respond(page(7, {page:2, rows:[{...invoices[0], id:2}, invoices[1]],
+        creditOffer:{...creditOffer, targets:[2,9]}}));
+    await settle();
+    assert.equal(app.focus().href, 'https://clinic.invalid/patient/7/credit?invoice=2');
+    app.pick('8');
+    assert.equal(offer.hidden, true);
+    assert.equal(apply.href, undefined);
+    app.requests[2].respond(page(8, {creditOffer:{...creditOffer, patient:8, canApply:false}}));
+    await settle();
+    assert.equal(offer.hidden, false);
+    assert.equal(apply.hidden, true);
+    assert.equal(apply.href, undefined);
+    app.pick('9');
+    app.requests[3].respond(page(9, {creditOffer}));
+    await settle();
+    assert.equal(offer.hidden, true);
+});
 
 test('distribution follows verified invoices and cannot carry over to a different patient', async () => {
     const app = setup('', {allocation:true});

@@ -76,8 +76,12 @@ $fieldLabel = static function (string $key) use ($interactive): string {
                                         } ?>
                                         <div class="statement-settlement">
                                             <strong><bdi dir="ltr"><?= esc($current_settlements[$row['id']]) ?></bdi></strong>
+                                            <?php $offerHere = $kind === 'patient' && in_array((int)$row['finance_id'], $creditOffer['targets'] ?? [], true); ?>
+                                            <?php if ($offerHere): ?>
+                                                <?= view('finance/partials/credit_offer', ['offer'=>$creditOffer + ['target'=>$row['finance_id']]]) ?>
+                                            <?php endif ?>
                                             <a class="button secondary" href="<?= esc(workflow_context_url($target, $statement_return) . '#' . $action, 'attr') ?>">
-                                                <?= esc(lang($kind === 'patient' ? 'Finance.receiveInvoicePayment' : 'Finance.recordPayment')) ?>
+                                                <?= esc(lang($offerHere ? 'ReceiptLink.receiveNewPayment' : ($kind === 'patient' ? 'Finance.receiveInvoicePayment' : 'Finance.recordPayment'))) ?>
                                             </a>
                                         </div>
                                     <?php endif ?>

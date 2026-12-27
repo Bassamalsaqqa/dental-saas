@@ -7,6 +7,12 @@ window.initReceiptHandoff = (form, panel) => {
     const status = control('status'), options = control('options'), list = options.querySelector('ul');
     const choose = panel.querySelector('[data-patient-statement]'), review = control('review');
     const keep = control('continue'), retry = control('retry'), prev = control('prev'), next = control('next');
+    const offer = control('offer'), apply = offer.querySelector('a');
+    // Keep the choice before the amount in both the patient drawer and full payment form.
+    const amountSection = amount.closest('.finance-entry-amount, .form-section, .form-grid');
+    if (amountSection) amountSection.prepend(offer);
+    else form.prepend(offer);
+    offer.querySelector('button').addEventListener('click', () => amount.focus());
     const distribution = form.elements.after_payment && control('distribution');
     const editor = distribution && control('editor');
     const separate = distribution && control('separate');
@@ -36,6 +42,8 @@ window.initReceiptHandoff = (form, panel) => {
         if (staging) form.inert = staging = false;
         choosing = false;
         status.textContent = '';
+        offer.hidden = true;
+        apply.removeAttribute('href');
         choose.hidden = keep.hidden = retry.hidden = review.hidden = options.hidden = true;
         if (distribution) {
             fallback(false);
@@ -138,6 +146,23 @@ window.initReceiptHandoff = (form, panel) => {
         form.addEventListener('input', paymentOptions);
     }
 
+    function showCredit(data) {
+        const credit = data.creditOffer;
+        if (!credit || String(credit.patient) !== current || credit.unit !== data.currency ||
+            !Array.isArray(credit.targets) || !credit.targets.length ||
+            !credit.targets.every(id => data.rows.some(row => row.id === id)) ||
+            (credit.available !== null && !(cents(credit.available) > 0))) return;
+        offer.querySelector('bdi').textContent = credit.available === null ? '' : credit.available + ' ' + credit.unit;
+        apply.hidden = credit.canApply !== true;
+        offer.querySelector('span').hidden = !apply.hidden;
+        if (!apply.hidden) {
+            const url = new URL(apply.dataset.creditBase + '/' + current + '/credit', location.href);
+            if (credit.targets.length === 1) url.searchParams.set('invoice', credit.targets[0]);
+            apply.href = url.href;
+        }
+        offer.hidden = false;
+    }
+
     function warnings(data) {
         return [data.uncertain && labels.uncertain, data.incompatible && labels.incompatible].filter(Boolean);
     }
@@ -157,10 +182,18 @@ window.initReceiptHandoff = (form, panel) => {
             button.textContent = [isolate(row.number), isolate(row.date), labels.remaining + ' ' +
                 isolate(row.due + ' ' + result.currency)].join(' · ');
             button.addEventListener('click', () => switchTo(row.id));
+            if (!offer.hidden && !apply.hidden && result.creditOffer.targets.includes(row.id)) {
+                const link = apply.cloneNode(true);
+                const url = new URL(apply.href);
+                url.searchParams.set('invoice', row.id);
+                link.href = url.href;
+                link.textContent += ' · ' + isolate(row.number);
+                item.append(link);
+            }
             item.append(button);
             list.append(item);
         }
-        list.querySelector('button')?.focus();
+        (list.querySelector('a[href]') || list.querySelector('button'))?.focus();
     }
 
     async function lookup(page = 1, expand = false) {
@@ -194,6 +227,7 @@ window.initReceiptHandoff = (form, panel) => {
             result = data;
             const messages = [];
             if (data.count) {
+                showCredit(data);
                 if (dismissed !== current) messages.push(labels.summary.replace('%COUNT%', data.count)
                     .replace('%TOTAL%', isolate(data.total + ' ' + data.currency)));
                 if (distribution) {

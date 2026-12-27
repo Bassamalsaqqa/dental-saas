@@ -2352,6 +2352,11 @@ class Finance extends BaseController
             $this->response->noCache();
             $data['receiptDraft'] = \App\Services\ReceiptDraft::take(session(), $receiptSource, $this->request->getGet('receipt_draft'));
         }
+        if ($finance['transaction_type'] === 'invoice' && !empty($currentInvoice['eligible'])
+            && !$notice && !$reviewPayments && !$data['settlementReview'] && $this->hasActorPermission('finance', 'edit')) {
+            $data['creditOffer'] = (new \App\Services\ReceiptAllocation($this->db))->creditOffer(
+                (int)$clinicId, (int)$finance['patient_id'], [(int)$id]);
+        }
         $data['expense_category_options'] = $this->getExpenseCategoryOptions();
         return $this->view('finance/show', $data);
     }
@@ -3190,12 +3195,18 @@ class Finance extends BaseController
         $data['current_settlements'] = $data['statement']['current_settlements'] ?? [];
         $data['receive'] = $data['kind'] === 'patient' && $this->request->getGet('task') === 'receive'
             && $data['start'] === '' && $data['end'] === '' && $this->hasActorPermission('finance', 'edit');
+        if ($data['kind'] === 'patient' && $data['account'] && $this->hasActorPermission('finance', 'edit')) {
+            $ids = $data['receive'] ? array_column($data['statement']['open_invoices']['rows'] ?? [], 'id')
+                : array_keys($data['current_settlements']);
+            $data['creditOffer'] = (new \App\Services\ReceiptAllocation($this->db))->creditOffer(
+                (int)session('active_clinic_id'), (int)$data['account']['id'], $ids);
+        }
         if ($this->request->getGet('lookup') === 'invoices') {
             if (!$data['receive'] || !$data['account'] || !isset($data['statement']['open_invoices'])) {
                 throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
             }
             return $this->response->noCache()->setJSON($data['statement']['open_invoices']
-                + ['patient'=>(int)$data['account']['id']]);
+                + ['patient'=>(int)$data['account']['id'], 'creditOffer'=>$data['creditOffer'] ?? null]);
         }
         if ($data['receive']) {
             $data['filters']['task'] = 'receive';

@@ -60,14 +60,13 @@ if (count($financialLedgerRows) > 100) {
             </dl>
         </details>
     <?php endif ?>
-    <?php $offerCredit = !empty($patient_account['can_apply_credit']) && isset($ledgerActions) && $ledgerActions->canAllocate(); ?>
+    <?php $offerCredit = !empty($patient_account['credit_offer']['canApply']) && isset($ledgerActions) && $ledgerActions->canAllocate(); ?>
     <?php if (!empty($credit_message)): ?>
         <p class="form-notice" role="status" tabindex="-1" id="credit-status"><?= esc(lang('ReceiptLink.'.$credit_message)) ?></p>
     <?php endif ?>
     <div class="management-actions" id="account-credit" tabindex="-1">
         <?php if ($offerCredit): ?>
-            <a class="button primary" data-ledger-action="credit"
-               href="<?= esc(workflow_context_url('patient/'.(int)$patient['id'].'/credit', $ledgerReturnTo), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
+            <?= view('finance/partials/credit_offer', ['offer'=>$patient_account['credit_offer'] + ['return'=>$ledgerReturnTo]]) ?>
         <?php endif ?>
         <?php
         $direct = !empty($singleInvoice);
@@ -246,7 +245,12 @@ if ($largeLedger) {
                                                href="<?= esc(site_url('finance/' . (int) $ledgerRow['finance_id'] . '/corrections'), 'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a>
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_pay']) && $v4Can('finance', 'edit')): ?>
-                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang('Finance.payInvoice')) ?></a>
+                                            <?php $useCredit = $offerCredit && in_array((int)$ledgerRow['finance_id'], $patient_account['credit_offer']['targets'], true); ?>
+                                            <?php if ($useCredit): ?>
+                                                <?= view('finance/partials/credit_offer', ['offer'=>$patient_account['credit_offer']
+                                                    + ['target'=>(int)$ledgerRow['finance_id'], 'return'=>$ledgerReturnTo]]) ?>
+                                            <?php endif ?>
+                                            <a href="<?= esc($baseRecordUrl . '#record-payment', 'attr') ?>" data-ledger-action="pay" class="patient-table-action"><?= esc(lang($useCredit ? 'ReceiptLink.receiveNewPayment' : 'Finance.payInvoice')) ?></a>
                                         <?php endif; ?>
                                         <?php if (!empty($ledgerRow['can_correct_settlement']) && $settlementPaymentId > 0 && $v4Can('finance', 'edit')): ?>
                                             <?php $settlementCorrectUrl = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct_receipt=' . $settlementPaymentId . '#receipt-' . $settlementPaymentId; ?>

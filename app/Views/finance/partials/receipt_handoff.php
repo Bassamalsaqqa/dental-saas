@@ -20,6 +20,12 @@
              data-draft-url="<?= esc(base_url('finance/receipt-draft'), 'attr') ?>"
              data-finance-url="<?= esc(base_url('finance'), 'attr') ?>"
              data-returned="<?= (int) !empty($receiptReturned) ?>">
+            <div class="management-actions" data-invoice-offer hidden aria-live="polite">
+                <strong><?= esc(lang('ReceiptLink.availableCredit')) ?> <bdi dir="ltr"></bdi></strong>
+                <a class="button primary" data-credit-base="<?= esc(site_url('patient'), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
+                <span><?= esc(lang('ReceiptLink.creditAccess')) ?></span>
+                <button class="button secondary" type="button"><?= esc(lang('ReceiptLink.receiveNewPayment')) ?></button>
+            </div>
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
             <?php if (!empty($offerAllocation)): ?>
                 <input type="hidden" name="payment_preview" value="1">
