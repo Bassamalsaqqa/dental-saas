@@ -229,6 +229,92 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         }
     }
 
+    public function testCorrectionWinsBeforeChartAdmission(): void
+    {
+        $this->checkCorrectionWins(false);
+    }
+
+    public function testCorrectionWinsBeforeChartReplay(): void
+    {
+        $this->checkCorrectionWins(true);
+    }
+
+    private function checkCorrectionWins(bool $replay): void
+    {
+        $signed = $this->signVisit();
+        $other = \Config\Database::connect('tests', false);
+        try {
+            self::assertSame([], \Scripts\TestDatabasePreflight::validateLiveConnection($other));
+            self::assertTrue(\Scripts\TestDatabasePreflight::verifyOwnershipForReset($other)['allowed']);
+            $identity = static fn($db) => $db->query(
+                'SELECT DATABASE() db_name, @@datadir data_dir, CONNECTION_ID() cid, VERSION() version'
+            )->getRowArray();
+            $a = $identity($this->db);
+            $b = $identity($other);
+            self::assertStringContainsString('MariaDB', $b['version']);
+            self::assertNotSame($a['cid'], $b['cid']);
+            unset($a['cid'], $b['cid']);
+            self::assertSame($a, $b);
+            $other->query('SET SESSION innodb_lock_wait_timeout = 3');
+            $usage = fn() => (int) $other->table('plan_usage')
+                ->where(['clinic_id'=>$this->clinic, 'metric_key'=>'exports'])
+                ->selectSum('metric_value')->get()->getRow('metric_value');
+            $archive = new \App\Services\ClinicalHtmlArchive(new \App\Services\StorageService($this->db));
+            $purpose = 'odontogram_pdf_download';
+            $name = $purpose . "_{$this->patient}_visit_{$this->id}.html";
+            $deliver = fn($key, $render) => $archive->deliver($key, $this->clinic, $this->actor,
+                'patient', $this->patient, $purpose, $name, ['examination_id'=>$this->id], $render);
+            $key = bin2hex(random_bytes(16));
+            $html = '<p>Synthetic signed chart</p>';
+            $before = $usage();
+            $valid = $deliver($key, static fn() => $html);
+            self::assertSame($html, $valid['html']);
+            self::assertSame($before + 1, $usage());
+            $never = static function () { self::fail('Replay rendered again'); };
+            self::assertSame($valid, $deliver($key, $never));
+            self::assertSame($before + 1, $usage());
+            $rows = $this->files();
+            self::assertCount(1, $rows);
+            self::assertSame($valid['id'], (int) $rows[0]['id']);
+            $path = WRITEPATH . 'uploads/' . $rows[0]['file_path'];
+            self::assertSame($html, file_get_contents($path));
+            $entries = scandir(dirname($path));
+            self::assertIsArray($entries);
+
+            $review = \App\Services\ExaminationError::review($other, $this->clinic, $this->id,
+                $signed['signature']['content_hash']);
+            $committed = false;
+            $correct = function () use ($other, $review, &$committed, $html) {
+                // Never wait on a clinic lock held by the paused exporter.
+                self::assertSame(0, $this->db->transDepth);
+                $after = (new \App\Services\ExaminationNoteGovernanceService($other))
+                    ->markEnteredInError($this->clinic, $this->id, $this->actor, 'Signer', $review['revision']);
+                self::assertSame(0, $other->transDepth);
+                self::assertTrue(\App\Services\ExaminationError::marked($after['addenda']));
+                $committed = true;
+                return $html;
+            };
+            if ($replay) {
+                $correct();
+            }
+            try {
+                // Fresh delivery pauses inside render, after feature admission and before storage.
+                $deliver($replay ? $key : bin2hex(random_bytes(16)), $replay ? $never : $correct);
+                self::fail('Corrected chart returned bytes');
+            } catch (\RuntimeException $denial) {
+                self::assertSame('Examination no longer printable.', $denial->getMessage());
+            }
+            self::assertTrue($committed);
+            self::assertSame(0, $this->db->transDepth);
+            self::assertSame($before + 1, $usage());
+            self::assertSame($rows, $this->files());
+            self::assertSame($entries, scandir(dirname($path)));
+            self::assertSame($html, file_get_contents($path));
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testTerminalVisitRetainsEvidenceButCannotRepublishItsChart(): void
     {
         $this->tooth(5,'healthy',$this->id);
