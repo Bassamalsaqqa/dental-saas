@@ -122,7 +122,7 @@ class Treatment extends BaseController
         }
         $data['patients'] = $patient ? [$patient] : [];
         $data['languageRetry'] = $retry['languageRetry'] ?? null;
-        return ClinicalFormRetry::render(session(), $retry, fn() => $this->view('treatment/index', $data));
+        return ClinicalFormRetry::render(session(), $this->retryGuidance($retry), fn() => $this->view('treatment/index', $data));
     }
 
     public function getTreatmentsData()
@@ -267,7 +267,7 @@ class Treatment extends BaseController
         }
 
         $retry = ClinicalFormRetry::take(session(), 'treatment/create', $this->request->getGet('retry'));
-        return $this->createForm((int) $clinicId, $retry['context'] ?? $this->request->getGet(), $retry);
+        return $this->createForm((int) $clinicId, $retry['context'] ?? $this->request->getGet(), $this->retryGuidance($retry));
     }
 
     private function formErrors(?array $retry)
@@ -408,12 +408,12 @@ class Treatment extends BaseController
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/create', $data));
     }
 
-    private function retryQuickTreatment(string $returnTo, string $error, array $errors = [])
+    private function retryQuickTreatment(string $returnTo, string $errorKey, array $errors = [])
     {
         $token = ClinicalFormRetry::issue(session(), 'treatments', [
             'patient' => ClinicSchedulingSettings::positiveInt($this->request->getPost('patient_id')),
             'draft' => ['source_modal'=>'treatment_quick_create'] + $this->validationDraft(),
-            'error' => $error,
+            'errorKey' => $errorKey,
             'errors' => $errors,
         ]);
         return redirect()->to(base_url($returnTo . (str_contains($returnTo, '?') ? '&' : '?') . 'retry=' . $token));
@@ -453,7 +453,7 @@ class Treatment extends BaseController
         }
         if (!$this->validate($rules)) {
             if ($quickCreate) {
-                return $this->retryQuickTreatment($modalReturnTo, lang('Studio.checkFields'), $this->validator->getErrors());
+                return $this->retryQuickTreatment($modalReturnTo, 'Studio.checkFields', $this->validator->getErrors());
             }
 
             return $this->createForm((int) $clinicId, $context, [
@@ -563,7 +563,7 @@ class Treatment extends BaseController
             }, true);
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_CREATE_FAILED');
-            $error = $this->writeFailure($e, $usageResult ?? null);
+            $error = $this->writeFailureKey($e, $usageResult ?? null);
 
             if ($quickCreate) {
                 return $this->retryQuickTreatment($modalReturnTo, $error);
@@ -577,7 +577,7 @@ class Treatment extends BaseController
             $retry = ClinicalFormRetry::issue(session(), 'treatment/create', [
                 'context' => array_filter($context, 'is_scalar'),
                 'draft' => $this->validationDraft(),
-                'error' => $error,
+                'errorKey' => $error,
             ]);
             return redirect()->to(base_url('treatment/create?retry=' . $retry));
         }
@@ -756,7 +756,7 @@ class Treatment extends BaseController
         }
 
         $retry = ClinicalFormRetry::takeEdit(session(), 'treatment/' . (int) $id . '/edit', $this->request->getGet('retry'), doctorRecord: $treatment);
-        return $this->editForm((int) $clinicId, $treatment, $retry);
+        return $this->editForm((int) $clinicId, $treatment, $this->retryGuidance($retry));
     }
 
     private function editDraft(array $treatment, array $problem): array
@@ -1113,7 +1113,7 @@ class Treatment extends BaseController
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_UPDATE_FAILED');
             $path = 'treatment/' . (int) $id . '/edit';
-            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['amending'=>$amend, 'error' => $this->writeFailure($e, $usageResult ?? null)]));
+            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['amending'=>$amend, 'errorKey' => $this->writeFailureKey($e, $usageResult ?? null)]));
             return redirect()->to(base_url($path . '?retry=' . $token));
         }
 
@@ -1350,30 +1350,52 @@ class Treatment extends BaseController
             'treatment', (int) $id, 'treatment_print', "treatment/$id/print", $treatment);
     }
 
-    private function materialFailure(array $usage): string
+    private const WRITE_ERRORS = [
+        'DoctorScheduleSettings.reviewExam', 'DoctorScheduleSettings.changedVisit',
+        'DoctorScheduleSettings.invalidDoctor', 'DoctorScheduleSettings.changedDoctor',
+        'DoctorScheduleSettings.billedDoctor', 'Treatment.historyUnknown', 'Treatment.patientLinked',
+        'ClinicalReview.linked', 'ClinicalReview.enteredError', 'ClinicalReview.updateFailed',
+        'Treatment.chargeInvoiced', 'Finance.guestProviderPlaceholder', 'Finance.checkoutInvalid',
+    ];
+
+    private function canViewMaterialCost(): bool
     {
-        return TreatmentStock::usageError($usage['message'] ?? '',
-            has_permission('inventory', 'view') || has_permission('finance', 'view'));
+        return has_permission('inventory', 'view') || has_permission('finance', 'view');
     }
 
-    private function writeFailure(Throwable $error, ?array $usage): string
+    private function materialFailure(array $usage): string
+    {
+        return TreatmentStock::usageError($usage['message'] ?? '', $this->canViewMaterialCost());
+    }
+
+    // Resolve after token rotation. Never trust translated text from a pre-upgrade draft.
+    private function retryGuidance(?array $retry): ?array
+    {
+        if (!isset($retry['errorKey']) && !isset($retry['error'])) return $retry;
+
+        $key = $retry['errorKey'] ?? null;
+        if ($key === 'DoctorScheduleSettings.changedDoctor' && isset($retry['errors']['treating_user_id'])) {
+            unset($retry['error']);
+            return $retry;
+        }
+        $allowed = [...self::WRITE_ERRORS, 'Studio.checkFields', 'DoctorScheduleSettings.clinicalFailure',
+            ...TreatmentStock::usageErrorKeys($this->canViewMaterialCost())];
+        $retry['error'] = lang(in_array($key, $allowed, true) ? $key : 'Treatment.checkMaterials');
+        return $retry;
+    }
+
+    private function writeFailureKey(Throwable $error, ?array $usage): string
     {
         if ($error instanceof \App\Services\PatientWriteUnconfirmed) {
-            return lang('ClinicalReview.updateFailed');
+            return 'ClinicalReview.updateFailed';
         }
         if ($usage && !$usage['success']) {
-            return $this->materialFailure($usage);
+            return TreatmentStock::usageErrorKey($usage['message'] ?? '', $this->canViewMaterialCost());
         }
-
-        // Only known clinical and charge guidance can enter a retry draft.
-        foreach (['DoctorScheduleSettings.reviewExam', 'DoctorScheduleSettings.changedVisit',
-            'DoctorScheduleSettings.invalidDoctor', 'DoctorScheduleSettings.changedDoctor',
-            'DoctorScheduleSettings.billedDoctor', 'Treatment.historyUnknown', 'Treatment.patientLinked',
-            'ClinicalReview.linked', 'ClinicalReview.enteredError', 'ClinicalReview.updateFailed',
-            'Treatment.chargeInvoiced', 'Finance.guestProviderPlaceholder', 'Finance.checkoutInvalid'] as $key) {
-            if ($error->getMessage() === lang($key)) return lang($key);
+        foreach (self::WRITE_ERRORS as $key) {
+            if ($error->getMessage() === lang($key)) return $key;
         }
-        return lang('DoctorScheduleSettings.clinicalFailure');
+        return 'DoctorScheduleSettings.clinicalFailure';
     }
 
     private function recordInventoryUsage(int $clinicId, int $treatmentId, ?string $date = null): ?array

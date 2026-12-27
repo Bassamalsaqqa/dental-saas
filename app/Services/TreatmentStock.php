@@ -10,15 +10,28 @@ use App\Libraries\TreatmentCatalog;
 
 final class TreatmentStock
 {
+    public static function usageErrorKeys(bool $canViewCost): array
+    {
+        $keys = ['Inventory.stockItemMissing', 'Inventory.usageQuantityHint',
+            'Treatment.materialDateRequired', 'Treatment.materialItemRequired'];
+        if ($canViewCost) {
+            $keys[] = 'Inventory.usagePriceInvalid';
+            $keys[] = 'Inventory.usageCostLimit';
+        }
+        return $keys;
+    }
+
+    public static function usageErrorKey(string $message, bool $canViewCost): string
+    {
+        foreach (self::usageErrorKeys($canViewCost) as $key) {
+            if ($message === lang($key)) return $key;
+        }
+        return 'Treatment.checkMaterials';
+    }
+
     public static function usageError(string $message, bool $canViewCost): string
     {
-        $allowed = [lang('Inventory.stockItemMissing'), lang('Inventory.usageQuantityHint'),
-            lang('Treatment.materialDateRequired'), lang('Treatment.materialItemRequired')];
-        if ($canViewCost) {
-            $allowed[] = lang('Inventory.usagePriceInvalid');
-            $allowed[] = lang('Inventory.usageCostLimit');
-        }
-        return in_array($message, $allowed, true) ? $message : lang('Treatment.checkMaterials');
+        return lang(self::usageErrorKey($message, $canViewCost));
     }
 
     public static function historyAvailable($db): bool

@@ -19,6 +19,9 @@ namespace CodeIgniter\I18n {
 }
 namespace App\Services {
     require_once __DIR__.'/../../app/Services/ClinicalAppointmentContextService.php';
+    class AcceptedTreatmentQueueService {
+        public function summary(...$args) { return ['page'=>1]; }
+    }
     class ProviderDirectoryService {
         public function listForClinic($id) {
             if (!isset($GLOBALS['doctors'])) throw new \RuntimeException('Roster unavailable');
@@ -216,8 +219,13 @@ namespace {
             return $this->data[$key] ?? null;
         }
         public function set($key, $value) {
+            if (in_array($key, ['error', 'errors'], true)) { $this->data[$key] = $value; return; }
             if ($key !== '_ci_old_input') throw new Exception('Unexpected session write');
             $GLOBALS['redirectDraft'] = $value['post'] ?? [];
+        }
+        public function remove($key) {
+            if ($key === '_ci_old_input') unset($GLOBALS['redirectDraft']);
+            else unset($this->data[$key]);
         }
         public function setTempdata($key, $draft, $ttl) {
             if ($ttl <= 0) throw new Exception('Missing expiry');
@@ -234,6 +242,7 @@ namespace {
         public ?string $languageRetry = null;
         protected function view($path, $data) {
             $this->languageRetry = $data['languageRetry'] ?? null;
+            if ($path === 'treatment/index') return $GLOBALS['session']->get('error');
             return parent::view($path, $data);
         }
         public function __construct(public array $post, public bool $valid = false, public array $query = []) {
@@ -243,6 +252,7 @@ namespace {
             $this->db = $this->treatmentProcedureService = $this->chargeLineService = $this->inventoryModel = $this->treatmentModel = $this;
         }
         public function insert($row) { ++$GLOBALS['inserts']; return isset($GLOBALS['usageFailure']); }
+        public function getTreatmentStatsByClinic($clinic) { return ['total'=>0,'active'=>0,'completed'=>0]; }
         public function getInsertID() { return 301; }
         public function getGet($key = null) { return $key === null ? $this->query : ($this->query[$key] ?? null); }
         public function getPost($key = null) {
@@ -693,7 +703,7 @@ namespace {
             $query = $retry(['treating_user_id'=>'8', 'usage_enabled'=>'1', 'usage_date'=>'2026-12-18',
                 'usage_items'=>[['item_id'=>'4','quantity'=>'2']]] + $linked);
             $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/create', $query['retry']);
-            if (($draft['error'] ?? '') !== $expected) throw new Exception("Unexpected retry disclosure for $permissionMode and $key");
+            if (lang($draft['errorKey'] ?? '') !== $expected) throw new Exception("Unexpected retry disclosure for $permissionMode and $key");
 
             $supplement = new RecoveryController(['record_patient_id'=>'101', 'patient_id'=>'101', 'supplement_only'=>'1',
                 'usage_enabled'=>'1', 'usage_date'=>'2026-12-18', 'usage_items'=>[['item_id'=>'4','quantity'=>'2']]], true);
@@ -702,9 +712,58 @@ namespace {
             $response = $supplement->update(301);
             parse_str(parse_url($response->url, PHP_URL_QUERY), $query);
             $draft = App\Libraries\ClinicalFormRetry::take($session, 'treatment/301/edit', $query['retry']);
-            if (($draft['error'] ?? '') !== $expected) throw new Exception("Unexpected edit disclosure for $permissionMode and $key");
+            if (lang($draft['errorKey'] ?? '') !== $expected) throw new Exception("Unexpected edit disclosure for $permissionMode and $key");
         }
     }
+    $materials = ['usage_enabled'=>'1', 'usage_date'=>'2026-12-18',
+        'usage_items'=>[['item_id'=>'4','quantity'=>'2'], ['item_id'=>'9','quantity'=>'1']]];
+    $originalLocale = $locale;
+    $otherLocale = $locale === 'en' ? 'ar' : 'en';
+    foreach (['create', 'quick', 'edit'] as $route) {
+        $permissionMode = 'all';
+        $usageFailure = lang('Inventory.usageCostLimit');
+        $post = $materials + ['treating_user_id'=>'8'] + $linked;
+        if ($route === 'quick') {
+            unset($post['examination_id'], $post['appointment_id'], $post['source_provider_user_id'], $post['source_schedule_revision']);
+            $post['source_modal'] = 'treatment_quick_create';
+            $post['return_to'] = 'treatments';
+        }
+        if ($route === 'edit') {
+            $writer = new RecoveryController($materials + ['patient_id'=>'101','record_patient_id'=>'101','supplement_only'=>'1'], true);
+            $writer->status = 'completed';
+            $writer->review();
+            $response = $writer->update(301);
+        } else {
+            $response = (new RecoveryController($post, true))->store();
+        }
+        parse_str(parse_url($response->url, PHP_URL_QUERY), $query);
+        foreach ([['all', $otherLocale], ['clinical', $originalLocale]] as [$permissionMode, $locale]) {
+            foreach (['Inventory', 'Treatment'] as $group) {
+                $translations[$group] = require APPPATH."Language/$locale/$group.php";
+            }
+            $reader = new RecoveryController([], false, $query);
+            $reader->status = 'completed';
+            $html = match ($route) {
+                'quick' => $reader->index(),
+                'edit' => $reader->edit(301),
+                default => $reader->create(),
+            };
+            $expected = $permissionMode === 'all' ? lang('Inventory.usageCostLimit') : lang('Treatment.checkMaterials');
+            if (!str_contains($html, $expected) || ($permissionMode === 'clinical' && str_contains($html, $usageFailure))) {
+                throw new Exception("Wrong material guidance on $route for $permissionMode");
+            }
+            $query = ['retry'=>$reader->languageRetry];
+        }
+    }
+    // A still-live token from the previous version may carry only translated text.
+    $legacy = App\Libraries\ClinicalFormRetry::issue($session, 'treatments', [
+        'patient'=>101, 'draft'=>['source_modal'=>'treatment_quick_create'], 'error'=>lang('Inventory.usagePriceInvalid'),
+    ]);
+    if ((new RecoveryController([], false, ['retry'=>$legacy]))->index() !== lang('Treatment.checkMaterials')) {
+        throw new Exception('Stale cost guidance survived permission loss');
+    }
+    echo "$locale material retry permissions and language rotation passed\n";
+    $permissionMode = 'all';
     unset($usageFailure);
 
     $case = 'roster';
@@ -780,7 +839,7 @@ namespace {
         if ($response->url !== $prefix.'retry='.$token || isset($redirectDraft)
             || $retry['draft']['source_modal'] !== 'treatment_quick_create'
             || $retry['patient'] !== (int)$unlinked['patient_id']
-            || $retry['draft']['description'] !== $unlinked['description'] || empty($retry['error'])) {
+            || $retry['draft']['description'] !== $unlinked['description'] || empty($retry['errorKey'])) {
             throw new Exception('Unlinked registry modal recovery');
         }
         unset($redirectDraft, $syntheticSession);
