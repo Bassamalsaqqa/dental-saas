@@ -8,7 +8,7 @@ use App\Services\ClinicSchedulingSettings;
 use App\Services\ClinicalChargeLineService;
 use App\Services\ProviderAllocationInput;
 
-/** Rejected creation forms only. Never use these values to post or claim a transaction. */
+/** Editable drafts are display-only. An uncertain checkout keeps its original claim separately. */
 final class FinanceCreateRetry
 {
     private const DOCUMENT = [
@@ -41,6 +41,12 @@ final class FinanceCreateRetry
             $draft['request_key'] = $request->getPost('request_key');
         }
         return compact('path', 'draft') + ['receipt' => $receipt ? (string) $receipt['id'] : null];
+    }
+
+    /** Keep the canonical checkout separate from the editable draft. Only the scoped token goes to the browser. */
+    public static function creditRequest(array $payload, string $key): array
+    {
+        return ['path'=>'finance/create', 'creditRequest'=>['checkout_request_key'=>$key] + $payload];
     }
 
     public static function income(object $request, int $clinic, int $actor): array
@@ -108,8 +114,9 @@ final class FinanceCreateRetry
             $rows = $post['initial_credit']['rows'] ?? null;
             if ($type === 'invoice' && is_array($rows) && count($rows) <= \App\Services\ReceiptAllocation::MAX_LEG_COUNT) {
                 foreach ($rows as $id=>$row) {
-                    if (is_int($id) && $id > 0 && is_string($row['amount'] ?? null) && strlen($row['amount']) <= 18) {
-                        $draft['credit_amounts'][$id] = $row['amount'];
+                    if (is_int($id) && $id > 0 && is_string($row['amount'] ?? null) && strlen($row['amount']) <= 18
+                        && is_string($row['revision'] ?? null) && preg_match('/^[a-f0-9]{64}$/D', $row['revision'])) {
+                        $draft['credit_amounts'][$id] = ['revision'=>$row['revision'], 'amount'=>$row['amount']];
                     }
                 }
             }

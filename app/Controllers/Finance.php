@@ -34,6 +34,7 @@ class Finance extends BaseController
 {
     use ClinicalPrint;
 
+    private bool $retryingCredit = false;
     protected $financeModel;
     protected $financePaymentModel;
     protected $attachmentModel;
@@ -1091,6 +1092,16 @@ class Finance extends BaseController
             if ($income || $this->request->getGet('receipt_return') !== '1') throw $e;
             return redirect()->to(site_url('finance/create?transaction_type=payment'))->with('error', lang('ReceiptHandoff.expired'));
         }
+        if (isset($retry['creditRequest'])) {
+            if (!$this->canCheckoutCredit()) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            $patient = $this->patientModel->where('clinic_id', $clinicId)->find((int)$retry['creditRequest']['patient_id']);
+            if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            return $this->renderCreation('finance/credit_retry', [
+                'patient'=>$patient,
+                'title'=>lang('ReceiptLink.creditRetry'),
+                'reattach'=>isset($retry['creditRequest']['_check_scan_sha256']),
+            ], $retry);
+        }
         $input = $retry['draft'] ?? $this->request->getGet();
         if (($input['transaction_type'] ?? null) === 'refund') {
             return $this->refundSource();
@@ -1659,11 +1670,15 @@ class Finance extends BaseController
         if (!$patient || !$this->canCheckoutCredit() || !$this->patientModel->where('clinic_id', $clinic)->find($patient)) {
             throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
         }
-        $receipts = new \App\Services\ReceiptAllocation($this->db);
-        $receipts->requireWriteSchema();
-        $this->settlementRequests()->requireSchema();
-        $unit = (new \App\Services\FinanceBookedCurrency($this->db))->reportingUnit($clinic);
-        $sources = $unit ? $receipts->availableSources($clinic, $patient, $unit, $this->dbClinicToday($clinic), true) : [];
+        try {
+            $receipts = new \App\Services\ReceiptAllocation($this->db);
+            $receipts->requireWriteSchema();
+            $this->settlementRequests()->requireSchema();
+            $unit = (new \App\Services\FinanceBookedCurrency($this->db))->reportingUnit($clinic);
+            $sources = $unit ? $receipts->availableSources($clinic, $patient, $unit, $this->dbClinicToday($clinic), true) : [];
+        } catch (\App\Services\FinanceSettlementConflict $error) {
+            return $this->settlementConflict($error);
+        }
         $limit = $receipts::MAX_LEG_COUNT;
         $rows = [];
         foreach (array_slice($sources, 0, $limit, true) as $source=>$row) $rows[] = ['id'=>$source] + $row;
@@ -1672,6 +1687,23 @@ class Finance extends BaseController
 
     public function store()
     {
+        $token = $this->request->getPost('credit_retry');
+        if ($token !== null) {
+            $retry = FormRetry::take(session(), 'finance/create', $token, false);
+            $original = $retry['creditRequest'] ?? null;
+            if (!$original || !$this->canCheckoutCredit()) {
+                throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+            }
+            $scan = $this->request->getFile('check_scan');
+            $digest = $scan && $scan->isValid() ? hash_file('sha256', $scan->getTempName()) : null;
+            if ($digest !== $original['_check_scan_sha256']) {
+                return $this->rejectCreation(['path'=>'finance/create', 'creditRequest'=>$original]);
+            }
+            unset($original['_check_scan_sha256']);
+            // The session owns all terms. Ignore extra browser fields and re-run store's normal guards.
+            $this->retryingCredit = true;
+            $this->request->setGlobal('post', $original);
+        }
         if (!$this->expenseAllowed($this->request->getPost('expense_category'), 'create')) {
             return $this->response->setStatusCode(403);
         }
@@ -1742,7 +1774,8 @@ class Finance extends BaseController
             'transaction_date' => 'permit_empty|valid_date',
         ];
 
-        if (!$this->validate($rules)) {
+        $valid = $this->retryingCredit ? $this->validateData($original, $rules) : $this->validate($rules);
+        if (!$valid) {
             return $this->retryCreate(errors: $this->creationErrors());
         }
 
@@ -1753,6 +1786,7 @@ class Finance extends BaseController
             return $this->retryCreate($ownershipError);
         }
 
+        $commitAttempted = false;
         $transactionStarted = false;
         $checkoutClaim = null;
         $creationClaim = null;
@@ -1788,6 +1822,7 @@ class Finance extends BaseController
                     throw new \DomainException(lang('Finance.checkoutUnavailable'));
                 }
                 if ($checkoutClaim['idempotent']) {
+                    $commitAttempted = true;
                     if (!$this->db->transCommit()) { throw new \RuntimeException('Unable to confirm prior checkout.'); }
                     $transactionStarted = false;
                     return $this->redirectAfterFinanceStoreCommit(
@@ -2044,6 +2079,7 @@ class Finance extends BaseController
                 return $this->retryCreate(lang('Finance.saveUnconfirmed'));
             }
             $undoUpload = null;
+            $commitAttempted = true;
             $committed = $this->db->transCommit();
             if (!$committed) {
                 throw new \RuntimeException($transactionType === 'invoice'
@@ -2069,6 +2105,18 @@ class Finance extends BaseController
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
             }
+            if ($usingCredit && ($commitAttempted || !($e instanceof \DomainException))) {
+                log_message('error', 'FINANCE_CREDIT_CHECKOUT_UNCONFIRMED');
+                if (!$checkoutService || !is_string($this->request->getPost('checkout_request_key'))) {
+                    return redirect()->to(site_url('finance'))->with('error', lang('Finance.settlementConflictHelp'));
+                }
+                // Preserve the exact claim, including consumed sources and now-billed charges.
+                return $this->rejectCreation(FinanceCreateRetry::creditRequest($payload, $this->request->getPost('checkout_request_key')));
+            }
+            if ($usingCredit && $checkoutService && !$checkoutClaim) {
+                // A conflicting key or unverifiable prior result may already identify an invoice.
+                return redirect()->to(site_url('finance'))->with('error', lang('Finance.settlementConflictHelp'));
+            }
             if ($e instanceof \App\Services\FinanceSettlementConflict) {
                 if ($usingCredit) return $this->retryCreate(lang($e->reason === 'CREDIT_PERIOD_CLOSED'
                     ? 'ReceiptLink.creditPeriodClosed' : 'ReceiptLink.creditReviewRequired'));
@@ -2077,7 +2125,7 @@ class Finance extends BaseController
             }
             log_message('error', 'FINANCE_CREATE_WITH_SPLIT_FAILED');
             return $this->retryCreate($e instanceof \DomainException ? $e->getMessage()
-                : lang($usingCredit ? 'ReceiptLink.creditUncertain' : ($checkoutRequested ? 'Finance.checkoutFailed' : 'Finance.saveUnconfirmed')));
+                : lang($checkoutRequested ? 'Finance.checkoutFailed' : 'Finance.saveUnconfirmed'));
         } finally {
             if ($transactionStarted && (int) $this->db->transDepth > 0) {
                 $this->rollbackFinanceUpload($undoUpload ?? null);
@@ -2561,6 +2609,10 @@ class Finance extends BaseController
     private function retryCreate(?string $error = null, array $errors = [])
     {
         $clinic = (int) session('active_clinic_id');
+        if ($this->retryingCredit) {
+            // A failed replay cannot be turned into a second, ordinary invoice.
+            return redirect()->to(site_url('finance'))->with('error', lang('Finance.settlementConflictHelp'));
+        }
         $retry = FinanceCreateRetry::income($this->request, $clinic, $this->resolveActorUserId());
         if (array_key_exists('provider_recovery_pending', $this->request->getPost())) {
             $error = lang('Finance.providerRecovery');

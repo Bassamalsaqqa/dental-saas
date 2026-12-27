@@ -274,7 +274,7 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
           input.value = amount ? money(amount) : '';
         }
         const amount = scaled(input.value || '0', 2);
-        const error = amount === null || amount > free || (input.value !== '' && !amount);
+        const error = amount === null || amount > free || (amount > 0n && amount > left) || (input.value !== '' && !amount);
         invalid ||= error;
         input.setCustomValidity(error ? offer.dataset.error : '');
         left -= amount || 0n;
@@ -290,9 +290,19 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
       form.dataset.appliedCredit = applied;
     };
     const sync = async () => {
-      const id = form.elements.transaction_type.value === 'invoice' && currency.value === base
-        && !patient.disabled && /^[1-9]\d*$/.test(patient.value) ? patient.value : '';
-      if (id === active) return preview();
+      const eligible = form.elements.transaction_type.value === 'invoice' && currency.value === base;
+      const id = eligible && !patient.disabled && /^[1-9]\d*$/.test(patient.value) ? patient.value : '';
+      // Searching temporarily clears the picker. Escape restores the same selection.
+      if (eligible && !id && active) {
+        offer.hidden = panel.disabled = true;
+        form.dataset.appliedCredit = '';
+        return;
+      }
+      if (id === active) {
+        if (id && (!label.hidden || !retry.hidden || status.textContent)) offer.hidden = false;
+        return preview();
+      }
+      if (active) draft = {};
       const request = ++generation;
       const reset = toggle.checked;
       active = id;
@@ -315,6 +325,9 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
           offer.hidden = true;
           return;
         }
+        // Never restore just the surviving part of a rejected distribution.
+        const revisions = new Map(data.rows.map(row => [String(row.id), row.revision]));
+        if (Object.entries(draft).some(([key, row]) => revisions.get(key) !== row.revision)) draft = {};
         let available = 0n;
         edited = false;
         for (const row of data.rows) {
@@ -329,7 +342,7 @@ window.loadReceiptHandoff = (reminder, paymentDrawer = null) => {
           input.type = 'number';
           decimalInput(input, true);
           if (Object.hasOwn(draft, row.id)) {
-            input.value = draft[row.id];
+            input.value = draft[row.id].amount;
             edited = true;
           }
           const revision = document.createElement('input');

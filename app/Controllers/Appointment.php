@@ -509,11 +509,13 @@ class Appointment extends BaseController
                 }
                 return $this->reviewReplacement($result['replacement_id'], (int) $rebookFrom, $this->request->getPost('return_to'));
             }
+            $directWalkIn = $walkIn && !$enqueue;
             if ($this->request->isAJAX()) {
+                $walkInHelp = $directWalkIn ? $this->walkInFailure($result['code'] ?? '') : null;
                 $statusCode = (($result['code'] ?? '') === 'EXECUTION_ERROR') ? 500 : 422;
                 return $this->response->setStatusCode($statusCode)->setJSON([
                     'success' => false,
-                    'message' => $result['message'],
+                    'message' => $walkInHelp ? lang($walkInHelp['message']) : $result['message'],
                     'code'    => $result['code'] ?? 'ERROR',
                 ]);
             }
@@ -522,8 +524,8 @@ class Appointment extends BaseController
                 return redirect()->to(base_url($sourceId ? 'appointment/' . $sourceId : 'appointments'))
                     ->with('error', lang('Studio.recordNeedsReview'));
             }
-            $field = $this->bookingErrorField($result['code'] ?? '');
-            return $this->retryBooking($resume, $this->bookingFailureKey($result), $field ? [$field=>true] : []);
+            $field = $this->bookingErrorField($result['code'] ?? '', $directWalkIn);
+            return $this->retryBooking($resume, $this->bookingFailureKey($result, $directWalkIn), $field ? [$field=>true] : []);
         }
 
         if ($pending) {
@@ -596,8 +598,19 @@ class Appointment extends BaseController
         return redirect()->to(base_url('appointment/create?retry=' . $token));
     }
 
-    private function bookingErrorField(string $code): ?string
+    private function walkInFailure(string $code): ?array
     {
+        return match ($code) {
+            'SLOT_UNAVAILABLE' => ['message'=>'Studio.walkInSlotBusy', 'field'=>'walk_in'],
+            'PROVIDER_NOT_AVAILABLE' => ['message'=>'Studio.walkInDoctorUnavailable', 'field'=>'provider_user_id'],
+            'OUTSIDE_WORKING_HOURS', 'NON_WORKING_DAY', 'CROSS_MIDNIGHT' => ['message'=>'Studio.walkInHours', 'field'=>'walk_in'],
+            default => null,
+        };
+    }
+
+    private function bookingErrorField(string $code, bool $directWalkIn = false): ?string
+    {
+        if ($directWalkIn && ($help = $this->walkInFailure($code))) return $help['field'];
         return match ($code) {
             'AMENDMENT_REASON_REQUIRED' => 'amendment_reason',
             'PATIENT_REVIEW', 'INVALID_PATIENT', 'PATIENT_NOT_FOUND' => 'patient_id',
@@ -613,8 +626,9 @@ class Appointment extends BaseController
         };
     }
 
-    private function bookingFailureKey(array $result): string
+    private function bookingFailureKey(array $result, bool $directWalkIn = false): string
     {
+        if ($directWalkIn && ($help = $this->walkInFailure($result['code'] ?? ''))) return $help['message'];
         if (($result['code'] ?? '') === 'ALREADY_WAITING') {
             return 'Studio.alreadyWaiting';
         }

@@ -39,7 +39,7 @@ function formatTime($value) { return substr($value, 0, 5); }
 function formatDate($value) { return $value; }
 function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); }
 function has_permission($module, $action) {
-    return $module === 'appointments' && ($action === 'view' || ($action === 'create' && $GLOBALS['canCreate']));
+    return $module === 'appointments' && ($action === 'view' || ($action === 'edit' && !empty($GLOBALS['walkIn'])) || ($action === 'create' && $GLOBALS['canCreate']));
 }
 
 $original = ['id'=>17, 'appointment_id'=>'A17', 'clinic_id'=>8, 'patient_id'=>35, 'status'=>'cancelled',
@@ -78,7 +78,11 @@ $renderer = new class {
     function section() {}
     function endSection() {}
     function render(string $page, array $appointment, array $draft, ?array $replacement_visit = null): string {
-        $rebook_source = $appointment;
+        if (!empty($GLOBALS['walkIn'])) {
+            $booking_retry = ['draft'=>['walk_in'=>'1'], 'message'=>'Studio.walkInHours', 'errors'=>['walk_in'=>true]];
+        } else {
+            $rebook_source = $appointment;
+        }
         $next_booking = ['id'=>22, 'appointment_date'=>'2027-05-12','appointment_time'=>'12:15'];
         $return_to = 'dashboard';
         $booking_context = ['providers'=>[['user_id'=>2,'name'=>'Test']], 'rooms'=>[['id'=>31,'name'=>'Room']]];
@@ -132,6 +136,12 @@ foreach (['en','ar'] as $locale) {
         'value="45" list="duration-presets"', lang('AppointmentRebooking.title'), lang('AppointmentRebooking.explain')] as $needle) {
         check(str_contains($html, $needle), "Missing $locale $needle");
     }
+    $walkIn = true;
+    $arrival = $renderer->render('create', $source, $draft);
+    $walkIn = false;
+    check(str_contains($arrival, lang('Studio.walkInHours')) && str_contains($arrival, 'id="bookingWalkIn"')
+        && str_contains($arrival, 'href="#bookingWalkIn">'.lang('Studio.walkIn').'</a>')
+        && !str_contains($arrival, 'href="#appointmentTime"'), "Walk-in recovery $locale");
     check(!str_contains($html, 'private text') && !str_contains($html, 'data-studio-patient-picker'), 'Fixed patient and no notes transfer');
 }
 echo "Guided rebooking policy and EN/AR views passed.\n";

@@ -2970,7 +2970,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
                 ]);
                 $offers = $this->withSession()->get('/finance/checkout-credit/'.$this->patient);
                 $offers->assertStatus(200);
-                $sources = array_column(json_decode($offers->getBody(), true, flags:JSON_THROW_ON_ERROR)['rows'], 'revision', 'id');
+                $sources = array_column(json_decode($offers->getJSON(), true, flags:JSON_THROW_ON_ERROR)['rows'], 'revision', 'id');
                 $credit = ['unit'=>'ILS', 'total'=>$full ? '40.00' : '100.00', 'used'=>$used, 'confirm'=>'1', 'rows'=>[
                     $a=>['amount'=>'20.00','revision'=>$sources[$a]],
                     $b=>['amount'=>$full ? '20.00' : '50.00','revision'=>$sources[$b]],

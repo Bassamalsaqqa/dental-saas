@@ -9,7 +9,8 @@ $recovery = $editing ? ($edit_retry ?? null) : ($booking_retry ?? null);
 $errors = [];
 $labels = [
     'patient_id' => 'UI.appointmentPatientRequired', 'appointment_type' => 'UI.appointmentTypeRequired',
-    'appointment_date' => 'UI.appointmentDateRequired', 'appointment_time' => 'UI.appointmentTimeRequired',
+    'walk_in' => 'Studio.walkIn', 'appointment_date' => 'UI.appointmentDateRequired',
+    'appointment_time' => ($recovery['draft']['walk_in'] ?? '') === '1' ? 'Studio.walkIn' : 'UI.appointmentTimeRequired',
     'duration' => 'UI.appointmentDurationRequired', 'provider_user_id' => 'DoctorScheduling.doctorRequired',
     'room_id' => 'ClinicRooms.required', 'notes' => 'UI.appointmentAdditionalNotes',
     'amendment_reason' => 'DoctorSchedulingOutcome.amendmentReason',
@@ -39,7 +40,7 @@ helper('asset');include APPPATH.'Views/layouts/partials/studio_icons.php'; ?>
 <?php endif ?>
 <?php if ($errors || $error):
     $fieldsVisible = $editing || (!empty($booking_context['providers']) && !empty($booking_context['rooms']));
-    $fieldIds = ['patient_id'=>'patientSelect', 'provider_user_id'=>'providerSelect', 'room_id'=>'roomSelect',
+    $fieldIds = ['walk_in'=>'bookingWalkIn', 'patient_id'=>'patientSelect', 'provider_user_id'=>'providerSelect', 'room_id'=>'roomSelect',
         'appointment_date'=>'appointmentDate', 'appointment_time'=>($recovery['draft']['walk_in'] ?? '') === '1' ? 'bookingWalkIn' : 'appointmentTime', 'duration'=>'duration',
         'appointment_type'=>'appointmentType', 'notes'=>'booking-notes', 'amendment_reason'=>'amendment-reason']; ?>
     <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus>

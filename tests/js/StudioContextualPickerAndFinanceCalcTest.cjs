@@ -309,7 +309,7 @@ class MockNode {
     if (credit) {
       const node = (tag, attrs) => new MockNode(tag, attrs);
       const offer = node('div', {'data-credit-offer':''});
-      offer.dataset = {creditOffer:'/finance/checkout-credit', draft:'{}', error:'Excess'};
+      offer.dataset = {creditOffer:'/finance/checkout-credit', draft:JSON.stringify(credit.draft || {}), error:'Excess'};
       const label = node('label'), output = node('output');
       const toggle = node('input', {'data-use-credit':'',type:'checkbox'});
       const panel = node('fieldset'), rows = node('div', {'data-credit-rows':''});
@@ -343,9 +343,10 @@ class MockNode {
   }
 
   (async () => {
+    const requests = [];
     const credit = {fetch:async url => {
-      assert.equal(url, '/finance/checkout-credit/8');
-      return {ok:true, json:async () => ({unit:'ILS', rows:[{id:7,free:5000},{id:9,free:9000}]})};
+      requests.push(url);
+      return {ok:true, json:async () => ({unit:'ILS', rows:[{id:7,free:5000,revision:'a'},{id:9,free:9000,revision:'b'}]})};
     }};
     const form = runFinanceCalc('invoice', credit);
     await new Promise(resolve => setImmediate(resolve));
@@ -363,6 +364,27 @@ class MockNode {
     assert.equal(confirm.checked, false);
     assert.equal(output.children[1].textContent, '39.50 ILS');
     assert.equal(form.form.dataset.appliedCredit, '80.50');
+    const patient = form.form.elements.patient_id;
+    confirm.checked = true;
+    patient.value = '';
+    patient.fire('change');
+    assert.equal(panel.disabled, true);
+    assert.equal(form.form.dataset.appliedCredit, '');
+    patient.value = '8';
+    patient.fire('patientselection');
+    assert.equal(toggle.checked, true);
+    assert.equal(panel.disabled, false);
+    assert.equal(confirm.checked, true);
+    assert.deepEqual([first.value, second.value], ['10.50','70.00']);
+    assert.deepEqual(requests, ['/finance/checkout-credit/8']);
+    first.value = '40.00';
+    second.value = '80.01';
+    second.fire('input');
+    assert.equal(second.validation, 'Excess');
+    assert.equal(form.form.dataset.appliedCredit, '');
+    second.value = '80.00';
+    second.fire('input');
+    assert.equal(second.validation, '');
     first.value = '50.01';
     first.fire('input');
     assert.equal(first.validation, 'Excess');
@@ -374,6 +396,17 @@ class MockNode {
     toggle.fire('change');
     assert.equal(form.receive.checked, false);
     assert.equal(form.paid.disabled, true);
+    patient.value = '10';
+    patient.fire('change');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(toggle.checked, false);
+    assert.equal(rows.children[0].querySelector('input').value, '');
+    assert.deepEqual(requests, ['/finance/checkout-credit/8','/finance/checkout-credit/10']);
+    const stale = {fetch:credit.fetch, draft:{7:{revision:'a',amount:'4.00'}, 9:{revision:'old',amount:'12.00'}}};
+    runFinanceCalc('invoice', stale);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stale.toggle.checked, false);
+    assert.equal(stale.panel.disabled, true);
     form.typeSelect.value = 'payment';
     form.typeSelect.fire('change');
     assert.equal(panel.disabled, true);

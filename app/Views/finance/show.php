@@ -484,7 +484,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <p class="form-notice form-notice--error" role="status"><?= esc(lang('ReceiptLink.invoiceBalanceUnavailableReason')) ?></p>
 <?php endif ?>
 <?php if ($isInvoice): ?>
-    <section id="finance-settlement" class="fr-panel fr-invoice-summary" tabindex="-1">
+    <section id="finance-settlement" class="fr-panel fr-invoice-summary" aria-labelledby="invoice-settlement-title" tabindex="-1">
+        <h2 id="invoice-settlement-title"><?= esc($settlementCardTitle) ?></h2>
         <div class="fr-invoice-balance">
             <dl>
                 <dt><?= esc(lang('Finance.balanceDue')) ?></dt>
@@ -498,13 +499,13 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <button type="button" class="button secondary" data-finance-close-balance="<?= (int) $finance['id'] ?>"><?= esc(lang('ReceiptLink.waive')) ?></button>
             <?php endif ?>
         </div>
-        <dl class="fr-invoice-totals" aria-label="<?= esc($settlementCardTitle, 'attr') ?>">
+        <dl class="fr-invoice-totals">
             <?php if (isset($currentInvoice['recordedDue'])): ?>
                 <div><dt><?= esc(lang('Finance.recordedInvoice').' · '.lang('Finance.balanceDue')) ?></dt><dd><bdi dir="ltr"><?= esc($currentInvoice['recordedDue']) ?></bdi></dd></div>
             <?php endif ?>
             <div><dt><?= esc(lang('Finance.totalAmount')) ?></dt><dd><bdi dir="ltr"><?= number_format($totalAmount,2) ?> <?= esc($documentUnit) ?></bdi></dd></div>
             <?php foreach ($settlementRows as $label => $value): ?>
-                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
+                <div<?= $label === 'remainingPatientCredit' ? ' class="fr-remaining-credit"' : '' ?>><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi dir="ltr"><?= esc($value) ?></bdi></dd></div>
             <?php endforeach ?>
         </dl>
     </section>

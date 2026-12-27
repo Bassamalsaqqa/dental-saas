@@ -12,7 +12,7 @@ namespace {
 
     if (PHP_SAPI !== 'cli') exit(2);
     foreach (['Libraries/StudioContext', 'Libraries/FormRetry', 'Libraries/FinanceCreateRetry',
-        'Services/FinanceSettlementRequestService', 'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
+        'Services/ReceiptAllocation', 'Services/FinanceSettlementRequestService', 'Services/ProviderAllocationInput', 'Services/ClinicalChargeLineService', 'Services/ClinicSchedulingSettings'] as $file) {
         require dirname(__DIR__, 2) . '/app/' . $file . '.php';
     }
     function expect(bool $ok, string $case): void {
@@ -87,5 +87,23 @@ namespace {
     $income = FinanceCreateRetry::income($fixture, 12, 7);
     expect($income['draft']['checkout_request_key'] === $fixture->post['checkout_request_key']
         && $income['draft']['initial_payment_amount'] === '5.25', 'Checkout retry identity');
+    unset($fixture->post['initial_receipt'], $fixture->post['initial_payment_amount'], $fixture->post['source_modal']);
+    $fixture->post += ['patient_id'=>'85', 'clinical_charge_line_ids'=>['7'], 'line_prices'=>[7=>['original'=>'40.00','amount'=>'38.00']],
+        'initial_credit'=>['total'=>'38.00', 'used'=>'38.00', 'unit'=>'ILS', 'confirm'=>'1', 'rows'=>[
+            11=>['revision'=>str_repeat('a',64),'amount'=>'38.00'], 12=>['revision'=>str_repeat('b',64),'amount'=>'']]],
+        '_check_scan_sha256'=>null, 'rendered_context'=>StudioContext::marker($fixture)];
+    $draft = FinanceCreateRetry::income($fixture, 12, 7)['draft'];
+    expect($draft['credit_amounts'] === $fixture->post['initial_credit']['rows'], 'Keep source revisions including blank receipts');
+    $payload = $fixture->post;
+    unset($payload['checkout_request_key']);
+    $exact = FinanceCreateRetry::creditRequest($payload, $fixture->post['checkout_request_key']);
+    $token = FormRetry::issue($fixture, 'finance/create', $exact);
+    $page = FormRetry::take($fixture, 'finance/create', $token);
+    $resubmit = FormRetry::take($fixture, 'finance/create', $page['languageRetry'], false);
+    expect($resubmit['creditRequest'] == $fixture->post && !isset($resubmit['draft']), 'Replay original terms without an editable invoice');
+    try {
+        FormRetry::take($fixture, 'finance/create', $page['languageRetry'], false);
+        throw new RuntimeException('Reused credit retry');
+    } catch (CodeIgniter\Exceptions\PageNotFoundException) {}
     echo "Finance creation fields, draft separation, language and provider recovery passed.\n";
 }
