@@ -54,6 +54,50 @@ final class BookingCurrencyReviewTest extends TestCase
         }
     }
 
+    public function testGroupKeepsTypedIdsAndBlocksUnprovenSiblings(): void
+    {
+        $parent = ['id'=>1,'transaction_type'=>'invoice','created_at'=>'2026-09-18 10:00:00'] + self::RECEIPT;
+        $receipt = ['id'=>1,'finance_id'=>1,'type'=>'payment','created_at'=>'2026-09-18 23:30:00'] + self::RECEIPT;
+        $run = static fn(array $changes = [], array $settings = [], array $events = []) => BookingCurrencyReview::group(
+            7, [self::HISTORY], new \DateTimeZone('UTC'), new \DateTimeZone('Asia/Hebron'),
+            $parent, [$changes + $receipt], $settings, $events);
+        $report = $run();
+        self::assertSame($report, $run());
+        self::assertSame(['2026-09-18','2026-09-19'], array_column($report['rows'], 'booking_day'));
+        self::assertSame(['document.invoice'=>['inferable'=>['ILS'=>80000]], 'receipt.payment'=>['inferable'=>['ILS'=>80000]]],
+            $report['totals_cents']);
+        foreach ([['amount'=>'800.01'], ['created_at'=>'2026-09-19 23:30:00'], ['exchange_rate'=>'1.000001']] as $changes) {
+            $blocked = $run($changes);
+            self::assertSame(['unresolved'=>2], $blocked['counts']);
+            self::assertSame([], $blocked['totals_cents']);
+            self::assertSame('blocked_by_sibling', $blocked['rows'][0]['reason']);
+        }
+        $setting = ['clinic_id'=>7,'setting_key'=>'currency','setting_value'=>'ILS','created_at'=>'2026-09-01 00:00:00'];
+        self::assertSame('verified', $run([], [$setting])['decision']);
+        self::assertSame('inferable', $run([], [['updated_at'=>'2026-09-20 00:00:00'] + $setting])['decision']);
+        foreach ([[$setting,$setting], [['updated_at'=>'0000-00-00 00:00:00'] + $setting],
+            [['setting_value'=>'XYZ'] + $setting]] as $bad) {
+            self::assertSame('unresolved', $run([], $bad)['decision']);
+        }
+        $audit = ['clinic_id'=>7,'entity_id'=>1,'entity_type'=>'finance','action'=>'currency_evidence'];
+        $proof = $run([], [], [['metadata'=>'{"booked_currency":"ILS","receipt_id":1}'] + $audit]);
+        self::assertSame(['attested_history','audit'], array_column($proof['rows'],'evidence'));
+        self::assertSame('contradictory', $run([], [], [['metadata'=>'{"booked_currency":"EUR"}'] + $audit])['decision']);
+        self::assertSame('unresolved', $run([], [], [['metadata'=>'{'] + $audit])['decision']);
+    }
+
+    public function testConversionUsesExactStoredRateAndHalfCentBoundary(): void
+    {
+        foreach (['1.004999'=>'1.00','1.005000'=>'1.01','1.005001'=>'1.01'] as $rate=>$expected) {
+            $row = ['id'=>1,'currency'=>'USD','amount_original'=>'1.00','exchange_rate'=>$rate,'amount'=>$expected] + self::RECEIPT;
+            self::assertSame(['inferable'=>1], BookingCurrencyReview::preview(7,[self::HISTORY],[$row])['counts']);
+            $row['amount'] = '1.02';
+            self::assertSame(['unresolved'=>1], BookingCurrencyReview::preview(7,[self::HISTORY],[$row])['counts']);
+        }
+        $foreign = ['id'=>1,'booked_currency'=>'USD','currency'=>'USD'] + self::RECEIPT;
+        self::assertSame([1=>'foreign'], BookingCurrencyReview::preview(7,[],[$foreign])['blocked_groups']);
+    }
+
     public function testRejectsWrongClinicDuplicateRecordsAndBadEvidence(): void
     {
         $row = ['id'=>1] + self::RECEIPT;

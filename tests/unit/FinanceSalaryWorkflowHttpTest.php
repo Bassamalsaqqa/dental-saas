@@ -8670,6 +8670,17 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $recover = fn (...$ranges) => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id,
             $ranges, new \DateTimeZone('UTC'), new \DateTimeZone('Asia/Hebron'));
         $units = new \App\Services\FinanceBookedCurrency($db);
+        $preview = fn(array $history) => \App\Services\BookingCurrencyReview::recover($db, $this->clinic, $this->actor, $id,
+            [$history], new \DateTimeZone('UTC'), new \DateTimeZone('Asia/Hebron'), previewOnly: true);
+        $events = fn() => $db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'entity_type'=>'finance',
+            'entity_id'=>$id,'action'=>'currency_evidence'])->countAllResults();
+        $report = $preview($range);
+        self::assertSame('inferable', $report['decision']);
+        self::assertSame(['2025-01-01','2025-01-02'], array_column($report['rows'], 'booking_day'));
+        self::assertSame($report, $preview($range));
+        self::assertSame(0, $events());
+        self::assertSame($before, $originals());
+        self::assertSame('unresolved', $preview(['through'=>'2025-01-01']+$range)['decision']);
         self::assertSame('unresolved', $recover(['through'=>'2025-01-01']+$range));
         self::assertSame('contradictory', $recover($range, ['unit'=>'USD']+$range));
         self::assertNull($units->documentUnit($this->clinic, $id));
@@ -8685,6 +8696,8 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertNull($units->documentUnit($this->clinic, $id));
         $payment->where('id',$receipt)->update(['exchange_rate'=>3]);
         self::assertSame('recovered', $recover($range));
+        self::assertSame('verified', $preview($range)['decision']);
+        self::assertSame(['audit','audit'], array_column($preview($range)['rows'], 'evidence'));
         self::assertSame('verified', $recover($range));
         self::assertSame('ILS', $units->documentUnit($this->clinic, $id));
         self::assertNull($units->documentUnit($this->otherClinic, $id));

@@ -108,12 +108,11 @@ final class FinanceBookedCurrency
         return $valid;
     }
 
-    private const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update', 'currency_evidence'];
+    public const BOOKING_EVENTS = ['create', 'payment', 'refund', 'void', 'write_off', 'update', 'currency_evidence'];
 
-    private function verifyBooking(array $setting, array $parent, array $payments, array $events): string
+    /** Scoped booking events, keyed by receipt ID with zero reserved for the parent. */
+    public static function bookingProof(array $events): array
     {
-        $unit = $setting['setting_value'];
-        $since = $setting['updated_at'] ?? $setting['created_at'] ?? null;
         $proof = [];
         foreach ($events as $event) {
             $data = json_decode($event['metadata'] ?? '', true);
@@ -128,6 +127,14 @@ final class FinanceBookedCurrency
                 $proof[(string) $data['receipt_id']][] = $data['booked_currency'];
             }
         }
+        return $proof;
+    }
+
+    private function verifyBooking(array $setting, array $parent, array $payments, array $events): string
+    {
+        $unit = $setting['setting_value'];
+        $since = $setting['updated_at'] ?? $setting['created_at'] ?? null;
+        $proof = self::bookingProof($events);
         foreach (array_merge([$parent], $payments) as $index => $entry) {
             $recorded = $proof[$index === 0 ? 0 : $entry['id']] ?? [];
             $dated = $since && $since > '0000-00-00 00:00:00' && $since < ($entry['created_at'] ?? '');
