@@ -60,7 +60,7 @@
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <?php if (!empty($localDoctor)): ?>
-    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'roleNames'=>array_column($assignable_roles ?? [], 'name', 'id'), 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
 <?php elseif (!empty($workspace)): ?>
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
@@ -431,6 +431,7 @@ if ($facts = array_filter($facts)): ?>
     'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
     'choices'=>$roleChoices ?? [], 'names'=>array_column($assignable_roles ?? [],'name','id'),
     'selected'=>$current_role_id ?? 0, 'checked'=>$viewedUser->additional_roles ?? [],
+    'loginPaused'=>$globallyDisabled,
     'multipleRoles'=>!empty($multipleRoles) && !empty($viewedUser->email),
 ]) ?>
 <p class="field-error" role="alert" data-staff-error tabindex="-1" hidden></p>

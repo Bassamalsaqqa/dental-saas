@@ -13,6 +13,7 @@ final class MembershipReview
 {
     private const EVENTS = [
         'clinic_member_status_update', 'clinic_member_role_update', 'membership_add', 'membership_reactivate',
+        'doctor_disable', 'doctor_resume', 'doctor_grant',
         'clinic_admin_assigned', 'clinic_admin_replaced', 'clinic_admin_restored',
     ];
 

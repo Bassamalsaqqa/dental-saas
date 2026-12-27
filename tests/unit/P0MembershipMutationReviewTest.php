@@ -2383,6 +2383,43 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
         self::assertSame($foreign, $this->membership($b, $this->target));
     }
 
+    public function testPausedLoginRejectsDutyEditsAndRequiresReviewOfLegacyAssignments(): void
+    {
+        $this->installMembershipRoles();
+        $clinic = $this->clinicA;
+        $doctor = $this->user('paused-duties');
+        $this->db->table('roles')->where('id', $this->staffRole)->update(['is_doctor'=>1]);
+        $this->member($clinic, $doctor, $this->staffRole);
+        $mid = (int)$this->membership($clinic, $doctor)['id'];
+        $extra = $this->customRole('stock', $clinic);
+        $permission = $this->db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $this->db->table('role_permissions')->insert(['role_id'=>$extra,'permission_id'=>$permission,'granted'=>1]);
+        $service = $this->service();
+        $assign = fn(string $revision) => $service->replaceRole($clinic, $doctor, $this->staffRole, $this->actor,
+            $revision, $this->roleReview($this->staffRole), [$extra=>$this->roleReview($extra)]);
+        $review = fn() => $this->membershipRevision($clinic, $doctor);
+        $old = $review();
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', [])['success']);
+        self::assertFalse($assign($old)['success']);
+        self::assertSame('login_paused', $assign($review())['code']);
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+
+        $stale = $this->loginReview($clinic, $doctor);
+        $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid, 'role_id'=>$extra]);
+        $resume = fn(array $input) => $service->manageDoctor($clinic, $doctor, $this->actor, 'resume', $input)['success'];
+        $confirm = ['clear_paused_duties'=>'1'];
+        self::assertFalse($resume($stale + $confirm));
+        self::assertFalse($resume($this->loginReview($clinic, $doctor)));
+        self::assertSame([$extra], array_keys(MembershipReview::links([$mid], $this->db)[$mid]));
+        self::assertSame(0, (int)$this->db->table('users')->where('id', $doctor)->get()->getRow('active'));
+        self::assertTrue($resume($this->loginReview($clinic, $doctor) + $confirm));
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+        self::assertFalse($assign($old)['success']);
+        self::assertTrue($assign($review())['success']);
+        self::assertTrue($service->manageDoctor($clinic, $doctor, $this->actor, 'disable', $this->loginReview($clinic, $doctor))['success']);
+        self::assertSame([], MembershipReview::links([$mid], $this->db));
+    }
+
     public function testSignedInLocalDoctorSuspensionAndRecovery(): void
     {
         $this->grantSearchPermissions();

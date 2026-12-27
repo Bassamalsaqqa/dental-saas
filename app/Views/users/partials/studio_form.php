@@ -124,6 +124,7 @@ $selectedRole = $userValue('role', $currentRoleId);
     'canCreateRole'=>has_permission('users','roles') && has_permission('users','create'),
     'choices'=>$roleChoices, 'names'=>array_is_list($roles) ? array_column($roles,'name','id') : $roles,
     'saved'=>$editedUser->additional_roles ?? [], 'selected'=>$selectedRole, 'checked'=>old('additional_roles', $editedUser->additional_roles ?? [], false),
+    'loginPaused'=>$userEditing && empty($editedUser->active),
     'multipleRoles'=>$multipleRoles && (!$userEditing || !empty($editedUser->email)),
 ]) ?>
 <?php endif ?>

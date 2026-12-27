@@ -18,6 +18,12 @@ function lang(string $key): string
     return $labels[substr($key, 9)] ?? $key;
 }
 
+function site_url(string $path): string { return '/'.$path; }
+function session(string $key): mixed { return null; }
+function csrf_field(): string { return ''; }
+function view(string $name): string { return ''; }
+function old(string $name, mixed $default, bool $escape): mixed { return $default; }
+
 function check(bool $ok, string $message): void
 {
     if (!$ok) throw new RuntimeException($message);
@@ -71,6 +77,28 @@ foreach (['en','ar'] as $locale) {
     check(!str_contains($html, 'value="1" checked') && str_contains($html, 'value="2" checked')
         && str_contains($html, '&lt;Stock&gt;'), 'primary excluded and checked label escaped');
     check(!str_contains(explode('data-access-summary', $html)[1], 'duplicate'), 'primary counted once');
+    $loginPaused = true;
+    ob_start();
+    require __DIR__.'/../../app/Views/users/partials/role_access.php';
+    $html = ob_get_clean();
+    check(str_contains($html, $labels['pausedDuties']) && !str_contains($html, 'name="additional_roles[]"')
+        && !str_contains($html, 'name="roles_complete"'), 'paused login cannot submit or silently clear duties');
+    $manageLogin = true;
+    $loginRole = 'Doctor';
+    $roleNames = $names;
+    $duties = '';
+    $person = (object)['id'=>9, 'email'=>'test@example.test', 'active'=>0, 'additional_roles'=>[2],
+        'first_name'=>'Test', 'last_name'=>'Doctor', 'phone'=>'', 'activation_revision'=>'reviewed'];
+    foreach ([[2], []] as $savedRoles) {
+        $person->additional_roles = $savedRoles;
+        ob_start();
+        require __DIR__.'/../../app/Views/users/partials/doctor_profile.php';
+        $profile = ob_get_clean();
+        check(str_contains($profile, 'value="resume"') && str_contains($profile, 'value="reviewed"'), 'reviewed resume');
+        check(str_contains($profile, 'name="clear_paused_duties" value="1" required') === (bool)$savedRoles, 'review legacy duties only');
+        if ($savedRoles) check(str_contains($profile, '&lt;Stock&gt;') && str_contains($profile, $labels['resumePrimaryOnly']), 'named duty removal');
+    }
+    $loginPaused = false;
     foreach ([true, false] as $primaryEligible) {
         $choices = [1=>['extra'=>$primaryEligible, 'doctor'=>false, 'access'=>$primary]];
         $checked = [];

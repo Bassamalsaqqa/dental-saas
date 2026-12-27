@@ -1,13 +1,16 @@
 <?php
 $selected = is_scalar($selected) ? (int)$selected : 0;
 $checked = is_array($checked) ? array_map('intval', $checked) : [];
-$available = $multipleRoles ? array_filter($choices, static fn($choice)=>$choice['extra']) : [];
+$paused = $multipleRoles && !empty($loginPaused);
+$available = $multipleRoles && !$paused ? array_filter($choices, static fn($choice)=>$choice['extra']) : [];
 $hasExtras = (bool)array_diff_key($available, [$selected=>true]);
 $access = $choices[$selected]['access'] ?? [];
 $doctor = $choices[$selected]['doctor'] ?? false;
 ?>
 <div class="form-section" data-role-access="<?= esc(json_encode($choices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'attr') ?>">
-    <?php if ($multipleRoles): ?>
+    <?php if ($paused): ?>
+        <p class="form-help"><?= esc(lang('UserRole.pausedDuties')) ?></p>
+    <?php elseif ($multipleRoles): ?>
     <fieldset>
         <legend><?= esc(lang('UserRole.additionalRoles')) ?></legend>
         <p class="form-help" data-extra-help <?= $hasExtras ? '' : 'hidden' ?>><?= esc(lang('UserRole.additionalHelp')) ?></p>

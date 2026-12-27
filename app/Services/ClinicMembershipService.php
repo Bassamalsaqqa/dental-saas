@@ -255,6 +255,7 @@ class ClinicMembershipService
             'invalid_role' => 'membershipInvalidRole',
             'membership_inactive' => 'membershipInactiveHelp',
             'membership_changed' => 'membershipChanged',
+            'login_paused' => 'pausedDuties',
         ];
         $key = $keys[$result['code'] ?? ''] ?? (!empty($result['success']) ? 'membershipSaved' : 'membershipOperationDenied');
         return 'UserRole.' . $key;
@@ -346,7 +347,7 @@ class ClinicMembershipService
                     [$membership['role_id'], $clinic])->getRowArray();
                 $revision = $input['record_revision'] ?? null;
                 if (!$role || !is_string($revision) || !MembershipReview::matches($db, $membership, $revision,
-                    activationRole: $this->lockedRoleRevision($role))) {
+                    activationRole: $this->lockedRoleRevision($role), links: $links)) {
                     return ['success'=>false, 'message'=>lang('Studio.recordNeedsReview')];
                 }
             }
@@ -376,6 +377,9 @@ class ClinicMembershipService
             } else {
                 if (!$target['email'] || !$target['password'] || $target['activation_code'] !== null || $target['activation_selector'] !== null || (bool) $target['active'] !== ($action === 'disable')) return $denied;
                 if ($action === 'resume' && !$this->disabledHere($clinic, $user, true)) return $denied;
+                if ($action === 'resume' && $links && ($input['clear_paused_duties'] ?? null) !== '1') {
+                    return ['success'=>false, 'message'=>lang('UserRole.reviewPausedDuties')];
+                }
                 if ($action === 'disable') {
                     if ($this->countActiveUsers($clinic, $db) < 2
                         || !$db->query('UPDATE api_tokens SET expires_at=UTC_TIMESTAMP() WHERE user_id=?
@@ -812,7 +816,7 @@ class ClinicMembershipService
 
             // Revalidate new role under lock
             $lockedRole = $db->query('SELECT * FROM roles WHERE id = ? LOCK IN SHARE MODE', [$newRoleId])->getRowArray();
-            $target = $db->query('SELECT email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
+            $target = $db->query('SELECT email, active FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
             if (!$target || !$lockedRole || ($target['email'] === null && !ProviderDirectoryService::isDoctorRole($lockedRole['slug'], (int) $lockedRole['is_doctor']))
                 || (int) ($lockedRole['is_active'] ?? 0) !== 1 || ($lockedRole['slug'] ?? '') === 'super_admin'
                 || ($lockedRole['clinic_id'] !== null && (int) $lockedRole['clinic_id'] !== $clinicId)) {
@@ -853,6 +857,10 @@ class ClinicMembershipService
                 // The reviewed, locked set is the only source for a Control Plane carry-forward.
                 $extras = $before;
                 unset($extras[$newRoleId]);
+            }
+            // A paused login may still have an active roster membership. Never apply an old duty form.
+            if ((int)$target['active'] !== 1 && !$keepExtras && ($extras || ($before && $auth['mode'] !== 'control_plane'))) {
+                return ['success'=>false, 'requires_review'=>true, 'code'=>'login_paused'];
             }
             if (($before && $extras === null) || ($extras && empty($target['email']))
                 || !$this->reviewedExtras($clinicId, $newRoleId, $extras ?? [])) return self::changed();

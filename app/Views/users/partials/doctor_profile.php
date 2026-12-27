@@ -46,6 +46,17 @@ if ($failure): ?>
             <input type="hidden" name="record_revision" value="<?= esc($person->activation_revision ?? '', 'attr') ?>">
             <p><?= esc(lang('UserRole.currentRole')) ?> · <bdi><?= esc($loginRole) ?></bdi><?= $duties ? ' · '.esc($duties) : '' ?></p>
         <?php endif ?>
+        <?php if ($intent === 'resume' && !empty($person->additional_roles)): ?>
+            <fieldset>
+                <legend><?= esc(lang('UserRole.reviewPausedDuties')) ?></legend>
+                <ul>
+                    <?php foreach ($person->additional_roles as $id): ?>
+                        <li><bdi><?= esc($roleNames[$id] ?? lang('Finance.unknown')) ?></bdi> <bdi dir="ltr">#<?= (int)$id ?></bdi></li>
+                    <?php endforeach ?>
+                </ul>
+                <label><input type="checkbox" name="clear_paused_duties" value="1" required> <?= esc(lang('UserRole.resumePrimaryOnly')) ?></label>
+            </fieldset>
+        <?php endif ?>
         <?php if ($intent === 'disable' && !empty($person->additional_roles)): ?>
             <p><?= esc(lang('UserRole.disableExtras')) ?></p>
         <?php endif ?>
