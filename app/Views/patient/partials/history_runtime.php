@@ -212,7 +212,7 @@
             historyControls.classList.toggle('hidden', tabName === 'details');
         }
         
-        if (!isBoundedHistoryTab(tabName) && tabName !== 'details') {
+        if (tabName === 'finances' || (!isBoundedHistoryTab(tabName) && tabName !== 'details')) {
             filterTable(tabName);
         }
         if (shortcut) {
@@ -271,47 +271,37 @@
 
     function filterTable(tabName) {
         // A paged search may now fit on one page. Its pending controls still await Search.
-        const pending = tabName === 'finances' && !!document.getElementById('finances-content')?.dataset.ledgerDraft;
-        const {q, start: startDate, end: endDate} = historyFilters(pending);
-        const searchTerm = q.toLowerCase();
-        
-        const tableBody = document.querySelector(`#${tabName}-content table tbody`);
-        const cardList = document.querySelector(`#${tabName}-content [data-patient-record-list]`);
-        const rowContainer = tableBody || cardList;
-        if (!rowContainer) return;
-        
-        const rows = rowContainer.querySelectorAll(tableBody ? 'tr' : '.patient-record-row');
-        let visibleCount = 0;
-        
-        rows.forEach(row => {
-            const cells = tableBody ? row.querySelectorAll('td') : row.querySelectorAll('[data-filter-cell]');
-            if (cells.length === 0 && !row.textContent.trim()) return;
-            
-            let matchesSearch = true;
-            let matchesDateRange = true;
-            
-            // Check search term
-            if (searchTerm) {
-                const searchableNodes = cells.length > 0 ? Array.from(cells) : [row];
-                matchesSearch = searchableNodes.some(cell => 
-                    cell.textContent.toLowerCase().includes(searchTerm)
-                );
+        const finance = tabName === 'finances';
+        const paged = finance && isBoundedHistoryTab(tabName);
+        const pending = finance && !!document.getElementById('finances-content')?.dataset.ledgerDraft;
+        const {q, start, end} = historyFilters(paged || pending);
+        const term = q.toLowerCase();
+        function filterRows(rows, selector) {
+            let visible = 0;
+            for (const row of rows) {
+                const cells = selector ? Array.from(row.querySelectorAll(selector)) : [];
+                if (!cells.length && !row.textContent.trim()) continue;
+                const day = row.dataset.date || cells[0]?.dataset.date || '';
+                const inRange = !/^\d{4}-\d{2}-\d{2}$/.test(day) || ((!start || day >= start) && (!end || day <= end));
+                const match = !term || (cells.length ? cells : [row]).some(cell => cell.textContent.toLowerCase().includes(term));
+                row.style.display = match && inRange ? '' : 'none';
+                if (match && inRange) visible++;
             }
-            
-            // Use the clinic day in the markup. The operator's time zone must not shift it.
-            const day = row.dataset.date || cells[0]?.dataset.date || '';
-            if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
-                matchesDateRange = (!startDate || day >= startDate) && (!endDate || day <= endDate);
-            }
+            return visible;
+        }
 
-            if (matchesSearch && matchesDateRange) {
-                row.style.display = '';
-                visibleCount++;
-            } else {
-                row.style.display = 'none';
-            }
-        });
-        
+        const removed = finance && document.querySelector('#finances-content .ledger-removed');
+        if (removed) {
+            const count = filterRows(removed.querySelectorAll('a[data-date]'));
+            removed.querySelector('[data-removed-count]').textContent = String(count);
+            removed.hidden = !count;
+        }
+        if (paged) return;
+        const tableBody = document.querySelector(finance ? '#finances-content table[data-record-type="finances"] tbody' : `#${tabName}-content table tbody`);
+        const cardList = document.querySelector(`#${tabName}-content [data-patient-record-list]`);
+        if (!tableBody && !cardList) return;
+        const visibleCount = tableBody ? filterRows(tableBody.querySelectorAll('tr'), 'td')
+            : filterRows(cardList.querySelectorAll('.patient-record-row'), '[data-filter-cell]');
 
         // Show/hide "no results" message
         const noResultsDiv = document.querySelector(`#${tabName}-content .patient-filter-empty`) || document.querySelector(`#${tabName}-content .text-center`);

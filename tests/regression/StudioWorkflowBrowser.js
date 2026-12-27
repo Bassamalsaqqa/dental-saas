@@ -210,7 +210,8 @@
                 if (['timeline','examinations','appointments','treatments'].includes(tab.dataset.patientTab)) {
                     check(direct(active.querySelector('nav[data-history-ref] a[href]:not([rel=next])')), 'latest patient history');
                 }
-                const links = all('nav[data-history-ref] a,#ledger-pages a,.ledger-removed a,.money-trail a', active);
+                const links = all('nav[data-history-ref] a,#ledger-pages a,.money-trail a', active);
+                links.push(...all('.ledger-removed a', active).filter(link => link.style.display !== 'none'));
                 check(links.every(link => direct(link) && link.matches('[href]:not([href="#"])')), 'direct patient history navigation');
                 for (const row of all('tr[data-ledger-row]', active).filter(visible)) {
                     check(direct(row.querySelector('a[data-ledger-action=view][href]'))

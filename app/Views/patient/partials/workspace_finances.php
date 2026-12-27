@@ -178,11 +178,11 @@ if ($largeLedger) {
     <?php endif; ?>
     <?php if (!empty($removedReceipts)): ?>
         <section class="patient-finance-trace ledger-removed">
-            <h3 class="section-heading"><?= esc(lang('Finance.removedPayments')) ?> (<?= count($removedReceipts) ?>)</h3>
+            <h3 class="section-heading"><?= esc(lang('Finance.removedPayments')) ?> (<span data-removed-count><?= count($removedReceipts) ?></span>)</h3>
             <?php foreach ($removedReceipts as $removed):
                 $historyUrl = workflow_context_url('finance/'.$removed['finance_id'], $ledgerReturnTo)
                     . ($removed['payment_id'] ? '#receipt-'.$removed['payment_id'] : '#receipt-links'); ?>
-                <a class="patient-table-action" href="<?= esc($historyUrl, 'attr') ?>">
+                <a class="patient-table-action" data-date="<?= esc($removed['document_date_iso'], 'attr') ?>" href="<?= esc($historyUrl, 'attr') ?>">
                     <bdi><?= esc($removed['reference']) ?></bdi>
                     <bdi><?= esc($removed['method_label'] ?? '') ?></bdi>
                     <?= esc($removed['status_label']) ?>

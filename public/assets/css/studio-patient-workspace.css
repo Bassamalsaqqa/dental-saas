@@ -393,7 +393,7 @@ a.patient-timeline-link .patient-timeline-title{color:var(--color-action);text-d
     .patient-file-actions { gap: 8px; }
 }
 
-.ledger-removed{display:grid;gap:8px;padding:14px}
+.ledger-removed:not([hidden]){display:grid;gap:8px;padding:14px}
 .patient-workspace .ledger-removed .patient-table-action{display:flex;gap:10px;flex-wrap:wrap;min-block-size:44px;align-items:center}
 .patient-workspace .patient-table-actions>[data-ledger-action="void"]{margin-inline-start:8px;border-color:var(--color-danger);color:var(--color-danger)}
 

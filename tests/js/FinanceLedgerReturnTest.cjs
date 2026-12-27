@@ -430,3 +430,24 @@ test('unchanged restored draft uses its existing reference without POST and Sear
     assert.equal(page.navigated[1].pathname,'/patient/42');
     assert.equal(page.navigated[1].searchParams.has('ledger_draft'),false);
 });
+
+test('removed payments follow search and clinic dates independently of ordinary ledger paging', () => {
+    const history = fs.readFileSync(path.join(__dirname, '../../app/Views/patient/partials/history_runtime.php'), 'utf8');
+    const source = history.slice(history.indexOf('function filterTable('), history.indexOf('function clearFilters('));
+    const rows = ['2026-12-01','2026-12-03'].map((date,i)=>({dataset:{date}, style:{}, textContent:'VOID-'+i}));
+    const count = {};
+    const section = {querySelectorAll:()=>rows, querySelector:()=>count};
+    for (const paged of [true,false]) {
+        const sandbox = {document:{getElementById:()=>({dataset:{}}), querySelector:s=>s.endsWith('.ledger-removed') ? section : null},
+            isBoundedHistoryTab:()=>paged, historyFilters:defaults=>{assert.equal(defaults,paged); return sandbox.filters;}};
+        vm.runInNewContext(source, sandbox);
+        for (const [filters, expected] of [[{q:'void-0'},['','none']], [{q:'',start:'2026-12-02'},['none','']],
+            [{q:'',end:'2026-11-30'},['none','none']], [{q:''},['','']]]) {
+            sandbox.filters = filters;
+            sandbox.filterTable('finances');
+            assert.deepEqual(rows.map(row=>row.style.display), expected);
+            assert.equal(count.textContent, String(expected.filter(value=>!value).length));
+            assert.equal(section.hidden, !expected.includes(''));
+        }
+    }
+});
