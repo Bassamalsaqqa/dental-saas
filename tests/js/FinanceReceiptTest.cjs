@@ -109,6 +109,16 @@ for (const locale of ['en', 'ar']) {
         assert.doesNotMatch(dialog('ordinary-source'), /class="money-warning"/);
     });
 
+    test(locale + ' linked expense cannot invent a missing method', () => {
+        const detail = render(locale, 'expense-linked-blank');
+        assert.doesNotMatch(detail, /Finance\.<|\/finance\/17\/edit/);
+        assert.ok(detail.includes(locale === 'ar' ? 'لم تُسجّل طريقة الدفع' : 'No payment method was recorded'));
+        const edit = render(locale, 'expense-linked-edit');
+        assert.doesNotMatch(edit, /<form/);
+        assert.match(edit, /href="\/finance\/17"/);
+        assert.ok(render(locale, 'expense-blank').includes('/finance/17/edit'));
+    });
+
     test(locale + ' expense source review explains why editing is unavailable', () => {
         const detail = render(locale, 'expense-review');
         assert.ok(!detail.includes('/finance/17/edit'));

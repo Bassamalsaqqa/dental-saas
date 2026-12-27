@@ -4,12 +4,12 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
 require APPPATH . 'Helpers/settings_helper.php';
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
-$expense = in_array($argv[2] ?? '', ['expense','expense-review'], true);
+$expense = in_array($argv[2] ?? '', ['expense','expense-review','expense-linked-blank','expense-linked-edit','expense-blank'], true);
 $canEdit = ($argv[2] ?? '') !== 'viewer';
 foreach (['Finance', 'Studio', 'UI', 'ReceiptHandoff', 'ReceiptLink', 'PatientHistory', 'InvoiceCorrections'] as $group) {
     $labels[$group] = require APPPATH . "Language/$locale/$group.php";
 }
-foreach (['FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
+foreach (['ExpenseHistoryGuard', 'FinanceDocumentSummary', 'FinanceTreasuryService', 'ProviderCurrencySummary', 'FinanceSettlementRequestService', 'FinanceWebMoney'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 function helper($name) {}
@@ -233,6 +233,8 @@ class ReceiptView
             'amount' => 100, 'discount_amount' => 0, 'tax_amount' => 0, 'amount_paid' => 20,
             'payment_method' => 'cash', 'payment_status' => 'partial',
         ];
+        if (in_array($mode, ['expense-linked-blank','expense-linked-edit'], true)) $finance['examination_id'] = 11;
+        if (in_array($mode, ['expense-linked-blank','expense-linked-edit','expense-blank'], true)) $finance['payment_method'] = null;
         if (in_array($mode, ['review-source', 'ordinary-source'], true)) {
             $finance['service_type'] = 'PrivateProcedure';
             $sourceReviewRequired = $mode === 'review-source';
@@ -323,6 +325,10 @@ class ReceiptView
             $finance['currency'] = 'USD';
             $finance['amount_original'] = $mode === 'currency-fx' ? 25 : 0;
             $finance['exchange_rate'] = $mode === 'currency-fx' ? 4 : 1;
+        }
+        if ($mode === 'expense-linked-edit') {
+            include APPPATH . 'Views/finance/expense_edit.php';
+            return;
         }
         include APPPATH . 'Views/finance/show.php';
         if ($mode === 'selected') {

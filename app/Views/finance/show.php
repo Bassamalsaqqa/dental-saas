@@ -97,6 +97,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         $balanceDue = $currentInvoice['due'];
     }
     $expense = $isExpense ? \App\Services\FinanceDocumentSummary::expense($finance, $payments ?? [], $totalAmount, $documentUnit) : [];
+    $missingLinkedMethod = $isExpense && \App\Services\ExpenseHistoryGuard::missingLinkedMethod($finance);
     $expenseRows = $expense['rows'] ?? [];
     if ($isExpense) {
         $paidSoFar = $expense['paid'] ?? null;
@@ -448,6 +449,8 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <?php if ($isExpense && !empty($sourceReviewRequired)): ?>
     <p class="form-notice form-notice--error" role="status"><?= esc(lang('Finance.expenseSourceReview')) ?></p>
+<?php elseif ($missingLinkedMethod && $canEditEntry): ?>
+    <p class="form-notice" role="status"><?= esc(lang('Finance.expenseMethodReview')) ?></p>
 <?php elseif ($isInvoice && !empty($sourceReviewRequired)): ?>
     <div class="form-notice form-notice--error" role="status">
         <?= esc(lang('Finance.sourceReviewRequired')) ?>
@@ -549,7 +552,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     <?php endif ?>
     <div>
         <dt><?= esc($isInvoice ? lang('Finance.invoicePaymentMethod') : $ui['method']) ?></dt>
-        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : lang('Finance.' . $finance['payment_method'])) ?></dd>
+        <dd><?= esc($isExpense && !$expenseRows ? lang('Finance.inventoryNoncash') : (trim((string) ($finance['payment_method'] ?? '')) === '' ? lang('Finance.unknown') : FinanceDocumentSummary::method($finance['payment_method']))) ?></dd>
     </div>
     <div><dt><?= esc(lang('Finance.currency')) ?></dt><dd><?= esc($documentUnit) ?></dd></div>
 </dl>
@@ -940,7 +943,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?php endif ?>
 <div class="fr-actions fr-actions--stack">
 <?php if ($needsReconciliation): ?><p class="form-notice"><?= esc(lang('Finance.reconcileExpense')) ?></p><?php endif ?>
-<?php $canEditDocument = $canEditEntry && (!$isExpense || empty($sourceReviewRequired)) && ($edit_mode ?? null) !== 'locked'
+<?php $canEditDocument = $canEditEntry && !$missingLinkedMethod && (!$isExpense || empty($sourceReviewRequired)) && ($edit_mode ?? null) !== 'locked'
     && ($isInvoice || empty($receipt_panel['history'])); ?>
 <?php if (in_array($finance['transaction_type'], ['refund', 'adjustment'], true)): ?>
     <p class="form-notice"><?= esc(lang($canEditDocument ? 'ReceiptLink.directHistoryLocked' : 'ReceiptLink.directHistoryHandoff')) ?></p>
