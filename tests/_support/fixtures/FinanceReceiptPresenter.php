@@ -172,7 +172,7 @@ class ReceiptView
             $current_settlements = [17=>'174.50 ILS'];
             $rows = [['id'=>17, 'finance_id'=>17, 'document_date'=>'2026-12-10', 'reference'=>'SYN-17',
                 'currency'=>'ILS', 'opening'=>0, 'movement'=>250, 'closing'=>250]];
-            $statement = ['rows'=>$rows, 'totals'=>[], 'undated_expense_cash'=>false];
+            $statement = ['rows'=>$rows, 'rows_count'=>count($rows), 'events_count'=>0, 'totals'=>[], 'undated_expense_cash'=>false];
             if ($mode === 'receive') {
                 $statement = ['open_invoices' => ['count'=>1, 'total'=>'174.50', 'currency'=>'ILS',
                     'uncertain'=>false, 'incompatible'=>false, 'page'=>1, 'pages'=>1,

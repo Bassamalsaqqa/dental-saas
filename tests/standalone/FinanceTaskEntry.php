@@ -8,7 +8,7 @@ require_once APPPATH.'Libraries/FormRetry.php';
 require APPPATH . 'Helpers/navigation_helper.php';
 foreach (['StandaloneReceiptProjection', 'ReceiptDraft', 'NavigationService', 'FinanceWebMoney', 'InvoicePickerState', 'ClinicalChargeLineService',
     'ProviderAllocationInput', 'FinanceDocumentSummary', 'ProviderCurrencySummary',
-    'InvoiceCorrectionMoney', 'FinanceTransferService'] as $class) {
+    'InvoiceCorrectionMoney', 'FinanceTransferService', 'ClinicSchedulingSettings'] as $class) {
     require APPPATH . "Services/$class.php";
 }
 set_error_handler(static fn($level, $message) => throw new ErrorException($message));
