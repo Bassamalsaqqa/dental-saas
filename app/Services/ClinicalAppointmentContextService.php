@@ -101,8 +101,10 @@ class ClinicalAppointmentContextService
     /** Called after locking the clinic, both patients and the current treatment. */
     public function assertTreatmentPatientChange(int $clinic, int $id): void
     {
-        if (!$this->db->transDepth || $this->billed($clinic, 'treatment', $id, true)
-            || !TreatmentStock::historyAvailable($this->db)
+        if (!$this->db->transDepth || !TreatmentStock::historyAvailable($this->db)) {
+            throw new DomainException(lang('Treatment.historyUnknown'));
+        }
+        if ($this->billed($clinic, 'treatment', $id, true)
             || $this->db->query('SELECT id FROM '.$this->table('inventory_usage').' WHERE clinic_id=? AND treatment_id=? LIMIT 1 FOR UPDATE NOWAIT',
                 [$clinic, $id])->getRowArray()) {
             throw new DomainException(lang('Treatment.patientLinked'));

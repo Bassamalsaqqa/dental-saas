@@ -12,6 +12,7 @@ return [
     'noQuotation' => 'No planned treatments with prices.',
     'completionFailed' => 'Could not complete treatment. Refresh the patient record to check its status.',
     'completionUnconfirmed' => 'Completion could not be confirmed. Check the patient record and procedure history before trying again.',
+    'historyUnknown' => 'We could not verify stock usage for this treatment. Keep it with the original patient.',
     'patientLinked' => 'This treatment has an invoice or recorded stock usage. Keep it with the original patient.',
     'end_date' => 'End date',
     'created' => 'Treatment saved.',

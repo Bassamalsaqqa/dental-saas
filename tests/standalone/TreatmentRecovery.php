@@ -428,6 +428,15 @@ namespace {
         $check('not(//*[@name="usage_enabled" or @data-treatment-stock])');
         $check('//*[@data-charge-toggle]');
     }
+    $noHistory = new class extends CodeIgniter\Database\BaseConnection {
+        public function tableExists($table) { return $table !== 'inventory_usage'; }
+    };
+    try {
+        (new App\Services\ClinicalAppointmentContextService($noHistory))->assertTreatmentPatientChange(1, 301);
+        throw new Exception('Reassignment allowed without usage history');
+    } catch (DomainException $e) {
+        if ($e->getMessage() !== lang('Treatment.historyUnknown') || $e->getMessage() === 'Treatment.historyUnknown') throw $e;
+    }
     $unknown = App\Services\ClinicalActionRevision::forRecord('treatment', ['id'=>301], null, null);
     try {
         App\Services\ClinicalActionRevision::check($unknown, 'treatment', ['id'=>301], null, []);
