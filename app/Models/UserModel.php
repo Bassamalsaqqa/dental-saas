@@ -167,17 +167,16 @@ class UserModel extends Model
                     ->orWhere("LOCATE($needle, r.name) > 0", null, false);
                 if ($this->db->tableExists('clinic_membership_roles')) {
                     $roles = new RoleModel($this->db);
-                    $matches = $roles->where("LOCATE($needle, name)>0", null, false)
-                        ->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinicId)->groupEnd()->findAll();
+                    $roles->groupStart()->where("LOCATE($needle, name)>0", null, false);
+                    RoleModel::includeLocalizedNames($roles->builder(), $term);
+                    $matches = $roles->groupEnd()->groupStart()->where('clinic_id', null)->orWhere('clinic_id', $clinicId)->groupEnd()->findAll();
                     $ids = implode(',', array_map('intval', $roles->extraRoleIds($matches)));
                     if ($ids !== '') {
                         $members->orWhere("(m.status='active' AND u.active=1 AND r.is_active=1 AND EXISTS (
                             SELECT 1 FROM clinic_membership_roles x WHERE x.membership_id=m.id AND x.role_id IN ($ids)))", null, false);
                     }
                 }
-                if (mb_stripos(lang('UserRole.doctor'), $term) !== false) {
-                    $members->orGroupStart()->where('r.slug', 'doctor')->where('r.name', 'Doctor')->groupEnd();
-                }
+                RoleModel::includeLocalizedNames($members, $term, 'r.');
                 $members->groupEnd();
             }
         }

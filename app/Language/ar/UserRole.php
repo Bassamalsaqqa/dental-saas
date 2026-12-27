@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'builtIn_super_admin' => 'مدير عام',
+    'builtIn_practice_manager' => 'مدير العيادة',
+    'builtIn_senior_doctor' => 'طبيب أول',
+    'builtIn_doctor' => 'طبيب',
+    'builtIn_receptionist' => 'موظف استقبال',
+    'builtIn_dental_assistant' => 'مساعد طبيب أسنان',
+    'builtIn_accountant' => 'محاسب',
+    'builtIn_read_only' => 'للقراءة فقط',
     'clinicScope' => 'العيادة',
     'currentRole' => 'الدور الحالي',
     'unavailableClinics' => 'عيادات مرتبطة لا يمكن الدخول إليها',

@@ -51,7 +51,7 @@ namespace App\Models {
         function staffRoleDirectory(int $clinic) {
             check($clinic === 4, 'doctor roles scoped to current clinic');
             $roles = $GLOBALS['doctorRoles'];
-            $labels = new \App\Libraries\RoleLabels($roles, true);
+            $labels = new \App\Libraries\RoleLabels($roles);
             $names = [];
             foreach ($roles as $role) $names[$role['id']] = $labels->name($role);
             return compact('roles', 'names');
@@ -116,7 +116,7 @@ namespace {
         if ($name !== 'Session') throw new RuntimeException('Unexpected config');
         return (object) ['expiration'=>7200];
     }
-    foreach (['Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
+    foreach (['Config/Permissions','Controllers/Appointment','Controllers/Users','Libraries/ProviderDisplayLabel',
         'Libraries/AppointmentLabels','Libraries/AppointmentRoomLabel','Libraries/RecordRevision','Libraries/RoleLabels',
         'Services/AppointmentStageReview','Services/AppointmentEffectiveSchedule',
         'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingPatient','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';

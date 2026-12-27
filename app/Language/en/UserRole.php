@@ -1,6 +1,14 @@
 <?php
 
 return [
+    'builtIn_super_admin' => 'Super Admin',
+    'builtIn_practice_manager' => 'Practice Manager',
+    'builtIn_senior_doctor' => 'Senior Doctor',
+    'builtIn_doctor' => 'Doctor',
+    'builtIn_receptionist' => 'Receptionist',
+    'builtIn_dental_assistant' => 'Dental Assistant',
+    'builtIn_accountant' => 'Accountant',
+    'builtIn_read_only' => 'Read Only',
     'clinicScope' => 'Clinic',
     'currentRole' => 'Current role',
     'unavailableClinics' => 'Linked clinics without access',

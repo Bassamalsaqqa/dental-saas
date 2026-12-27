@@ -158,7 +158,7 @@ class RoleModel extends Model
         $rows = $this->applyClinicScope($this->builder(), $clinic)
             ->orderBy('name')->get()->getResultArray();
         $rows = array_filter($rows, static fn($role) => $role['slug'] !== 'super_admin');
-        $labels = new RoleLabels($rows, true);
+        $labels = new RoleLabels($rows);
         $names = $roles = [];
         foreach ($rows as $role) {
             $names[$role['id']] = $labels->name($role);
@@ -173,8 +173,11 @@ class RoleModel extends Model
         if (!$rows || ($clinic !== null && $clinic <= 0)) return new RoleLabels($rows);
         $query = $this->applyClinicScope($this->builder(), $clinic);
         if ($clinic !== null) $query->where('slug !=', 'super_admin');
-        $matches = $query->select('id, name, clinic_id')
-            ->whereIn('name', array_unique(array_column($rows, 'name')))->get()->getResultArray();
+        $names = array_map(RoleLabels::displayName(...), $rows);
+        $matches = $query->select('id, name, clinic_id, slug, is_system')
+            ->groupStart()->whereIn('name', array_unique($names))
+            ->orGroupStart()->where('clinic_id', null)->where('is_system', 1)->groupEnd()->groupEnd()
+            ->get()->getResultArray();
         return new RoleLabels(array_column($rows, null, 'id') + array_column($matches, null, 'id'));
     }
 
@@ -715,6 +718,15 @@ class RoleModel extends Model
             ->where('ur.is_active', 1)->get()->getResultArray();
     }
 
+    /** Add only canonical system roles inside an existing search group. */
+    public static function includeLocalizedNames(\CodeIgniter\Database\BaseBuilder $query, string $term, string $prefix = ''): void
+    {
+        foreach (RoleLabels::matchingDefaults($term) as $slug=>$name) {
+            $query->orGroupStart()->where($prefix.'clinic_id', null)->where($prefix.'is_system', 1)
+                ->where($prefix.'slug', $slug)->where($prefix.'name', $name)->groupEnd();
+        }
+    }
+
     /** Only count assignments and grants for this authorized page. */
     public function directory(?int $clinic, bool $platform, array $filters = [], int $page = 1): array
     {
@@ -731,10 +743,13 @@ class RoleModel extends Model
         $search = trim($filters['search'] ?? '');
         if ($search !== '') {
             // The builder binds the value and supplies ESCAPE. Treat the typed query as literal text.
+            $term = $search;
             $escape = $this->db->likeEscapeChar;
             $search = strtr($search, [$escape => $escape . $escape, '%' => $escape . '%', '_' => $escape . '_']);
             $query->groupStart()->like('name', $search)->orLike('slug', $search)
-                ->orLike('description', $search)->groupEnd();
+                ->orLike('description', $search);
+            self::includeLocalizedNames($query, $term);
+            $query->groupEnd();
         }
         if (in_array($filters['status'] ?? '', ['active', 'inactive'], true)) {
             $query->where('is_active', $filters['status'] === 'active' ? 1 : 0);

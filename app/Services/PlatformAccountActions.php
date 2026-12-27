@@ -47,7 +47,8 @@ final class PlatformAccountActions
     public function profile(array $user): array
     {
         $id = (int) $user['id'];
-        $account = $this->snapshots(db_connect(), [$id])[$id] ?? null;
+        $roleNames = [];
+        $account = $this->snapshots(db_connect(), [$id], roleNames: $roleNames)[$id] ?? null;
         if (!isset($account['user'])) return [];
         foreach ($account['user'] as $field => $value) {
             if (!array_key_exists($field, $user) || $user[$field] !== $value) return [];
@@ -55,7 +56,7 @@ final class PlatformAccountActions
         $access = $this->access($account);
         $roles = array_filter($account['roles'], static fn($role) =>
             $role['clinic_id'] === null && $role['role_active'] && $role['is_active'] && $role['unexpired']);
-        $access['global_roles'] = array_column($roles, 'name');
+        $access['global_roles'] = array_values(array_intersect_key($roleNames, array_flip(array_column($roles, 'id'))));
         sort($access['global_roles'], SORT_NATURAL | SORT_FLAG_CASE);
         if (!$access['has_login']) return $access;
         return $access + [
@@ -97,7 +98,7 @@ final class PlatformAccountActions
     }
 
     /** A reset also invalidates a pending toggle. Login activity alone does not. */
-    private function snapshots(BaseConnection $db, array $ids, ?int $lockActor = null): array
+    private function snapshots(BaseConnection $db, array $ids, ?int $lockActor = null, ?array &$roleNames = null): array
     {
         $suffix = $lockActor === null ? '' : ' FOR UPDATE';
         $targets = $lockActor === null ? $ids : [...$ids, $lockActor];
@@ -109,10 +110,13 @@ final class PlatformAccountActions
         }
         $roles = $db->query("SELECT ur.user_id, ur.id, ur.role_id, ur.is_active, ur.expires_at,
                 (ur.expires_at IS NULL OR ur.expires_at > CURRENT_TIMESTAMP) AS unexpired,
-                r.slug, r.name, r.clinic_id, r.is_active AS role_active
+                r.slug, r.name, r.clinic_id, r.is_system, r.is_active AS role_active
             FROM user_roles ur JOIN roles r ON r.id = ur.role_id
             WHERE ur.user_id IN ? ORDER BY ur.id$suffix", [$targets])->getResultArray();
+        $labels = $roleNames === null ? null : new \App\Libraries\RoleLabels($roles);
         foreach ($roles as $role) {
+            if ($labels) $roleNames[$role['id']] = $labels->name($role);
+            unset($role['is_system']); // Keep the raw review digest compatible across this presentation change.
             $accounts[$role['user_id']]['roles'][] = $role;
         }
         $members = $db->query("SELECT m.user_id, m.id, m.clinic_id, m.role_id, m.status, m.updated_at,
