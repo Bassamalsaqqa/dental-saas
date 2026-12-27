@@ -189,6 +189,56 @@
             && parseFloat(getComputedStyle(summary).fontSize) > 0 && all('summary', panel).length === 1
             && !panel.matches(unsafeAction + ',[role],[tabindex]') && !panel.querySelector(unsafeAction);
     }
+    if (location.pathname === '/finance') {
+        const panels = all('main .money-overview > details#period.form-section');
+        const panel = panels[0];
+        const title = arLabel('Financial periods', 'الفترات المالية');
+        const closed = title + arLabel(' · Closed through ', ' · مغلقة حتى ');
+        const summary = panel?.firstElementChild?.textContent.trim() || '';
+        const day = /^\d{4}-\d{2}-\d{2}$/;
+        const through = summary.startsWith(closed) ? summary.slice(closed.length) : '';
+        const controls = new Set();
+        const actions = new Set();
+        const periodForm = form => {
+            const field = selector => form.querySelector(':scope > ' + selector);
+            const hidden = name => field('input[type=hidden]:enabled[name="' + name + '"]');
+            const csrf = hidden('csrf_test_name');
+            const context = hidden('rendered_context');
+            const change = hidden('change');
+            const id = hidden('period_id');
+            const last = hidden('last_close');
+            const close = change?.value === 'close';
+            const input = close ? field('.studio-date-field > input#close-day[type=date][name=through]')
+                || field('input#close-day[type=date][name=through]') : field('input#reopen-why[type=text][name=reason]');
+            const picker = close && field('.studio-date-field > #close-day + button.studio-date-trigger[type=button]:not([name])');
+            const confirm = field('label > input[type=checkbox][name=confirmed][value="1"]');
+            const submit = field('button[type=submit]:not([name])');
+            const label = close ? arLabel('Close through','إغلاق حتى تاريخ') : arLabel('Reason for reopening','سبب إعادة الفتح');
+            const confirmation = close
+                ? arLabel('Block new entries and changes up to and including this date.', 'منع التسجيل والتعديل حتى هذا التاريخ شاملًا.')
+                : arLabel('Allow entries and changes again for this period.', 'السماح بالتسجيل والتعديل في هذه الفترة مجددًا.');
+            const action = close ? arLabel('Close period','إغلاق الفترة') : arLabel('Reopen the last period','إعادة فتح آخر فترة');
+            if (!form.matches('form.form-field[method=post]') || form.action !== location.origin + '/finance/period'
+                || !csrf || csrf.name !== document.querySelector('meta[name=csrf-name]')?.content
+                || !/^[a-f0-9]{64}$/.test(csrf.value) || !/^[a-f0-9]{64}$/.test(context?.value)
+                || !/^\d+$/.test(id?.value) || !/^\d+$/.test(last?.value) || (!!through !== (Number(id.value) > 0))
+                || (!close && (change?.value !== 'reopen' || !through)) || actions.has(change.value)
+                || !input?.required || input.readOnly || input.labels.length !== 1 || input.labels[0].textContent.trim() !== label
+                || (close ? !day.test(input.max) : input.maxLength !== 250)
+                || (picker && !picker.getAttribute('aria-label')?.endsWith(': ' + label))
+                || !confirm?.required || confirm.checked || confirm.defaultChecked || confirm.parentElement.textContent.trim() !== confirmation
+                || submit?.textContent.trim() !== action) return false;
+            actions.add(change.value);
+            for (const node of [form, csrf, context, change, id, last, input, picker, confirm, submit]) if (node) controls.add(node);
+            return [input, picker, confirm, submit].filter(Boolean).every(node => node.form === form && node.tabIndex >= 0
+                && !node.closest(':disabled,[inert],[hidden],[aria-hidden=true],[aria-disabled=true]') && (!panel.open || usable(node)));
+        };
+        if (panels.length === 1 && (summary === title || day.test(through)) && namedPanel(panel, summary)
+            && all(':scope > form', panel).every(periodForm) && (through || actions.has('close'))
+            && !panel.querySelector('[role]:not(p.form-notice[role=status]),[tabindex],[aria-required=true]')
+            && all(interactive + ',[required]', panel).every(node => controls.has(node))) secondary.add(panel);
+        check(all('main .money-task-choice').every(direct), 'direct finance tasks');
+    }
     if (reviewPath) {
         const panels = all('main #clinical-review.clinical-note-governance > details');
         const panel = panels[0];
@@ -271,6 +321,31 @@
         }
     }
     if (lockedPath) {
+        const expenses = all('main .finance-entry-workspace form.finance-entry-form[data-expense-edit][data-settlement-edit]');
+        if (expenses.length) {
+            const expense = expenses[0];
+            const notesOnly = expense.querySelector(':scope > input[type=hidden][name=expense_notes_only][value="1"]');
+            const valid = expenses.length === 1 && expense.method === 'post' && !expense.matches(unsafeAction)
+                && expense.action === location.origin + location.pathname.replace(/edit$/, 'update')
+                && directControls(expense, ['textarea#entry-notes[name=notes]:not([readonly])', ':scope > footer > button[data-entry-submit][type=submit]']);
+            check(valid, 'direct expense notes and save');
+            if (notesOnly) {
+                check(!expense.querySelector('[name=description],[name=service_details],[name=amount_original],[name=amount_paid]'),
+                    'protected expense history');
+            } else {
+                const panels = all('.finance-entry-section--amount > details.finance-entry-details', expense);
+                const panel = panels[0];
+                const fields = panel ? all(interactive + ',[required],[aria-required=true]', panel) : [];
+                const [, label, selectors] = invoicePanels(true)[1];
+                const matches = valid && panels.length === 1 && panel.open && namedPanel(panel, label)
+                    && directControls(expense, ['textarea#entry-description[name=description]', 'input#amountOriginal[name=amount_original]'])
+                    && fields.length === selectors.length && fields.every((node, i) => node.form === expense && usable(node)
+                        && node.matches(selectors[i] + '[min="0"][step="0.01"]:not([required],[aria-required=true],[readonly],[role],[tabindex])')
+                        && (i === 0 || node.max === '100'));
+                check(matches, 'optional expense discount and tax');
+                if (matches) secondary.add(panel);
+            }
+        }
         const locks = all('main form.finance-entry-form > fieldset.finance-entry-locked[disabled]');
         const lock = locks[0];
         const form = lock?.form;

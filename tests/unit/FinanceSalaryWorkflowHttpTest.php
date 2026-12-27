@@ -353,6 +353,88 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $reader->close();
     }
 
+    public function testPaidQuickRentProtectsDescriptionAndSavesNotesOnce(): void
+    {
+        $terms = ['transaction_type'=>'expense', 'expense_category'=>'rent', 'amount_original'=>'41.25',
+            'currency'=>'ILS', 'payment_method'=>'cash', 'transaction_date'=>'2026-11-01',
+            'counterparty_name'=>'', 'description'=>''];
+        $this->postFinance('/finance/expenses/store', $terms + [
+            'source_modal'=>'studio_finance_expense', 'quick_expense'=>'1', 'payment_status'=>'paid',
+            'request_key'=>bin2hex(random_bytes(24)),
+        ])->assertRedirect();
+        $reader = \Config\Database::connect('tests', false);
+        $snapshot = fn () => array_map(fn ($table) => $reader->table($table)->where('clinic_id', $this->clinic)
+            ->orderBy('id')->get()->getResultArray(), ['finances','finance_payments','activity_logs','finance_settlement_requests']);
+        $before = $snapshot();
+        self::assertCount(1, $before[0]);
+        self::assertCount(1, $before[1]);
+        $bill = $before[0][0];
+        self::assertSame(['paid','41.25','0.00'], [$bill['payment_status'],$bill['amount_paid'],$bill['balance_due']]);
+        $id = (int)$bill['id'];
+        $issue = fn () => array_intersect_key(
+            (new \App\Services\FinanceSettlementRequestService($this->db))->issue($this->clinic,$this->actor,'update',[$id]),
+            array_flip(['request_key','settlement_revision']));
+        $page = $this->retryPage("/finance/$id/edit");
+        self::assertStringContainsString(lang('Finance.expenseHistoryHelp'), $page);
+        self::assertStringContainsString('name="expense_notes_only" value="1"', $page);
+        self::assertStringNotContainsString('name="description"', $page);
+        $url = "/finance/$id/update";
+        $post = ['expense_notes_only'=>'1', 'notes'=>'Office rent'] + $issue();
+        $stale = $issue() + $post;
+        foreach (['description'=>'Rewrite', 'service_details'=>'Rewrite', 'amount_original'=>'51.25'] as $field=>$value) {
+            $this->postFinance($url, [$field=>$value] + $post)->assertRedirect();
+            self::assertSame($before, $snapshot());
+        }
+        $this->postFinance($url, $post)->assertRedirect();
+        $after = $snapshot();
+        self::assertSame('Office rent', $after[0][0]['notes']);
+        self::assertSame($before[1], $after[1]);
+        foreach (array_diff_key($bill, array_flip(['updated_at','notes'])) as $key=>$value) {
+            self::assertSame($value, $after[0][0][$key], $key);
+        }
+        self::assertCount(count($before[2])+1, $after[2]);
+        $audit = end($after[2]);
+        self::assertSame(['update','finance',$id], [$audit['action'],$audit['entity_type'],(int)$audit['entity_id']]);
+        $proof = json_decode($audit['metadata'],true,flags:JSON_THROW_ON_ERROR);
+        foreach (['total_amount','amount_paid','payment_status','paid_date','expense_category'] as $field) {
+            self::assertSame($bill[$field], $proof['finance_before'][$field]);
+            self::assertSame($bill[$field], $proof['finance_after'][$field]);
+        }
+        $this->postFinance($url, $post)->assertRedirect();
+        self::assertSame(lang('Finance.settlementReplay'), session()->getFlashdata('success'));
+        self::assertSame($after, $snapshot());
+        $this->postFinance($url, ['notes'=>'Old tab'] + $stale)->assertStatus(409);
+        self::assertSame($after, $snapshot());
+        self::assertStringContainsString('Office rent', $this->retryPage("/finance/$id/edit"));
+    }
+
+    public function testPendingRentAllowsDescriptionUntilPayment(): void
+    {
+        $base = ['counterparty_name'=>'Synthetic landlord', 'expense_category'=>'rent', 'currency'=>'ILS',
+            'amount_original'=>'41.25', 'exchange_rate'=>'1', 'payment_method'=>'cash', 'transaction_date'=>'2026-11-01'];
+        $this->postFinance('/finance/expenses/store', $base)->assertRedirect();
+        $find = fn () => $this->db->table('finances')->where('clinic_id', $this->clinic)->get()->getRowArray();
+        $id = (int)$find()['id'];
+        $edit = function (array $fields) use ($base,$id) {
+            $wire = (new \App\Services\FinanceSettlementRequestService($this->db))->issue($this->clinic,$this->actor,'update',[$id]);
+            $this->postFinance("/finance/$id/update", $fields + $base
+                + array_intersect_key($wire,array_flip(['request_key','settlement_revision'])))->assertRedirect();
+        };
+        $edit(['description'=>'Office rent']);
+        $open = $find();
+        self::assertSame(['Office rent','pending','0.00','41.25'],
+            [$open['description'],$open['payment_status'],$open['amount_paid'],$open['balance_due']]);
+        self::assertSame(0, $this->db->table('finance_payments')->where('finance_id',$id)->countAllResults());
+        $edit(['description'=>'Office rent','payment_status'=>'paid','amount_paid'=>'41.25','paid_date'=>'2026-11-02']);
+        $paid = $find();
+        self::assertSame('paid', $paid['payment_status']);
+        $edit(['description'=>'Rewritten']);
+        self::assertSame($paid, $find());
+        $page = $this->retryPage("/finance/$id/edit");
+        self::assertStringContainsString('Office rent', $page);
+        self::assertStringNotContainsString('name="description"', $page);
+    }
+
     public function testHistoricalRateFirstExpensePaymentOnEditAndReplay(): void
     {
         $base = ['counterparty_name'=>'Historical first receipt','expense_category'=>'salaries',

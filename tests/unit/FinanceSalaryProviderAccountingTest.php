@@ -484,7 +484,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         // The actual view must retain a corrected category/payee after failed validation.
         $oldInput = ['expense_category' => 'rent', 'counterparty_name' => 'Synthetic landlord'];
-        $retryHtml = view('finance/partials/studio_transaction_form', $data);
+        $retryHtml = view('finance/partials/studio_transaction_form', $data + ['financeRetry'=>['draft'=>$oldInput]]);
         $this->assertStringContainsString('selected>Rent</option>', $retryHtml);
         $this->assertStringNotContainsString('selected>Salaries</option>', $retryHtml);
         $retryDoc = new \DOMDocument();
@@ -505,7 +505,7 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
         $this->assertStringContainsString('finance-entry-main', $invoiceHtml);
         $this->assertStringNotContainsString('finance-expense-layout', $invoiceHtml);
 
-        // Case 3: Linked expense edit locks amount_paid to readonly
+        // Case 3: Linked expense displays the reviewed amount and submits no financial terms
         $lockedExpenseData = [
             'studioExpense' => true,
             'studioEditing' => true,
@@ -525,20 +525,24 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
             'currency_options' => ['ILS'],
             'expense_category_options' => ['salaries' => 'Salaries', 'rent' => 'Rent'],
         ];
+        $lockedExpenseData['expenseContext'] = [
+            'transaction_id'=>'EXP-101', 'request_key'=>'key', 'settlement_revision'=>'revision',
+            'facts'=>['total'=>'1000.00', 'paid'=>'1000.00', 'due'=>'0.00'], 'currency'=>'ILS',
+        ];
         $lockedHtml = view('finance/partials/studio_transaction_form', $lockedExpenseData);
-        $this->assertStringContainsString('name="amount_paid" id="entry-amount-paid"', $lockedHtml);
-        $this->assertStringContainsString('readonly', $lockedHtml);
-        $this->assertStringContainsString('selected>Rent</option>', $lockedHtml, 'A salary query preset must not replace the existing record category.');
-        $doc = new \DOMDocument();
-        @$doc->loadHTML($lockedHtml);
-        $paid = (new \DOMXPath($doc))->query('//input[@name="amount_paid"]')->item(0);
-        $this->assertNotNull($paid);
-        $this->assertTrue($paid->hasAttribute('readonly'));
-        $this->assertSame('1000', $paid->getAttribute('value'));
+        $this->assertStringContainsString('<bdi>Rent</bdi>', $lockedHtml, 'A salary query preset must not replace the existing record category.');
+        $this->assertStringContainsString(lang('Finance.paidToDate').' <bdi dir="ltr">1000.00 ILS</bdi>', $lockedHtml);
+        $this->assertStringContainsString('name="expense_notes_only" value="1"', $lockedHtml);
+        $this->assertStringContainsString('name="notes"', $lockedHtml);
+        foreach (['amount_paid','expense_category','description','service_details','amount_original','payment_method'] as $field) {
+            $this->assertStringNotContainsString('name="'.$field.'"', $lockedHtml);
+        }
 
         // Case 4: Lab preset and precedence
         $getCategoryValue = 'laboratory';
         $labData = [
+            'expense_has_settlement_entries' => false, 'expenseContext' => null,
+            'financeRetry' => null,
             'studioExpense' => true,
             'studioEditing' => false,
             'finance' => [],
@@ -559,13 +563,13 @@ final class FinanceSalaryProviderAccountingTest extends CIUnitTestCase
 
         // 4b: Old input rent beats lab GET preset
         $oldInput = ['expense_category' => 'rent'];
-        $oldRentHtml = view('finance/partials/studio_transaction_form', $labData);
+        $oldRentHtml = view('finance/partials/studio_transaction_form', ['financeRetry'=>['draft'=>$oldInput]] + $labData);
         $this->assertStringContainsString('selected>Rent</option>', $oldRentHtml);
         $this->assertStringNotContainsString('selected>Laboratory</option>', $oldRentHtml);
 
         // 4c: Old input empty beats lab GET preset
         $oldInput = ['expense_category' => ''];
-        $oldEmptyHtml = view('finance/partials/studio_transaction_form', $labData);
+        $oldEmptyHtml = view('finance/partials/studio_transaction_form', ['financeRetry'=>['draft'=>$oldInput]] + $labData);
         $this->assertStringNotContainsString('selected>Laboratory</option>', $oldEmptyHtml);
         $this->assertStringNotContainsString('selected>Rent</option>', $oldEmptyHtml);
         $oldInput = [];
