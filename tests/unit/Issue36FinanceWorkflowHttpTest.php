@@ -476,7 +476,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
                 $amounts[$xpath->evaluate('string(dt)', $row)] = $xpath->evaluate('string(dd)', $row);
             }
             $unknown = lang('Finance.historicalBalanceUnavailable', [], $locale);
-            self::assertSame('100.00 ILS', $amounts[lang('Finance.moneyReceived', [], $locale)]);
+            self::assertSame('100.00 ILS', $amounts[lang('Finance.grossCollections', [], $locale)]);
             self::assertSame($net === null ? $unknown : "$amount ILS", $amounts[lang('Finance.refundsAndVoids', [], $locale)]);
             self::assertSame($net === null ? $unknown : "$net ILS", $amounts[lang('Finance.netCashReceived', [], $locale)]);
             if ($net === null) {
@@ -561,10 +561,27 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $daily = "//section[@id='finance-day-rows']//li[.//bdi[text()='$name']]";
             self::assertSame(1, $day->query($daily)->length, $name);
             self::assertSame('89.50 ILS', $rows[$id]['amount_formatted'], $name);
+            $actions = [];
+            foreach ($ledger->query(".//a[@data-ledger-action and @data-ledger-action!='view']", $patientRow) as $link) {
+                $action = $link->getAttribute('data-ledger-action');
+                $url = parse_url($link->getAttribute('href'));
+                parse_str($url['query'] ?? '', $params);
+                self::assertSame(parse_url(base_url("finance/$id"), PHP_URL_PATH), $url['path'], $name);
+                self::assertSame('receipt-links', $url['fragment'] ?? null, $name);
+                self::assertSame('1', $params['correct'] ?? null, $name);
+                self::assertSame($action === 'correct' ? null : $action, $params['receipt_action'] ?? null, $name);
+                $actions[] = $action;
+            }
+            self::assertEqualsCanonicalizing(match ($name) {
+                'CURRENT' => ['refund', 'replace', 'transfer', 'void'],
+                'PARTIAL' => ['refund'],
+                'HISTORICAL' => ['correct'],
+                default => [],
+            }, $actions, $name);
             $expected[$name] = array_fill(0, 4, $reason === null);
             $offered[$name] = [
                 $rows[$id]['can_correct_receipt'],
-                $ledger->query(".//a[contains(@href,'correct=1#receipt-links')]", $patientRow)->length === 1,
+                $actions !== [],
                 $day->query("$daily//a[contains(@href,'correct=1#receipt-links')]")->length === 1,
                 $detail->query('//form[@data-rl-form]')->length > 0,
             ];
@@ -1647,9 +1664,27 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame('', $restricted->evaluate("string($start)"));
     }
 
+    public function testOperatorCannotVoidOwnHistoricalReceipt(): void
+    {
+        $id = $this->insertFinance(['transaction_id'=>'OWN-HISTORICAL']);
+        $response = $this->webPost("finance/$id/receipt-link", [
+            'key'=>bin2hex(random_bytes(16)), 'operation'=>'void', 'reason'=>'Wrong receipt',
+            'rendered_clinic_id'=>(string)$this->clinic,
+        ]);
+        $response->assertRedirect();
+        parse_str((string)parse_url($response->response()->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+        self::assertArrayHasKey('draft', $query);
+        $scope = "receipt_review_{$this->clinic}_{$this->actor}_{$id}_" . StudioContext::marker() . '_';
+        self::assertSame('restricted', session()->getTempdata($scope.'draft_'.$query['draft'])['message'] ?? null);
+        self::assertSame(0, $this->db->table('finance_receipt_links')->where([
+            'clinic_id'=>$this->clinic, 'receipt_id'=>$id,
+        ])->countAllResults());
+    }
+
     public function testReplacementReplayPreservesOneCollectionAndIndependentNewPayments(): void
     {
-        $original = $this->insertFinance(['transaction_id' => 'ORIGINAL']);
+        $today = gmdate('Y-m-d');
+        $original = $this->insertFinance(['transaction_id' => 'ORIGINAL', 'transaction_date'=>$today, 'paid_date'=>$today]);
         $before = $this->db->table('finances')->where('id', $original)->get()->getRowArray();
         $void = ['key' => bin2hex(random_bytes(16)), 'operation' => 'void', 'reason' => 'Wrong patient',
             'rendered_clinic_id' => (string) $this->clinic];
@@ -1894,7 +1929,7 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ->get("finance/$invoiceId?correct_receipt=$r2&return_to=" . rawurlencode($origin));
         $document->assertStatus(200);
         $html = $document->getBody();
-        self::assertSame(1, substr_count($html, 'data-finance-void-payment="' . $r2 . '"'));
+        self::assertStringNotContainsString('data-finance-void-payment="', $html);
         self::assertSame(1, preg_match('/data-preselect-receipt="' . $r2 . '"\s+data-settlement-review="([^"]+)"/', $html, $review));
         self::assertStringContainsString('30.00 ILS', $html);
         self::assertStringContainsString('review=payments&amp;return_to=' . rawurlencode($origin) . '#payment-history', $html);
@@ -1911,6 +1946,11 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ->orderBy('id')->get()->getResultArray();
         self::assertSame(['20.00', '5.00'], array_column($rows, 'amount'));
         self::assertSame([$r2, $r2], array_map('intval', array_column($rows, 'related_payment_id')));
+
+        [$current, $owned] = $this->paidInvoice('OWNED-TODAY');
+        $control = $this->withSession()->withHeaders([])->get("finance/$current?correct_receipt=$owned");
+        $control->assertOK();
+        self::assertSame(1, substr_count($control->getBody(), 'data-finance-void-payment="' . $owned . '"'));
     }
 
     public function testTwoTabRefundBindingsResistCrossTabOverwriteAndLostBindingFallback(): void
