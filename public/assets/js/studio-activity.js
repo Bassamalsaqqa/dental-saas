@@ -43,6 +43,7 @@
         root.querySelector('#activity-pending').hidden = !changed || !!request || !error.hidden;
         prev.disabled = !ready || applied.page === 0;
         next.disabled = !ready || applied.page + 1 >= applied.pages;
+        if (!download) return;
         if (ready) {
             const url = new URL(download.dataset.url);
             url.search = applied.filters;
@@ -75,7 +76,8 @@
             list.append(pair);
         }
         add(facts, words.user, activity.user_name);
-        add(facts, words.time, activity.created_at, 'ltr');
+        add(facts, words.time, activity.formatted_time || activity.created_at, 'ltr');
+        add(facts, words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto');
         add(facts, words.result, activity.result);
         for (const [label, value] of Object.entries(activity.details || {})) {
             if (label === words.amount && activity.title?.endsWith(' · ' + value)) continue;
@@ -84,7 +86,6 @@
         }
         add(facts, words.ipAddress, activity.ip_address, activity.ip_address ? 'ltr' : 'auto');
         add(technical, words.entity, activity.record);
-        add(technical, words.zone, activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto');
         add(technical, words.channel, activity.channel);
         add(technical, words.activityId, activity.id, 'ltr');
         const code = [activity.entity_type, activity.action].filter(Boolean).join(' · ');
@@ -101,7 +102,7 @@
     function rowFor(activity) {
         const row = document.createElement('tr');
         const time = row.insertCell();
-        time.append(element('bdi', activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
+        time.append(element('bdi', activity.formatted_time || activity.created_at, 'ltr'), element('small', activity.zone || words.zoneUnknown, activity.zone ? 'ltr' : 'auto'));
         row.insertCell().append(element('bdi', activity.user_name));
         const heading = row.insertCell();
         const title = activity.title || words.unknownEvent;

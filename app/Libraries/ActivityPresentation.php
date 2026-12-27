@@ -184,7 +184,7 @@ final class ActivityPresentation
     }
 
     /** Never pass the general audit payload, request path or stored prose to the client. */
-    public static function present(array $row, bool $platform, bool $canInspect = false, array $clinics = []): array
+    public static function present(array $row, bool $platform, bool $canInspect = false, array $clinics = [], ?\DateTimeZone $clinicZone = null): array
     {
         $meta = self::metadata($row);
         $type = self::code((string) ($platform ? $row['event_type'] : $row['entity_type']));
@@ -265,14 +265,25 @@ final class ActivityPresentation
         };
         $stamp = $row['created_at'] ?? '';
         $zoned = $context['at'] ?? '';
-        $offset = is_string($zoned) && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$/D', $zoned)
-            && str_replace('T', ' ', substr($zoned, 0, 19)) === $stamp ? 'UTC' . substr($zoned, -6) : '';
+        $formatted = $stamp;
+        $offset = '';
+        // The SQL timestamp has no zone. Only a matching, valid audit instant proves one.
+        if (!$platform && is_string($zoned)
+            && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00)$/D', $zoned)
+            && str_replace('T', ' ', substr($zoned, 0, 19)) === $stamp) {
+            $instant = \DateTimeImmutable::createFromFormat(DATE_ATOM, $zoned);
+            if ($instant && $instant->format(DATE_ATOM) === $zoned) {
+                $local = $clinicZone ? $instant->setTimezone($clinicZone) : $instant;
+                $formatted = $local->format('Y-m-d H:i:s');
+                $offset = 'UTC'.$local->format('P');
+            }
+        }
         return $config + [
             'id'=>$row['id'], 'user_name'=>$actor, 'user_email'=>'', 'entity_id'=>$id, 'entity_type'=>$type,
             'action'=>$action, 'description'=>$config['title'], 'record'=>$record, 'result'=>$result,
             'ip_address'=>$ip, 'user_agent'=>'', 'metadata'=>null, 'details'=>$details,
             'channel'=>lang('ActivityLog.' . $channel), 'created_at'=>$stamp, 'zone'=>$offset,
-            'formatted_time'=>$stamp,
+            'formatted_time'=>$formatted,
         ];
     }
 
@@ -611,7 +622,7 @@ final class ActivityPresentation
                 $details[] = $label . ': ' . $value;
             }
         }
-        self::csv($handle, [$event['id'], $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
+        self::csv($handle, [$event['id'], $event['formatted_time'] ?? $event['created_at'], $event['zone'] ?: lang('ActivityLog.zoneUnknown'),
             $event['user_name'], $event['title'], $event['record'], $event['result'],
             $event['ip_address'] ?: lang('ActivityLog.notAvailable'), $event['channel'],
             implode(' | ', $details)]);

@@ -5,6 +5,7 @@ namespace App\Controllers;
 use App\Libraries\ActivityPresentation;
 use App\Libraries\PersonNameSearch;
 use App\Models\ActivityLogModel;
+use App\Services\PlanGuard;
 
 class ActivityLog extends BaseController
 {
@@ -37,6 +38,7 @@ class ActivityLog extends BaseController
             'title' => lang('ActivityLog.title'),
             'pageTitle' => lang('ActivityLog.title'),
             'filters' => $this->getFilters($clinicId),
+            'canExport' => (new PlanGuard())->reportGrants((int)$clinicId)['export'],
         ]);
     }
 
@@ -80,7 +82,7 @@ class ActivityLog extends BaseController
 
             $permissions = [];
             $availableCache = [];
-            $activities = $this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, true);
+            $activities = $this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, true, $this->clinicZone());
 
             return $this->response->setHeader('Cache-Control', 'private, no-store')->setJSON([
                 'success' => true,
@@ -154,12 +156,17 @@ class ActivityLog extends BaseController
             return redirect()->to('/clinic/select')->with('error', lang('ActivityLog.chooseClinic'));
         }
 
+        if (!(new PlanGuard())->canExportReport((int)$clinicId, false)) {
+            return redirect()->to('/activity-log')->with('error', lang('ActivityLog.denied'));
+        }
+
+        $readable = $this->request->getGet('format') === 'readable';
+        $zone = $readable ? $this->clinicZone() : null;
         [$builder] = $this->activityQuery($clinicId);
         $result = $builder->get();
         $filename = 'activity_log_' . date('Ymd_His') . '.csv';
 
         $handle = fopen('php://temp', 'w+');
-        $readable = $this->request->getGet('format') === 'readable';
         if ($readable) {
             ActivityPresentation::readableCsv($handle);
         } else {
@@ -176,7 +183,7 @@ class ActivityLog extends BaseController
             if ($rows === []) {
                 break;
             }
-            foreach ($this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, $readable) as $activity) {
+            foreach ($this->presentBatch((int) $clinicId, $rows, $permissions, $availableCache, $readable, $zone) as $activity) {
                 if ($readable) {
                     ActivityPresentation::readableCsv($handle, $activity);
                 } else {
@@ -213,9 +220,10 @@ class ActivityLog extends BaseController
     private function presentBatch(
         int $clinicId,
         array $rows,
-        array &$permissions = [],
-        array &$availableCache = [],
-        bool $includeDetails = true
+        array &$permissions,
+        array &$availableCache,
+        bool $includeDetails,
+        ?\DateTimeZone $zone
     ): array {
         if ($rows === []) {
             return [];
@@ -284,7 +292,7 @@ class ActivityLog extends BaseController
             }
             // A count is the clinic-scoped audit event itself. Its day is not a finance document ID.
             $activity = $this->formatActivity($row, $inspect || ($type === 'cash_drawer' && $inspectCounts)
-                || ($type === 'finance_period' && $inspectPeriods));
+                || ($type === 'finance_period' && $inspectPeriods), $zone);
             if ($includeDetails) {
                 if ($type === 'finance_transfer' && $inspect) {
                     $activity['entity_url'] = base_url('finance/transfers');
@@ -298,9 +306,16 @@ class ActivityLog extends BaseController
         return $activities;
     }
 
-    private function formatActivity(array $activity, bool $canInspect = false): array
+    private function clinicZone(): ?\DateTimeZone
     {
-        return ActivityPresentation::present($activity, false, $canInspect);
+        $name = settings()->get('timezone');
+        return is_string($name) && in_array($name, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true)
+            ? new \DateTimeZone($name) : null;
+    }
+
+    private function formatActivity(array $activity, bool $canInspect = false, ?\DateTimeZone $zone = null): array
+    {
+        return ActivityPresentation::present($activity, false, $canInspect, clinicZone: $zone);
     }
 
     private function getFilters(int $clinicId): ?array

@@ -300,6 +300,7 @@ class Finance extends ResourceController
             }
             if (!$db->table('activity_logs')->insert([
                 'clinic_id'=>$clinicId,'user_id'=>$actorId,'action'=>'create','entity_type'=>'finance','entity_id'=>$id,
+                'ip_address'=>\App\Services\TreasuryWriteGuard::requestIp(),
                 'description'=>$invoice ? 'Invoice created through API; issuance is not proven unissued.' : 'Finance entry created through API.',
                 'metadata'=>json_encode(['booked_currency'=>$base, 'finance_after'=>$row], JSON_THROW_ON_ERROR),'created_at'=>date('Y-m-d H:i:s'),
             ])) {

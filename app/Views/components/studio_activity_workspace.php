@@ -25,8 +25,10 @@ $words['page'] = lang('ActivityLog.pageInfo', ['current'=>'{current}', 'max'=>'{
     <h1><?= esc($title) ?></h1>
     <div class="management-actions">
         <button type="button" class="button secondary" data-activity-refresh><?= esc(lang('ActivityLog.refresh')) ?></button>
+        <?php if ($platform || !empty($canExport)): ?>
         <a class="button primary" data-activity-export data-url="<?= esc(base_url($prefix . '/export'), 'attr') ?>"
            aria-disabled="true"><?= esc(lang('ActivityLog.export')) ?></a>
+        <?php endif ?>
     </div>
 </header>
 <section class="staff-directory" id="activity-workspace" data-plane="<?= $platform ? 'platform' : 'tenant' ?>"

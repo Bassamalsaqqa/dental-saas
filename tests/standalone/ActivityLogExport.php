@@ -4,6 +4,16 @@ declare(strict_types=1);
 
 // Fresh CLI process only. No framework bootstrap, database or persisted export.
 namespace App\Services {
+    final class PlanGuard
+    {
+        public static bool $enabled = true;
+        public function reportGrants(int $clinic): array { return ['export'=>self::$enabled]; }
+        public function canExportReport(int $clinic, bool $finance): bool
+        {
+            check(!$finance && $clinic === session()->get('active_clinic_id'), 'tenant export scope');
+            return self::$enabled;
+        }
+    }
     final class PermissionService
     {
         public function maySeeTeamEarnings(int $actor): bool { return session()->teamEarnings; }
@@ -121,6 +131,7 @@ namespace {
     function esc($text): string { return htmlspecialchars($text); }
     if (($argv[2] ?? '') === 'workspace') {
         $activity_plane = 'tenant';
+        $canExport = true;
         $filters = ['entity_types' => ['patient'], 'actions' => ['update']];
         require APPPATH . 'Views/components/studio_activity_workspace.php';
         exit;
@@ -224,6 +235,9 @@ namespace {
         public function setHeader($key, $value): self { $this->headers[$key] = $value; return $this; }
         public function setBody($value): self { $this->body = $value; return $this; }
     }
+    function settings(): object {
+        return new class { public function get($name) { return 'Asia/Hebron'; } };
+    }
     function session(): Exchange { return $GLOBALS['exchange']; }
     function redirect(): Exchange { return session(); }
     function has_permission($resource, $verb): bool
@@ -264,6 +278,12 @@ namespace {
         check($controller->index()->location !== '', 'page refused');
         check(empty($controller->api()->json['success']), 'JSON and details refused');
     }
+    \App\Services\PlanGuard::$enabled = false;
+    foreach ([[], ['format'=>'readable']] as $query) {
+        $denied = runExport($query);
+        check($denied->location === '/activity-log' && !$denied->headers && $denied->body === '', 'no export grant');
+    }
+    \App\Services\PlanGuard::$enabled = true;
     check(ActivityLogModel::$reads === 0, 'no reads on denial');
     $controller->request = $controller->response = $GLOBALS['exchange'] =
         new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, ['limit'=>'9000']);
@@ -294,6 +314,19 @@ namespace {
             check(count($row) === 10 && $row[7] !== DESCRIPTION && $row[7] !== '' && $row[3] === '' && $row[9] === '', 'localized description and private columns withheld');
         }
         return $rows;
+    }
+    $controller->request = $controller->response = $GLOBALS['exchange'] =
+        new Exchange(['user_id'=>7,'active_clinic_id'=>17], true, []);
+    foreach (['2026-01-02T03:04:05+00:00'=>true, '2026-01-02T03:04:06+00:00'=>false,
+        '2026-01-02T03:04:05+14:01'=>false, '2026-01-02T03:04:05+00:60'=>false, ''=>false] as $at=>$valid) {
+        session()->financeRows = [['id'=>10,'metadata'=>json_encode(['audit_context'=>compact('at')])]];
+        $row = $controller->api()->json['activities'][0];
+        check($row['created_at'] === '2026-01-02 03:04:05' && $row['formatted_time'] === ($valid ? '2026-01-02 05:04:05' : $row['created_at'])
+            && $row['zone'] === ($valid ? 'UTC+02:00' : ''), 'only verified instants use clinic time');
+        session()->query = ['format'=>'readable'];
+        check(str_contains($controller->export()->body, $row['formatted_time']), 'readable export uses display time');
+        session()->query = [];
+        check(csvRows($controller->export())[0][1] === $row['created_at'], 'standard export preserves timestamp');
     }
     $all = csvRows(runExport(['clinic_id'=>18]));
     check(array_column($all, 0) === ['5','4','3','2','1'], 'scope');

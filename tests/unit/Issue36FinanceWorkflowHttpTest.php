@@ -1463,10 +1463,20 @@ final class Issue36FinanceWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $headers = ['Authorization' => 'Bearer ' . $this->apiToken, 'X-Clinic-Id' => (string) $this->clinic, 'Accept' => 'application/json'];
         $post = fn(array $terms) => $this->withHeaders($headers)->withBodyFormat('json')->post('api/v1/finances', $terms);
         $terms = $this->replacementTerms() + ['amount_paid' => '89.50', 'liquidity_account' => 'bank', 'notes' => 'Original receipt'];
-        $first = $post($terms);
+        $globals = service('superglobals');
+        $previousIp = $globals->getServerArray()['REMOTE_ADDR'] ?? null;
+        $globals->setServer('REMOTE_ADDR', '192.0.2.38');
+        try {
+            $first = $post($terms);
+        } finally {
+            if ($previousIp === null) $globals->unsetServer('REMOTE_ADDR');
+            else $globals->setServer('REMOTE_ADDR', $previousIp);
+        }
         $first->assertStatus(201);
         $original = json_decode($first->getJSON(), true, flags: JSON_THROW_ON_ERROR);
         $id = (int) $original['id'];
+        self::assertSame('192.0.2.38', $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,
+            'entity_id'=>$id, 'entity_type'=>'finance', 'action'=>'create'])->get()->getRow('ip_address'));
         $path = "api/v1/finances/$id";
         $etag = $this->withHeaders($headers)->get($path)->response()->getHeaderLine('ETag');
         $this->withHeaders(['If-Match' => $etag] + $headers)->withBodyFormat('json')
