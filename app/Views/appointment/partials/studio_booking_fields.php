@@ -75,13 +75,14 @@ if($clinicToday===null){
 <?php $needsSetup = !$editing && $schemaReady && (!$providers || !$rooms);
 if ($needsSetup):
     $message = !$providers && !$rooms ? 'setupFirst' : (!$providers ? 'setupDoctor' : 'setupRoom');
-    $canResume = \App\Libraries\BookingDraft::canResume((int)session('user_id'));
-    $canSetUp = $canResume && $v4Can('settings', 'view');
+    // Fresh drafts authorize inside issue(). Resumed drafts still need a current permission check.
+    $actor = (int) session('user_id');
+    $canSetUp = (!$resumed || \App\Libraries\BookingDraft::canResume($actor)) && $v4Can('settings', 'view');
     $canDoctor = !$providers && $canSetUp && $v4Can('users', 'create');
     $canRoom = !$rooms && $canSetUp && $v4Can('settings', 'edit');
     $doctorPath = 'users/create?from=hours';
     $token = $resumed ? $resumed_booking : null;
-    if (!$resumed && $canResume) {
+    if (!$resumed) {
         $draft = [
             'patient_id' => $selectedPatient['id'] ?? null,
             'appointment_date' => $requested_date ?? $clinicToday,
@@ -100,7 +101,10 @@ if ($needsSetup):
             $draft['rebook_revision'] = \App\Services\AppointmentStageReview::revision($rebook_source);
         }
         $draft['step'] = $canDoctor ? 'doctor' : 'return';
-        $token = \App\Libraries\BookingDraft::issue($draft, (int) session('user_id'));
+        $token = \App\Libraries\BookingDraft::issue($draft, $actor);
+        if ($token === null) {
+            $canDoctor = $canRoom = false;
+        }
     }
     if ($canDoctor && $token) $doctorPath .= '&resume_booking=' . $token;
     $roomPath = 'settings?tab=hours' . ($token ? '&resume_booking=' . $token : '') . '#setting-room-name-new';

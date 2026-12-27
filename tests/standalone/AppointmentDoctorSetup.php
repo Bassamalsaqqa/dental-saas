@@ -122,7 +122,7 @@ namespace {
         'Services/AppointmentStageReview','Services/AppointmentEffectiveSchedule',
         'Libraries/DirectoryReturn','Libraries/FormRetry','Libraries/PatientHistoryReturn','Libraries/BookingPatient','Libraries/BookingDraft','Services/AppointmentVisitStageService','Services/ClinicSchedulingSettings'] as $path) require APPPATH.$path.'.php';
     set_error_handler(static fn($code, $text) => throw new ErrorException($text));
-    $checks = 0;
+    $checks = $bookingChecks = 0;
     function check($value, $message) {
         if (!$value) throw new RuntimeException($message);
         $GLOBALS['checks']++;
@@ -138,6 +138,7 @@ namespace {
     function esc($value) { return htmlspecialchars((string) $value, ENT_QUOTES); }
     function old($key, $default = null) { return session('_ci_old_input')['post'][$key] ?? $default; }
     function has_permission($module, $action) {
+        if ($module === 'appointments' && $action === 'create') $GLOBALS['bookingChecks']++;
         return in_array($module, ['users','settings','appointments','patients'], true)
             && !in_array($GLOBALS['denied'], [$module, "$module.$action"], true);
     }
@@ -292,8 +293,16 @@ namespace {
         ];
         $session->data['errors'] = ['first_name'=>'unrelated'];
         $session->data['error'] = 'unrelated';
+        $denied = 'appointments.create';
+        $beforeDrafts = $session->temp;
+        $blocked = view('appointment/partials/studio_booking_fields', ['booking_context'=>$context]);
+        check($session->temp === $beforeDrafts && !str_contains($blocked, 'users/create')
+            && !str_contains($blocked, 'resume_booking='), 'no denied draft or setup link');
+        $denied = '';
+        $bookingChecks = 0;
         $dialog = setupQuery(view('appointment/partials/studio_booking_fields', ['booking_context'=>$context,
             'requested_date'=>'2027-05-09', 'bookingReturn'=>'appointments?date=2027-05-09']));
+        check($bookingChecks === 1, "fresh draft authorization checks: $bookingChecks");
         check($setup !== $dialog && !str_contains(serialize($session->temp), 'unrelated'), 'independent allowlisted drafts');
         $html = $users->prepare($setup)->create();
         check(substr_count($html, 'name="rendered_context" value="'.App\Libraries\StudioContext::marker().'"') === 1,
