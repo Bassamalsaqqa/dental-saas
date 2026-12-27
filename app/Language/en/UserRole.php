@@ -83,7 +83,7 @@ return [
     'deleteUser' => 'Delete User',
     'department' => 'Department',
     'combineDuties' => 'Combine duties, then adjust access below',
-    'managerScope' => 'To correct other staff’s entries or close financial periods, assign the built-in clinic manager role. These duties alone do not grant administrator access.',
+    'managerScope' => 'The Clinic manager preset alone does not let staff manage roles, correct other staff’s receipts or close financial periods.',
     'managerDuty' => 'Clinic manager',
     'receptionDuty' => 'Reception',
     'doctorDuty' => 'Dentist',

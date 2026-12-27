@@ -13,7 +13,7 @@ foreach ($permissions as $module => $items) {
 ?>
 <link rel="stylesheet" href="<?= base_url('assets/css/studio-role-permissions.css') ?>?v=<?= esc(asset_version('assets/css/studio-role-permissions.css')) ?>">
 <section class="form-section">
-<?php if (!$clinicCreate): ?><header><h2><?= esc(lang('UserRole.roleInformation')) ?></h2></header><?php endif ?>
+<header><h2><?= esc(lang('UserRole.roleInformation')) ?></h2></header>
 <?php if ($clinicCreate && $permissions && !$selectedPermissions): ?>
 <fieldset data-duties hidden data-team="<?= esc(lang('UserRole.teamRole'), 'attr') ?>">
     <legend><?= esc(lang('UserRole.combineDuties')) ?></legend>
@@ -63,10 +63,6 @@ foreach ($permissions as $module => $items) {
 </div>
 <?php endif ?>
 </div>
-<?php if ($clinicCreate): ?>
-<details <?= old('description') || old('is_active') === '0' ? 'open' : '' ?>>
-<summary><?= esc(lang('UserRole.roleInformation')) ?></summary>
-<?php endif ?>
 <div class="form-field role-description">
 <label for="description">
 <?= esc(lang('UserRole.description')) ?>
@@ -97,7 +93,6 @@ foreach ($permissions as $module => $items) {
 <?php endforeach; ?>
 </fieldset>
 </div>
-<?php if ($clinicCreate): ?></details><?php endif ?>
 <?php if($roleEditing&&!empty($role['is_system'])): ?>
 <p class="role-system-note">
 <?= esc(lang('UserRole.systemRoles')) ?>
