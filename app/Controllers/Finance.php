@@ -737,7 +737,7 @@ class Finance extends BaseController
         throw new \DomainException(lang('Finance.providerPaymentDateInvalid'));
     }
 
-    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount, array $locked = [], ?float $received = null): array
+    private function normalizeProviderSplitPayloads(int $clinicId, float $grossAmount, array $locked = [], ?float $received = null, array $charges = []): array
     {
         $enabled = filter_var($this->request->getPost('provider_split_enabled'), FILTER_VALIDATE_BOOLEAN);
         if (!$enabled) {
@@ -809,9 +809,11 @@ class Finance extends BaseController
             $fullCommitment += $providerShareAmount;
             $basis = null;
             if ($snapshot && !$prior && $splitMode === 'percent') {
-                $basis = $providerType === 'user' ? $membership['earning_basis'] : 'collected';
-                if (!in_array($basis, ['completed','collected'], true)
-                    || $this->requestArrayValue('provider_earning_basis', $index, $basis) !== $basis) {
+                $basis = $providerType === 'user'
+                    ? $agreements::percentageBasis($providerUserId, $membership['earning_basis'], $charges)
+                    : 'collected';
+                $reviewed = $this->requestArrayValue('provider_earning_basis', $index, $charges && $providerType === 'user' ? null : $basis);
+                if ($reviewed !== $basis) {
                     throw new \DomainException(lang('Finance.basisChanged'));
                 }
                 if ($basis === 'collected') $providerShareAmount = (float)FinanceWebMoney::percentage($received, $split);
@@ -877,10 +879,10 @@ class Finance extends BaseController
         return $payloads;
     }
 
-    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null, ?float $received = null): void
+    private function upsertProviderPayouts(int $clinicId, int $financeId, int $patientId, float $grossAmount, ?array $lockedRows = null, ?float $received = null, array $charges = []): void
     {
         $remaining = array_column($lockedRows ?? $this->financeMutationService->lockPayouts($clinicId, $financeId), null, 'id');
-        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount, $remaining, $received);
+        $payloads = $this->normalizeProviderSplitPayloads($clinicId, $grossAmount, $remaining, $received, $charges);
         foreach ($payloads as $payload) {
             $id = $payload['id'];
             $paidNow = $payload['provider_paid_amount'];
@@ -1923,7 +1925,8 @@ class Finance extends BaseController
                 (int) $financeId,
                 (int) $financeData['patient_id'],
                 (float) $totalAmount,
-                lockedRows: [], received: round($totalAmount - $balanceDue, 2)
+                lockedRows: [], received: round($totalAmount - $balanceDue, 2),
+                charges: $usingClinicalChargeLines ? $clinicalChargeSelection['rows'] : []
             );
 
             // Get patient name for the activity log

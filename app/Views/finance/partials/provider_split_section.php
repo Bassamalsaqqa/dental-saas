@@ -48,7 +48,7 @@ require __DIR__ . '/provider_rows.php';
                         <p ><?= esc(lang('Finance.providerType')) ?></p>
                         <p class="provider-row-share-label"><?= esc(lang('Finance.allocationShare')) ?>: <span class="provider-row-share-value">0.00</span><?php if ($showBasis): ?>
 <input type="hidden" name="provider_earning_basis[]" value="">
-<small data-collected="<?= esc(lang('Finance.collected'),'attr') ?>" data-completed="<?= esc(lang('Finance.completed'),'attr') ?>"></small>
+<small data-review="<?= esc(lang('Finance.reviewCommissionWork'),'attr') ?>" data-collected="<?= esc(lang('Finance.collected'),'attr') ?>" data-completed="<?= esc(lang('Finance.completed'),'attr') ?>"></small>
 <?php endif ?></p>
                     </div>
                     <button type="button" class="provider-remove-row">

@@ -26,6 +26,45 @@ final class ProviderEarnings
         return count($rows) === 1 ? $rows[0] : null;
     }
 
+    /** Called under the treatment and clinic locks, before the completion transaction commits. */
+    public function captureCompletion(array $treatment, ?array $procedure): void
+    {
+        $doctor = (int)($treatment['treating_user_id'] ?? 0);
+        if (!$doctor || !$this->db->tableExists('treatment_earning_terms') || !$this->enabled()) return;
+        $clinic = (int)$treatment['clinic_id'];
+        if ($this->db->transDepth !== 1 || $treatment['status'] !== 'completed' || empty($treatment['completion_date'])
+            || substr($treatment['completion_date'], 0, 10) !== $treatment['end_date']) {
+            throw new ClinicalRecordChanged();
+        }
+        if ($procedure && (($procedure['provider_type'] ?? '') !== 'user'
+            || (int)$procedure['provider_user_id'] !== $doctor)) return;
+        $directory = new ProviderDirectoryService($this->db);
+        if (!$directory->isSchemaReady() || !$directory->findBookable($clinic, $doctor, true)) return;
+        $member = $this->lockMember($clinic, $doctor);
+        if (!$member || !in_array($member['earning_basis'], ['collected','completed'], true)) return;
+        if (!$this->db->table('treatment_earning_terms')->insert([
+            'clinic_id'=>$clinic, 'treatment_id'=>$treatment['id'], 'patient_id'=>$treatment['patient_id'],
+            'provider_user_id'=>$doctor, 'earning_basis'=>$member['earning_basis'], 'completed_at'=>$treatment['completion_date'],
+        ])) throw new \RuntimeException('Could not preserve treatment commission terms.');
+    }
+
+    /** A single percentage covers the entire selection. Do not mix payees or agreements. */
+    public static function percentageBasis(int $provider, ?string $current, array $charges): string
+    {
+        if (!$charges && $provider > 0 && $current === 'collected') return 'collected';
+        $basis = $charges[0]['completion_basis'] ?? null;
+        if ($provider <= 0 || !in_array($basis, ['completed','collected'], true)) {
+            throw new \DomainException(lang('Finance.reviewCommissionWork'));
+        }
+        foreach ($charges as $charge) {
+            if ((int)($charge['completed_by_provider'] ?? 0) !== $provider
+                || ($charge['completion_basis'] ?? null) !== $basis) {
+                throw new \DomainException(lang('Finance.reviewCommissionWork'));
+            }
+        }
+        return $basis;
+    }
+
     public static function authorized(PermissionService $access, int $actor): bool
     {
         return ReceiptReplacement::manager($access, $actor) && $access->hasPermission($actor,'finance','edit')

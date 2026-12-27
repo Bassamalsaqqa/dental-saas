@@ -37,6 +37,10 @@ $quote = $picker['quote'];
                            value="<?= $lineId ?>"
 
                            data-clinical-charge-line
+                           <?php if (isset($line['completion_basis'])): ?>
+                           data-completed-provider="<?= (int)$line['completed_by_provider'] ?>"
+                           data-completion-basis="<?= esc($line['completion_basis'], 'attr') ?>"
+                           <?php endif ?>
                            <?php if ((float)($line['discount_amount'] ?? 0) > 0): ?>data-discounted="1"<?php endif ?>
                            <?= in_array($currency, \App\Services\ClinicalChargeLineService::CURRENCIES, true) ? '' : 'disabled data-unsupported-unit' ?>
                            data-amount="<?= esc(number_format($amount, 2, '.', '')) ?>"

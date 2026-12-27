@@ -79,6 +79,17 @@ class ClinicalChargeLineService
         $query = $this->unclaimedCharges($clinic, $patient)->select('c.*, t.status AS treatment_status')
             ->join('treatments t', 't.id=c.treatment_id AND t.clinic_id=c.clinic_id AND t.patient_id=c.patient_id AND t.deleted_at IS NULL', 'left')
             ->where('c.status', 'completed');
+        // Late charges and charges present at completion use the same evidence.
+        // The locked claim compares these terms with the quote before creating any payout.
+        if ($db->tableExists('treatment_earning_terms') && $db->fieldExists('treating_user_id', 'treatments')) {
+            $query->select('terms.provider_user_id AS completed_by_provider, terms.earning_basis AS completion_basis')
+                ->join($db->prefixTable('treatment_earning_terms') . ' terms',
+                    "terms.clinic_id=t.clinic_id AND terms.treatment_id=t.id AND terms.patient_id=t.patient_id
+                    AND terms.provider_user_id=t.treating_user_id AND terms.completed_at=t.completion_date
+                    AND DATE(terms.completed_at)=t.end_date AND c.source_entity_type='treatment'
+                    AND (c.provider_type='none' OR (c.provider_type='user' AND c.provider_user_id=terms.provider_user_id))",
+                    'left', false);
+        }
         if ($ids) {
             $query->whereIn('c.id', $ids);
         } else {
@@ -335,6 +346,8 @@ class ClinicalChargeLineService
     {
         $clinic = (int) $treatment['clinic_id'];
         $id = (int) $treatment['id'];
+        // Only the initial transition may capture terms, even if a charge is added later.
+        (new ProviderEarnings($this->chargeLineModel->db))->captureCompletion($treatment, $procedure);
         $state = $this->lockedTreatmentChargeState($clinic, $id);
         $line = $state['charge_line'];
         if (!$line || $state['charge_protected']) {

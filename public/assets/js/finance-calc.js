@@ -55,11 +55,21 @@
       const basis = row.querySelector('[name^="provider_earning_basis"]');
       if (basis) {
         const staff = row.querySelector('.provider-type-select').value === 'user';
-        basis.value = staff ? row.querySelector('.provider-user-select').selectedOptions[0]?.dataset.basis || 'collected' : 'collected';
+        const doctor = row.querySelector('.provider-user-select');
         const label = row.querySelector('[data-collected]');
-        label.textContent = mode === 'percent' ? ' · ' + label.dataset[basis.value] : '';
+        const fields = basis.form.elements;
+        const selected = staff && mode === 'percent' && fields.transaction_type?.value === 'invoice'
+          ? [...basis.form.querySelectorAll('[data-clinical-charge-line]:checked:enabled')] : [];
+        const current = doctor.selectedOptions[0]?.dataset.basis;
+        const frozen = selected[0]?.dataset.completionBasis;
+        const verified = selected.length && ['collected','completed'].includes(frozen) &&
+          selected.every(box => box.dataset.completedProvider === doctor.value && box.dataset.completionBasis === frozen);
+        const review = staff && doctor.value && mode === 'percent' && (selected.length ? !verified : current !== 'collected');
+        basis.value = review ? '' : verified ? frozen : 'collected';
+        label.textContent = review ? label.dataset.review : mode === 'percent' ? ' · ' + label.dataset[basis.value] : '';
+        row.querySelector('.provider-split-value').setCustomValidity(review && fields.provider_split_enabled.checked ? label.dataset.review : '');
+        if (review) return 0n;
         if (mode === 'percent' && basis.value === 'collected' && basis.form.elements.transaction_type?.value === 'invoice') {
-          const fields = basis.form.elements;
           const paid = fields.initial_receipt?.checked ? scaled(fields.initial_payment_amount?.value, 2) ?? 0n : 0n;
           const rate = scaled(fields.exchange_rate?.value || '1', 6) ?? 0n;
           const collected = (paid * rate + 500000n) / 1000000n;

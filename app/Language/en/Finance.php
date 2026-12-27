@@ -20,6 +20,7 @@ return [
     'basisLabel' => 'Calculate future percentages on',
     'saveBasis' => 'Save terms',
     'basisSaved' => 'Future commissions updated. Earlier agreements are unchanged.',
+    'reviewCommissionWork' => 'Select completed work for one doctor with matching commission terms, or save without a percentage.',
     'basisChanged' => 'Review the current commission terms and try again.',
     'aboveEarnings' => 'The payment exceeds earnings. Check the amount earned first.',
     'shekel' => 'ILS',

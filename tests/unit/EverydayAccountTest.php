@@ -7,10 +7,39 @@ use App\Libraries\ImpersonationVisit;
 use App\Libraries\StudioContext;
 use App\Services\FinanceDocumentSummary;
 use App\Services\FinanceWebMoney;
+use App\Services\ProviderEarnings;
 use CodeIgniter\Test\CIUnitTestCase;
 
 final class EverydayAccountTest extends CIUnitTestCase
 {
+    public function testOnePercentageRequiresConsistentCompletionEvidence(): void
+    {
+        $completed = ['completed_by_provider'=>5, 'completion_basis'=>'completed'];
+        $collected = ['completion_basis'=>'collected'] + $completed;
+        self::assertSame('collected', ProviderEarnings::percentageBasis(5, 'collected', []));
+        self::assertSame('completed', ProviderEarnings::percentageBasis(5, 'collected', [$completed,$completed]));
+        self::assertSame('collected', ProviderEarnings::percentageBasis(5, 'completed', [$collected]));
+        foreach ([[], [[]], [$completed, []], [$completed,$collected], [['completed_by_provider'=>6] + $completed]] as $charges) {
+            try {
+                ProviderEarnings::percentageBasis(5, 'completed', $charges);
+                self::fail('Missing or mixed evidence must not earn a percentage.');
+            } catch (\DomainException $error) {
+                self::assertSame(lang('Finance.reviewCommissionWork'), $error->getMessage());
+            }
+        }
+        $position = ['corrected_charge_cents'=>100000, 'cash_net_cents'=>40000,
+            'incoming_allocations_cents'=>0, 'outgoing_allocations_cents'=>0];
+        $paid = ['split_value'=>'30', 'provider_paid_amount'=>'300.00', 'status'=>'paid'];
+        self::assertSame([], ProviderEarnings::projection($paid, $position));
+        $paid['earning_basis'] = 'collected';
+        self::assertSame('120.00', ProviderEarnings::projection($paid, $position)['revised_share']);
+        $paid['earning_basis'] = 'completed';
+        self::assertSame('300.00', ProviderEarnings::projection($paid, $position)['revised_share']);
+        $position['corrected_charge_cents'] = 80000;
+        self::assertSame(['revised_share'=>'240.00','overpayment'=>'60.00'], ProviderEarnings::projection($paid, $position));
+        self::assertSame('300.00', $paid['provider_paid_amount']);
+    }
+
     public function testOnlyProvenInvoiceVoidsMoveToHistory(): void
     {
         $actions = new \App\Services\PatientLedgerActions(false, false, false, false);
