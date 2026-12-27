@@ -46,7 +46,7 @@ function setup(returning = '', {drawer = false, allocation = false, draft, appro
     const sandbox = {
         URL, URLSearchParams, Event, AbortController, setTimeout, clearTimeout,
         document:{createElement: () => element(), querySelectorAll:()=>[]}, location:{replace(url) { destination = url; }},
-        fetch:(url, opts) => new Promise(resolve => requests.push({url, opts,
+        fetch:(url, opts) => new Promise((resolve, reject) => requests.push({url, opts, reject,
             respond(data) { resolve({ok:true, json:async () => data}); }})),
         window:{StudioDigits: value => value.replace(/[٠-٩۰-۹]/gu, d => String(d.charCodeAt(0) & 15)), StudioCommand:{send:async (path, method, body, headers) => {
             drafts.push({path, method, body, headers});
@@ -174,6 +174,34 @@ test('retry keeps entered amounts against fresh dues without silently moving the
     assert.equal(app.form.dispatchEvent(new Event('submit', {cancelable:true})), false);
     assert.match(app.node('status').textContent, /review/);
 });
+
+for (const failure of ['offline','wrong patient','restored']) {
+    test(failure + ' requires explicit credit or a new verified invoice lookup', async () => {
+        const draft = failure === 'restored' ? {patient:'7', rows:{8:{amount:'22.00',due:'500.00'}}} : null;
+        const app = setup('', {allocation:true, draft});
+        const submit = () => app.form.dispatchEvent(new Event('submit', {cancelable:true}));
+        app.pick('7');
+        if (failure === 'wrong patient') app.requests[0].respond(page(8));
+        else app.requests[0].reject(Error('offline'));
+        await settle();
+        assert.equal(app.node('retry').hidden, false);
+        assert.equal(app.node('fallback').hidden, false);
+        assert.equal(submit(), false);
+        assert.equal(app.focus(), app.node('separate'));
+        app.node('separate').checked = true;
+        assert.equal(submit(), true);
+        app.node('retry').click();
+        assert.equal(submit(), false);
+        app.requests[1].respond(page(7, {rows:invoices}));
+        await settle();
+        assert.equal(app.node('separate').disabled, true);
+        assert.equal(app.node('separate').checked, false);
+        assert.equal(app.node('rows').children[0].children[0].value, draft ? '22.00' : '74.00');
+        assert.equal(submit(), true);
+        app.fields.patient_id.value = '9';
+        assert.equal(submit(), false);
+    });
+}
 
 test('drawer waits for module and verified lookup, recovers in place after failed import', async () => {
     const app = setup('', {drawer:true});

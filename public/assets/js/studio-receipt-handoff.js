@@ -9,6 +9,11 @@ window.initReceiptHandoff = (form, panel) => {
     const keep = control('continue'), retry = control('retry'), prev = control('prev'), next = control('next');
     const distribution = form.elements.after_payment && control('distribution');
     const editor = distribution && control('editor');
+    const separate = distribution && control('separate');
+    function fallback(show) {
+        control('fallback').hidden = separate.disabled = !show;
+        if (!show) separate.checked = false;
+    }
     let splits = [], edited = false, splitValid = false, expanded = false;
     const dialog = form.closest('dialog');
     let current = '', dismissed = panel.dataset.returned === '1' ? patient.value : '';
@@ -33,6 +38,7 @@ window.initReceiptHandoff = (form, panel) => {
         status.textContent = '';
         choose.hidden = keep.hidden = retry.hidden = review.hidden = options.hidden = true;
         if (distribution) {
+            fallback(false);
             control('limited').hidden = distribution.hidden = distribution.disabled = true;
             control('rows').replaceChildren();
             splits = [];
@@ -109,10 +115,11 @@ window.initReceiptHandoff = (form, panel) => {
             (payment_method?.value && !['cash','bank_transfer','card'].includes(payment_method.value)));
         control('limited').hidden = !limited;
         distribution.hidden = distribution.disabled = limited;
+        fallback(limited);
         editor.hidden = editor.disabled = limited || form.elements.after_payment.value !== 'distribute';
         if (!editor.disabled) preview();
         choose.hidden = choosing || (!limited && result.pages <= 1 && splits.length === result.rows.length);
-        keep.hidden = !limited || dismissed === current;
+        keep.hidden = true;
         if (choosing) keep.hidden = options.hidden = false;
     }
     if (distribution) {
@@ -202,13 +209,17 @@ window.initReceiptHandoff = (form, panel) => {
             review.hidden = !!data.count && !data.uncertain && !data.incompatible;
             retry.hidden = !!data.count || (!data.uncertain && !data.incompatible);
             status.textContent = messages.join(' ') || (data.count ? '' : labels.none);
-            if (labels.draft?.patient === current && !data.count) keep.hidden = false;
+            if (distribution && !data.count) {
+                fallback(true);
+                separate.checked = !data.uncertain && !data.incompatible && labels.draft?.patient !== current;
+            }
             choosing = expand && !!data.count && (!distribution || distribution.disabled || data.pages > 1);
             if (choosing) showChoices();
             else if (expand) status.focus();
         } catch {
             if (!valid(pending)) return;
-            choosing = false;
+            clear();
+            if (distribution) fallback(true);
             status.textContent = labels.failed;
             retry.hidden = review.hidden = false;
             if (expand) retry.focus();
@@ -297,6 +308,7 @@ window.initReceiptHandoff = (form, panel) => {
     });
     keep.addEventListener('click', () => {
         choosing = false;
+        if (distribution && distribution.disabled) separate.checked = true;
         if (distribution && !distribution.disabled) {
             form.elements.after_payment.value = 'credit';
             paymentOptions();
@@ -307,7 +319,7 @@ window.initReceiptHandoff = (form, panel) => {
         status.textContent = warnings(result).join(' ');
         amount.focus();
     });
-    retry.addEventListener('click', () => lookup(1, true));
+    retry.addEventListener('click', () => lookup(1, !distribution));
     prev.addEventListener('click', () => lookup(result.page - 1, true));
     next.addEventListener('click', () => lookup(result.page + 1, true));
     patient.addEventListener('change', sync);
@@ -320,10 +332,11 @@ window.initReceiptHandoff = (form, panel) => {
         paymentOptions();
     }, 0));
     form.addEventListener('submit', event => {
-        const lostDraft = labels.draft?.patient === current && distribution?.disabled && dismissed !== current;
-        if (distribution && current && ((!result && retry.hidden) || current !== selected() || lostDraft)) {
+        if (distribution && type.value === 'payment' && (!current || current !== selected() ||
+            (distribution.disabled ? separate.disabled || !separate.checked :
+                !result || !['distribute','credit'].includes(form.elements.after_payment.value)))) {
             event.preventDefault();
-            (lostDraft && !keep.hidden ? keep : status).focus();
+            (separate.disabled ? status : separate).focus();
         } else if (staging || choosing) {
             event.preventDefault();
             if (!staging) (keep.hidden ? status : keep).focus();

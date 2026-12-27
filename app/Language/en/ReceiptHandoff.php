@@ -20,7 +20,7 @@ return [
     'none' => 'No unpaid invoices found.',
     'uncertain' => 'Some invoice balances could not be verified. Review the statement.',
     'incompatible' => 'There are invoices in another currency. Review them separately.',
-    'failed' => 'Could not check invoices. Try again or review the patient statement.',
+    'failed' => 'Could not check invoices. Try again or choose to save without applying this payment.',
     'loadFailed' => 'Could not check invoices. Your entries are still here. Try again or continue without linking.',
     'retry' => 'Try again',
     'review' => 'Review statement',

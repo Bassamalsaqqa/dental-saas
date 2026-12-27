@@ -22,6 +22,11 @@
              data-returned="<?= (int) !empty($receiptReturned) ?>">
             <p role="status" aria-live="polite" tabindex="-1" data-invoice-status></p>
             <?php if (!empty($offerAllocation)): ?>
+                <input type="hidden" name="payment_preview" value="1">
+                <label data-invoice-fallback>
+                    <input type="checkbox" name="after_payment" value="credit" data-invoice-separate>
+                    <?= esc(lang('ReceiptHandoff.withoutInvoice')) ?>
+                </label>
                 <p data-invoice-limited hidden><?= esc(lang('ReceiptHandoff.limited')) ?></p>
                 <?php $keepCredit = ($paymentDraft['after_payment'] ?? '') === 'credit'; ?>
                 <fieldset data-invoice-distribution disabled hidden>

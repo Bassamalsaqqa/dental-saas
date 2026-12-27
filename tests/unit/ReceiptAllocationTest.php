@@ -402,7 +402,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $rows = json_decode($lookup->getJSON(), true, flags:JSON_THROW_ON_ERROR)['rows'];
         self::assertSame([$first, $second], array_column($rows, 'id'));
         self::assertSame([true, true], array_column($rows, 'eligible'));
-        $terms = ['amount_original'=>'700.00', 'request_key'=>bin2hex(random_bytes(24)), 'after_payment'=>'distribute',
+        $terms = ['amount_original'=>'700.00', 'payment_preview'=>'1', 'request_key'=>bin2hex(random_bytes(24)), 'after_payment'=>'distribute',
             'distribution'=>['credit'=>'0.00', 'rows'=>[
                 $first=>['due'=>'500.00', 'amount'=>'400.00'], $second=>['due'=>'1000.00', 'amount'=>'300.00'],
             ]]];
@@ -417,6 +417,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $invalid = $terms;
         $invalid['distribution']['rows'][$first]['amount'] = '400.001';
         $save($invalid);
+        $save(['payment_preview'=>'1', 'request_key'=>$terms['request_key']]);
         $save(['request_key'=>''] + $terms);
         $save(['after_payment'=>'credit'] + $terms);
         $this->setReceiptLinksEnabled(false);
@@ -437,7 +438,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame(['700.00','100.00'], $balances());
         $this->withSession()->withHeaders([])->get("/patient/{$this->patient}?tab=finances")->assertSee('800.00 ILS');
         $save(['request_key'=>bin2hex(random_bytes(24))] + $terms);
-        $save(['after_payment'=>'credit', 'request_key'=>bin2hex(random_bytes(24))], false);
+        $credit = ['payment_preview'=>'1', 'after_payment'=>'credit', 'request_key'=>bin2hex(random_bytes(24))];
+        $save($credit, false);
+        $save($credit, false);
         self::assertSame(['700.00','100.00'], $balances());
         self::assertSame($initial + 2, $count('finances'));
     }

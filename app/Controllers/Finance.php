@@ -1637,8 +1637,13 @@ class Finance extends BaseController
 
         $intent = $this->request->getPost('after_payment');
         $distribution = $this->request->getPost('distribution');
-        if (!in_array($intent, [null, 'allocate', 'credit', 'distribute'], true)
-            || ($intent !== null && $this->request->getPost('transaction_type') !== 'payment')
+        $preview = $this->request->getPost('payment_preview');
+        $payment = $this->request->getPost('transaction_type') === 'payment';
+        if (!in_array($preview, [null, '1'], true)
+            || ($preview && $payment && (!in_array($intent, ['credit', 'distribute'], true)
+                || !\App\Services\FinanceSettlementRequestService::validCreationKey($this->request->getPost('request_key'))))
+            || !in_array($intent, [null, 'allocate', 'credit', 'distribute'], true)
+            || ($intent !== null && !$payment)
             || ($intent === 'distribute' ? !is_array($distribution) || !isset($distribution['rows'])
                 || !\App\Services\FinanceSettlementRequestService::validCreationKey($this->request->getPost('request_key'))
                 : $distribution !== null)) {
