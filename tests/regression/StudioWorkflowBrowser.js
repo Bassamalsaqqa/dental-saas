@@ -1227,6 +1227,14 @@
         check(all('.settings-navigation [aria-current="page"]').length === 1, 'one active setting');
         check(!document.querySelector('.settings-subnavigation'), 'single navigation');
     }
+    if (location.pathname === '/finance/reports') {
+        for (const series of all('main .analysis-monthly-series').filter(shown)) {
+            check(series.scrollWidth <= series.clientWidth + 1 && all(':scope > a.analysis-detail', series).every(row =>
+                row.offsetHeight <= series.clientHeight && direct(row)
+                && all(':scope > span:first-child, :scope > strong', row).every(field => field.scrollWidth <= field.clientWidth + 1)),
+            'monthly collections rows fit the chart');
+        }
+    }
     if (location.pathname === '/finance/statements' && !location.search.includes('date=')) {
         check(all('input[type=date]').every(field => !field.value), 'all history');
     }
