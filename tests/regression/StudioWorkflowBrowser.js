@@ -1,7 +1,8 @@
 // Evaluate in a signed-in, populated synthetic Studio page after requests settle.
 // Read-only. Return fixed rule names and aggregate measurements, never field or record data.
 // To catch redirects to a different signed-in page, pass the requested path and query in the final ().
-// For visit details pass synthetic fixture state as argument two, e.g. {stage:'arrived',chair_state:'busy'}.
+// For visit details pass synthetic fixture state as argument two, e.g. {stage:'arrived',can_edit:true,chair_state:'busy'}.
+// Clinic details take {subscription_state:'active',renew_today:false} plus optional retry_operation and bounded.
 // Omit chair_state for a visit without assignment. Include can_skip_reception, requires_examination and
 // requires_override from the independent completion assessment for in_chair and checkout.
 // Never infer permission to skip reception from the action being tested.
@@ -498,7 +499,11 @@
         const path = '/appointment/' + visit[1];
         const primary = document.querySelector(actions + ' > form:has(> button.primary[type=submit])');
         const current = completion?.stage;
-        const state = completion?.chair_state;
+        const editable = completion?.can_edit;
+        const edits = all(root + ' a[href]').filter(link => link.pathname === path + '/edit');
+        check(typeof editable === 'boolean' && edits.length === Number(editable) && edits.every(direct),
+            'independent visit edit permission');
+        const state = editable ? completion?.chair_state : null;
         const waiting = ['available','busy','closed','short','failed','setup'].includes(state);
         const blocked = waiting && state !== 'available';
         const assigning = state === 'available' || state === 'busy';
@@ -569,7 +574,7 @@
                 check((disabled.size > 0) === blocked, 'chair resources agree with availability');
             }
         }
-        if (current === 'in_chair' || current === 'checkout') {
+        if (editable && (current === 'in_chair' || current === 'checkout')) {
             const warning = document.querySelector(actions + ' > .booking-warning');
             const examRequired = locale === 'ar' ? 'احفظ فحصًا لهذه الزيارة قبل إنهائها.' : 'Save an examination for this visit before finishing it.';
             const skip = completion?.can_skip_reception === true;
@@ -587,7 +592,10 @@
         }
         const examBlocked = current === 'checkout' && completion?.requires_examination;
         check(next.has(current) || ['completed','cancelled','no_show'].includes(current), 'independent visit stage');
-        if (examBlocked) {
+        if (editable === false) {
+            check(!forms.length && !all('main form').some(form => new URL(form.action).pathname === path + '/transition')
+                && !document.querySelector(actions + ' [name=status]'), 'no denied visit transitions');
+        } else if (examBlocked) {
             check(!forms.length && !document.querySelector(other + ' form'), 'exam required before checkout completion');
         } else if (next.has(current) || forms.length) {
             const stages = [next.get(current)];
@@ -688,6 +696,7 @@
                 const nodes = all(selector, panel);
                 if (nodes.length !== 1 || allowed.has(nodes[0])) return false;
                 const node = nodes[0];
+                if (node.matches('form[method=post]') && !node.querySelector(hidden(csrf) + ':enabled')?.value) return false;
                 if (node.hasAttribute('required') && !selector.includes('[required]')) return false;
                 if (node.matches('details') && !secondary.has(node)) return false;
                 if (panel.open && !dormant && node.matches('input:not([type=hidden]),select,textarea,button,a')
@@ -767,14 +776,39 @@
             const access = find('#clinic-access > details.clinic-advanced:has(> dl.clinic-authority-facts)');
             if (access) check(platformPanel(access) && (access.open || !find('#clinic-access .needs-attention')),
                 'administrator access facts');
+            const identity = find('.clinic-heading > div > details');
+            check(platformPanel(identity) && identity.querySelector(':scope > bdi')?.textContent === '#' + clinic[1],
+                'informational clinic identity');
+            const billing = find('#clinic-billing > details.clinic-advanced');
+            if (billing) check(platformPanel(billing) && billing.querySelector(':scope > dl.platform-invoice-metrics'),
+                'informational billing totals');
             const sub = 'clinics/' + clinic[1] + '/subscription/';
             const term = key => find('#clinic-subscription > details.clinic-advanced:has(> form[action="' + base + sub + key + '"])');
             const expected = ['expected_subscription_id','expected_updated_at'];
             check(exposed(find('#clinic-subscription header .clinic-state'))
                 && all('#clinic-subscription .clinic-subscription-facts dd').every(exposed), 'direct subscription status and dates');
+            const state = completion?.subscription_state;
+            const retry = completion?.retry_operation;
+            const renew = state === 'expired' || state === 'grace';
+            const editable = ['active','grace','paused'].includes(state);
             const extend = term('extend');
-            if (extend) check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
-                ['.form-field > select#clinic-duration[name=duration][required]'])), 'only subscription extension');
+            const grace = term('grace');
+            const dates = term('update-dates');
+            check(['active','grace','expired','paused','missing','cancelled'].includes(state)
+                && completion?.renew_today === renew && !!extend === (renew || state === 'active')
+                && !!dates === editable, 'independent subscription standing');
+            if (extend) {
+                const marker = 'input[type=hidden][name=renew_today][value="1"]';
+                check(platformPanel(extend, post(sub + 'extend', [...expected,'expected_end_at'],
+                    ['.form-field > select#clinic-duration[name=duration][required]', ...(renew ? [marker] : [])]))
+                    && extend.open === (retry === 'extend' || (renew && !retry)), 'only subscription extension');
+            }
+            const bounded = extend && extend.querySelector(hidden('expected_end_at'))?.value !== '__NULL__';
+            check(!!grace === !!bounded && (!renew || bounded)
+                && (completion?.bounded === undefined || !!bounded === completion.bounded), 'bounded grace availability');
+            if (grace) check(platformPanel(grace, post(sub + 'grace', [...expected,'expected_end_at','expected_grace_days'],
+                ['.form-field > input#clinic-grace[type=number][name=grace_days][min="0"][max="65535"][required]']))
+                && grace.open === (retry === 'grace'), 'only bounded grace adjustment');
             const start = term('start');
             const plans = 'a.button.secondary[href="' + base + 'plans"]';
             const change = start || find('#clinic-subscription > details.clinic-advanced:has(> ' + plans + ')');
@@ -782,9 +816,10 @@
                 '.form-field > select#clinic-plan[name=plan_id][required]',
                 '.form-field > select#clinic-start-duration[name=duration][required]',
                 'label.clinic-pause > input[type=checkbox][required]:not([name])'
-            ]) : [':scope > ' + plans]) && (term('update-dates') || change.open), 'new term or plan and visible initial setup');
-            const dates = term('update-dates');
-            if (dates) check(platformPanel(dates, [
+            ]) : [':scope > ' + plans]) && change.open === ((!editable && !renew) || retry === 'start'),
+                'new term or plan and visible initial setup');
+            if (retry) check(({extend, grace, start, dates, cancel:dates})[retry]?.open, 'visible subscription retry');
+            if (dates) check(dates.open === ['dates','cancel'].includes(retry) && platformPanel(dates, [
                 ...post(sub + 'update-dates', [...expected,'expected_start_at','expected_end_at','time_basis'],
                     ['start_at','end_at'].map(key => '.form-field > input[type=datetime-local][name=' + key + ']')),
                 ...post(sub + 'cancel', [...expected,'canceled_reason'], [])
