@@ -72,6 +72,34 @@ final class ReceiptReplacement
         return array_intersect_key($reversible, $allowed);
     }
 
+    /** Drawer custody survives repeated corrections. The recorded author remains the correcting operator.
+     * Key zero denotes a standalone receipt, positive keys are payment IDs on an invoice.
+     */
+    public static function collectors(BaseConnection $db, int $clinic, array $documents, bool $lock = false): array
+    {
+        if (!$documents) return [];
+        $query = $db->table('activity_logs')->select('entity_id,action,metadata')
+            ->where(['clinic_id'=>$clinic,'entity_type'=>'finance'])->whereIn('entity_id',array_unique($documents))
+            ->whereIn('action',['create','payment'])->like('metadata','"collection_operator"');
+        $rows = $db->query($query->getCompiledSelect().($lock ? ' FOR UPDATE' : ''))->getResultArray();
+        $map = [];
+        foreach ($rows as $row) {
+            $data = json_decode($row['metadata'] ?? '', true);
+            $id = (int)$row['entity_id'];
+            if (!is_array($data) || !array_key_exists('collection_operator',$data)) continue;
+            if ($row['action'] === 'create') {
+                if (($data['advance_id'] ?? $data['replacement_id'] ?? null) !== $id) continue;
+                $key = 0;
+            } else {
+                $key = (int)($data['receipt_id'] ?? 0);
+                if (!$key || empty($data['void_id']) || empty($data['original_id'])) continue;
+            }
+            $operator = ClinicSchedulingSettings::positiveInt($data['collection_operator'], PHP_INT_MAX) ?? 0;
+            $map[$id][$key] = isset($map[$id][$key]) && $map[$id][$key] !== $operator ? 0 : $operator;
+        }
+        return $map;
+    }
+
     public static function lockPatients(BaseConnection $db, int $clinic, int $patient, int $destination): array
     {
         $sql = $db->table('patients')->where('clinic_id', $clinic)->whereIn('id', array_unique([$patient, $destination]))

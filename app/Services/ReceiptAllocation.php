@@ -2245,6 +2245,7 @@ final class ReceiptAllocation
                 $created = [
                     'audit_context'=>$meta['audit_context'], 'source_finance_id'=>$source,
                     'replacement_id'=>$meta['replacement_id'], 'link_ids'=>$meta['replacement_link_ids'],
+                    'collection_operator'=>ReceiptReplacement::collectors($this->db,$clinic,[$source],true)[$source][0] ?? (int)$receipt['created_by'],
                     'amount'=>$new['amount'], 'amount_base'=>$new['amount'], 'booked_currency'=>$unit,
                     'payment_method'=>$new['method'], 'liquidity_account'=>$new['account'],
                     'business_date'=>$new['date'], 'recorded_at'=>$recordedAt,

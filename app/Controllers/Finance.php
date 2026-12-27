@@ -4212,6 +4212,7 @@ class Finance extends BaseController
                 $outcome['advance_id'] = $advance;
                 if (!$this->activityLogger->logFinanceActivity('create', $advance, 'Transferred payment', [
                     'source_finance_id'=>$id, 'settlement_request_id'=>$requestClaim['id'], 'booked_currency'=>$bookedCurrency,
+                    'collection_operator'=>$preview['collection_operator'],
                 ] + $outcome)) throw new \RuntimeException('Missing advance audit.');
             }
             if (!$this->activityLogger->logFinanceActivity(
@@ -4240,7 +4241,7 @@ class Finance extends BaseController
                     'amount_base'=>$new['amount'], 'amount_original'=>$new['amount'], 'exchange_rate'=>$source['exchange_rate'],
                     'currency'=>$bookedCurrency, 'base_currency'=>$bookedCurrency, 'payment_method'=>$new['method'],
                     'account'=>$new['account'], 'payment_date'=>$new['date'], 'notes'=>$reason,
-                ], $actor, $outcome + ['settlement_request_id'=>$requestClaim['id']]);
+                ], $actor, $outcome + ['settlement_request_id'=>$requestClaim['id'], 'collection_operator'=>$preview['collection_operator']]);
             }
             if ($new) {
                 $saved = (new \App\Services\InvoiceCorrectionService($this->db))->position((int) $clinicId, $id, true);

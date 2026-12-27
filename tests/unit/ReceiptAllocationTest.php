@@ -413,6 +413,49 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return [$post, $pay, $requests];
     }
 
+    public function testLinkedCorrectionPreservesOriginalDrawerAcrossEditAndTransfer(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(500);
+        [$post,$pay] = $this->linkedPaymentRequests($invoice);
+        $first = $pay('100.00');
+        $collector = $this->actor;
+        $this->actor = $this->newUser('Supervisor');
+        $this->email = $this->db->table('users')->where('id',$this->actor)->get()->getRow('email');
+        $this->membership($this->actor,$this->clinic,$this->role);
+        $this->grantReceiptExtension();
+        $this->login();
+        $cash = new \App\Services\FinanceCashReadService($this->db);
+        $drawer = fn(int $operator) => array_sum($cash->dailyOwnerReceipts($this->clinic,$this->day(),drawer:$operator)['day']['cash']);
+        $correct = function (int $id, array $terms) use ($post): array {
+            $path = "/$id/correct";
+            $review = $post($path, ['stage'=>'review'] + $terms);
+            self::assertTrue($review['success'], json_encode($review));
+            self::assertArrayNotHasKey('collection_operator',$review['preview']);
+            $saved = $post($path, ['stage'=>'confirm'] + $review['wire'] + $terms);
+            self::assertTrue($saved['success'], json_encode($saved));
+            return $saved['settlement_result']['outcome'];
+        };
+        self::assertSame(10000,$drawer($collector));
+        $edit = $correct($first,['operation'=>'replace','new_date'=>$this->day(),'new_amount'=>'80.00',
+            'new_method'=>'cash','notes'=>'Wrong amount']);
+        self::assertSame(8000,$drawer($collector));
+        self::assertSame(0,$drawer($this->actor));
+        $move = $correct($edit['payment_id'],['operation'=>'transfer','destination_patient'=>(string)$this->createPatient('moved'),
+            'notes'=>'Wrong patient']);
+        self::assertSame(8000,$drawer($collector));
+        self::assertSame(0,$drawer($this->actor));
+        self::assertSame(8000,$drawer(0));
+        $authors = $this->db->table('finance_payments')->where(['clinic_id'=>$this->clinic,'finance_id'=>$invoice])
+            ->orderBy('id')->get()->getResultArray();
+        self::assertSame([$collector,$this->actor,$this->actor,$this->actor],array_map('intval',array_column($authors,'created_by')));
+        self::assertSame($this->actor,(int)$this->db->table('finances')->where(['clinic_id'=>$this->clinic,
+            'id'=>$move['advance_id']])->get()->getRow('created_by'));
+        $this->previewAndConfirm(new \App\Services\ReceiptAllocation($this->db),$move['advance_id'],$this->linkRequest('void'));
+        self::assertSame(0,$drawer($collector));
+        self::assertSame(0,$drawer($this->actor));
+    }
+
     public function testLinkedCorrectionRejectsForeignPatientOtherCollectorAndRevokedCreation(): void
     {
         $this->ensureLinkSchema();
@@ -493,7 +536,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame(120.01, $closing['bank']);
     }
 
-    public function testLinkedCorrectionReviewsPaidCommissionWithoutChangingItsPayment(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false, '240.00', '60.00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, '0.00', '300.00'])]
+    public function testLinkedCorrectionReviewsPaidCommissionWithoutChangingItsPayment(bool $transfer, string $earned, string $excess): void
     {
         $this->ensureLinkSchema();
         $db = $this->db;
@@ -504,6 +549,7 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $payment = $pay('1000.00');
         $path = "/$payment/correct";
         $terms = ['operation'=>'replace','new_date'=>$this->day(),'new_amount'=>'800.00','new_method'=>'cash','notes'=>'Wrong amount'];
+        if ($transfer) $terms = ['operation'=>'transfer','destination_patient'=>(string)$this->createPatient('right'),'notes'=>'Wrong patient'];
         $review = fn() => $post($path,['stage'=>'review'] + $terms);
         $confirm = fn($proof) => $post($path,['stage'=>'confirm'] + $terms + $proof['wire']);
         $db->table('provider_payouts')->insert(['clinic_id'=>$this->clinic,'finance_id'=>$invoice,
@@ -522,21 +568,42 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         $paid = fn() => $db->table('provider_payout_payments')->where($history)->get()->getResultArray();
         $original = $paid();
         self::assertSame('SETTLEMENT_STALE', $confirm($before)['error']);
+        $role = ['id'=>$this->role,'clinic_id'=>$this->clinic];
+        $reports = $db->table('permissions')->where(['module'=>'finance','action'=>'reports'])->get()->getRow('id');
+        $grant = ['role_id'=>$this->role,'permission_id'=>$reports];
+        $db->table('roles')->where($role)->update(['is_doctor'=>1]);
+        $db->table('role_permissions')->where($grant)->update(['granted'=>0]);
+        $private = $review();
+        self::assertTrue($private['success'], json_encode($private));
+        self::assertArrayNotHasKey('earnings',$private['preview']);
+        self::assertStringNotContainsString('overpayment',json_encode($private));
+        $db->table('roles')->where($role)->update(['is_doctor'=>0]);
+        $db->table('role_permissions')->where($grant)->update(['granted'=>1]);
+        self::assertSame('SETTLEMENT_STALE',$confirm($private)['error']);
         $ready = $review();
         $impact = $ready['preview']['earnings'][0];
         self::assertSame('300.00',$impact['earned']);
         self::assertSame('300.00',$impact['paid']);
-        self::assertSame('240.00',$impact['revised_share']);
-        self::assertSame('60.00',$impact['overpayment']);
-        self::assertSame($difference::label('60.00','ILS'),$impact['warning']);
+        self::assertSame($earned,$impact['revised_share']);
+        self::assertSame($excess,$impact['overpayment']);
+        self::assertSame($difference::label($excess,'ILS'),$impact['warning']);
         self::assertTrue($confirm($ready)['success']);
         self::assertSame($original, $paid());
         $row = $db->table('provider_payouts')->where($scope)->get()->getRowArray();
-        self::assertSame('240.00',$row['provider_share_amount']);
+        self::assertSame($earned,$row['provider_share_amount']);
         self::assertSame('300.00',$row['provider_paid_amount']);
         self::assertSame(0,(int)$row['offset_pending']);
         self::assertSame(0.0,(float)$row['absorbed_amount']);
         self::assertSame([], $difference->reviews($this->clinic,$this->actor));
+        $manager = $this->platformOperator();
+        try {
+            $this->openPlatformVisit($manager);
+            $unresolved = $difference->reviews($this->clinic,$manager,$id);
+            self::assertSame($excess,$unresolved[$id]['amount']);
+            self::assertFalse($unresolved[$id]['pending']);
+        } finally {
+            $db->table('control_plane_audits')->where('actor_user_id',$manager)->delete();
+        }
     }
 
     public function testLinkedCorrectionReviewsReplaysRollsBackAndTransfersOnlyTheSelectedPayment(): void

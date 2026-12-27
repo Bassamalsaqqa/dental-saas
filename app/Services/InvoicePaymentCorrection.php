@@ -73,8 +73,10 @@ final class InvoicePaymentCorrection
         $applied = $destination === $patient ? Money::cents($new['amount']) : 0;
         $access = new PermissionService($db);
         $visible = $access->maySeeTeamEarnings($actor) && $access->maySeeTeamEarnings($actor, 'edit');
+        $collectors = ReceiptReplacement::collectors($db, $clinic, [(int)$invoice['id']], true);
         $preview = self::balances($position, Money::cents($payment['amount']), $applied,
             $payouts && (new ProviderEarnings($db))->enabled() ? $payouts : []) + [
+            'collection_operator'=>$collectors[$invoice['id']][$payment['id']] ?? (int)$payment['created_by'],
             'show_earnings'=>$visible,
             'source'=>[$person['patient_id'], $person['first_name'], $person['last_name']],
             'invoice'=>$invoice['transaction_id'], 'receipt'=>(int) $payment['id'], 'unit'=>$unit, 'today'=>$today,
@@ -96,7 +98,7 @@ final class InvoicePaymentCorrection
                 }
             }
         }
-        unset($preview['show_earnings']);
+        unset($preview['show_earnings'], $preview['collection_operator']);
         return $preview;
     }
 

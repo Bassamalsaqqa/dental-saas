@@ -514,6 +514,17 @@ final class FinanceCashReadService
         if ($gross !== null) {
             $ledger = $this->readLedger($clinic, $date, $date, null, null, $gross['currency']);
             if ($ledger !== null) {
+                if ($drawer > 0) {
+                    $collectors = ReceiptReplacement::collectors($this->db, $clinic, array_column($ledger['rows'], 'finance_id'));
+                    foreach ($ledger['rows'] as &$event) {
+                        if (!in_array($event['event_source'], ['direct_transaction','invoice_settlement'], true)
+                            || !in_array($event['event_type'], ['payment','void'], true)) continue;
+                        $key = $event['event_source'] === 'direct_transaction' ? 0
+                            : ($event['event_type'] === 'void' ? ($event['original_id'] ?? -1) : $event['id']);
+                        $event['operator'] = $collectors[$event['finance_id']][$key] ?? $event['operator'];
+                    }
+                    unset($event);
+                }
                 $gross['day'] = FinanceDaySummary::project($ledger, $date, $page, $drawer);
             } else {
                 $gross['day_limit'] = true;
