@@ -101,7 +101,7 @@ final class InvoiceCorrectionReadService
             }
         }
         $cut = $asOf === null ? null : $this->db->escape($asOf . ' 23:59:59');
-        $paymentCut = $cut === null ? '' : ' AND payment_date <= ' . $cut;
+        $included = $cut === null ? '1' : 'payment_date <= ' . $cut;
         $creditCut = $cut === null ? '' : ' AND issued_at <= ' . $cut;
         $appCut = $cut === null ? '' : ' AND a.created_at <= ' . $cut;
         $returnCut = $cut === null ? '' : ' AND r.created_at <= ' . $cut;
@@ -193,12 +193,17 @@ final class InvoiceCorrectionReadService
             $linkHistory = '(links.invoice_id IS NOT NULL)';
         }
         $raw = "SELECT f.id,f.patient_id,f.transaction_id,f.payment_status,{$conflict} total_conflict,{$reportFields}{$editedAfterCutoff} edited_after_cutoff,{$currencyGap} currency_gap,f.due_date,{$transactionDate} transaction_date,f.created_at,COALESCE(f.balance_due,0) cached_balance,COALESCE(f.amount_paid,0) cached_paid,({$gross})+COALESCE(c.increases,0) gross,COALESCE(c.increases,0) increases,
-            COALESCE(p.n,0) payment_count,COALESCE(allp.n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
+            COALESCE(p.n,0) payment_count,COALESCE(p.all_n,0) all_payment_count,COALESCE(p.cash,0) cash,COALESCE(p.adjustments,0) adjustments,COALESCE(p.invalid,0) payment_invalid,
             {$linkHistory} linked, {$linkHistory} + COALESCE(c.n,0) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.source_finance_id=f.id{$historyAppCut}) + EXISTS(SELECT 1 FROM {$a} history_a WHERE history_a.clinic_id=f.clinic_id AND history_a.target_finance_id=f.id{$historyAppCut}) affected,COALESCE(c.credits,0) credits,(COALESCE(c.invalid,0) OR {$moveGap}) credit_invalid,
             COALESCE(o.amount,0) outgoing,COALESCE(i.amount,0)+{$linkAmount} incoming,COALESCE(o.invalid,0)+COALESCE(i.invalid,0) application_invalid
             FROM {$f} f {$moveJoin} {$linkJoin} {$evidenceJoin}
-            LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END) cash,SUM(CASE WHEN type='adjustment' THEN amount ELSE 0 END) adjustments,SUM(amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment')) invalid FROM {$p} WHERE clinic_id={$clinic}{$financeSelection}{$paymentCut} GROUP BY finance_id) p ON p.finance_id=f.id
-            LEFT JOIN (SELECT finance_id,COUNT(*) n FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id) allp ON allp.finance_id=f.id
+            LEFT JOIN (
+                SELECT finance_id,COUNT(*) all_n,COUNT(IF({$included},1,NULL)) n,
+                    SUM(IF({$included},CASE WHEN type='payment' THEN amount WHEN type IN ('refund','void') THEN -amount ELSE 0 END,0)) cash,
+                    SUM(IF({$included} AND type='adjustment',amount,0)) adjustments,
+                    SUM(IF({$included},amount<0 OR amount>9999999999.99 OR type NOT IN ('payment','refund','void','adjustment'),0)) invalid
+                FROM {$p} WHERE clinic_id={$clinic}{$financeSelection} GROUP BY finance_id
+            ) p ON p.finance_id=f.id
             LEFT JOIN (SELECT finance_id,COUNT(*) n,SUM(IF(document_mode='operational_debit',0,amount_base)) credits,
                 SUM(IF(document_mode='operational_debit',-amount_base,0)) increases,
                 SUM(document_mode IS NULL OR amount_base IS NULL OR amount_original IS NULL

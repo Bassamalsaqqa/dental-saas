@@ -156,7 +156,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
         '#money-status': null,
     };
 
-    let notify, disconnected = false, debounce;
+    let notify, disconnected = false, debounce, reveal;
     const calls = [];
     const sandbox = {
         console, URL, URLSearchParams, AbortSignal, DOMException, Promise, Set, Map, JSON, Number, String, Array, Object, Error, RegExp, Math,
@@ -200,6 +200,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
         };
         sandbox.setTimeout = (fn, ms) => {
             if (ms === 300) debounce = fn;
+            if (ms === 250) reveal = fn;
             return 1;
         };
         const fetch = sandbox.fetch;
@@ -231,6 +232,10 @@ async function runLocale(locale, observe = false, focusDate = false) {
         if (focusDate) notify(false);
         assert.deepEqual(calls, [rowsUrl, rowsUrl]);
         await filtered;
+        if (!focusDate) {
+            assert.deepEqual(calls, [rowsUrl, rowsUrl]);
+            reveal();
+        }
         assert.deepEqual(calls, [rowsUrl, rowsUrl, statsUrl]);
         assert.equal(disconnected, true);
         notify(true);
@@ -339,12 +344,31 @@ async function runLocale(locale, observe = false, focusDate = false) {
         let complete, printed = false;
         sandbox.fetch = () => new Promise(resolve => { complete = resolve; });
         sandbox.print = () => { printed = true; };
+        retry.focus = () => { sandbox.document.activeElement = retry; };
+        const printPage = queryMap['[data-money-print]'].listeners.click[0];
+        sandbox.document.activeElement = null;
+        await printPage();
+        assert.equal(printed, false);
+        assert.equal(sandbox.document.activeElement, retry);
+        sandbox.document.querySelectorAll = selector => selector === '[data-money-stat]' ? [{dataset:{moneyStat:'money_received_formatted'}}] : [];
+        const incomplete = retry.listeners.click[0]();
+        complete({ok:true, status:200, json:async () => ({start_date:'2026-12-01',end_date:'2026-12-25'})});
+        await incomplete;
+        await printPage();
+        assert.equal(printed, false);
+        assert.equal(retry.hidden, false);
+        const stale = retry.listeners.click[0]();
+        complete({ok:true, status:200, json:async () => ({start_date:'2026-11-01',end_date:'2026-12-25',money_received_formatted:'12.00 ILS'})});
+        await stale;
+        await printPage();
+        assert.equal(printed, false);
+        assert.equal(retry.hidden, false);
         const pending = retry.listeners.click[0]();
         const printing = queryMap['[data-money-print]'].listeners.click[0]();
         assert.equal(sandbox.document.activeElement, date);
         assert.equal(panel.getAttribute('data-stats-ready'), undefined);
         assert.equal(printed, false);
-        complete({ ok: true, status: 200, json: async () => ({ money_received_formatted: '25.00 ILS' }) });
+        complete({ ok: true, status: 200, json: async () => ({ start_date:'2026-12-01',end_date:'2026-12-25',money_received_formatted: '25.00 ILS' }) });
         await Promise.all([pending, printing]);
         assert.equal(printed, true);
         assert.equal(panel.getAttribute('data-stats-ready'), 'true');
@@ -361,7 +385,7 @@ async function runLocale(locale, observe = false, focusDate = false) {
     await runLocale('en', true, true);
     await runLocale('ar', true, true);
     const css = fs.readFileSync(path.join(__dirname, '../../public/assets/css/studio-money.css'), 'utf8');
-    assert.match(css, /@media print\s*\{\s*\.money-overview \.money-summary-panel:not\(\[data-stats-ready\]\)\s*\{display:none!important/);
+    assert.match(css, /@media print\s*\{\s*\.money-summary-panel:not\(\[data-stats-ready\]\) \.money-print-unavailable\{display:block!important/);
     console.log('StudioMoneyStatusTest passed (EN/AR list and drawer).');
 })().catch((err) => {
     console.error(err);

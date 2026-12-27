@@ -48,14 +48,15 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
 <?php endif ?>
 <?php if ($moneyConfig['statsUrl']): ?>
 <section class="money-summary-panel" aria-labelledby="money-overview-title">
-    <header><h2 id="money-overview-title" tabindex="-1"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
+    <header><h2 id="money-overview-title" tabindex="-1"><?= esc(lang('Finance.clinicOverview')) ?></h2><button class="button secondary money-stats-retry" aria-describedby="money-stats-feedback" type="button" hidden><?= esc(lang('Studio.retry')) ?></button></header>
     <form class="analysis-period money-overview-period" method="get" action="<?= base_url('finance') ?>#money-overview-title">
         <?php foreach (['start_date' => [$overviewStart, 'startDate'], 'end_date' => [$overviewEnd, 'endDate']] as $name => [$value, $label]): ?>
             <div class="form-field"><label for="money-<?= $name ?>"><?= esc(lang('Finance.' . $label)) ?></label><input type="date" name="<?= $name ?>" id="money-<?= $name ?>" value="<?= esc($value, 'attr') ?>" required dir="ltr"></div>
         <?php endforeach ?>
         <button class="button secondary" type="submit"><?= esc(lang('Finance.filter')) ?></button>
     </form>
-    <p class="money-stats-feedback" role="status"></p>
+    <p id="money-stats-feedback" class="money-stats-feedback" role="status"></p>
+    <p class="money-print-unavailable"><?= esc(lang('Finance.overviewUnavailable')) ?> <bdi dir="ltr"><?= esc(formatDate($overviewStart) . ' · ' . formatDate($overviewEnd)) ?></bdi></p>
     <dl><?php foreach ([
         ['money_received_formatted', 'moneyReceived', false],
         ['money_paid_formatted', 'moneyPaid', false],

@@ -56,7 +56,7 @@ final class CorrectionDocumentView
     public function extend($layout) { check($layout === 'layouts/studio', 'Expected Studio layout'); }
     public function section($name) {}
     public function endSection() {}
-    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true, ?string $transferAmount = null, ?array $transferDraft = null, ?array $transferDestination = null): string
+    public function compose(bool $canWrite, int $price = 10000, mixed $requestedCharge = null, bool $canPrice = true, ?string $transferAmount = null, ?array $transferDraft = null, ?array $transferDestination = null, bool $mayChangePrice = true): string
     {
         $invoice = ['id'=>23, 'patient_id'=>1, 'currency'=>'ILS', 'exchange_rate'=>1, 'payment_status'=>'paid'];
         $bookedUnit = 'ILS';
@@ -78,8 +78,9 @@ final class CorrectionDocumentView
         require APPPATH . 'Views/finance/corrections/preview.php';
         return ob_get_clean();
     }
-    public function render(array $document, bool $canWrite): string
+    public function render(array $document, bool $canWrite, ?array $retry = null): string
     {
+        $languageRetry = $retry['languageRetry'] ?? null;
         $canApply = true;
         $references = [101=>'INV-101',103=>'INV-103'];
         $creditLimit = '50.00 ILS';
@@ -117,6 +118,14 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
     $flash = ['correction_success'=>'<issued>'];
     $document = compact('correction') + ['applications'=>$rows, 'source_hash'=>'source-fixture'];
     $html = $view->render($document, true);
+    check(!str_contains($view->compose(true, mayChangePrice:false), 'id="ic-amount"'), 'No out-of-scope price form');
+    $recover = $view->render($document, true, ['languageRetry'=>'rotated', 'draft'=>['amount_original'=>'١٢٫٥٠','target_finance_id'=>'104']]);
+    check(str_contains($recover, 'data-transfer-retry="rotated"') && str_contains($recover, 'studio-corrections.js')
+        && str_contains($recover, 'value="١٢٫٥٠"') && str_contains($recover, 'value="104" selected')
+        && !str_contains($recover, ' checked'), 'Restore allowed allocation without confirming');
+    $recover = $view->render($document, true, ['application'=>31,'draft'=>['reason'=>'<review>']]);
+    check(substr_count($recover, '&lt;review&gt;') === 1 && substr_count($recover, 'class="ic-noprint" open') === 1
+        && !str_contains($recover, ' checked'), 'Only the attempted return reopens with its escaped reason');
     check(substr_count($html, 'data-reason-choices=') === 2, 'Only pending applications offer return reasons');
     check(substr_count($html, esc($labels['returnReasonRequired'])) === 2, 'Return-specific validation');
     check(str_contains($view->compose(true, 10000, '73:15.00'), 'value="73:15.00" selected'), 'Select affected charge');
@@ -188,7 +197,7 @@ foreach (['en'=>'ltr', 'ar'=>'rtl'] as $locale => $dir) {
             check($key === 'allocation-fixture-key', 'Allocation identity');
             check($xpath->evaluate('string(.//input[@name="source_hash"]/@value)', $form) === 'source-fixture', 'Source identity');
             check($xpath->query('.//select[@name="target_finance_id" and @required]/option[@value="104"]', $form)->length === 1, 'Choose by invoice');
-            foreach (['amount_original'=>['decimal', '[0-9]+([.][0-9]{1,2})?', 20]] as $name => [$mode, $pattern, $max]) {
+            foreach (['amount_original'=>['decimal', '[0-9٠-٩۰-۹]+([.٫][0-9٠-٩۰-۹]{1,2})?', 20]] as $name => [$mode, $pattern, $max]) {
                 check($xpath->query(".//input[@name='$name' and @required and @inputmode='$mode' and @pattern='$pattern' and @maxlength='$max']", $form)->length === 1, $name);
             }
         } else {

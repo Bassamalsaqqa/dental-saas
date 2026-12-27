@@ -333,7 +333,6 @@
           customField.hidden = !isOther;
           reasonCustom.required = isOther;
           detailField.hidden = isOther;
-          if (isOther) detailInput.value = '';
 
           const baseReason = isOther ? reasonCustom.value.trim() : picked.trim();
           const detailText = isOther ? '' : detailInput.value.trim();

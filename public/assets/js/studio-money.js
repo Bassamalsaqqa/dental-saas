@@ -200,6 +200,7 @@ function hideRetry(button,destination){
     button.hidden=true;
 }
 function cancelList(){
+    clearTimeout(overviewDelay);
     clearTimeout(timer);
     timer=undefined;
     version++;
@@ -309,14 +310,33 @@ async function load(target=requested){
         }
     }
 }
-let overviewObserver,overviewVisible=false,overviewFocusRequested=false,statsRequest;
+let overviewDelay,overviewObserver,overviewVisible=false,overviewFocusRequested=false,statsRequest;
 const overview=c.mode==='ledger' && c.statsUrl ? document.querySelector('.money-summary-panel') : null;
 function maybeLoadOverview(){
-    if(overviewObserver && (overviewVisible || overviewFocusRequested) && timer===undefined && !readAbort)refreshStats();
+    clearTimeout(overviewDelay);
+    if(!overviewObserver || timer!==undefined || readAbort)return;
+    if(overviewFocusRequested)return refreshStats();
+    // A short search result can expose the panel just before the user navigates away.
+    if(overviewVisible)overviewDelay=setTimeout(refreshStats,250);
 }
 function stats(){
     if(!overview)return fetchStats();
-    preparePrint=()=>overviewObserver ? refreshStats() : statsRequest;
+    preparePrint=async ()=>{
+        const request=overviewObserver ? refreshStats() : statsRequest;
+        await request;
+        if(retired || request!==statsRequest)return false;
+        if(overview.getAttribute('data-stats-ready')==='true')return true;
+        document.querySelector('.money-stats-retry').focus();
+        return false;
+    };
+    window.navigation?.addEventListener('navigate',event=>{
+        if(!event.hashChange && !event.downloadRequest){
+            clearTimeout(overviewDelay);
+            event.signal.addEventListener('abort',maybeLoadOverview,{once:true});
+        }
+    });
+    window.addEventListener('pagehide',()=>clearTimeout(overviewDelay));
+    window.addEventListener('pageshow',event=>{if(event.persisted)maybeLoadOverview();});
     if(!window.IntersectionObserver)return refreshStats();
     // Search focus can bring the overview into view while a filter is still debouncing.
     overviewObserver=new window.IntersectionObserver(entries=>{
@@ -330,6 +350,7 @@ function stats(){
     },{once:true});
 }
 function refreshStats(){
+    clearTimeout(overviewDelay);
     overviewObserver?.disconnect();
     overviewObserver=null;
     return statsRequest=fetchStats();
@@ -347,7 +368,11 @@ async function fetchStats(){
     try{
         const data=await read(controller,c.statsUrl,null,'GET');
         if(controller!==statsAbort)return;
-        if(c.mode==='partners'&&Array.from(nodes).some(node=>data[node.dataset.moneyStat]==null))throw Error();
+        if(overview){
+            const period=new URL(c.statsUrl,location.href).searchParams;
+            if(['start_date','end_date'].some(key=>data[key]!==period.get(key))
+                || Array.from(nodes).some(node=>typeof data[node.dataset.moneyStat]!=='string' || !data[node.dataset.moneyStat].trim()))throw Error();
+        }else if(c.mode==='partners'&&Array.from(nodes).some(node=>data[node.dataset.moneyStat]==null))throw Error();
         nodes.forEach(node=>node.textContent=data[node.dataset.moneyStat]??'—');
         error.textContent='';
         overview?.setAttribute('data-stats-ready','true');
@@ -402,8 +427,7 @@ async function ask(button,message,fn,valid=()=>!retired){if(drawer.matches('[dat
     confirm.close();
     drawer.close();
     if(['payouts','payables'].includes(c.mode)){location.reload();return;}
-    await load();
-    await refreshStats();
+    await Promise.all([load(),refreshStats()]);
 });
 function printInvoice(id){
     const form=document.getElementById('money-invoice-print').content.firstElementChild.cloneNode(true);
@@ -847,7 +871,7 @@ supplier?.addEventListener('submit',async event=>{
 if (!window.StudioHeaders?.['X-Studio-Context']) return retire(true);
 document.querySelector('[data-money-print]')?.addEventListener('click',async ()=>{
     if(!rows || c.permissions?.export !== true)return;
-    if(preparePrint)await preparePrint();
+    if(preparePrint && !await preparePrint())return;
     if(rows && c.permissions?.export === true)print();
 });
 document.querySelector('[data-money-export]')?.addEventListener('click',()=>{

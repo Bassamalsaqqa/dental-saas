@@ -9,10 +9,11 @@ $tr = static fn(string $key) => lang('InvoiceCorrections.' . $key);
 $correction = $document['correction'];
 $invoiceId = (int) $correction['finance_id'];
 $correctionId = (int) $correction['id'];
-$error = session()->getFlashdata('correction_error');
+$error = isset($retry) ? $tr('creditRetry') : session()->getFlashdata('correction_error');
+$draft = $retry['draft'] ?? [];
 $success = session()->getFlashdata('correction_success');
 ?>
-<div class="ic-wrap ic-document" dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
+<div class="ic-wrap ic-document"<?php if (isset($languageRetry)): ?> data-transfer-retry="<?= esc($languageRetry, 'attr') ?>"<?php endif ?> dir="<?= service('request')->getLocale() === 'ar' ? 'rtl' : 'ltr' ?>">
     <header class="ic-heading">
         <h1><?= esc($tr('document')) ?></h1>
         <div class="ic-actions ic-noprint">
@@ -64,7 +65,7 @@ $success = session()->getFlashdata('correction_success');
                 </div>
                 <div>
                     <label for="ic-apply-amount"><?= esc($tr('applyAmount').' '.$correction['currency']) ?></label>
-                    <input id="ic-apply-amount" value="<?= esc($suggestedAmount ?? '', 'attr') ?>" name="amount_original" type="text" dir="ltr" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" maxlength="20" required>
+                    <input id="ic-apply-amount" value="<?= esc($draft['amount_original'] ?? $suggestedAmount ?? '', 'attr') ?>" name="amount_original" type="text" dir="ltr" inputmode="decimal" pattern="[0-9٠-٩۰-۹]+([.٫][0-9٠-٩۰-۹]{1,2})?" maxlength="20" required>
                 </div>
             </div>
             <label class="ic-check"><input type="checkbox" name="confirm" value="1" required><span><?= esc($tr('allocateConfirm')) ?></span></label>
@@ -110,7 +111,8 @@ $success = session()->getFlashdata('correction_success');
                     <p class="ic-reason"><?= esc($tr('returned')) ?> <bdi><?= esc($returned['created_at']) ?></bdi>: <bdi><?= esc($returned['reason']) ?></bdi></p>
                 <?php endforeach ?>
                 <?php if ($canWrite && empty($application['return_history'])): ?>
-                    <details class="ic-noprint">
+                    <?php $restore = ($retry['application'] ?? null) === $applicationId; ?>
+                    <details class="ic-noprint" <?= $restore ? 'open' : '' ?>>
                     <summary id="ic-return-<?= $applicationId ?>"><?= esc($tr('returnApplication')) ?></summary>
                     <form class="ic-noprint" method="post" aria-labelledby="ic-return-<?= $applicationId ?>" aria-describedby="ic-application-<?= $applicationId ?>"
                           action="<?= esc(site_url('finance/corrections/' . $correctionId . '/applications/' . $applicationId . '/return'), 'attr') ?>">
@@ -118,7 +120,7 @@ $success = session()->getFlashdata('correction_success');
                         <input type="hidden" name="idempotency_key" value="<?= esc(bin2hex(random_bytes(24)), 'attr') ?>">
                         <label for="ic-return-reason-<?= $applicationId ?>"><?= esc($tr('returnReason')) ?></label>
                         <textarea id="ic-return-reason-<?= $applicationId ?>" data-reason-choices="<?= esc(json_encode([$tr('wrongInvoice'), $tr('duplicateCredit')]), 'attr') ?>"
-                            data-required-message="<?= esc($tr('returnReasonRequired'), 'attr') ?>" name="reason" maxlength="2000" required></textarea>
+                            data-required-message="<?= esc($tr('returnReasonRequired'), 'attr') ?>" name="reason" maxlength="2000" required><?= esc($restore ? ($draft['reason'] ?? '') : '') ?></textarea>
                         <label class="ic-check"><input type="checkbox" name="confirm" value="1" required><span><?= esc($tr('returnConfirm')) ?></span></label>
                         <button class="button primary" type="submit"><?= esc($tr('returnApplication')) ?></button>
                     </form>
@@ -135,3 +137,6 @@ $success = session()->getFlashdata('correction_success');
     </div>
 </div>
 <?= $this->endSection() ?>
+<?php if (isset($languageRetry)): ?><?= $this->section('scripts') ?>
+<script src="<?= base_url('assets/js/studio-corrections.js') ?>?v=<?= esc(asset_version('assets/js/studio-corrections.js')) ?>" defer></script><?= $this->endSection() ?>
+<?php endif ?>

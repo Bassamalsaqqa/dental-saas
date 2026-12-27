@@ -64,18 +64,26 @@ class InvoiceCorrections extends BaseController
             if ($value !== null && !is_string($value)) {
                 throw new \InvalidArgumentException('Invalid scalar input.');
             }
+            if ($value !== null && in_array($key, ['new_total', 'amount_original'], true)) {
+                $value = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($value)));
+            }
             $payload[$key] = $value ?? '';
         }
         return $payload;
     }
 
-    private function mutationFailure(\Throwable $error, int $invoiceId, ?int $document = null)
+    private function mutationFailure(\Throwable $error, int $invoiceId, ?int $document = null, ?int $applicationId = null)
     {
         // Never expose SQL, financial snapshots or arbitrary exception HTML to users.
         log_message('error', 'Invoice correction rejected: {class}', ['class' => get_class($error)]);
         if ($document) {
-            return redirect()->to(site_url("finance/corrections/$document"))
-                ->with('correction_error', lang('InvoiceCorrections.creditRetry'));
+            $path = "finance/corrections/$document";
+            $draft = FormRetry::fields($this->request, $applicationId ? ['reason'] : ['amount_original', 'target_finance_id']);
+            foreach ($draft as $field => $value) {
+                $draft[$field] = mb_substr((string)$value, 0, $field === 'reason' ? 2000 : 20);
+            }
+            $token = FormRetry::issue(session(), $path, ['application'=>$applicationId, 'draft'=>$draft]);
+            return redirect()->to(site_url("$path?retry=$token"));
         }
         // Keep transfer reasons out of the separate price correction form.
         if ($this->request->getPost('destination_patient') !== null || $this->request->getPost('transfer_intent') === '1') {
@@ -128,6 +136,7 @@ class InvoiceCorrections extends BaseController
             'canPrice' => InvoiceCorrectionService::canPriceInBookedUnit($position['original'], $bookedUnit),
             'corrections' => $position['corrections'],
             'idempotencyKey' => bin2hex(random_bytes(24)),
+            'mayChangePrice' => $write && $service->mayChangePrice($position['original'], $actor),
             'canWrite' => $write,
         ]);
     }
@@ -142,7 +151,9 @@ class InvoiceCorrections extends BaseController
             }
             if ($this->request->getPost('new_total') !== null) {
                 $payload += $this->payload(['new_total','reviewed_total']);
-                $payload['new_total'] = str_replace('٫', '.', \App\Services\SettingsService::normalizeToLatinDigits(trim($payload['new_total'])));
+            }
+            if (!\App\Services\FinanceWebMoney::valid($payload['new_total'] ?? $payload['amount_original'])) {
+                throw new \InvalidArgumentException('Invalid price precision.');
             }
             $preview = (new InvoiceCorrectionService())->preview($clinicId, $invoiceId, $actor, $payload);
             if ($payload['price_line'] === 'invoice') $payload['price_line'] = '';
@@ -228,7 +239,10 @@ class InvoiceCorrections extends BaseController
             [$document['snapshot']['line_price']] = $this->displayPrices($clinicId,
                 (int)$document['correction']['finance_id'], [$document['snapshot']['line_price']]);
         }
+        $retry = $write ? FormRetry::take(session(), "finance/corrections/$correctionId", $this->request->getGet('retry')) : null;
         return $this->view('finance/corrections/document', $controls + [
+            'retry' => $retry,
+            'languageRetry' => $retry['languageRetry'] ?? null,
             'title' => lang('InvoiceCorrections.document'), 'document' => $document,
             'idempotencyKey' => bin2hex(random_bytes(24)),
             'canWrite' => $write,
@@ -288,7 +302,7 @@ class InvoiceCorrections extends BaseController
             $payload = $this->payload(['reason', 'idempotency_key']);
             $service->reverseApplication($clinicId, $applicationId, $actor, $payload);
             return redirect()->to(site_url('finance/corrections/' . $correctionId))->with('correction_success', lang('InvoiceCorrections.returned'));
-        } catch (\Throwable $error) { return $this->mutationFailure($error, (int) $document['correction']['finance_id'], $correctionId); }
+        } catch (\Throwable $error) { return $this->mutationFailure($error, (int) $document['correction']['finance_id'], $correctionId, $applicationId); }
     }
 
 }

@@ -4877,7 +4877,7 @@ class Finance extends BaseController
         try {
             $position = $service->position($clinic, $id);
             $review = ['history'=>!empty($position['corrections'])];
-            if (!$affected || $invoice['payment_status'] === 'cancelled'
+            if (!$affected || $invoice['payment_status'] === 'cancelled' || !$service->mayChangePrice($position['original'], $this->resolveActorUserId())
                 || !$this->hasActorPermission('finance', 'edit') || !$this->hasActorPermission('finance', 'create')
                 || empty((new \App\Services\FinanceBookedCurrency($this->db))->compatibleActions($clinic, [$invoice], $unit)[$id])) {
                 return $review;

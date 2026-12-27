@@ -143,6 +143,7 @@ return [
     'chargeCurrencyMismatch' => 'The currency must match the selected charges. Review the charges and exchange rate.',
     'allHistory' => 'All dates',
     'balanceAsOf' => 'As of {date}',
+    'overviewUnavailable' => 'Overview unavailable for this period. Retry loading the totals before printing.',
     'clinicOverview' => 'Clinic finances',
     'overviewScopeHelp' => 'Received and paid cover the selected period. Funds and outstanding balances are as of the ending date. The transaction list below includes all dates.',
     'receiveInvoicePayment' => 'Receive payment',

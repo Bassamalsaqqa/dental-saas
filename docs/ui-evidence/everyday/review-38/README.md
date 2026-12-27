@@ -2,7 +2,37 @@
 
 These checks used synthetic records at the revisions shown.
 
+### Failed overview and retry
+
+December 27 acceptance round from `bafa4dfd`. Release remains on hold.
+
+- **Before** — the real finance presenter with a synthetic optional 403 reproduced the omission in EN and AR. The app called Print with no ready figures. Applying the print rules hid the entire panel.
+- **After** — with export permission, intercept the first overview request with HTTP 503, then allow the real request on Retry. The Print button stopped, displayed a localized error and focused Retry. At 390 px Enter on Retry returned focus to the start date. Printing during retry waited for the same request and printed once. Both requests used December 1–27, retaining the unsubmitted December 4 edit. Tests also reject incomplete and wrong-period responses. A manager without the export grant saw neither app Print nor CSV.
+- **Print media** — T3 Chromium did not expose print media in its events. Sandboxed Chromium 159 printed the routed synthetic page through Page.printToPDF. Eight PDFs covered 390 and 1280 px source viewports, EN and AR, failed and recovered. Each had eight pages. The failed overview named the unavailable period. The recovered overview grouped all five figures on one page. In ILS, received 325.00, paid 0.00, recorded funds 325.00, patients owe 8,600.00 and clinic owes 0.00. These checks used the installed receipt-link setting and disabled combined checkout and invoice corrections. The subsequent grant refactor preserved the export and report keys. No OS dialog, physical print or physical phone trial.
+- **Mobile and keyboard** — StudioWorkflowBrowser and StudioInteractionBrowser passed on finance at 390, 820 and 1280 CSS pixels in EN and AR RTL, with 26 and 100 visible rows. On the large 390 px fixture, next page, previous page, search for one transaction, open its drawer, close, return focus and clear search restored rows 1–100 of 6,026 with no body overflow. This covers the ledger only.
+- **Corrections** — enforced clinic-day ownership or manager scope on fresh price changes under lock. A receipt-only grant does not extend invoice price authority. Preserve completed replay identity. Offline checks covered Arabic and Persian digits, precision, a clinic midnight boundary with role doubles, scoped reason and allocation restoration, and fresh confirmation. The toolbar and reload use the same rotated retry reference. No activation or routed correction POST. Clinically linked debt remains excluded from independent invoice moves.
+
+#### Matched browser timings
+
+Local PHP 8.4.29, MariaDB 12.3.4, single PHP worker, synthetic manager, receipt links off for comparison with the saved benchmark. Chromium 159 at 1280 × 800. Alternate Daily and Reports order for six pairs, discard pair zero. Wait for figures, exact row range or one matching row and two frames. Search includes the 300 ms debounce. Values are median / maximum milliseconds for five warm observations. The release and previous candidate are historical measurements under the same protocol. Host I/O varied.
+
+| Transactions and revision | Daily | Initial rows | Search | Reports |
+|---|---:|---:|---:|---:|
+| 26 · installed baseline | 228 / 258 | 261 / 291 | 383 / 383 | 183 / 193 |
+| 26 · acceptance | 222 / 250 | 256 / 277 | 383 / 383 | 179 / 372 |
+| 6,026 · installed baseline | 211 / 329 | 362 / 369 | 1,683 / 1,733 | 1,928 / 2,054 |
+| 6,026 · previous candidate | 257 / 1,694 | 473 / 1,827 | 416 / 416 | 2,078 / 4,028 |
+| 6,026 · acceptance | 260 / 290 | 415 / 490 | 416 / 416 | 1,993 / 4,021 |
+
+All measured results matched the expected ranges, single search match and Daily receipts of 325.00 or 2,465.00 ILS. Large overview and Reports agreed on 113,485.00 received, 12,430.00 paid, 1,117,985.00 recorded funds, 160,350.00 receivable and 21,370.00 payable.
+
+Automatic reveal waited about 260 ms before the 1.43 s stats read. Focus during search still loaded totals after the filter. Navigating from the page 80 ms after the match prevented a stats request in one controlled trace. Reports after Daily still took 3.38–4.02 s versus 1.93–1.99 s following Reports in the retained samples. Work already started can queue on the single worker. Large rows and Daily remain slower than the installed baseline. No production speed claim. An experimental grid wrapper showed no clear gain and was removed.
+
+Recheck with `node tests/js/StudioMoneyStatusTest.cjs`, `node tests/regression/StudioMoneyExportStandalone.cjs`, `node tests/regression/provider-directory/recovery.cjs`, `node --test tests/js/ReceiptLinkControlsTest.cjs tests/js/FinanceCorrectionReasonTest.cjs`, `php tests/standalone/InvoiceCorrectionDocument.php`, `php tests/standalone/FinanceReadBounds.php` and `bash scripts/ci/saas_guardrails.sh`. The private fixture harness and sanitized observations are retained separately. Local preflight and owner, port, socket and database identity checks preceded each build. Disposable synthetic databases and exported trees were removed after clean shutdown.
+
 ### Finance overview loading and print
+
+Historical checks before the failed-overview fix above.
 
 The revised patch matches the four files tested against `004a2bb0`. With IntersectionObserver, an offscreen overview waits until visible or focused and lets the pending search and ledger read finish first. Focus still requests the figures if the panel moves offscreen. Without observer support it loads immediately. The print stylesheet hides the panel until a successful response and during refresh or loss of access.
 

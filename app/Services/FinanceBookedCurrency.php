@@ -280,13 +280,14 @@ final class FinanceBookedCurrency
         // Bound both validated units so JSON and TEXT widths do not force disk temporary tables.
         // Check the full raw values first, including in the settings HAVING clause.
         // Filter before materialization. Keep the column collation so the binary check below sees malformed variants.
+        $selection = $ids ? ' AND booking.entity_id IN (' . implode(',', $ids) . ')' : '';
         $events = "(SELECT booking.clinic_id, booking.entity_id, booking.action,
                     booking.metadata IS NOT NULL AND COALESCE(JSON_TYPE({$json}), '')<>'OBJECT' malformed,
                     {$raw} receipt_json, {$recorded} recorded_unit,
                     CAST(IF(BINARY {$recorded} IN ('{$units}'), {$recorded}, NULL) AS CHAR(3)) verified_unit,
                     JSON_TYPE(JSON_EXTRACT({$json}, '$.booked_currency')) unit_type
                 FROM {$audit} booking WHERE booking.clinic_id={$clinic} AND booking.entity_type='finance'
-                    AND booking.action IN ('{$actions}'))";
+                    AND booking.action IN ('{$actions}'){$selection})";
         $raw = 'booking.receipt_json';
         $proved = "JSON_UNQUOTE({$raw})";
         $absent = "COALESCE(JSON_TYPE({$raw}), 'NULL')='NULL'";

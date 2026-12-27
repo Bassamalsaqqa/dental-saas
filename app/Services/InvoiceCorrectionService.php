@@ -427,6 +427,13 @@ class InvoiceCorrectionService
         return InvoiceLinePrices::current($position, $lines, $unit);
     }
 
+    public function mayChangePrice(array $invoice, int $actor): bool
+    {
+        return ((int)($invoice['created_by'] ?? 0) === $actor && $actor > 0
+                && ($invoice['transaction_date'] ?? null) === $this->businessNow((int)$invoice['clinic_id'])->format('Y-m-d'))
+            || ReceiptReplacement::manager(new PermissionService($this->db), $actor);
+    }
+
     private function previewState(int $clinic, int $invoice, int $actor, array $payload, ?array $state = null): array
     {
         $state ??= $this->reviewState($clinic, $invoice);
@@ -482,6 +489,9 @@ class InvoiceCorrectionService
         return $this->transaction(function () use ($clinic, $invoice, $actor, $input) {
             $rows = $this->lockInvoices($clinic, [$invoice]);
             $this->authorize($clinic, $actor, 'edit');
+            if (($input['destination_patient'] ?? '') === '' && !$this->mayChangePrice($rows[$invoice], $actor)) {
+                throw new \DomainException('Invoice outside correction scope.');
+            }
             $state = $this->reviewState($clinic, $invoice);
             if (isset($input['new_total'])) {
                 if (!is_string($input['reviewed_total'] ?? null) || !is_string($input['new_total'])
@@ -582,6 +592,10 @@ class InvoiceCorrectionService
                     'document_number'=>$existing['document_number'], 'position'=>self::settlementFields($issued),
                     'review_required'=>FinanceWebMoney::conflictingInvoiceTotal($locked[$invoice]), 'idempotent'=>true];
             }
+            if (!isset($payload['destination_patient']) && !$this->mayChangePrice($locked[$invoice], $actor)) {
+                throw new \DomainException('Invoice outside correction scope.');
+            }
+            if (!FinanceWebMoney::valid($input['amount_original'])) throw new \DomainException('Invalid correction precision.');
             $this->assertReminderIdle($clinic, [$invoice]);
             $preview = $this->previewState($clinic, $invoice, $actor, $payload); $this->assertSource($input, $preview['source_hash']); $approvedBy = null; $approvalId = null;
             if ($preview['requires_manager_approval']) {
@@ -784,6 +798,7 @@ class InvoiceCorrectionService
             $rows = $this->lockInvoices($clinic, [$source, $target]); $this->authorize($clinic, $actor, 'edit'); $this->authorize($clinic, $actor, 'create'); $this->assertMatching($rows[$source], $rows[$target]);
             $existing = $this->rows('invoice_credit_applications', ['clinic_id' => $clinic, 'idempotency_key' => $key], true)[0] ?? null;
             if ($existing) { if (!hash_equals($existing['request_hash'], $hash)) { throw new \DomainException('Application request identity was already used.'); } return $existing + ['idempotent' => true]; }
+            if (!FinanceWebMoney::valid($input['amount_original'])) throw new \DomainException('Invalid application precision.');
             $this->assertMutableInvoice($rows[$source]); $this->assertMutableInvoice($rows[$target]);
             $this->assertReminderIdle($clinic, [$source, $target]);
             $currency = new FinanceBookedCurrency($this->db);

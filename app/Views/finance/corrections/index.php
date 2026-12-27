@@ -60,6 +60,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button>
 </form></details>
 <?php endif ?>
+<?php if ($mayChangePrice): ?>
 <form class="ic-card ic-correction-compose" autocomplete="off" method="post" action="<?= esc(site_url('finance/' . $invoiceId . '/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?><input type="hidden" name="idempotency_key" value="<?= esc($idempotencyKey, 'attr') ?>">
 <?php if (!empty($canPrice)): ?>
@@ -90,7 +91,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <?php else: ?>
 <h2><?= esc($tr('preview')) ?></h2>
 <label for="ic-amount"><?= esc($tr('amount')) ?></label>
-<input id="ic-amount" name="amount_original" type="text" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" maxlength="20" value="<?= esc(old('amount_original', ''), 'attr') ?>" dir="ltr" required>
+<input id="ic-amount" name="amount_original" type="text" inputmode="decimal" pattern="[0-9٠-٩۰-۹]+([.٫][0-9٠-٩۰-۹]{1,2})?" maxlength="20" value="<?= esc(old('amount_original', ''), 'attr') ?>" dir="ltr" required>
 <?php endif ?>
 <label for="ic-reason"><?= esc($tr('reason')) ?></label>
 <textarea id="ic-reason" data-reason-choices="<?= esc(json_encode([$tr('priceError'), $tr('serviceCancelled')]), 'attr') ?>"
@@ -98,6 +99,7 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 <p id="ic-reason-help" class="ic-help"><?= esc($tr('reasonHelp')) ?></p>
 <div class="ic-actions"><button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button></div>
 </form>
+<?php endif ?>
 <?php endif ?>
 <?php if ($corrections): ?><section id="issued-history" tabindex="-1" class="ic-card ic-issued-history"><h2><?= esc($tr('history')) ?></h2>
 <ul class="ic-documents">

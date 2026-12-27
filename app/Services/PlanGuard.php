@@ -503,11 +503,8 @@ class PlanGuard
     /** Both decisions must come from the same plan. Only JSON boolean true is a grant. */
     public function reportGrants(int $clinicId): array
     {
-        $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
-        return [
-            'finance' => $this->explicitReportGrant($features),
-            'export' => ($features['exports']['enabled'] ?? null) === true,
-        ];
+        $grants = $this->financePageGrants($clinicId);
+        return ['finance' => $grants['finance'], 'export' => $grants['export']];
     }
 
     /** Report and export grants remain independent on money pages. */
