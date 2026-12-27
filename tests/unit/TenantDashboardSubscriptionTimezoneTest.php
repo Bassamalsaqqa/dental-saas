@@ -2215,6 +2215,13 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
             $recovery = array_column(session()->getTempdata(), null, 'path');
             $this->assertEquals($system, $recovery['settings?tab=system']['draft']);
             $this->assertArrayHasKey('date_format', $recovery['settings?tab=system']['errors']);
+            $plan = array_replace($forms['subscription'][1], ['duration' => 'invalid']);
+            $rejected = $this->postWithCsrf('/settings/plan-request', $plan + [
+                'rendered_clinic_id' => (string) $first, 'password' => 'Secret',
+            ], $_SESSION);
+            $paths['subscription'] = $resultPath($rejected, 'subscription');
+            $recovery = array_column(session()->getTempdata(), null, 'path');
+            $this->assertSame($plan, $recovery['settings?tab=subscription']['planRequest']);
             $pending = $_SESSION;
             $session['_ci_old_input'] = ['post' => ['reason' => 'Secret', 'clinic_name' => 'Secret', 'timezone' => 'Secret']];
             foreach ($forms as $tab => $_) {
@@ -2223,6 +2230,11 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
                 $body = html_entity_decode($page->getBody(), ENT_QUOTES | ENT_HTML5);
                 $this->assertStringContainsString('name="rendered_clinic_id" value="' . $first . '"', $page->getBody());
                 $this->assertStringNotContainsString('Secret', $body);
+                if ($tab === 'subscription') {
+                    $this->assertStringContainsString('value="' . $plan['plan_id'] . '" selected', $body);
+                    $this->assertStringContainsString('value="Private request"', $body);
+                    $this->assertStringNotContainsString('value="invalid"', $body);
+                }
                 if ($tab === 'system') {
                     $this->assertStringContainsString('value="Asia/Tokyo" selected', $body);
                 }
@@ -2745,7 +2757,9 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $request->setMethod('POST');
         $request->setGlobal('post', ['rendered_clinic_id' => (string) $clinic, 'plan_id' => $plan, 'duration' => 'monthly']);
         $controller->initController($request, service('response'), service('logger'));
+        \App\Libraries\FormRetry::issue(session(), 'settings?tab=subscription', ['planRequest' => ['reason' => 'Earlier']]);
         $response = $controller->requestPlan();
+        $this->assertNotContains('settings?tab=subscription', array_column(session()->getTempdata(), 'path'));
         $this->assertStringEndsWith('/settings?tab=subscription', $response->getHeaderLine('Location'));
         $this->assertSame(lang('UI.settingsPlanRequestUncertain'), session()->getFlashdata('error'));
         $connection->close();

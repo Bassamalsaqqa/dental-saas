@@ -117,3 +117,30 @@ December 27, 2026. Each size compares the original release, the prior draft and 
 Large Reports recovered much of the prior slowdown. All six HTTP medians still exceeded the original release. Large Reports spent a median 1,936 ms in SQL, including about 825 ms in the receivables aggregate. Search includes debounce and waiting behind automatic statistics on one local PHP worker. These separate synthetic runs cannot establish production capacity, cold starts or concurrent performance.
 
 Daily receipts, five report figures and ordered first-page transaction IDs, types, amounts, balances and statuses matched across revisions at both sizes. Each search returned the expected single row. The large fixture showed 2,465 ILS in net patient receipts today and 1,117,985 ILS in recorded funds.
+
+### Daily and Transactions at 9f1fe6f4
+
+December 27, 2026. The same fixture sizes and OPcache configuration were used for this follow-up. Times are median / p95 in milliseconds for 30 HTTP requests after two warmups and five browser samples after one discarded navigation. Browser p95 is the maximum. This run omitted Reports. The [earlier runs](#finance-benchmark-at-4f62a012) interleaved Reports and their numbers are reused here.
+
+| Measure | 26 transactions | 6,026 transactions |
+|---|---:|---:|
+| Daily HTTP | 62.02 / 67.74 | 102.32 / 110.65 |
+| Transactions HTTP | 38.38 / 42.11 | 78.47 / 86.64 |
+| Daily first contentful paint | 172 / 180 | 204 / 248 |
+| Daily figures | 200.9 / 228 | 244 / 308.9 |
+| Transaction rows | 250.2 / 273.9 | 410.6 / 445 |
+| Search | 382.8 / 383 | 1649.5 / 2216.2 |
+
+On the large fixture, Transactions HTTP fell from 83.40 to 78.47 ms versus `4f62a012` and the history query fell from 29.60 to 23.62 ms. Daily was nearly unchanged at 102.32 versus 102.30 ms. Both remain slower than the release medians of 48.7 and 76.5 ms respectively. Search rose from 1,566.4 to 1,649.5 ms and its maximum rose from 1,583.1 to 2,216.2 ms. Debounce and queuing on a single worker contribute to search time. These runs cannot establish causality or production performance.
+
+Daily receipts (325 and 2,465 ILS), ranges, every ordered first-page transaction field and the one expected search result matched the three earlier revisions at both sizes. Only ledger references and CSRF tokens varied in JSON. Daily HTML matched `4f62a012` after masking random hexadecimal form and metadata values.
+
+### Plan and expense recovery
+
+The following synthetic checks used separate exports of `02ee0862`. The intervening application changes through `9f1fe6f4` touched two finance read services. No browser or database checks were repeated on the combined revision.
+
+- **Plan requests with the recovery patch.** A forced audit insert failure left no request or audit and preserved the subscription. English keyboard at 1440 × 900 and Arabic RTL keyboard at 390 × 844 returned focus to the alert and restored plan, yearly term and quoted reason without overflow. English retry failed safely again. After removing the fault, Arabic retry created one pending request and matching audit, preserved the exact reason and left the subscription unchanged. Reload showed pending status and cleared controls. Two focused database tests passed with 342 assertions. The separate interaction probe incorrectly ran Hours checks on Subscription. Its corrected tab and permission branches have offline coverage only.
+- **Unpaid expense edits before the focus patch.** Excessive discounts retained the draft and opened the disclosure but left focus on the document. Rejection preserved finance, payment, attachment and period snapshots. Corrected edits saved once and reopened with 80.25 ILS due in English (85.25 less 5) and 88.25 ILS in Arabic (95.25 less 7). All seven payment rows stayed unchanged. English used 1440 × 900 and Arabic RTL used 390 × 844 with 125% root text.
+- **Expense focus patch in a rendered fixture.** English and Arabic RTL at 390 × 844, 768 × 1024 and 1440 × 900 focused the visible alert and retained the rejected draft. Tab reached category for the generic discount error. A simulated field error linked to the discount control and marked it invalid. Clean edits had no alert or autofocus. This fixture did not exercise persistence or the full layout.
+
+Physical touch, screen readers and mid-request permission revocation remain unverified.

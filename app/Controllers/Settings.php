@@ -362,6 +362,16 @@ class Settings extends BaseController
             $this->request->getPost('duration') ?? 'monthly',
             $this->request->getPost('reason')
         );
+        if (!$result['success'] && in_array($result['code'], ['invalid_plan', 'invalid_duration', 'system_error'], true)) {
+            return $this->settingsResult('subscription', [
+                'message' => 'UI.subscriptionCode_' . $result['code'],
+                'planRequest' => FormRetry::fields($this->request, ['plan_id', 'duration', 'reason']),
+            ]);
+        }
+        if ($result['success'] || $result['code'] === 'commit_uncertain') {
+            // Retire earlier drafts, including the language switch, when a request may have landed.
+            FormRetry::discard(session(), self::settingsPath('subscription', null));
+        }
         if (!$result['success']) {
             $message = $result['code'] === 'commit_uncertain'
                 ? lang('UI.settingsPlanRequestUncertain')

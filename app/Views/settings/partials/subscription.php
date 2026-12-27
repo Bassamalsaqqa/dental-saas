@@ -2,6 +2,7 @@
 $currentPlan = $subscription_plan['name'] ?? lang('TenantMisc.unassigned');
 if (!empty($subscription['plan_id'])) $currentPlan .= ' · #' . (int) $subscription['plan_id'];
 $durations = ['monthly' => 'UI.settingsDurationMonthly', 'yearly' => 'UI.settingsDurationYearly', 'lifetime' => 'UI.settingsDurationLifetime'];
+$requestDraft = $settingsRecovery['planRequest'] ?? [];
 $latest = $latest_plan_request ?? null;
 $standing = (string) ($subscription['status'] ?? '');
 $statusLabel = lang('Studio.platformStatus_' . $standing);
@@ -45,7 +46,7 @@ if ($statusLabel === 'Studio.platformStatus_' . $standing) $statusLabel = $stand
                         <select data-saved="<?= esc($currentPlan, 'attr') ?>" name="plan_id" id="setting-plan_id" required>
                             <option value=""><?= esc(lang('UI.settingsSelectPlan')) ?></option>
                             <?php foreach ($plans as $plan): ?>
-                                <option value="<?= (int) $plan['id'] ?>"><?= esc($plan['name']) ?> · #<?= (int) $plan['id'] ?></option>
+                                <option value="<?= (int) $plan['id'] ?>"<?= (string) ($requestDraft['plan_id'] ?? '') === (string) $plan['id'] ? ' selected' : '' ?>><?= esc($plan['name']) ?> · #<?= (int) $plan['id'] ?></option>
                             <?php endforeach ?>
                         </select>
                     </div>
@@ -54,13 +55,13 @@ if ($statusLabel === 'Studio.platformStatus_' . $standing) $statusLabel = $stand
                         <select name="duration" id="setting-duration" required>
                             <option value=""><?= esc(lang('SettingsReview.term')) ?></option>
                             <?php foreach ($durations as $value => $label): ?>
-                                <option value="<?= $value ?>"><?= esc(lang($label)) ?></option>
+                                <option value="<?= $value ?>"<?= ($requestDraft['duration'] ?? '') === $value ? ' selected' : '' ?>><?= esc(lang($label)) ?></option>
                             <?php endforeach ?>
                         </select>
                     </div>
                     <div class="form-field">
                         <label for="setting-reason"><?= esc(lang('UI.settingsOptionalReason')) ?></label>
-                        <input name="reason" id="setting-reason" dir="auto">
+                        <input name="reason" id="setting-reason" dir="auto" value="<?= esc($requestDraft['reason'] ?? '', 'attr') ?>">
                     </div>
                 </div>
                 <footer class="settings-save">

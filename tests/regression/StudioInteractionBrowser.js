@@ -1,8 +1,9 @@
 // Evaluate on a fresh, preflight-verified synthetic loopback page. Never save a form.
 // For another fixture replace the final () with ({doctorName:'ليلى ناجي', patientName:'كريم سعيد'}).
+// Hours expects an editor with users.create. Set canEditHours or canCreateUsers to false for restricted fixtures.
 // Use a unique patient outside the first 100 accounts and a ledger with over 100 entries.
 // Re-evaluate with the same names after each navigation, through ledger page 2 / selected statement.
-(async ({doctorName = 'Rana', patientName = 'ياسمين القدس'} = {}) => {
+(async ({doctorName = 'Rana', patientName = 'ياسمين القدس', canEditHours = true, canCreateUsers = true} = {}) => {
     if (!['127.0.0.1', 'localhost'].includes(location.hostname)) throw Error('Synthetic loopback only');
     if (![doctorName, patientName].every(name => typeof name === 'string' && name.trim() && name.length <= 100)) {
         throw Error('Use nonempty synthetic names of up to 100 characters');
@@ -228,10 +229,38 @@
             break;
         }
         case '/settings': {
+            if (params.get('tab') !== 'hours') break;
             const hours = document.querySelector('.settings-workspace');
-            check(!hours?.querySelector('#schedulingMode,[name=booking_chair_count],details') && visible(hours?.querySelector('#clinic-doctors')), 'single roster');
-            check(visible(hours?.querySelector('#setting-room-name-new')), 'room name');
-            const add = hours?.querySelector('a[href*="users/create?from=hours"]');
+            const rooms = hours?.querySelector('#treatment-rooms');
+            if (!check(visible(rooms), 'treatment rooms')) break;
+            const resume = params.has('resume_booking');
+            if (resume && !check(visible(rooms.querySelector('a[href*="/appointment/create?resume_booking="]')), 'booking return')) break;
+            const save = hours.querySelector('form[action$="/settings/save-schedule"] button[type=submit]');
+            if (!resume || !canEditHours) {
+                const rosters = hours.querySelectorAll('#clinic-doctors');
+                const roster = rosters[0];
+                const list = roster?.querySelector(':scope > .schedule-shortcuts');
+                const preferences = '#clinic-doctors > details:has(input[name=room_action][value=preference])';
+                check(rosters.length === 1 && visible(roster) && visible(roster.querySelector(':scope > h2'))
+                    && list && [...list.children].every(visible)
+                    && !hours.querySelector(`#schedulingMode,[name=booking_chair_count],details:not(${preferences})`), 'single roster');
+                if (!check(visible(save) && save.disabled === !canEditHours, 'hours save')) break;
+                if (!canEditHours) {
+                    check(!hours.querySelector('#setting-room-name-new,a[href*="users/create?from=hours"]'), 'read-only hours');
+                    break;
+                }
+            }
+            // Booking resumes show rooms alone. A status replaces creation for missing schema or a ready booking.
+            if (!visible(rooms.querySelector(':scope > p.settings-warning[role=status]'))
+                && !(resume && visible(rooms.querySelector(':scope > p[role=status]')))) {
+                check(visible(rooms.querySelector('input#setting-room-name-new[name=room_name]:enabled')), 'room name');
+            }
+            if (resume) break;
+            const add = hours.querySelector('nav.schedule-shortcuts a[href$="/users/create?from=hours"]');
+            if (!canCreateUsers) {
+                check(!add, 'doctor shortcut restricted');
+                break;
+            }
             check(visible(add) && localLink(add, '/users/create'), 'doctor shortcut');
             if (!failures.length) add.click();
             break;

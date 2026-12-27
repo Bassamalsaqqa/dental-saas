@@ -77,7 +77,14 @@ $showAdjustments = $recovering || !$cleanZero($value('discount_amount', 0)) || !
     <p class="form-notice" role="status"><?= esc(lang('ReceiptHandoff.restored')) ?></p>
 <?php elseif ($financeRetry): ?>
     <?= view('finance/partials/creation_errors', ['rejection'=>$financeRetry, 'focusSummary'=>empty($studioInDialog)]) ?>
-<?php elseif (empty($studioInDialog) && session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?><?php if($problems): ?><section class="form-notice form-notice--error" role="alert" tabindex="-1" data-native-errors><ul><?php foreach($problems as $field=>$error): ?><li><a href="#<?= esc($field,'attr') ?>"><?= esc($error) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
+<?php elseif ($editing && $expense && ($problems || session('error'))): ?>
+    <?= view('finance/partials/creation_errors', [
+        'rejection'=>['error'=>session('error'), 'errors'=>$problems],
+        'focusSummary'=>empty($studioInDialog),
+    ]) ?>
+<?php elseif (empty($studioInDialog) && session('error')): ?>
+    <p class="money-warning" role="alert"><?= esc(session('error')) ?></p>
+<?php endif; ?>
 <?php if ($linkedPaymentLocked): ?>
     <p class="money-warning" role="status"><?= esc(lang('ReceiptLink.linkedEditLockedNotice')) ?></p>
     <div class="task-actions">
