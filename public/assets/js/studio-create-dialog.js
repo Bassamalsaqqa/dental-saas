@@ -140,7 +140,11 @@
     };
     picker.addEventListener('change', clearConfirmation);
     bookingButton.form.addEventListener('reset', clearConfirmation);
-    const savedNotice = confirmation.textContent;
+    const walkIn = bookingButton.form.querySelector('#bookingWalkIn');
+    const savedNotice = () => walkIn?.checked && !walkIn.disabled ? confirmation.dataset.arrival : confirmation.dataset.booked;
+    walkIn?.addEventListener('change', () => {
+        if (!confirmation.hidden && confirmation.textContent !== confirmation.dataset.existing) confirmation.textContent = savedNotice();
+    });
     selectPatient = (id, label, existing, pending = false) => {
         if (opener !== bookingButton || !dialog.open || (!pending && (!Number.isSafeInteger(id) || id <= 0)) || !label) return;
         const prior = Array.from(picker.options).find(option => option.value === String(id));
@@ -151,7 +155,7 @@
             picker.add(new Option(label, String(id), false, true));
         }
         picker.dispatchEvent(new Event('change', {bubbles:true}));
-        confirmation.textContent = existing ? confirmation.dataset.existing : savedNotice;
+        confirmation.textContent = existing ? confirmation.dataset.existing : savedNotice();
         confirmation.hidden = false;
         bookingButton.setAttribute('aria-describedby', confirmation.id);
         // Native close can briefly restore focus to the picker before the next

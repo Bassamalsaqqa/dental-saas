@@ -139,7 +139,15 @@ $bookingIntake = !empty($bookingIntake) && !$editing && $schemaReady && $v4Can('
 <?php endif ?>
 </header>
 <?php if ($bookingIntake): ?>
-<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>><?= esc(lang($v4Can('patients','view') ? 'Studio.bookingPatientPending' : 'Studio.bookingPatientSelected')) ?></p>
+<?php
+$noticeSuffix = $v4Can('patients','view') ? 'PatientPending' : 'PatientSelected';
+$bookingNotice = lang('Studio.booking'.$noticeSuffix);
+$arrivalNotice = lang('Studio.'.(!empty($bookingContext['queue_ready']) ? 'queue' : 'arrival').$noticeSuffix);
+?>
+<p id="booking-confirmation" role="status" data-booking-confirmation data-existing="<?= esc(lang('Studio.phoneSelected'), 'attr') ?>"
+   data-booked="<?= esc($bookingNotice, 'attr') ?>" data-arrival="<?= esc($arrivalNotice, 'attr') ?>"<?= empty($pending_patient) ? ' hidden' : '' ?>>
+    <?= esc(($booking_retry['draft']['walk_in'] ?? '') === '1' ? $arrivalNotice : $bookingNotice) ?>
+</p>
 <?php endif ?><div class="booking-person-grid">
 <?php if ($editing): ?>
 <div class="form-field">
