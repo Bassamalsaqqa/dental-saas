@@ -42,7 +42,10 @@ $invalidRequest = $requested && (!is_string($requestedCharge) || !isset($priceLi
 </section>
 <?php elseif (!empty($transferAmount)): ?>
 <details class="ic-card" <?= isset($transferDraft) ? 'open' : '' ?>><summary><?= esc($tr('move')) ?></summary>
-<form method="post" action="<?= esc(site_url('finance/'.$invoiceId.'/corrections/preview'), 'attr') ?>">
+<form id="ic-transfer" autocomplete="off" method="post"
+    data-title="<?= esc(lang('Studio.discardTitle'), 'attr') ?>" data-help="<?= esc(lang('Studio.discardHelp'), 'attr') ?>"
+    data-stay="<?= esc(lang('Studio.keepEditing'), 'attr') ?>" data-discard="<?= esc(lang('Studio.discardChanges'), 'attr') ?>"
+    action="<?= esc(site_url('finance/'.$invoiceId.'/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
 <input type="hidden" name="idempotency_key" value="<?= bin2hex(random_bytes(24)) ?>">
 <input type="hidden" name="amount_original" value="<?= esc($transferAmount, 'attr') ?>">

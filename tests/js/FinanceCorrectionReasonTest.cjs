@@ -82,7 +82,7 @@ test('transfer language switches replace the spent entry, keeping Back and Forwa
         const link = new Control();
         link.href = invoice + '/language?return_to=' + encodeURIComponent(invoice + '/corrections?retry=' + token);
         vm.runInNewContext(script, {history, location, URL, document: {
-            querySelector: selector => selector.startsWith('a.') ? link : token && {dataset:{transferRetry:token}},
+            querySelector: selector => selector.startsWith('a.') ? link : selector === '[data-transfer-retry]' && token ? {dataset:{transferRetry:token}} : null,
             querySelectorAll: () => [],
         }});
         return link;
@@ -96,4 +96,51 @@ test('transfer language switches replace the spent entry, keeping Back and Forwa
     }
     open('c'.repeat(32));
     assert.deepEqual(entries, [invoice, invoice + '/corrections?retry=' + 'c'.repeat(32)]);
+});
+
+test('history resets restored values, cached pages reload hidden, language discard respects edits', async () => {
+    const script = require('node:fs').readFileSync('public/assets/js/studio-corrections.js', 'utf8');
+    const view = require('node:fs').readFileSync('app/Views/finance/corrections/index.php', 'utf8');
+    assert.match(view, /id="ic-transfer" autocomplete="off"/);
+    for (const retry of [false, true]) {
+        const window = new EventTarget(), link = new Control(), form = new Control();
+        const reason = {value:'entered', defaultValue:'server'};
+        const destination = {value:'9', querySelector:() => ({value:'2'})};
+        form.elements = {reason, destination_patient:destination};
+        form.reset = () => { reason.value = reason.defaultValue; destination.value = '2'; };
+        const documentElement = {}, calls = [], timers = [];
+        const controls = {'#ic-transfer':form, 'a.language-switch':link, '[data-transfer-retry]':retry ? {dataset:{transferRetry:'next'}} : null};
+        link.href = '/language';
+        let discard = false;
+        window.StudioDialogs = {confirm:async () => discard};
+        vm.runInNewContext(script, {window, URL, history:{replaceState(){}},
+            location:{href:'https://example.test/', reload:()=>calls.push('reload'), assign:url=>calls.push('assign'+url), replace:url=>calls.push('replace'+url)},
+            performance:{getEntriesByType:()=>[{type:retry?'back_forward':'navigate'}]}, setTimeout:fn=>timers.push(fn),
+            document:{documentElement, querySelector:key=>controls[key], querySelectorAll:()=>[]}});
+        window.dispatchEvent(new Event('pageshow'));
+        while (timers.length) timers.shift()();
+        assert.equal(reason.value, retry?'server':'entered');
+        assert.equal(destination.value, retry?'2':'9');
+        form.reset();
+        const click = async () => {
+            assert(!link.dispatchEvent(Object.assign(new Event('click', {cancelable:true}), {button:0})));
+            await new Promise(resolve=>setImmediate(resolve));
+        };
+        reason.value = 'private';
+        await click();
+        assert(link.focused);
+        assert.equal(reason.value, 'private');
+        reason.value = reason.defaultValue;
+        destination.value = '4';
+        await click();
+        assert.deepEqual(calls, []);
+        assert.equal(destination.value, '4');
+        discard = true;
+        await click();
+        assert.deepEqual(calls, [retry?'replace/language':'assign/language']);
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(Object.assign(new Event('pageshow'), {persisted:true}));
+        assert(documentElement.hidden);
+        assert.equal(calls.at(-1), 'reload');
+    }
 });
