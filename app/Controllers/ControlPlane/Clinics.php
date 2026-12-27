@@ -504,26 +504,25 @@ class Clinics extends BaseController
         $startAt = $startInput !== '' ? $this->normalizeDateTime($startInput, $zone) : null;
         $endAt = $endInput !== '' ? $this->normalizeDateTime($endInput, $zone) : null;
 
-        if (($startInput !== '' && $startAt === null) || ($endInput !== '' && $endAt === null)) {
-            return $this->subscriptionResult($id, 'dates', ['success'=>false, 'code'=>'invalid_dates']);
-        }
-
-        $result = $this->subscriptionService->updateSubscriptionDates(
-            $id,
-            $startAt,
-            $endAt,
-            $actorUserId,
-            $expectedStartAt !== null ? (string) $expectedStartAt : null,
-            $expectedEndAt !== null ? (string) $expectedEndAt : null,
-            $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
-            '/controlplane/clinics/' . $id . '/subscription/update-dates',
-            ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
-        );
+        $invalidStart = $startInput !== '' && $startAt === null;
+        $invalidEnd = $endInput !== '' && $endAt === null;
+        $result = $invalidStart || $invalidEnd ? ['success'=>false, 'code'=>'invalid_dates']
+            : $this->subscriptionService->updateSubscriptionDates(
+                $id,
+                $startAt,
+                $endAt,
+                $actorUserId,
+                $expectedStartAt !== null ? (string) $expectedStartAt : null,
+                $expectedEndAt !== null ? (string) $expectedEndAt : null,
+                $expectedUpdatedAt !== null ? (string) $expectedUpdatedAt : null,
+                '/controlplane/clinics/' . $id . '/subscription/update-dates',
+                ControlPlaneSubscriptionService::positiveId($this->request->getPost('expected_subscription_id'))
+            );
 
         if ($zone === 'UTC' && $result['code'] === 'invalid_dates') {
             $result['dateDraft'] = [
-                'start_at'=>str_replace(' ', 'T', $startAt ?? ''),
-                'end_at'=>str_replace(' ', 'T', $endAt ?? ''),
+                'start_at'=>$invalidStart ? null : str_replace(' ', 'T', $startAt ?? ''),
+                'end_at'=>$invalidEnd ? null : str_replace(' ', 'T', $endAt ?? ''),
                 'review'=>PlatformFormResult::fields($this->request, [
                     'expected_subscription_id', 'expected_start_at', 'expected_end_at', 'expected_updated_at',
                 ]),

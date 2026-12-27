@@ -118,7 +118,7 @@ namespace App\Services {
         public function extendSubscription(...$args) { return ['success'=>true, 'code'=>'extended']; }
         public function cancelSubscription(...$args) { return ['success'=>false, 'code'=>'commit_uncertain']; }
         public function normalizeDateTime($date, $zone) {
-            return $zone === 'UTC' ? str_replace('T', ' ', $date) : null;
+            return $zone === 'UTC' && $date !== 'invalid' ? str_replace('T', ' ', $date) : null;
         }
         public function updateSubscriptionDates($clinic, $start, $end, $actor, ...$args) {
             check($clinic === 23 && $actor === 7 && $start > $end, 'Synthetic reversed UTC range');
@@ -543,6 +543,17 @@ namespace {
         check(!str_contains($changed, $request->post['start_at']) && str_contains($changed, esc(lang('UI.subscriptionCode_stale_state'))),
             'A stale date draft cannot move to a new revision');
         $sub = $valid;
+        foreach (['start_at'=>'end_at', 'end_at'=>'start_at'] as $bad=>$good) {
+            $saved = $request->post[$bad];
+            $request->post[$bad] = 'invalid';
+            $reply = $controller->updateSubscriptionDates(23);
+            check(preg_match('/result=([a-f0-9]{32})#/', $reply->url, $match) === 1, 'Malformed endpoint token');
+            $request->query = ['section'=>'subscription', 'result'=>$match[1]];
+            $detail = $controller->show(23);
+            check(substr_count($detail, 'value="'.$request->post[$good].'"') === 1 && !str_contains($detail, 'value="invalid"'),
+                'Keep the other edited endpoint when a date cannot be normalized');
+            $request->post[$bad] = $saved;
+        }
         $request->query = [];
         $request->post = ['clinic_id' => '23', 'can_impersonate' => true, 'status' => 'active', 'user_id' => 7];
         $request->method = 'POST';
