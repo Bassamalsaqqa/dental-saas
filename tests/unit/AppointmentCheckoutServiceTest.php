@@ -16,6 +16,9 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
     private array $examinationIds = [];
     private array $treatmentIds = [];
     private array $chargeLineIds = [];
+    private array $procedureIds = [];
+    private array $invoiceIds = [];
+    private array $receiptIds = [];
 
     protected function setUp(): void
     {
@@ -31,7 +34,10 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
                     $this->db->table($table)->whereIn('examination_id', $this->examinationIds)->delete();
                 }
             }
+            $this->deleteRows('clinical_procedures', $this->procedureIds);
             $this->deleteRows('clinical_charge_lines', $this->chargeLineIds);
+            $this->deleteRows('finance_payments', $this->receiptIds);
+            $this->deleteRows('finances', $this->invoiceIds);
             $this->deleteRows('treatments', $this->treatmentIds);
             $this->deleteRows('examinations', $this->examinationIds);
             $this->deleteRows('appointments', $this->appointmentIds);
@@ -79,6 +85,64 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $row = $this->db->table('treatments')->where('id',$late)->get()->getRowArray();
         self::assertFalse($charges->syncTreatmentChargeLine($clinic,$row,['charge_enabled'=>'1','charge_unit_price'=>'55.00'])['success']);
         self::assertSame(2, $this->db->table('clinical_charge_lines')->where('clinic_id',$clinic)->countAllResults());
+    }
+
+    public function testCorrectedWorkLeavesClinicalQueueButKeepsIndirectInvoiceAndReceipt(): void
+    {
+        [$clinic,$patient,$visit] = $this->createVisitFixture();
+        $exam = $this->createExamination($clinic,$patient,$visit);
+        $treatment = $this->createTreatment($clinic,$patient,$exam);
+        $this->db->table('treatments')->where('id',$treatment)->update(['status'=>'active']);
+        self::assertTrue($this->db->table('clinical_procedures')->insert([
+            'clinic_id'=>$clinic,'patient_id'=>$patient,'appointment_id'=>$visit,'treatment_id'=>$treatment,
+            'provider_type'=>'none','procedure_name'=>'Synthetic','status'=>'scheduled',
+            'created_by'=>1,'updated_by'=>1,'status_changed_by'=>1,'status_changed_at'=>date('Y-m-d H:i:s'),
+        ]));
+        $this->procedureIds[] = (int)$this->db->insertID();
+        $line = $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'55.00','ILS');
+        self::assertTrue($this->db->table('finances')->insert([
+            'clinic_id'=>$clinic,'patient_id'=>$patient,'transaction_id'=>'REV'.bin2hex(random_bytes(6)),
+            'transaction_type'=>'invoice','payment_status'=>'partial','service_type'=>'treatment','amount'=>'55.00',
+            'amount_original'=>'55.00','exchange_rate'=>'1','currency'=>'ILS','payment_method'=>'cash',
+            'transaction_date'=>'2026-07-30','total_amount'=>'55.00','amount_paid'=>'20.00','balance_due'=>'35.00',
+        ]));
+        $invoice = $this->invoiceIds[] = (int)$this->db->insertID();
+        $this->db->table('clinical_charge_lines')->where('id',$line)->update([
+            'examination_id'=>null, 'status'=>'invoiced', 'finance_id'=>$invoice,
+        ]);
+        $note = new \App\Services\ExaminationNoteGovernanceService($this->db);
+        $record = $this->db->table('examinations')->where('id',$exam)->get()->getRowArray();
+        $tip = $note->sign($clinic,$exam,901,'Doctor',$note::revision($record))['signature']['content_hash'];
+        $review = fn() => \App\Services\ExaminationError::review($this->db,$clinic,$exam,$tip);
+        $first = $review();
+        self::assertTrue($this->db->table('finance_payments')->insert([
+            'clinic_id'=>$clinic,'finance_id'=>$invoice,'type'=>'payment','amount'=>'20.00','amount_original'=>'20.00',
+            'currency'=>'ILS','exchange_rate'=>'1','payment_method'=>'cash','payment_date'=>'2026-07-30','created_by'=>1,
+        ]));
+        $receipt = $this->receiptIds[] = (int)$this->db->insertID();
+        $current = $review();
+        self::assertNotSame($first['revision'],$current['revision']);
+        self::assertSame(1,$current['documents']);
+        $trail = (new \App\Services\MoneyTrailService($this->db,false))->forExamination($clinic,$exam,$current);
+        self::assertSame($invoice,(int)$trail['finance_rows'][0]['id']);
+        self::assertSame($receipt,(int)$trail['payment_rows'][0]['id']);
+        self::assertSame([], $trail['provider_payouts']);
+        $checkout = new AppointmentCheckoutService($this->db);
+        $before = $checkout->review($clinic,$visit);
+        self::assertSame('needs_review',$before['clinical_state']);
+        $note->markEnteredInError($clinic,$exam,901,'Doctor',$current['revision']);
+        $after = $checkout->review($clinic,$visit);
+        self::assertSame([], $after['procedures']);
+        self::assertSame([], $after['treatments']);
+        self::assertSame('not_recorded',$after['clinical_state']);
+        self::assertSame($before['money_trail']['payment_rows'],$after['money_trail']['payment_rows']);
+        self::assertSame($before['settlement_state'],$after['settlement_state']);
+        $replacement = $this->createExamination($clinic,$patient,$visit);
+        $valid = $this->createTreatment($clinic,$patient,$replacement);
+        $mixed = $checkout->review($clinic,$visit);
+        self::assertSame([$valid],array_map('intval',array_column($mixed['treatments'],'id')));
+        self::assertSame('reviewed',$mixed['clinical_state']);
+        self::assertSame($before['money_trail']['finance_rows'],$mixed['money_trail']['finance_rows']);
     }
 
     public function testReviewAggregatesSameVisitClinicalWorkAndOpenCharges(): void

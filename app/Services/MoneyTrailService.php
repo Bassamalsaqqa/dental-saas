@@ -83,13 +83,18 @@ class MoneyTrailService
         return $rows;
     }
 
-    public function forExamination(int $clinicId, int $examinationId): array
+    public function forExamination(int $clinicId, int $examinationId, ?array $review = null): array
     {
-        $financeRows = $this->financeRows($clinicId, ['f.examination_id' => $examinationId]);
+        $review ??= ExaminationError::review($this->db, $clinicId, $examinationId, '');
+        $financeRows = $review['document_ids'] ? $this->financeRows($clinicId, [
+            'f.patient_id'=>$review['patient_id'], 'f.id'=>$review['document_ids'],
+        ]) : [];
         $financeIds = $this->ids($financeRows);
 
         return $this->buildTrail(
-            $this->chargeLineRows($clinicId, ['ccl.examination_id' => $examinationId]),
+            $review['charge_ids'] ? $this->chargeLineRows($clinicId, [
+                'ccl.patient_id'=>$review['patient_id'], 'ccl.id'=>$review['charge_ids'],
+            ]) : [],
             $financeRows,
             $this->paymentRows($clinicId, $financeIds),
             $this->providerPayoutRows($clinicId, [], $financeIds),

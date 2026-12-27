@@ -50,20 +50,28 @@ final class ExaminationError
     /** Review both direct documents and charges linked only through treatment. */
     public static function review(BaseConnection $db, int $clinic, int $exam, string $tip): array
     {
+        $patient = (int)$db->table('examinations')->where(['clinic_id'=>$clinic, 'id'=>$exam])->get()->getRow('patient_id');
+        if (!$patient) {
+            throw new \DomainException('Missing examination patient.');
+        }
         $charges = $db->table('clinical_charge_lines c')->select('c.id,c.status,c.finance_id,c.currency,c.net_production_amount')
-            ->join('treatments t', 't.clinic_id=c.clinic_id AND t.id=c.treatment_id', 'left')
-            ->where('c.clinic_id', $clinic)->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam)
+            ->join('treatments t', 't.clinic_id=c.clinic_id AND t.id=c.treatment_id AND t.patient_id=c.patient_id', 'left')
+            ->where(['c.clinic_id'=>$clinic, 'c.patient_id'=>$patient])->groupStart()->where('c.examination_id', $exam)->orWhere('t.examination_id', $exam)
             ->orGroupStart()->where('c.source_entity_type', 'examination')->where('c.source_entity_id', $exam)->groupEnd()
             ->groupEnd()->orderBy('c.id')->get()->getResultArray();
         $ids = array_filter(array_column($charges, 'finance_id'));
         $query = $db->table('finances')->select('id,payment_status,total_amount,amount_paid,balance_due,currency')
-            ->where('clinic_id', $clinic)->groupStart()->where('examination_id', $exam);
+            ->where(['clinic_id'=>$clinic, 'patient_id'=>$patient])->groupStart()->where('examination_id', $exam);
         if ($ids) {
             $query->orWhereIn('id', $ids);
         }
         $documents = $query->groupEnd()->orderBy('id')->get()->getResultArray();
+        $documentIds = array_column($documents, 'id');
+        $receipts = $documentIds ? $db->table('finance_payments')->select('id,finance_id,type,amount,payment_date,payment_method')
+            ->where('clinic_id', $clinic)->whereIn('finance_id', $documentIds)->orderBy('id')->get()->getResultArray() : [];
         return [
-            'revision' => RecordRevision::of('exam-error', [$clinic, $exam, $tip], $charges, $documents),
+            'revision' => RecordRevision::of('exam-error', [$clinic, $exam, $patient, $tip], $charges, $documents, $receipts),
+            'patient_id' => $patient, 'charge_ids' => array_column($charges, 'id'), 'document_ids' => $documentIds,
             'charges' => count($charges), 'documents' => count($documents),
         ];
     }

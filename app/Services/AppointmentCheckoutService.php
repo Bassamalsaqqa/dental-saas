@@ -80,6 +80,8 @@ final class AppointmentCheckoutService
         $hasProcedureTable = $this->db->tableExists('clinical_procedures');
         $explicitProcedures = $hasProcedureTable
             ? $this->db->table('clinical_procedures')
+                ->select('clinical_procedures.*')
+                ->select(ExaminationError::predicate($this->db, 'clinical_procedures.clinic_id', 'clinical_procedures.examination_id') . ' AS entered_in_error', false)
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
                 ->where('appointment_id', $appointmentId)
@@ -113,6 +115,8 @@ final class AppointmentCheckoutService
         ))));
 
         $treatmentBuilder = $this->db->table('treatments')
+            ->select('treatments.*')
+            ->select(ExaminationError::predicate($this->db, 'treatments.clinic_id', 'treatments.examination_id') . ' AS entered_in_error', false)
             ->where('clinic_id', $clinicId)
             ->where('patient_id', $patientId);
         if ($examinationIds !== [] || $explicitTreatmentIds !== []) {
@@ -141,6 +145,8 @@ final class AppointmentCheckoutService
         $procedures = $explicitProcedures;
         if ($hasProcedureTable && $treatmentIds !== []) {
             $procedureRows = $this->db->table('clinical_procedures')
+                ->select('clinical_procedures.*')
+                ->select(ExaminationError::predicate($this->db, 'clinical_procedures.clinic_id', 'clinical_procedures.examination_id') . ' AS entered_in_error', false)
                 ->where('clinic_id', $clinicId)
                 ->where('patient_id', $patientId)
                 ->whereIn('treatment_id', $treatmentIds)
@@ -149,6 +155,13 @@ final class AppointmentCheckoutService
                 ->getResultArray();
             $procedures = $this->uniqueRows(array_merge($procedures, $procedureRows));
         }
+
+        // Keep all historical IDs for settlement, including work on the corrected exam.
+        $inactive = array_column(array_filter($treatments, static fn($t) => !empty($t['entered_in_error'])), 'id', 'id');
+        $treatments = array_values(array_filter($treatments, static fn($t) => empty($t['entered_in_error'])));
+        $procedures = array_values(array_filter($procedures, static fn($p) =>
+            empty($p['entered_in_error']) && !isset($inactive[$p['treatment_id'] ?? 0])
+        ));
 
         $chargeLineIds = [];
         if ($this->db->tableExists('clinical_charge_lines')) {

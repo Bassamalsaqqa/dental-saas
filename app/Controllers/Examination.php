@@ -382,8 +382,11 @@ class Examination extends BaseController
             ->where('examination_id', $examination['id'])
             ->orderBy('created_at', 'DESC')
             ->first();
+        $errorReview = $signature && !$enteredInError && has_permission('examinations', 'edit')
+            ? ExaminationError::review($this->db, (int)$clinicId, (int)$id, ($addenda ? end($addenda) : $signature)['content_hash'])
+            : null;
         $moneyTrail = has_permission('finance', 'view')
-            ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forExamination((int) $clinicId, (int) $examination['id'])
+            ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forExamination((int) $clinicId, (int) $examination['id'], $errorReview)
             : [];
         if (!$moneyTrail && has_permission('finance', 'create')) {
             $moneyTrail['charge_lines'] = (new \App\Services\ClinicalChargeLineService())->getInvoiceableForPatient((int) $clinicId, (int) $examination['patient_id']);
@@ -416,9 +419,7 @@ class Examination extends BaseController
             'return_to' => \App\Services\DoctorWorkspace::returnTarget($this->request->getGet('return_to'), 'examinations')
                 ?? $this->resolveReturnTo((int) $examination['patient_id'], $this->request->getGet('return_to'), (int) ($examination['appointment_id'] ?? 0)),
             'enteredInError' => $enteredInError,
-            'errorReview' => $signature && !$enteredInError && has_permission('examinations', 'edit')
-                ? ExaminationError::review($this->db, (int)$clinicId, (int)$id, ($addenda ? end($addenda) : $signature)['content_hash'])
-                : null,
+            'errorReview' => $errorReview ? array_intersect_key($errorReview, array_flip(['revision','charges','documents'])) : null,
             'clinical_note_state' => ['signed' => $signature !== null, 'signature' => $signature, 'addenda' => $addenda],
             'record_revision' => !$signature && has_permission('examinations', 'edit')
                 ? ExaminationNoteGovernanceService::revision($examination) : null,
