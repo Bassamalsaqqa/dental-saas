@@ -655,8 +655,7 @@ class Treatment extends BaseController
             'completionStock' => $careMode === 'edit' && $treatment['status'] === 'active' && has_permission('treatments', 'edit')
                 ? \App\Services\TreatmentStock::completion((int)$clinicId, (int)session('user_id'), $treatment, !empty($usageRecords)) : null,
             'enteredInError' => \App\Services\ExaminationError::blocked($this->db, (int)$clinicId, $examId, false),
-            'ownPrice' => $canViewFinance || has_permission('finance', 'create') ? null
-                : (new \App\Services\TreatingDoctorPrice($this->db))->forTreatment((int)$clinicId, $treatment),
+            'ownPrice' => (new \App\Services\TreatingDoctorPrice($this->db))->forTreatment((int)$clinicId, $treatment),
             ...(($canViewFinance || has_permission('finance', 'create')) ? $this->chargeLineService->treatmentChargeState((int) $clinicId, (int) $id) : []),
             'procedure_lifecycle' => $procedure,
             'money_trail' => $canViewFinance ? (new MoneyTrailService(includePayouts: (new \App\Services\PermissionService())->maySeeTeamEarnings((int)session('user_id'))))->forTreatment((int) $clinicId, (int) $id) : [],

@@ -311,9 +311,6 @@ $timeline = [
                         <div><dt><?= esc(lang('ClinicalReview.stock')) ?></dt><dd><bdi><?= $usageCount ?></bdi></dd></div>
                         <?php if ($canViewFinance): ?>
                             <div><dt><?= esc($tr('billing_state')) ?></dt><dd><?= esc($billingStateLabel) ?></dd></div>
-                            <?php if ($chargeLineId > 0): ?>
-                                <div><dt><?= esc($tr('captured_charge')) ?></dt><dd><bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLineAmount, $chargeLineCurrency)) ?></bdi></dd></div>
-                            <?php endif ?>
                             <?php if (!empty($chargeLine['provider_name_snapshot'])): ?>
                                 <div><dt><?= esc(lang('Finance.provider')) ?></dt><dd><bdi><?= esc($chargeLine['provider_name_snapshot']) ?></bdi></dd></div>
                             <?php endif ?>
@@ -410,7 +407,10 @@ $timeline = [
                         <dl class="settings-summary">
                             <div><dt><?= esc($tr('captured_charge')) ?></dt><dd><bdi><?= esc($chargeLine['procedure_name'] ?? $treatment['treatment_name'] ?? '') ?></bdi></dd></div>
                             <div><dt><?= esc($tr('tooth_number')) ?></dt><dd><bdi><?= esc($chargeLine['tooth_numbers'] ?? '—') ?></bdi></dd></div>
-                            <div><dt><?= esc(lang('Finance.amount')) ?></dt><dd dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($chargeLineAmount, $chargeLineCurrency)) ?></dd></div>
+                            <?php $originalCharge = \App\Services\ProviderCurrencySummary::native($chargeLineAmount, $chargeLineCurrency); ?>
+                            <?php if ($originalCharge !== ($ownPrice ?? null)): ?>
+                                <div><dt><?= esc($tr('original_charge')) ?></dt><dd dir="ltr"><?= esc($originalCharge) ?></dd></div>
+                            <?php endif ?>
                         </dl>
                         <?php if ($billThisTreatmentUrl !== '' && $mayInvoice): ?>
                             <a class="button primary" href="<?= esc($billThisTreatmentUrl, 'attr') ?>"><?= esc($tr('create_invoice_from_treatment')) ?></a>

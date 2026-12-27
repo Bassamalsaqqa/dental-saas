@@ -265,4 +265,14 @@ $check(str_contains($own->evaluate('string(//aside)'), lang('Treatment.agreed_pr
 $check(!$own->evaluate('boolean(//aside//a[contains(@href,"finance/")])'), 'Price must not grant billing actions');
 $check(!str_contains($own->evaluate('string(//aside)'), 'INV-091'), 'Price must not include invoice history');
 
+$permissionMode = 'all';
+foreach (['150.00 ILS', '115.00 ILS'] as $price) {
+    $cashier = $parse(view('treatment/show', ['ownPrice'=>$price] + $fullData));
+    $aside = $cashier->evaluate('string(//aside)');
+    $check(substr_count($aside, '150.00 ILS') === 1, 'Show the original amount only once');
+    $check(str_contains($aside, lang('Treatment.original_charge')) === ($price !== '150.00 ILS'), 'Distinguish a corrected price');
+    $check($cashier->evaluate('string(//aside//dt[text()="'.lang('Treatment.agreed_price').'"]/following-sibling::dd)') === $price,
+        'Treating cashier needs the agreed price independent of invoice balance');
+}
+
 echo "$locale treatment cancellation impact review checks passed.\n";
