@@ -100,6 +100,8 @@
         if (review.open || !pending) return;
         const {trigger} = pending;
         pending = null;
+        heading.textContent = actionLabel;
+        proceed.textContent = confirmLabel;
         if (trigger?.isConnected) trigger.focus();
     });
     proceed.addEventListener('click', () => {
