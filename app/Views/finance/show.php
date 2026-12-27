@@ -16,6 +16,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     $documentUnit = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
     [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
         = \App\Services\FinanceWebMoney::original($finance, (float) $totalAmount, $documentUnit);
+    $reviewCurrency = ProviderCurrencySummary::currency($documentUnit) === 'UNKNOWN';
     $settlementRows = $finance['transaction_type'] === 'invoice'
         ? \App\Services\FinanceDocumentSummary::settlement($finance, $payments ?? [], $documentUnit)
         : [];
@@ -422,9 +423,30 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if ($reviewCurrency): ?>
+    <section id="currency-review" tabindex="-1" class="form-notice">
+        <strong><?= esc(lang('Finance.reviewCurrency')) ?></strong>
+        <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+        <?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($amountOriginal !== null
+            ? ProviderCurrencySummary::native($amountOriginal, $originalCurrency) : lang('Finance.unknown')) ?></bdi>
+        · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($amountOriginal === null ? null : $exchangeRate)) ?></bdi>
+    </section>
+<?php endif ?>
 <?php if ($isInvoice && !empty($sourceReviewRequired)): ?>
     <div class="form-notice form-notice--error" role="status">
         <?= esc(lang('Finance.sourceReviewRequired')) ?>
+        <p><?= esc(lang('Finance.clinicalDebtReview')) ?></p>
+        <?php foreach ($billedClinicalChargeLines as $charge):
+            if (empty($charge['entered_in_error'])) continue;
+            $chargeId = (int)$charge['id'];
+            $target = $chargeReviewTargets[$chargeId] ?? null; ?>
+            <div><?= esc(lang('Finance.affectedCharge')) ?> <bdi dir="ltr">#<?= $chargeId ?> · <?= esc(ProviderCurrencySummary::native(
+                $charge['invoice_price'] ?? $charge['net_production_amount'] ?? null, $charge['currency'] ?? null)) ?></bdi>
+                <?php if ($target): ?>
+                    <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections').'?charge='.rawurlencode($target).'#ic-line', 'attr') ?>"><?= esc(lang('Finance.reviewChargeCorrection')) ?></a>
+                <?php endif ?>
+            </div>
+        <?php endforeach ?>
         <a class="button secondary" href="#payment-history"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
     </div>
 <?php endif ?>
@@ -559,7 +581,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                         <span ><?= lang('Finance.subtotal') ?></span>
                                         <span dir="ltr"><?= number_format($finance['amount'], 2) ?> <?= esc($documentUnit) ?></span>
                                     </div>
-                                    <?php if ($isConverted): ?>
+                                    <?php if ($isConverted && !$reviewCurrency): ?>
                                     <div >
                                         <span ><?= lang('Finance.original') ?></span>
                                         <span dir="ltr">
@@ -631,7 +653,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                             ?>
                                             <tr >
                                                 <td>
-                                                    <?php $procedure = !empty($line['entered_in_error']) ? lang('Finance.sourceReviewRequired')
+                                                    <?php $procedure = !empty($line['entered_in_error']) ? lang('Finance.affectedCharge').' #'.(int)$line['id']
                                                         : (($line['procedure_name'] ?? '') ?: lang('Finance.clinicalChargeLine')); ?>
                                                     <?php if ($treatmentId && $showTreatments): ?>
                                                         <a href="<?= esc(workflow_context_url('treatment/'.$treatmentId, $return_to ?? null), 'attr') ?>"><?= esc($procedure) ?></a>
@@ -910,7 +932,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
     : (($edit_mode ?? null) === 'details' ? lang('ReceiptLink.editDetailsOnly') : $ui['edit']); ?>
 <a class="button secondary" href="<?= workflow_context_url('finance/'.$finance['id'].'/edit',$return_to??null) ?>"><?= esc($editActionLabel) ?></a>
 <?php endif ?>
-<?php if($isInvoice && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
+<?php if($isInvoice && empty($sourceReviewRequired) && config('InvoiceCorrections')->enabled===true): ?><a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections'),'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a><?php endif; ?>
 <?php if (!empty($stock_receipt)): ?>
 <a class="button secondary" href="<?= esc(site_url('inventory/' . (int) $stock_receipt['inventory_id'] . '?received=' . (int) $stock_receipt['id']), 'attr') ?>"><?= esc(lang('Finance.viewReceiptMovement')) ?></a>
 <?php endif ?>
@@ -1161,7 +1183,11 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                     <?= $paymentCreator !== '' ? esc($paymentCreator) : lang('Finance.unknown') ?>
                                 </td>
                                 <td >
-                                    <?php if (isset($payment['amount_original'])): ?>
+                                    <?php if (ProviderCurrencySummary::currency($payment['booked_unit'] ?? null) === 'UNKNOWN'): ?>
+                                        <bdi dir="ltr"><?= esc($prefix . $receiptAmounts($payment)[0]) ?></bdi>
+                                        <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($payment['exchange_rate'] ?? null)) ?></bdi>
+                                        <p><?= esc(lang('Finance.currencyEvidenceHelp')) ?></p>
+                                    <?php elseif (isset($payment['amount_original'])): ?>
                                     <bdi dir="ltr"><?= esc($prefix . \App\Services\ProviderCurrencySummary::native($payment['amount_original'], $payment['currency'] ?? null)) ?></bdi>
                                     <?php if (isset($payment['exchange_rate']) && (($payment['currency'] ?? null) !== ($payment['booked_unit'] ?? null) || (float) $payment['exchange_rate'] !== 1.0)): ?>
                                         <?= esc(lang('Finance.rateShort')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::rate($payment['exchange_rate'])) ?></bdi>

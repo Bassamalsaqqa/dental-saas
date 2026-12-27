@@ -91,6 +91,7 @@ class InvoiceCorrections extends BaseController
         $write = $this->canWrite($actor);
         $options = $write ? $service->replacementOptions($clinicId, $position) : [];
         return $this->view('finance/corrections/index', $options + [
+            'requestedCharge' => $this->request->getGet('charge'),
             'priceLines' => $write ? $service->priceLines($position, $bookedUnit) : [],
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
             'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(

@@ -18,6 +18,28 @@ for (const locale of ['en', 'ar']) {
         assert.doesNotMatch(reviewed, /PrivateProcedure/);
         assert.match(reviewed, /href="#payment-history"/);
     });
+    test(locale + ' identifies affected charges and preserves unrelated work', () => {
+        const full = render(locale, 'charge-full');
+        assert.match(plain(full), /#73 · 15\.00 ILS/);
+        assert.match(full, locale === 'ar' ? /لم يُلغِ الدين/ : /did not cancel the debt/);
+        assert.doesNotMatch(full, /\/corrections/);
+        const mixed = render(locale, 'charge-mixed');
+        assert.match(mixed, /Unaffected service/);
+        assert.doesNotMatch(mixed, /\/corrections/);
+        const preview = render(locale, 'charge-preview');
+        assert.equal(preview.match(/corrections\?charge=73%3A15.00#ic-line/g).length, 1);
+        assert.doesNotMatch(preview, /charge=74/);
+    });
+    test(locale + ' one review action targets the uncertain payment and preserves missing evidence', () => {
+        const ledger = render(locale, 'ledger-unknown');
+        const label = locale === 'ar' ? 'مراجعة العملة' : 'Review currency';
+        assert.equal(ledger.split('>' + label + '</a>').length, 2);
+        assert.match(ledger, new RegExp('href="/finance/17#receipt-31" data-ledger-action="view"[^>]*>' + label));
+        const evidence = mode => plain(render(locale, mode).split('id="currency-review"')[1].split('</section>')[0]);
+        assert.match(evidence('currency-fx'), /25\.00 USD.*4\.00/);
+        assert.doesNotMatch(evidence('currency-missing'), /0\.00|1\.00|ILS/);
+        assert.match(render(locale, 'selected-unknown'), locale === 'ar' ? /سعر الصرف المسجّل/ : /Recorded exchange rate/);
+    });
     test(locale + ' removed-only ledger has a hidden no-match message for filters', () => {
         const html = render(locale, 'ledger-removed');
         assert.match(html, /data-ledger-empty[^>]*hidden>/);

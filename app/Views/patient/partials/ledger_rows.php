@@ -6,11 +6,12 @@ foreach ($financialLedgerRows as $ledgerRow):
     $settlementPaymentId = $isSettlementRow ? (int) ($ledgerRow['payment_id'] ?? 0) : 0;
     $settlementParentType = strtolower((string) ($ledgerRow['parent_type'] ?? 'invoice'));
     $baseRecordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
+    $reviewCurrency = \App\Services\ProviderCurrencySummary::currency($ledgerRow['booked_unit'] ?? null) === 'UNKNOWN';
     $recordUrl = $isSettlementRow
         ? ($settlementParentType === 'payment'
             ? $baseRecordUrl . '#receipt-links'
             : ($settlementPaymentId > 0 ? $baseRecordUrl . '#receipt-' . $settlementPaymentId : $baseRecordUrl))
-        : $baseRecordUrl;
+        : $baseRecordUrl . ($reviewCurrency ? '#currency-review' : '');
 ?>
     <tr class="patient-record-row" data-href="<?= esc($recordUrl, 'attr') ?>" data-date="<?= esc($ledgerRow['document_date_iso']) ?>" data-ledger-row="<?= esc($ledgerRow['row_id'] ?? '', 'attr') ?>">
         <td id="ledger-date-<?= esc($ledgerRow['row_id'], 'attr') ?>">
@@ -68,7 +69,7 @@ foreach ($financialLedgerRows as $ledgerRow):
         <td><?= $ledgerRow['status_label'] === $ledgerRow['record_label'] ? '—' : esc($ledgerRow['status_label']) ?></td>
         <td>
             <div class="patient-table-actions" role="group" aria-labelledby="<?= esc('ledger-ref-'.$ledgerRow['row_id'].' ledger-date-'.$ledgerRow['row_id'].' ledger-amount-'.$ledgerRow['row_id'], 'attr') ?>">
-                <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action"><?= esc(lang('UI.patientView')) ?></a>
+                <a href="<?= esc($recordUrl, 'attr') ?>" data-ledger-action="view" class="patient-table-action"><?= esc(lang($reviewCurrency ? 'Finance.reviewCurrency' : 'UI.patientView')) ?></a>
                 <?php if (!empty($ledgerRow['can_review_invoice'])): ?>
                     <a class="patient-table-action" data-ledger-action="invoice-corrections"
                        href="<?= esc(site_url('finance/' . (int) $ledgerRow['finance_id'] . '/corrections'), 'attr') ?>"><?= esc(lang('InvoiceCorrections.title')) ?></a>

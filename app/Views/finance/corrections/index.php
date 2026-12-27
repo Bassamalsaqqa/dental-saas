@@ -45,7 +45,7 @@
     <h2><?= esc($tr('editPrice')) ?></h2>
     <input type="hidden" name="reviewed_total" value="<?= esc($position['corrected_charge'],'attr') ?>">
     <?php
-    $previousLine = old('price_line', '');
+    $previousLine = old('price_line', is_string($requestedCharge ?? null) ? $requestedCharge : '');
     if (!is_string($previousLine) || $previousLine === 'invoice') $previousLine = '';
     $staleLine = $previousLine !== '' && !isset($priceLines[$previousLine]);
     if (!empty($priceLines) || $staleLine): ?>

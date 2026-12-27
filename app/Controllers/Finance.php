@@ -2475,6 +2475,8 @@ class Finance extends BaseController
                     $this->resolveActorUserId(), (int) $id, $payments, null, $reviewPayments)
                 : [],
             'sourceReviewRequired' => $sourceReviewRequired,
+            'chargeReviewTargets' => $sourceReviewRequired
+                ? $this->chargeReviewTargets((int)$clinicId, $finance, $billedClinicalChargeLines, $bookedUnit) : [],
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
             'canEditTeamFinance' => $canEditTeamFinance,
@@ -4794,6 +4796,32 @@ class Finance extends BaseController
             ->where('clinic_id', $clinicId)
             ->where('id', $financeId)
             ->update($updateData);
+    }
+
+    /** Only offer a line already selectable in the authorized correction form. */
+    private function chargeReviewTargets(int $clinic, array $invoice, array $lines, string $unit): array
+    {
+        $config = config('InvoiceCorrections');
+        $affected = array_column(array_filter($lines, static fn($line) => !empty($line['entered_in_error'])), 'id');
+        if (!$affected || !$config->enabled || $config->documentMode !== 'operational'
+            || $invoice['payment_status'] === 'cancelled' || !$this->clinicWorkAllowed()
+            || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit')
+            || !$this->hasActorPermission('finance', 'create')) return [];
+
+        $service = new \App\Services\InvoiceCorrectionService($this->db);
+        $currency = new \App\Services\FinanceBookedCurrency($this->db);
+        $id = (int)$invoice['id'];
+        if (!$service->supportsSchema() || empty($currency->compatibleActions($clinic, [$invoice], $unit)[$id])) return [];
+        try {
+            $position = $service->position($clinic, $id);
+            $targets = [];
+            foreach ($service->priceLines($position, $unit) as $key => $line) {
+                if (in_array((int)$key, $affected) && (float)$line['price'] > 0) $targets[(int)$key] = $key;
+            }
+            return $targets;
+        } catch (\DomainException) {
+            return [];
+        }
     }
 
     /** Legacy free text can contain copied chart labels. Redact the display copy only. */

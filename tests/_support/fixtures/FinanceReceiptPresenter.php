@@ -2,6 +2,7 @@
 // Render the real finance record with synthetic rows, without CI bootstrap or storage.
 if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require APPPATH . 'Helpers/settings_helper.php';
 $locale = ($argv[1] ?? '') === 'ar' ? 'ar' : 'en';
 $expense = ($argv[2] ?? '') === 'expense';
 $canEdit = ($argv[2] ?? '') !== 'viewer';
@@ -122,7 +123,7 @@ class ReceiptView
             require APPPATH . 'Views/patient/partials/workspace_finances.php';
             return;
         }
-        if (in_array($mode, ['ledger-removed', 'ledger', 'ledger-source', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
+        if (in_array($mode, ['ledger-unknown', 'ledger-removed', 'ledger', 'ledger-source', 'ledger-25', 'ledger-search', 'ledger-refunds', 'ledger-amount'], true)) {
             $patientContextReturnTo = 'patient/42';
             $isRtl = $GLOBALS['locale'] === 'ar';
             $patient = ['id'=>42];
@@ -143,6 +144,10 @@ class ReceiptView
                     'method_label'=>lang('Finance.cash'), 'status_label'=>lang('Finance.payment'),
                     'can_correct_settlement'=>$mode !== 'ledger-refunds', 'can_void_settlement'=>$id === 31,
                 ];
+            }
+            if ($mode === 'ledger-unknown') {
+                $financialLedgerRows[0]['booked_unit'] = null;
+                $financialLedgerRows[0]['can_correct_settlement'] = false;
             }
             if ($mode === 'ledger-removed') {
                 $removedReceipts = [$financialLedgerRows[0]];
@@ -292,6 +297,18 @@ class ReceiptView
             $finance['total_amount'] = $finance['amount'];
             include APPPATH . 'Views/finance/partials/studio_transaction_form.php';
             return;
+        }
+        if (in_array($mode, ['charge-full', 'charge-mixed', 'charge-preview'], true)) {
+            $sourceReviewRequired = true;
+            $billed_clinical_charge_lines = [['id'=>73, 'entered_in_error'=>1, 'invoice_price'=>15, 'currency'=>'ILS']];
+            if ($mode !== 'charge-full') $billed_clinical_charge_lines[] = ['id'=>74, 'procedure_name'=>'Unaffected service', 'invoice_price'=>85, 'currency'=>'ILS'];
+            if ($mode === 'charge-preview') $chargeReviewTargets = [73=>'73:15.00'];
+        }
+        if (in_array($mode, ['currency-missing', 'currency-fx'], true)) {
+            $booked_unit = lang('Finance.providerCurrencyUnknown');
+            $finance['currency'] = 'USD';
+            $finance['amount_original'] = $mode === 'currency-fx' ? 25 : 0;
+            $finance['exchange_rate'] = $mode === 'currency-fx' ? 4 : 1;
         }
         include APPPATH . 'Views/finance/show.php';
         if ($mode === 'selected') {
