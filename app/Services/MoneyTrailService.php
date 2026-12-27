@@ -192,25 +192,80 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function chargeLineRows(int $clinicId, array $where): array
+    public function correctionSources(array $invoice, bool $treatments, bool $exams): array
+    {
+        $clinic = (int)$invoice['clinic_id'];
+        $patient = (int)$invoice['patient_id'];
+        $id = (int)$invoice['id'];
+        if (!$patient || (!$treatments && !$exams)) return [];
+        $lines = $this->invoiceLines($clinic, $id);
+        if (!$lines) {
+            foreach (['treatment'=>$treatments, 'examination'=>$exams] as $kind=>$allowed) {
+                $source = ($invoice['source_entity_type'] ?? '') === $kind
+                    ? (int)$invoice['source_entity_id'] : (int)($invoice[$kind.'_id'] ?? 0);
+                if (!$allowed || !$source) continue;
+                $record = $this->db->table($kind.'s')
+                    ->join('patients p', "p.id = {$kind}s.patient_id AND p.clinic_id = {$kind}s.clinic_id AND p.deleted_at IS NULL")
+                    ->where(['p.clinic_id'=>$clinic, 'p.id'=>$patient, $kind.'s.id'=>$source]);
+                if ($this->db->fieldExists('deleted_at', $kind.'s')) $record->where($kind.'s.deleted_at', null);
+                if (!$record->countAllResults()) continue;
+                $lines[] = ['finance_id'=>$id, 'linked_'.$kind=>$source];
+            }
+        }
+        if ($exams && $treatments) {
+            foreach ($lines as $line) {
+                if (!empty($line['linked_treatment']) && !empty($line['linked_examination'])) {
+                    $lines[] = ['finance_id'=>$id,'linked_examination'=>$line['linked_examination']];
+                }
+            }
+        }
+        $links = FinanceDocumentSummary::sources($lines, $treatments, $exams)[$id] ?? [];
+        return array_column(array_filter($links, static fn($link)=>$link['url']), 'label', 'url');
+    }
+
+    public function invoiceLines(int $clinicId, int $invoice): array
+    {
+        return $this->chargeLineRows($clinicId, ['ccl.finance_id'=>$invoice], true);
+    }
+
+    private function chargeLineRows(int $clinicId, array $where, bool $invoice = false): array
     {
         if (!$this->db->tableExists('clinical_charge_lines')) {
             return [];
         }
 
+        $liveExam = $this->db->fieldExists('deleted_at', 'examinations') ? ' AND e.deleted_at IS NULL' : '';
         $builder = $this->db->table('clinical_charge_lines ccl')
-            ->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false)
             ->select('ccl.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number, t.treatment_id AS treatment_number, t.treatment_name, t.status AS treatment_status, f.transaction_id')
+            ->select('CASE WHEN p.deleted_at IS NULL AND f.id IS NOT NULL THEN e.id END AS linked_examination,
+                CASE WHEN p.deleted_at IS NULL AND f.id IS NOT NULL THEN t.id END AS linked_treatment', false)
             ->join('patients p', 'p.id = ccl.patient_id AND p.clinic_id = ccl.clinic_id', 'left')
-            ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id', 'left')
-            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id AND t.patient_id = ccl.patient_id AND t.deleted_at IS NULL', 'left')
-            ->join('finances f', 'f.id = ccl.finance_id AND f.clinic_id = ccl.clinic_id', 'left')
+            ->join('examinations e', 'e.id = ccl.examination_id AND e.clinic_id = ccl.clinic_id AND e.patient_id = p.id'.$liveExam, 'left')
+            ->join('treatments t', 't.id = ccl.treatment_id AND t.clinic_id = ccl.clinic_id AND t.patient_id = p.id AND t.deleted_at IS NULL', 'left')
+            ->join('finances f', 'f.id = ccl.finance_id AND f.clinic_id = ccl.clinic_id AND f.patient_id = ccl.patient_id', 'left')
             ->where('ccl.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {
             is_array($value) ? $builder->whereIn($field, $value) : $builder->where($field, $value);
         }
 
+        if ($invoice) {
+            $rows = $builder->select('f.id AS matched_invoice')
+                ->select('u.first_name AS provider_first_name, u.last_name AS provider_last_name')
+                ->join('users u', 'u.id = ccl.provider_user_id AND EXISTS (
+                    SELECT 1 FROM clinic_users cu WHERE cu.clinic_id = ccl.clinic_id AND cu.user_id = u.id
+                )', 'left', false)
+                ->orderBy('ccl.service_date')->orderBy('ccl.id')->get()->getResultArray();
+            // Retain billed values even when old patient references disagree. Never expose another chart.
+            foreach ($rows as $key=>$row) {
+                if (!$row['matched_invoice']) {
+                    $rows[$key] = array_intersect_key($row, array_flip(['id','finance_id','net_production_amount','currency','service_date']));
+                }
+            }
+            return $rows;
+        }
+
+        $builder->select(\App\Models\ClinicalChargeLineModel::conflictProjection($this->db) . ' AS charge_conflict', false);
         return $builder
             ->orderBy('ccl.charge_date', 'DESC')
             ->orderBy('ccl.id', 'DESC')

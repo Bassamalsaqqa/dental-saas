@@ -7,6 +7,24 @@ final class FinanceWebMoney
 {
     public const FULL_EXPENSE_ONLY = ['salaries', 'inventory_purchase', 'inventory_cogs'];
 
+    /** Shared by the on-screen and printed document. Never use to settle a bill. */
+    public static function documentTerms(array $row): array
+    {
+        $base = (float)($row['amount'] ?? 0) - (float)($row['discount_amount'] ?? 0);
+        $tax = (float)($row['tax_amount'] ?? 0);
+        $calculated = round($base + $tax, 2);
+        $total = $row['total_amount'] ?? $calculated;
+        // Some older invoices defaulted both totals to zero. Require an independent matching balance.
+        if (($row['transaction_type'] ?? '') === 'invoice' && is_numeric($total) && (float)$total === 0.0
+            && $calculated > 0 && (float)($row['amount_original'] ?? 0) === 0.0
+            && ($row['payment_status'] ?? '') === 'pending' && (float)($row['amount_paid'] ?? 0) === 0.0
+            && is_numeric($row['balance_due'] ?? null) && (float)$row['balance_due'] === $calculated) {
+            $total = $calculated;
+        }
+        $percent = (float)($row['tax_percentage'] ?? 0);
+        return [$total, !$percent && $base > 0 ? round($tax / $base * 100, 2) : $percent];
+    }
+
     /** @return array{?float,string,?float,bool} Original amount, unit, rate and display eligibility. */
     public static function original(array $finance, float $total, string $bookedUnit): array
     {

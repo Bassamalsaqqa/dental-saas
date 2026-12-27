@@ -89,6 +89,10 @@ class InvoiceCorrections extends BaseController
         $write = $this->canWrite($actor);
         return view('finance/corrections/index', [
             'transferAmount' => $write ? $service->transferAmount($position, $actor) : null,
+            'sources' => $write ? (new \App\Services\MoneyTrailService())->correctionSources(
+                $position['original'], $this->permissions()->hasPermission($actor, 'treatments', 'view'),
+                $this->permissions()->hasPermission($actor, 'examinations', 'view')
+            ) : [],
             'title' => lang('InvoiceCorrections.title'),
             'invoice' => $position['original'], 'position' => $position,
             'bookedUnit' => $bookedUnit,

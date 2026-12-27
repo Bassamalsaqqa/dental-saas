@@ -166,6 +166,9 @@ $timeline = [
             <?php endif ?>
             <a class="button secondary" href="<?= esc(workflow_back('treatments', $return_to ?? null), 'attr') ?>"><?= esc($tr('back')) ?></a>
             <?php if ($canEdit): ?>
+                <?php if ($careMode === 'supplement' && !empty($versions)): ?>
+                    <a class="button secondary" href="<?= esc(workflow_context_url($treatmentReturnTarget.'/edit?amend=1', $treatmentReturnTarget), 'attr') ?>"><?= esc(lang('ClinicalReview.amendText')) ?></a>
+                <?php endif ?>
                 <a class="button secondary" href="<?= esc($editUrl, 'attr') ?>"><?= esc($editLabel) ?></a>
             <?php endif ?>
             <?php if ($v4Can('treatments', 'view')): ?>

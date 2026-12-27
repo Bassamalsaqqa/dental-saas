@@ -516,6 +516,7 @@ class PlanGuard
     {
         $features = $clinicId > 0 ? ($this->planFeatures($clinicId) ?? []) : [];
         return [
+            'attachments' => in_array($features['attachments']['enabled'] ?? null, [true, 1, '1'], true),
             'finance' => $this->featureEnabled($features, 'finance_reports.enabled')
                 || $this->featureEnabled($features, 'reports'),
             'export' => ($features['exports']['enabled'] ?? null) === true,

@@ -64,8 +64,7 @@ $details = !empty($financeRetry) || !empty($selected_supplier_id);
                 <input id="quick-reference" name="description" maxlength="150" value="<?= esc($value('description'),'attr') ?>"></div>
             <div class="form-field"><label for="quick-notes"><?= esc(lang('Finance.notes')) ?></label>
                 <textarea id="quick-notes" name="notes" rows="2"><?= esc($value('notes')) ?></textarea></div>
-            <div class="form-field"><label for="expenseAttachmentInput"><?= esc(lang('Finance.attachmentOptional')) ?></label>
-                <input type="file" name="attachment" id="expenseAttachmentInput" accept=".pdf,.jpg,.jpeg,.png"></div>
+            <?php if (!empty($canAttachBill)): ?><?= view('finance/partials/bill_attachment', ['canAttachBill'=>true, 'expense_attachment'=>null]) ?><?php endif ?>
         </div>
     </details>
     <p class="form-help"><?= esc(lang('Finance.quickBillHelp')) ?></p>

@@ -1401,6 +1401,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             ]);
         }
         $file = $this->db->insertID();
+        $plan = $this->db->table('plans')->where('id',$this->plan);
+        $plan->update(['features_json'=>'{"attachments":{"enabled":false}}']);
+        $this->login();
+        foreach (['/finance', '/finance/expenses/create', "/finance/$id/edit"] as $url) {
+            $disabled = $this->get($url);
+            $disabled->assertOK();
+            self::assertStringNotContainsString('name="attachment"', $disabled->response()->getBody(), $url);
+        }
+        $plan->where('id',$this->plan)->update(['features_json'=>'{"attachments":{"enabled":true}}']);
         $check = function (bool $visible, bool $editOnly = false) use ($file,$id): void {
             foreach ($editOnly ? ['/edit'] : ['', '/edit'] as $suffix) {
                 $this->login();
@@ -7320,6 +7329,42 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(0.0, (float) $invoice['amount_paid']);
         self::assertSame(100.0, (float) $invoice['balance_due']);
         $invoiceId = (int) $invoice['id'];
+        $config = config('InvoiceCorrections');
+        $enabled = clone $config;
+        $enabled->enabled = true;
+        \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $enabled);
+        try {
+            $link = 'treatment/'.$treatment['id'];
+            foreach (["/finance/$invoiceId", "/finance/$invoiceId/corrections"] as $document) {
+                $page = $this->withSession(session()->get())->get($document);
+                $page->assertOK();
+                $html = html_entity_decode($page->response()->getBody());
+                if ($handoff) self::assertStringNotContainsString('href="'.site_url($link), $html);
+                else self::assertStringContainsString('href="'.site_url($link), $html);
+                self::assertStringNotContainsString('name="destination_patient"', $html);
+            }
+        } finally {
+            \CodeIgniter\Config\Factories::injectMock('config', 'InvoiceCorrections', $config);
+        }
+        if ($db->tableExists('clinical_versions')) {
+            $loginAs($treatmentAuthor);
+            $edit = $this->withSession(session()->get())->get($path.'/edit?amend=1');
+            $edit->assertOK();
+            self::assertSame(1, preg_match('~<form[^>]+action="[^"]+/amend".*?name="record_revision" value="([a-f0-9]{64})"~s',
+                html_entity_decode($edit->response()->getBody()), $revision));
+            $amend = ['description'=>'Corrected description after checkout', 'treatment_notes'=>'Corrected note',
+                'record_revision'=>$revision[1], 'patient_id'=>$patient, 'compare_conflict'=>'1'];
+            $evidence = fn()=>[$row('finances',['transaction_type'=>'invoice']),$row('clinical_charge_lines'),$row('inventory')];
+            $before = $evidence();
+            $this->postFinance($path.'/amend', ['charge_enabled'=>'1'] + $amend)->assertStatus(409);
+            self::assertSame($treatment['treatment_description'], $row('treatments')['treatment_description']);
+            $this->postFinance($path.'/amend', $amend)->assertRedirect();
+            self::assertSame($amend['description'], $row('treatments')['treatment_description'], (string)session()->getFlashdata('error'));
+            $this->postFinance($path.'/amend', ['description'=>'Outdated correction attempt'] + $amend)->assertStatus(409);
+            self::assertSame($amend['description'], $row('treatments')['treatment_description']);
+            self::assertSame($before, $evidence());
+            $loginAs($cashier);
+        }
         $paymentDate = date('Y-m-d');
         $settle = function (string $operation, int $id, string $path, string $amount, string $dateKey) use ($paymentDate, $loginAs, $cashier, $row): array {
             $loginAs($cashier);

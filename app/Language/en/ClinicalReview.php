@@ -1,5 +1,7 @@
 <?php
 return [
+    'amendText' => 'Correct treatment notes',
+    'textEffect' => 'The previous text stays in history. Charges, payments and stock will stay the same.',
     'drafts' => 'Earlier unsigned drafts',
     'versions' => 'Previous versions',
     'beforeEdit' => 'Before the edit by',

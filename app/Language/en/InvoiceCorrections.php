@@ -15,6 +15,7 @@ return [
     'settled' => 'Applied to invoice',
     'reduction' => 'Price reduction',
     'editPrice' => 'Edit invoice price',
+    'clinicalSource' => 'Open the original visit or treatment to correct clinical details',
     'title' => 'Invoice corrections',
     'preview' => 'Review the correction',
     'document' => 'Operational correction document',

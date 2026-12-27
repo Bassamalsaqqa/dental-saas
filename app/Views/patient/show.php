@@ -242,39 +242,10 @@ foreach (($moneyTrailForPatient['inventory_usage_rows'] ?? []) as $usageRow) {
     }
 }
 
-foreach (($moneyTrailForPatient['charge_lines'] ?? []) as $chargeLineRow) {
-    $sourceFinanceId = (int) ($chargeLineRow['finance_id'] ?? 0);
-    if ($sourceFinanceId <= 0) {
-        continue;
-    }
-
-    $sourceTreatmentId = (int) ($chargeLineRow['treatment_id'] ?? 0);
-    $sourceExaminationId = (int) ($chargeLineRow['examination_id'] ?? 0);
-    $sourceLabel = trim((string) ($chargeLineRow['treatment_name'] ?? ''));
-    $sourceReference = trim((string) ($chargeLineRow['treatment_number'] ?? ''));
-    $sourceIcon = 'fas fa-stethoscope';
-    $sourceUrl = null;
-
-    if ($sourceTreatmentId > 0) {
-        $sourceIcon = 'fas fa-tooth';
-        $sourceUrl = workflow_context_url('treatment/' . $sourceTreatmentId, $patientContextReturnTo);
-        if ($sourceLabel === '') {
-            $sourceLabel = $sourceReference !== '' ? $sourceReference : lang('UI.patientTreatment');
-        }
-    } elseif ($sourceExaminationId > 0) {
-        $sourceUrl = workflow_context_url('examination/' . $sourceExaminationId, $patientContextReturnTo);
-        $sourceReference = trim((string) ($chargeLineRow['examination_number'] ?? ''));
-        $sourceLabel = $sourceReference !== '' ? $sourceReference : lang('UI.patientClinicalExamination');
-    }
-
-    $clinicalSourcesByFinanceId[$sourceFinanceId][] = [
-        'label' => $sourceLabel !== '' ? $sourceLabel : lang('UI.patientClinicalWork'),
-        'reference' => $sourceReference,
-        'url' => $sourceUrl,
-        'icon' => $sourceIcon,
-        'amount' => isset($chargeLineRow['net_production_amount']) ? (float) $chargeLineRow['net_production_amount'] : null,
-        'currency' => (string) ($chargeLineRow['currency'] ?? ''),
-    ];
+if (!empty($moneyTrailForPatient['charge_lines'])) {
+    $clinicalSourcesByFinanceId = \App\Services\FinanceDocumentSummary::sources(
+        $moneyTrailForPatient['charge_lines'], $v4Can('treatments', 'view'), $v4Can('examinations', 'view'), $patientContextReturnTo
+    );
 }
 
 foreach (($moneyTrailForPatient['provider_payouts'] ?? []) as $payoutRow) {

@@ -466,6 +466,7 @@ $routes->group('treatment', ['filter' => ['auth', 'tenant', 'subscription']], fu
     $routes->get('(:num)', 'Treatment::show/$1', ['filter' => 'permission:treatments,view']);
     $routes->get('(:num)/edit', 'Treatment::edit/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/update', 'Treatment::update/$1', ['filter' => ['permission:treatments,edit', 'studioform']]);
+    $routes->post('(:num)/amend', 'Treatment::update/$1/amend', ['filter' => ['permission:treatments,edit', 'studioform']]);
     $routes->delete('(:num)', 'Treatment::delete/$1', ['filter' => 'permission:treatments,delete']);
     $routes->post('(:num)/complete', 'Treatment::complete/$1', ['filter' => 'permission:treatments,edit']);
     $routes->post('(:num)/accept', 'Treatment::accept/$1', ['filter' => 'permission:treatments,edit']);

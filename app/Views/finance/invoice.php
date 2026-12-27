@@ -1,10 +1,5 @@
 <?php
-$totalAmount = $finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']);
-$taxPercent = $finance['tax_percentage'] ?? 0;
-$taxableBase = max(0, floatval($finance['amount']) - floatval($finance['discount_amount'] ?? 0));
-if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
-    $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
-}
+[$totalAmount, $taxPercent] = \App\Services\FinanceWebMoney::documentTerms($finance);
 $baseCurrency = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
 $documentMoney = static fn($amount) => number_format((float) $amount, 2) . ' ' . $baseCurrency;
 [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]

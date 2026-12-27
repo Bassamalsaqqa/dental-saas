@@ -837,6 +837,8 @@ class Treatment extends BaseController
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Treatment not found');
         }
         $state = $this->editState($clinicId, $treatment, false);
+        $amending = $state['careMode'] === 'supplement' && ($this->request->getGet('amend') === '1'
+            || !empty($retry['amending'])) && $this->db->tableExists('clinical_versions');
         $reviewRequired = $retry && !RecordRevision::matches($retry['record_revision'] ?? null, $state['record_revision']);
         $languageRetry = $retry['languageRetry'] ?? null;
         if ($reviewRequired) {
@@ -844,7 +846,7 @@ class Treatment extends BaseController
             $conflict = ($retry['patient_id'] ?? null) === $patientId
                 ? array_intersect_key($retry['draft'], array_flip(['description', 'treatment_notes', 'tooth_number'])) : [];
             $languageRetry ??= ClinicalFormRetry::issue(session(), $path, [
-                'record_patient_id' => $patientId, 'patient_id' => $patientId, 'return_to' => $returnTo, 'draft' => $conflict,
+                'record_patient_id' => $patientId, 'patient_id' => $patientId, 'return_to' => $returnTo, 'draft' => $conflict, 'amending'=>$amending,
             ]);
             $retry = null;
         } elseif ($retry !== null) {
@@ -866,6 +868,7 @@ class Treatment extends BaseController
         }
         $data = [
             'treatingDoctors' => (new \App\Services\ProviderDirectoryService($this->db))->listForClinic($clinicId),
+            'amending' => $amending,
             'reviewRequired' => $reviewRequired,
             'conflictDraft' => $patient ? ($conflict ?? []) : [],
             'title' => 'Edit Treatment',
@@ -885,7 +888,7 @@ class Treatment extends BaseController
         return ClinicalFormRetry::render(session(), null, fn() => $this->view('treatment/edit', $data));
     }
 
-    public function update($id)
+    public function update($id, string $action = 'update')
     {
         $clinicId = session()->get('active_clinic_id');
         if (!$clinicId) {
@@ -900,7 +903,8 @@ class Treatment extends BaseController
         ClinicalFormRetry::checkPatient($treatment, $this->request->getPost());
         $revision = $this->reviewedRecordRevision();
 
-        $supplementOnly = $this->request->getPost('supplement_only') === '1';
+        $amend = $action === 'amend';
+        $supplementOnly = $amend || $this->request->getPost('supplement_only') === '1';
         $keepUnknown = ($treatment['treatment_type'] ?? null) === ''
             && $this->request->getPost('treatment_type') === TreatmentCatalog::KEEP_UNKNOWN;
 
@@ -914,12 +918,16 @@ class Treatment extends BaseController
         ];
         if ($supplementOnly) {
             $rules = ['patient_id' => 'required|integer'];
+            if ($amend) {
+                $rules['description'] = 'required|string|min_length[10]|max_length[16000]';
+                $rules['treatment_notes'] = 'permit_empty|string|max_length[16000]';
+            }
         }
-        $rules = array_merge($rules, $this->chargeLineValidationRules());
+        if (!$amend) $rules = array_merge($rules, $this->chargeLineValidationRules());
 
         if (!$this->validate($rules)) {
             return $this->editForm((int) $clinicId, $treatment,
-                $this->editDraft($treatment, ['errors' => $this->validator->getErrors()]));
+                $this->editDraft($treatment, ['amending'=>$amend, 'errors' => $this->validator->getErrors()]));
         }
 
         $treatmentData = $supplementOnly ? ['patient_id' => $this->request->getPost('patient_id')] : [
@@ -949,12 +957,30 @@ class Treatment extends BaseController
         }
 
         try {
-            ClinicalWriteTransaction::run($this->db, function () use (&$usageResult, $clinicId, $treatmentData, $currentUserId, $id, $treatment, $revision, $supplementOnly) {
+            ClinicalWriteTransaction::run($this->db, function () use (&$usageResult, $clinicId, $treatmentData, $currentUserId, $id, $treatment, $revision, $supplementOnly, $amend) {
                 $lockedTreatment = $this->lockTreatment((int) $clinicId, (int) $id, $treatment, $treatmentData['patient_id']);
                 $state = $this->editState((int) $clinicId, $lockedTreatment, true);
                 RecordRevision::check($revision, $state['record_revision']);
                 if ($state['careMode'] !== ($supplementOnly ? 'supplement' : 'edit')) {
                     throw new RecordChanged();
+                }
+                if ($amend) {
+                    $notes = $this->request->getPost('treatment_notes');
+                    if (!$this->db->tableExists('clinical_versions') || !is_string($notes)
+                        || (int)$lockedTreatment['patient_id'] !== (int)$treatmentData['patient_id']
+                        || array_intersect_key($this->request->getPost(), array_flip([
+                            'treatment_type','tooth_number','treating_user_id','start_date','estimated_duration','charge_enabled','usage_enabled',
+                        ]))) throw new RecordChanged();
+                    $description = $this->request->getPost('description');
+                    if ($description === $lockedTreatment['treatment_description'] && $notes === (string)$lockedTreatment['treatment_notes']) return;
+                    if (!$this->treatmentModel->update($id, [
+                        'treatment_description'=>$description,
+                        'treatment_notes'=>$notes === '' ? null : $notes,
+                    ]) || !$this->activityLogger->logTreatmentActivity('update', $id, 'Treatment notes corrected')) {
+                        throw new RuntimeException(lang('ClinicalReview.updateFailed'));
+                    }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $lockedTreatment, $currentUserId);
+                    return;
                 }
                 if ($supplementOnly) {
                     if (ClinicSchedulingSettings::positiveInt($treatmentData['patient_id']) !== (int) $lockedTreatment['patient_id']
@@ -1008,7 +1034,7 @@ class Treatment extends BaseController
         } catch (RecordChanged|ClinicalRecordChanged) {
             if ($this->request->getPost('compare_conflict') === '1' && !$this->request->isAJAX()) {
                 $path = 'treatment/' . (int) $id . '/edit';
-                $draft = $this->editDraft($treatment, []);
+                $draft = $this->editDraft($treatment, ['amending'=>$amend]);
                 $draft['record_revision'] = null;
                 $token = ClinicalFormRetry::issue(session(), $path, $draft);
                 return redirect()->to(base_url($path . '?retry=' . $token));
@@ -1018,10 +1044,13 @@ class Treatment extends BaseController
         } catch (Throwable $e) {
             log_message('error', 'TREATMENT_UPDATE_FAILED');
             $path = 'treatment/' . (int) $id . '/edit';
-            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['error' => $e->getMessage()]));
+            $token = ClinicalFormRetry::issue(session(), $path, $this->editDraft($treatment, ['amending'=>$amend, 'error' => $e->getMessage()]));
             return redirect()->to(base_url($path . '?retry=' . $token));
         }
 
+        if ($amend) {
+            return redirect()->to(site_url('treatment/'.(int)$id))->with('success', lang('Treatment.updated'));
+        }
         $this->activityLogger->logTreatmentActivity(
             'update',
             $id,

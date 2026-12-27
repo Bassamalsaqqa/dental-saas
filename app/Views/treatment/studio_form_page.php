@@ -21,7 +21,7 @@ if ($reselectPatient) {
     $errors['treatment-patient'] = $tr('reselect_patient');
 }
 ?>
-<div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc($supplementOnly ? lang('ClinicalReview.supplement') : $tr($editing?'edit_treatment':'create_new_treatment')) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
+<div class="clinical-form-workspace"><header class="record-heading"><h1><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang('ClinicalReview.supplement') : $tr($editing?'edit_treatment':'create_new_treatment'))) ?></h1><a class="button secondary" href="<?= esc($back,'attr') ?>"><?= esc(lang('Studio.back')) ?></a></header>
 <?php if ($editing && (!empty($reviewRequired) || session('error') === lang('Studio.recordNeedsReview'))): ?>
 <section class="form-notice form-notice--error" role="alert" tabindex="-1" autofocus><?= esc(lang('Studio.recordNeedsReview')) ?></section>
 <?php elseif($errors||session('error')): ?><section class="form-notice form-notice--error" role="alert"><h2><?= esc(lang('Studio.checkFields')) ?></h2><?php if(session('error')): ?><p><?= esc(session('error')) ?></p><?php endif; ?><ul><?php foreach($errors as $name=>$message): ?><li><a href="#<?= esc($name,'attr') ?>"><?= esc($message) ?></a></li><?php endforeach; ?></ul></section><?php endif; ?>
@@ -32,7 +32,7 @@ if ($reselectPatient) {
 <?php endif ?>
 <?php $canSubmit = $editing || !empty($treatingDoctors); ?>
 <?php if ($canSubmit): ?>
-<form class="studio-form" id="treatment-form" method="post" data-unsaved-form<?= !empty($languageRetry) && !empty($treatmentDraft) ? ' data-recovered' : '' ?> action="<?= base_url($editing?'treatment/'.(int)$treatment['id'].'/update':'treatment/store') ?>"><?= csrf_field() ?>
+<form class="studio-form" id="treatment-form" method="post" data-unsaved-form<?= !empty($languageRetry) && !empty($treatmentDraft) ? ' data-recovered' : '' ?> action="<?= base_url($editing?'treatment/'.(int)$treatment['id'].(!empty($amending) ? '/amend' : '/update'):'treatment/store') ?>"><?= csrf_field() ?>
 <?= view('components/studio_context') ?>
 <?php else: ?><div class="studio-form"><?php endif ?>
 <?php if ($editing && isset($record_revision)): ?>
@@ -40,10 +40,26 @@ if ($reselectPatient) {
 <input type="hidden" name="record_revision" value="<?= esc($record_revision, 'attr') ?>">
 <?php endif ?>
 <?php if(!empty($return_to)): ?><input type="hidden" name="return_to" value="<?= esc($return_to,'attr') ?>"><?php endif; ?><?php if(!$editing):foreach(['appointment_id'=>'selected_appointment_id','examination_id'=>'selected_examination_id'] as $name=>$source): ?><input type="hidden" name="<?= $name ?>" value="<?= esc($$source??'','attr') ?>"><?php endforeach;endif; ?>
+<?php if (!empty($amending)): ?>
+    <input type="hidden" name="patient_id" value="<?= (int)$treatment['patient_id'] ?>">
+    <section class="form-section">
+        <h2><bdi><?= esc(trim(($patients[0]['first_name'] ?? '').' '.($patients[0]['last_name'] ?? ''))) ?></bdi> · <?= esc(\App\Libraries\TreatmentCatalog::recordName($treatment)) ?></h2>
+        <div class="form-field">
+            <label for="description"><?= esc($tr('treatment_description_required')) ?></label>
+            <textarea id="description" dir="auto" name="description" rows="4" required minlength="10" maxlength="16000"><?= esc($treatmentDraft['description'] ?? $treatment['treatment_description'] ?? '') ?></textarea>
+        </div>
+        <div class="form-field">
+            <label for="treatment_notes"><?= esc($tr('treatment_notes')) ?></label>
+            <textarea id="treatment_notes" dir="auto" name="treatment_notes" rows="3" maxlength="16000"><?= esc($treatmentDraft['treatment_notes'] ?? $treatment['treatment_notes'] ?? '') ?></textarea>
+        </div>
+        <p><?= esc(lang('ClinicalReview.textEffect')) ?></p>
+    </section>
+<?php else: ?>
 <?= view('treatment/partials/studio_form_fields',array_merge($this->getData(),['editing'=>$editing, 'reselectPatient'=>$reselectPatient])) ?>
+<?php endif ?>
 <?php if ($canSubmit): ?>
 <footer class="form-actions task-actions">
-<button type="submit" class="button primary"><?= esc($supplementOnly ? lang('ClinicalReview.saveSupplement') : $tr($editing?'update_treatment':'create_treatment')) ?></button>
+<button type="submit" class="button primary"><?= esc(!empty($amending) ? lang('ClinicalReview.amendText') : ($supplementOnly ? lang('ClinicalReview.saveSupplement') : $tr($editing?'update_treatment':'create_treatment'))) ?></button>
 <a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc($tr('cancel')) ?></a>
 </footer></form>
 <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>

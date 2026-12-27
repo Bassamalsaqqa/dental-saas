@@ -5,6 +5,29 @@ namespace App\Services;
 /** Read-only presentation of recorded amounts. Never infer a unit from the current clinic. */
 final class FinanceDocumentSummary
 {
+    /** Only link live records joined on both patient and clinic. */
+    public static function sources(array $lines, bool $treatments, bool $exams, ?string $returnTo = null): array
+    {
+        $result = [];
+        foreach ($lines as $line) {
+            $id = (int)($line['finance_id'] ?? 0);
+            if (!$id) continue;
+            $treatment = $treatments ? (int)($line['linked_treatment'] ?? 0) : 0;
+            $exam = $exams ? (int)($line['linked_examination'] ?? 0) : 0;
+            $path = $treatment ? 'treatment/'.$treatment : ($exam ? 'examination/'.$exam : null);
+            $label = $treatment ? (trim((string)($line['treatment_name'] ?? '')) ?: lang('UI.patientTreatment'))
+                : ($exam ? lang('UI.patientClinicalExamination') : lang('UI.patientClinicalWork'));
+            $result[$id][] = [
+                'label'=>$label, 'url'=>$path ? workflow_context_url($path, $returnTo) : null,
+                'reference'=>$treatment ? ($line['treatment_number'] ?? '') : ($exam ? ($line['examination_number'] ?? '') : ''),
+                'icon'=>$treatment ? 'fas fa-tooth' : 'fas fa-stethoscope',
+                'amount'=>isset($line['net_production_amount']) ? (float)$line['net_production_amount'] : null,
+                'currency'=>(string)($line['currency'] ?? ''),
+            ];
+        }
+        return $result;
+    }
+
     public static function monthLabel(string $period, string $locale): string
     {
         $month = new \DateTimeImmutable(substr($period, 0, 7) . '-01');

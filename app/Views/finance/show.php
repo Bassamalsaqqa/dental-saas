@@ -11,12 +11,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
 <?= $this->endSection() ?>
 <?= $this->section('content') ?>
 <?php
-    $totalAmount = $finance['total_amount'] ?? ($finance['amount'] - $finance['discount_amount'] + $finance['tax_amount']);
-    $taxPercent = $finance['tax_percentage'] ?? 0;
-    $taxableBase = max(0, floatval($finance['amount']) - floatval($finance['discount_amount'] ?? 0));
-    if (!$taxPercent && $taxableBase > 0 && !empty($finance['tax_amount'])) {
-        $taxPercent = round((floatval($finance['tax_amount']) / $taxableBase) * 100, 2);
-    }
+    [$totalAmount, $taxPercent] = \App\Services\FinanceWebMoney::documentTerms($finance);
     $baseCurrency = $base_currency ?? ($finance['currency'] ?? 'ILS');
     $documentUnit = $booked_unit ?? lang('Finance.providerCurrencyUnknown');
     [$amountOriginal, $originalCurrency, $exchangeRate, $isConverted]
@@ -153,31 +148,6 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         $remaining = count($items) - count($labels);
         return implode(', ', $labels) . ($remaining > 0 ? ' +' . $remaining : '');
     };
-    $billedClinicalTreatmentIds = [];
-    $billedClinicalExaminationIds = [];
-    $billedClinicalProviderNames = [];
-    foreach ($billedClinicalChargeLines as $clinicalLine) {
-        $lineTreatmentId = (int) ($clinicalLine['treatment_id'] ?? 0);
-        if ($lineTreatmentId > 0) {
-            $billedClinicalTreatmentIds[$lineTreatmentId] = true;
-        }
-
-        $lineExaminationId = (int) ($clinicalLine['examination_id'] ?? 0);
-        if ($lineExaminationId > 0) {
-            $billedClinicalExaminationIds[$lineExaminationId] = true;
-        }
-
-        $lineProviderName = trim((string) (($clinicalLine['provider_first_name'] ?? '') . ' ' . ($clinicalLine['provider_last_name'] ?? '')));
-        if ($lineProviderName === '') {
-            $lineProviderName = trim((string) ($clinicalLine['provider_name_snapshot'] ?? ''));
-        }
-        if ($lineProviderName !== '') {
-            $billedClinicalProviderNames[$lineProviderName] = true;
-        }
-    }
-    $billedClinicalTreatmentCount = count($billedClinicalTreatmentIds);
-    $billedClinicalExaminationCount = count($billedClinicalExaminationIds);
-    $billedClinicalProviderCount = count($billedClinicalProviderNames);
     $settlementCardTitle = $isExpense ? lang('Finance.expenseSettlementOverview') : lang($isInvoice ? 'Finance.invoiceSettlementOverview' : 'Finance.transactionSummary');
     $recordPaymentTitle = $isExpense ? lang('Finance.recordExpensePayment') : lang('Finance.recordInvoicePayment');
     $markFullyPaidLabel = $isExpense ? lang('Finance.markExpenseAsFullyPaid') : lang('Finance.markInvoiceAsFullyPaid');
@@ -603,81 +573,28 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                     </div>
         </details>
 
-                <?php if (!empty($billedClinicalChargeLines)): ?>
-                <div class="fr-panel">
+                <?php if ($billedClinicalChargeLines):
+                    $showTreatments = $v4Can('treatments', 'view');
+                    $showExams = $v4Can('examinations', 'view');
+                ?>
+                <section id="clinical-work" class="fr-panel">
                     <div class="fr-panel-heading">
-                        <div >
-                            <div >
-
-                            </div>
-                            <div>
-                                <h2 ><?= esc(lang('Finance.clinicalWorkBilled')) ?></h2>
-                                <p ><?= esc(lang('Finance.clinicalWorkBilledHelp')) ?></p>
-                            </div>
-                        </div>
-                        <span  dir="ltr">
-                            <?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'net_production_amount', 'currency')) ?>
-                        </span>
+                        <h2><?= esc(lang('Finance.clinicalWorkBilled')) ?></h2>
+                        <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedClinicalChargeLines, 'net_production_amount', 'currency')) ?></bdi>
                     </div>
                     <div class="fr-panel-body">
-                        <div class="fr-clinical-context">
-                            <div >
-                                <div>
-                                    <p ><?= esc(lang('Finance.clinicalTraceSnapshot')) ?></p>
-                                    <p ><?= esc(lang('Finance.clinicalTraceSnapshotHelp')) ?></p>
-                                </div>
-                                <?php if (!empty($patient['id'])): ?>
-                                    <a href="<?= esc(workflow_context_url('patient/' . (int) $patient['id'], $return_to ?? null)) ?>" class="button secondary">
-
-                                        <span><?= esc(lang('Finance.openPatientProfile')) ?></span>
-                                    </a>
-                                <?php endif; ?>
-                            </div>
-                            <div class="fr-field-grid">
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTracePatient')) ?></p>
-                                    <p >
-                                        <?= esc($relatedPartyValue !== '' ? $relatedPartyValue : lang('Finance.unknown')) ?>
-                                    </p>
-                                    <p ><?= esc($relatedPartyMeta) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceLines')) ?></p>
-                                    <p ><?= esc((string) count($billedClinicalChargeLines)) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceTreatments')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalTreatmentCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceExaminations')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalExaminationCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('Finance.clinicalTraceProviders')) ?></p>
-                                    <p ><?= esc((string) $billedClinicalProviderCount) ?></p>
-                                </div>
-                                <div class="fr-trace-stat">
-                                    <p ><?= esc(lang('UI.moneyTrailInventoryCost')) ?></p>
-                                    <p  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedInventoryUsageRows, 'total_cost', 'cost_unit')) ?></p>
-                                </div>
-                            </div>
-                        </div>
-                        <div >
-                            <div >
-                                <table data-stack-records class="studio-grid fr-table" data-grid-widths="13,18,13,13,16,15,12">
-                                    <thead >
-                                        <tr>
-                                            <th ><?= esc(lang('Finance.procedure')) ?></th>
-                                            <th ><?= esc(lang('Finance.linkedTreatment')) ?></th>
-                                            <th ><?= esc(lang('Finance.linkedExamination')) ?></th>
-                                            <th ><?= esc(lang('Finance.provider')) ?></th>
-                                            <th ><?= esc(lang('Finance.serviceDate')) ?></th>
-                                            <th ><?= esc(lang('UI.moneyTrailInventoryCost')) ?></th>
-                                            <th ><?= esc(lang('Finance.amount')) ?></th>
-                                        </tr>
-                                    </thead>
-                                    <tbody class="fr-lines">
+                        <?php if ($billedInventoryUsageRows): ?>
+                            <p><?= esc(lang('UI.moneyTrailInventoryCost')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($billedInventoryUsageRows, 'total_cost', 'cost_unit')) ?></bdi></p>
+                        <?php endif ?>
+                        <table data-stack-records class="studio-grid fr-table">
+                            <thead><tr>
+                                <th><?= esc(lang('Finance.procedure')) ?></th>
+                                <th><?= esc(lang('Finance.provider')) ?></th>
+                                <th><?= esc(lang('Finance.serviceDate')) ?></th>
+                                <?php if ($billedInventoryUsageRows): ?><th><?= esc(lang('UI.moneyTrailInventoryCost')) ?></th><?php endif ?>
+                                <th><?= esc(lang('Finance.amount')) ?></th>
+                            </tr></thead>
+                            <tbody class="fr-lines">
                                         <?php foreach ($billedClinicalChargeLines as $line): ?>
                                             <?php
                                                 $providerDisplay = trim((string) (($line['provider_first_name'] ?? '') . ' ' . ($line['provider_last_name'] ?? '')));
@@ -687,51 +604,26 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                 if ($providerDisplay === '') {
                                                     $providerDisplay = lang('Finance.unknown');
                                                 }
-                                                $treatmentId = (int) ($line['treatment_id'] ?? 0);
-                                                $examinationId = (int) ($line['examination_id'] ?? 0);
-                                                $treatmentLabel = trim((string) ($line['treatment_name'] ?? '')) ?: ((string) ($line['treatment_number'] ?? ''));
-                                                $examinationLabel = trim((string) ($line['examination_number'] ?? ''));
-                                                $sourceType = trim((string) ($line['source_entity_type'] ?? ''));
-                                                $sourceId = (int) ($line['source_entity_id'] ?? 0);
-                                                $lineInventoryRows = $treatmentId > 0 ? ($billedInventoryUsageByTreatmentId[$treatmentId] ?? []) : [];
+                                                $treatmentId = (int)($line['linked_treatment'] ?? 0);
+                                                $examinationId = (int)($line['linked_examination'] ?? 0);
+                                                $lineInventoryRows = $billedInventoryUsageByTreatmentId[(int)($line['treatment_id'] ?? 0)] ?? [];
                                             ?>
                                             <tr >
-                                                <td >
-                                                    <div ><?= esc($line['procedure_name'] ?? lang('Finance.clinicalChargeLine')) ?></div>
-                                                    <div >
-                                                        <span >
-                                                            <?= esc(lang('Finance.clinicalChargeLine')) ?> #<?= esc((string) ($line['id'] ?? '')) ?>
-                                                        </span>
-                                                        <?php if ($sourceType !== ''): ?>
-                                                            <span >
-                                                                <?= esc(lang('Finance.clinicalSource')) ?>: <?= esc($sourceType) ?><?= $sourceId > 0 ? ' #' . esc((string) $sourceId) : '' ?>
-                                                            </span>
-                                                        <?php endif; ?>
-                                                    </div>
+                                                <td>
+                                                    <?php $procedure = ($line['procedure_name'] ?? '') ?: lang('Finance.clinicalChargeLine'); ?>
+                                                    <?php if ($treatmentId && $showTreatments): ?>
+                                                        <a href="<?= esc(workflow_context_url('treatment/'.$treatmentId, $return_to ?? null), 'attr') ?>"><?= esc($procedure) ?></a>
+                                                    <?php else: ?><?= esc($procedure) ?><?php endif ?>
                                                     <?php if (!empty($line['tooth_numbers'])): ?>
-                                                        <div ><?= esc(lang('Finance.tooth')) ?>: <span dir="ltr"><?= esc($line['tooth_numbers']) ?></span></div>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td >
-                                                    <?php if ($treatmentId > 0 && $v4Can('treatments', 'view')): ?>
-                                                        <a href="<?= esc(workflow_context_url('treatment/' . $treatmentId, $return_to ?? null)) ?>" >
-                                                            <?= esc($treatmentLabel !== '' ? $treatmentLabel : ('#' . $treatmentId)) ?>
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <span ><?= esc(lang('Finance.notAvailable')) ?></span>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td >
-                                                    <?php if ($examinationId > 0 && $v4Can('examinations', 'view')): ?>
-                                                        <a href="<?= esc(workflow_context_url('examination/' . $examinationId, $return_to ?? null)) ?>" >
-                                                            <?= esc($examinationLabel !== '' ? $examinationLabel : ('#' . $examinationId)) ?>
-                                                        </a>
-                                                    <?php else: ?>
-                                                        <span ><?= esc(lang('Finance.notAvailable')) ?></span>
-                                                    <?php endif; ?>
+                                                        <bdi dir="ltr"><?= esc($line['tooth_numbers']) ?></bdi>
+                                                    <?php endif ?>
+                                                    <?php if ($examinationId && $showExams): ?>
+                                                        <div><a href="<?= esc(workflow_context_url('examination/'.$examinationId, $return_to ?? null), 'attr') ?>"><?= esc(lang('UI.patientClinicalExamination')) ?></a></div>
+                                                    <?php endif ?>
                                                 </td>
                                                 <td ><?= esc($providerDisplay) ?></td>
                                                 <td ><?= !empty($line['service_date']) ? esc(formatDate($line['service_date'])) : esc(lang('Finance.notAvailable')) ?></td>
+                                                <?php if ($billedInventoryUsageRows): ?>
                                                 <td >
                                                     <?php if ($lineInventoryRows): ?>
                                                         <div  dir="ltr"><?= esc(\App\Services\FinanceDocumentSummary::totals($lineInventoryRows, 'total_cost', 'cost_unit')) ?></div>
@@ -755,16 +647,15 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                                                         <span ><?= esc(lang('Finance.notAvailable')) ?></span>
                                                     <?php endif; ?>
                                                 </td>
+                                                <?php endif ?>
                                                 <td  dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($line['net_production_amount'] ?? null, $line['currency'] ?? null)) ?></td>
                                             </tr>
                                         <?php endforeach; ?>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                            </tbody>
+                        </table>
                     </div>
-                </div>
-                <?php endif; ?>
+                </section>
+                <?php endif ?>
 
                 <?php if (!empty($provider_payouts)): ?>
                 <div id="provider-payouts" tabindex="-1" class="fr-panel">

@@ -683,6 +683,7 @@ class Finance extends BaseController
             : 0.0;
 
         return $this->expenseChoices($clinicId, $finance) + [
+            'canAttachBill' => $this->planGuard->financePageGrants($clinicId)['attachments'] ?? false,
             'title' => $finance ? ('Edit Expense - ' . ($finance['transaction_id'] ?? '')) : 'New Expense',
             'finance' => $finance,
             'validation' => $finance ? \Config\Services::validation() : null,
@@ -1030,6 +1031,7 @@ class Finance extends BaseController
         }
 
         $data = $this->expenseChoices((int) $clinicId) + [
+            'canAttachBill' => $grants['attachments'] ?? false,
             'title' => 'Finance Management',
             'ledger_return' => \App\Libraries\PatientHistoryReturn::restoreFinance(session(), $this->request->getGet('ledger_ref')),
             'clinic_today' => $this->clinicToday()->format('Y-m-d'),

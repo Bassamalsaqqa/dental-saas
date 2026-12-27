@@ -43,20 +43,21 @@ namespace {
             $this->planModel = $plans;
         }
     };
-    if ($guard->financePageGrants(0) !== ['finance' => false, 'export' => false]
+    if ($guard->financePageGrants(0) !== ['attachments' => false, 'finance' => false, 'export' => false]
         || ClinicSubscriptionModel::$reads || $plans->reads) {
         throw new RuntimeException('Missing clinic must fail closed without a lookup');
     }
     foreach ([true, 1, false, null, 'true'] as $value) {
         $exports = $value === null ? [] : ['exports' => ['enabled' => $value]];
         foreach ([[], ['finance_reports' => ['enabled' => 1]], ['reports' => true], ['reports' => false]] as $reports) {
-            $plans->features = $reports + $exports;
+            $plans->features = $reports + $exports + ['attachments'=>['enabled'=>$value]];
             $before = $plans->reads;
             $grants = $guard->financePageGrants(7);
             if ($plans->reads !== $before + 1 || ClinicSubscriptionModel::$reads !== $plans->reads) {
                 throw new RuntimeException('Expected one fresh subscription and plan read');
             }
-            if ($grants['finance'] !== $guard->canAccessFinanceReports(7)
+            if ($grants['attachments'] !== in_array($value, [true, 1, '1'], true)
+                || $grants['finance'] !== $guard->canAccessFinanceReports(7)
                 || $grants['export'] !== $guard->reportGrants(7)['export']
                 || $grants['export'] !== ($value === true)) {
                 throw new RuntimeException('Report visibility or export entitlement changed');

@@ -20,7 +20,14 @@
 </dl>
 </section>
 <?php if ($canWrite && $position['corrected_charge_cents'] > 0 && $invoice['payment_status'] !== 'cancelled'): ?>
-<?php if (!empty($transferAmount)): ?>
+<?php if (!empty($sources)): ?>
+<section class="ic-card">
+    <h2><?= esc($tr('clinicalSource')) ?></h2>
+    <?php foreach ($sources as $url=>$label): ?>
+        <a class="button secondary" href="<?= esc($url,'attr') ?>"><?= esc($label) ?></a>
+    <?php endforeach ?>
+</section>
+<?php elseif (!empty($transferAmount)): ?>
 <details class="ic-card"><summary><?= esc($tr('move')) ?></summary>
 <form method="post" action="<?= esc(site_url('finance/'.$invoiceId.'/corrections/preview'), 'attr') ?>">
 <?= csrf_field() ?><?= view('components/studio_context') ?>
