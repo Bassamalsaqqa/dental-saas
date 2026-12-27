@@ -77,7 +77,7 @@
 <div class="ic-actions"><button class="ic-button" type="submit"><?= esc($tr('previewAction')) ?></button></div>
 </form>
 <?php endif ?>
-<?php if ($corrections): ?><section class="ic-card ic-issued-history"><h2><?= esc($tr('history')) ?></h2>
+<?php if ($corrections): ?><section id="issued-history" tabindex="-1" class="ic-card ic-issued-history"><h2><?= esc($tr('history')) ?></h2>
 <div class="ic-scroll" role="region" tabindex="0" aria-label="<?= esc($tr('history'),'attr') ?>"><table class="ic-table" data-studio-grid data-grid-widths="28,22,28,22"><thead><tr><th><?= esc($tr('number')) ?></th><th><?= esc($tr('amountLabel')) ?></th><th><?= esc($tr('date')) ?></th><th><?= esc($tr('document')) ?></th></tr></thead><tbody>
 <?php foreach ($corrections as $correction): ?><tr class="ic-record-row" data-href="<?= esc(site_url('finance/corrections/'.(int)$correction['id']),'attr') ?>"><td><bdi><?= esc($correction['document_number']) ?></bdi></td><td><bdi><?= esc($tr($correction['document_mode'] === 'operational_debit' ? 'increase' : 'reduction')) ?> <?= esc(ltrim($correction['amount_original'], '-')) ?> <?= esc($correction['currency']) ?></bdi></td><td><bdi><?= esc($correction['issued_at']) ?></bdi></td><td><a href="<?= esc(site_url('finance/corrections/' . (int) $correction['id']), 'attr') ?>"><?= esc($tr('view')) ?></a></td></tr><?php endforeach ?>
 </tbody></table></div>

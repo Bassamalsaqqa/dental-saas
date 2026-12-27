@@ -192,6 +192,7 @@ class MoneyTrailService
     private function financeRows(int $clinicId, array $where): array
     {
         $builder = $this->db->table('finances f')
+            ->select(ExaminationError::predicate($this->db, 'f.clinic_id', 'f.examination_id') . ' AS entered_in_error', false)
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
             ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
@@ -225,13 +226,15 @@ class MoneyTrailService
                     ->join('patients p', "p.id = {$kind}s.patient_id AND p.clinic_id = {$kind}s.clinic_id AND p.deleted_at IS NULL")
                     ->where(['p.clinic_id'=>$clinic, 'p.id'=>$patient, $kind.'s.id'=>$source]);
                 if ($this->db->fieldExists('deleted_at', $kind.'s')) $record->where($kind.'s.deleted_at', null);
+                $exam = $kind === 'examination' ? 'examinations.id' : 'treatments.examination_id';
+                $record->where(ExaminationError::predicate($this->db, $kind.'s.clinic_id', $exam).' = 0', null, false);
                 if (!$record->countAllResults()) continue;
                 $lines[] = ['finance_id'=>$id, 'linked_'.$kind=>$source];
             }
         }
         if ($exams && $treatments) {
             foreach ($lines as $line) {
-                if (!empty($line['linked_treatment']) && !empty($line['linked_examination'])) {
+                if (empty($line['entered_in_error']) && !empty($line['linked_treatment']) && !empty($line['linked_examination'])) {
                     $lines[] = ['finance_id'=>$id,'linked_examination'=>$line['linked_examination']];
                 }
             }

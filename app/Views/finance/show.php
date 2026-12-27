@@ -423,6 +423,20 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <a class="button secondary" href="<?= esc(workflow_back('finance',$return_to??null)) ?>"><?= esc($ui['back']) ?></a>
     </div>
 </header>
+<?php if ($isPayment): ?>
+    <?php foreach ($payments ?? [] as $entry):
+        if (ProviderCurrencySummary::currency($entry['booked_unit'] ?? null) !== 'UNKNOWN') continue;
+        [$received, $booked] = $receiptAmounts($entry);
+        [, $kind] = FinanceDocumentSummary::receipt($entry['type'] ?? 'payment', false); ?>
+        <section id="receipt-<?= (int)$entry['id'] ?>" tabindex="-1" class="form-notice">
+            <strong><?= esc(lang('Finance.'.$kind)) ?> <bdi dir="ltr">#<?= (int)$entry['id'] ?></bdi></strong>
+            <p><?= esc(lang('Finance.originalAmount')) ?> <bdi dir="ltr"><?= esc($received) ?></bdi>
+                · <?= esc(lang('Finance.recordedRate')) ?> <bdi dir="ltr"><?= esc(\App\Services\FinanceWebMoney::historicalRate($entry['exchange_rate'] ?? null)) ?></bdi>
+                · <?= esc(lang('Finance.receiptBaseEquivalent')) ?> <bdi dir="ltr"><?= esc($booked) ?></bdi></p>
+            <?= esc(lang('Finance.currencyEvidenceHelp')) ?>
+        </section>
+    <?php endforeach ?>
+<?php endif ?>
 <?php if ($reviewCurrency): ?>
     <section id="currency-review" tabindex="-1" class="form-notice">
         <strong><?= esc(lang('Finance.reviewCurrency')) ?></strong>
@@ -439,7 +453,7 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
         <?php foreach ($billedClinicalChargeLines as $charge):
             if (empty($charge['entered_in_error'])) continue;
             $chargeId = (int)$charge['id'];
-            $target = $chargeReviewTargets[$chargeId] ?? null; ?>
+            $target = $chargeReview['targets'][$chargeId] ?? null; ?>
             <div><?= esc(lang('Finance.affectedCharge')) ?> <bdi dir="ltr">#<?= $chargeId ?> · <?= esc(ProviderCurrencySummary::native(
                 $charge['invoice_price'] ?? $charge['net_production_amount'] ?? null, $charge['currency'] ?? null)) ?></bdi>
                 <?php if ($target): ?>
@@ -447,6 +461,9 @@ include APPPATH . 'Views/layouts/partials/view_permissions.php';
                 <?php endif ?>
             </div>
         <?php endforeach ?>
+        <?php if (!empty($chargeReview['history'])): ?>
+            <a class="button secondary" href="<?= esc(site_url('finance/'.(int)$finance['id'].'/corrections').'#issued-history', 'attr') ?>"><?= esc(lang('InvoiceCorrections.history')) ?></a>
+        <?php endif ?>
         <a class="button secondary" href="#payment-history"><?= esc(lang('Studio.financeCheckHistory')) ?></a>
     </div>
 <?php endif ?>

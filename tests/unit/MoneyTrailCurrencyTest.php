@@ -96,6 +96,27 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         });
     }
 
+    public function testCorrectedSourcesAndCopiedDescriptionsAreAbsentFromLedgerSearchRows(): void
+    {
+        $this->bilingual(function (): void {
+            $lines = [
+                ['finance_id'=>7, 'entered_in_error'=>1, 'linked_treatment'=>91, 'treatment_name'=>'Private name',
+                    'linked_examination'=>93, 'treatment_number'=>'Private reference'],
+                ['finance_id'=>7, 'linked_treatment'=>92, 'treatment_name'=>'Unaffected'],
+            ];
+            $sources = FinanceDocumentSummary::sources($lines, true, true);
+            self::assertNull($sources[7][0]['url']);
+            self::assertStringContainsString('treatment/92', $sources[7][1]['url']);
+            $ledger = new \App\Services\PatientLedgerActions(false, false, false, false);
+            $document = ['id'=>7, 'transaction_type'=>'invoice', 'description'=>'Private copy', 'service_type'=>'Private service',
+                'transaction_id'=>'SYN', 'payment_status'=>'pending', 'total_amount'=>55, 'booked_currency'=>'ILS'];
+            [$rows] = $ledger->rows([$document], [], [], [], [], $sources, []);
+            self::assertStringNotContainsString('Private', json_encode($rows));
+            self::assertStringContainsString('Unaffected', json_encode($rows));
+            self::assertSame('Private copy', $document['description']);
+        });
+    }
+
     public function testOnlyMatchedChargeReferencesLinkToInvoices(): void
     {
         $this->bilingual(function (string $locale): void {

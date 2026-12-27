@@ -25,7 +25,8 @@ for (const locale of ['en', 'ar']) {
         assert.doesNotMatch(full, /\/corrections/);
         const mixed = render(locale, 'charge-mixed');
         assert.match(mixed, /Unaffected service/);
-        assert.doesNotMatch(mixed, /\/corrections/);
+        assert.match(mixed, /corrections#issued-history/);
+        assert.doesNotMatch(mixed, /charge=73/);
         const preview = render(locale, 'charge-preview');
         assert.equal(preview.match(/corrections\?charge=73%3A15.00#ic-line/g).length, 1);
         assert.doesNotMatch(preview, /charge=74/);
@@ -35,6 +36,8 @@ for (const locale of ['en', 'ar']) {
         const label = locale === 'ar' ? 'مراجعة العملة' : 'Review currency';
         assert.equal(ledger.split('>' + label + '</a>').length, 2);
         assert.match(ledger, new RegExp('href="/finance/17#receipt-31" data-ledger-action="view"[^>]*>' + label));
+        const refund = plain(render(locale, 'unknown-refund').split('id="receipt-31"')[1].split('</section>')[0]);
+        assert.match(refund, /10\.00 USD.*4\.00.*40\.00 (Unknown currency|عملة غير معروفة)/);
         const evidence = mode => plain(render(locale, mode).split('id="currency-review"')[1].split('</section>')[0]);
         assert.match(evidence('currency-fx'), /25\.00 USD.*4\.00/);
         assert.doesNotMatch(evidence('currency-missing'), /0\.00|1\.00|ILS/);

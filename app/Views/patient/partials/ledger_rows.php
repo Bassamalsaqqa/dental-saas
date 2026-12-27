@@ -8,7 +8,7 @@ foreach ($financialLedgerRows as $ledgerRow):
     $baseRecordUrl = workflow_context_url('finance/' . $ledgerRow['finance_id'], $ledgerReturnTo);
     $reviewCurrency = \App\Services\ProviderCurrencySummary::currency($ledgerRow['booked_unit'] ?? null) === 'UNKNOWN';
     $recordUrl = $isSettlementRow
-        ? ($settlementParentType === 'payment'
+        ? ($settlementParentType === 'payment' && !$reviewCurrency
             ? $baseRecordUrl . '#receipt-links'
             : ($settlementPaymentId > 0 ? $baseRecordUrl . '#receipt-' . $settlementPaymentId : $baseRecordUrl))
         : $baseRecordUrl . ($reviewCurrency ? '#currency-review' : '');

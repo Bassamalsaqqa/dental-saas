@@ -86,13 +86,14 @@ final class PatientLedgerActions
                 'clinical_sources'=>$sources[$id] ?? [], 'provider_payouts'=>$payouts[$id] ?? [],
             ];
             $date = MoneyTrailService::ledgerDate($document);
+            $reviewSource = !empty($document['entered_in_error']) || array_filter(array_column($base['clinical_sources'], 'entered_in_error'));
             $service = $document['service_type'] ?? '';
             $row = $base + [
                 'row_kind'=>'finance', 'row_id'=>'finance-'.$id, 'payment_id'=>0,
                 'collection_date'=>$direct ? ($document['paid_date'] ?? null) : null,
                 'posting_date'=>$direct ? ($document['transaction_date'] ?? null) : null,
                 'record_label'=>self::label($type, 'UI.patientUnknown'),
-                'record_note'=>implode(' - ', array_filter([trim($document['description'] ?? ''),
+                'record_note'=>$reviewSource ? lang('Finance.sourceReviewRequired') : implode(' - ', array_filter([trim($document['description'] ?? ''),
                     $service && $service !== 'other' ? self::label($service) : ''])),
                 'amount'=>(float)$amount * (in_array($type, ['refund','expense'], true) ? -1 : 1),
                 'booked_unit'=>$document['booked_currency'] ?? null,
@@ -114,7 +115,7 @@ final class PatientLedgerActions
                 $by = trim(($payment['creator_first_name'] ?? '').' '.($payment['creator_last_name'] ?? ''));
                 $entry = $base + [
                     'row_kind'=>'settlement', 'parent_type'=>$type, 'row_id'=>'settlement-'.$paymentId, 'payment_id'=>$paymentId,
-                    'record_label'=>lang('Finance.'.$label), 'record_note'=>implode(' - ', array_filter([trim($payment['notes'] ?? ''), $by])),
+                    'record_label'=>lang('Finance.'.$label), 'record_note'=>implode(' - ', array_filter([$reviewSource ? '' : trim($payment['notes'] ?? ''), $by])),
                     'amount'=>max(0, (float)($payment['amount'] ?? 0)) * (in_array($kind, ['refund','void'], true) ? -1 : 1),
                     'booked_unit'=>$payment['booked_unit'] ?? null,
                     'method_label'=>$kind === 'adjustment' ? '—' : self::label($payment['payment_method'] ?? null),

@@ -37,13 +37,17 @@ final class FinanceDocumentSummary
         foreach ($lines as $line) {
             $id = (int)($line['finance_id'] ?? 0);
             if (!$id) continue;
+            if (!empty($line['entered_in_error'])) {
+                $line = array_intersect_key($line, array_flip(['entered_in_error','currency','net_production_amount','invoice_price']));
+            }
             $treatment = $treatments ? (int)($line['linked_treatment'] ?? 0) : 0;
             $exam = $exams ? (int)($line['linked_examination'] ?? 0) : 0;
             $path = $treatment ? 'treatment/'.$treatment : ($exam ? 'examination/'.$exam : null);
             $label = $treatment ? (trim((string)($line['treatment_name'] ?? '')) ?: lang('UI.patientTreatment'))
                 : ($exam ? lang('UI.patientClinicalExamination') : lang('UI.patientClinicalWork'));
             $result[$id][] = [
-                'label'=>$label, 'url'=>$path ? workflow_context_url($path, $returnTo) : null,
+                'label'=>!empty($line['entered_in_error']) ? lang('Finance.affectedCharge') : $label,
+                'entered_in_error'=>!empty($line['entered_in_error']), 'url'=>$path ? workflow_context_url($path, $returnTo) : null,
                 'reference'=>$treatment ? ($line['treatment_number'] ?? '') : ($exam ? ($line['examination_number'] ?? '') : ''),
                 'icon'=>$treatment ? 'fas fa-tooth' : 'fas fa-stethoscope',
                 'amount'=>isset($line['net_production_amount']) ? (float)($line['invoice_price'] ?? $line['net_production_amount']) : null,

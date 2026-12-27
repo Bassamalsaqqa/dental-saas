@@ -146,6 +146,7 @@ class ReceiptView
                 ];
             }
             if ($mode === 'ledger-unknown') {
+                $financialLedgerRows[0]['parent_type'] = 'payment';
                 $financialLedgerRows[0]['booked_unit'] = null;
                 $financialLedgerRows[0]['can_correct_settlement'] = false;
             }
@@ -302,7 +303,13 @@ class ReceiptView
             $sourceReviewRequired = true;
             $billed_clinical_charge_lines = [['id'=>73, 'entered_in_error'=>1, 'invoice_price'=>15, 'currency'=>'ILS']];
             if ($mode !== 'charge-full') $billed_clinical_charge_lines[] = ['id'=>74, 'procedure_name'=>'Unaffected service', 'invoice_price'=>85, 'currency'=>'ILS'];
-            if ($mode === 'charge-preview') $chargeReviewTargets = [73=>'73:15.00'];
+            if ($mode === 'charge-preview') $chargeReview['targets'] = [73=>'73:15.00'];
+        }
+        if ($mode === 'charge-mixed') $chargeReview['history'] = true;
+        if ($mode === 'unknown-refund') {
+            require APPPATH . 'Services/StandaloneReceiptProjection.php';
+            $finance['transaction_type'] = 'payment';
+            $payments = [['id'=>31,'type'=>'refund','booked_unit'=>null,'amount'=>40,'amount_original'=>10,'currency'=>'USD','exchange_rate'=>4]];
         }
         if (in_array($mode, ['currency-missing', 'currency-fx'], true)) {
             $booked_unit = lang('Finance.providerCurrencyUnknown');
