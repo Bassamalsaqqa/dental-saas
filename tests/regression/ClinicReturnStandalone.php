@@ -17,6 +17,7 @@ namespace App\Models {
         public function withoutTenantScope(): self { return $this; }
         public function getCurrentSubscription(int $id): ?array { return $id === 42 ? ['clinic_id' => $id] : null; }
         public function markExpiredIfNeeded(array $sub): array { return $sub; }
+        public static function canReadExpired(?array $sub, array $standing): bool { return false; }
         public static function evaluateStanding(?array $sub): array { return ['is_valid' => $sub !== null]; }
     }
 }
@@ -216,9 +217,12 @@ namespace {
         $fixture->data['is_impersonating'] = true;
         $fixture->data['impersonated_clinic_id'] = 42;
         $fixture->data['impersonation_visit'] = App\Libraries\ImpersonationVisit::create(7, 42);
+        $vars['user'] = ['id'=>7, 'first_name'=>'Demo', 'last_name'=>'Operator'];
         $vars['clinic']['name'] = str_repeat($name, 20);
         $shell = $renderer->render('layouts/studio', $vars + ['is_super_admin' => true]);
         $visit = markup($shell);
+        check($visit->evaluate('string(//*[@data-studio-impersonation]//strong/bdi)') === 'Demo Operator',
+            "Missing persistent operator in $locale");
         checkMenu($visit, 'account-menu', $locale);
         checkMenu($visit, 'notification-menu', $locale);
         check(!$visit->query("//*[@popovertarget='clinic-menu' or @data-studio-platform-entry]")->length,

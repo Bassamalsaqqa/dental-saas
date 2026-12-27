@@ -70,7 +70,9 @@ class ReceiptView
         if (in_array($mode, ['credit-error','credit-review'], true)) {
             foreach (['InvoiceCorrectionMoney', 'FinanceSettlementConflict', 'ReceiptAllocation'] as $class) require APPPATH."Services/$class.php";
             $patient = ['id'=>42,'patient_id'=>'P42','first_name'=>'Sara','last_name'=>'Test'];
-            $clinic = $page = $pages = 1;
+            $clinic = ['name'=>'Orchard Clinic'];
+            $renderedClinicId = 42;
+            $page = $pages = 1;
             $key = $return = 'synthetic';
             $unit = 'ILS';
             $invoices = [1=>['number'=>'INV','date'=>'2026-12-26','due'=>'700.00']];

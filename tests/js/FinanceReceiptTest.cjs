@@ -110,6 +110,7 @@ for (const locale of ['en', 'ar']) {
         assert.match(error, /id="credit-error-9">[^<]*390\.00 ILS/);
         assert.match(error, /name="amounts\[2\]" value="300"/);
         const review = render(locale, 'credit-review');
+        for (const page of [review, error]) assert.match(page, /name="rendered_clinic_id" value="42"/);
         assert.match(review, /data-credit-preview[^]*10\.00 ILS[^]*200\.00 ILS[^]*OLD[^]*NEW[^]*<details[^]*OLD[^]*NEW/);
         const settled = render(locale, 'settled');
         assert.match(settled, /id="credit-status">[^<]*(Nothing due|ما في مبلغ مستحق)/);
