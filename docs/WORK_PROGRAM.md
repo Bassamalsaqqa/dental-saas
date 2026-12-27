@@ -6,6 +6,15 @@
 
 The December 26 owner decisions govern this work. The previous milestone remains historical evidence. Base `beb41075` matches the recorded release. The earlier working copies retain their local changes. This branch incorporates their release notes and membership test edits. No live inspection or production change. Only new isolated synthetic databases received fixture DDL and selected migrations.
 
+**December 27 · operator history and retry evidence.** Local follow-up to draft PR 38.
+
+- At `c4e2da9e` real logout and login in one Chromium tab exposed the prior operator’s price reason in both directions and 81.67 once. Transfer reset correctly. Both returns were ordinary history loads. No correction was submitted.
+- `95d6747a` disables autocomplete and resets correction forms together on history returns, including price-only pages. Cached compose pages reload hidden. Cached POST reviews return to the corrections GET to avoid repeating approval. Five offline JS cases and EN/AR template checks passed, including amount-only and price-only forms, retry defaults and hidden fields. PHP and JS syntax, guardrails and whitespace passed.
+- `c75ff31a` checks that neither language’s restricted warning appears after revocation on create, quick-create and edit. Offline TreatmentRecovery passed EN and AR. Independent routed QA at `2cc546b7` reported 42 passes including eight revocations, authorized guidance, rollback and corrected stock and expense of 8.00 twice. Quick-create JavaScript remains unverified.
+- **28A** Independent browser QA at `c4e2da9e` reported 65 passing assertions using test-client authentication and CSRF in EN desktop and AR mobile, both operator directions. Rejected stale selections left financial state unchanged. Clear confirmation and reselection passed. Native login and credit UI excluded.
+
+Next verify the fix across real session changes and actual back-forward cache restoration, then independently review the changes. This writer used offline checks only. No activation, publication or deployment.
+
 **December 27 · treatment retry review and checkout evidence.** Draft PR 38 advanced from `d1607f5b` to `c4e2da9e` after review. The following two fixes remain local.
 
 - `3bb85c65` reproduced the saved cost warning after access loss in EN and AR. Treatment create, quick-create and edit now resolve allowed message keys with current permissions after each token rotation. Older message text falls back to generic material guidance. Offline TreatmentRecovery passed in both languages, including translated guidance, revocation and a legacy token. Quick-create checked the session message at the view boundary.
