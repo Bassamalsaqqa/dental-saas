@@ -2406,10 +2406,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             'transaction_id'=>$this->prefix,'transaction_type'=>'invoice','transaction_date'=>'2026-01-01',
             'payment_status'=>'partial','service_type'=>'treatment','amount'=>55,'amount_original'=>55,
             'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','total_amount'=>55,'amount_paid'=>20,'balance_due'=>35,
+            'created_by'=>$this->actor,'created_at'=>'2026-01-01 10:00:00',
         ]);
         $insert('finance_payments',[
             'clinic_id'=>$this->clinic,'finance_id'=>$invoice,'type'=>'payment','amount'=>20,'amount_original'=>20,
-            'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','payment_date'=>'2026-01-01','created_by'=>$this->actor,
+            'currency'=>'ILS','exchange_rate'=>1,'payment_method'=>'cash','payment_date'=>'2026-01-01',
+            'created_at'=>'2026-01-01 10:01:00','created_by'=>$this->actor,
         ]);
         $line = $scope + ['finance_id'=>$invoice,'charge_date'=>'2026-01-01','currency'=>'ILS','status'=>'invoiced'];
         $valid = $insert('clinical_charge_lines',$line + [

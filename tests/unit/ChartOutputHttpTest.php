@@ -236,13 +236,14 @@ final class ChartOutputHttpTest extends \Tests\Support\PhaseBFixture
         $visit = ['examination_id'=>(string)$this->id];
         $signed = $this->signVisit();
         $key = bin2hex(random_bytes(16));
-        $this->submit("$base/download-pdf",$key,$visit)->assertOK();
+        $download = $this->submit("$base/download-pdf",$key,$visit);
         $files = $this->files();
         self::assertCount(1,$files);
         $this->assertArchivedDownload($files[0]);
         $path = WRITEPATH.'uploads/'.$files[0]['file_path'];
         $bytes = file_get_contents($path);
         self::assertNotEmpty($bytes);
+        $this->attachment($download,$files[0],$bytes);
         $this->correctSignedVisit($signed);
         $this->assertPublicationDenied($files[0], $bytes);
         $detail = $this->withSession()->get("/examination/$this->id");
