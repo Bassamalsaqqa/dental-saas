@@ -6,7 +6,7 @@ $missingAdminAccount = !empty($admin_info['account_missing']);
 if ($missingAdminAccount) $adminStateLabel = lang('UI.clinicAdminStateUserMissing');
 $restoreLabel = esc(clinic_review_label((int) $clinic['id'], $clinic['name']));
 $clinicForm=static function($action,$title)use($cl){echo '<form class="studio-form clinic-operation-form" action="'.base_url($action).'" method="'.(str_contains($action, '/admin/') ? 'dialog' : 'post').'" data-clinic-review>
-<h3>'.$title.'</h3>'.csrf_field();};
+'.($title === null ? '' : '<h3>'.$title.'</h3>').csrf_field();};
 $clinicEnd=static function($label,$disabled=false,$admin=false){
 if ($admin && !$disabled) {
     echo '<p class="form-notice" role="status" data-review-unavailable>'.esc(lang('UI.adminReviewUnavailable')).'</p>';

@@ -69,15 +69,18 @@ $expected = static function (array $keys) use ($subscription): void { ?>
     <?php if ($activeTerm && !empty($subscription['id'])): ?>
         <details class="clinic-advanced" <?= $retryOperation === 'extend' || ($renew && !$retryOperation) ? 'open' : '' ?>>
             <summary><?= $extendLabel ?></summary>
-            <?php $clinicForm($clinicRoute . '/subscription/extend', $extendLabel); ?>
+            <?php $clinicForm($clinicRoute . '/subscription/extend', null); ?>
             <?php if ($renew): ?><input type="hidden" name="renew_today" value="1"><?php endif ?>
             <?php $expected(['end_at', 'updated_at']) ?>
-            <div data-review-note>
-                <span hidden><?php $currentTerm() ?> <?= isset($subscription['end_at']) ? esc(lang('SettingsReview.dates')) : '' ?></span>
-                <?php if (!isset($subscription['end_at'])): ?><p class="clinic-note"><?= $cl('UnboundedNote') ?></p><?php endif ?>
+            <div hidden data-term-review="<?= $extendLabel ?>">
+                <span data-term-label="<?= $cl('Plan') ?>"><bdi><?= esc($plan_name ?? '—') ?></bdi> · <bdi dir="ltr">#<?= (int)$subscription['id'] ?></bdi></span>
+                <?php foreach (['start_at'=>'Start', 'end_at'=>'End'] as $field=>$label): ?>
+                    <span data-term-label="<?= $cl($label) ?>"><?php $displayDate($field) ?></span>
+                <?php endforeach ?>
             </div>
+            <?php if (!isset($subscription['end_at'])): ?><p class="clinic-note" data-review-note><?= $cl('UnboundedNote') ?></p><?php endif ?>
             <div class="form-field">
-                <label for="clinic-duration"><?= $cl('Duration') ?></label>
+                <label for="clinic-duration"><?= $cl($renew ? 'NewTerm' : 'Duration') ?></label>
                 <select id="clinic-duration" name="duration" required>
                     <option value=""><?= $cl('ChooseTerm') ?></option>
                     <option value="monthly"><?= $cl('Month') ?></option>

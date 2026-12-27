@@ -8,6 +8,7 @@
     const list = review.querySelector('dl');
     const heading = review.querySelector('h2');
     const actionLabel = heading.textContent.trim();
+    const confirmLabel = proceed.textContent.trim();
     const labels = config.labels || {};
     const excluded = /\/admin\/(assign|replace|designate|restore)$/;
     let pending, approved;
@@ -18,6 +19,10 @@
             rows.push([labels.account, config.account]);
             const source = form.closest('.platform-membership-review');
             if (source) rows.push([labels.clinic_id, source.querySelector('h2').textContent.trim()]);
+        } else if (form.querySelector('[data-term-review]')) {
+            for (const item of form.querySelectorAll('[data-term-label]')) {
+                rows.push([item.dataset.termLabel, item.textContent.trim(), item]);
+            }
         } else {
             rows.push([actionLabel, form.querySelector('h3').textContent.trim()]);
             const person = form.querySelector('[data-review-admin]');
@@ -48,14 +53,24 @@
         const dialog = form.closest('dialog');
         pending = {form, button, dialog, url:form.action, rows, trigger:button || document.activeElement};
         if (account) heading.textContent = form.dataset.accountConfirm;
+        else {
+            const term = form.querySelector('[data-term-review]')?.dataset.termReview;
+            heading.textContent = term || actionLabel;
+            proceed.textContent = term || confirmLabel;
+        }
         review.classList.toggle('is-destructive', /\/(terminate|suspend|cancel|remove)$/.test(new URL(form.action).pathname));
         list.replaceChildren();
-        for (const [key, value] of rows) {
+        for (const [key, value, source] of rows) {
             const term = document.createElement('dt');
             const detail = document.createElement('dd');
             term.textContent = key;
-            detail.textContent = value;
-            detail.dir = 'auto';
+            if (source) {
+                // Preserve the server-rendered bdi boundaries around plan, reference and UTC dates.
+                for (const node of source.childNodes) detail.append(node.cloneNode(true));
+            } else {
+                detail.textContent = value;
+                detail.dir = 'auto';
+            }
             if (account) {
                 const group = document.createElement('div');
                 group.append(term, detail);

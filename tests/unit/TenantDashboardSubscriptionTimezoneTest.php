@@ -611,6 +611,9 @@ final class TenantDashboardSubscriptionTimezoneTest extends CIUnitTestCase
         $result = $this->postWithCsrf("$route/grace", $initial + ['grace_days'=>'2'], $admin);
         $dom = $this->assertSubscriptionFeedback($result, $clinic, 'UI.subscriptionCode_grace_saved', 'status');
         $this->assertSame('1', $dom->evaluate('string(//input[@name="renew_today"]/@value)'));
+        $this->assertSame(lang('UI.renewToday'), $dom->evaluate('string(//*[@data-term-review]/@data-term-review)'));
+        $this->assertSame(lang('Studio.pcNewTerm'), $dom->evaluate('string(//label[@for="clinic-duration"])'));
+        $this->assertCount(2, $dom->query('//*[@data-term-label]/bdi[@dir="ltr" and contains(., " UTC")]'));
         $this->assertSame('2', $dom->evaluate('string(//input[@name="grace_days"]/@value)'));
         $this->assertStringContainsString('Grace period ends', $dom->document->textContent);
         $this->assertSame('GRACE', ClinicSubscriptionModel::evaluateStanding($model->find($id), $now+86399)['reason']);
