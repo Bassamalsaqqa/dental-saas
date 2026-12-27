@@ -22,16 +22,29 @@ namespace App\Services {
             return $GLOBALS['doctors'];
         }
     }
+    class ClinicalVersions {
+        public function page(string $kind, array $row, mixed $requested): ?array {
+            if ($kind !== 'treatment' || $row['clinic_id'] !== 1 || $requested !== null) throw new \Exception('Unexpected version request');
+            return null;
+        }
+    }
+    class ExaminationError {
+        public static function blocked($db, int $clinic, int $exam, bool $lock = true): bool {
+            if (!$exam) return false;
+            if ($clinic !== 1 || !isset($GLOBALS['exams'][$exam])) throw new \Exception('Unscoped examination');
+            return !empty($GLOBALS['exams'][$exam]['entered_in_error']);
+        }
+    }
     class RecoveryContext extends ClinicalAppointmentContextService {
         public function __construct() { parent::__construct(new \CodeIgniter\Database\BaseConnection()); }
         public function billed(...$args): bool { return $GLOBALS['locked']; }
-        public function correction(int $clinic, string $kind, int $id, array $locked, array $input): array {
+        public function correction(int $clinic, string $kind, int $id, array $locked, array $input, bool $completedAmendment = false): array {
             if (isset($GLOBALS['corrections'])) {
                 ++$GLOBALS['corrections'];
                 // Stop the synthetic writer before any mutation.
                 throw new \App\Libraries\RecordChanged();
             }
-            return parent::correction($clinic, $kind, $id, $locked, $input);
+            return parent::correction($clinic, $kind, $id, $locked, $input, $completedAmendment);
         }
         public function resolve($clinic, $patient, $id): ?array {
             if ($id === '' || $id === null) return null;

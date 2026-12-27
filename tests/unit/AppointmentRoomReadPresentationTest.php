@@ -76,7 +76,10 @@ final class AppointmentRoomReadPresentationTest extends TestCase
             $dom=new \DOMDocument(); @$dom->loadHTML(implode("\n",$lines)); $xp=new \DOMXPath($dom);
             $room=$xp->query('//*[@data-visit-id="101"]//small[contains(@class,"resource-room")]');
             self::assertSame(1,$room->length);
-            self::assertStringContainsString('#4 - Recorded <room>',$room->item(0)->textContent);
+            self::assertSame('Recorded <room>', $room->item(0)->textContent);
+            $reference = '//*[@data-visit-id="101"]//small[contains(@class,"resource-reference")]/bdi[2]';
+            self::assertSame('#4 - Recorded <room>', $xp->evaluate('string('.$reference.')'));
+            self::assertSame('#4 - Recorded <room>', $xp->evaluate('string(//*[@data-visit-id="101"]/@data-room)'));
             self::assertSame(0,$xp->query('//room')->length);
         }
     }

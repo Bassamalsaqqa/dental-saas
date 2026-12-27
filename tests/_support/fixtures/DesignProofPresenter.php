@@ -6,7 +6,9 @@
 if (PHP_SAPI !== 'cli') exit(2);
 
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
+require_once APPPATH.'Helpers/navigation_helper.php';
 require_once APPPATH.'Libraries/StudioContext.php';
+require_once APPPATH.'Libraries/PatientRegistrationKey.php';
 $locale = ($argv[1] ?? 'en') === 'ar' ? 'ar' : 'en';
 $direction = $argv[2] ?? 'direction-3'; // direction-1 (Baseline), direction-2 (Card Surfaces), direction-3 (Operator Clarity)
 $state = $argv[3] ?? 'default'; // default, validation-error, intake-dialog
@@ -90,7 +92,7 @@ function asset_version($path) {
 function helper($name) {}
 
 function config($name) {
-    return (object) ['enabled' => false, 'CSPEnabled' => false];
+    return (object) ['enabled' => false, 'CSPEnabled' => false, 'expiration' => 7200];
 }
 
 function service($name) {
@@ -143,6 +145,11 @@ function session($key = null) {
         private array $d;
         public function __construct(array $d) { $this->d = $d; }
         public function get($k = null) { return $k ? ($this->d[$k] ?? null) : $this->d; }
+        private static array $temp = [];
+        public function getTempKeys(): array { return array_keys(self::$temp); }
+        public function getTempdata($key) { return self::$temp[$key] ?? null; }
+        public function setTempdata($key, $value, $ttl): void { self::$temp[$key] = $value; }
+        public function removeTempdata($key): void { unset(self::$temp[$key]); }
         public function getFlashdata($k = null) { return null; }
     };
 }

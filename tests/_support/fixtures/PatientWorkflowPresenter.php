@@ -9,6 +9,7 @@ require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/ImpersonationVisit.php';
+require_once APPPATH.'Services/PatientLedgerActions.php';
 require_once APPPATH.'Services/ReceiptAllocation.php';
 require_once APPPATH.'Libraries/FormRetry.php';
 require_once APPPATH.'Services/ReceiptDraft.php';
@@ -34,6 +35,7 @@ function lang($key, $args = []) {
     foreach ($args as $k => $v) $value = str_replace('{' . $k . '}', (string) $v, $value);
     return $value;
 }
+function site_url($path = '') { return base_url($path); }
 function base_url($path = '') {
     return 'http://127.0.0.1:57526/' . ltrim($path, '/');
 }

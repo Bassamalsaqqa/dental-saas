@@ -62,8 +62,9 @@ if (in_array($scenario, ['user-show', 'user-paused', 'user-staff'], true)) {
         $current_user = (object)['id' => 1];
         $membership_status = 'active';
         $is_self = false;
-        $canViewFinance = true;
-        $canEditFinance = true;
+        $teamFinance = true;
+        $canEditTeamFinance = true;
+        $effectiveAccess = [];
         $canEditUsers = true;
         $canDeleteUsers = false;
         $provider_finance_summary = ['provider_share_total' => 1000, 'provider_paid_total' => 600, 'provider_balance_total' => 400, 'payout_count' => 3];
