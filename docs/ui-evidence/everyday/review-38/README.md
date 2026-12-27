@@ -42,3 +42,14 @@ The matched series used 30 warm requests per route and revision after two exclus
 | Transactions | 31.61 → 40.78 (+29.0%) | 132.17 → 127.05 | 18.73 → 17.93 |
 
 The matched launcher configured CLI OPcache off. Early alternating SQL trials mixed cached PHP versions and were discarded. The controlled rerun explicitly disabled OPcache. Compare only within each series. HTTP includes the safety probe and client overhead. SQL sums recorded query durations. Shared-host load and evolving caches limit interpretation. These measurements establish neither browser readiness nor production or current-head performance.
+
+### Empty patient statement
+
+A manager opened the synthetic Orchard Empty account for all dates. At `2d478048` the statement warned that the balance could not be verified despite an empty history. At `4b06e0e9` it showed a net balance, outstanding invoices and available credit of 0.00 ILS. The account totals and empty transaction lists stayed the same.
+
+| View | Before · `2d478048` | After · `4b06e0e9` |
+| --- | --- | --- |
+| English desktop, 1366 × 900 | [Balance verification warning above zero totals](before-manager-en-4-screen.png) | [Net balance, outstanding invoices and credit each show 0.00 ILS](after-manager-en-4-screen.png) |
+| Arabic mobile, RTL, 390 × 844 | [تعذّر تأكيد الرصيد رغم خلوّ الحساب من المعاملات](before-manager-ar-4-screen.png) | [صافي الرصيد والمتبقي على الفواتير والرصيد المتاح كلها صفر بالشيكل](after-manager-ar-4-screen.png) |
+
+The comparison covered 48 English and Arabic outputs across screen text, print text and CSV. All six current empty outputs showed zero. The 42 control outputs matched their baselines byte for byte. These images predate the audit query and strict currency checks. See the [work register](../../../WORK_PROGRAM.md) for the subsequent MariaDB results.
