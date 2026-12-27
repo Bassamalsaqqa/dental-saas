@@ -9465,8 +9465,16 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         ]);
 
         $finance = new \App\Models\FinanceModel($this->db);
+        $read = new \App\Services\FinanceObligationReadService($this->db);
         foreach (['2026-11-30' => 0.0, '2026-12-02' => 25.0, '2026-12-05' => 95.0, '2026-12-08' => 75.0] as $day => $expected) {
             self::assertSame($expected, $finance->getAccountsReceivableAgingSummaryByClinic($this->clinic, $day)['total_balance_due']);
+            $summary = $read->summary($this->clinic, $day, true, '2026-11-21');
+            self::assertSame($day < '2026-12-08' ? 120.0 : 100.0, $summary['billed']);
+            $rows = $read->detail($this->clinic, $day, true, 1);
+            self::assertSame($expected > 0 ? [$id] : [], array_map('intval', array_column($rows, 'id')));
+            if ($expected > 0) {
+                self::assertSame($expected, (float) $rows[0]['balance_due']);
+            }
         }
         self::assertSame(0.0, $finance->getAccountsReceivableAgingSummaryByClinic($this->otherClinic, '2026-12-08')['total_balance_due']);
     }

@@ -398,6 +398,10 @@ final class FinanceObligationReadService
         foreach (self::BUCKETS as $name => $condition) {
             $columns[] = "COALESCE(SUM(CASE WHEN {$open} AND {$condition} THEN remaining ELSE 0 END),0) {$name}";
         }
+        // The maximum LIMIT prevents MariaDB from merging this projection, so buckets reuse computed balances.
+        $billing = $receivable && $billedFrom !== null ? ', transaction_date, created_at, gross, credits' : '';
+        $sql = "SELECT history_unknown, payment_status, remaining, booked_currency, days{$billing}
+                FROM ({$sql}) positions LIMIT 18446744073709551615";
         $row = $this->db->query('SELECT ' . implode(', ', $columns) . " FROM ({$sql}) balances")->getRowArray();
         if (isset($row['billing_gaps'])) {
             $row['billed'] = $row['billing_gaps'] ? null : (float)$row['billed'];
@@ -458,14 +462,17 @@ final class FinanceObligationReadService
                 s.name supplier_name, s.contact_person supplier_contact_person, s.phone supplier_phone, s.email supplier_email';
             $join = 'LEFT JOIN ' . $this->table('suppliers') . " s ON s.clinic_id={$clinic} AND s.id=a.supplier_id";
         }
+        // For invoices, skip historical evidence checks on settled balances before pagination.
+        $eligible = $receivable
+            ? "COALESCE(a.payment_status,'')<>'cancelled' AND CASE WHEN a.remaining>0 THEN a.history_unknown=0 AND a.booked_currency={$base} ELSE 0 END"
+            : "a.history_unknown=0 AND COALESCE(a.payment_status,'')<>'cancelled' AND a.remaining>0 AND a.booked_currency={$base}";
         $rows = $this->db->query("SELECT {$select}, a.booked_currency, a.gross total_amount, a.remaining balance_due,
                     a.effective_due due_date, a.transaction_date, a.created_at, a.days,
                     CASE WHEN a.remaining<a.gross THEN 'partial'
                          WHEN a.days>0 THEN 'overdue' ELSE 'pending' END payment_status,
                     a.gross-a.remaining amount_paid
                 FROM ({$sql}) a {$join}
-                WHERE a.history_unknown=0 AND COALESCE(a.payment_status,'')<>'cancelled' AND a.remaining>0
-                    AND a.booked_currency={$base}
+                WHERE {$eligible}
                 ORDER BY a.effective_due, a.id LIMIT {$limit} OFFSET {$offset}")->getResultArray();
         foreach ($rows as &$row) {
             $days = (int) $row['days'];
