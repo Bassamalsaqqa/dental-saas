@@ -105,9 +105,10 @@ final class ControlPlaneOnboardingBehaviorTest extends CIUnitTestCase
         $service = new OnboardingService();
         $model = $this->createMock(SettingsModel::class);
         $invalid = [['default_currency'=>null], ['default_currency'=>['USD']], ['default_appointment_duration'=>false],
+            ['default_timezone'=>'Unknown/Place'], ['default_working_hours_end'=>'08:00'],
             ['default_appointment_duration'=>'1.5'], ['default_working_days'=>'monday'], ['default_working_days'=>[['monday']]]];
         $model->expects(self::exactly(count($invalid) + 1))->method('globalValues')->willReturnOnConsecutiveCalls(...array_merge($invalid, [
-            ['default_currency' => 'USD', 'default_appointment_duration' => 45.0, 'default_working_days' => ['sunday']]
+            ['default_currency' => 'USD', 'default_appointment_duration' => 45.0, 'default_working_days' => ['sunday','sunday'], 'default_working_hours_start'=>'9:00']
         ]));
         (new \ReflectionProperty($service, 'settingsModel'))->setValue($service, $model);
         $before = $this->counts();

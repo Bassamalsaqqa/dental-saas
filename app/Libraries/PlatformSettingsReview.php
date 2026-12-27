@@ -6,7 +6,7 @@ namespace App\Libraries;
 final class PlatformSettingsReview
 {
     public const CLINIC_RULES = [
-        'default_timezone' => 'required',
+        'default_timezone' => 'required|timezone',
         'default_date_format' => 'required|in_list[Y-m-d,m/d/Y,d/m/Y]',
         'default_time_format' => 'required|in_list[24,12]',
         'default_currency' => 'required|in_list[ILS,USD,JOD,EUR,GBP]',
@@ -45,6 +45,15 @@ final class PlatformSettingsReview
     ];
 
     public const EMAIL = ['name', 'slug', 'subject', 'body_html', 'body_text', 'status'];
+
+    /** Compare normalized local clock values, including legacy single-digit hours. */
+    public static function orderedHours(array &$values): bool
+    {
+        foreach (['default_working_hours_start', 'default_working_hours_end'] as $key) {
+            $values[$key] = str_pad($values[$key], 5, '0', STR_PAD_LEFT);
+        }
+        return $values['default_working_hours_start'] < $values['default_working_hours_end'];
+    }
 
     public static function revision(string $section, array $stored): string
     {

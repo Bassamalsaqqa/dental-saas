@@ -151,6 +151,7 @@ return [
     'event_clinic_system_settings_update' => 'تعديل تفضيلات العيادة',
     'event_doctor_details' => 'تعديل بيانات طبيب',
     'event_doctor_disable' => 'تم تعليق دخول الطبيب',
+    'event_doctor_payroll_link' => 'تم ربط الطبيب بملف الراتب',
     'event_doctor_grant' => 'تم تفعيل دخول الطبيب',
     'event_doctor_resume' => 'أُعيد تفعيل دخول الطبيب',
     'event_doctor_scheduling_settings_update' => 'تم تعديل ساعات العمل',

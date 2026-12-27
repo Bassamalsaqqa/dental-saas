@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Libraries\ApiRuntimeContext;
 use CodeIgniter\Database\BaseConnection;
 
 /** Each tab reads its source directly. A patient is listed once across permitted sources. */
@@ -25,11 +26,12 @@ final class DoctorWorkspace
 
     private function canLink(int $clinic): bool
     {
-        return $clinic > 0 && $clinic === (int) session('active_clinic_id') && !session('global_mode')
-            && !session('is_impersonating') && !session('impersonated_clinic_id')
-            && has_permission('users', 'view') && has_permission('users', 'edit')
-            && has_permission('finance', 'view') && has_permission('finance', 'edit')
-            && (new PermissionService($this->db))->maySeeTeamEarnings((int)session('user_id'))
+        $actor = (int) session('user_id');
+        $permissions = new PermissionService($this->db);
+        return ApiRuntimeContext::getUserId() === null && ApiRuntimeContext::getClinicId() === null
+            && $permissions->allowsClinicWork($actor, $clinic) && $permissions->maySeeTeamEarnings($actor)
+            && $permissions->hasPermission($actor, 'users', 'view') && $permissions->hasPermission($actor, 'users', 'edit')
+            && $permissions->hasPermission($actor, 'finance', 'view') && $permissions->hasPermission($actor, 'finance', 'edit')
             && (new FinanceEmployeePayees($this->db))->writable();
     }
 
@@ -40,11 +42,8 @@ final class DoctorWorkspace
         }
         try {
             $this->db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinic]);
-            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor, $doctor]);
-            $permissions = new PermissionService($this->db);
-            if ((int) session('user_id') !== $actor || !$permissions->maySeeTeamEarnings($actor)
-                || !$permissions->hasPermission($actor, 'users', 'edit') || !$permissions->hasPermission($actor, 'users', 'view')
-                || !$permissions->hasPermission($actor, 'finance', 'edit') || !$permissions->hasPermission($actor, 'finance', 'view')) {
+            SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor, $doctor], platform: session('is_impersonating') === true);
+            if ((int) session('user_id') !== $actor || !$this->canLink($clinic)) {
                 $this->db->transRollback();
                 return false;
             }
@@ -63,7 +62,10 @@ final class DoctorWorkspace
             if (!$person || !$payee || $taken || !$this->db->table('clinic_doctor_employees')->insert([
                 'clinic_id' => $clinic, 'user_id' => $doctor, 'employee_id' => $employee,
                 'linked_by' => $actor, 'linked_at' => date('Y-m-d H:i:s'),
-            ]) || !$this->db->transStatus() || !$this->db->transCommit()) {
+            ]) || !(new ControlPlaneAuditService(new \App\Models\ControlPlaneAuditModel($this->db)))->logEvent('doctor_payroll_link', [
+                'actor_user_id'=>$actor, 'route'=>"/users/$doctor/employee", 'method'=>'POST',
+                'metadata'=>['clinic_id'=>$clinic, 'target_user_id'=>$doctor, 'employee_id'=>$employee],
+            ], true) || !$this->db->transStatus() || !$this->db->transCommit()) {
                 $this->db->transRollback();
                 return false;
             }

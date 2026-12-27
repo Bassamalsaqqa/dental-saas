@@ -34,9 +34,7 @@
 <strong>
 <?= esc($viewedUser->email ?? lang('DoctorScheduleSettings.noLogin')) ?>
 </strong>
-<p dir="ltr">
-<?= esc($viewedUser->phone??'') ?>
-</p>
+<?php if (!empty($viewedUser->phone)): ?><p dir="ltr"><?= esc($viewedUser->phone) ?></p><?php endif ?>
 <div class="account-groups">
 <?php if (empty($viewed_user_roles)): ?><span><?= esc(lang('UserRole.unknownRole')) ?></span><?php endif ?>
 <?php foreach(($viewed_user_roles??[]) as $role): ?>
@@ -56,38 +54,37 @@
 <?= esc(lang('DoctorScheduleSettings.loginOff')) ?>
 </span>
 <?php endif; ?>
-<span>#<?= (int)$viewedUser->id ?>
-</span>
+
 </div>
 </section>
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <?php if (!empty($localDoctor)): ?>
-    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin]) ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'manageLogin'=>$manageLogin, 'grantRetry'=>$grantRetry ?? false]) ?>
 <?php elseif (!empty($workspace)): ?>
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
 <?php endif ?>
 <div class="staff-profile-layout">
-<section class="form-section">
-<header>
-<h2>
-<?= esc(lang('UserRole.userInformation')) ?>
-</h2>
-</header>
+<?php
+$created = $viewedUser->created_on ?? $viewedUser->created_at ?? null;
+$facts = [
+    'department' => $departments[$viewedUser->department ?? ''] ?? $viewedUser->department ?? '',
+    'hireDate' => !empty($viewedUser->hire_date) ? formatDate((string)$viewedUser->hire_date) : '',
+    'createdColon' => $created ? formatDateTime($created) : '',
+    'lastLoginColon' => !empty($viewedUser->last_login) ? formatDateTime($viewedUser->last_login) : '',
+    'lastIpColon' => !empty($viewedUser->last_login) ? ($viewedUser->ip_address ?? '') : '',
+];
+if ($facts = array_filter($facts)): ?>
+<details class="form-section staff-account-info">
+<summary><?= esc(lang('UserRole.userInformation')) ?> <bdi dir="ltr">#<?= (int)$viewedUser->id ?></bdi></summary>
 <dl class="account-facts">
-<?php $created=$viewedUser->created_on??$viewedUser->created_at??null;$lastLogin=$viewedUser->last_login??null;foreach([['department',($departments??[])[$viewedUser->department??'']??($viewedUser->department??lang('UserRole.na'))],['hireDate',!empty($viewedUser->hire_date)?formatDate((string)$viewedUser->hire_date):lang('UserRole.na')],['createdColon',$created?formatDateTime($created):lang('UserRole.na')],['lastLoginColon',$lastLogin?formatDateTime($lastLogin):lang('UserRole.never')],['lastIpColon',$viewedUser->ip_address??lang('UserRole.na')]] as [$label,$value]): ?>
-<div>
-<dt>
-<?= esc(lang('UserRole.'.$label)) ?>
-</dt>
-<dd>
-<?= esc($value) ?>
-</dd>
-</div>
-<?php endforeach; ?>
+<?php foreach ($facts as $label=>$value): ?>
+    <div><dt><?= esc(lang('UserRole.'.$label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+<?php endforeach ?>
 </dl>
-</section>
+</details>
+<?php endif ?>
 <section class="form-section">
 <header>
 <h2>
@@ -154,8 +151,7 @@
     </section>
 <?php else: ?>
 <?php
-    $payrollContextBlocked = (bool) (session('global_mode') || session('is_impersonating') || session('impersonated_clinic_id'));
-    $canLinkPayroll = !empty($schedule_provider) && !$payrollContextBlocked && $canEditUsers && $canEditFinance && isset($payroll['available']);
+    $canLinkPayroll = !empty($schedule_provider) && ($payrollContextBlocked ?? true) === false && $canEditUsers && $canEditFinance && isset($payroll['available']);
 ?>
 <?php if ($canLinkPayroll): ?>
     <form method="post" class="form-section" action="<?= site_url('users/'.(int) $viewedUser->id.'/employee') ?>">
@@ -181,7 +177,7 @@
     <?php endif ?>
 <?php elseif (!empty($schedule_provider)): ?>
     <?php
-        $payrollRestrictionKey = $payrollContextBlocked
+        $payrollRestrictionKey = ($payrollContextBlocked ?? true)
             ? 'DoctorScheduleSettings.payrollLinkContextBlocked'
             : (!$canEditUsers || !$canEditFinance
                 ? 'DoctorScheduleSettings.payrollLinkPermissionDenied'

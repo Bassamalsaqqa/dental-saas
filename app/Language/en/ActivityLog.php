@@ -151,6 +151,7 @@ return [
     'event_clinic_system_settings_update' => 'Clinic preferences updated',
     'event_doctor_details' => 'Doctor details updated',
     'event_doctor_disable' => 'Doctor sign-in suspended',
+    'event_doctor_payroll_link' => 'Doctor linked to salary record',
     'event_doctor_grant' => 'Doctor sign-in enabled',
     'event_doctor_resume' => 'Doctor sign-in restored',
     'event_doctor_scheduling_settings_update' => 'Working hours changed',

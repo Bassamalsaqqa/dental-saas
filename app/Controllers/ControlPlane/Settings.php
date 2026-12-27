@@ -570,10 +570,13 @@ class Settings extends BaseController
             $days = $this->request->getPost('default_working_days') ?? [];
             $allowed = Review::WEEK;
             $values['default_working_days'] = is_array($days)
-                ? array_values(array_intersect(array_filter($days, 'is_string'), $allowed)) : [];
+                ? array_values(array_unique(array_intersect(array_filter($days, 'is_string'), $allowed))) : [];
         }
         if (!$this->validateData($values, $rules)) {
             return $this->invalid($section, $values, array_keys($this->validator->getErrors()));
+        }
+        if ($section === 'Hours' && !Review::orderedHours($values)) {
+            return $this->invalid($section, $values, ['default_working_hours_start', 'default_working_hours_end']);
         }
         foreach ($defaults as $key => $default) {
             if (is_int($default)) {

@@ -94,6 +94,9 @@ final class AppointmentTransitionRoutingHttpTest extends PhaseBFixture
             $token = BookingDraft::issue(['step' => 'doctor'], $operator);
             self::assertNotNull(BookingDraft::pendingKey($token, $operator, 'doctor'));
             self::assertNull(BookingDraft::pendingKey($token, $this->actor));
+            \App\Libraries\ApiRuntimeContext::setClinicId($this->clinic);
+            try { self::assertNull(BookingDraft::pendingKey($token, $operator)); }
+            finally { \App\Libraries\ApiRuntimeContext::clear(); }
             $visit = session('impersonation_visit');
             session()->set('impersonation_visit', ['id' => bin2hex(random_bytes(16))] + $visit);
             self::assertNull(BookingDraft::pendingKey($token, $operator));

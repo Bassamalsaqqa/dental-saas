@@ -34,14 +34,18 @@ if ($failure): ?>
 </form>
 <?php if ($manageLogin): ?>
     <?php $intent = !$person->email ? 'grant' : ($person->active ? 'disable' : 'resume'); ?>
-    <form class="studio-form form-section" method="post" action="<?= esc($action, 'attr') ?>">
+    <?php if ($intent === 'grant'): ?>
+        <details class="form-section staff-account-info" <?= !empty($grantRetry) ? 'open' : '' ?>>
+            <summary><?= esc(lang('DoctorScheduleSettings.withLogin')) ?></summary>
+    <?php endif ?>
+    <form class="studio-form <?= $intent === 'grant' ? '' : 'form-section' ?>" method="post" action="<?= esc($action, 'attr') ?>">
         <?= csrf_field() ?>
         <?= view('components/studio_context') ?>
         <input type="hidden" name="doctor_action" value="<?= $intent ?>">
         <?php if ($intent === 'grant'): ?>
-            <h2><?= esc(lang('DoctorScheduleSettings.withLogin')) ?></h2>
             <?= view('users/partials/doctor_credentials', ['optional'=>false, 'doctorRetry'=>['errors'=>$errors]]) ?>
         <?php endif ?>
         <button class="button secondary" type="submit"><?= esc(lang('DoctorScheduleSettings.'.$intent)) ?></button>
     </form>
+    <?php if ($intent === 'grant'): ?></details><?php endif ?>
 <?php endif ?>

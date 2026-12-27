@@ -7,6 +7,7 @@ final class BookingDraft
 {
     public static function canResume(int $actor): bool
     {
+        if (ApiRuntimeContext::getUserId() !== null || ApiRuntimeContext::getClinicId() !== null) return false;
         $clinic = (int)session('active_clinic_id');
         if ($clinic <= 0 || $actor <= 0 || $actor !== (int)session('user_id') || session('global_mode')) return false;
         if (session('is_impersonating') || session('impersonated_clinic_id')) {

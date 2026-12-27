@@ -109,6 +109,7 @@ namespace App\Controllers {
 namespace {
     if (PHP_SAPI !== 'cli') exit(2);
     define('APPPATH', dirname(__DIR__, 2).'/app/');
+    require_once APPPATH.'Libraries/ApiRuntimeContext.php';
     require_once APPPATH.'Libraries/StudioContext.php';
     require_once APPPATH.'Libraries/PatientRegistrationKey.php';
     function config($name) {

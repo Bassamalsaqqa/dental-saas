@@ -5,6 +5,7 @@ define('APPPATH', dirname(__DIR__, 3).'/app/');
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
 require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/AppointmentRoomLabel.php';
+require_once APPPATH.'Libraries/ApiRuntimeContext.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/StudioContext.php';
 require_once APPPATH.'Libraries/PatientRegistrationKey.php';

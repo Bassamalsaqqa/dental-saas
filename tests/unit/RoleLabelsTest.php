@@ -53,6 +53,7 @@ final class RoleLabelsTest extends TestCase
         $shared = ['id'=>11, 'clinic_id'=>null] + $common;
         $local = ['id'=>29, 'clinic_id'=>7] + $common;
         $standard = ['id'=>34, 'clinic_id'=>null, 'is_system'=>1, 'name'=>'Doctor', 'slug'=>'doctor', 'is_active'=>1];
+        self::assertSame($doctor, (new RoleLabels([['name'=>'doctor'] + $standard], true))->name($standard));
         $hidden = ['id'=>40, 'clinic_id'=>null, 'slug'=>'super_admin'] + $common;
         $inactive = ['id'=>45, 'clinic_id'=>7, 'is_active'=>0, 'name'=>'Former'] + $common;
         $rows = [$shared, $local, $standard, $hidden, $inactive];

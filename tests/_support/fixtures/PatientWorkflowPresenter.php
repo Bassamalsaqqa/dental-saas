@@ -4,6 +4,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('APPPATH', dirname(__DIR__, 3) . '/app/');
 require_once APPPATH.'Libraries/PatientAttachmentCatalog.php';
 require_once APPPATH.'Libraries/ProviderDisplayLabel.php';
+require_once APPPATH.'Libraries/ApiRuntimeContext.php';
 require_once APPPATH.'Libraries/BookingDraft.php';
 require_once APPPATH.'Libraries/AppointmentLabels.php';
 require_once APPPATH.'Libraries/StudioContext.php';

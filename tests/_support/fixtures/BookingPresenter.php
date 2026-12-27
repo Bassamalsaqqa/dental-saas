@@ -27,6 +27,7 @@ function has_permission($module, $action) {
     if ($module === 'appointments' && $GLOBALS['scenario'] === 'create-only') return $action === 'create';
     if ($module === 'appointments' && $action === 'view' && $GLOBALS['scenario'] !== 'setup-reader') return true;
     return in_array($GLOBALS['scenario'],['setup-both','setup-room','setup-doctor','settings','user-show','user-paused','user-staff'],true); }
+require_once APPPATH.'Libraries/ApiRuntimeContext.php';
 require APPPATH.'Libraries/BookingDraft.php';
 require APPPATH.'Libraries/StudioContext.php';
 function session($key = null) {

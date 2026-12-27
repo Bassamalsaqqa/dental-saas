@@ -98,6 +98,11 @@ class Users extends BaseController
         ]);
     }
 
+    private function inClinic(int $clinic): bool
+    {
+        return $this->permissionService->allowsClinicWork((int) $this->ionAuth->getUserId(), $clinic);
+    }
+
     public function index()
     {
         try {
@@ -161,6 +166,7 @@ class Users extends BaseController
         $query = array_filter($data['filters'] ?? [], static fn($value) => $value !== '' && $value !== 0);
         if (($data['page'] ?? 1) > 1) $query['page'] = (int) $data['page'];
         $path = $query ? 'users?'.http_build_query($query, '', '&', PHP_QUERY_RFC3986) : 'users';
+        $data['inClinic'] = $this->inClinic((int) $clinicId);
         $data['staffDirectory'] = DirectoryReturn::normalize($path, ['users']) ?? 'users';
         return $this->staffForm('index', 'users', $data);
     }
@@ -185,6 +191,7 @@ class Users extends BaseController
                 }
                 return $result;
             });
+        if ($view === 'show') $data['grantRetry'] = ($retry['doctorAction'] ?? '') === 'grant';
         if ($retry !== null) {
             $data['languageRetry'] = $retry['languageRetry'];
             if (isset($retry['return_to']) && has_permission('users','view')) {
@@ -303,6 +310,17 @@ class Users extends BaseController
             : null;
     }
 
+    private const CONTACT_RULES = [
+        'first_name' => ['label' => 'UserRole.firstName', 'rules' => 'required|string|min_length[2]|max_length[50]'],
+        'last_name' => ['label' => 'UserRole.lastName', 'rules' => 'required|string|min_length[2]|max_length[50]'],
+        'phone' => ['label' => 'UserRole.phone', 'rules' => 'permit_empty|string|min_length[10]|max_length[20]'],
+    ];
+    private const LOGIN_RULES = [
+        'email' => ['label' => 'UserRole.email', 'rules' => 'required|string|valid_email|max_length[254]'],
+        'password' => ['label' => 'UserRole.password', 'rules' => 'required|string|min_length[8]|max_length[255]'],
+        'password_confirm' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[password]'],
+    ];
+
     public function store()
     {
         $clinicId = (int) (session()->get('active_clinic_id') ?? 0);
@@ -315,14 +333,8 @@ class Users extends BaseController
             return redirect()->to(base_url('profile'))->with('error', lang('UserRole.membershipOperationDenied'));
         }
 
-        $rules = [
-            'first_name' => ['label' => 'UserRole.firstName', 'rules' => 'required|min_length[2]|max_length[50]'],
-            'last_name' => ['label' => 'UserRole.lastName', 'rules' => 'required|min_length[2]|max_length[50]'],
-            'email' => ['label' => 'UserRole.email', 'rules' => 'required|valid_email'],
-            'password' => ['label' => 'UserRole.password', 'rules' => 'required|string|min_length[8]|max_length[255]'],
-            'password_confirm' => ['label' => 'UserRole.confirmPassword', 'rules' => 'required|string|matches[password]'],
+        $rules = self::CONTACT_RULES + [
             'role' => ['label' => 'UserRole.role', 'rules' => 'required|integer'],
-            'phone' => ['label' => 'UserRole.phone', 'rules' => 'permit_empty|min_length[10]|max_length[20]'],
             'department' => ['label' => 'UserRole.department', 'rules' => 'permit_empty|max_length[100]'],
             'hire_date' => ['label' => 'UserRole.hireDateRequired', 'rules' => 'permit_empty|string'],
         ];
@@ -335,9 +347,7 @@ class Users extends BaseController
         }
         $doctorOnly = $returnToHours || $this->request->getPost('from') === 'doctors';
         $withoutLogin = $doctorOnly && $this->request->getPost('with_login') !== '1';
-        if ($withoutLogin) {
-            unset($rules['email'], $rules['password'], $rules['password_confirm']);
-        }
+        if (!$withoutLogin) $rules += self::LOGIN_RULES;
         if (!$this->validateCredentialForm($rules)) {
             return $this->retryCreate($doctorOnly, $bookingKey, 'errors', $this->validator->getErrors());
         }
@@ -480,7 +490,7 @@ class Users extends BaseController
         }
         $localDoctor = $manageLogin = false;
         if ($scheduleProvider && !$isSelf && $workspace['tab'] === 'profile' && has_permission('users', 'edit')
-            && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')) {
+            && $this->inClinic((int) $clinicId)) {
             $members = new ClinicMembershipService();
             $localDoctor = $members->localDoctor((int) $clinicId, (int) $id);
             $manageLogin = $localDoctor && has_permission('users','create')
@@ -488,6 +498,7 @@ class Users extends BaseController
         }
         $data = [
             'localDoctor' => $localDoctor,
+            'payrollContextBlocked' => $canViewFinance && !$this->inClinic((int) $clinicId),
             'manageLogin' => $manageLogin,
             'workspace' => $workspace,
             'commissionMember' => $scheduleProvider && $canViewFinance && isset($membership['earning_basis'])
@@ -505,7 +516,7 @@ class Users extends BaseController
             'is_self' => $isSelf,
             'membership_status' => $membershipStatus,
             'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
-                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && $this->inClinic((int) $clinicId)
                 && (new ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
             'teamFinance' => $canViewFinance,
@@ -526,10 +537,8 @@ class Users extends BaseController
     {
         $action = $this->request->getPost('doctor_action');
         $rules = match ($action) {
-            'details' => ['first_name'=>'required|string|min_length[2]|max_length[50]',
-                'last_name'=>'required|string|min_length[2]|max_length[50]', 'phone'=>'permit_empty|string|min_length[10]|max_length[20]'],
-            'grant' => ['email'=>'required|string|valid_email|max_length[254]', 'password'=>'required|string|min_length[8]|max_length[255]',
-                'password_confirm'=>'required|string|matches[password]'],
+            'details' => self::CONTACT_RULES,
+            'grant' => self::LOGIN_RULES,
             default => [],
         };
         $back = site_url("users/$id?tab=profile");
@@ -620,7 +629,7 @@ class Users extends BaseController
             'is_self' => false,
             'membership_status' => $membershipStatus,
             'rosterReturn' => $membershipStatus === 'inactive' && $user->email && !$user->active
-                && !session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')
+                && $this->inClinic((int) $clinicId)
                 && (new ClinicMembershipService())->canReturnWithoutLogin((int) $clinicId, (int) $id),
             'is_globally_disabled' => $user->is_globally_disabled,
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['users']),

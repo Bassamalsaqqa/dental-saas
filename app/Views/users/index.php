@@ -21,7 +21,7 @@
 </a>
 <?php endif; ?>
 <?php if($v4Can('users','create')): ?>
-<?php if (!session('global_mode') && !session('is_impersonating') && !session('impersonated_clinic_id')): ?>
+<?php if (!empty($inClinic)): ?>
 <a class="button secondary" href="<?= base_url('users/create?from=doctors') ?>"><?= esc(lang('DoctorScheduleSettings.addDoctor')) ?></a>
 <?php endif ?>
 <a class="button primary" data-native-create="users-create-dialog" href="<?= esc(workflow_context_url('users/create', $staffDirectory ?? 'users')) ?>">

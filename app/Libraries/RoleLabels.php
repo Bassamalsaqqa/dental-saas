@@ -16,7 +16,7 @@ final class RoleLabels
         foreach ($roles as $role) {
             $id = (int) $role['id'];
             $name = (string) $role['name'];
-            if ($translateDoctor && $role['slug'] === 'doctor' && $name === 'Doctor') {
+            if ($translateDoctor && $role['slug'] === 'doctor' && strcasecmp(trim($name), 'Doctor') === 0) {
                 $name = lang('UserRole.doctor');
             }
             $this->names[$id] = $name;

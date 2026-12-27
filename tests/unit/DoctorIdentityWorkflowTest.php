@@ -42,7 +42,7 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         if (isset($this->payroll)) config('ClinicOperations')->employeeSalaryPayees = $this->payroll;
         if (isset($this->actor)) {
             $this->db->table('control_plane_audits')->where('actor_user_id', $this->actor)
-                ->whereIn('event_type', ['doctor_scheduling_settings_update', 'schedule_impact_bundle_part', 'clinic_room_create', 'clinic_room_retire', 'clinic_room_preference'])->delete();
+                ->whereIn('event_type', ['doctor_scheduling_settings_update', 'schedule_impact_bundle_part', 'clinic_room_create', 'clinic_room_retire', 'clinic_room_preference','doctor_payroll_link'])->delete();
         }
         if (isset($this->clinic)) {
             foreach (['examinations','prescriptions','clinic_doctor_employees','clinic_employees'] as $table) {
@@ -336,18 +336,51 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         return \App\Services\MembershipReview::roles([$row], $this->db)[$role];
     }
 
-    public function testDoctorProfileAndLoginStayOnTheSameMembership(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function testDoctorProfileAndLoginStayOnTheSameMembership(bool $support): void
+    {
+        $actor = $support ? $this->platformOperator() : $this->actor;
+        try {
+            if ($support) $this->openPlatformVisit($actor);
+            $this->exerciseDoctorLogin($actor);
+        } finally {
+            if ($support) $this->db->table('control_plane_audits')->where('actor_user_id', $actor)->delete();
+        }
+    }
+
+    private function exerciseDoctorLogin(int $actor): void
     {
         $member = new ClinicMembershipService($this->db);
         $role = (int) $this->db->table('roles')->where('slug','doctor')->get()->getRow('id');
-        $created = $member->createMemberWithIdentity($this->clinic, ['first_name'=>'First','last_name'=>'Doctor', 'role_revision'=>$this->roleReview($role)], $role, $this->actor, true);
+        $created = $member->createMemberWithIdentity($this->clinic, ['first_name'=>'First','last_name'=>'Doctor', 'role_revision'=>$this->roleReview($role)], $role, $actor, true);
         self::assertTrue($created['success']);
         $this->users[] = $id = (int) $created['user_id'];
-        $manage = fn($action, $data=[]) => $member->manageDoctor($this->clinic, $id, $this->actor, $action, $data)['success'];
+        $manage = fn($action, $data=[]) => $member->manageDoctor($this->clinic, $id, $actor, $action, $data)['success'];
         $details = ['first_name'=>'Corrected','last_name'=>'Doctor','phone'=>'0591111111'];
         $review = fn() => ['record_revision'=>\App\Models\UserModel::contactRevision($this->clinic,
             $this->db->table('users')->where('id', $id)->get()->getRowArray())];
         $initial = $review();
+        if ($actor !== $this->actor) {
+            $visit = session('impersonation_visit');
+            $blocked = function () use ($actor, $id, $manage, $details, $initial) {
+                self::assertFalse($manage('details', $details + $initial));
+                self::assertFalse((new DoctorWorkspace($this->db))->linkEmployee($this->clinic, $id, null, $actor));
+            };
+            session()->remove('impersonation_visit');
+            $blocked();
+            session()->set('impersonation_visit', $visit);
+            session()->set('global_mode', true);
+            $blocked();
+            session()->set('global_mode', false);
+            \App\Libraries\ApiRuntimeContext::setUserId($actor);
+            try { $blocked(); } finally { \App\Libraries\ApiRuntimeContext::clear(); }
+            $roleRow = $this->db->table('user_roles')->where('user_id', $actor);
+            $roleRow->update(['is_active'=>0]);
+            $blocked();
+            $this->db->table('user_roles')->where('user_id', $actor)->update(['is_active'=>1]);
+            self::assertSame($initial, $review());
+        }
         self::assertFalse($manage('details', $details));
         self::assertTrue($manage('details', $details + $initial));
         self::assertFalse($manage('details', $details + $initial));
@@ -366,8 +399,11 @@ final class DoctorIdentityWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertSame(1, $this->db->table('users_groups')->where('user_id',$id)->countAllResults());
         self::assertSame(1, $this->db->table('clinic_users')->where('user_id',$id)->countAllResults());
         $workspace = new DoctorWorkspace($this->db);
-        self::assertTrue($workspace->linkEmployee($this->clinic, $id, null, $this->actor));
-        self::assertFalse($workspace->linkEmployee($this->clinic, $id, null, $this->actor));
+        self::assertTrue($workspace->linkEmployee($this->clinic, $id, null, $actor));
+        self::assertSame($actor, (int) $this->db->table('clinic_doctor_employees')->where(['clinic_id'=>$this->clinic, 'user_id'=>$id])->get()->getRow('linked_by'));
+        self::assertSame(1, $this->db->table('control_plane_audits')->where(['actor_user_id'=>$actor, 'event_type'=>'doctor_grant', 'route'=>"/users/$id/doctor"])->countAllResults());
+        self::assertFalse($workspace->linkEmployee($this->clinic, $id, null, $actor));
+        self::assertSame(1, $this->db->table('control_plane_audits')->where(['actor_user_id'=>$actor, 'event_type'=>'doctor_payroll_link', 'route'=>"/users/$id/employee"])->countAllResults());
         self::assertSame(1,$this->db->table('clinic_employees')->where('clinic_id',$this->clinic)->countAllResults());
         self::assertSame([], $workspace->read($this->clinic, $id, 'finance', 1)['payroll']['summary']);
         $this->db->table('clinic_users')->insert(['clinic_id'=>$this->otherClinic, 'user_id'=>$id,'role_id'=>$role,'status'=>'inactive']);

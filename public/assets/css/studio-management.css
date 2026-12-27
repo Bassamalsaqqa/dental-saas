@@ -103,3 +103,7 @@
 @media (max-width: 580px) {
     .role-filters, .role-reader-grants dl > div { grid-template-columns: minmax(0, 1fr); }
 }
+
+.staff-account-info { align-self: start; }
+.staff-account-info > summary { cursor: pointer; color: var(--color-action); font-weight: 650; padding-block: 10px; }
+.staff-account-info[open] > summary { margin-block-end: 12px; }

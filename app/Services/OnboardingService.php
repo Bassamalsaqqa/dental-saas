@@ -282,9 +282,8 @@ class OnboardingService
     private function seedClinicDefaults(int $clinicId, string $clinicName, int $admin): void
     {
         $fallback = Review::DEFAULTS['Defaults'] + Review::DEFAULTS['Hours'];
-        $values = $this->settingsModel->globalValues(array_keys($fallback)) + $fallback;
+        $values = $this->settingsModel->globalValues(array_keys($fallback), true) + $fallback;
         $days = $values['default_working_days'];
-        $defaults = ['clinic_name' => $clinicName];
         foreach ($values as $key => $value) {
             if ($key !== 'default_working_days') {
                 if (!is_string($value) && !is_int($value) && !is_float($value)) {
@@ -292,12 +291,15 @@ class OnboardingService
                 }
                 $values[$key] = (string) $value;
             }
-            $defaults[substr($key, 8)] = $value;
         }
         if (!is_array($days) || !array_is_list($days) || array_filter($days, static fn ($day) => !in_array($day, Review::WEEK, true))
-            || !\Config\Services::validation(null, false)->setRules(Review::CLINIC_RULES)->run($values)) {
+            || !\Config\Services::validation(null, false)->setRules(Review::CLINIC_RULES)->run($values) || !Review::orderedHours($values)) {
             throw new \RuntimeException('DEFAULTS_INVALID: Check clinic defaults.');
         }
+
+        $values['default_working_days'] = array_values(array_unique($days));
+        $defaults = ['clinic_name' => $clinicName];
+        foreach ($values as $key => $value) $defaults[substr($key, 8)] = $value;
 
         $builder = \Config\Database::connect()->table('settings');
         $existing = $builder->select('id, setting_key')->where('clinic_id', $clinicId)->get()->getResultArray();

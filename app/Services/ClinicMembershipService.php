@@ -344,13 +344,14 @@ class ClinicMembershipService
     {
         $denied = ['success'=>false, 'message'=>lang('UserRole.membershipOperationDenied')];
         $auth = $this->authorizeActor($clinic, $actor, 'edit');
-        if (($auth['mode'] ?? '') !== 'tenant' || $user === $actor || !in_array($action, ['details','grant','disable','resume'], true)) {
+        $mode = $auth['mode'] ?? '';
+        if (!in_array($mode, ['tenant', 'web_impersonation'], true) || $user === $actor || !in_array($action, ['details','grant','disable','resume'], true)) {
             return $denied;
         }
-        return $this->runInTransaction(function (BaseConnection $db) use ($clinic, $user, $actor, $action, $input, $denied) {
+        return $this->runInTransaction(function (BaseConnection $db) use ($clinic, $user, $actor, $action, $input, $denied, $mode) {
             if (!$db->query("SELECT id FROM clinics WHERE id=? AND status='active' FOR UPDATE", [$clinic])->getRowArray()
-                || !$this->revalidateActorUnderLock($db, $clinic, $actor, 'tenant', 'edit')
-                || ($action !== 'details' && !$this->revalidateActorUnderLock($db, $clinic, $actor, 'tenant', 'create'))) return $denied;
+                || !$this->revalidateActorUnderLock($db, $clinic, $actor, $mode, 'edit')
+                || ($action !== 'details' && !$this->revalidateActorUnderLock($db, $clinic, $actor, $mode, 'create'))) return $denied;
             $target = $db->query('SELECT id, first_name, last_name, phone, email, password, active, activation_code, activation_selector
                 FROM users WHERE id=? FOR UPDATE', [$user])->getRowArray();
             if (!$target || !$this->localDoctor($clinic, $user, true)
@@ -1013,7 +1014,7 @@ class ClinicMembershipService
                 // A doctor without credentials can rejoin without gaining authentication.
                 $targetUser = $db->query('SELECT id, active, email FROM users WHERE id = ? FOR UPDATE', [$targetUserId])->getRowArray();
                 if (!$targetUser || ($targetUser['email'] !== null && (int) ($targetUser['active'] ?? 0) !== 1
-                    && ($auth['mode'] !== 'tenant' || !$this->canReturnWithoutLogin($clinicId, $targetUserId, true)))) {
+                    && (!in_array($auth['mode'], ['tenant', 'web_impersonation'], true) || !$this->canReturnWithoutLogin($clinicId, $targetUserId, true)))) {
                     return [
                         'success' => false,
                         'code' => 'global_user_inactive',
