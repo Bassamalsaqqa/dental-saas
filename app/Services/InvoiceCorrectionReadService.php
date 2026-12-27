@@ -21,8 +21,8 @@ final class InvoiceCorrectionReadService
         if (!$date || $date->format('Y-m-d') !== $day) { throw new \DomainException('Invalid accounting report date.'); }
         return $day;
     }
-    /** Older patient moves copied the source date. Resolve the issue day before any period or patient filter. */
-    private function moveDates(int $clinic): string
+    /** Older patient moves copied the source date. Resolve the issue day before any period filter. */
+    private function moveDates(int $clinic, ?string $selection): string
     {
         $corrections = $this->table('invoice_corrections');
         $audit = $this->table('activity_logs');
@@ -33,6 +33,11 @@ final class InvoiceCorrectionReadService
         $issuedTarget = $value('metadata', 'replacement_finance_id');
         $createdSource = $value('metadata', 'source_finance_id');
         $hash = $value('metadata', 'request_hash');
+        // Match the grouped target, including malformed evidence casting to the same ID.
+        $scope = static fn(string $target) => $selection === null ? '' : " AND {$target} IN ({$selection})";
+        $snapshotScope = $scope("CAST({$replacement} AS UNSIGNED)");
+        $issuedScope = $scope("CAST({$issuedTarget} AS UNSIGNED)");
+        $createdScope = $scope('entity_id');
         // Group the three independent records by target. Missing or duplicate evidence must never multiply balances.
         return "SELECT target_id, MAX(target_patient) patient_id,
             CASE WHEN COUNT(*)=3 AND COUNT(DISTINCT kind)=3 AND MIN(evidence_valid)=1
@@ -52,13 +57,13 @@ final class InvoiceCorrectionReadService
                         AND {$replacement} REGEXP '^[1-9][0-9]*$',1,0) evidence_valid
                 FROM {$corrections} c LEFT JOIN {$finances} src ON src.clinic_id=c.clinic_id
                     AND src.id=c.finance_id AND src.patient_id=c.patient_id AND src.transaction_type='invoice'
-                WHERE c.clinic_id={$clinic} AND {$replacement} IS NOT NULL
+                WHERE c.clinic_id={$clinic} AND {$replacement} IS NOT NULL{$snapshotScope}
                 UNION ALL
                 SELECT 2, CAST({$issuedTarget} AS UNSIGNED), entity_id,
                     CAST({$value('metadata','correction_id')} AS UNSIGNED), BINARY {$hash}, NULL, NULL, NULL,
                     IF({$issuedTarget} REGEXP '^[1-9][0-9]*$' AND {$value('metadata','correction_id')} REGEXP '^[1-9][0-9]*$',1,0)
                 FROM {$audit} WHERE clinic_id={$clinic} AND entity_type='finance'
-                    AND action='invoice_correction_issued' AND {$issuedTarget} IS NOT NULL
+                    AND action='invoice_correction_issued' AND {$issuedTarget} IS NOT NULL{$issuedScope}
                 UNION ALL
                 SELECT 3, entity_id, CAST({$createdSource} AS UNSIGNED), NULL, BINARY {$hash}, NULL, NULL,
                     CAST({$value('metadata','finance_after.patient_id')} AS UNSIGNED),
@@ -66,7 +71,7 @@ final class InvoiceCorrectionReadService
                         AND {$value('metadata','finance_after.clinic_id')}=clinic_id
                         AND {$value('metadata','finance_after.transaction_type')}='invoice',1,0)
                 FROM {$audit} WHERE clinic_id={$clinic} AND entity_type='finance'
-                    AND action='create' AND {$createdSource} IS NOT NULL
+                    AND action='create'{$createdScope} AND {$createdSource} IS NOT NULL
             ) evidence GROUP BY target_id";
     }
 
@@ -101,12 +106,30 @@ final class InvoiceCorrectionReadService
         $appCut = $cut === null ? '' : ' AND a.created_at <= ' . $cut;
         $returnCut = $cut === null ? '' : ' AND r.created_at <= ' . $cut;
         $transactionDate = $this->db->fieldExists('transaction_date', 'finances') ? 'f.transaction_date' : 'NULL';
+        $selection = null;
+        $invoiceWhere = '';
+        $financeSelection = ''; $applicationSelection = '';
+        if ($patient !== null) {
+            if ($patient < 1) throw new \DomainException('Invalid patient.');
+            $invoiceWhere .= " AND f.patient_id={$patient}";
+            $selection = "SELECT id FROM {$f} WHERE clinic_id={$clinic} AND patient_id={$patient} AND transaction_type='invoice'";
+        }
+        if ($ids !== []) {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($id) => $id > 0)));
+            if ($ids === []) { throw new \DomainException('Invalid accounting invoice selection.'); }
+            $selection = implode(',', $ids);
+            $invoiceWhere .= ' AND f.id IN (' . $selection . ')';
+        }
+        if (isset($selection)) {
+            $financeSelection = ' AND finance_id IN (' . $selection . ')';
+            $applicationSelection = ' AND (a.source_finance_id IN (' . $selection . ') OR a.target_finance_id IN (' . $selection . '))';
+        }
         $moveJoin = '';
         $moveGap = '0';
         if (($asOf !== null || $start !== null || $end !== null)
             && ($hasCorrections ?? $this->db->tableExists('invoice_corrections'))
             && $this->db->fieldExists('snapshot_json', 'invoice_corrections') && $this->db->tableExists('activity_logs')) {
-            $moveJoin = "LEFT JOIN ({$this->moveDates($clinic)}) moved ON moved.target_id=f.id";
+            $moveJoin = "LEFT JOIN ({$this->moveDates($clinic, $selection)}) moved ON moved.target_id=f.id";
             $moveGap = '(moved.target_id IS NOT NULL AND (moved.issue_day IS NULL OR NOT (moved.patient_id <=> f.patient_id)))';
             $transactionDate = "COALESCE(moved.issue_day,{$transactionDate})";
         }
@@ -118,22 +141,7 @@ final class InvoiceCorrectionReadService
         if ($asOf !== null) { $where .= ' AND ' . $issuanceDate . ' <= ' . $this->db->escape($asOf); }
         if ($start !== null) { $where .= ' AND ' . $docDate . ' >= ' . $this->db->escape($start); }
         if ($end !== null) { $where .= ' AND ' . $docDate . ' <= ' . $this->db->escape($end); }
-        $financeSelection = ''; $applicationSelection = '';
-        if ($patient !== null) {
-            if ($patient < 1) throw new \DomainException('Invalid patient.');
-            $where .= " AND f.patient_id={$patient}";
-            $selection = "SELECT id FROM {$f} WHERE clinic_id={$clinic} AND patient_id={$patient} AND transaction_type='invoice'";
-        }
-        if ($ids !== []) {
-            $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn($id) => $id > 0)));
-            if ($ids === []) { throw new \DomainException('Invalid accounting invoice selection.'); }
-            $selection = implode(',', $ids);
-            $where .= ' AND f.id IN (' . $selection . ')';
-        }
-        if (isset($selection)) {
-            $financeSelection = ' AND finance_id IN (' . $selection . ')';
-            $applicationSelection = ' AND (a.source_finance_id IN (' . $selection . ') OR a.target_finance_id IN (' . $selection . '))';
-        }
+        $where .= $invoiceWhere;
         $gross = $this->db->fieldExists('total_amount','finances') ? 'COALESCE(f.total_amount, f.amount-COALESCE(f.discount_amount,0)+COALESCE(f.tax_amount,0))' : '(f.amount-COALESCE(f.discount_amount,0)+COALESCE(f.tax_amount,0))';
         // All amount columns below are persisted base-currency amounts, never original currencies.
         $historyAppCut = $cut === null ? '' : ' AND history_a.created_at <= ' . $cut;
