@@ -3637,6 +3637,12 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('data-supplier-pay="'.$bill['id'].'"', $restricted);
         [$screen,$print,$csv] = $this->assertStatementFormats('kind=supplier&account='.$supplier,
             ['ILS','0.00','1,000.00','1,000.00']);
+        self::assertStringContainsString('/finance/statements/export?', $screen);
+        $export = $db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRow('id');
+        $db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$export])->delete();
+        $query = '?kind=supplier&account='.$supplier;
+        $this->withSession()->get('/finance/statements/export'.$query)->assertStatus(403);
+        self::assertStringNotContainsString('/finance/statements/export?', $this->withSession()->get('/finance/statements'.$query)->getBody());
         foreach ([$restricted,$screen,$print,json_encode($csv, JSON_THROW_ON_ERROR)] as $output) {
             self::assertStringContainsString($bill['transaction_id'], $output);
             self::assertStringNotContainsString($salary['transaction_id'], $output);
@@ -3667,6 +3673,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permissions['reports']])->delete();
         $this->login();
         foreach ($files as $file) $this->withSession()->get('/file/download/'.$file['id'])->assertStatus(403);
+        foreach (['provider','salary','employee'] as $kind) {
+            try {
+                $this->withSession()->get('/finance/statements/export?kind='.$kind.'&account='.$salary['id'])->assertStatus(404);
+            } catch (\CodeIgniter\Exceptions\PageNotFoundException $error) {
+                self::assertSame(404, $error->getCode());
+            }
+        }
+        $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$salary['id']])
+            ->update(['expense_category'=>' SaLaRiEs ']);
         $token = (new \App\Models\ApiTokenModel())->generateToken($this->actor, 'synthetic cashier');
         $read = function (string $suffix) use ($token) {
             $response = $this->withHeaders(['Authorization'=>'Bearer '.$token,

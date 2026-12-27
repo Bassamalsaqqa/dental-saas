@@ -2291,6 +2291,8 @@ class Finance extends BaseController
                 }
             }
         }
+        $canEditTeamFinance = ($providerPayouts || strtolower(trim((string)($finance['expense_category'] ?? ''))) === 'salaries')
+            && $this->canEditTeamFinance();
         $data = [
             'title' => 'Financial Transaction Details - ' . $finance['transaction_id'],
             'receipt_panel' => $receiptPanel,
@@ -2319,13 +2321,12 @@ class Finance extends BaseController
                 : [],
             'billed_clinical_charge_lines' => $billedClinicalChargeLines,
             'billed_inventory_usage_rows' => $billedInventoryUsageRows,
-            'canEditTeamFinance' => ($providerPayouts || strtolower(trim((string)($finance['expense_category'] ?? ''))) === 'salaries')
-                && $this->teamEarningsAllowed('edit'),
+            'canEditTeamFinance' => $canEditTeamFinance,
             'provider_payouts' => $providerPayouts,
             'provider_payout_summary' => $providerPayoutSummary,
             'provider_payout_payment_history' => $paymentsByPayout,
             'expense_payable' => $finance['transaction_type'] === 'expense' && !empty(
-                (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, [$finance['id']])[$finance['id']]
+                (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, [$finance['id']], $canEditTeamFinance)[$finance['id']]
             ),
             'booked_unit' => $bookedUnit,
             'currentInvoice' => $currentInvoice,

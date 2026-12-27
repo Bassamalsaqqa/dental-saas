@@ -215,6 +215,10 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $db->query('INSERT INTO role_permissions VALUES (3,1,1)');
         self::assertTrue($access->maySeeTeamEarnings(1));
         self::assertFalse($access->maySeeTeamEarnings(1,'edit'));
+        foreach (['export','reports','delete','correct_receipts'] as $sensitive) {
+            self::assertFalse(\App\Services\PermissionService::supplementary(['slug'=>'cashier','is_active'=>1],
+                ['finance'=>['view'=>[], 'edit'=>[], $sensitive=>[]]]));
+        }
         $db->query("UPDATE roles SET slug='practice_manager' WHERE id=3");
         $db->query("INSERT INTO permissions VALUES (4,'users','view'),(5,'users','edit')");
         $db->query('INSERT INTO role_permissions VALUES (3,4,1),(3,5,1)');

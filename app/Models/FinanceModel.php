@@ -560,8 +560,7 @@ class FinanceModel extends TenantAwareModel
     public function visibleDocuments(bool $teamEarnings): self
     {
         if (!$teamEarnings) {
-            $this->groupStart()->where('finances.expense_category', null)
-                ->orWhere('finances.expense_category !=', 'salaries')->groupEnd();
+            $this->where("LOWER(TRIM(COALESCE(finances.expense_category,''))) <> 'salaries'", null, false);
         }
         return $this;
     }
