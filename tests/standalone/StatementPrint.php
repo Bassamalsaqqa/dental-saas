@@ -37,10 +37,10 @@ namespace App\Services {
         public const PAGE_SIZE = 100;
         public function accounts(...$args): array { session()->reads++; return []; }
         public function selectedStatement($clinic, $kind, $id, $anchor, $start, $end, $edit, $page,
-            $eventPage, $currency, $emit, $tag = null, bool $receive = false): array
+            $eventPage, $currency, $emit, $tag = null, bool $receive = false, bool $distribute = false): array
         {
             session()->reads++;
-            check($clinic === session()->clinic && !$edit && !$receive, 'session scope and read only');
+            check($clinic === session()->clinic && !$edit && !$receive && !$distribute, 'session scope and read only');
             $directory = [31 => [42 => 'Synthetic & تجربة', 44 => 'Empty'], 99 => [43 => 'Other clinic']];
             if (!isset($directory[$clinic][$id])) return [];
             $account = ['id'=>$id, 'name'=>$directory[$clinic][$id]];
@@ -104,7 +104,7 @@ namespace {
     final class Fixture implements CodeIgniter\HTTP\RequestInterface {
         public int $actor = 7, $clinic = 31, $reads = 0;
         public string $permission = 'view', $path = 'finance/statements/print';
-        public bool $enabled = false;
+        public mixed $enabled = false;
         public int $downloads = 0;
         public function setStatusCode($code) { check($code === 403, 'forbidden'); return $this; }
         public function download($path, $data) {
@@ -127,7 +127,11 @@ namespace {
         public function hasPermission($actor,$module,$action) {
             return [$actor,$module] === [7,'finance'] && in_array($action, explode(',', $this->permission), true);
         }
+        public function maySeeTeamEarnings($actor, $action): bool { return $actor === 7; }
         public function canAccessFinanceReports(int $clinicId): bool { return false; }
+        public function reportGrants(int $clinic): array {
+            return ['export'=>$clinic === $this->clinic ? $this->enabled : false];
+        }
         public function isFeatureEnabled(...$args) {
             return $args === [$this->clinic, 'exports.enabled', false] && $this->enabled;
         }
@@ -207,6 +211,8 @@ namespace {
     $fixture->query += ['page'=>'2','event_page'=>'3','clinic_id'=>'99'];
     $fixture->permission = 'view,export';
     check(!str_contains($controller->statements(), '/statements/export'), 'disabled plan');
+    $fixture->enabled = 1;
+    check(!str_contains($controller->statements(), '/statements/export'), 'nonboolean grant');
     $fixture->enabled = true;
     $authorized = $controller->statements();
     check(preg_match('~href="/finance/statements/export\?([^"]+)"~', $authorized, $match) === 1, 'CSV link');

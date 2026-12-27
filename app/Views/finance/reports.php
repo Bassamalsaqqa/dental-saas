@@ -1,5 +1,20 @@
 <?php
 use App\Services\ProviderCurrencySummary;
+use App\Services\FinanceCashReadService;
+
+$detail ??= '';
+$billing = $detail === 'billed';
+$canExport = ($can_export_finance ?? false) === true && has_permission('finance','export');
+$detailLabel = $billing ? 'billedThisPeriod' : (FinanceCashReadService::DETAILS[$detail] ?? 'externalCashEvents');
+$exportFilters = $billing ? ['include_all_events'=>'0'] : [
+    'include_all_events'=>'1', 'event_q'=>$event_query ?? '', 'event_direction'=>$event_direction ?? '',
+];
+if ($detail !== '') $exportFilters['detail'] = $detail;
+$detailUrl = static fn(string $key, ?string $month = null) => base_url('finance/reports?' . http_build_query([
+    'start_date'=>$month ? max($start_date, $month . '-01') : $start_date,
+    'end_date'=>$month ? min($end_date, (new DateTimeImmutable($month . '-01'))->format('Y-m-t')) : $end_date,
+    'detail'=>$key,
+])) . '#analysis-events';
 
 helper('asset');
 $canViewFinance = has_permission('finance','view');
@@ -27,13 +42,12 @@ $buckets = ['current'=>'currentBucket', 'days_1_30'=>'days1To30', 'days_31_60'=>
         <h1><?= esc(lang('Studio.financialAnalysis')) ?></h1>
     </div>
     <div class="money-export-actions">
-        <?php if (!empty($can_export_finance) && has_permission('finance','export')): ?>
-            <form method="post" action="<?= esc(base_url('finance/export'), 'attr') ?>">
+        <?php if ($canExport): ?>
+            <form id="analysis-export" method="post" action="<?= esc(base_url('finance/export'), 'attr') ?>">
                 <?= csrf_field() ?>
                 <?= view('components/studio_context') ?>
                 <?php foreach (['export_request'=>bin2hex(random_bytes(16)), 'format'=>'csv', 'start_date'=>$start_date,
-                    'end_date'=>$end_date, 'include_all_events'=>'1', 'event_q'=>$event_query ?? '',
-                    'event_direction'=>$event_direction ?? ''] as $field=>$value): ?>
+                    'end_date'=>$end_date] + $exportFilters as $field=>$value): ?>
                     <input type="hidden" name="<?= esc($field, 'attr') ?>" value="<?= esc($value, 'attr') ?>">
                 <?php endforeach ?>
                 <button class="button secondary" type="submit"><?= esc(lang('Finance.exportCsv')) ?></button>
@@ -52,7 +66,7 @@ $buckets = ['current'=>'currentBucket', 'days_1_30'=>'days1To30', 'days_31_60'=>
             <input type="date" name="<?= $name ?>" id="analysis-<?= $name ?>" value="<?= esc($$name,'attr') ?>" required dir="ltr">
         </div>
     <?php endforeach ?>
-    <?php foreach (['event_direction'=>$event_direction ?? '', 'event_q'=>$event_query ?? '', 'event_size'=>$event_size ?? 100] as $key=>$option): ?>
+    <?php foreach (['detail'=>$detail, 'event_direction'=>$event_direction ?? '', 'event_q'=>$event_query ?? '', 'event_size'=>$event_size ?? 100] as $key=>$option): ?>
         <?php if ($option !== '' && $option !== 100): ?>
             <input type="hidden" name="<?= $key ?>" value="<?= esc($option, 'attr') ?>">
         <?php endif ?>
@@ -109,20 +123,19 @@ if ($clinicOwes !== null) {
 <section id="analysis-cash" data-analysis-panel="cash" class="analysis-panel">
     <header class="analysis-question">
         <h2><?= esc(lang('Studio.analysisCashQuestion')) ?></h2>
-        <p><?= esc(lang('Finance.billedThisPeriod')) ?> · <strong><bdi><?= esc($money($owner['billed'] ?? null)) ?></bdi></strong></p>
+        <p><a class="analysis-detail" href="<?= esc($detailUrl('billed'), 'attr') ?>"><?= esc(lang('Finance.billedThisPeriod')) ?></a> · <strong><bdi><?= esc($money($owner['billed'] ?? null)) ?></bdi></strong></p>
     </header>
     <section class="record-panel analysis-cash-breakdown">
         <h3><?= esc(lang('Finance.clinicCashSummaryTitle')) ?></h3>
         <dl>
-            <?php foreach (['gross_collections'=>'grossCollections', 'voided_receipts'=>'voidedReceipts', 'refunds_total'=>'refunds', 'expenses_paid'=>'expensesPaid',
-                'provider_paid_cash_total'=>'providerPaidCash', 'net_clinic_cash'=>'netClinicCash'] as $key=>$label): ?>
+            <?php foreach (FinanceCashReadService::DETAILS as $key=>$label): ?>
                 <?php
                 if ($key === 'voided_receipts' && $stats[$key] === 0.0) continue;
                 $value = $key === 'provider_paid_cash_total' && !empty($stats['provider_cash_summary']['currency_buckets'])
                     ? ProviderCurrencySummary::format($stats['provider_cash_summary'] ?? [], 'total_provider_paid_cash')
                     : $money($stats[$key] ?? null);
                 ?>
-                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
+                <div><dt><a class="analysis-detail" href="<?= esc($detailUrl($key), 'attr') ?>"><?= esc(lang('Finance.' . $label)) ?></a></dt><dd><bdi><?= esc($value) ?></bdi></dd></div>
             <?php endforeach ?>
         </dl>
         <p class="money-context-note"><?= esc(lang('Finance.profitCostGap')) ?></p>
@@ -168,7 +181,7 @@ if ($clinicOwes !== null) {
             <?php $peak = max([1, ...array_map(static fn($v) => abs((float) $v), $monthly_revenue_values ?? [])]); ?>
             <?php foreach ($monthly_revenue_labels ?? [] as $index=>$label): ?>
                 <?php $value = $currencyCode === 'UNKNOWN' ? null : ($monthly_revenue_values[$index] ?? null); ?>
-                <div>
+                <a class="analysis-detail" href="<?= esc($detailUrl('gross_collections', $monthly_periods[$index]), 'attr') ?>">
                     <span><?= esc($label) ?></span>
                     <strong><bdi><?= esc($money($value)) ?></bdi></strong>
                     <?php if ($value !== null): ?>
@@ -176,7 +189,7 @@ if ($clinicOwes !== null) {
                             <span style="width:<?= round(abs($value) / $peak * 100, 2) ?>%"></span>
                         </span>
                     <?php endif ?>
-                </div>
+                </a>
             <?php endforeach ?>
             <?php if (empty($monthly_revenue_labels)): ?><p><?= esc(lang('Finance.noDataAvailable')) ?></p><?php endif ?>
         </div>
@@ -236,7 +249,7 @@ if ($clinicOwes !== null) {
         <?php endif; ?>
         <dl class="analysis-aging">
             <?php foreach ($buckets as $key => $label): ?>
-                <div><dt><?= esc(lang('Finance.' . $label)) ?></dt><dd><bdi><?= esc($money($aging[$key] ?? null)) ?></bdi></dd></div>
+                <div><dt><a class="analysis-detail" href="<?= esc($detailUrl($key), 'attr') ?>"><?= esc(lang('Finance.' . $label)) ?></a></dt><dd><bdi><?= esc($money($aging[$key] ?? null)) ?></bdi></dd></div>
             <?php endforeach; ?>
         </dl>
         <table data-stack-records class="studio-grid analysis-aging-table" data-grid-widths="21,23,16,12,14,14">
@@ -280,7 +293,13 @@ if ($clinicOwes !== null) {
 </section>
 <section id="analysis-events" data-analysis-panel="events" class="analysis-panel">
     <header class="analysis-question">
-        <h2><?= esc(lang('Studio.analysisEventsQuestion')) ?></h2>
+        <h2><?= esc(lang($detail === '' ? 'Studio.analysisEventsQuestion' : 'Finance.' . $detailLabel)) ?></h2>
+        <?php if ($detail !== ''): ?>
+            <?php if ($canExport): ?>
+                <button class="button secondary" type="submit" form="analysis-export"><?= esc(lang('Finance.exportCsv')) ?></button>
+            <?php endif ?>
+            <p><bdi><?= esc($periodLabel) ?></bdi> · <a class="analysis-detail" href="<?= esc($periodUrl . '#analysis-events', 'attr') ?>"><?= esc(lang('Finance.externalCashEvents')) ?></a></p>
+        <?php endif ?>
     </header>
     <?= view('finance/partials/studio_analysis_ledger', array_merge($this->getData(), [
         'canViewFinance'=>$canViewFinance, 'liquidityLabels'=>$liquidityLabels,

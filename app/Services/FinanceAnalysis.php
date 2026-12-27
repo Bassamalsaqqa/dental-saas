@@ -95,19 +95,11 @@ final class FinanceAnalysis
             $externalTransactionsCount++;
             $absoluteExternalCash += abs($signedAmount);
 
-            if ($type === 'payment') {
-                $stats['gross_collections'] += $amountBase;
-            } elseif ($type === 'void') {
-                $stats['voided_receipts'] += $amountBase;
-            } elseif ($type === 'refund') {
-                $stats['refunds_total'] += $amountBase;
-            } elseif ($type === 'expense') {
-                $stats['expenses_paid'] += $amountBase;
-            } elseif (in_array($type, ['vendor_refund', 'supplier_refund'], true)) {
-                $stats['expenses_paid'] -= $amountBase;
-                if (empty($row['is_void'])) $stats['supplier_refunds'] += $amountBase;
-            } elseif ($source === 'provider_payout_payment') {
-                $stats['provider_paid_cash_total'] += $type === 'providerRepayment' ? -$amountBase : $amountBase;
+            $category = FinanceCashReadService::category($row);
+            if ($category !== null) {
+                $supplierReturn = in_array($type, ['vendor_refund', 'supplier_refund'], true);
+                $stats[$category] += $supplierReturn || $type === 'providerRepayment' ? -$amountBase : $amountBase;
+                if ($supplierReturn && empty($row['is_void'])) $stats['supplier_refunds'] += $amountBase;
             }
 
             // Preserve the legacy cash fallback only when no account was recorded.

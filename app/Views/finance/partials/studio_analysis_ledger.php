@@ -9,16 +9,38 @@ $eventCount = $event_count ?? count($ledger_rows);
 $eventPage = $event_page ?? 1;
 $eventSize = $event_size ?? 100;
 $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_build_query([
-    'start_date' => $start_date, 'end_date' => $end_date,
+    'detail' => $detail ?? '', 'start_date' => $start_date, 'end_date' => $end_date,
     'event_q' => $eventQuery, 'event_direction' => $eventDirection, 'event_page' => $page, 'event_size' => $eventSize,
 ])) . '#analysis-events';
 ?>
 <section class="record-panel analysis-ledger">
+    <?php if (($detail ?? '') === 'billed'): ?>
+        <table class="studio-grid" data-stack-records>
+            <thead><tr>
+                <?php foreach (['invoice','transactionDate','amount'] as $key): ?>
+                    <th scope="col"><?= esc(lang('Finance.' . $key)) ?></th>
+                <?php endforeach ?>
+            </tr></thead>
+            <tbody>
+                <?php foreach (array_slice($ledger_rows, 0, $eventSize) as $row): ?>
+                    <tr>
+                        <td><?php if ($canViewFinance): ?>
+                            <a href="<?= esc(workflow_context_url('finance/' . (int) $row['id']), 'attr') ?>"><?= esc($row['transaction_id']) ?></a>
+                        <?php else: ?><?= esc($row['transaction_id']) ?><?php endif ?></td>
+                        <td><bdi><?= esc(formatDate($row['issued_on'])) ?></bdi></td>
+                        <td><bdi><?= esc(ProviderCurrencySummary::native($row['billed'], $row['booked_currency'])) ?></bdi></td>
+                    </tr>
+                <?php endforeach ?>
+                <?php if (!$ledger_rows): ?><tr><td colspan="3"><?= esc(lang('Finance.noDataAvailable')) ?></td></tr><?php endif ?>
+            </tbody>
+        </table>
+    <?php else: ?>
     <header class="analysis-section-heading">
         <div><h2><?= esc(lang('Finance.externalCashEvents')) ?></h2><p><?= esc(lang('Studio.analysisLedgerHelp')) ?></p></div>
         <span><?= (int) $eventCount ?> <?= esc(lang('Finance.externalCashEvents')) ?></span>
     </header>
     <form class="analysis-event-tools" method="get" action="<?= esc(base_url('finance/reports') . '#analysis-events', 'attr') ?>">
+        <input type="hidden" name="detail" value="<?= esc($detail ?? '', 'attr') ?>">
         <input type="hidden" name="start_date" value="<?= esc($start_date, 'attr') ?>">
         <input type="hidden" name="end_date" value="<?= esc($end_date, 'attr') ?>">
         <label><?= esc(lang('Finance.search')) ?><input name="event_q" type="search" maxlength="120" value="<?= esc($eventQuery, 'attr') ?>"></label>
@@ -109,13 +131,16 @@ $eventUrl = static fn(int $page): string => base_url('finance/reports?' . http_b
             <?php endif ?>
         </tbody>
     </table>
+    <?php endif ?>
     <footer class="money-pagination">
+        <?php if (($detail ?? '') !== 'billed'): ?>
         <p><?= esc(lang('Finance.cashPageRange', ['shown' => count($ledger_rows), 'total' => $eventCount])) ?></p>
+        <?php endif ?>
         <div>
             <?php if ($eventPage > 1): ?>
                 <a class="button secondary" href="<?= esc($eventUrl($eventPage - 1), 'attr') ?>"><?= esc(lang('Finance.previous')) ?></a>
             <?php endif; ?>
-            <?php if ($eventPage * $eventSize < $eventCount): ?>
+            <?php if (($detail ?? '') === 'billed' ? $eventCount > $eventSize : $eventPage * $eventSize < $eventCount): ?>
                 <a class="button secondary" href="<?= esc($eventUrl($eventPage + 1), 'attr') ?>"><?= esc(lang('Finance.next')) ?></a>
             <?php endif; ?>
         </div>

@@ -30,12 +30,35 @@ final class FinanceCashReadService
         return $this->reportCurrency ?? (new FinanceBookedCurrency($this->db))->reportingUnit($clinic) ?? 'UNKNOWN';
     }
 
-    public static function filterEvents(array $rows, string $query, string $direction): array
+    public const DETAILS = [
+        'gross_collections'=>'grossCollections', 'voided_receipts'=>'voidedReceipts',
+        'refunds_total'=>'refunds', 'expenses_paid'=>'expensesPaid',
+        'provider_paid_cash_total'=>'providerPaidCash', 'net_clinic_cash'=>'netClinicCash',
+    ];
+
+    public static function category(array $row): ?string
     {
-        if ($query === '' && $direction === '') {
+        if (($row['event_source'] ?? '') === 'liquidity_transfer') return null;
+        return match ($row['event_type'] ?? '') {
+            'payment' => 'gross_collections',
+            'void' => 'voided_receipts',
+            'refund' => 'refunds_total',
+            'expense', 'vendor_refund', 'supplier_refund' => 'expenses_paid',
+            'adjustment', 'transfer_in', 'transfer_out' => null,
+            default => ($row['event_source'] ?? '') === 'provider_payout_payment' ? 'provider_paid_cash_total' : null,
+        };
+    }
+
+    public static function filterEvents(array $rows, string $query, string $direction, string $detail = ''): array
+    {
+        if ($query === '' && $direction === '' && $detail === '') {
             return $rows;
         }
-        return array_values(array_filter($rows, static function (array $row) use ($query, $direction): bool {
+        return array_values(array_filter($rows, static function (array $row) use ($query, $direction, $detail): bool {
+            if ($detail !== '') {
+                $category = self::category($row);
+                if (!$category || ($detail !== 'net_clinic_cash' && $category !== $detail)) return false;
+            }
             if ($direction !== '' && ($row['external_direction'] ?? null) !== $direction) {
                 return false;
             }
@@ -449,7 +472,8 @@ final class FinanceCashReadService
         }
         foreach ($rows as $row) {
             $key = substr((string) ($row['report_date'] ?? ''), 0, 7);
-            if (($row['event_type'] ?? '') !== 'payment' || !isset($months[$key])) continue;
+            if (self::category($row) !== 'gross_collections' || !isset($months[$key])
+                || $row['report_date'] < $start || $row['report_date'] > $end) continue;
             $amount = $row['amount_base'] ?? null;
             $months[$key] = is_numeric($amount) ? $months[$key] + (float) $amount : null;
         }

@@ -2,7 +2,7 @@
 
 namespace App\Controllers;
 
-use App\Services\{FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService, FinanceHistoryAudit};
+use App\Services\{FinanceCashReadService, FinanceObligationReadService, FinanceStatementReadService, FinanceWebMoney, FinanceSettlementRequestService, FinanceHistoryAudit};
 use App\Models\{AppointmentModel, FinanceModel};
 use App\Models\FinancePaymentModel;
 use App\Models\FileAttachmentModel;
@@ -3127,6 +3127,11 @@ class Finance extends BaseController
 
         [$startDate, $endDate] = $this->financeOverviewPeriod();
 
+        $detail = $this->request->getGet('detail') ?? '';
+        if (!is_string($detail) || ($detail !== '' && $detail !== 'billed' && !isset(FinanceCashReadService::DETAILS[$detail]))) {
+            return $this->response->setStatusCode(400);
+        }
+        $grants = $this->planGuard->reportGrants((int) $clinicId);
         $overview = (new \App\Services\FinanceAnalysis($this->db))->read((int)$clinicId, $startDate, $endDate);
         $ledger = $overview['ledger'];
         $stats = $overview['stats'];
@@ -3134,9 +3139,19 @@ class Finance extends BaseController
         $eventDirection = $this->cashEventDirection();
         $eventSize = (int) $this->request->getGet('event_size');
         $eventSize = in_array($eventSize, [25, 50, 100], true) ? $eventSize : 100;
-        $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $eventQuery, $eventDirection);
-        $eventCount = count($events);
-        $eventPage = max(1, min((int) ceil($eventCount / $eventSize), (int) $this->request->getGet('event_page')));
+        $eventPage = max(1, min(1000000, (int) $this->request->getGet('event_page')));
+        if ($detail === 'billed') {
+            $eventQuery = $eventDirection = '';
+            $events = (new FinanceObligationReadService($this->db))->billedInvoices(
+                (int) $clinicId, $startDate, $endDate, $eventSize + 1, ($eventPage - 1) * $eventSize
+            );
+            $eventCount = count($events);
+        } else {
+            $events = FinanceCashReadService::filterEvents($ledger['rows'], $eventQuery, $eventDirection, $detail);
+            $eventCount = count($events);
+            $eventPage = max(1, min((int) ceil($eventCount / $eventSize), $eventPage));
+            $events = array_slice($events, ($eventPage - 1) * $eventSize, $eventSize);
+        }
         $monthlyRevenue = \App\Services\FinanceCashReadService::monthlyCollections($ledger['rows'], $startDate, $endDate);
         $arPage = max(1, min(1000000, (int) $this->request->getGet('ar_page')));
         $apPage = max(1, min(1000000, (int) $this->request->getGet('ap_page')));
@@ -3162,14 +3177,17 @@ class Finance extends BaseController
                 array_keys($monthlyRevenue)
             ),
             'monthly_revenue_values' => array_values($monthlyRevenue),
-            'ledger_rows' => array_slice($events, ($eventPage - 1) * $eventSize, $eventSize),
+            'monthly_periods' => array_keys($monthlyRevenue),
+            'detail' => $detail,
+            'ledger_rows' => $events,
             'event_query' => $eventQuery,
             'event_direction' => $eventDirection,
             'event_count' => $eventCount,
             'event_page' => $eventPage,
             'event_size' => $eventSize,
             'ledger_summary' => $ledger['summary'],
-            'can_export_finance' => $this->planGuard->isFeatureEnabled((int) $clinicId, 'exports.enabled', false),
+            'can_export_finance' => ($grants['finance'] ?? null) === true && ($grants['export'] ?? null) === true
+                && $this->teamEarningsAllowed('export'),
             'aging_pages' => ['ar' => $arPage, 'ap' => $apPage],
             'ar_aging_summary' => $overview['receivable'],
             'ar_aging_detail' => $arAgingDetail,
@@ -3288,7 +3306,7 @@ class Finance extends BaseController
             'statement' => $statement,
             'base_currency' => $base,
             'can_export_statement' => $this->hasActorPermission('finance', 'export')
-                && $this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false),
+                && ($this->planGuard->reportGrants($clinic)['export'] ?? null) === true,
             'can_access_finance_reports' => $this->canAccessFinanceReports($clinic),
             'teamEarnings' => $teamEarnings,
             'has_employee_statements' => $teamEarnings && $employeeDirectory->ready()
@@ -3350,7 +3368,7 @@ class Finance extends BaseController
     {
         $clinic = (int) session()->get('active_clinic_id');
         if ($clinic <= 0 || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'export')
-            || !$this->planGuard->isFeatureEnabled($clinic, 'exports.enabled', false)) {
+            || ($this->planGuard->reportGrants($clinic)['export'] ?? null) !== true) {
             return $this->response->setStatusCode(403);
         }
         $safe = static fn(string $text): string => preg_match('/^\s*[=+\-@]|^[\t\r\n]/u', $text) ? "'" . $text : $text;
@@ -5040,9 +5058,11 @@ class Finance extends BaseController
             }
         }
         $cash = ($input['include_all_events'] ?? '') === '1';
-        $fields = ['format', 'export_request', 'start_date', 'end_date', 'include_all_events', csrf_token()];
+        $fields = ['detail', 'format', 'export_request', 'start_date', 'end_date', 'include_all_events', csrf_token()];
         $allowed = array_merge($fields, $cash ? ['event_direction', 'event_q'] : ['status', 'ids', 'all_history']);
         if (array_diff(array_keys($input), $allowed) || array_filter($input, static fn($v) => !is_string($v))
+            || (isset($input['detail']) && ($cash ? !isset(FinanceCashReadService::DETAILS[$input['detail']])
+                : ($input['detail'] !== 'billed' || array_intersect_key($input, array_flip(['status','ids','all_history'])))))
             || ($input['format'] ?? 'csv') !== 'csv'
             || !preg_match('/^[a-f0-9]{32}$/D', $input['export_request'] ?? '')
             || !in_array($input['include_all_events'] ?? '', ['0','1'], true)
@@ -5086,8 +5106,9 @@ class Finance extends BaseController
         $end = $input['end_date'] ?? '';
         $query = trim($input['event_q'] ?? '');
         $direction = $input['event_direction'] ?? '';
+        $detail = $input['detail'] ?? '';
         $identity = hash('sha256', serialize([$clinic, $actor, $purpose, $start, $end, $query, $direction,
-            $input['status'] ?? '', $input['ids'] ?? '', $input['export_request']]));
+            $input['status'] ?? '', $input['ids'] ?? '', $input['export_request'], ...($detail === '' ? [] : [$detail])]));
         // Session locking serializes retries. Never retry an ambiguous storage failure.
         $claims = session()->get('finance_exports') ?? [];
         if (array_key_exists($identity, $claims)) {
@@ -5105,9 +5126,11 @@ class Finance extends BaseController
             $name = $cash
                 ? "financial_cash_report_{$start}_to_{$end}_" . date('H-i-s') . '.csv'
                 : 'finance_document_export_' . date('Y-m-d_H-i-s') . '.csv';
-            $chunks = $cash
-                ? $this->cashExport($clinic, $start, $end, $query, $direction)
-                : $this->generateCSVContent($this->exportDocuments($clinic, $start, $end, $input), $start, $end);
+            $chunks = match (true) {
+                $cash => $this->cashExport($clinic, $start, $end, $query, $direction, $detail),
+                $detail === 'billed' => $this->billingExport($clinic, $start, $end),
+                default => $this->generateCSVContent($this->exportDocuments($clinic, $start, $end, $input), $start, $end),
+            };
             $file = $this->storageService->storeFinanceCsv($chunks, $name, $clinic, $purpose);
             $claims[$identity] = (int) $file['id'];
             session()->set('finance_exports', $claims);
@@ -5157,11 +5180,27 @@ class Finance extends BaseController
         } while ($full);
     }
 
-    private function cashExport(int $clinic, string $start, string $end, string $query, string $direction): \Generator
+    private function billingExport(int $clinic, string $start, string $end): \Generator
+    {
+        yield "\xEF\xBB\xBF";
+        yield $this->csvRow([lang('Finance.billedThisPeriod'), $start, $end]);
+        yield $this->csvRow([lang('Finance.invoice'), lang('Finance.transactionDate'), lang('Finance.amount'), lang('Finance.bookedCurrency')]);
+        $reader = new FinanceObligationReadService($this->db);
+        for ($offset = 0; ; $offset += 100) {
+            $rows = $reader->billedInvoices($clinic, $start, $end, 100, $offset);
+            foreach ($rows as $row) {
+                yield $this->csvRow([$row['transaction_id'], $row['issued_on'], $row['billed'] ?? lang('Finance.historicalBalanceUnavailable'),
+                    $row['booked_currency'] ?? 'UNKNOWN'], [2]);
+            }
+            if (count($rows) < 100) break;
+        }
+    }
+
+    private function cashExport(int $clinic, string $start, string $end, string $query, string $direction, string $detail): \Generator
     {
         // The shared cash reader still materializes the whole window before filtering.
         $ledger = $this->buildFinancialLedger($clinic, $start, $end);
-        $events = \App\Services\FinanceCashReadService::filterEvents($ledger['rows'], $query, $direction);
+        $events = FinanceCashReadService::filterEvents($ledger['rows'], $query, $direction, $detail);
         yield from $this->generateLedgerCSVContent($events, $start, $end, $ledger['summary']['undated_expense_cash']);
     }
 

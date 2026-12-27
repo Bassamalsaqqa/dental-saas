@@ -354,6 +354,25 @@ final class FinanceObligationReadService
         return $unknown;
     }
 
+    private function issuedSince(string $from, string $asOf): string
+    {
+        if (!ClinicSchedulingSettings::validDate($from) || $from > $asOf) {
+            throw new \InvalidArgumentException('Invalid invoice period.');
+        }
+        return 'COALESCE(transaction_date, DATE(created_at)) >= ' . $this->db->escape($from);
+    }
+
+    /** Same corrected closing projection as billed, including fully settled invoices. */
+    public function billedInvoices(int $clinic, string $from, string $asOf, int $limit, int $offset): array
+    {
+        $sql = $this->projection($clinic, $asOf, true);
+        $issued = $this->issuedSince($from, $asOf);
+        return $this->db->query("SELECT id, transaction_id, COALESCE(transaction_date, DATE(created_at)) issued_on,
+                booked_currency, CASE WHEN history_unknown=0 THEN gross-credits END billed
+            FROM ({$sql}) balances WHERE {$issued} AND payment_status<>'cancelled'
+            ORDER BY issued_on DESC, id DESC LIMIT {$limit} OFFSET {$offset}")->getResultArray();
+    }
+
     public function summary(int $clinic, string $asOf, bool $receivable, ?string $billedFrom = null): array
     {
         $sql = $this->projection($clinic, $asOf, $receivable);
@@ -369,10 +388,7 @@ final class FinanceObligationReadService
         ];
         // Count invoices issued in this period at their price on the closing date, even if fully paid.
         if ($receivable && $billedFrom !== null) {
-            if (!ClinicSchedulingSettings::validDate($billedFrom) || $billedFrom > $asOf) {
-                throw new \InvalidArgumentException('Invalid invoice period.');
-            }
-            $issued = 'COALESCE(transaction_date, DATE(created_at)) >= ' . $this->db->escape($billedFrom);
+            $issued = $this->issuedSince($billedFrom, $asOf);
             $columns[] = "COALESCE(SUM(CASE WHEN {$issued} AND payment_status<>'cancelled' THEN gross-credits ELSE 0 END),0) billed";
             $columns[] = "COALESCE(SUM({$issued} AND (payment_status IS NULL OR history_unknown OR (payment_status<>'cancelled' AND NOT (booked_currency <=> {$base})))),0) billing_gaps";
         }
