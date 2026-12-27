@@ -24,7 +24,8 @@
             if (person) rows.push([person.dataset.reviewAdmin, person.textContent.trim()]);
         }
         const effect = form.dataset.accountEffect || form.querySelector('[data-review-note]')?.textContent;
-        if (effect) rows.push([config.effect, effect.trim()]);
+        if (effect) rows.push([config.effect, effect.trim().replace(/\s+/g, ' ')
+            .replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC\b/g, '\u2066$&\u2069')]);
         for (const field of form.elements) {
             if (!field.name || field.type === 'hidden' || field.disabled || field.type === 'submit') continue;
             if (field.type === 'radio' && !field.checked) continue;

@@ -7,6 +7,7 @@ include APPPATH . 'Views/layouts/partials/studio_icons.php';
 $cl = static fn(string $key) => esc(lang('Studio.pc' . $key));
 $bill = static fn(string $key) => esc(lang('Studio.platform' . $key));
 $selectedClinic = (int) ($filters['clinic_id'] ?? 0);
+$createUrl = base_url('controlplane/invoices/create' . ($selectedClinic ? '?clinic_id=' . $selectedClinic : ''));
 $clinicNames = array_column($clinics, 'name', 'id');
 $filtered = !empty($filters) || $billingError;
 $scope = [
@@ -27,7 +28,7 @@ foreach (['from'=>'IssuedFrom', 'to'=>'IssuedTo'] as $field=>$label) {
 <?= $this->section('content') ?>
 <header class="page-title-row">
     <h1><?= esc(lang('UI.cpInvoices')) ?></h1>
-    <a class="button primary" data-native-create="platform-invoice-create-dialog" href="<?= base_url('controlplane/invoices/create') ?>">
+    <a class="button primary" data-native-create="platform-invoice-create-dialog" href="<?= $createUrl ?>">
         <?= $studioIcon('plus') ?> <?= $bill('InvoiceCreate') ?>
     </a>
 </header>
@@ -138,8 +139,8 @@ foreach (['from'=>'IssuedFrom', 'to'=>'IssuedTo'] as $field=>$label) {
     'createTitle'=>lang('Studio.platformInvoiceCreate'), 'createAction'=>base_url('controlplane/invoices'),
     'createSource'=>'studio_platform_invoice_create', 'createReturn'=>'controlplane/invoices',
     'createFields'=>'control_plane/invoices/partials/studio_compose_fields',
-    'createData'=>['clinics'=>$clinics,'studioIcon'=>$studioIcon, 'invoiceKey'=>$invoiceKey, 'composeDialog'=>true],
-    'createFullPage'=>base_url('controlplane/invoices/create'), 'createSubmit'=>lang('Studio.platformInvoiceCreate'),
+    'createData'=>['clinics'=>$clinics,'studioIcon'=>$studioIcon, 'invoiceKey'=>$invoiceKey, 'composeDialog'=>true, 'selectedClinic'=>$selectedClinic],
+    'createFullPage'=>$createUrl, 'createSubmit'=>lang('Studio.platformInvoiceCreate'),
 ]) ?>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

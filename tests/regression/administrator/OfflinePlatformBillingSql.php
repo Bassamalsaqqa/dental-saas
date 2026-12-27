@@ -143,7 +143,13 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
 
     public function testSubscriptionInvoiceReceipts(): void
     {
-        $new = $this->screen(self::ROOT . '/create');
+        $selection = "string(//select[@id='clinic_id']/option[@selected]/@value)";
+        foreach (['', '?clinic_id=1x', '?clinic_id=2147483647'] as $query) {
+            self::assertSame('', $this->screen(self::ROOT . '/create' . $query)->evaluate($selection));
+        }
+        $new = $this->screen(self::ROOT . '/create?clinic_id=' . $this->clinic);
+        self::assertSame((string) $this->clinic, $new->evaluate($selection));
+        self::assertStringEndsWith(self::ROOT . '?clinic_id=' . $this->clinic, $new->evaluate('string(//a[@data-form-cancel]/@href)'));
         $form = $new->evaluate("string(//*[@name='invoice_form_key']/@value)");
         self::assertSame(32, strlen($form));
         $body = ['invoice_form_key'=>$form] + $this->terms();
@@ -180,6 +186,7 @@ final class OfflinePlatformBillingSql extends CIUnitTestCase
         }
         self::assertSame([$invoice,$payments,$events,$next], $this->read($id));
         $report = $this->screen(self::ROOT . '?clinic_id=' . $this->clinic);
+        self::assertSame((string) $this->clinic, $report->evaluate($selection));
         $line = $report->evaluate("string(//tr[@data-billing-record][contains(.,'{$invoice['invoice_number']}')])");
         self::assertStringContainsString('ILS 60.00', $line);
         self::assertStringContainsString('ILS 40.00', $line);

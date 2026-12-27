@@ -116,11 +116,13 @@ final class OfflinePlatformDirectorySql extends CIUnitTestCase
                 self::assertTrue($db->table('clinic_subscriptions')->insert(['clinic_id'=>$c[$clinic], 'plan_id'=>$plans[$plan],
                     'status'=>'active','start_at'=>'2000-01-01 00:00:00','end_at'=>$end]));
             }
+            // Build the reference before the first request initializes the platform timezone.
+            $zone = new DateTimeZone((new App\Services\SettingsService())->getTimezone());
             $users = $clinics = [];
             foreach ($people as $i=>$person) {
                 $names = [['Zulu'],['Zulu','alpha'],['عيادة','Zulu']][$i] ?? [];
                 $users[] = ['id'=>$u[$i], 'name'=>$person['first_name'].' Same', 'created'=>$person['created_on'],
-                    'created_on'=>date('Y-m-d', $person['created_on']), 'clinic_names'=>$names, 'clinic_count'=>count($names),
+                    'created_on'=>(new DateTimeImmutable('@'.$person['created_on']))->setTimezone($zone)->format('Y-m-d'), 'clinic_names'=>$names, 'clinic_count'=>count($names),
                     'role'=>['Clinic Staff','Super Admin','Clinic Staff'][$i] ?? 'User', 'status'=>$i ? 'active' : 'inactive'];
                 $clinics[] = ['id'=>$c[$i], 'name'=>$practices[$i]['name'],'created'=>$practices[$i]['created_at'],
                     'status'=>$practices[$i]['status'],'admin_email'=>$i < 4 ? $person['email'] : 'None',

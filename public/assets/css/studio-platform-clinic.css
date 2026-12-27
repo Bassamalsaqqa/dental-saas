@@ -55,7 +55,7 @@
     margin-block-end: 4px;
 }
 .clinic-authority-facts dd, .clinic-subscription-facts dd { margin: 0; font-weight: 700; }
-.clinic-actions { margin-block-start: 16px; }
+:not(header) > .clinic-actions { margin-block-start: 16px; }
 .clinic-operation-form h3 { font-size: var(--studio-font-18); line-height: 1.5; margin: 0; }
 .clinic-operation-form footer, .clinic-dialog footer {
     display: flex;

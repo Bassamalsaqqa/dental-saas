@@ -89,6 +89,7 @@ class Invoices extends BaseController
 
         return $this->invoicePage('invoices/create', 'create', [
             'title' => lang('Studio.platformInvoiceCreate'),
+            'selectedClinic' => \App\Services\ControlPlaneSubscriptionService::positiveId($this->request->getGet('clinic_id')),
             'clinics' => $clinics,
             'invoiceKey' => $this->formKey(),
         ]);
@@ -167,7 +168,7 @@ class Invoices extends BaseController
         $modal = ($draft['source_modal'] ?? '') === 'studio_platform_invoice_create';
         return $this->result($modal ? 'invoices' : 'invoices/create', [
             'draft'=>$draft, 'errors'=>$result['fields'] ?? [], 'problem'=>isset($result['fields']) ? null : 'Failed',
-        ]);
+        ], ['clinic_id'=>\App\Services\ControlPlaneSubscriptionService::positiveId($draft['clinic_id'] ?? null) ?: null]);
     }
 
     public function show(int $id)

@@ -1304,6 +1304,7 @@ return [
     'subscriptionCode_authority_changed' => 'Your access changed. Reload the page and check your permissions.',
     'subscriptionCode_commit_uncertain' => 'The result could not be confirmed. Check the request history and current subscription before trying again.',
     'subscriptionCode_started' => 'Subscription started successfully.',
+    'inGracePeriod' => 'Grace period',
     'graceDays' => 'Grace period in days',
     'renewToday' => 'Renew from today',
     'subscriptionCode_grace_saved' => 'Grace period saved.',

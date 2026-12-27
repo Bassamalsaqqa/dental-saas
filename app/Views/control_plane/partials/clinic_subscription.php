@@ -6,6 +6,7 @@ $retryOperation = $platformOutcome['retryOperation'] ?? null;
 $editable = !empty($subscription['id']) && in_array($standing, ['active', 'paused'], true);
 $activeTerm = ($subscription['stored_status'] ?? $standing) === 'active';
 $term = $activeTerm ? ClinicSubscriptionModel::evaluateStanding(['status'=>'active'] + $subscription) : null;
+$grace = ($term['reason'] ?? '') === 'GRACE';
 $renew = in_array($term['reason'] ?? null, ['EXPIRED','GRACE'], true);
 $extendLabel = $renew ? esc(lang('UI.renewToday')) : $cl('Extend');
 $dates = [];
@@ -30,7 +31,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
 <section id="clinic-subscription" class="form-section" tabindex="-1">
     <header>
         <h2><?= $cl('Subscription') ?></h2>
-        <span class="clinic-state"><?= $subscription ? $clinicState($standing) : $cl('MissingSubscription') ?></span>
+        <span class="clinic-state<?= $grace ? ' needs-attention' : '' ?>"><?= $grace ? esc(lang('UI.inGracePeriod')) : ($subscription ? $clinicState($standing) : $cl('MissingSubscription')) ?></span>
     </header>
     <?php if (($platformOutcome['section'] ?? null) === 'subscription'): ?>
         <p class="form-notice<?= $platformOutcome['saved'] ? '' : ' form-notice--error' ?>" tabindex="-1" autofocus
@@ -55,9 +56,6 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <p class="form-notice"><?= esc(lang('UI.subscriptionGrace', [gmdate('Y-m-d H:i', $term['until'])])) ?></p>
         <?php endif ?>
     <?php endif ?>
-    <?php if (!empty($subscription_review['replacements']) && !empty($plans)): ?>
-        <p class="clinic-note"><?= esc(lang('SettingsReview.allocation')) ?></p>
-    <?php endif ?>
     <?php if ($editable || $renew): ?>
         <?php $currentTerm = static function () use ($subscription, $plan_name, $displayDate, $cl) { ?>
             <strong><?= esc(lang('SettingsReview.current')) ?></strong>
@@ -69,15 +67,15 @@ $expected = static function (array $keys) use ($subscription): void { ?>
         <?php }; ?>
     <?php endif ?>
     <?php if ($activeTerm && !empty($subscription['id'])): ?>
-        <details class="clinic-advanced" <?= $retryOperation === 'extend' ? 'open' : '' ?>>
+        <details class="clinic-advanced" <?= $retryOperation === 'extend' || ($renew && !$retryOperation) ? 'open' : '' ?>>
             <summary><?= $extendLabel ?></summary>
             <?php $clinicForm($clinicRoute . '/subscription/extend', $extendLabel); ?>
             <?php if ($renew): ?><input type="hidden" name="renew_today" value="1"><?php endif ?>
             <?php $expected(['end_at', 'updated_at']) ?>
-            <p class="clinic-note" data-review-note>
-                <?php $currentTerm() ?>
-                <?= !isset($subscription['end_at']) ? $cl('UnboundedNote') : esc(lang('SettingsReview.dates')) ?>
-            </p>
+            <div data-review-note>
+                <span hidden><?php $currentTerm() ?> <?= isset($subscription['end_at']) ? esc(lang('SettingsReview.dates')) : '' ?></span>
+                <?php if (!isset($subscription['end_at'])): ?><p class="clinic-note"><?= $cl('UnboundedNote') ?></p><?php endif ?>
+            </div>
             <div class="form-field">
                 <label for="clinic-duration"><?= $cl('Duration') ?></label>
                 <select id="clinic-duration" name="duration" required>
@@ -113,6 +111,7 @@ $expected = static function (array $keys) use ($subscription): void { ?>
             <input type="hidden" name="expected_subscription_review" value="<?= esc($subscription_review['revision'], 'attr') ?>">
             <div data-review-note>
                 <?php if ($replacements): ?>
+                    <p class="clinic-note"><?= esc(lang('SettingsReview.allocation')) ?></p>
                     <strong><?= esc(lang('SubscriptionReview.replaced')) ?></strong>
                     <?php foreach ($replacements as $term): ?>
                         <p>
