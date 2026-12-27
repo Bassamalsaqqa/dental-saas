@@ -453,6 +453,7 @@ $timeline = [
             'failed' => $tr('completionFailed'),
         ]]) ?>
     <?php endif ?>
+<?php if (!empty($versions)): ?><?= view('components/clinical_versions', ['versions'=>$versions]) ?><?php endif ?>
 </div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

@@ -472,6 +472,7 @@ class Prescription extends BaseController
         $prescription = $this->prescriptionForDisplay((int) $clinicId, (int) $id);
 
         $data = [
+            'versions' => (new \App\Services\ClinicalVersions($this->db))->page('prescription', $prescription, $this->request->getGet('versions')),
             'title' => lang('Prescription.details_title'),
             'prescription' => $prescription,
             'hasFiles' => has_permission('prescriptions', 'delete') && $this->hasPrescriptionFiles((int) $clinicId, (int) $id, false),
@@ -679,7 +680,8 @@ class Prescription extends BaseController
                         $id,
                         "Prescription updated for {$patientName} with {$medicineCount} medication(s) - Status: {$prescriptionData['status']}"
                     );
-                }
+                },
+                (int)$this->ionAuth->getUserId()
             );
         } catch (\App\Services\ClinicalRecordChanged) {
             return redirect()->to(base_url($reviewPath))->with('error', lang('ClinicalReview.linked'));

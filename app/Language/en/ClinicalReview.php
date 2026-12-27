@@ -1,5 +1,14 @@
 <?php
 return [
+    'drafts' => 'Earlier unsigned drafts',
+    'versions' => 'Previous versions',
+    'beforeEdit' => 'Before the edit by',
+    'noVersions' => 'No earlier versions recorded.',
+    'older' => 'Older versions',
+    'newer' => 'Newer versions',
+    'doctor' => 'Treating doctor',
+    'materials' => 'Materials used',
+    'checked' => 'Checked',
     'unsaved' => 'Your unsaved text',
     'compare' => 'Compare this text with the saved form below. Re-enter only the changes you still want. Check all selections again before saving.',
     'wrongPatient' => 'Wrong patient? Stop and ask the responsible clinician to review both file numbers and the signed original. Do not copy or move the note.',

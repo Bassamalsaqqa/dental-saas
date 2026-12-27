@@ -152,7 +152,7 @@ class PrescriptionModel extends TenantAwareModel
         return RecordRevision::of('prescription-edit', $prescription);
     }
 
-    public function updateForPatient(int $clinicId, int $id, array $data, array $input = [], ?callable $audit = null): bool
+    public function updateForPatient(int $clinicId, int $id, array $data, array $input = [], ?callable $audit = null, ?int $actor = null): bool
     {
         if ($this->db->transDepth || !$this->db->transBegin()) {
             throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
@@ -174,7 +174,11 @@ class PrescriptionModel extends TenantAwareModel
             $data += (new \App\Services\ClinicalAppointmentContextService($this->db))->correction(
                 $clinicId, 'prescription', $id, $current, $input
             );
-            if (!$this->update($id, $data) || ($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
+            if (!$this->update($id, $data)) {
+                throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
+            }
+            (new \App\Services\ClinicalVersions($this->db))->retain('prescription', $current, $actor ?? (int)session('user_id'));
+            if (($audit && !$audit($id)) || (int) $this->db->transDepth !== 1
                 || !$this->db->transStatus() || !$this->db->transCommit()) {
                 throw new DomainException(lang('DoctorScheduleSettings.saveFailed'));
             }

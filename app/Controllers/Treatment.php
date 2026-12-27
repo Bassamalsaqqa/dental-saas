@@ -650,6 +650,7 @@ class Treatment extends BaseController
         }
         $careMode = $this->careMode($treatment, $procedure);
         $data = [
+            'versions' => (new \App\Services\ClinicalVersions($this->db))->page('treatment', $treatment, $this->request->getGet('versions')),
             'title' => lang('Treatment.treatment_details'),
             'conflictDraft' => $comparison['comparison'] ?? [],
             'languageRetryPath' => $path,
@@ -974,6 +975,7 @@ class Treatment extends BaseController
                     if (!$this->treatmentModel->update($id, $treatmentData)) {
                         throw new RuntimeException(lang('ClinicalReview.updateFailed'));
                     }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $lockedTreatment, (int)$currentUserId);
                 }
 
                 $usageResult = $this->recordInventoryUsage($clinicId, $id);
@@ -1179,6 +1181,7 @@ class Treatment extends BaseController
                     || $saved['completion_date'] !== $updateData['completion_date']) {
                     throw new RuntimeException('Treatment completion readback failed.');
                 }
+                (new \App\Services\ClinicalVersions($this->db))->retain('treatment', $locked, $currentUserId, $saved);
                 $usage = $this->recordInventoryUsage((int)$clinicId, (int)$id, $updateData['end_date']);
                 if ($usage && !$usage['success']) {
                     $materialError = in_array($usage['message'] ?? '', [lang('Inventory.stockItemMissing'),

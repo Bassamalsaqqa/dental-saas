@@ -31,9 +31,9 @@ app/Controllers/Inventory.php:893:        $paymentRows = $this->db->table('finan
 # Treatments-edit authority; checked parent-lock transaction and clinic/id-bound NOWAIT current identity validation.
 
 # Clinical history under clinic and record locks, confirmed stock correction, patient registration lock and archive attribution.
-app/Controllers/Examination.php:578:            if ($this->db->query("SELECT id FROM $table WHERE clinic_id=? AND $predicate LIMIT 1 FOR UPDATE NOWAIT",
+app/Controllers/Examination.php:579:            if ($this->db->query("SELECT id FROM $table WHERE clinic_id=? AND $predicate LIMIT 1 FOR UPDATE NOWAIT",
 app/Controllers/Patient.php:1738:            $last = $this->patientModel->db->table('activity_logs')->select('description')
 app/Controllers/Patient.php:1789:                    if (!$db->query('SELECT id FROM clinics WHERE id = ? FOR UPDATE', [$clinicId])->getRowArray()
 app/Controllers/Prescription.php:461:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='prescription' AND entity_id=? LIMIT 1"
-app/Controllers/Treatment.php:799:        return $this->db->query(
-app/Controllers/Treatment.php:808:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"
+app/Controllers/Treatment.php:800:        return $this->db->query(
+app/Controllers/Treatment.php:809:        return $this->db->query("SELECT id FROM $table WHERE clinic_id=? AND entity_type='treatment' AND entity_id=? LIMIT 1"

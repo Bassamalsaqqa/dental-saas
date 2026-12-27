@@ -245,6 +245,7 @@ $missing = [];
 <?php if ($v4Can('finance', 'view')): ?>
 <?= view('components/studio_money_trail',['money_trail'=>$money_trail??[],'is_rtl'=>$isRtl,'return_to'=>$returnToContext,'patient_id'=>(int)$examination['patient_id']]) ?>
 <?php endif; ?>
+<?php if (!empty($versions)): ?><?= view('components/clinical_versions', ['versions'=>$versions]) ?><?php endif ?>
 </div>
 <?php if ($canAddendum): ?>
     <?php require APPPATH . 'Views/components/form_discard_dialog.php'; ?>

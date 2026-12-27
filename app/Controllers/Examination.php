@@ -399,6 +399,7 @@ class Examination extends BaseController
             $chartInvalid = true;
         }
         $data = [
+            'versions' => (new \App\Services\ClinicalVersions($this->db))->page('examination', $examination, $this->request->getGet('versions')),
             'title' => 'Examination Details - ' . $examination['examination_id'],
             'examination' => $examination,
             'next_appointment' => $nextAppointment,
@@ -680,6 +681,7 @@ class Examination extends BaseController
                     if (!$this->examinationModel->update($id, $examinationData)) {
                         throw new \RuntimeException('Examination narrative update failed.');
                     }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('examination', $locked, (int)$actorUserId);
                     $patient = $this->patientModel->where('clinic_id', $clinicId)->find($examinationData['patient_id']);
                     if (!$patient) { throw new \RuntimeException('Examination patient unavailable.'); }
                     $patientName = $patient['first_name'] . ' ' . $patient['last_name'];
@@ -861,6 +863,7 @@ class Examination extends BaseController
                         || !$this->activityLogger->logExaminationActivity('complete', $id, 'Examination completed.')) {
                         throw new \RuntimeException('Required examination completion write failed.');
                     }
+                    (new \App\Services\ClinicalVersions($this->db))->retain('examination', $locked, (int)$actorUserId);
                     $completed = (string) $locked['status'] !== 'completed';
                     if ($completed) {
                         $this->odontogramSnapshotService->capturePatientBaselineSnapshot(

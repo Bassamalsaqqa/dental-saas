@@ -117,6 +117,7 @@ $canDelete = empty($hasFiles) && $v4Can('prescriptions','delete');
             'failed' => lang('Prescription.delete_error_occurred'),
         ]]) ?>
     <?php endif ?>
+<?php if (!empty($versions)): ?><?= view('components/clinical_versions', ['versions'=>$versions]) ?><?php endif ?>
 </div>
 <?= $this->endSection() ?>
 <?= $this->section('scripts') ?>

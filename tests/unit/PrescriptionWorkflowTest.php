@@ -666,9 +666,37 @@ final class PrescriptionWorkflowTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('Selected patient does not belong to the active clinic.', $retry);
         self::assertStringContainsString($hidden, html_entity_decode($retry));
         self::assertSame($row, $read());
+        if ($this->db->tableExists('clinical_versions')) {
+            $versions = fn() => $this->db->table('clinical_versions')->where([
+                'clinic_id'=>$this->clinic,'record_kind'=>'prescription','record_id'=>$id,
+            ])->countAllResults();
+            self::assertSame(0,$versions());
+            try {
+                (new \App\Models\PrescriptionModel($this->db))->updateForPatient($this->clinic, (int)$id,
+                    ['patient_id'=>$this->patient,'instructions'=>'Rollback this version'], $data,
+                    static function () use ($versions) {
+                        self::assertSame(1,$versions());
+                        return false;
+                    });
+                self::fail('Failed audit committed');
+            } catch (\DomainException) {
+                self::assertSame(0,$versions());
+                self::assertSame($row,$read());
+            }
+        }
         $this->submit("/prescription/$id/update", $data)->assertRedirectTo(base_url($data['return_to']));
         self::assertSame('Prescription has been updated successfully!', session()->getFlashdata('success'), (string)session()->getFlashdata('error'));
         self::assertSame($data['instructions'], $read()['instructions']);
+        if ($this->db->tableExists('clinical_versions')) {
+            $page = $this->withSession()->get("/prescription/$id?versions=1");
+            $page->assertOK();
+            $html = $page->response()->getBody();
+            self::assertStringContainsString('Take after meals for seven days', $html);
+            self::assertStringContainsString('أول &lt;Rx&gt;', $html);
+            self::assertStringNotContainsString('أول <Rx>', $html);
+            self::assertStringNotContainsString('Take after meals for seven days',
+                $this->withSession()->get("/prescription/$id")->response()->getBody());
+        }
         self::assertSame($row['treating_name_snapshot'], $read()['treating_name_snapshot']);
         self::assertSame([$two], json_decode($read()['medication_name'],true));
 

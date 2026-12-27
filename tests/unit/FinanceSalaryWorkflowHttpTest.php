@@ -5973,6 +5973,14 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             $this->postFinance("/treatment/$id/update",$post)->assertRedirect();
             $saved = $this->stockEvidence($probe);
             self::assertSame($post['description'],$saved['treatments'][0]['treatment_description'],(string) session()->getFlashdata('error'));
+            if ($mode === 'repeat' && $this->db->tableExists('clinical_versions')) {
+                $this->withSession(session()->get())->get("/treatment/$id?versions=1")->assertStatus(403);
+                $this->allowTreatmentActions(['view']);
+                $this->login($locale);
+                $versions = $this->withSession(session()->get())->get("/treatment/$id?versions=1");
+                $versions->assertOK();
+                self::assertStringContainsString('Unrelated description en', $versions->response()->getBody());
+            }
             $current = $saved['clinical_charge_lines'][1];
             self::assertSame($line,(int) $current['id']);
             self::assertNull($current['finance_id']);
@@ -7299,6 +7307,11 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $this->postFinance($path . '/complete', ['record_revision'=>$this->reviewedRevision($path, 'treatment-complete')])
             ->assertJSONFragment(['success'=>true]);
         self::assertSame('completed', $row('clinical_charge_lines')['status']);
+        if ($this->db->tableExists('clinical_versions')) {
+            $prior = $this->db->table('clinical_versions')->where(['clinic_id'=>$clinic, 'record_kind'=>'treatment',
+                'record_id'=>$treatment['id'], 'changed_by'=>$treatmentAuthor])->orderBy('id','DESC')->get()->getRow('previous_json');
+            self::assertSame($treatment['status'], json_decode($prior, true, 512, JSON_THROW_ON_ERROR)['status']);
+        }
         $loginAs($cashier);
         $this->postFinance('/finance/store', $invoiceInput)->assertRedirect();
         $invoice = $row('finances', ['transaction_type'=>'invoice']);

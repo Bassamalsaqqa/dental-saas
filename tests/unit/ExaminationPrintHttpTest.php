@@ -136,6 +136,20 @@ final class ExaminationPrintHttpTest extends \Tests\Support\PhaseBFixture
         }
         self::assertSame($before, $evidence());
 
+        if ($this->db->tableExists('clinical_versions')) {
+            $versions = fn() => $this->db->table('clinical_versions')->where([
+                'clinic_id'=>$this->clinic,'record_kind'=>'examination','record_id'=>$this->id,
+            ])->countAllResults();
+            self::assertSame(0, $versions());
+            $post('update', ['record_revision'=>$this->examRevision(), 'chief_complaint'=>'Revised complaint after review',
+                'treating_user_id'=>(string)$this->providers[0]] + $edit)->assertRedirect();
+            self::assertSame(1, $versions(), (string)session()->getFlashdata('error'));
+            $earlier = $read($path.'?versions=1');
+            self::assertStringContainsString('Updated by another clinician', $earlier->evaluate('string(//*[@id="versions"])'));
+            self::assertSame(0,$read($path)->query('//*[@id="versions"]')->length);
+            $post('complete', ['record_revision'=>$this->examRevision(), 'examination_notes'=>'Reviewed at completion'])->assertRedirect();
+            self::assertSame(2, $versions(), (string)session()->getFlashdata('error'));
+        }
         $change(['status'=>'completed']);
         $old = $revision($read($path), 'clinical-note/sign');
         $change(['diagnosis'=>'New diagnosis after review']);

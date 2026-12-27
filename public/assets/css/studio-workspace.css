@@ -151,3 +151,8 @@
         .studio .record-scroll table.studio-grid > tbody > tr > :is(td,th) { grid-template-columns: minmax(0, 1fr); }
     }
 }
+.clinical-history-entry { overflow-wrap: anywhere; margin-block-start: 1rem; }
+.clinical-history-entry summary { cursor: pointer; padding-block: .65rem; }
+.clinical-history-entry summary bdi[dir=ltr] { white-space: nowrap; }
+.clinical-history-entry dl { display: grid; gap: .75rem; }
+.clinical-history-entry dt { font-weight: 600; }
