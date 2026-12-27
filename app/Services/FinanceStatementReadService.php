@@ -10,8 +10,11 @@ final class FinanceStatementReadService
 {
     public const PAGE_SIZE = 100;
 
-    public function __construct(private BaseConnection $db)
-    {
+    public function __construct(
+        private BaseConnection $db,
+        private bool $viewSupplierSalaries = true,
+        private bool $editSupplierSalaries = true,
+    ) {
     }
 
     /** Keep exact legacy payee bytes private, including for low-entropy names.
@@ -174,6 +177,13 @@ final class FinanceStatementReadService
                 . $employees->scope($clinic, 'positions.id', null),
             default => "{$scope}={$value}",
         };
+        if ($kind === 'supplier' && !$this->viewSupplierSalaries) {
+            // Check both dated terms and the document that would open from the statement.
+            $table = $this->db->escapeIdentifiers($this->db->prefixTable('finances'));
+            $condition .= ' AND ' . FinanceObligationReadService::NON_SALARY_POSITION
+                . " AND EXISTS (SELECT 1 FROM {$table} f WHERE f.clinic_id={$clinic} AND f.id=positions.id AND "
+                . FinanceObligationReadService::NON_SALARY . ')';
+        }
         $rows = "SELECT id, id finance_id, transaction_id,
                 COALESCE(transaction_date,DATE(created_at)) document_date,
                 CASE WHEN payment_status='cancelled' THEN 0 ELSE remaining END remaining,
@@ -328,7 +338,7 @@ final class FinanceStatementReadService
         if ($emit && $page !== null) {
             throw new \InvalidArgumentException('Export requires complete statement scope.');
         }
-        $cash = new FinanceCashReadService($this->db);
+        $cash = new FinanceCashReadService($this->db, viewSupplierSalaries: $this->viewSupplierSalaries);
         $scope = [$kind, $account];
         $start = $start ?: '1000-01-01';
         $keys = $cash->statementKeys($clinic, $start, $end, $scope);
@@ -479,7 +489,9 @@ final class FinanceStatementReadService
             $result['current_settlements'] = self::settlementAmounts($current, $kind, $baseCurrency);
         }
         if ($result['current_settlements'] && !in_array($kind, ['provider', 'patient'], true)) {
-            $actions = (new FinanceObligationReadService($this->db))->payableActions($clinic, array_keys($result['current_settlements']));
+            $actions = (new FinanceObligationReadService($this->db))->payableActions(
+                $clinic, array_keys($result['current_settlements']), $kind !== 'supplier' || $this->editSupplierSalaries
+            );
             $result['current_settlements'] = array_intersect_key($result['current_settlements'], array_filter($actions));
         }
         return $result;

@@ -62,7 +62,7 @@ $source = shell_exec('git -C ' . escapeshellarg($root) . " show $prior:$path");
 if (!is_string($source) || $blob($source) !== '9f446f304e32a983d2a91498a9aace9b2e4e1fc3') {
     throw new RuntimeException('Historical Finance boundary unavailable');
 }
-if ($blob($current) !== '36962de11783d1b4bf33d9f032fcb0574c90059a') {
+if ($blob($current) !== '3c9b374c8ec7e8aafa79edb2fcc912a9996d4d17') {
     throw new RuntimeException('Live Finance controller differs from the reviewed CSV and settlement boundary');
 }
 
@@ -218,7 +218,7 @@ if (str_contains($reportGateBody, 'isFeatureEnabled')) {
 
 $exportBody = $requireMethod($methods, 'export');
 $requireInOrder($exportBody, 'export admission gates', [
-    'permission_check' => "if (!\$clinic || !\$actor || !\$this->teamEarningsAllowed() || !\$this->hasActorPermission('finance', 'export')) {\n            return \$this->response->setStatusCode(403);\n        }",
+    'permission_check' => "if (!\$clinic || !\$actor || !\$this->teamEarningsAllowed('export') || !\$this->hasActorPermission('finance', 'export')) {\n            return \$this->response->setStatusCode(403);\n        }",
     'plan_export_gate' => "if (!\$this->planGuard->canExportFinanceCsv(\$clinic)) {\n            throw \\CodeIgniter\\Exceptions\\PageNotFoundException::forPageNotFound();\n        }",
     'reject_get_or_invalid' => "if (\$this->request->getGet() || !\$this->validExport(\$input)) {\n            return \$this->response->setStatusCode(400)->setBody(lang('Finance.exportFailed'));\n        }",
     'store_csv' => '$this->storageService->storeFinanceCsv($chunks, $name, $clinic, $purpose);',

@@ -215,6 +215,15 @@ final class PermissionAuthorityReadTest extends CIUnitTestCase
         $db->query('INSERT INTO role_permissions VALUES (3,1,1)');
         self::assertTrue($access->maySeeTeamEarnings(1));
         self::assertFalse($access->maySeeTeamEarnings(1,'edit'));
+        $db->query("UPDATE roles SET slug='practice_manager' WHERE id=3");
+        $db->query("INSERT INTO permissions VALUES (4,'users','view'),(5,'users','edit')");
+        $db->query('INSERT INTO role_permissions VALUES (3,4,1),(3,5,1)');
+        self::assertTrue(\App\Services\ReceiptReplacement::manager($access, 1));
+        self::assertFalse(\App\Services\ProviderEarnings::authorized($access, 1));
+        $db->query('INSERT INTO role_permissions VALUES (3,3,1)');
+        self::assertTrue(\App\Services\ProviderEarnings::authorized($access, 1));
+        $db->query('DELETE FROM role_permissions WHERE role_id=3 AND permission_id=3');
+        $db->query("UPDATE roles SET slug='staff' WHERE id=3");
         $db->query('UPDATE roles SET is_doctor=1 WHERE id=3');
         ApiRuntimeContext::setUserId(1);
         ApiRuntimeContext::setClinicId(10);

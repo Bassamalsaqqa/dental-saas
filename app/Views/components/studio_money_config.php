@@ -38,7 +38,8 @@ $moneyConfig=['mode'=>$moneyMode,'dataUrl'=>base_url($moneyMode==='ledger'?'fina
     'currencyUnknown' => lang('Finance.providerCurrencyUnknown'),
     'permissions' => [
         'view' => $moneyView,
-        'edit' => empty($historical_date) && $v4Can('finance', 'edit'),
+        'edit' => empty($historical_date) && $v4Can('finance', 'edit')
+            && ($moneyMode !== 'payouts' || !empty($canEditTeamFinance)),
         'delete' => $v4Can('finance', 'delete'),
         'export' => $moneyExport,
     ],
@@ -61,7 +62,7 @@ if ($moneyMode === 'partners') {
 }
 if ($moneyMode === 'payouts') {
     $moneyConfig['reviewScope'] = $reviewScope ?? null;
-    $moneyConfig['reviews'] = $outstandingReviews ?? [];
+    $moneyConfig['reviews'] = $moneyConfig['permissions']['edit'] ? ($outstandingReviews ?? []) : [];
     foreach (['reviewed', 'reviewFailed', 'prepareFailed', 'reviewAllocation'] as $key) {
         $moneyConfig['labels'][$key] = lang('Studio.' . $key);
     }

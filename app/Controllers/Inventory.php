@@ -885,7 +885,10 @@ class Inventory extends BaseController
             return $this->view('inventory/supplier_show', ['title' => 'Supplier Details', 'supplier' => $supplier]);
         }
 
-        $expenses = $this->supplierModel->billsForClinic($clinicId, (int) $id);
+        $access = new \App\Services\PermissionService($this->db);
+        $actor = (int) session('user_id');
+        $team = $access->maySeeTeamEarnings($actor);
+        $expenses = $this->supplierModel->billsForClinic($clinicId, (int) $id, $team);
         $totalBills = 0.0;
         $totalPaid = 0.0;
         $openPayables = 0.0;
@@ -908,6 +911,7 @@ class Inventory extends BaseController
             ->join('finances f', 'f.id = fp.finance_id AND f.clinic_id = fp.clinic_id', 'inner')
             ->where('fp.clinic_id', $clinicId)
             ->where('f.transaction_type', 'expense')
+            ->where($team ? '1=1' : \App\Services\FinanceObligationReadService::NON_SALARY, null, false)
             ->where('f.supplier_id', (int) $id)
             ->where('fp.type', 'payment')
             ->orderBy('fp.payment_date', 'DESC')
@@ -919,7 +923,9 @@ class Inventory extends BaseController
         $unknownTotals = false;
         $unknownBalance = false;
         $candidates = array_filter($expenses, static fn(array $bill) => !$bill['unavailable'] && $bill['open_balance'] > 0);
-        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($candidates, 'id'));
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions(
+            $clinicId, array_column($candidates, 'id'), $team && $access->maySeeTeamEarnings($actor, 'edit')
+        );
         foreach ($expenses as &$expense) {
             $expense['can_record_payment'] = !$expense['unavailable'] && $expense['open_balance'] > 0 && !empty($actions[$expense['id']]);
             if ($expense['payment_status'] !== 'cancelled') {

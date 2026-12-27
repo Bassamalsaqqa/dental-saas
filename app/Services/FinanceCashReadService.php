@@ -15,7 +15,8 @@ final class FinanceCashReadService
     private readonly ?string $reportCurrency;
 
     /** A report spans several reads. Pin its verified unit to this request and clinic only. */
-    public function __construct(private BaseConnection $db, private readonly ?int $reportClinic = null)
+    public function __construct(private BaseConnection $db, private readonly ?int $reportClinic = null,
+        private readonly bool $viewSupplierSalaries = true)
     {
         $this->reportCurrency = $reportClinic === null ? null
             : ((new FinanceBookedCurrency($db))->reportingUnit($reportClinic) ?? 'UNKNOWN');
@@ -122,6 +123,7 @@ final class FinanceCashReadService
             $query->where('f.payment_method', $method);
         }
         if (($account[0] ?? null) === 'supplier') {
+            if (!$this->viewSupplierSalaries) $query->where(FinanceObligationReadService::NON_SALARY, null, false);
             $query->where('f.supplier_id', $account[1]);
         } elseif (($account[0] ?? null) === 'salary') {
             $query->where('f.expense_category', 'salaries')->where('f.supplier_id', null)
@@ -199,6 +201,7 @@ final class FinanceCashReadService
         } elseif ($kind === 'patient') {
             $financeRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['payment', 'refund']);
         } elseif ($kind === 'supplier') {
+            if (!$this->viewSupplierSalaries) $financeRowsBuilder->where(FinanceObligationReadService::NON_SALARY, null, false);
             $financeRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense')
                 ->where('f.paid_date IS NOT NULL', null, false);
         }
@@ -258,6 +261,7 @@ final class FinanceCashReadService
         } elseif ($kind === 'patient') {
             $invoicePaymentRowsBuilder->where('f.patient_id', $accountId)->whereIn('f.transaction_type', ['invoice', 'payment']);
         } elseif ($kind === 'supplier') {
+            if (!$this->viewSupplierSalaries) $invoicePaymentRowsBuilder->where(FinanceObligationReadService::NON_SALARY, null, false);
             $invoicePaymentRowsBuilder->where('f.supplier_id', $accountId)->where('f.transaction_type', 'expense');
         }
         if (in_array($kind, ['salary', 'employee'], true)) {

@@ -334,7 +334,7 @@ class FileController extends BaseController
                     throw new PageNotFoundException('File not found');
                 }
                 if (!$this->permissionService->hasPermission($userId, 'finance', 'export')
-                    || !$this->permissionService->maySeeTeamEarnings($userId)) {
+                    || !$this->permissionService->maySeeTeamEarnings($userId, 'export')) {
                     return $this->failForbidden('You do not have permission to access financial exports.');
                 }
                 if (in_array($purpose, ['finance_export', 'finance_ledger_export'], true)) {

@@ -68,6 +68,7 @@ final class ProviderEarnings
     public static function authorized(PermissionService $access, int $actor): bool
     {
         return ReceiptReplacement::manager($access, $actor) && $access->hasPermission($actor,'finance','edit')
+            && $access->maySeeTeamEarnings($actor, 'edit')
             && $access->hasPermission($actor,'users','view') && $access->hasPermission($actor,'users','edit');
     }
 

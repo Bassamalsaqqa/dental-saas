@@ -41,7 +41,7 @@ if ($finance) {
             </button>
         <?php endif; ?>
     </header>
-    <?= view('components/studio_workflow_navigation', ['workflowArea'=>'partners']) ?>
+    <?= view('components/studio_workflow_navigation', ['teamEarnings'=>$finance,'workflowArea'=>'partners']) ?>
     <section class="money-partner-summary">
         <p class="money-stats-feedback" role="status"></p>
         <dl tabindex="-1">

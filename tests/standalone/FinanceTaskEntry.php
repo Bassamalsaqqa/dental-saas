@@ -171,6 +171,20 @@ foreach (['en', 'ar'] as $locale) {
     check(str_contains($ledger, 'data-payment-only hidden') && !str_contains($ledger, 'name="checkout_request_key"'),
         'no payment preset or combined checkout');
     $post = ['source_modal' => 'studio_finance_expense', 'expense_category' => 'salaries', 'counterparty_name' => 'Staff A'];
+    $restricted = $data;
+    unset($restricted['expense_category_options']['salaries']);
+    $cashier = view('finance/index', $restricted + ['financeRetry'=>['draft'=>$post]]);
+    foreach (['category=salaries','Staff A','href="/finance/payables"','href="/finance/payouts"'] as $hidden) {
+        check(!str_contains($cashier, $hidden), 'limited cashier '.$hidden);
+    }
+    check(str_contains($cashier, 'value="laboratory"'), 'ordinary expense remains available');
+    $payouts = view('finance/payouts', ['canEditTeamFinance'=>false,'reviewScope'=>'read-only',
+        'differences'=>[1=>[]],'outstandingReviews'=>[['attempt'=>'private-attempt']]] + $data);
+    check(!str_contains($payouts, 'money-payout-form') && !str_contains($payouts, 'private-attempt')
+        && !str_contains($payouts, '/difference') && str_contains($payouts, '"edit":false')
+        && str_contains($payouts, '"reviewScope":"read-only"'), 'payout reader');
+    $editor = view('components/studio_money_config', ['moneyMode'=>'payouts','canEditTeamFinance'=>true] + $data);
+    check(str_contains($editor, '"edit":true'), 'payout editor');
     $fresh = view('finance/partials/studio_create_dialog', $data);
     check(!str_contains($fresh, 'Staff A') && str_contains($fresh, 'data-open-on-load="false"'), 'ignore ambient input');
     $retry = view('finance/partials/studio_create_dialog', $data + ['financeRetry'=>['draft'=>$post, 'error'=>'Check salary']]);

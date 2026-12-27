@@ -23,7 +23,7 @@ $url = static fn(array $change = [], string $suffix = ''): string =>
             </div>
         <?php endif ?>
     </header>
-    <?php if (!$receive): ?><?= view('components/studio_workflow_navigation', ['workflowArea' => 'money']) ?><?php endif ?>
+    <?php if (!$receive): ?><?= view('components/studio_workflow_navigation', ['teamEarnings'=>!empty($teamEarnings),'workflowArea' => 'money']) ?><?php endif ?>
     <?php if ($notice = session()->getFlashdata('salary_reselect')): ?>
         <p class="form-notice form-notice--error" role="alert"><?= esc($notice) ?></p>
     <?php endif ?>

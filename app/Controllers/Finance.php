@@ -146,7 +146,7 @@ class Finance extends BaseController
             $clinic=(int)session('active_clinic_id');$actor=$this->resolveActorUserId();
             if($clinic<=0||$actor<=0)return $this->response->setStatusCode(403)->setJSON(['success'=>false,'error'=>'TENANT_CONTEXT_REQUIRED']);
             if (in_array($this->request->getGet('operation'), ['provider_mark_paid', 'provider_payment'], true)
-                && (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('edit'))) {
+                && (!$this->clinicWorkAllowed() || !$this->canEditTeamFinance())) {
                 return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
             }
             $targets=explode(',',(string)$this->request->getGet('targets'));
@@ -651,6 +651,7 @@ class Finance extends BaseController
             $suppliers[] = ['id'=>$existing, 'name'=>$finance['counterparty_name']];
         }
         return [
+            'teamEarnings' => $this->teamEarningsAllowed(),
             'expense_category_options' => $this->getExpenseCategoryOptions($finance ? 'edit' : 'create'),
             'supplier_directory' => $suppliers,
             'selected_supplier_id' => (int) ($this->request->getGet('supplier_id') ?? $this->request->getPost('supplier_id') ?? ($finance['supplier_id'] ?? 0)),
@@ -1035,7 +1036,6 @@ class Finance extends BaseController
             'overview_end' => $endDate,
             'finances' => [], // Data will be loaded via AJAX
             // Summary stats are loaded asynchronously via GET finance/stats.
-            'teamEarnings' => $this->teamEarningsAllowed(),
             'canAllocateProvider' => $this->teamEarningsAllowed('create'),
             'can_access_finance_reports' => $reports,
             'periodControl' => (new \App\Services\FinancePeriod($this->db))->controls((int)$clinicId, $this->resolveActorUserId()),
@@ -1111,6 +1111,7 @@ class Finance extends BaseController
         $data = $choices + [
             'commission_review' => (new \App\Services\ProviderEarnings($this->db))->enabled(),
             'receipt_corrections_enabled' => \App\Services\ReceiptAllocation::correctionsAvailable($this->db),
+            'teamEarnings' => $this->teamEarningsAllowed(),
             'incomeRoute' => $income,
             'title' => 'New Financial Transaction',
             'can_initial_receipt' => config('FinanceCheckout')->enabled && $this->hasActorPermission('finance', 'edit'),
@@ -2385,6 +2386,7 @@ class Finance extends BaseController
             'finance' => $finance,
             'patients' => $patient ? [$patient] : [],
             'examinations' => $examination ? [$examination] : [],
+            'teamEarnings' => $this->teamEarningsAllowed(),
             'canAllocateProvider' => $this->teamEarningsAllowed('edit'),
             'clinic_providers' => $paymentEditLock === null ? $this->getClinicProviders((int) $clinicId) : [],
             'directDraft' => $retry['draft'] ?? [],
@@ -3094,7 +3096,8 @@ class Finance extends BaseController
             || !$validDate($through) || $through < '1000-01-01' || $start > $through) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException(lang('Finance.statementInvalidFilters'));
         }
-        $service = new \App\Services\FinanceStatementReadService($this->db);
+        $service = new FinanceStatementReadService($this->db, $teamEarnings,
+            $kind === 'supplier' && $interactive && $teamEarnings && $this->canEditTeamFinance());
         $opening = $kind === 'salary' && $start > '1000-01-01'
             ? (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d') : null;
         if ($lookup) {
@@ -3354,6 +3357,7 @@ class Finance extends BaseController
             'drawer_day' => $drawerDay,
             'drawer_day_limit' => $drawerDayLimit,
             'reporting_currency' => $reportingCurrency,
+            'teamEarnings' => $this->teamEarningsAllowed(),
             'can_access_finance_reports' => $this->canAccessFinanceReports($clinicId),
             'liquidity_account_options' => $this->getLiquidityAccountOptions(),
             'return_to' => $this->sanitizeInternalReturnTo($this->request->getGet('return_to'), ['finance', 'finance/reports', 'finance/payables']),
@@ -3371,7 +3375,7 @@ class Finance extends BaseController
 
         $asOfDate = $this->normalizeDateOnly($this->request->getGet('as_of')) ?? $clinicToday;
         $rows = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $asOfDate, 500);
-        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($rows, 'id'));
+        $actions = (new \App\Services\FinanceObligationReadService($this->db))->payableActions((int) $clinicId, array_column($rows, 'id'), $this->canEditTeamFinance());
         foreach ($rows as $key => $row) {
             $rows[$key]['can_record_payment'] = $actions[$row['id']] ?? false;
         }
@@ -3590,7 +3594,7 @@ class Finance extends BaseController
 
     public function resolveCommission(int $id)
     {
-        if (!$this->teamEarningsAllowed('edit') || $this->payoutReviewScope() === null) return $this->response->setStatusCode(403);
+        if (!$this->canEditTeamFinance() || $this->payoutReviewScope() === null) return $this->response->setStatusCode(403);
         $back = redirect()->to(site_url('finance/payouts'));
         try {
             (new \App\Services\ProviderDifference($this->db))->resolve((int)session('active_clinic_id'),
@@ -3618,11 +3622,13 @@ class Finance extends BaseController
             return $this->response->setStatusCode(403);
         }
         $payoutStats = $this->providerPayoutModel->getStatsByClinic((int) $clinicId);
+        $canEdit = $this->canEditTeamFinance();
         $data = [
-            'differences' => (new \App\Services\ProviderDifference($this->db))->reviews((int)$clinicId,$this->resolveActorUserId()),
+            'canEditTeamFinance' => $canEdit,
+            'differences' => $canEdit ? (new \App\Services\ProviderDifference($this->db))->reviews((int)$clinicId,$this->resolveActorUserId()) : [],
             'title' => 'Provider Payouts',
             'reviewScope' => $scope,
-            'outstandingReviews' => $this->payoutReviews($scope),
+            'outstandingReviews' => $canEdit ? $this->payoutReviews($scope) : [],
             'stats' => $payoutStats,
             'can_access_finance_reports' => $this->canAccessFinanceReports((int) $clinicId),
             'currency_symbol' => settings()->getCurrencySymbol(),
@@ -3724,7 +3730,7 @@ class Finance extends BaseController
     {
         try {
             $clinicId = session()->get('active_clinic_id');
-            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->teamEarningsAllowed('edit'))) {
+            if (!$clinicId || (!$this->clinicWorkAllowed() || !$this->canEditTeamFinance())) {
                 return $this->response->setStatusCode(403)->setJSON(['success' => false, 'message' => 'TENANT_CONTEXT_REQUIRED']);
             }
 
@@ -4694,7 +4700,9 @@ class Finance extends BaseController
 
             // Get data
             $finances = $this->financeModel->visibleDocuments($team)->getFinancesByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
-            $canCorrectList = $this->hasActorPermission('finance', 'edit')
+            $canEdit = $this->hasActorPermission('finance', 'edit');
+            $salaryEdit = $canEdit && $team && $this->teamEarningsAllowed('edit');
+            $canCorrectList = $canEdit
                 && $this->clinicWorkAllowed()
                 && \App\Services\ReceiptAllocation::writesEnabled();
             $projection = new \App\Services\StandaloneReceiptProjection($this->db);
@@ -4708,7 +4716,7 @@ class Finance extends BaseController
             $expenses = array_filter($finances, static fn($row) => $row['transaction_type'] === 'expense');
             $invoices = array_filter($finances, static fn($row) => $row['transaction_type'] === 'invoice');
             $obligationRead = new \App\Services\FinanceObligationReadService($this->db);
-            $actions = $obligationRead->payableActions((int) $clinicId, array_column($expenses, 'id'));
+            $actions = $canEdit ? $obligationRead->payableActions((int) $clinicId, array_column($expenses, 'id'), $salaryEdit) : [];
             $invoiceActions = $invoices
                 ? $obligationRead->invoiceActions(
                     (int) $clinicId,
@@ -4759,7 +4767,8 @@ class Finance extends BaseController
                     'counterparty_name' => $finance['counterparty_name'] ?? '',
                     'expense_category' => $finance['expense_category'] ?? '',
                     'subject_type' => ($type === 'expense') ? 'counterparty' : 'patient',
-                    'edit_mode' => \App\Services\ReceiptAllocation::editMode($type, !empty($finance['standalone_receipt'])),
+                    'edit_mode' => !$salaryEdit && strtolower(trim((string) ($finance['expense_category'] ?? ''))) === 'salaries'
+                        ? 'locked' : \App\Services\ReceiptAllocation::editMode($type, !empty($finance['standalone_receipt'])),
                     'can_correct_receipt' => $canCorrectList && $type === 'payment'
                         && empty($advisoryReasons[(int) ($finance['id'] ?? 0)])
                         && empty($finance['standalone_receipt_ambiguous'])
@@ -4850,7 +4859,7 @@ class Finance extends BaseController
     {
         $clinic = (int) session()->get('active_clinic_id');
         $actor = $this->resolveActorUserId();
-        if (!$clinic || !$actor || !$this->teamEarningsAllowed() || !$this->hasActorPermission('finance', 'export')) {
+        if (!$clinic || !$actor || !$this->teamEarningsAllowed('export') || !$this->hasActorPermission('finance', 'export')) {
             return $this->response->setStatusCode(403);
         }
         if (!$this->planGuard->canExportFinanceCsv($clinic)) {
@@ -5441,6 +5450,11 @@ class Finance extends BaseController
         return null;
     }
 
+    private function canEditTeamFinance(): bool
+    {
+        return $this->hasActorPermission('finance', 'edit') && $this->teamEarningsAllowed('edit');
+    }
+
     private function payoutReviewScope(): ?string
     {
         $actor = $this->resolveActorUserId();
@@ -5462,7 +5476,7 @@ class Finance extends BaseController
         session()->set('payout_review_seed', $seed);
         // Preserve existing editor reminders, but invalidate that page on permission loss.
         $binding = StudioContext::marker();
-        return hash_hmac('sha256', $binding . ($this->hasActorPermission('finance', 'edit') ? '' : '/view'), $seed);
+        return hash_hmac('sha256', $binding . ($this->canEditTeamFinance() ? '' : '/view'), $seed);
     }
 
     public function validatePayoutReviewScope()
@@ -5495,7 +5509,7 @@ class Finance extends BaseController
     public function payoutReview($id, string $action)
     {
         $this->response->setHeader('Cache-Control', 'private, no-store');
-        $scope = $this->teamEarningsAllowed('edit') ? $this->payoutReviewScope() : null;
+        $scope = $this->canEditTeamFinance() ? $this->payoutReviewScope() : null;
         $entries = session('payout_reviews') ?? [];
         $attempt = $this->request->getPost('attempt');
         $record = $scope && (string) (int) $id === $id && (int) $id > 0 ? $this->payoutReviewRecord((int) $id) : null;

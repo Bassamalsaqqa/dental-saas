@@ -67,7 +67,7 @@ if ($editing && $expense) {
 }
 ?>
 <div class="money-workspace finance-entry-workspace"><?php if(empty($studioInDialog)): ?><header class="money-heading"><div><h1><?= esc($title) ?></h1><?php if($editing): ?><p><?= esc($finance['transaction_id']??'') ?></p><?php endif; ?></div><?php if ($paymentEditLock === null): ?><a class="button secondary" data-form-cancel href="<?= esc($back,'attr') ?>"><?= esc(lang('Finance.cancel')) ?></a><?php endif ?></header>
-<?php if (empty($purchase)): ?><?= view('components/studio_workflow_navigation',['workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?><?php endif; endif ?>
+<?php if (empty($purchase)): ?><?= view('components/studio_workflow_navigation',['teamEarnings'=>!empty($teamEarnings),'workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?><?php endif; endif ?>
 <?php if ($editing && !$expense): ?>
     <?php if (($directRetry['message'] ?? '') === 'Finance.invoiceChangeRejected'): ?>
         <div class="form-notice form-notice--error" role="alert" tabindex="-1" data-native-errors autofocus>

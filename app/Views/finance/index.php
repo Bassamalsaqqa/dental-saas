@@ -9,7 +9,7 @@
 <?php require APPPATH . 'Views/components/studio_money_config.php'; ?>
 <div class="money-workspace money-overview" data-money-view="<?= esc(lang('Finance.view'), 'attr') ?>">
 <header class="money-heading"><div><h1><?= esc(lang('Studio.moneyWorkspace')) ?></h1><p><?= esc(lang('Studio.moneyContext')) ?></p></div></header>
-<?= view('components/studio_workflow_navigation',['workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
+<?= view('components/studio_workflow_navigation',['teamEarnings'=>!empty($teamEarnings),'workflowArea'=>'money','can_access_finance_reports'=>$can_access_finance_reports??false]) ?>
 <?php if(empty($financeRetry) && session('error')): ?><p class="money-warning" role="alert"><?= esc(session('error')) ?></p><?php endif; ?>
 <?php
 $overviewStart = $overview_start ?? date('Y-m-01');
@@ -70,7 +70,9 @@ $overviewEnd = $overview_end ?? date('Y-m-d');
         <section class="money-more-actions"><h3 class="section-heading"><?= esc(lang('Finance.moreMoneyActions')) ?></h3><div>
             <a class="money-task-choice" href="<?= esc(workflow_context_url('finance/create?transaction_type=payment', 'finance'), 'attr') ?>"><?= esc(lang('Finance.otherMoneyReceived')) ?></a>
             <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=laboratory', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordLabBill')) ?></a>
+            <?php if (isset($expense_category_options['salaries'])): ?>
             <a class="money-task-choice" data-native-create="full-page" href="<?= esc(workflow_context_url('finance/expenses/create?category=salaries', 'finance'), 'attr') ?>"><?= esc(lang('Finance.recordSalary')) ?></a>
+            <?php endif ?>
         </div></section>
 <?php endif ?>
 <div class="money-overview-ledger">

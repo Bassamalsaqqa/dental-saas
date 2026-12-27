@@ -7,6 +7,11 @@ use CodeIgniter\Database\BaseConnection;
 /** Dated balance reads over the existing document and settlement records. */
 final class FinanceObligationReadService
 {
+    // Apply before aggregation and pagination, including null-category legacy bills.
+    public const NON_SALARY = "LOWER(TRIM(COALESCE(f.expense_category,''))) <> 'salaries'";
+
+    public const NON_SALARY_POSITION = "LOWER(TRIM(COALESCE(positions.expense_category,''))) <> 'salaries'";
+
     private const BUCKETS = [
         'current' => 'days <= 0',
         'days_1_30' => 'days BETWEEN 1 AND 30',
@@ -156,7 +161,7 @@ final class FinanceObligationReadService
     }
 
     /** Current action eligibility is separate from dated reporting and legacy display. */
-    public function payableActions(int $clinic, array $ids): array
+    public function payableActions(int $clinic, array $ids, bool $allowSalary = true): array
     {
         $actions = [];
         if (!$ids) {
@@ -164,8 +169,9 @@ final class FinanceObligationReadService
         }
         foreach (array_chunk($ids, 500) as $batch) {
             $positions = $this->payableProjection($clinic, "'9999-12-31'", true, $batch);
+            $scope = $allowSalary ? '' : ' WHERE ' . self::NON_SALARY;
             $rows = $this->db->query("SELECT id, created_at, payment_status, amount_paid, receipt_count, invalid, remaining
-                FROM ({$positions}) bills")->getResultArray();
+                FROM ({$positions}) f{$scope}")->getResultArray();
             $compatible = (new FinanceBookedCurrency($this->db))->compatibleActions(
                 $clinic, $rows, (string) settings()->get('currency', 'ILS')
             );

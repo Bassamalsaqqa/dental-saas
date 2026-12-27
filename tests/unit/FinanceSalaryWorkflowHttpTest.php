@@ -3491,10 +3491,15 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
     public function testReportOnlyDoctorKeepsReportsWithoutReceivingLedgerOrPayrollWrites(): void
     {
         $db = $this->db;
-        $db->table('plans')->where('id',$this->plan)->update(['features_json'=>'{"finance_reports":{"enabled":true}}']);
+        $db->table('plans')->where('id',$this->plan)->update([
+            'features_json'=>'{"finance_reports":{"enabled":true},"exports":{"enabled":true}}',
+            'limits_json'=>'{"exports":5,"storage_gb":1}',
+        ]);
         $db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
         $ids = array_column($db->table('permissions')->where('module','finance')->whereIn('action',['view','create','edit'])->get()->getResultArray(),'id');
         $db->table('role_permissions')->where('role_id',$this->role)->whereIn('permission_id',$ids)->delete();
+        $export = $db->table('permissions')->where(['module'=>'finance','action'=>'export'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$export,'granted'=>1]);
         $this->login();
         $check = function () use ($db) {
             $permissions = new \App\Services\PermissionService($db);
@@ -3502,7 +3507,13 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             foreach (['view','create','edit'] as $action) {
                 self::assertFalse($permissions->hasPermission($this->actor,'finance',$action));
             }
-            $this->withSession()->get('/finance/reports')->assertOK();
+            $page = $this->withSession()->get('/finance/reports?start_date=2026-11-01&end_date=2026-11-30');
+            $page->assertOK();
+            $before = $db->table('file_attachments')->where('clinic_id',$this->clinic)->countAllResults();
+            $this->submitExport($this->renderedExport($page->getBody()))->assertRedirect();
+            $files = $db->table('file_attachments')->where('clinic_id',$this->clinic)->orderBy('id','DESC')->get()->getResultArray();
+            self::assertCount($before + 1, $files);
+            $this->assertArchivedDownload($files[0]);
         };
         $check();
         require_once APPPATH.'Database/Migrations/2026-12-27-070000_AddClinicMembershipRoles.php';
@@ -3513,7 +3524,7 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
 
     public function testSupplementalCashierCannotSettleTeamBalancesOrLinkPayroll(): void
     {
-        [$invoice] = $this->siblingPayouts();
+        [$invoice, $payouts] = $this->siblingPayouts();
         $salary = $this->salary('Protected Payroll', 'pending', '0.00');
         $doctor = $this->providers[0];
         $db = $this->db;
@@ -3534,6 +3545,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertStringContainsString('record-provider-payment-', $get('/finance/'.$invoice['id']));
         self::assertStringContainsString('data-staff-payout-form', $get($profile));
         $membership = $db->table('clinic_users')->where(['clinic_id'=>$this->clinic,'user_id'=>$this->actor])->get()->getRow('id');
+        session()->set('active_clinic_membership_id', $membership);
+        $editor = $this->payoutPage();
+        self::assertTrue($editor['permissions']['edit']);
         $db->table('roles')->insert(['clinic_id'=>$this->clinic,'slug'=>$this->prefix.'-cashier',
             'name'=>'Cashier','is_active'=>1,'is_system'=>0,'created_by'=>$this->actor]);
         $cashier = $this->visitRoles[] = (int)$db->insertID();
@@ -3546,6 +3560,25 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         $link = ['membership_id'=>$membership,'role_id'=>$cashier];
         $db->table('clinic_membership_roles')->insert($link);
         try {
+            $viewer = $this->payoutPage();
+            self::assertFalse($viewer['permissions']['edit']);
+            self::assertNotEmpty($viewer['reviewScope']);
+            self::assertNotSame($editor['reviewScope'], $viewer['reviewScope']);
+            self::assertStringNotContainsString('money-payout-form', $get('/finance/payouts'));
+            $scope = ['scope'=>$viewer['reviewScope']];
+            $this->postFinance('/finance/payouts/data', $scope)->assertOK();
+            $this->postFinance('/finance/payouts/'.$payouts[0]['id'].'/prepare', $scope)->assertStatus(404);
+            $this->postFinance('/finance/payouts/'.$payouts[0]['id'].'/payments', [])->assertStatus(403);
+            self::assertStringNotContainsString('category=salaries', $get('/finance'));
+            $ledger = $this->withSession(session()->get())->withHeaders([])->get('/finance/getFinancesData');
+            $ledger->assertOK();
+            $rows = json_decode($ledger->getJSON(), true, 512, JSON_THROW_ON_ERROR)['data'];
+            $bill = array_column($rows, null, 'id')[$salary['id']];
+            self::assertFalse($bill['can_record_payment']);
+            self::assertSame('locked', $bill['edit_mode']);
+            self::assertSame(1, preg_match('~<script[^>]*id="money-workspace-config"[^>]*>(.*?)</script>~s', $get('/finance/payables'), $m));
+            $bills = json_decode($m[1], true, 512, JSON_THROW_ON_ERROR)['localRows'];
+            self::assertFalse(array_column($bills, 'can_record_payment', 'id')[$salary['id']]);
             $page = $get('/finance/'.$invoice['id']);
             self::assertStringContainsString('Synthetic outside provider',$page);
             self::assertStringNotContainsString('record-provider-payment-', $page);
@@ -3562,6 +3595,38 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
             self::assertStringContainsString('category=salaries', $get($profile));
         } finally {
             $db->table('clinic_membership_roles')->where($link)->delete();
+        }
+    }
+
+    public function testSupplierLinkedSalaryIsExcludedBeforeSummingOrPrintingForRestrictedDoctor(): void
+    {
+        $db = $this->db;
+        $salary = $this->salary('Restricted payroll', 'partial', '400.00');
+        $bill = $this->salary('Ordinary vendor', 'pending', '0.00');
+        $db->table('suppliers')->insert(['clinic_id'=>$this->clinic,'name'=>'Mixed vendor','is_active'=>1]);
+        $supplier = (int)$db->insertID();
+        $db->table('finances')->where('clinic_id',$this->clinic)->where('id',$salary['id'])->update(['supplier_id'=>$supplier]);
+        $db->table('finances')->where('clinic_id',$this->clinic)->where('id',$bill['id'])
+            ->update(['supplier_id'=>$supplier,'expense_category'=>'laboratory']);
+        $permission = $db->table('permissions')->where(['module'=>'inventory','action'=>'view'])->get()->getRow('id');
+        $db->table('role_permissions')->insert(['role_id'=>$this->role,'permission_id'=>$permission,'granted'=>1]);
+        $history = function () use ($supplier) {
+            $this->login();
+            $page = $this->withSession(session()->get())->get('/inventory/suppliers/'.$supplier);
+            $page->assertOK();
+            return $page->getBody();
+        };
+        self::assertStringContainsString($salary['transaction_id'], $history());
+        $db->table('roles')->where('id',$this->role)->update(['is_doctor'=>1]);
+        $reports = $db->table('permissions')->where(['module'=>'finance','action'=>'reports'])->get()->getRow('id');
+        $db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$reports])->delete();
+        $restricted = $history();
+        self::assertStringContainsString('data-supplier-pay="'.$bill['id'].'"', $restricted);
+        [$screen,$print,$csv] = $this->assertStatementFormats('kind=supplier&account='.$supplier,
+            ['ILS','0.00','1,000.00','1,000.00']);
+        foreach ([$restricted,$screen,$print,json_encode($csv, JSON_THROW_ON_ERROR)] as $output) {
+            self::assertStringContainsString($bill['transaction_id'], $output);
+            self::assertStringNotContainsString($salary['transaction_id'], $output);
         }
     }
 

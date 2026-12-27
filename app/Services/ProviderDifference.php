@@ -41,7 +41,8 @@ final class ProviderDifference
     {
         if (!$this->available()) return [];
         $access = new PermissionService($this->db);
-        if (!$access->hasPermission($actor,'finance','edit') || !ReceiptReplacement::manager($access,$actor)) return [];
+        if (!$access->hasPermission($actor,'finance','edit') || !$access->maySeeTeamEarnings($actor, 'edit')
+            || !ReceiptReplacement::manager($access,$actor)) return [];
         $builder = $this->db->table('provider_payouts pp')
             ->select('pp.*,f.transaction_date,u.id AS member_user_id,u.first_name,u.last_name')
             ->select('(SELECT MAX(e.id) FROM provider_payout_payments e WHERE e.clinic_id=pp.clinic_id AND e.provider_payout_id=pp.id) AS latest',false)

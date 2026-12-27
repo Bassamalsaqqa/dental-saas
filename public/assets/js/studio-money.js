@@ -526,7 +526,7 @@ function showReview(record){
 }
 drawer.addEventListener('finance:denied',()=>retire(true));
 if(reviews){
-    c.reviews.forEach(showReview);
+    if(c.permissions.edit)c.reviews.forEach(showReview);
     drawer.addEventListener('finance:context-error',validateScope);
     if(c.reviewScope){
         window.addEventListener('focus',validateScope);
@@ -544,7 +544,7 @@ if(reviews){
     window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 }
 async function markPaid(row,button){
-    if(!drawer.open||current!==row||!button.isConnected)return;
+    if(!c.permissions.edit||!drawer.open||current!==row||!button.isConnected)return;
     const generation=++payoutGeneration;
     const owns=()=>!retired&&generation===payoutGeneration&&current===row;
     const valid=()=>!blocked&&owns();
@@ -759,7 +759,7 @@ drawer.addEventListener('close',()=>{
     if(target?.isConnected)target.focus();
 });
 body.addEventListener('click',event=>{if(retired)return;const rowNode=event.target.closest('tr[data-review-key]');if(!rowNode||event.defaultPrevented||event.button!==0||String(getSelection()).trim()||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;const row=rows[Number(rowNode.dataset.reviewKey)];if(!row)return;event.preventDefault();open(row,event.target.closest('a,button')||rowNode.querySelector('a,button'));});
-function syncLiquidity(){const form=document.getElementById('money-payout-form');if(!form)return;const check=form.elements.payment_method.value==='check';form.querySelector('[data-money-liquidity]').hidden=!check;form.elements.liquidity_account.disabled=!check;}document.getElementById('money-payment-method')?.addEventListener('change',syncLiquidity);document.getElementById('money-payout-form')?.addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;if(!form.reportValidity()||!current||['void','paid','cancelled'].includes(current.status||current.payment_status))return;const endpoint=c.mode==='payables'?c.base+'/'+current.id+'/payments':c.base+'/payouts/'+current.id+'/payments';window.StudioFinanceTask?.submit(form,endpoint,data=>data.set('amount',Number(form.elements.amount.value).toFixed(2)));});
+function syncLiquidity(){const form=document.getElementById('money-payout-form');if(!form)return;const check=form.elements.payment_method.value==='check';form.querySelector('[data-money-liquidity]').hidden=!check;form.elements.liquidity_account.disabled=!check;}document.getElementById('money-payment-method')?.addEventListener('change',syncLiquidity);document.getElementById('money-payout-form')?.addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;if(!c.permissions.edit||!form.reportValidity()||!current||['void','paid','cancelled'].includes(current.status||current.payment_status))return;const endpoint=c.mode==='payables'?c.base+'/'+current.id+'/payments':c.base+'/payouts/'+current.id+'/payments';window.StudioFinanceTask?.submit(form,endpoint,data=>data.set('amount',Number(form.elements.amount.value).toFixed(2)));});
 search.addEventListener('input',()=>{
     if(retired)return;
     cancelList();
