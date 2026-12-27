@@ -29,7 +29,7 @@ class MoneyTrailService
             $financeRows,
             $this->paymentRows($clinicId, $financeIds, withCreator: true),
             $this->providerPayoutRows($clinicId, ['pp.patient_id' => $patientId], $financeIds),
-            $this->inventoryUsageRowsForPatient($clinicId, $patientId),
+            $this->inventoryUsage($clinicId, $patientId),
             'patient'
         );
     }
@@ -54,7 +54,7 @@ class MoneyTrailService
             'charge_lines' => $related ? $this->chargeLineRows($clinic, ['ccl.patient_id'=>$patient, 'ccl.finance_id'=>$related]) : [],
             'provider_payouts' => $related || isset($ids['provider_payout'])
                 ? $this->providerPayoutRows($clinic, ['pp.patient_id'=>$patient], isset($ids['provider_payout']) ? [] : $related) : [],
-            'inventory_usage_rows' => $inventory ? $this->inventoryUsageRowsForPatient($clinic, $patient) : [],
+            'inventory_usage_rows' => $inventory ? $this->inventoryUsage($clinic, $patient) : [],
         ];
     }
 
@@ -98,7 +98,7 @@ class MoneyTrailService
             $financeRows,
             $this->paymentRows($clinicId, $financeIds),
             $this->providerPayoutRows($clinicId, [], $financeIds),
-            $this->inventoryUsageRowsForExamination($clinicId, $examinationId),
+            $this->inventoryUsage($clinicId, (int)($review['patient_id'] ?? 0), examination: $examinationId),
             'examination'
         );
     }
@@ -144,19 +144,23 @@ class MoneyTrailService
             $financeRows,
             $this->paymentRows($clinicId, $financeIds),
             $this->providerPayoutRows($clinicId, [], $financeIds),
-            $this->inventoryUsageRowsForTreatment($clinicId, $treatmentId),
+            $this->inventoryUsage($clinicId, (int)($treatment['patient_id'] ?? 0), [$treatmentId]),
             'treatment'
         );
     }
 
-    public function forChargeLines(int $clinicId, array $chargeLineIds, string $context = 'clinical_context'): array
+    public function forChargeLines(int $clinicId, array $chargeLineIds, string $context = 'clinical_context', ?int $patientId = null): array
     {
         $chargeLineIds = array_values(array_unique(array_filter(array_map('intval', $chargeLineIds))));
         if ($clinicId <= 0 || $chargeLineIds === []) {
             return $this->buildTrail([], [], [], [], [], $context);
         }
 
-        $chargeLineRows = $this->chargeLineRows($clinicId, ['ccl.id' => $chargeLineIds]);
+        $where = ['ccl.id' => $chargeLineIds];
+        if ($patientId !== null) $where['ccl.patient_id'] = $patientId;
+        $chargeLineRows = $this->chargeLineRows($clinicId, $where);
+        $patients = array_unique(array_column($chargeLineRows, 'patient_id'));
+        $patientId ??= count($patients) === 1 ? (int)reset($patients) : 0;
         $owners = [];
         foreach ($chargeLineRows as $line) {
             if (!empty($line['matched_invoice'])) $owners[$line['matched_invoice']] = (int)$line['patient_id'];
@@ -176,7 +180,7 @@ class MoneyTrailService
             $financeRows,
             $this->paymentRows($clinicId, $financeIds),
             $this->providerPayoutRows($clinicId, [], $financeIds),
-            $this->inventoryUsageRowsForTreatments($clinicId, $treatmentIds),
+            $this->inventoryUsage($clinicId, $patientId, $treatmentIds),
             $context
         );
     }
@@ -187,7 +191,7 @@ class MoneyTrailService
             ->select('f.*, p.patient_id AS patient_number, p.first_name, p.last_name, e.examination_id AS examination_number')
             ->select((new FinanceBookedCurrency($this->db))->document($clinicId, 'f.id', 'f.created_at') . ' AS booked_currency', false)
             ->join('patients p', 'p.id = f.patient_id AND p.clinic_id = f.clinic_id', 'left')
-            ->join('examinations e', 'e.id = f.examination_id AND e.clinic_id = f.clinic_id', 'left')
+            ->join('examinations e', 'e.id = f.examination_id AND e.clinic_id = f.clinic_id AND e.patient_id = f.patient_id', 'left')
             ->where('f.clinic_id', $clinicId);
 
         foreach ($where as $field => $value) {
@@ -341,79 +345,26 @@ class MoneyTrailService
             ->getResultArray();
     }
 
-    private function inventoryUsageRowsForPatient(int $clinicId, int $patientId): array
+    /** Recheck ownership when reading usage, even if earlier source IDs looked valid. */
+    private function inventoryUsage(int $clinicId, int $patientId, ?array $treatments = null, ?int $examination = null): array
     {
-        return $this->attachInventoryCostUnit(
-            $this->db->table('inventory_usage iu')
-                ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, t.examination_id, e.examination_id AS examination_number')
-                ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id', 'inner')
-                ->join('examinations e', 'e.id = t.examination_id AND e.clinic_id = t.clinic_id', 'left')
-        )
-            ->where('iu.clinic_id', $clinicId)
-            ->where('t.patient_id', $patientId)
-            ->orderBy('iu.usage_date', 'DESC')
-            ->orderBy('iu.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
-    private function inventoryUsageRowsForExamination(int $clinicId, int $examinationId): array
-    {
-        return $this->attachInventoryCostUnit(
-            $this->db->table('inventory_usage iu')
-                ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, t.examination_id')
-                ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id', 'inner')
-        )
-            ->where('iu.clinic_id', $clinicId)
-            ->where('t.examination_id', $examinationId)
-            ->orderBy('iu.usage_date', 'DESC')
-            ->orderBy('iu.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
-    private function inventoryUsageRowsForTreatment(int $clinicId, int $treatmentId): array
-    {
-        return $this->attachInventoryCostUnit(
-            $this->db->table('inventory_usage iu')
-                ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, t.examination_id')
-                ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id', 'left')
-        )
-            ->where('iu.clinic_id', $clinicId)
-            ->where('iu.treatment_id', $treatmentId)
-            ->orderBy('iu.usage_date', 'DESC')
-            ->orderBy('iu.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
-    private function inventoryUsageRowsForTreatments(int $clinicId, array $treatmentIds): array
-    {
-        if ($treatmentIds === []) {
+        if ($clinicId <= 0 || $patientId <= 0 || $treatments === [] || ($examination !== null && $examination <= 0)) {
             return [];
         }
-
-        return $this->attachInventoryCostUnit(
-            $this->db->table('inventory_usage iu')
-                ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, t.examination_id')
-                ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id', 'inner')
-        )
+        $query = $this->db->table('inventory_usage iu')
+            ->select('iu.*, t.treatment_id AS treatment_number, t.treatment_name, e.id AS examination_id, e.examination_id AS examination_number')
+            ->join('treatments t', 't.id = iu.treatment_id AND t.clinic_id = iu.clinic_id')
+            ->join('patients p', 'p.id = t.patient_id AND p.clinic_id = t.clinic_id')
+            ->join('examinations e', 'e.id = t.examination_id AND e.clinic_id = t.clinic_id AND e.patient_id = t.patient_id', 'left')
             ->where('iu.clinic_id', $clinicId)
-            ->whereIn('iu.treatment_id', $treatmentIds)
-            ->orderBy('iu.usage_date', 'DESC')
-            ->orderBy('iu.id', 'DESC')
-            ->get()
-            ->getResultArray();
-    }
-
-    /** Reuse the single shared COGS provenance helper from InventoryUsageModel. */
-    private function attachInventoryCostUnit($builder)
-    {
+            ->where('t.patient_id', $patientId);
+        if ($examination !== null) $query->where('e.id', $examination);
+        if ($treatments !== null) $query->whereIn('t.id', $treatments);
         return \App\Models\InventoryUsageModel::attachCostUnit(
-            $builder,
+            $query,
             $this->db->escapeIdentifiers($this->db->prefixTable('finances')),
             $this->db->fieldExists('deleted_at', 'finances')
-        );
+        )->orderBy('iu.usage_date', 'DESC')->orderBy('iu.id', 'DESC')->get()->getResultArray();
     }
 
     private function projectDocuments(array $financeRows, array $paymentRows): array

@@ -20,6 +20,8 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
     private array $invoiceIds = [];
     private array $receiptIds = [];
 
+    private array $usageIds = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -38,6 +40,7 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
             $this->deleteRows('clinical_charge_lines', $this->chargeLineIds);
             $this->deleteRows('finance_payments', $this->receiptIds);
             $this->deleteRows('finances', $this->invoiceIds);
+            $this->deleteRows('inventory_usage', $this->usageIds);
             $this->deleteRows('treatments', $this->treatmentIds);
             $this->deleteRows('examinations', $this->examinationIds);
             $this->deleteRows('appointments', $this->appointmentIds);
@@ -91,6 +94,37 @@ final class AppointmentCheckoutServiceTest extends CIUnitTestCase
         $row = $this->db->table('treatments')->where('id',$late)->get()->getRowArray();
         self::assertFalse($charges->syncTreatmentChargeLine($clinic,$row,['charge_enabled'=>'1','charge_unit_price'=>'55.00'])['success']);
         self::assertSame(2, $this->db->table('clinical_charge_lines')->where('clinic_id',$clinic)->countAllResults());
+    }
+
+    public function testInventoryRequiresTheSamePatientAtExaminationAndCheckout(): void
+    {
+        [$clinic,$patient,$visit] = $this->createVisitFixture();
+        $exam = $this->createExamination($clinic,$patient,$visit);
+        $other = $this->db->table('patients')->where('id',$patient)->get()->getRowArray();
+        unset($other['id']);
+        $other['patient_id'] = 'CHK'.substr($this->token(), -8);
+        $other['phone'] = (string)random_int(100000000,999999999);
+        self::assertTrue($this->db->table('patients')->insert($other));
+        $second = $this->patientIds[] = (int)$this->db->insertID();
+        foreach ([$patient,$second] as $owner) {
+            $treatment = $this->createTreatment($clinic,$owner,$exam);
+            $this->createChargeLine($clinic,$patient,$visit,$exam,$treatment,'25.00','ILS');
+            self::assertTrue($this->db->table('inventory_usage')->insert([
+                'clinic_id'=>$clinic,'treatment_id'=>$treatment,'usage_date'=>'2026-07-30','items_used'=>'[]',
+                'recorded_by'=>1,'notes'=>$owner === $patient ? 'included' : 'private',
+                'total_cost'=>$owner === $patient ? '3.00' : '789.00',
+            ]));
+            $this->usageIds[] = (int)$this->db->insertID();
+        }
+        $service = new \App\Services\MoneyTrailService($this->db,false);
+        foreach ([$service->forExamination($clinic,$exam),
+            (new AppointmentCheckoutService($this->db))->review($clinic,$visit)['money_trail']] as $trail) {
+            self::assertSame(['included'],array_column($trail['inventory_usage_rows'],'notes'));
+            self::assertSame(3.0,(float)$trail['inventory_usage_rows'][0]['total_cost']);
+        }
+        self::assertSame([], $service->forExamination($clinic,$exam,[
+            'patient_id'=>0,'document_ids'=>[],'charge_ids'=>[],
+        ])['inventory_usage_rows']);
     }
 
     public function testCorrectedWorkLeavesClinicalQueueButKeepsIndirectInvoiceAndReceipt(): void

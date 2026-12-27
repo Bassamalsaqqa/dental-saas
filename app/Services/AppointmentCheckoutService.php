@@ -184,7 +184,7 @@ final class AppointmentCheckoutService
             );
         }
 
-        $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout');
+        $trail = $this->moneyTrail->forChargeLines($clinicId, $chargeLineIds, 'appointment_checkout', $patientId);
         $invoiceableChargeLines = array_values(array_filter(
             $trail['charge_lines'] ?? [],
             static fn(array $row): bool => \App\Models\ClinicalChargeLineModel::isInvoiceable($row)

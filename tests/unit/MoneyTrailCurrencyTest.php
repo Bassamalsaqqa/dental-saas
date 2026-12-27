@@ -425,7 +425,7 @@ final class MoneyTrailCurrencyTest extends CIUnitTestCase
         self::assertStringContainsString("lang('Finance.providerCurrencyWarning')", $view);
 
         $service = (string) file_get_contents(APPPATH . 'Services/MoneyTrailService.php');
-        self::assertSame(4, substr_count($service, '$this->attachInventoryCostUnit('));
+        self::assertSame(5, substr_count($service, '$this->inventoryUsage('));
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $service);
         $financeController = (string) file_get_contents(APPPATH . 'Controllers/Finance.php');
         self::assertStringContainsString('InventoryUsageModel::attachCostUnit(', $financeController);

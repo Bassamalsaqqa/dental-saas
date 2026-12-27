@@ -914,7 +914,7 @@ class Treatment extends BaseController
             $effect[] = \App\Services\ProviderCurrencySummary::native($line['net_production_amount'], $line['currency']);
         } else {
             $team = (new \App\Services\PermissionService($this->db))->maySeeTeamEarnings((int)session('user_id'));
-            $trail = (new MoneyTrailService($this->db, $team))->forChargeLines((int)$treatment['clinic_id'], [(int)$line['id']]);
+            $trail = (new MoneyTrailService($this->db, $team))->forChargeLines((int)$treatment['clinic_id'], [(int)$line['id']], patientId: (int)$treatment['patient_id']);
             $invoice = $trail['finance_rows'][0] ?? [];
             if ((int)($invoice['id'] ?? 0) === (int)$line['finance_id'] && ($invoice['transaction_type'] ?? '') === 'invoice'
                 && (int)$invoice['patient_id'] === (int)$treatment['patient_id']) {
