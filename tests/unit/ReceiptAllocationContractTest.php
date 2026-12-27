@@ -115,6 +115,30 @@ final class ReceiptAllocationContractTest extends TestCase
         }
     }
 
+    public function testReplacementKeepsCoveredLinksWithoutChoosingAnInvoiceToShort(): void
+    {
+        $plan = static fn(string $amount,array $links,string $kind='replace') =>
+            \App\Services\ReceiptReplacement::allocation(compact('amount','kind'),$links);
+        $links = [12=>50000,7=>20000];
+        foreach (['800.00'=>'100.00','750.00'=>'50.00','700.00'=>'0.00','900.00'=>'200.00'] as $amount=>$free) {
+            self::assertSame(['retained_cents'=>$links,'available'=>$free],$plan($amount,$links));
+        }
+        self::assertSame(['retained_cents'=>[7=>7000],'available'=>'0.00'],$plan('70.00',[7=>7500]));
+        self::assertSame(['retained_cents'=>[],'available'=>'800.00'],$plan('800.00',$links,'transfer'));
+        foreach ([101,254] as $count) {
+            $many = array_fill(1,$count,100);
+            self::assertSame($many,$plan('254.00',$many)['retained_cents']);
+        }
+        foreach ([[$links,'RECEIPT_REVIEW_SPLIT'],[array_fill(1,255,100),'RECEIPT_RESTRICTED']] as [$rows,$reason]) {
+            try {
+                $plan('699.99',$rows);
+                self::fail('Unsafe split accepted');
+            } catch (\App\Services\FinanceSettlementConflict $error) {
+                self::assertSame($reason,$error->reason);
+            }
+        }
+    }
+
     public function testFundsConservesApplyMoveReleaseRefundAndVoid(): void
     {
         $applied = ReceiptAllocation::funds(50000, [

@@ -290,7 +290,10 @@ $jsConfig = [
                     · <?= esc(lang('Finance.'.($replacement['method'] === 'bank_transfer' ? 'bankTransferShort' : $replacement['method']))) ?>
                     · <?= esc($liquidityOptions[$replacement['account']] ?? '') ?>
                     · <bdi dir="ltr"><?= esc($replacement['date']) ?></bdi></p>
-                <p><?= $t('replacementCredit') ?></p>
+                <p><?= $t('originalAccount') ?> <bdi><?= esc($liquidityOptions[$previewAccount] ?? $previewAccount) ?></bdi></p>
+                <p><?= $t('replacementCredit') ?>
+                    <strong><bdi dir="ltr"><?= esc(($replacement['available'] ?? $replacement['amount']).' '.$preview['unit']) ?></bdi></strong>
+                </p>
             <?php elseif ($knownOp || $isClassifyOp): ?>
                 <p class="rl-effect <?= $isDangerOp ? 'rl-effect--danger' : 'rl-effect--neutral' ?>">
                     <strong><?= $t($operation === 'void' ? 'noRefund' : ($operation === 'refund' ? 'cashChanges' : 'cash')) ?></strong>
@@ -345,12 +348,15 @@ $jsConfig = [
             <?php endif ?>
             <?php if (!empty($preview['released_links']) && is_array($preview['released_links'])): ?>
                 <div class="rl-notice rl-notice--warning">
-                    <strong><?= $t('releasedLinksHeading') ?></strong>
+                    <strong><?= $t($replacement ? 'appliedBeforeAfter' : 'releasedLinksHeading') ?></strong>
                     <ul>
                         <?php foreach ($preview['released_links'] as $rel): ?>
                             <li>
                                 <?= $t('invoice') ?> <bdi dir="ltr"><?= esc($rel['invoice_number'] ?? ('#' . (int) ($rel['invoice_id'] ?? 0))) ?></bdi>
                                 · <bdi dir="ltr"><?= esc((string) ($rel['amount'] ?? '') . ' ' . $preview['unit']) ?></bdi>
+                                <?php if ($replacement): ?>
+                                    · <?= $t('appliedAfter') ?> <bdi dir="ltr"><?= esc(Money::decimal($replacement['retained_cents'][$rel['invoice_id']] ?? 0).' '.$preview['unit']) ?></bdi>
+                                <?php endif ?>
                             </li>
                         <?php endforeach ?>
                     </ul>

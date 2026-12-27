@@ -75,6 +75,7 @@ final class ReceiptAllocation
             'RECEIPT_CLASSIFIED_SEPARATE_INCOME' => 'class_classified_income',
             'RECEIPT_AMBIGUOUS_REFUND' => 'evidence_review_patient_refunds',
             'RECEIPT_RESTRICTED' => 'restricted',
+            'RECEIPT_REVIEW_SPLIT' => 'reviewSplit',
             'RECEIPT_PARTIALLY_REFUNDED' => 'restrictedNoRefund',
             'RECEIPT_FUNDS_INSUFFICIENT' => 'amountExceedsFree',
             'RECEIPT_LINKED_INSUFFICIENT' => 'amountExceedsLinked',
@@ -1943,6 +1944,9 @@ final class ReceiptAllocation
                 }
             }
 
+            if ($new) {
+                $new += ReceiptReplacement::allocation($new, $activeLinked);
+            }
             $invoiceDeltas = $legs;
             foreach ($releaseLegs as $invId => $delta) {
                 $invoiceDeltas[$invId] = Money::sum($invoiceDeltas[$invId] ?? 0, $delta);
@@ -2010,6 +2014,8 @@ final class ReceiptAllocation
                 if ($after > $position['gross_cents']) {
                     throw new FinanceSettlementConflict('RECEIPT_RESTRICTED', 409);
                 }
+                // Validate the full release above, even when reapplying it leaves no net change.
+                $after -= $new['retained_cents'][$id] ?? 0;
                 $changes[$id] = ['number' => $row['transaction_id'], 'before' => Money::decimal($before), 'after' => Money::decimal($after)];
                 if ($excess) {
                     $changes[$id]['credit_before'] = Money::decimal($credit);
@@ -2141,49 +2147,40 @@ final class ReceiptAllocation
                 $rowsToInsert[] = [null, $total, 'void', $paymentId];
             }
 
-            $leg = 0;
-            $result = 0;
-            $linkIds = [];
-            foreach ($rowsToInsert as [$invId, $cents, $legOp, $legPayId]) {
-                if (!$this->db->table(self::TABLE)->insert([
-                    'clinic_id' => $clinic,
-                    'receipt_id' => $source,
-                    'invoice_id' => $invId,
-                    'void_payment_id' => $legPayId,
-                    'actor_id' => $actor,
-                    'request_key' => $key,
-                    'input_hash' => $hash,
-                    'leg' => ++$leg,
-                    'operation' => $legOp,
-                    'amount_base' => Money::decimal($cents),
-                    'currency' => $unit,
-                    'reason' => $reason,
-                    'business_date' => $legOp === 'release' ? $date : $effectiveDate,
-                    'created_at' => $now,
-                ])) {
-                    throw new \RuntimeException();
+            $insertLegs = function (int $receiptId, string $requestKey, array $rows) use (
+                $clinic, $actor, $hash, $unit, $reason, $date, $effectiveDate, $now, $operation
+            ): array {
+                $leg = 0;
+                $result = 0;
+                $linkIds = [];
+                foreach ($rows as [$invId, $cents, $legOp, $legPayId]) {
+                    if (!$this->db->table(self::TABLE)->insert([
+                        'clinic_id' => $clinic,
+                        'receipt_id' => $receiptId,
+                        'invoice_id' => $invId,
+                        'void_payment_id' => $legPayId,
+                        'actor_id' => $actor,
+                        'request_key' => $requestKey,
+                        'input_hash' => $hash,
+                        'leg' => ++$leg,
+                        'operation' => $legOp,
+                        'amount_base' => Money::decimal($cents),
+                        'currency' => $unit,
+                        'reason' => $reason,
+                        'business_date' => in_array($legOp, ['apply','release'], true) ? $date : $effectiveDate,
+                        'created_at' => $now,
+                    ])) {
+                        throw new \RuntimeException();
+                    }
+                    $insertedId = (int)$this->db->insertID();
+                    $linkIds[] = $insertedId;
+                    if ($leg === 1 || $legOp === $operation) {
+                        $result = $insertedId;
+                    }
                 }
-                $insertedId = (int)$this->db->insertID();
-                $linkIds[] = $insertedId;
-                if ($leg === 1 || $legOp === $operation) {
-                    $result = $insertedId;
-                }
-            }
-
-            foreach ($changes as $invId => $change) {
-                $row = $snapshot['parents'][$invId];
-                $balance = $change['after'];
-                $balanceCents = Money::cents($balance);
-                $totalCents = Money::nonNegative($row['total_amount']);
-                $status = $balance === '0.00' ? 'paid'
-                    : (!empty($row['due_date']) && $row['due_date'] < $date ? 'overdue'
-                        : ($balanceCents < $totalCents ? 'partial' : 'pending'));
-                if (!$this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $invId])
-                    ->update(['balance_due' => $balance, 'payment_status' => $status, 'updated_at' => $now])) {
-                    throw new \RuntimeException();
-                }
-                (new ProviderEarnings($this->db))->refresh($clinic, $invId);
-            }
+                return [$result, $linkIds];
+            };
+            [$result, $linkIds] = $insertLegs($source, $key, $rowsToInsert);
 
             // Use 'void' and 'refund' for finance_payments rows so FinanceBookedCurrency proves booked_currency.
             $event = in_array($operation, ['void', 'refund'], true) ? $operation : 'receipt_' . $operation;
@@ -2219,7 +2216,31 @@ final class ReceiptAllocation
                 $meta['replacement'] = array_diff_key($new, ['identity'=>true]);
                 $meta['replacement_id'] = ReceiptReplacement::post($this->db, $receipt, $new, $actor, $date,
                     $audit + ['metadata'=>json_encode($meta, JSON_THROW_ON_ERROR)]);
+                if ($new['retained_cents']) {
+                    // The original request already owns up to 255 legs. Its void audit anchors replay.
+                    $apply = [];
+                    foreach ($new['retained_cents'] as $invoice => $cents) {
+                        $apply[] = [$invoice, $cents, 'apply', null];
+                    }
+                    [, $meta['replacement_link_ids']] = $insertLegs($meta['replacement_id'], bin2hex(random_bytes(16)), $apply);
+                }
             }
+
+            foreach ($changes as $invId => $change) {
+                $row = $snapshot['parents'][$invId];
+                $balance = $change['after'];
+                $balanceCents = Money::cents($balance);
+                $totalCents = Money::nonNegative($row['total_amount']);
+                $status = $balance === '0.00' ? 'paid'
+                    : (!empty($row['due_date']) && $row['due_date'] < $date ? 'overdue'
+                        : ($balanceCents < $totalCents ? 'partial' : 'pending'));
+                if (!$this->db->table('finances')->where(['clinic_id' => $clinic, 'id' => $invId])
+                    ->update(['balance_due' => $balance, 'payment_status' => $status, 'updated_at' => $now])) {
+                    throw new \RuntimeException();
+                }
+                (new ProviderEarnings($this->db))->refresh($clinic, $invId);
+            }
+
             if (!$this->db->table('activity_logs')->insert($audit + [
                 'action'=>$event, 'entity_id'=>$source, 'description'=>$event,
                 'metadata'=>json_encode($meta, JSON_THROW_ON_ERROR),

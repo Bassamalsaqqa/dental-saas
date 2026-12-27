@@ -70,6 +70,30 @@ final class ReceiptReplacement
         return $new;
     }
 
+    /** Positive net invoice links, in cents. Never choose which of several bills loses funding. */
+    public static function allocation(array $new, array $linked): array
+    {
+        $total = Money::nonNegative($new['amount']);
+        if (!$total || !in_array($new['kind'] ?? null, ['replace','transfer'], true) || count($linked) > ReceiptAllocation::MAX_LEG_COUNT) {
+            throw new FinanceSettlementConflict('RECEIPT_RESTRICTED');
+        }
+        $retained = [];
+        $free = $total;
+        if ($new['kind'] === 'replace') {
+            foreach ($linked as $invoice => $amount) {
+                if (!is_int($invoice) || $invoice < 1 || !is_int($amount) || $amount < 1) {
+                    throw new FinanceSettlementConflict('RECEIPT_RESTRICTED');
+                }
+                if ($amount > $free && count($linked) > 1) {
+                    throw new FinanceSettlementConflict('RECEIPT_REVIEW_SPLIT');
+                }
+                $retained[$invoice] = min($amount, $free);
+                $free -= $retained[$invoice];
+            }
+        }
+        return ['retained_cents'=>$retained, 'available'=>Money::decimal($free)];
+    }
+
     public static function replayId(BaseConnection $db, int $clinic, int $source, int $leg): int
     {
         $events = $db->table('activity_logs')->select('metadata')->where([

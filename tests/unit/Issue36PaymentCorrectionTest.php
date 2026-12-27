@@ -404,6 +404,31 @@ final class Issue36PaymentCorrectionTest extends CIUnitTestCase
         });
     }
 
+    public function testReplacementReviewShowsBothAccountsRetainedAmountAndFinalDue(): void
+    {
+        $this->bilingual(function (): void {
+            $preview = [
+                'identity'=>['P7','Synthetic','Family'],'operation'=>'void','number'=>'R3','unit'=>'ILS',
+                'amount'=>'75.00','reason'=>'Correction','liquidity_account'=>'safe_cash','payment_method'=>'cash',
+                'replacement'=>['kind'=>'replace','identity'=>['P7','Synthetic','Family'],'amount'=>'70.00',
+                    'method'=>'card','account'=>'bank','date'=>'2026-12-25','available'=>'0.00','retained_cents'=>[12=>7000]],
+                'released_links'=>[['invoice_id'=>12,'invoice_number'=>'INV12','amount'=>'75.00']],
+                'changes'=>[12=>['number'=>'INV12','before'=>'0.00','after'=>'5.00']],
+            ];
+            $html = view('finance/partials/receipt_link', [
+                'record'=>['id'=>93,'clinic_id'=>7,'transaction_type'=>'payment','currency'=>'ILS'],
+                'panel'=>['review'=>['preview'=>$preview,'input'=>['key'=>str_repeat('a',32)]],
+                    'can_edit'=>true,'writes_enabled'=>true],
+                'clinic_today'=>'2026-12-25','liquidity_account_options'=>['safe_cash'=>'Drawer A','bank'=>'Bank B'],
+            ]);
+            foreach (['Drawer A','Bank B','INV12','75.00 ILS','70.00 ILS','0.00 ILS','5.00 ILS',
+                lang('ReceiptLink.appliedAfter'),lang('ReceiptLink.replacementCredit')] as $visible) {
+                self::assertStringContainsString($visible,$html);
+            }
+            self::assertStringNotContainsString(lang('ReceiptLink.releasedLinksHeading'),$html);
+        });
+    }
+
     public function testReceiptLinkPanelPreservesReturnToAndRendersRestrictedUnlinkedReason(): void
     {
         $this->bilingual(function (string $locale): void {

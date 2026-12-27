@@ -288,6 +288,9 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
             $review = $allocation->execute($this->clinic, $admin, $old, $edit);
             $posted = $allocation->execute($this->clinic, $admin, $old, $edit, $review['current']);
             $corrected = $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$posted['replacement_id']])->get()->getRowArray();
+            self::assertSame('0.00', $review['replacement']['available']);
+            self::assertSame('5.00', $review['changes'][$oldInvoice]['after']);
+            self::assertSame('5.00', $this->db->table('finances')->where('id',$oldInvoice)->get()->getRow('balance_due'));
             self::assertSame($admin, (int) $corrected['created_by']);
             self::assertSame($originalDay, $corrected['transaction_date']);
             self::assertSame($today, $corrected['paid_date']);
@@ -337,6 +340,48 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         return $normalPost->getRedirectUrl();
     }
 
+    public function testMethodCorrectionRetainsSplitAndRollsBackIfReapplicationFails(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $source = $this->record(800,true);
+        $paid = $this->record(500);
+        $partial = $this->record(300);
+        $this->previewAndConfirm($service,$source,$this->linkRequest('apply',[
+            'target'=>(string)$paid,'amount'=>'500.00','second'=>(string)$partial,'split'=>'200.00',
+        ]));
+        $read = fn() => $this->db->table('finances')->where('clinic_id',$this->clinic)->orderBy('id')->get()->getResultArray();
+        $before = $read();
+        $edit = $this->linkRequest('replace',['new_method'=>'card','new_date'=>$this->day(),'new_amount'=>'800.00']);
+        $call = fn($terms,$revision=null) => $service->execute($this->clinic,$this->actor,$source,$terms,$revision);
+        $this->reject(fn() => $call(['new_amount'=>'699.99']+$edit));
+        $proof = $call($edit);
+        self::assertSame('100.00',$proof['replacement']['available']);
+        self::assertSame('0.00',$proof['changes'][$paid]['after']);
+        self::assertSame('100.00',$proof['changes'][$partial]['after']);
+        $this->withFailureTrigger('fail_retained_apply','finance_receipt_links',"NEW.operation='apply' AND NEW.leg=2",
+            function () use ($call,$edit,$proof): void {
+                $failed = false;
+                try { $call($edit,$proof['current']); } catch (\Throwable) { $failed = true; }
+                self::assertTrue($failed);
+                self::assertSame(0,$this->db->transDepth);
+                $this->db->resetTransStatus();
+            });
+        self::assertSame($before,$read());
+        [, $posted] = $this->previewAndConfirm($service,$source,$edit);
+        $after = $read();
+        self::assertCount(count($before)+1,$after);
+        foreach (['amount_paid','balance_due','payment_status'] as $field) {
+            self::assertSame(array_column($before,$field,'id'),array_column(array_slice($after,0,count($before)),$field,'id'));
+        }
+        $links = $service::history($this->db,$this->clinic,$posted['replacement_id']);
+        self::assertCount(2,$links);
+        $state = $service::funds(80000,$links);
+        self::assertSame([$paid=>50000,$partial=>20000],$state['linked']);
+        self::assertSame(10000,$state['free']);
+        self::assertSame('bank',end($after)['liquidity_account']);
+    }
+
     public function testPaymentReplacementBindsBothPatientsAndReversesOnlyOnce(): void
     {
         $this->ensureLinkSchema();
@@ -381,6 +426,8 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame('8200.00', $row($invoice)['balance_due']);
         [, $posted] = $this->previewAndConfirm($service, $corrected, $move);
         $moved = $row($posted['replacement_id']);
+        self::assertSame([], $service::history($this->db,$clinic,$posted['replacement_id']));
+        self::assertSame('400.00', $preview['replacement']['available']);
         self::assertSame($patient, (int) $moved['patient_id']);
         self::assertEmpty($moved['notes']);
         self::assertSame('8600.00', $row($invoice)['balance_due']);
