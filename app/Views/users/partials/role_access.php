@@ -9,7 +9,7 @@ $doctor = $choices[$selected]['doctor'] ?? false;
 ?>
 <div class="form-section" data-role-access="<?= esc(json_encode($choices, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'attr') ?>">
     <?php if ($paused): ?>
-        <p class="form-help"><?= esc(lang('UserRole.pausedDuties')) ?></p>
+        <p class="form-help"><?= esc(lang(($saved ?? $checked) ? 'UserRole.pausedPrimary' : 'UserRole.pausedDuties')) ?></p>
     <?php elseif ($multipleRoles): ?>
     <fieldset>
         <legend><?= esc(lang('UserRole.additionalRoles')) ?></legend>

@@ -2406,6 +2406,11 @@ final class P0MembershipMutationReviewTest extends CIUnitTestCase
 
         $stale = $this->loginReview($clinic, $doctor);
         $this->db->table('clinic_membership_roles')->insert(['membership_id'=>$mid, 'role_id'=>$extra]);
+        $blocked = $service->replaceRole($clinic, $doctor, $this->staffRole, $this->actor,
+            $review(), $this->roleReview($this->staffRole));
+        self::assertFalse($blocked['success']);
+        self::assertSame('paused_primary', $blocked['code']);
+        self::assertSame(lang('UserRole.pausedPrimary'), $blocked['message']);
         $resume = fn(array $input) => $service->manageDoctor($clinic, $doctor, $this->actor, 'resume', $input)['success'];
         $confirm = ['clear_paused_duties'=>'1'];
         self::assertFalse($resume($stale + $confirm));

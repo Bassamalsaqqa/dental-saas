@@ -155,7 +155,7 @@ class Users extends BaseController
             }
             $data += [
                 'roleReviews' => $roleReviews, 'doctorDuties' => $doctorDuties, 'roleChoices'=>$roleChoices,
-                'multipleRoles'=>db_connect()->tableExists('clinic_membership_roles'),
+                'multipleRoles'=>!$doctorOnly && db_connect()->tableExists('clinic_membership_roles'),
                 'title' => lang('UI.menuUserManagement'),
                 'bookable' => array_fill_keys($bookable, true),
                 'roles' => self::roleOptions($roles, $names),
@@ -559,6 +559,7 @@ class Users extends BaseController
             'localDoctor' => $localDoctor,
             'payrollContextBlocked' => $canViewFinance && !$this->inClinic((int) $clinicId),
             'manageLogin' => $manageLogin,
+            'roleNames' => $names,
             'loginRole' => $names[$currentRoleId] ?? '',
             'workspace' => $workspace,
             'commissionMember' => $scheduleProvider && $canViewFinance && isset($membership['earning_basis'])

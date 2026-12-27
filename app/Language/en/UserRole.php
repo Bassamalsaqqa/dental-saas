@@ -183,6 +183,7 @@ return [
     'roleAndPermissions' => 'Role And Permissions',
     'roleAssignment' => 'Role Assignment',
     'primaryRole' => 'Primary role (required)',
+    'pausedPrimary' => 'Login is paused. To change the primary role, review the saved extra duties on the doctor’s profile and confirm their removal when resuming login.',
     'pausedDuties' => 'Login is paused. Resume login before assigning extra duties.',
     'reviewPausedDuties' => 'Review the saved extra duties before resuming login.',
     'resumePrimaryOnly' => 'Remove these duties and resume with the primary role only. You can assign duties again after login resumes.',

@@ -14,10 +14,13 @@ require __DIR__.'/../../app/Services/ProviderDirectoryService.php';
 
 function lang(string $key): string
 {
-    global $labels;
+    global $labels, $ui;
+    if (str_starts_with($key, 'UI.')) return $ui[substr($key, 3)];
     return $labels[substr($key, 9)] ?? $key;
 }
 
+function base_url(string $path): string { return '/'.$path; }
+function asset_version(string $path): string { return 'test'; }
 function site_url(string $path): string { return '/'.$path; }
 function session(string $key): mixed { return null; }
 function csrf_field(): string { return ''; }
@@ -52,6 +55,18 @@ check(PermissionService::teamFinance(false, $cashier['finance']) === $cashier['f
 check(!PermissionService::supplementary(['slug'=>'cashier','is_active'=>1], grants(['view','reports'])), 'reports excluded');
 foreach (['en','ar'] as $locale) {
     $labels = require __DIR__."/../../app/Language/$locale/UserRole.php";
+    $ui = require __DIR__."/../../app/Language/$locale/UI.php";
+    ob_start();
+    require __DIR__.'/../../app/Views/control_plane/admin_review.php';
+    $config = json_decode(explode('</script>', explode('>', ob_get_clean(), 2)[1])[0], true, flags: JSON_THROW_ON_ERROR);
+    $effects = $locale === 'en'
+        ? ['promotion'=>'additional duties in this clinic will be removed', 'repair'=>'removes any additional duties',
+            'demote_to_staff'=>'only if the role changes to Staff', 'deactivate_membership'=>'only if the membership changes from active to inactive',
+            'keep_role'=>'Keep the existing role, status and additional duties']
+        : ['promotion'=>'ستُزال أي مهام إضافية', 'repair'=>'إزالة أي مهام إضافية',
+            'demote_to_staff'=>'إلا إذا تغيّر الدور إلى موظف', 'deactivate_membership'=>'إلا إذا تغيّرت العضوية من نشطة إلى غير نشطة',
+            'keep_role'=>'يبقى الدور وحالة العضوية والمهام الإضافية كما هي'];
+    foreach ($effects as $action=>$effect) check(str_contains($config[$action], $effect), "$locale $action duty disclosure");
     $summary = MembershipReview::labels($combined);
     check(!isset($summary['team.view']) && $summary['finance.view'] === $labels['ledgerDuty'], 'ordinary cashier ledger');
     $viewOnly = MembershipReview::labels($combined, grants(['view'])['finance']);
@@ -81,8 +96,12 @@ foreach (['en','ar'] as $locale) {
     ob_start();
     require __DIR__.'/../../app/Views/users/partials/role_access.php';
     $html = ob_get_clean();
-    check(str_contains($html, $labels['pausedDuties']) && !str_contains($html, 'name="additional_roles[]"')
+    check(str_contains($html, $labels['pausedPrimary']) && !str_contains($html, $labels['pausedDuties']) && !str_contains($html, 'name="additional_roles[]"')
         && !str_contains($html, 'name="roles_complete"'), 'paused login cannot submit or silently clear duties');
+    $checked = [];
+    ob_start();
+    require __DIR__.'/../../app/Views/users/partials/role_access.php';
+    check(str_contains(ob_get_clean(), $labels['pausedDuties']), 'no saved duties block a primary change');
     $manageLogin = true;
     $loginRole = 'Doctor';
     $roleNames = $names;

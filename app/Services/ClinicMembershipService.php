@@ -256,6 +256,7 @@ class ClinicMembershipService
             'membership_inactive' => 'membershipInactiveHelp',
             'membership_changed' => 'membershipChanged',
             'login_paused' => 'pausedDuties',
+            'paused_primary' => 'pausedPrimary',
         ];
         $key = $keys[$result['code'] ?? ''] ?? (!empty($result['success']) ? 'membershipSaved' : 'membershipOperationDenied');
         return 'UserRole.' . $key;
@@ -860,7 +861,7 @@ class ClinicMembershipService
             }
             // A paused login may still have an active roster membership. Never apply an old duty form.
             if ((int)$target['active'] !== 1 && !$keepExtras && ($extras || ($before && $auth['mode'] !== 'control_plane'))) {
-                return ['success'=>false, 'requires_review'=>true, 'code'=>'login_paused'];
+                return ['success'=>false, 'requires_review'=>true, 'code'=>$extras ? 'login_paused' : 'paused_primary'];
             }
             if (($before && $extras === null) || ($extras && empty($target['email']))
                 || !$this->reviewedExtras($clinicId, $newRoleId, $extras ?? [])) return self::changed();

@@ -60,7 +60,7 @@
 <?php if (!empty($workspace)) require __DIR__.'/partials/doctor_workspace.php'; ?>
 <?php if (empty($workspace) || $workspace['tab'] === 'profile'): ?>
 <?php if (!empty($localDoctor)): ?>
-    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'roleNames'=>array_column($assignable_roles ?? [], 'name', 'id'), 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
+    <?= view('users/partials/doctor_profile', ['person'=>$viewedUser, 'roleNames'=>$roleNames ?? [], 'manageLogin'=>$manageLogin, 'loginRole'=>$loginRole ?? '', 'duties'=>$doctorDuties[$current_role_id ?? 0] ?? '', 'grantRetry'=>$grantRetry ?? false]) ?>
 <?php elseif (!empty($workspace)): ?>
     <?php if ($isSelf): ?><a class="button secondary" href="<?= site_url('profile') ?>"><?= esc(lang('UserRole.personalInformation')) ?></a>
     <?php else: ?><p><?= esc(lang('UserRole.identityManagedByOwner')) ?></p><?php endif ?>
