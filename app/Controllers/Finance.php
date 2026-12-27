@@ -3243,8 +3243,13 @@ class Finance extends BaseController
         $monthlyRevenue = \App\Services\FinanceCashReadService::monthlyCollections($ledger['rows'], $startDate, $endDate);
         $arPage = max(1, min(1000000, (int) $this->request->getGet('ar_page')));
         $apPage = max(1, min(1000000, (int) $this->request->getGet('ap_page')));
-        $arAgingDetail = $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($arPage - 1) * 100);
-        $apAgingDetail = $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100, ($apPage - 1) * 100);
+        // Open counts include every possible detail row, even before filtering by currency.
+        $arOffset = ($arPage - 1) * 100;
+        $apOffset = ($apPage - 1) * 100;
+        $arAgingDetail = ($overview['receivable']['invoice_count'] ?? PHP_INT_MAX) <= $arOffset ? []
+            : $this->financeModel->getAccountsReceivableAgingDetailByClinic((int) $clinicId, $endDate, 100, $arOffset);
+        $apAgingDetail = ($overview['payable']['expense_count'] ?? PHP_INT_MAX) <= $apOffset ? []
+            : $this->financeModel->getAccountsPayableAgingDetailByClinic((int) $clinicId, $endDate, 100, $apOffset);
         $treasuryMovement = $this->financeTreasuryService->summarizeMovement(
             $ledger['treasury_rows'], $ledger['summary']['undated_expense_accounts']
         );

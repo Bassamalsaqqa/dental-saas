@@ -266,6 +266,9 @@ final class FinanceObligationReadService
                 $actions[$id] = false;
             }
         }
+        $byId = array_filter($byId, static fn(array $row): bool =>
+            ($row['payment_status'] ?? '') !== 'cancelled' && !FinanceWebMoney::conflictingInvoiceTotal($row)
+        );
         if (!$byId) {
             return $actions;
         }
