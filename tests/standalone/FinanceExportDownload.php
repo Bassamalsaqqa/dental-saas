@@ -152,7 +152,7 @@ namespace {
     }
 
     foreach (['Services/PlanGuard','Services/StorageService','Services/RecordPrintScope','Services/ClinicalHtmlArchive',
-              'Controllers/ClinicalPrint','Controllers/Finance','Controllers/FileController'] as $source) {
+              'Services/ExaminationError','Controllers/ClinicalPrint','Controllers/Finance','Controllers/FileController'] as $source) {
         require __DIR__ . '/../../app/' . $source . '.php';
     }
     class DownloadRequest extends FileController {
@@ -218,7 +218,7 @@ namespace {
         $claims = $prior + [$identity=>91];
         Fixture::$writes = Fixture::$stores = [];
         Fixture::$row = $row = ['clinic_id'=>17,'id'=>91,'entity_type'=>'finance','entity_id'=>0,
-            'purpose'=>$purpose,'original_name'=>'fixture.csv','mime_type'=>'text/csv'];
+            'purpose'=>$purpose,'file_name'=>'fixture.csv','original_name'=>'fixture.csv','mime_type'=>'text/csv'];
         Fixture::$features = $enabled = ['finance_reports'=>['enabled'=>true],'exports'=>['enabled'=>true]];
         $invalidPlans = [];
         foreach (['false', 'true', [true], false, 1] as $value) {

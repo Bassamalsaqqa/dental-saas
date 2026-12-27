@@ -2,6 +2,39 @@
 
 These checks used synthetic records at the revisions shown.
 
+### Separate roles and signed examinations
+
+December 27, frozen application at `4cb6aee4`. Local PHP 8.3.38 and MariaDB 12.3.4 matched the documented versions. The test server used the repository preflight, an empty isolated database and direct fixture definitions for 59 application tables and one ownership marker. No migrations ran. Linked schedule amendments, employee salary payees and receipt links were on. Combined checkout and invoice corrections were off. The fixture omitted supplemental membership roles, finance periods and the correction ledger. It does not reproduce the full 75-table installation, production server settings, exact indexes or customer histories.
+
+- In T3 Chromium at 390 × 844 CSS pixels, use distinct primary roles from the reception, doctor and cashier duty definitions. Log out between duties. Test EN and AR RTL with separate synthetic patients, one qualified dentist and a named room.
+- Reception booked and checked in both visits. The dentist started each visit, saved and finalized a periodic assessment, attested and signed, then completed treatment with an accepted 150.00 ILS charge and handed it to reception. The cashier selected the captured line from each patient account, invoiced and collected 150.00 cash. Reload showed zero due. Reception completed both visits without an override.
+- SQL confirmed two completed visits, exams and treatments. Both stored signature snapshots were valid JSON. Both hashes matched the clinic, exam, dentist, signing time and snapshot. Each patient and treatment linked to its own paid invoice. The cashier owned both receipts and both create and payment audit pairs. Direct navigation sent reception away from Finance, the dentist away from invoice creation and the cashier away from exam details. These are route checks, not an exhaustive permission audit.
+- Two older invoices each had 210.00 charged and 50.00 received, without explicit booking events. With a currency setting dated 2020, the 2023 record offered collection on 160.00 due. The 2018 record warned about missing currency evidence and withheld collection in both languages. The overview showed 300.00 received today and marked historical receivables unavailable. Both older rows retained their original balances and payments.
+- Browser observations used rendered forms on a simulated phone. SQL independently verifies persistence, not localized wording or focus. No hardware or operator trial. The standalone CSV test failed on its missing examination service dependency and then warned about a missing stored filename. Supplying both in the test fixture restored creation, replay and download checks on PHP 8.3.38. All 501 changed PHP files passed syntax checks. Both revisions logged framework deprecations for lowercase HTTP methods. Independent council review confirmed the signed records and settlement results and recommended keeping the draft open.
+
+#### Paired timings with receipt links enabled
+
+Run the installed source first and the candidate second on fresh copies of the same synthetic schema. Same clinic day, manager, single PHP worker, active OPcache, Chromium 1280 × 800 and measurement procedure described [below](#matched-browser-timings). Five warm medians in milliseconds per size. Distinct from the earlier PHP 8.4 comparison with receipt links off.
+
+| Records and source | Daily | First rows | Search | Reports |
+|---|---:|---:|---:|---:|
+| 26 · `beb41075` | 263 | 297 | 383 | 205 |
+| 26 · `4cb6aee4` | 246 | 279 | 383 | 193 |
+| 6,026 · `beb41075` | 364 | 391 | 1,666 | 1,994 |
+| 6,026 · `4cb6aee4` | 260 | 427 | 416 | 2,026 |
+
+All Daily receipts, row ranges, single search results and five report totals matched between sources at both sizes. Large Daily improved in this run. Initial rows remained 9% slower. Large candidate Reports following Daily took 3,195 and 3,294 ms in the two warm samples, versus 1,643–2,026 ms following Reports. The first SQL summary grouped requests by query count across sizes, which obscured slow baseline requests. Matching the single-worker HTTP log to completed SQL traces by order on the large fixture gives these medians, including warm-up.
+
+| SQL time per request, ms | Installed source | Candidate |
+|---|---:|---:|
+| Daily | 38.3 | 51.9 |
+| Initial rows | 31.3 | 58.5 |
+| Search | 54.2 | 52.6 |
+| Reports | 1,737.7 | 1,508.1 |
+| Overview | 1,676.7 | 1,323.0 |
+
+Six completed requests per cell except three candidate overviews. The last overview started after the last search measurement and had no completed trace at shutdown. On the baseline, the server handled overview before search. On the candidate, search came first. Each slow Reports navigation followed Daily, but the server logged Reports **before** the late overview. These observations do not establish that Reports waited behind overview SQL. The 27 ms rise in first-row SQL is consistent with much of the browser regression. The correction audit join from earlier expanded-schema profiling was absent here, so it cannot explain this remaining delay. Fixture activity and payment indexes differ from the source baseline. Preserve eligibility checks and uncertain currency handling. Host scheduling and run order limit timing conclusions.
+
 ### Mobile visit and receipt correction
 
 December 27, `af241334` plus the Print change. T3 Chromium 159 at 390 × 844 CSS pixels, EN then AR RTL on separate synthetic patients. Browser actions used rendered forms and a manager account with a separate assigned dentist. No physical touch or operator trial.
