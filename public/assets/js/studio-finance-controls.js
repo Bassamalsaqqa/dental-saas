@@ -633,7 +633,7 @@
       reviewEntry?.focus({preventScroll:true});
       return;
     }
-    const credit = !provider && trigger?.parentElement?.querySelector('[data-credit-offer]');
+    const credit = !provider && trigger?.parentElement?.querySelector('a[data-credit-offer][href]');
     if (credit && !trigger.disabled && trigger.getAttribute('aria-disabled') !== 'true') {
       consumeFragment();
       credit.focus();

@@ -14,6 +14,7 @@ return [
     'applied' => 'Applied',
     'creditLeft' => 'Left as credit',
     'invalidSplit' => 'Enter amounts within the payment and each invoice balance, or keep the payment as credit.',
+    'missingSplit' => 'A saved invoice is no longer available. Use suggested amounts to start a new split, or keep the whole payment as patient credit.',
     'changedSplit' => 'Review the latest balances and your split before saving again.',
     'back' => 'Back to standalone receipt',
     'expired' => 'This receipt draft is no longer available. Check the payment history before starting again.',

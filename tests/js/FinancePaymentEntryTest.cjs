@@ -16,7 +16,7 @@ function openFromHash({ credit = false, hash = '#record-payment', trigger = true
   };
   const location = { hash, pathname: '/finance/17', search: '?return_to=patient%2F3%3Ftab%3Dfinances' };
   const button = trigger ? { disabled, getAttribute: () => ariaDisabled,
-    parentElement: {querySelector: selector => credit && selector === '[data-credit-offer]' ?
+    parentElement: {querySelector: selector => credit && (selector === '[data-credit-offer]' || (credit === true && selector === 'a[data-credit-offer][href]')) ?
       {focus() { focused.push('credit'); }} : null},
     dataset: pending ? { settlementReview: 'review-91' } : {},
     closest: () => ({ focus() { focused.push('earlier-receipt'); }, scrollIntoView() {} })
@@ -39,6 +39,9 @@ function openFromHash({ credit = false, hash = '#record-payment', trigger = true
 }
 test('credit precedes the cash modal while recovery keeps focus', () => {
   assert.deepEqual(openFromHash({credit:true, ariaDisabled:'true'}).focused, []);
+  const readOnly = openFromHash({credit:'span'});
+  assert.deepEqual(readOnly.calls, [['paymentModal', readOnly.button]]);
+  assert.deepEqual(readOnly.focused, []);
   const result = openFromHash({credit:true});
   assert.deepEqual(result.calls, []);
   assert.deepEqual(result.focused, ['credit']);

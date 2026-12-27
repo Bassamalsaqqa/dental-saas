@@ -33,7 +33,7 @@ function setup(returning = '', {drawer = false, finance = false, allocation = fa
     });
     const panel = element(), form = element();
     panel.dataset = {returned: returning ? '1' : '0', receiptHandoff: JSON.stringify({summary:'%COUNT% / %TOTAL%', none:'none',
-        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', splitExcess:'Payment {payment} reduce by {excess}', changedSplit:'review', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
+        draft, unavailable:'unavailable', applied:'applied', creditLeft:'credit', invalidSplit:'invalid', splitExcess:'Payment {payment} reduce by {excess}', changedSplit:'review', missingSplit:'missing invoice', failed:'failed', loadFailed:'load failed', loading:'loading', uncertain:'uncertain', incompatible:'incompatible', remaining:'due',
         fields:['patient_id', 'amount_original', 'exchange_rate', 'payment_method', 'notes', 'paid_date']}),
         financeUrl:'https://clinic.invalid/finance', draftUrl:'/finance/receipt-draft'};
     const fields = form.elements = {
@@ -214,6 +214,23 @@ test('suggests oldest eligible amounts, retains edits, checks cents and allows e
     app.node('suggest').click();
     assert.equal(second.value,'100.00');
     assert.equal(submit(), true);
+});
+
+test('missing or ineligible saved invoices cannot silently become leftover credit', async () => {
+    for (const rows of [invoices.slice(1), [{...invoices[0], eligible:false}, ...invoices.slice(1)]]) {
+        const app = setup('7', {allocation:true, draft:{patient:'7', rows:{8:{amount:'40.00'},9:{amount:'20.00'}}}});
+        app.fields.amount_original.value = '60.00';
+        app.requests[0].respond(page(7, {rows}));
+        await settle();
+        const submit = () => app.form.dispatchEvent(new Event('submit', {cancelable:true}));
+        assert.equal(submit(), false);
+        assert.equal(app.node('credit').value, '');
+        assert.equal(app.node('summary').textContent, 'missing invoice');
+        assert.equal(app.node('rows').children[0].children[0].value, '20.00');
+        app.node('suggest').click();
+        assert.equal(submit(), true);
+        assert.equal(app.node('credit').value, '0.00');
+    }
 });
 
 test('retry keeps entered amounts against fresh dues without silently moving them', async () => {

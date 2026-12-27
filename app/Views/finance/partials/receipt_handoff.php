@@ -11,7 +11,7 @@
         if (!empty($offerAllocation) && ($paymentDraft['after_payment'] ?? '') === 'distribute') {
             $handoff['draft'] = ['patient'=>$paymentDraft['patient_id'], 'rows'=>$paymentDraft['distribution'] ?? []];
         }
-        foreach (['applied', 'creditLeft', 'invalidSplit', 'splitExcess', 'changedSplit', 'none', 'uncertain', 'incompatible', 'failed', 'loadFailed', 'draftFailed', 'attachment', 'separate'] as $label) {
+        foreach (['applied', 'creditLeft', 'invalidSplit', 'splitExcess', 'changedSplit', 'missingSplit', 'none', 'uncertain', 'incompatible', 'failed', 'loadFailed', 'draftFailed', 'attachment', 'separate'] as $label) {
             $handoff[$label] = lang('ReceiptHandoff.' . $label);
         }
         ?>

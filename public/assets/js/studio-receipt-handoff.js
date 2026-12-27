@@ -20,7 +20,7 @@ window.initReceiptHandoff = (form, panel) => {
         control('fallback').hidden = separate.disabled = !show;
         if (!show) separate.checked = false;
     }
-    let splits = [], edited = false, splitValid = false, expanded = false;
+    let splits = [], missingSplit = false, edited = false, splitValid = false, expanded = false;
     const dialog = form.closest('dialog');
     let current = '', dismissed = panel.dataset.returned === '1' ? patient.value : '';
     let result, request, staging = false, choosing = false;
@@ -50,7 +50,7 @@ window.initReceiptHandoff = (form, panel) => {
             control('limited').hidden = distribution.hidden = distribution.disabled = true;
             control('rows').replaceChildren();
             splits = [];
-            expanded = edited = splitValid = false;
+            missingSplit = expanded = edited = splitValid = false;
         }
         list.replaceChildren();
     }
@@ -85,6 +85,8 @@ window.initReceiptHandoff = (form, panel) => {
             rows.append(label);
             splits.push({label, input, due, id:row.id, limit:cents(row.due)});
         }
+        const eligible = new Set(splits.map(row => String(row.id)));
+        missingSplit = Object.keys(saved || {}).some(id => !eligible.has(id) && saved[id].amount);
     }
 
     function preview() {
@@ -107,9 +109,9 @@ window.initReceiptHandoff = (form, panel) => {
             hidden ||= label.hidden;
         });
         more.hidden = !hidden;
-        splitValid = !invalid && left < total;
+        splitValid = !missingSplit && !invalid && left < total;
         control('credit').value = splitValid ? money(left) : '';
-        control('summary').textContent = splitValid
+        control('summary').textContent = missingSplit ? labels.missingSplit : splitValid
             ? labels.applied + ' ' + isolate(money(total - left) + ' ' + result.currency) + ' · ' +
                 labels.creditLeft + ' ' + isolate(money(left) + ' ' + result.currency)
             : total > 0 && left < 0 ? labels.splitExcess
@@ -135,7 +137,7 @@ window.initReceiptHandoff = (form, panel) => {
     }
     if (distribution) {
         control('suggest').addEventListener('click', () => {
-            edited = false;
+            missingSplit = edited = false;
             preview();
             splits[0].input.focus();
         });
