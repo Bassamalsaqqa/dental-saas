@@ -151,6 +151,10 @@ class Finance extends BaseController
             }
             $targets=explode(',',(string)$this->request->getGet('targets'));
             $operation = (string) $this->request->getGet('operation');
+            if (in_array($operation, ['void', 'refund'], true) && (!$this->clinicWorkAllowed()
+                || !$this->hasActorPermission('finance', 'view') || !$this->hasActorPermission('finance', 'edit'))) {
+                return $this->response->setHeader('Cache-Control', 'private, no-store')->setStatusCode(403)->setJSON(['success'=>false]);
+            }
             $document = $this->request->getHeaderLine('X-Studio-Settlement') === 'document'
                 && in_array($operation, ['payment', 'refund'], true) && count($targets) === 1
                 && preg_match('/^[1-9]\d*$/D', $targets[0]) && (string) (int) $targets[0] === $targets[0];
@@ -4078,11 +4082,10 @@ class Finance extends BaseController
                 throw new \RuntimeException('Unable to start settlement transaction.');
             }
             $transactionStarted = true;
-            (new \App\Services\FinanceCreationGuard($this->db))->lockParents((int)$clinicId);
-            $actor = $this->resolveActorUserId();
-            \App\Services\SchedulingAuthorityLocks::acquire($this->db, (int)$clinicId, [$actor],
-                platform: session('is_impersonating') === true);
-            if (!$this->clinicWorkAllowed() || !$this->hasActorPermission('finance', 'edit')) {
+            try {
+                (new \App\Services\TreasuryWriteGuard($this->db))->lockClinicAndAuthorize(
+                    (int)$clinicId, $this->resolveActorUserId(), 'edit', definitions: true);
+            } catch (\App\Services\FinanceSettlementConflict) {
                 $this->db->transRollback();
                 return $this->settlementRejected('ReceiptLink.unauthorized')->setStatusCode(403);
             }

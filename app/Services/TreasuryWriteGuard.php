@@ -10,13 +10,13 @@ final class TreasuryWriteGuard
 {
     public function __construct(private BaseConnection $db) {}
 
-    public function lockClinicAndAuthorize(int $clinic, int $actor, string $action): void
+    public function lockClinicAndAuthorize(int $clinic, int $actor, string $action, bool $definitions = false): void
     {
         $clinicRow = $this->db->query('SELECT id, status FROM clinics WHERE id = ? FOR UPDATE', [$clinic])->getRowArray();
         if (!$clinicRow || ($clinicRow['status'] ?? '') !== 'active') {
             throw new FinanceSettlementConflict('TRANSFER_UNAUTHORIZED', 403);
         }
-        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true);
+        SchedulingAuthorityLocks::acquire($this->db, $clinic, [$actor], platform: session('is_impersonating') === true, definitions: $definitions);
         $this->assertAuthorized($clinic, $actor, $action);
     }
 

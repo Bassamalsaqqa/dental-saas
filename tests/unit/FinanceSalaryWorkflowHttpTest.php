@@ -934,7 +934,9 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(30000, $due());
         $source = ['clinic_id'=>$this->clinic,'finance_id'=>$id,'id'=>$payment];
         $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->providers[0]]);
-        self::assertSame([], $requests->issue($this->clinic, $this->actor, 'void', [$id])['reversible']);
+        $context = $requests->issue($this->clinic, $this->actor, 'void', [$id]);
+        self::assertSame([], $context['reversible']);
+        self::assertSame([(int)$payment], $context['ownership_excluded']);
         self::assertArrayHasKey($payment, $requests->issue($this->clinic, $this->actor, 'refund', [$id])['reversible']);
         $page = $this->withSession(session()->get())->get("/finance/$id?correct_receipt=$payment")->getBody();
         self::assertStringContainsString(lang('ReceiptLink.ownDayOnly'), $page);
@@ -944,23 +946,39 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(30000, $due());
         $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->actor]);
         $void = ['notes'=>'Entered twice'] + $issue('void');
-        // Simulate losing the active role after route admission. The denial rolls back this test edit too.
-        $locked = false;
-        $revoke = function ($query) use (&$locked) {
-            if (!$locked && $this->db->transDepth === 1
-                && str_contains((string)$query, 'SELECT id, permission_id FROM role_permissions WHERE role_id = ')) {
-                $locked = true;
-                $this->db->table('roles')->where(['clinic_id'=>$this->clinic,'id'=>$this->role])->update(['is_active'=>0]);
-            }
-        };
-        \CodeIgniter\Events\Events::on('DBQuery', $revoke);
+        $view = $this->db->table('permissions')->where(['module'=>'finance','action'=>'view'])->get()->getRow('id');
+        $grant = ['role_id'=>$this->role,'permission_id'=>$view];
+        $this->db->table('role_permissions')->where($grant)->delete();
         try {
-            $this->postFinance("$url/$payment/void", $void)->assertStatus(403);
+            $this->withSession(session()->get())->get("/finance/settlement-context?operation=void&targets=$id")->assertStatus(403);
         } finally {
-            \CodeIgniter\Events\Events::removeListener('DBQuery', $revoke);
+            $this->db->table('role_permissions')->insert($grant + ['granted'=>1]);
         }
-        self::assertTrue($locked);
-        self::assertSame(30000, $due());
+        foreach (['role', 'view', 'subscription'] as $loss) {
+            // Simulate losing authority after route admission. The denial rolls back this test edit too.
+            $locked = false;
+            $revoke = function ($query) use (&$locked, $loss, $view) {
+                if (!$locked && $this->db->transDepth === 1
+                    && str_contains((string)$query, 'SELECT id, permission_id FROM role_permissions WHERE role_id = ')) {
+                    $locked = true;
+                    if ($loss === 'view') {
+                        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$view])->delete();
+                    } elseif ($loss === 'subscription') {
+                        $this->db->table('clinic_subscriptions')->where('clinic_id',$this->clinic)->update(['status'=>'expired']);
+                    } else {
+                        $this->db->table('roles')->where(['clinic_id'=>$this->clinic,'id'=>$this->role])->update(['is_active'=>0]);
+                    }
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery', $revoke);
+            try {
+                $this->postFinance("$url/$payment/void", $void)->assertStatus(403);
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery', $revoke);
+            }
+            self::assertTrue($locked);
+            self::assertSame(30000, $due());
+        }
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['success'=>true]);
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['request_replayed'=>true]);
         self::assertSame(50000, $due());

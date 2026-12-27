@@ -371,6 +371,9 @@ class FinanceSettlementRequestService  {
                 $result['reversible'] = $operation === 'void'
                     ? ReceiptReplacement::voidablePayments($this->db, $clinic, $actor, $snapshot['state'][0]['payments'], $reversible)
                     : $reversible;
+                if ($operation === 'void') {
+                    $result['ownership_excluded'] = array_keys(array_diff_key($reversible, $result['reversible']));
+                }
                 if ($operation === 'refund') {
                     $result['facts']['refundable']=number_format($refundable,2,'.','');
                 }

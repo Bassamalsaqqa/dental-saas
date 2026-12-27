@@ -305,7 +305,9 @@ async function correctInvoice(paymentId) {
         }
         const receipt = context.reversible?.[paymentId];
         if (!waiver && !receipt) {
-            window.StudioDialogs.notice(<?= json_encode(lang('Finance.nothingToReverse').' '.lang('ReceiptLink.ownDayOnly')) ?>);
+            window.StudioDialogs.notice(context.ownership_excluded?.includes(Number(paymentId))
+                ? <?= json_encode(lang('ReceiptLink.ownDayOnly')) ?>
+                : <?= json_encode(lang('Finance.nothingToReverse')) ?>);
             return;
         }
         const due = context.facts?.due;
