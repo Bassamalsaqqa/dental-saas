@@ -1188,35 +1188,24 @@ class Patient extends BaseController
         }
         // Reuse the canonical projected rows instead of loading/projecting invoices twice.
         // The finance tab retains its existing COGS exclusion and date ordering.
-        $finances = MoneyTrailService::patientFinanceRows($moneyTrail);
-        $directIds = array_fill_keys(array_column(array_filter($finances,
-            static fn(array $row): bool => !empty($row['standalone_receipt'])
-        ), 'id'), true);
-        $invoiceIds = array_fill_keys(array_column(array_filter($finances,
-            static fn(array $row): bool => ($row['transaction_type'] ?? '') === 'invoice'
-        ), 'id'), true);
-        $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
-            static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
-                || (isset($directIds[$row['finance_id']]) && in_array($row['type'] ?? '', ['void', 'refund'], true))
-        );
-
         $patientAccount = null;
         $receiptRestrictions = [];
-        if ($canViewFinance && !$ledgerLoaded) {
-            $positions = (new \App\Services\FinanceObligationReadService($historyDb))
-                ->patientPositions((int) $clinicId, (int) $id);
-            $patientAccount = \App\Services\FinanceDocumentSummary::invoiceShortcuts(
-                $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $finances
-            );
-        } elseif ($ledgerLoaded || $readBalance) {
-            $positions = (new \App\Services\FinanceObligationReadService($historyDb))
-                ->patientPositions((int) $clinicId, (int) $id, array_keys($invoiceIds));
-            $receipts = new \App\Services\ReceiptAllocation($historyDb);
-            [$receiptCredits, $receiptRestrictions, $paymentsByFinance] = $receipts->patientCreditState(
-                (int)$clinicId, $finances, $clinicToday, $moneyTrail['payment_rows'] ?? []);
-            $patientAccount = \App\Services\FinanceDocumentSummary::patientAccount(
-                $finances, $financeSettlements, $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $receiptCredits
-            );
+        if (!$ledgerLoaded && !$readBalance) {
+            [$finances, , $financeSettlements] = MoneyTrailService::patientLedgerRows($moneyTrail);
+            if ($canViewFinance) {
+                $positions = (new \App\Services\FinanceObligationReadService($historyDb))
+                    ->patientPositions((int) $clinicId, (int) $id);
+                $patientAccount = \App\Services\FinanceDocumentSummary::invoiceShortcuts(
+                    $positions, (string) settings()->get('currency', 'ILS'), $clinicToday, $finances
+                );
+            }
+        } else {
+            ['finances'=>$finances, 'invoiceIds'=>$invoiceIds, 'financeSettlements'=>$financeSettlements,
+                'patientAccount'=>$patientAccount, 'positions'=>$positions, 'receiptCredits'=>$receiptCredits,
+                'receiptRestrictions'=>$receiptRestrictions, 'paymentsByFinance'=>$paymentsByFinance]
+                = (new MoneyTrailService($historyDb))->patientLedgerAccount(
+                    (int)$clinicId, (int)$id, (string) settings()->get('currency', 'ILS'), $clinicToday, $moneyTrail
+                );
             if ($ledgerLoaded && $financeSettlements
                 && !session('global_mode') && $access['edit']) {
                 $invoices = array_filter($finances, static fn(array $row): bool =>

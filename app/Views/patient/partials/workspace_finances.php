@@ -37,6 +37,9 @@ if (count($financialLedgerRows) > 100) {
             <?php unset($amounts['Finance.balanceDue']); ?>
         <?php else: ?>
             <p class="form-notice"><?= esc(lang('Finance.reviewAccount')) ?></p>
+            <?php foreach ($patient_account['verified_receipts'] ?? [] as $currency => $subtotal): ?>
+                <p><?= esc(lang('Finance.verifiedReceiptCredit')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($subtotal, $currency)) ?></bdi></p>
+            <?php endforeach ?>
         <?php endif ?>
         <?php if ($net !== null && $patient_account['available_cents'] > 0 && $net + $patient_account['available_cents'] > 0): ?>
         <dl class="patient-statement">

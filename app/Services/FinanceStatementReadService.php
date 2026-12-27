@@ -291,10 +291,10 @@ final class FinanceStatementReadService
     /** Resolve the heading, historical payee and current action currency in the detail snapshot. */
     public function selectedStatement(int $clinic, string $kind, int $id, ?string $anchor, string $start,
         string $end, bool $withSettlements, ?int $page, int $eventPage, string $currency, ?callable $emit,
-        ?string $salaryTag = null, bool $receive = false, bool $distribute = false): array
+        ?string $salaryTag = null, bool $receive = false, bool $distribute = false, bool $explicitEnd = false): array
     {
         return $this->snapshot(function () use ($clinic, $kind, $id, $anchor, $salaryTag, $start, $end, $withSettlements,
-            $page, $eventPage, $currency, $emit, $receive, $distribute) {
+            $page, $eventPage, $currency, $emit, $receive, $distribute, $explicitEnd) {
             $account = $this->accounts($clinic, $kind, '', $id, $anchor ?? $end, exactDate: $anchor !== null)[0] ?? null;
             if (!$account || ($kind === 'salary' && $salaryTag !== null
                 && !hash_equals(self::salaryTag($clinic, $account['name']), $salaryTag))) {
@@ -316,6 +316,17 @@ final class FinanceStatementReadService
             $base = ProviderCurrencySummary::currency((new ClinicSchedulingSettings($this->db))->get($clinic, 'currency'));
             $statement = $this->readStatement($clinic, $kind, $scope, $start, $end, $base,
                 $withSettlements, $page, $eventPage, $currency, $emit);
+            if ($kind === 'patient') {
+                // An explicit cutoff, even the sentinel date, cannot use today's free funds.
+                $current = null;
+                if (!$explicitEnd && $end === '9999-12-31') {
+                    $trail = new MoneyTrailService($this->db, false);
+                    $current = $trail->patientLedgerAccount($clinic, $scope, $base,
+                        ClinicWorkflowFormatter::forClinic($this->db, $clinic)->currentDate(),
+                        $trail->forPatient($clinic, $scope, balanceOnly: true))['patientAccount'];
+                }
+                $statement['patient_balance'] = FinanceDocumentSummary::statementBalance($statement, $current);
+            }
             return compact('account', 'scope', 'base', 'statement');
         });
     }

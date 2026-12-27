@@ -87,6 +87,44 @@ class MoneyTrailService
         return $rows;
     }
 
+    public static function patientLedgerRows(array $moneyTrail): array
+    {
+        $finances = self::patientFinanceRows($moneyTrail);
+        $directIds = array_fill_keys(array_column(array_filter($finances,
+            static fn(array $row): bool => !empty($row['standalone_receipt'])
+        ), 'id'), true);
+        $invoiceIds = array_fill_keys(array_column(array_filter($finances,
+            static fn(array $row): bool => ($row['transaction_type'] ?? '') === 'invoice'
+        ), 'id'), true);
+        $financeSettlements = array_filter($moneyTrail['payment_rows'] ?? [],
+            static fn(array $row): bool => isset($invoiceIds[$row['finance_id']])
+                || (isset($directIds[$row['finance_id']]) && in_array($row['type'] ?? '', ['void', 'refund'], true))
+        );
+        return [$finances, $invoiceIds, $financeSettlements];
+    }
+
+    /** Complete ledger or balance-only trail. Never pass a timeline page. */
+    public function patientLedgerAccount(int $clinic, int $patient, string $base, string $today, array $trail): array
+    {
+        [$finances, $invoiceIds, $financeSettlements] = self::patientLedgerRows($trail);
+        $positions = (new FinanceObligationReadService($this->db))->patientPositions($clinic, $patient, array_keys($invoiceIds));
+        [$receiptCredits, $receiptRestrictions, $paymentsByFinance] = (new ReceiptAllocation($this->db))
+            ->patientCreditState($clinic, $finances, $today, $trail['payment_rows'] ?? []);
+        $patientAccount = FinanceDocumentSummary::patientAccount(
+            $finances, $financeSettlements, $positions, $base, $today, $receiptCredits
+        );
+        // A verified receipt subtotal is not the account's available credit.
+        if ($patientAccount['net_cents'] === null && $receiptCredits && ProviderCurrencySummary::currency($base) !== 'UNKNOWN') {
+            $sources = ReceiptAllocation::creditSources($finances, $receiptCredits, $base);
+            $subtotal = array_sum(array_column($sources, 'free'));
+            if ($subtotal > 0 && $subtotal <= InvoiceCorrectionMoney::MAX_CENTS) {
+                $patientAccount['verified_receipts'][$base] = InvoiceCorrectionMoney::decimal($subtotal);
+            }
+        }
+        return compact('finances', 'invoiceIds', 'financeSettlements', 'patientAccount', 'positions',
+            'receiptCredits', 'receiptRestrictions', 'paymentsByFinance');
+    }
+
     public function forExamination(int $clinicId, int $examinationId, ?array $review = null): array
     {
         $review ??= ExaminationError::review($this->db, $clinicId, $examinationId, '');

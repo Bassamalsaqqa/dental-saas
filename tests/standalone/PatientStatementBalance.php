@@ -1,0 +1,44 @@
+<?php
+// DB-free, complete patient ledger and independent statement totals.
+use App\Services\{FinanceDocumentSummary, MoneyTrailService};
+if (PHP_SAPI !== 'cli') exit(2);
+function lang($key) { return $key; }
+foreach (['FinanceDocumentSummary','InvoiceCorrectionMoney','ProviderCurrencySummary','PatientLedgerActions',
+    'FinanceStatementReadService','FinanceWebMoney','MoneyTrailService'] as $class) {
+    require __DIR__ . "/../../app/Services/$class.php";
+}
+function check(bool $ok): void { if (!$ok) throw new RuntimeException('Patient statement balance mismatch'); }
+$invoice = ['id'=>4, 'transaction_type'=>'invoice','total_amount'=>'8600.00','booked_currency'=>'ILS'];
+$receipt = ['id'=>1,'transaction_type'=>'payment','total_amount'=>'890.00','booked_currency'=>'ILS'];
+$position = ['id'=>4,'currency'=>'ILS','remaining'=>'8600.00','history_unknown'=>0,'payment_count'=>0];
+$statement = ['currencies'=>['ILS'],'totals'=>['ILS'=>['closing'=>'8600.00']],'rows'=>[]];
+$account = static fn($docs, $positions, $credits) => FinanceDocumentSummary::patientAccount(
+    $docs, [], $positions, 'ILS', '2026-12-26', $credits
+);
+$summary = static fn($ledger, $scope = null) => FinanceDocumentSummary::statementBalance($scope ?? $statement, $ledger);
+$advance = ['id'=>2,'total_amount'=>'800.00'] + $receipt;
+$docs = [$invoice,$receipt,$advance];
+foreach ([80000=>'6910.00',0=>'7710.00'] as $free=>$net) {
+    $current = $account($docs, [4=>$position], [1=>89000,2=>$free]);
+    $result = $summary($current);
+    check($result['net'] === $net && $result['gross'] === '8600.00' && $result['label'] === 'Finance.patientOwes');
+    check($result['credit'] === ($free ? '1690.00' : '890.00'));
+}
+$correction = ['id'=>5,'remaining'=>'0.00','patient_credit'=>'800.00'] + $position;
+$combined = $account([$invoice,['id'=>5]+$invoice,$receipt], [4=>$position,5=>$correction], [1=>89000]);
+check($summary($combined)['net'] === '6910.00');
+foreach ([89000=>['Finance.patientHasCredit','890.00'],0=>['Finance.noNetBalance','0.00']] as $free=>[$label,$net]) {
+    $credit = $summary($account([$receipt], [], [1=>$free]), ['totals'=>['ILS'=>['closing'=>0]]] + $statement);
+    check($credit['label'] === $label && $credit['net'] === $net);
+}
+check($summary(null) === ['notice'=>'Finance.statementDatedCredit']);
+foreach ([['currencies'=>['ILS','USD']], ['currencies'=>['UNKNOWN']], ['totals'=>['ILS'=>['closing'=>null]]],
+    ['totals'=>['ILS'=>['closing'=>'8599.99']]]] as $invalid) {
+    check(isset($summary($combined, $invalid + $statement)['notice']));
+}
+$partial = $summary($account($docs, [4=>$position], [1=>89000]) + ['verified_receipts'=>['ILS'=>'890.00']]);
+check(isset($partial['notice']) && $partial['verified_receipts'] === ['ILS'=>'890.00'] && !isset($partial['net']) && !isset($partial['credit']));
+[, $ids, $payments] = MoneyTrailService::patientLedgerRows(['finance_rows'=>[$invoice,['standalone_receipt'=>['void_base'=>0]]+$receipt],
+    'payment_rows'=>[['finance_id'=>1,'type'=>'void'],['finance_id'=>1,'type'=>'refund'],['finance_id'=>4,'type'=>'payment'],['finance_id'=>9,'type'=>'payment']]]);
+check($ids === [4=>true] && array_column($payments, 'type') === ['void','refund','payment']);
+echo "Patient statement balances passed\n";

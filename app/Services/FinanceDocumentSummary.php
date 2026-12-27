@@ -291,6 +291,30 @@ final class FinanceDocumentSummary
         ];
     }
 
+    /** Only show a current net when it reconciles to the complete statement, across all pages. */
+    public static function statementBalance(array $statement, ?array $account): array
+    {
+        if ($account === null) return ['notice'=>lang('Finance.statementDatedCredit')];
+        $unavailable = ['notice'=>lang('Finance.reviewAccount'), 'verified_receipts'=>$account['verified_receipts'] ?? []];
+        $unit = $account['unit'] ?? null;
+        $net = $account['net_cents'] ?? null;
+        $credit = $account['available_cents'] ?? null;
+        if (!is_int($net) || !is_int($credit) || $credit < 0 || ProviderCurrencySummary::currency($unit) === 'UNKNOWN'
+            || $statement['currencies'] !== [$unit]) return $unavailable;
+        try {
+            $gross = InvoiceCorrectionMoney::nonNegative($statement['totals'][$unit]['closing'] ?? null);
+            if (InvoiceCorrectionMoney::sum($net, $credit) !== $gross) return $unavailable;
+            return [
+                'unit'=>$unit, 'label'=>PatientLedgerActions::balanceLabel($net),
+                'net'=>InvoiceCorrectionMoney::decimal(abs($net)),
+                'gross'=>InvoiceCorrectionMoney::decimal($gross),
+                'credit'=>InvoiceCorrectionMoney::decimal($credit),
+            ];
+        } catch (\DomainException) {
+            return $unavailable;
+        }
+    }
+
     /** Invoice positions already include applied money. Only free funds offset the remainder. */
     private static function patientBalance(array $positions, array $direct, array $credits, array $returned): array
     {

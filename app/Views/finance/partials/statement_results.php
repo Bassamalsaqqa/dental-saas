@@ -1,5 +1,6 @@
 <?php
-$columns = ['opening' => 'statementOpening', 'movement' => 'statementMovement', 'closing' => 'statementClosing'];
+$balance = $statement['patient_balance'] ?? null;
+$columns = ['opening' => 'statementOpening', 'movement' => 'statementMovement', 'closing' => $balance ? 'statementInvoiceClosing' : 'statementClosing'];
 $amount = static fn(?float $value): string => $value === null
     ? lang('Finance.historicalBalanceUnavailable') : number_format($value, 2);
 // The passive copy has no StudioGrid script. Reuse each escaped heading across streamed rows.
@@ -20,6 +21,18 @@ $fieldLabel = static function (string $key) use ($interactive): string {
             · <bdi><?= esc($statement_currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $statement_currency) ?></bdi>
         <?php endif ?>
     </p>
+    <?php if (isset($balance['notice'])): ?>
+        <p class="form-notice"><?= esc($balance['notice']) ?></p>
+        <?php foreach ($balance['verified_receipts'] ?? [] as $unit => $subtotal): ?>
+            <p><?= esc(lang('Finance.verifiedReceiptCredit')) ?> <bdi dir="ltr"><?= esc(\App\Services\ProviderCurrencySummary::native($subtotal, $unit)) ?></bdi></p>
+        <?php endforeach ?>
+    <?php elseif ($balance):
+        $money = static fn(string $amount): string => \App\Services\ProviderCurrencySummary::native($amount, $balance['unit']);
+    ?>
+        <h3><?= esc($balance['label']) ?> <bdi dir="ltr"><?= esc($money($balance['net'])) ?></bdi></h3>
+        <p><?= esc(lang('Finance.invoiceOutstanding')) ?> <bdi dir="ltr"><?= esc($money($balance['gross'])) ?></bdi>
+            · <?= esc(lang('Finance.unappliedMoney')) ?> <bdi dir="ltr"><?= esc($money($balance['credit'])) ?></bdi></p>
+    <?php endif ?>
     <p><?= esc($kind === 'provider' ? lang('Finance.statementProviderUnits') : lang('Finance.statementBaseUnits')) ?></p>
     <p><?= esc(lang('Finance.statementMovementHelp')) ?></p>
     <?php if ($kind === 'salary'): ?><p><?= esc(lang('Finance.statementSalaryHistory')) ?></p><?php endif ?>

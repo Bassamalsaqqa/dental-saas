@@ -3338,7 +3338,8 @@ class Finance extends BaseController
                 receive: $interactive && $kind === 'patient' && $this->request->getGet('task') === 'receive'
                     && $start === '' && $end === '' && $this->hasActorPermission('finance','edit'),
                 distribute: $read('lookup') === 'invoices' && $read('distribute') === '1'
-                    && $this->clinicWorkAllowed() && $this->hasActorPermission('finance', 'create'));
+                    && $this->clinicWorkAllowed() && $this->hasActorPermission('finance', 'create'),
+                explicitEnd: $end !== '');
             if (!$selection && isset($anchor[3])) {
                 return ['stale_salary' => true];
             }
@@ -3497,7 +3498,17 @@ class Finance extends BaseController
         if ($data['statement']['undated_expense_cash']) {
             $write($csv, [lang('Finance.undatedExpenseCash')]);
         }
-        $balanceLabels = array_map(static fn(string $key): string => lang('Finance.statement' . $key), ['Opening', 'Movement', 'Closing']);
+        $balance = $data['statement']['patient_balance'] ?? null;
+        if (isset($balance['notice'])) {
+            $write($csv, [$balance['notice'], '', '', '']);
+            foreach ($balance['verified_receipts'] ?? [] as $unit => $subtotal) {
+                $write($csv, [$unit, lang('Finance.verifiedReceiptCredit'), $subtotal, '']);
+            }
+        } elseif ($balance) {
+            $write($csv, [lang('Finance.currency'), $balance['label'], lang('Finance.invoiceOutstanding'), lang('Finance.unappliedMoney')]);
+            $write($csv, [$balance['unit'], $balance['net'], $balance['gross'], $balance['credit']]);
+        }
+        $balanceLabels = array_map(static fn(string $key): string => lang('Finance.statement' . $key), ['Opening', 'Movement', $balance ? 'InvoiceClosing' : 'Closing']);
         $write($csv, [lang('Finance.currency'), ...$balanceLabels]);
         foreach ($data['statement']['totals'] as $currency => $values) {
             $write($csv, [$currency === 'UNKNOWN' ? lang('Finance.providerCurrencyUnknown') : $currency, ...array_map($amount, array_values($values))]);
