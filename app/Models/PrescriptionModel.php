@@ -219,9 +219,14 @@ class PrescriptionModel extends TenantAwareModel
 
     public function countPrescriptionsByClinic($clinicId, $searchValue = null)
     {
+        return $this->directory($clinicId, $searchValue)->countAllResults();
+    }
+
+    private function directory(int $clinicId, ?string $searchValue): self
+    {
         $builder = $this->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id AND patients.deleted_at IS NULL', 'left')
-                        ->where('prescriptions.deleted_at', null)
-                        ->where('prescriptions.clinic_id', $clinicId);
+            ->where('prescriptions.deleted_at', null)
+            ->where('prescriptions.clinic_id', $clinicId);
 
         $searchValue = PersonNameSearch::normalize((string) ($searchValue ?? ''));
         if ($searchValue !== '') {
@@ -235,29 +240,14 @@ class PrescriptionModel extends TenantAwareModel
                 ->groupEnd();
         }
 
-        return $builder->countAllResults();
+        return $builder;
     }
 
     public function getPrescriptionsByClinic($clinicId, $limit = 10, $offset = 0, $searchValue = null, $orderColumn = 'prescriptions.id', $orderDir = 'desc')
     {
-        $builder = $this->select('prescriptions.*, patients.id as matched_patient_id, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone')
-                        ->join('patients', 'patients.id = prescriptions.patient_id AND patients.clinic_id = prescriptions.clinic_id AND patients.deleted_at IS NULL', 'left')
-                        ->where('prescriptions.deleted_at', null)
-                        ->where('prescriptions.clinic_id', $clinicId);
-
-        $searchValue = PersonNameSearch::normalize((string) ($searchValue ?? ''));
-        if ($searchValue !== '') {
-            $literal = PersonNameSearch::literal($builder, $searchValue);
-            $builder->groupStart()
-                ->like('prescriptions.id', $literal);
-            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $searchValue);
-            $builder->orLike('patients.phone', $literal)
-                ->orLike('prescriptions.medication_name', $literal)
-                ->orLike('prescriptions.instructions', $literal)
-                ->groupEnd();
-        }
-
-        return $builder->orderBy($orderColumn, $orderDir)
+        return $this->directory($clinicId, $searchValue)
+            ->select('prescriptions.*, patients.id as matched_patient_id, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, patients.phone')
+            ->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();
     }

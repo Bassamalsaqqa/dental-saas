@@ -3,11 +3,26 @@
 namespace App\Models;
 
 use App\Libraries\PersonNameSearch;
-use CodeIgniter\Model;
+use CodeIgniter\Database\BaseBuilder;
 
 class ExaminationModel extends TenantAwareModel
 {
     public const VISIT_STATUSES = ['pending', 'in_progress', 'completed'];
+
+    /** Inactive files and signed correction history remain visible. */
+    public static function scopeVisible(BaseBuilder $query, int $clinicId): BaseBuilder
+    {
+        return $query->join('patients', 'patients.id = examinations.patient_id AND patients.clinic_id = examinations.clinic_id')
+            ->where('examinations.clinic_id', $clinicId)
+            ->where('examinations.deleted_at', null)
+            ->where('patients.deleted_at', null);
+    }
+
+    public function visibleForClinic(int $clinicId): self
+    {
+        self::scopeVisible($this->builder(), $clinicId);
+        return $this;
+    }
 
     /** Page-scoped counts in one query; never reuse a mutable per-patient model builder. */
     public function countByPatientIdsForClinic(int $clinicId, array $patientIds): array
@@ -18,8 +33,9 @@ class ExaminationModel extends TenantAwareModel
         $counts = array_fill_keys($ids, 0);
         // Bound IN lists while preserving existing caller pagination/all-record semantics.
         foreach (array_chunk($ids, 500) as $chunk) {
-            $rows = $this->db->table('examinations')->select('patient_id, COUNT(*) AS examination_count', false)
-                ->where('clinic_id', $clinicId)->whereIn('patient_id', $chunk)->groupBy('patient_id')->get()->getResultArray();
+            $rows = self::scopeVisible($this->db->table('examinations'), $clinicId)
+                ->select('examinations.patient_id, COUNT(*) AS examination_count', false)
+                ->whereIn('examinations.patient_id', $chunk)->groupBy('examinations.patient_id')->get()->getResultArray();
             foreach ($rows as $row) { $counts[(int) $row['patient_id']] = (int) $row['examination_count']; }
         }
         return $counts;
@@ -185,11 +201,9 @@ class ExaminationModel extends TenantAwareModel
 
     public function searchExaminationsByClinic($clinicId, $searchTerm = null, $limit = 20, $status = 'completed', $patientId = null)
     {
-        $builder = $this->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id')
-            ->join('patients', 'patients.id = examinations.patient_id')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
-            ->where('patients.clinic_id', $clinicId); // Join guard
+        $builder = $this->visibleForClinic($clinicId)
+            ->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id')
+            ->where('NOT ' . \App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false);
 
         if (!empty($status)) {
             $builder->where('examinations.status', $status);
@@ -217,41 +231,23 @@ class ExaminationModel extends TenantAwareModel
 
     public function getExaminationsByClinic($clinicId, $limit = 10, $offset = 0, $search = '', $orderColumn = 'examinations.id', $orderDir = 'desc', string $documentationFilter = '')
     {
-        $builder = $this->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
+        return $this->directory($clinicId, $search, $documentationFilter)
+            ->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, examination_note_signatures.id as note_signature_id')
             ->select(\App\Services\ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id') . ' AS entered_in_error', false)
-            ->join('patients', 'patients.id = examinations.patient_id')
-            ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId); // Join guard
-
-        $this->applyDocumentationFilter($builder, $documentationFilter);
-
-        $search = PersonNameSearch::normalize((string) $search);
-        if ($search !== '') {
-            $literal = PersonNameSearch::literal($builder, $search);
-            $builder->groupStart()
-                ->like('examinations.examination_id', $literal);
-            PersonNameSearch::orWhereFullName($builder, 'patients.first_name', 'patients.last_name', $search);
-            $builder->orLike('patients.patient_id', $literal)
-                ->orLike('examinations.examination_type', $literal)
-                ->orLike('examinations.status', $literal)
-                ->orLike('examinations.chief_complaint', $literal)
-                ->groupEnd();
-        }
-
-        return $builder->orderBy($orderColumn, $orderDir)
+            ->orderBy($orderColumn, $orderDir)
             ->limit($limit, $offset)
             ->findAll();
     }
 
     public function countExaminationsByClinic($clinicId, $search = '', string $documentationFilter = '')
     {
-        $builder = $this->select('COUNT(*) as total')
-            ->join('patients', 'patients.id = examinations.patient_id')
-            ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId); // Join guard
+        return $this->directory($clinicId, $search, $documentationFilter)->countAllResults();
+    }
 
+    private function directory(int $clinicId, ?string $search, string $documentationFilter): self
+    {
+        $builder = $this->visibleForClinic($clinicId)
+            ->join('examination_note_signatures', 'examination_note_signatures.examination_id = examinations.id AND examination_note_signatures.clinic_id = examinations.clinic_id', 'left');
         $this->applyDocumentationFilter($builder, $documentationFilter);
 
         $search = PersonNameSearch::normalize((string) $search);
@@ -267,8 +263,7 @@ class ExaminationModel extends TenantAwareModel
                 ->groupEnd();
         }
 
-        $result = $builder->get()->getRow();
-        return $result ? $result->total : 0;
+        return $builder;
     }
 
     private function applyDocumentationFilter($builder, string $documentationFilter): void
@@ -287,14 +282,13 @@ class ExaminationModel extends TenantAwareModel
     public function getExaminationStatsByClinic($clinicId)
     {
         try {
-            $base = $this->db->table('examinations')
-                ->where('clinic_id', $clinicId);
+            $base = self::scopeVisible($this->db->table('examinations'), $clinicId);
 
             return [
                 'total_examinations' => (clone $base)->countAllResults(),
-                'pending_examinations' => (clone $base)->where('status', 'pending')->countAllResults(),
-                'completed_examinations' => (clone $base)->where('status', 'completed')->countAllResults(),
-                'today_examinations' => (clone $base)->where('status', 'completed')->where('DATE(examination_date)', date('Y-m-d'))->countAllResults(),
+                'pending_examinations' => (clone $base)->where('examinations.status', 'pending')->countAllResults(),
+                'completed_examinations' => (clone $base)->where('examinations.status', 'completed')->countAllResults(),
+                'today_examinations' => (clone $base)->where('examinations.status', 'completed')->where('DATE(examination_date)', date('Y-m-d'))->countAllResults(),
                 'emergency_examinations' => (clone $base)->where('examination_type', 'emergency')->countAllResults()
             ];
         } catch (\Exception $e) {
@@ -312,10 +306,7 @@ class ExaminationModel extends TenantAwareModel
     public function getRecentExaminationsByClinic($clinicId, $limit = 10)
     {
         try {
-            return $this->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number')
-                ->join('patients', 'patients.id = examinations.patient_id')
-                ->where('examinations.clinic_id', $clinicId)
-                ->where('patients.clinic_id', $clinicId)
+            return $this->visibleForClinic($clinicId)->select('examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number')
                 ->orderBy('examination_date', 'DESC')
                 ->limit($limit)
                 ->findAll();
@@ -407,13 +398,10 @@ class ExaminationModel extends TenantAwareModel
 
     public function getExaminationsByDateRange($clinicId, $startDate, $endDate)
     {
-        return $this->select(
+        return $this->visibleForClinic($clinicId)->select(
             "examinations.*, patients.first_name, patients.last_name, patients.patient_id as patient_number, " .
             "CONCAT(patients.first_name, ' ', patients.last_name) AS patient_name"
         )
-            ->join('patients', 'patients.id = examinations.patient_id', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId)
             ->where('examinations.examination_date >=', $startDate)
             ->where('examinations.examination_date <=', $endDate)
             ->orderBy('examinations.examination_date', 'DESC')

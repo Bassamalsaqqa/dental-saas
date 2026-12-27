@@ -148,7 +148,7 @@ class Examination extends BaseController
                     return redirect()->to($action['url']);
                 }
             }
-            $priorExam = $this->examinationModel->select('id')
+            $priorExam = $this->examinationModel->select('id')->where('deleted_at', null)
                 ->where('NOT ' . ExaminationError::predicate($this->db, 'examinations.clinic_id', 'examinations.id'), null, false)
                 ->where('clinic_id', $clinicId)->where('patient_id', $selectedPatient['id'])
                 ->where('status', 'completed')->where('examination_date <=', $appointmentContext['appointment_date'])
@@ -337,11 +337,9 @@ class Examination extends BaseController
             return redirect()->to('/clinic/select')->with('error', 'Please select a clinic.');
         }
 
-        $examination = $this->examinationModel->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
-            ->join('patients', 'patients.id = examinations.patient_id')
+        $examination = $this->examinationModel->visibleForClinic($clinicId)
+            ->select('examinations.*, patients.first_name, patients.last_name, patients.gender, patients.patient_id as patient_number, users.first_name as creator_first_name, users.last_name as creator_last_name')
             ->join('users', 'users.id = examinations.created_by', 'left')
-            ->where('examinations.clinic_id', $clinicId)
-            ->where('patients.clinic_id', $clinicId)
             ->where('examinations.id', $id)
             ->first();
         
@@ -481,7 +479,7 @@ class Examination extends BaseController
         }
 
         // S4-02f-FIX2: Use scoped query
-        $examination = $this->examinationModel->where('clinic_id', $clinicId)->find($id);
+        $examination = $this->examinationModel->visibleForClinic($clinicId)->select('examinations.*')->where('examinations.id', $id)->first();
         
         if (!$examination) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException('Examination not found');
@@ -802,7 +800,7 @@ class Examination extends BaseController
         }
 
         // Scoped check
-        $examination = $this->examinationModel->where('clinic_id', $clinicId)->find($id);
+        $examination = $this->examinationModel->visibleForClinic($clinicId)->select('examinations.*')->where('examinations.id', $id)->first();
         
         if (!$examination) {
             return $this->response->setJSON(['error' => 'Examination not found']);
@@ -1081,8 +1079,9 @@ class Examination extends BaseController
                 ]);
             }
             
-            // Get filtered count
-            $filteredRecords = $this->examinationModel->countExaminationsByClinic($clinicId, $searchValue, $documentationFilter);
+            $filteredRecords = $searchValue === '' && $documentationFilter === ''
+                ? $totalRecords
+                : $this->examinationModel->countExaminationsByClinic($clinicId, $searchValue, $documentationFilter);
             
             // Get data (scoped)
             $examinations = $this->examinationModel->getExaminationsByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir, $documentationFilter);
@@ -1327,7 +1326,7 @@ class Examination extends BaseController
         if (!$clinic || !$this->hasPermission('examinations', 'view')) {
             return $this->response->setStatusCode(403);
         }
-        $source = $this->examinationModel->where('clinic_id', $clinic)->find($id);
+        $source = $this->examinationModel->visibleForClinic($clinic)->select('examinations.*')->where('examinations.id', $id)->first();
         if (!$source || !($patient = $this->patientModel->where('clinic_id', $clinic)->find($source['patient_id']))) {
             throw new \CodeIgniter\Exceptions\PageNotFoundException();
         }

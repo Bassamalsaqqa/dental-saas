@@ -130,8 +130,9 @@ class Prescription extends BaseController
                 ]);
             }
             
-            // Get filtered count
-            $filteredRecords = $this->prescriptionModel->countPrescriptionsByClinic($clinicId, $searchValue);
+            $filteredRecords = $searchValue === ''
+                ? $totalRecords
+                : $this->prescriptionModel->countPrescriptionsByClinic($clinicId, $searchValue);
             
             // Get data with ordering and pagination
             $prescriptions = $this->prescriptionModel->getPrescriptionsByClinic($clinicId, $length, $start, $searchValue, $orderColumnName, $orderDir);
