@@ -225,6 +225,7 @@ $routes->group('patient', ['filter' => ['auth', 'tenant', 'subscription']], func
     $routes->get('search', 'Patient::search', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)/quotation', 'Patient::quotation/$1', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)', 'Patient::show/$1', ['filter' => 'permission:patients,view']);
+    $routes->match(['get', 'post'], '(:num)/credit', 'Patient::applyCredit/$1', ['filter' => 'permission:patients,view']);
     $routes->post('(:num)/history-reference', 'Patient::historyReference/$1', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)/clinical-alerts', 'Patient::clinicalAlerts/$1', ['filter' => 'permission:patients,view']);
     $routes->get('(:num)/imaging', 'Patient::imaging/$1', ['filter' => 'permission:patients,view']);

@@ -2598,6 +2598,192 @@ final class ReceiptAllocationTest extends \Tests\Support\PhaseBFixture
         self::assertSame($cashBeforeStale, (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($clinic, $today)['day']['totals']);
     }
 
+    private function creditInput(int $invoice, array $amounts): array
+    {
+        $splits = [];
+        foreach ($amounts as $receipt=>$amount) $splits[] = ['receipt'=>$receipt, 'amount'=>(string)$amount];
+        return $this->linkRequest('account_apply', compact('invoice', 'splits') + ['unit'=>'ILS']);
+    }
+
+    public function testPatientCreditReviewRequiresConfirmationOfEditedAmounts(): void
+    {
+        $this->ensureLinkSchema();
+        $invoice = $this->record(8600);
+        $a = $this->record(800, true);
+        $b = $this->record(500, true);
+        $c = $this->record(390, true);
+        $path = "/patient/{$this->patient}/credit";
+        $return = "patient/{$this->patient}?tab=finances&ledger_sort=0&ledger_dir=asc&ledger_page=2";
+        $key = static function (string $html): string {
+            self::assertMatchesRegularExpression('/data-credit-preview>/', $html);
+            self::assertSame(1, preg_match('/name="key" value="([a-f0-9]{32})"/', $html, $matches));
+            return $matches[1];
+        };
+        $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding_cents'];
+        foreach (['ar', 'en'] as $locale) {
+            $this->login($locale);
+            $ledger = $this->withSession()->get('/patient/'.$this->patient.'?tab=finances')->getBody();
+            self::assertStringContainsString('data-ledger-action="credit"', $ledger);
+            $html = $this->withSession()->get($path.'?return_to='.rawurlencode($return))->getBody();
+            $token = $key($html);
+            self::assertStringContainsString(lang('ReceiptLink.applyCredit'), $html);
+            self::assertSame(860000, $due());
+        }
+        $fields = ['invoice'=>(string)$invoice, 'amounts'=>[$c=>'390.00',$b=>'500.00',$a=>'800.00'],
+            'reason'=>lang('ReceiptLink.creditReason'), 'note'=>'', 'confirm'=>'1', 'key'=>$token];
+        $edited = $fields;
+        $edited['amounts'][$a] = '799.99';
+        $second = $this->postFinance($path, $edited);
+        $second->assertOK();
+        self::assertNotSame($token, $key($second->getBody()));
+        self::assertSame(860000, $due());
+        $saved = $this->postFinance($path, $fields);
+        $saved->assertRedirect();
+        self::assertStringContainsString($return, $saved->getRedirectUrl());
+        self::assertSame(691000, $due());
+        $this->postFinance($path, $fields)->assertRedirect();
+        self::assertSame(691000, $due());
+    }
+
+    public function testApplyExistingCreditOnceWithIndependentReleaseAndVoid(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $invoice = $this->record(8600);
+        $a = $this->record(800, true);
+        $b = $this->record(500, true);
+        $c = $this->record(390, true);
+        $input = $this->creditInput($invoice, [$c=>390,$b=>500,$a=>800]);
+        $apply = fn($data, $revision=null) => $service->applyCredit($this->clinic, $this->actor, $this->patient, $data, $revision);
+        $due = fn() => (new \App\Services\InvoiceCorrectionService($this->db))->position($this->clinic, $invoice)['outstanding_cents'];
+        $cash = fn() => (new \App\Services\FinanceCashReadService($this->db))->dailyOwnerReceipts($this->clinic,$this->day())['day']['totals']['net'];
+        $preview = $apply($input);
+        self::assertSame(['8600.00','6910.00'], [$preview['change']['before'], $preview['change']['after']]);
+        self::assertSame([860000,169000], [$due(),$cash()]);
+        $revision = $preview['current'];
+        $changed = $input;
+        $changed['splits'][0]['amount'] = '389.99';
+        $this->rejectCode(fn() => $apply($changed, $revision), 'SETTLEMENT_STALE');
+        self::assertFalse($apply($input, $revision)['replayed']);
+        self::assertTrue($apply($input, $revision)['replayed']);
+        $this->rejectCode(fn() => $apply($changed, $revision), 'SETTLEMENT_IDENTITY_CONFLICT');
+        $links = $service::history($this->db, $this->clinic, $invoice);
+        self::assertSame([$a,$b,$c], array_map('intval', array_column($links,'receipt_id')));
+        self::assertSame([1,2,3], array_map('intval', array_column($links,'leg')));
+        self::assertSame([691000,169000], [$due(),$cash()]);
+        self::assertSame(0, $this->db->table('finance_payments')->where('clinic_id',$this->clinic)->countAllResults());
+        self::assertSame(3, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'receipt_apply'])->countAllResults());
+        $this->previewAndConfirm($service, $b, $this->linkRequest('release', ['from'=>$invoice,'amount'=>'500']));
+        $this->previewAndConfirm($service, $b, $this->linkRequest('void'));
+        $this->setReceiptLinksEnabled(false);
+        self::assertTrue($apply($input, $revision)['replayed']);
+        self::assertSame([741000,119000], [$due(),$cash()]);
+        $this->db->table($service::TABLE)->where(['clinic_id'=>$this->clinic, 'request_key'=>$input['key'], 'leg'=>2])
+            ->update(['amount_base'=>'499.99']);
+        $this->rejectCode(fn() => $apply($input, $revision), 'SETTLEMENT_IDENTITY_CONFLICT');
+    }
+
+    public function testCreditReviewRejectsMixedDuplicateStaleAndRevokedSelections(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $invoice = $this->record(100);
+        $a = $this->record(80, true);
+        $b = $this->record(60, true);
+        $other = $this->record(50, true, null, ['patient_id'=>$this->createPatient('mixed')]);
+        $foreign = $this->record(50, true, null, ['currency'=>'USD']);
+        $apply = fn($data, $revision=null) => $service->applyCredit($this->clinic, $this->actor, $this->patient, $data, $revision);
+        $terms = $this->creditInput($invoice, [$a=>40,$b=>30]);
+        $duplicate = $terms;
+        $duplicate['splits'][] = ['receipt'=>(string)$a,'amount'=>'1'];
+        $this->rejectCode(fn() => $apply($duplicate), 'RECEIPT_INVALID_AMOUNT');
+        $this->rejectCode(fn() => $apply($this->creditInput($invoice, [$a=>80,$b=>60])), 'RECEIPT_DUE_EXCEEDED');
+        foreach ([$other, $foreign] as $source) {
+            $this->reject(fn() => $apply($this->creditInput($invoice, [$a=>10,$source=>20])));
+        }
+        $revision = $apply($terms)['current'];
+        $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$invoice])->update(['description'=>'Changed invoice']);
+        $this->rejectCode(fn() => $apply($terms, $revision), 'SETTLEMENT_STALE');
+        $revision = $apply($terms)['current'];
+        $this->db->table('finances')->where(['clinic_id'=>$this->clinic,'id'=>$b])->update(['description'=>'Changed source']);
+        $this->rejectCode(fn() => $apply($terms, $revision), 'SETTLEMENT_STALE');
+        $revision = $apply($terms)['current'];
+        $class = [$this->clinic, $this->actor, $b, 'patient_advance', 'Verified advance', bin2hex(random_bytes(16))];
+        $class[] = $service->classify(...$class)['current'];
+        $service->classify(...$class);
+        $this->rejectCode(fn() => $apply($terms, $revision), 'SETTLEMENT_STALE');
+        $revision = $apply($terms)['current'];
+        $permission = $this->db->table('permissions')->where(['module'=>'finance','action'=>'edit'])->get()->getRow('id');
+        $this->db->table('role_permissions')->where(['role_id'=>$this->role,'permission_id'=>$permission])->delete();
+        $this->rejectCode(fn() => $apply($terms, $revision), 'RECEIPT_UNAUTHORIZED');
+        self::assertSame([], $service::history($this->db, $this->clinic, $invoice));
+    }
+
+    public function testCreditRollsBackSecondLinkAuditAndPayoutFailures(): void
+    {
+        $this->ensureLinkSchema();
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $invoice = $this->record(500);
+        $a = $this->record(100, true);
+        $b = $this->record(100, true);
+        $input = $this->creditInput($invoice, [$a=>75,$b=>25]);
+        $apply = fn($revision=null) => $service->applyCredit($this->clinic, $this->actor, $this->patient, $input, $revision);
+        $points = ['INSERT INTO finance_receipt_links'=>2,'INSERT INTO activity_logs'=>2];
+        if ((new \App\Services\ProviderEarnings($this->db))->enabled()) {
+            $this->db->table('provider_payouts')->insert(['clinic_id'=>$this->clinic, 'finance_id'=>$invoice,
+                'patient_id'=>$this->patient, 'provider_user_id'=>$this->providers[0], 'provider_type'=>'user',
+                'split_mode'=>'percent', 'split_value'=>30, 'gross_amount'=>500, 'provider_share_amount'=>0,
+                'clinic_share_amount'=>500, 'provider_paid_amount'=>0, 'provider_balance_due'=>0, 'status'=>'unpaid',
+                'earning_basis'=>'collected', 'currency'=>'ILS', 'created_at'=>date('Y-m-d H:i:s')]);
+            $points['UPDATE provider_payouts'] = 1;
+        }
+        $revision = $apply()['current'];
+        foreach ($points as $statement=>$nth) {
+            $seen = 0;
+            $fail = static function ($query) use (&$seen, $statement, $nth) {
+                if (stripos(str_replace(chr(96), '', (string)$query), $statement) !== false && ++$seen === $nth) {
+                    throw new \RuntimeException('Synthetic batch failure');
+                }
+            };
+            \CodeIgniter\Events\Events::on('DBQuery', $fail);
+            try {
+                $apply($revision);
+                self::fail('Expected rollback at '.$statement);
+            } catch (\RuntimeException $error) {
+                self::assertSame('Synthetic batch failure', $error->getMessage());
+            } finally {
+                \CodeIgniter\Events\Events::removeListener('DBQuery', $fail);
+            }
+            self::assertSame($nth, $seen);
+            self::assertSame([], $service::history($this->db, $this->clinic, $invoice));
+            self::assertSame(0, $this->db->table('activity_logs')->where(['clinic_id'=>$this->clinic,'action'=>'receipt_apply'])->countAllResults());
+            self::assertSame($revision, $apply()['current']);
+        }
+        self::assertFalse($apply($revision)['replayed']);
+    }
+
+    public function testConcurrentAccountCreditHasOneCompleteWinner(): void
+    {
+        $this->ensureLinkSchema();
+        require_once dirname(__DIR__).'/_support/ReceiptAllocationRace.php';
+        $service = new \App\Services\ReceiptAllocation($this->db);
+        $invoice = $this->record(500);
+        $a = $this->record(100, true);
+        $b = $this->record(100, true);
+        foreach ([true,false] as $same) {
+            $prepare = function () use ($service, $invoice, $a, $b) {
+                $input = $this->creditInput($invoice, [$a=>50,$b=>50]);
+                return [$input, $service->applyCredit($this->clinic, $this->actor, $this->patient, $input)['current']];
+            };
+            $first = $prepare();
+            $results = \Tests\Support\ReceiptAllocationRace::race($this->db, $this->clinic, $this->actor, $a,
+                [$first, $same ? $first : $prepare()]);
+            self::assertCount(1, array_filter($results, static fn($row) => ($row['replayed'] ?? null) === false));
+            self::assertSame([true], array_values(array_filter(array_column($results, $same ? 'replayed' : 'rejected'))));
+            self::assertCount($same ? 2 : 4, $service::history($this->db, $this->clinic, $invoice));
+        }
+    }
+
     public function testR2CompetingRefundAndAllocationRace(): void
     {
         $this->ensureLinkSchema();

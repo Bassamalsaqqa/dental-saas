@@ -4,6 +4,13 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
 } elseif (!is_callable($v4Can ?? null)) {
     $v4Can = static fn(string $module, string $action): bool => (bool) has_permission($module, $action);
 }
+$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
+$historyRef = $workspace_history['filter_ref'] ?? null;
+if ($historyRef) $ledgerReturnTo .= '&history_ref=' . $historyRef;
+if (count($financialLedgerRows) > 100) {
+    $ledgerReturnTo = $patientContextReturnTo . '?' . http_build_query(['tab'=>'finances', 'ledger_sort'=>$ledger_sort ?? 0,
+        'ledger_dir'=>$ledger_dir ?? 'desc', 'history_ref'=>$historyRef, 'ledger_page'=>max(1, $ledger_page ?? 1)]);
+}
 ?>
 <div data-history-ref="<?= esc($workspace_history['filter_ref'] ?? '', 'attr') ?>" id="finances-content"
      <?php if (isset($workspace_history['ledger_draft'])): ?>
@@ -44,6 +51,15 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
                 'Finance.unappliedMoney'=>$money($patient_account['available_cents']),
             ] + $amounts; ?>
         <?php endif ?>
+        <div id="account-credit" tabindex="-1">
+            <?php if (!empty($credit_message)): ?>
+                <p class="form-notice" role="status"><?= esc(lang('ReceiptLink.'.$credit_message)) ?></p>
+            <?php endif ?>
+            <?php if (isset($ledgerActions) && $ledgerActions->canAllocate() && !empty($eligibleInvoices) && array_filter($patient_account['receipt_credits'] ?? [])): ?>
+                <a class="button primary" data-ledger-action="credit"
+                   href="<?= esc(workflow_context_url('patient/'.(int)$patient['id'].'/credit', $ledgerReturnTo), 'attr') ?>"><?= esc(lang('ReceiptLink.applyCredit')) ?></a>
+            <?php endif ?>
+        </div>
         <details<?= $net === null ? ' open' : '' ?>>
             <summary><?= esc(lang('Finance.accountBreakdown')) ?></summary>
             <dl class="patient-statement">
@@ -70,9 +86,6 @@ if (defined('APPPATH') && function_exists('session') && isset($this) && method_e
     </div>
 
 <?php
-$ledgerReturnTo = $patientContextReturnTo . '?tab=finances';
-$historyRef = $workspace_history['filter_ref'] ?? null;
-if ($historyRef) $ledgerReturnTo .= '&history_ref=' . $historyRef;
 $largeLedger = count($financialLedgerRows) > 100;
 $showSources = false;
 foreach ($financialLedgerRows as $entry) {
@@ -238,7 +251,7 @@ if ($largeLedger) {
                                             <?php
                                             $correction = $baseRecordUrl . (str_contains($baseRecordUrl, '?') ? '&' : '?') . 'correct=1';
                                             $operations = $ledgerRow['operations'] ?? [];
-                                            $main = array_intersect(['apply', 'replace'], $operations);
+                                            $main = $operations === ['refund'] ? $operations : array_intersect(['apply', 'replace'], $operations);
                                             $more = array_diff($operations, $main, ['void']);
                                             $action = static function (string $op) use ($correction): void {
                                                 $url = $correction . ($op === 'correct' ? '' : '&receipt_action='.$op) . '#receipt-links'; ?>

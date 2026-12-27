@@ -879,6 +879,143 @@ class Patient extends BaseController
         ]));
     }
 
+    /** Reuse the patient ledger for discovery. Only a locked review can authorize an application. */
+    public function applyCredit($id)
+    {
+        $clinic = (int)session('active_clinic_id');
+        $actor = (int)session('user_id');
+        $id = \App\Services\ClinicSchedulingSettings::positiveInt($id);
+        $db = $this->patientModel->db;
+        $access = new \App\Services\PermissionService($db);
+        $post = $this->request->is('post');
+        if (!$id || !$access->allowsClinicWork($actor, $clinic)
+            || !$access->hasPermission($actor, 'finance', 'view') || !$access->hasPermission($actor, 'finance', 'edit')
+            || ($post && (!StudioContext::matchesSubmission($this->request)
+                || $this->request->getPost('rendered_clinic_id') !== (string)$clinic))) {
+            throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        }
+        $patient = $this->patientModel->select('id, patient_id, first_name, last_name')->where('clinic_id', $clinic)->find($id);
+        if (!$patient) throw \CodeIgniter\Exceptions\PageNotFoundException::forPageNotFound();
+        $this->response->noCache();
+        $scope = "credit_{$clinic}_{$actor}_{$id}_" . StudioContext::marker() . '_';
+        $service = new \App\Services\ReceiptAllocation($db);
+        $return = $this->request->getGet('return_to');
+        if (!is_string($return) || !PatientHistoryReturn::isDestination($id, $return)
+            || !str_contains($return, '?tab=finances')) $return = "patient/$id?tab=finances";
+        $draft = $review = null;
+        $message = null;
+        $page = \App\Services\ClinicSchedulingSettings::positiveInt($this->request->getGet('page'), 100000) ?? 1;
+        if ($post) {
+            $input = $this->request->getPost();
+            $key = $input['key'] ?? null;
+            $held = is_string($key) && preg_match('/^[a-f0-9]{32}$/D', $key) ? session()->getTempdata($scope.$key) : null;
+            if (!$held) return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            $return = $held['return'];
+            $page = $held['page'];
+            $draft = array_intersect_key($input, $held['draft']);
+            if (count($draft) !== count($held['draft']) || !is_array($draft['amounts'] ?? null)
+                || array_keys($draft['amounts']) !== array_keys($held['draft']['amounts'])
+                || array_filter([...array_values($draft['amounts']), $draft['reason'], $draft['note'], $draft['invoice']],
+                    static fn($value) => !is_string($value) || strlen($value) > 1000)) {
+                return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            }
+            if (isset($held['revision']) && ($input['confirm'] ?? null) === '1'
+                && $draft['amounts'] === $held['draft']['amounts'] && $draft['reason'] === $held['draft']['reason']
+                && $draft['note'] === $held['draft']['note'] && $draft['invoice'] === $held['draft']['invoice']) {
+                try {
+                    $service->applyCredit($clinic, $actor, $id, $held['terms'], $held['revision']);
+                    return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'creditSaved');
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    $message = $service::conflictMessageKey($error->reason);
+                } catch (\Throwable $error) {
+                    // Uncertain commit. Keep the same key and allow only an exact retry.
+                    return view('patient/credit', $held['display'] + compact('patient', 'clinic', 'key', 'draft', 'return')
+                        + ['message'=>'locked', 'retry'=>true]);
+                }
+            }
+        }
+        $today = \App\Services\ClinicWorkflowFormatter::forClinic($db, $clinic)->currentDate();
+        $unit = (new \App\Services\FinanceBookedCurrency($db))->reportingUnit($clinic);
+        if (!$unit || !$service::correctionsAvailable($db)) {
+            return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', $unit ? 'writesDisabled' : 'locked');
+        }
+        $trail = (new MoneyTrailService($db, false))->forPatient($clinic, $id, true);
+        $documents = MoneyTrailService::patientFinanceRows($trail);
+        $payments = [];
+        foreach ($trail['payment_rows'] as $row) $payments[$row['finance_id']][] = $row;
+        $restrictions = $service->batchLedgerRestrictions($clinic, $documents, $today, $payments);
+        $credits = $service->patientCredits($clinic, $documents, $today, $restrictions);
+        $account = \App\Services\FinanceDocumentSummary::patientAccount($documents, $trail['payment_rows'],
+            (new \App\Services\FinanceObligationReadService($db))->patientPositions($clinic, $id), $unit, $today, $credits);
+        $net = $account['net_cents'];
+        $available = $account['available_cents'];
+        $sources = [];
+        foreach ($documents as $row) {
+            $source = (int)$row['id'];
+            if (($credits[$source] ?? 0) > 0 && $row['currency'] === $unit) {
+                $sources[$source] = ['number'=>$row['transaction_id'], 'date'=>$row['paid_date'], 'free'=>$credits[$source]];
+            }
+        }
+        $choices = $service->annotateChoices($clinic, $id, $unit, $today,
+            (new \App\Services\FinanceStatementReadService($db))->openInvoices($clinic, $id, $unit, $page, true));
+        $invoices = array_column(array_filter($choices['rows'], static fn($row) => $row['eligible']), null, 'id');
+        $page = $choices['page'];
+        $pages = $choices['pages'];
+        $key = bin2hex(random_bytes(16));
+        $terms = null;
+        if ($sources && $invoices) {
+            $first = array_key_first($invoices);
+            $due = \App\Services\InvoiceCorrectionMoney::nonNegative($invoices[$first]['due']);
+            $ambiguous = count($sources) > 1 && array_sum(array_column($sources, 'free')) > $due;
+            $tooMany = count($sources) > $service::MAX_LEG_COUNT;
+            $sources = array_slice($sources, 0, $service::MAX_LEG_COUNT, true);
+            if (!$draft) {
+                $draft = ['invoice'=>(string)$first, 'reason'=>lang('ReceiptLink.creditReason'), 'note'=>'', 'amounts'=>[]];
+                foreach ($sources as $source=>$row) {
+                    $draft['amounts'][$source] = $ambiguous || $tooMany ? '' : \App\Services\InvoiceCorrectionMoney::decimal(min($row['free'], $due));
+                }
+                if ($ambiguous || $tooMany) $message = $tooMany ? 'creditLimit' : 'creditChoose';
+            } elseif (!isset($invoices[$draft['invoice']]) || array_diff_key($draft['amounts'], $sources)) {
+                return redirect()->to(site_url($return).'#account-credit')->with($scope.'message', 'staleReview');
+            }
+            $draft['amounts'] = array_replace(array_fill_keys(array_keys($sources), ''), $draft['amounts']);
+            $splits = [];
+            foreach ($draft['amounts'] as $source=>$amount) {
+                if (trim($amount) !== '') $splits[] = ['receipt'=>$source, 'amount'=>$amount];
+            }
+            $terms = compact('key', 'unit', 'splits') + array_diff_key($draft, ['amounts'=>true]);
+            if (!$message) {
+                try {
+                    $review = $service->applyCredit($clinic, $actor, $id, $terms);
+                    if ($review['date'] !== $today || $review['change']['number'] !== $invoices[$draft['invoice']]['number']
+                        || $review['change']['before'] !== $invoices[$draft['invoice']]['due']
+                        || array_slice($review['identity'], 0, 3) !== [$patient['patient_id'], $patient['first_name'], $patient['last_name']]) {
+                        throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                    }
+                    foreach ($review['sources'] as $source=>$proof) {
+                        if ($proof['number'] !== $sources[$source]['number'] || $proof['original_receipt_date'] !== $sources[$source]['date']
+                            || $proof['available_before'] !== \App\Services\InvoiceCorrectionMoney::decimal($sources[$source]['free'])) {
+                            throw new \App\Services\FinanceSettlementConflict('SETTLEMENT_STALE');
+                        }
+                    }
+                } catch (\App\Services\FinanceSettlementConflict $error) {
+                    $review = null;
+                    $message = $service::conflictMessageKey($error->reason);
+                } catch (\Throwable $error) {
+                    $review = null;
+                    $message = 'locked';
+                }
+            }
+        } else {
+            $message ??= 'noEligibleActions';
+        }
+        $title = lang('ReceiptLink.applyCredit');
+        $display = compact('title', 'unit', 'sources', 'invoices', 'net', 'available', 'review', 'page', 'pages');
+        if ($terms) session()->setTempdata($scope.$key, compact('terms', 'draft', 'return', 'page', 'display')
+            + ['revision'=>$review['current'] ?? null], 600);
+        return view('patient/credit', $display + compact('patient', 'clinic', 'key', 'draft', 'return', 'message'));
+    }
+
     public function show($id)
     {
         $clinicId = session()->get('active_clinic_id');
@@ -1174,6 +1311,7 @@ class Patient extends BaseController
             'invoice_corrections' => $ledgerLoaded && $canCreateFinance && $finances
                 && config('InvoiceCorrections')->enabled && config('InvoiceCorrections')->documentMode === 'operational'
                 && (new \App\Services\InvoiceCorrectionService($historyDb))->supportsSchema(),
+            'credit_message' => $ledgerLoaded ? session()->getFlashdata("credit_{$clinicId}_{$ledgerActor}_{$id}_" . StudioContext::marker() . '_message') : null,
             'correction_actor' => $ledgerActor,
             'correction_extended' => $ledgerLoaded && $access['edit'] && $finances
                 && \App\Services\ReceiptReplacement::mayCorrectOthers($permissions, $ledgerActor),

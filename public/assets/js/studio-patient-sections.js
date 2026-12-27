@@ -50,6 +50,10 @@ function ledgerDocument(row) {
  return url.origin + url.pathname + url.hash;
 }
 function rememberLedger(row, action, target) {
+ if (action === 'credit') {
+  savePosition({patient:returnBase,action});
+  return;
+ }
  if (!row?.dataset.ledgerRow || !action) return;
  const sort = row.closest('table')?.querySelector('.patient-record-sort select')?.value;
  const source = financePanel.dataset.historyRef;
@@ -196,6 +200,11 @@ window.addEventListener('pageshow', event => {
   if (tab === 'finances') {
    if (!pager) window.filterHistory?.();
    showPending();
+  }
+  if (tab === 'finances' && saved.patient === returnBase && saved.action === 'credit') {
+   const section = document.getElementById('account-credit');
+   (section?.querySelector('a') || section)?.focus();
+   return;
   }
   const traversal = event.persisted || window.performance?.getEntriesByType('navigation')[0]?.type === 'back_forward';
   const ref = financePanel?.dataset.historyRef;

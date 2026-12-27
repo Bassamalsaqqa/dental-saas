@@ -1,6 +1,17 @@
 <?php
 
 return [
+    'applyCredit' => 'Apply existing credit',
+    'creditReason' => 'Apply patient credit to the invoice',
+    'creditSaved' => 'Credit applied. No new payment was recorded.',
+    'creditChoose' => 'Enter the amount to use from each receipt. Leave unused receipts blank.',
+    'creditLimit' => 'Choose amounts from these receipts or use the individual actions in the account for other receipts.',
+    'creditReview' => 'Review changes',
+    'creditWhy' => 'Reason',
+    'creditNet' => 'Net balance stays the same',
+    'creditAfterTitle' => 'After applying credit',
+    'creditBefore' => 'Before',
+    'creditAfterValue' => 'After',
     'correct' => 'Correct payment',
     'date' => 'Use today’s clinic date for this correction.',
     'refundPatientRequired' => 'Reopen the original receipt, check the patient and include their patient ID before refunding.',
