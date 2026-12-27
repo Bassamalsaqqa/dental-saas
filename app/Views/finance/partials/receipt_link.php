@@ -270,7 +270,8 @@ $jsConfig = [
         $knownOp = isset($opHistoryKeys[$operation]);
         $isClassifyOp = $operation === 'classify';
         $isDangerOp = in_array($operation, ['void', 'refund'], true);
-        $canConfirm = $writesEnabled && $canEdit && ($knownOp || $isClassifyOp);
+        $canConfirm = $writesEnabled && $canEdit && ($knownOp || $isClassifyOp)
+            && ($operation !== 'void' || ($supportsOp('void') && (!$replacement || !empty($panel['can_replace']))));
         $previewNote = is_string($preview['note'] ?? null) ? trim($preview['note']) : '';
         $previewDate = (string) ($preview['effective_date'] ?? ($preview['business_date'] ?? ($preview['date'] ?? '')));
         $previewReceiptDate = (string) ($preview['receipt_date'] ?? $receiptDate);
@@ -403,7 +404,7 @@ $jsConfig = [
                 </form>
             <?php else: ?>
                 <div class="rl-notice rl-notice--warning" role="status">
-                    <p><?= $t(!$writesEnabled ? 'writesDisabled' : 'restricted') ?></p>
+                    <p><?= $t(!$writesEnabled ? 'writesDisabled' : (!empty($panel['own_day_only']) ? 'ownDayOnly' : 'restricted')) ?></p>
                 </div>
                 <div class="rl-actions">
                     <a class="button secondary" href="<?= esc($linkUrl(), 'attr') ?>"><?= $t('cancel') ?></a>

@@ -944,6 +944,23 @@ final class FinanceSalaryWorkflowHttpTest extends \Tests\Support\PhaseBFixture
         self::assertSame(30000, $due());
         $this->db->table('finance_payments')->where($source)->update(['created_by'=>$this->actor]);
         $void = ['notes'=>'Entered twice'] + $issue('void');
+        // Simulate losing the active role after route admission. The denial rolls back this test edit too.
+        $locked = false;
+        $revoke = function ($query) use (&$locked) {
+            if (!$locked && $this->db->transDepth === 1
+                && str_contains((string)$query, 'SELECT id, permission_id FROM role_permissions WHERE role_id = ')) {
+                $locked = true;
+                $this->db->table('roles')->where(['clinic_id'=>$this->clinic,'id'=>$this->role])->update(['is_active'=>0]);
+            }
+        };
+        \CodeIgniter\Events\Events::on('DBQuery', $revoke);
+        try {
+            $this->postFinance("$url/$payment/void", $void)->assertStatus(403);
+        } finally {
+            \CodeIgniter\Events\Events::removeListener('DBQuery', $revoke);
+        }
+        self::assertTrue($locked);
+        self::assertSame(30000, $due());
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['success'=>true]);
         $this->postFinance("$url/$payment/void", $void)->assertJSONFragment(['request_replayed'=>true]);
         self::assertSame(50000, $due());
